@@ -75,9 +75,11 @@ Describe 'New-PostureProfile' {
             $rel = "~/.tkp-test-$([guid]::NewGuid().ToString('n'))"
             $expected = Join-Path $HOME ($rel.Substring(2)) 'profile.json'
             try {
-                $out = New-PostureProfile -Path "$rel/profile.json" -NonInteractive -ClientName 'Tilde' -SharePointClientId '00000000-0000-0000-0000-000000000001'
+                $out = New-PostureProfile -Path "$rel/profile.json" -NonInteractive -ClientName 'Tilde' -SharePointClientId '00000000-0000-0000-0000-000000000001' -TenantId '11111111-2222-3333-4444-555555555555'
                 $out | Should -Be $expected
-                (Get-Content -Raw $expected | ConvertFrom-Json).sharePointClientId | Should -Be '00000000-0000-0000-0000-000000000001'
+                $written = Get-Content -Raw $expected | ConvertFrom-Json
+                $written.sharePointClientId | Should -Be '00000000-0000-0000-0000-000000000001'
+                $written.tenantId | Should -Be '11111111-2222-3333-4444-555555555555'
             }
             finally { Remove-Item -LiteralPath (Join-Path $HOME ($rel.Substring(2))) -Recurse -Force -ErrorAction SilentlyContinue }
         }
