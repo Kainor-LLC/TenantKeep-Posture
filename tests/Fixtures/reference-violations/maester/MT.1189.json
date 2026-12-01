@@ -1,0 +1,14 @@
+{
+  "item": "MT.1189",
+  "breaks": "A group assigned to the private access forwarding profile holds another group.",
+  "edits": [
+    {
+      "file": "evidence/gsa-01-forwarding-profiles.json",
+      "path": [
+        0,
+        "NestedGroups"
+      ],
+      "set": 1
+    }
+  ]
+}

@@ -32,13 +32,13 @@ function ConvertTo-PosturePlanHtml {
     }
     $subLine = {
         param($p)
-        if ($p.state -eq 'done') { return 'In place' + $(if ($p.notJudged -gt 0) { ', ' + (& $plural $p.notJudged 'check' 'checks') + ' not judged' }) }
+        if ($p.state -eq 'done') { return 'Done or covered' + $(if ($p.notJudged -gt 0) { ', ' + (& $plural $p.notJudged 'check' 'checks') + ' not judged' }) }
         $lead = $(if ($p.improvementsOnly) { 'Improvement' } elseif ($p.risk) { "$($p.risk) risk" } else { '' })
         $work = $(if ($p.improvementsOnly) { "$($p.toFix) to do" } else { "$($p.toFix) to fix" })
         (@($lead, $work, $sizeLabel[[string]$p.size]) | Where-Object { $_ }) -join ([string][char]0x00B7).PadLeft(2).PadRight(3)
     }
 
-    # Geometry. A narrower column for what is already in place; every later column the same width. The first column
+    # Geometry. A narrower column for what is already done or covered; every later column the same width. The first column
     # of work is stacked from the top. Every other column puts a project level with the projects it is joined to, so
     # an arrow runs across and not up the page: the wanted height is the average of its neighbours', and a box that
     # would overlap the one above is moved down.
@@ -123,7 +123,7 @@ function ConvertTo-PosturePlanHtml {
     $checkLinks = { param($p) (@($p.checks | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '" title="' + (& $h $_.title) + '"><code>' + (& $h $_.id) + '</code></a>' }) -join ' ') }
     $entry = {
         param($p)
-        $stateWord = @{ done = 'in place'; needed = 'in this plan'; unknown = 'could not be judged in this run, so check it first' }
+        $stateWord = @{ done = 'done or covered'; needed = 'in this plan'; unknown = 'could not be judged in this run, so check it first' }
         $waits = @($p.waitsOn | ForEach-Object { '<li>' + $(if ($_.kind -eq 'needs') { 'Needs ' } else { 'Better after ' }) + '<strong>' + (& $h $_.name) + '</strong> (' + (& $h $stateWord[[string]$_.state]) + '). ' + (& $h $_.why) + '</li>' }) -join ''
         '<li id="plan-' + (& $h $p.id) + '" class="plan-item' + $(if ($p.improvementsOnly) { '' } elseif ($p.risk) { ' r-' + ([string]$p.risk).ToLowerInvariant() }) + '"><p><strong>' + (& $h $p.name) + '</strong> ' +
         $(if ($p.improvementsOnly) { '<span class="chip improve">Improvement</span>' } elseif ($p.risk) { '<span class="sev ' + (& $h $p.risk) + '">' + (& $h $p.risk) + '</span>' }) +

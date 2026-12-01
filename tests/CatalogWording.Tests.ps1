@@ -8,7 +8,8 @@
 #
 # "free" is a cost word only in the sense of price. The test does not guess at the sense: every "free" fails unless
 # it is part of a phrase on the allow list, and the allow list holds the non-price phrases the text really uses
-# (free-text names, free and busy time). "freely" and "free-text" are told apart by whole words: "freely" is not the
+# (free-text names, free and busy time) and the plain facts decided on 2026-11-30 (a free licence).
+# "freely" and "free-text" are told apart by whole words: "freely" is not the
 # word "free" at all, and "free-text" has to be allowed by name. A phrase nobody uses any more fails too, so the
 # list cannot keep an exception the text no longer needs.
 
@@ -16,6 +17,8 @@ BeforeAll {
     $script:Repo = Join-Path $PSScriptRoot '..'
     $script:CostWord = '(?i)\b(cost|costs|costing|costly|cheap|cheaper|cheapest|cheaply|price|prices|priced|pricing|saving|savings|discount|discounts|discounted|margin|margins|expensive|inexpensive|money|fee|fees|afford|affordable|free)\b'
     $script:Allowed = @(
+        @{ Phrase = 'free licence'; Why = 'a plain fact about a licence nobody pays for, in the seats sentence (2026-11-30)' }
+        @{ Phrase = 'in this page without prices'; Why = 'the one line the page shows when it works a recommendation out again without the price file the report was built with (2026-11-30)' }
         @{ Phrase = 'Cost Management'; Why = "Microsoft's product name: the budget checks (AZ-023, AZ-025) say a budget is made there, and the Azure read needs its Cost Management Reader role" }
         @{ Phrase = 'Usage and estimated costs'; Why = 'the name of the Log Analytics workspace page where retention is set (AZ-045)' }
         @{ Phrase = 'Microsoft Fabric (Free)'; Why = "Microsoft's name for the licence that lets an administrator open Power BI" }
@@ -27,6 +30,7 @@ BeforeAll {
     )
     # Strings that are a name in the evidence, not words anyone reads: the whole string, where it is.
     $script:Names = @(
+        @{ Where = 'ConvertTo-PostureReportHtml.ps1'; Text = 'free'; Why = 'the kind of a licence nobody pays for, in the seats table, a plain fact (2026-11-30)' }
         @{ Where = 'Get-PostureAzureFact.ps1'; Text = 'Cost'; Why = 'the column the Cost Management query returns, read from az-10-m365-payg' }
     )
     # Keys that hold names, addresses or expressions, not sentences.
@@ -126,6 +130,20 @@ BeforeAll {
         }
         foreach ($f in 'report.js', 'licensing.js') { & $script:JsText (Join-Path $script:Repo 'templates' $f) }
     )
+}
+
+Describe 'Notes to ourselves' {
+    It 'leaves (verify) out of the catalog and the baselines: a customer reads a sentence that is true without it' {
+        # The points still to verify are in checks/README.md and in code comments. The reference files' notes keep the
+        # tag: they say what a test of someone else's is taken to do.
+        $baselines = Get-ChildItem -LiteralPath (Join-Path $script:Repo 'baselines') -Filter '*.json' | ForEach-Object { & $script:JsonText (Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json -AsHashtable -Depth 20) $_.Name }
+        @(@($script:CatalogText) + @($baselines) | Where-Object { $_.Text -match '(?i)\(verify' } | ForEach-Object { "$($_.Where): $($_.Text)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'leaves it out of the report''s own words, the reasons and the chart captions' {
+        # requirements.json's notes on roles and licences are not held to it yet.
+        @($script:ReportText | Where-Object { $_.Where -notlike 'requirements.json *' -and $_.Text -match '(?i)\(verify' } | ForEach-Object { "$($_.Where): $($_.Text)" }) | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Words about money' {

@@ -349,7 +349,7 @@ Describe 'The sign-in frequency a run is told about beforehand' {
 
     It 'says what happens in a run with no one to ask' {
         $f = & $script:Policies @((& $script:Policy 'Everyone, 2 days' 2 'days'))
-        (& $script:Notice $f @{ ObjectId = 'oid-1' }).text | Should -Be "Sign-in frequency: the Conditional Access policy 'Everyone, 2 days' asks this account to sign in again every 2 days. When this run outlasts that, it stops there, and Resume-PostureRun carries on after a new sign-in."
+        (& $script:Notice $f @{ ObjectId = 'oid-1' }).text | Should -Be "Sign-in frequency: the Conditional Access policy 'Everyone, 2 days' asks this account to sign in again every 2 days. When this run outlasts that, it stops there, and Resume-PostureRun -Path '$f' carries on after a new sign-in."
     }
 
     It 'leaves out a policy that <Why>' -ForEach @(

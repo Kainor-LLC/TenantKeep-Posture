@@ -1,0 +1,13 @@
+{
+  "item": "21792",
+  "breaks": "Guest user access is Microsoft's default, limited access, where Microsoft asks for the most restricted level.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "guestUserRoleId"
+      ],
+      "set": "10dae51f-b6af-4016-8d66-8c2a99b929b3"
+    }
+  ]
+}

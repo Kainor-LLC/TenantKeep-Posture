@@ -1,0 +1,32 @@
+{
+  "item": "21799",
+  "breaks": "The sign-in risk policy is for one group, not for all users.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-205"
+        },
+        "conditions",
+        "users",
+        "includeUsers"
+      ],
+      "set": []
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-205"
+        },
+        "conditions",
+        "users",
+        "includeGroups"
+      ],
+      "set": [
+        "g-admins"
+      ]
+    }
+  ]
+}

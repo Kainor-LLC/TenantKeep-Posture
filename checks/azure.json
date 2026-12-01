@@ -127,7 +127,9 @@
           "workloads"
         ]
       },
-      "coveredBy": [],
+      "coveredBy": [
+        "cspm:*"
+      ],
       "thresholds": {},
       "evidence": [
         "az-02-defender-pricings.json"
@@ -622,6 +624,9 @@
       "pass": "facts.customRolesWithWildcard == 0",
       "affected": "facts.customRolesWithWildcard",
       "remediation": "Rewrite the listed custom roles with explicit actions; a role that grants * is Owner with a different name.",
+      "code": [
+        "*"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -1408,8 +1413,9 @@
       "affected": "facts.appGatewayWafFloodGaps",
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
-        "Under Managed rules, add the bot protection rule set and the HTTP DDoS rule set.",
-        "Under Custom rules, add a rate limit rule for the paths that matter (sign-in, search, checkout) and a JavaScript challenge for traffic that looks automated."
+        "Set the policy to enabled and to Prevention mode: in Detection it only records.",
+        "Under Managed rules, add the bot protection rule set and the HTTP DDoS rule set, and leave the rules of the HTTP DDoS rule set on. The check fails when all of them are off; with one off it passes and names the policy.",
+        "Under Custom rules, add a rate limit rule for the paths that matter (sign-in, search, checkout) and a JavaScript challenge (in preview on Application Gateway) for traffic that looks automated."
       ],
       "effort": "M",
       "category": "improve",
@@ -1419,7 +1425,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/web-application-firewall/ag/bot-protection-overview",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FApplicationGatewayWebApplicationFirewallPolicies",
-      "narrative": "The default rules stop attacks that look like attacks. Password stuffing, scraping and a flood of ordinary-looking requests are valid requests one at a time, and it takes the bot rules, a rate limit or a challenge to see that they are not people.",
+      "narrative": "The default rules stop attacks that look like attacks. Password stuffing, scraping and a flood of ordinary-looking requests are valid requests one at a time, and it takes the bot rules, a rate limit or a challenge to see that they are not people. A policy that is off or only detects stops none of them.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -1429,7 +1435,15 @@
       "attack": [
         "T1190",
         "T1110.003"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "26882",
+          "27015",
+          "27016",
+          "27017"
+        ]
+      }
     },
     {
       "id": "AZ-035",
@@ -1453,7 +1467,7 @@
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
         "Under Policy settings, set the policy to Enabled and the mode to Prevention, with request body inspection on.",
-        "On the Premium tier, under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions. The Standard tier offers no managed rule sets; a site that needs them needs Premium."
+        "On the Premium tier, under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions. The Standard tier offers no managed rule sets, so this check has no answer for a Standard policy unless it finds something else wrong; a site that needs the default rules needs Premium."
       ],
       "effort": "M",
       "category": "fix",
@@ -1500,8 +1514,9 @@
       "affected": "facts.frontDoorWafFloodGaps",
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
-        "On the Premium tier, under Managed rules, add the bot protection rule set.",
-        "Under Custom rules, add a rate limit rule for the paths that matter, a JavaScript challenge rule and a CAPTCHA rule for traffic that looks automated. This check looks for all three, turned on."
+        "Set the policy to enabled and to Prevention mode: in Detection it only records.",
+        "On the Premium tier, under Managed rules, add the bot protection rule set and the HTTP DDoS rule set. The HTTP DDoS rules start with the Log action: read the logs, then choose an action.",
+        "Under Custom rules, add a rate limit rule for the paths that matter, a JavaScript challenge rule and a CAPTCHA rule for traffic that looks automated. This check looks for all three, turned on; the two challenges need the Premium tier, so on Standard it looks at the state, the mode and the rate limit rule and otherwise has no answer."
       ],
       "effort": "M",
       "category": "improve",
@@ -1511,7 +1526,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/web-application-firewall/afds/waf-front-door-rate-limit",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FfrontdoorWebApplicationFirewallPolicies",
-      "narrative": "A flood of ordinary-looking requests, a scraper or a password-stuffing run passes the attack rules because each request is valid. Rate limits and challenges at the edge are what turn them away before the application pays for them.",
+      "narrative": "A flood of ordinary-looking requests, a scraper or a password-stuffing run passes the attack rules because each request is valid. Rate limits and challenges at the edge are what turn them away before the application pays for them. A policy that is off or only detects turns nobody away.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -1521,7 +1536,12 @@
       "attack": [
         "T1190",
         "T1110.003"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "27018"
+        ]
+      }
     },
     {
       "id": "AZ-037",
@@ -1994,12 +2014,17 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/watchlists",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A watchlist tells detection what your organisation cares about most, which no built-in rule can know. With it, the same sign-in alert can be routine for one account and urgent for another.",
+      "narrative": "A watchlist tells detection what your organisation cares about most, which no built-in rule can know. With it, the same sign-in alert can be routine for one account and urgent for another. A watchlist that was deleted does not count.",
       "frameworks": {
         "nist-csf-2": "ID.AM-08",
         "iso27001": "A.8.16",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41208"
+        ]
       }
     },
     {
@@ -2209,7 +2234,9 @@
           "workloads"
         ]
       },
-      "coveredBy": [],
+      "coveredBy": [
+        "cspm:*"
+      ],
       "thresholds": {},
       "evidence": [
         "az-02-defender-pricings.json"
@@ -2285,6 +2312,99 @@
       "references": {
         "zeroTrust": [
           "61022"
+        ]
+      }
+    },
+    {
+      "id": "AZ-053",
+      "domain": "azure",
+      "title": "Every Front Door Premium profile has a WAF policy that stops bots",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-19-waf-policies.json",
+        "az-23-front-door-profiles.json"
+      ],
+      "pass": "facts.frontDoorPremiumWithoutBotWaf == 0",
+      "affected": "facts.frontDoorPremiumWithoutBotWaf",
+      "remediation": [
+        "Open each listed profile in the Azure portal, Security policies.",
+        "Add a security policy that puts a Premium tier WAF policy in front of the profile's domains, or open the policy that is there.",
+        "On that policy, set it to enabled and to Prevention mode, and under Managed rules add the bot protection rule set."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Automated clients are slowed, challenged or refused. A person on a browser sees nothing, or a brief check."
+      },
+      "learn": "https://learn.microsoft.com/azure/web-application-firewall/afds/waf-front-door-policy-configure-bot-protection",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Cdn%2Fprofiles",
+      "narrative": "A Front Door Premium profile takes traffic from the whole internet, and bot protection is part of the tier. A profile with no WAF policy in front of it, or with one that only watches, passes every scraper and password-stuffing run on to the application. One working policy on the profile is enough to pass; check that it covers every domain.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-01",
+        "iso27001": "A.8.20",
+        "cmmc": "SC.L2-3.13.1",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1190",
+        "T1110.003"
+      ],
+      "references": {
+        "zeroTrust": [
+          "26884"
+        ]
+      }
+    },
+    {
+      "id": "AZ-054",
+      "domain": "azure",
+      "title": "Creating a management group needs permission",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-01-management-group-settings.json"
+      ],
+      "pass": "facts.managementGroupCreationRestricted",
+      "remediation": [
+        "In the Azure portal open Management groups, the root management group, Settings, with write access to the hierarchy settings (the Hierarchy Settings Administrator role).",
+        "Turn on Require write permissions for creating new management groups."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone who makes management groups without a role on the root group has to ask for one."
+      },
+      "learn": "https://learn.microsoft.com/azure/governance/management-groups/how-to/protect-resource-hierarchy",
+      "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_ManagementGroups/ManagementGroupBrowseBlade/~/MGBrowse_overview",
+      "narrative": "Until this is turned on, anyone in the tenant can make a management group, and whoever makes one owns it. A subscription moved under it leaves the policies of the group it came from. Requiring permission keeps the hierarchy, and what it enforces, with the people who run it.",
+      "frameworks": {
+        "nist-csf-2": "GV.PO-01",
+        "iso27001": "A.5.1",
+        "cmmc": "CM.L2-3.4.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1064"
         ]
       }
     }

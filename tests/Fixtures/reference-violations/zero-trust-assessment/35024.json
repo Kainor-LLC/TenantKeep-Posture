@@ -1,0 +1,13 @@
+{
+  "item": "35024",
+  "breaks": "Azure Rights Management is off for Exchange Online.",
+  "edits": [
+    {
+      "file": "evidence/exo-15-irm-configuration.json",
+      "path": [
+        "AzureRMSLicensingEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

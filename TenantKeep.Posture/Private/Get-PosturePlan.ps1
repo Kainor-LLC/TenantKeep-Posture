@@ -78,8 +78,8 @@ function Get-PosturePlan {
         The remediation plan for one run: the projects with something to fix, in the order they can start.
     .DESCRIPTION
         Each project of checks/projects.json is judged from the run's results. needed: a check of it fails. done:
-        nothing fails and something was judged good. unknown: nothing fails, nothing was judged good and something
-        could not be evaluated. notApplicable: none of its checks has an answer in this run.
+        nothing fails and something passed, was accepted or is covered by another product (the report says "done or
+        covered"). unknown: nothing fails, nothing was judged good and something could not be evaluated. notApplicable: none of its checks has an answer in this run.
 
         The needed projects are put in columns. A project starts in the first column when nothing it waits on is
         itself needed, and otherwise one column after the last of those. Projects in one column do not wait on each
@@ -205,7 +205,7 @@ function Get-PosturePlan {
     foreach ($s in $startList) { foreach ($w in $s.waitsOn) { if ($w.state -eq 'done') { $inPlaceIds[$w.id] = $true } } }
     $firstRowNeeding = { param([string] $id) $rows = @($startList | Where-Object { @($_.waitsOn | Where-Object { $_.id -eq $id }).Count -gt 0 } | ForEach-Object { $rowOf[$_.id] }); if ($rows.Count) { ($rows | Measure-Object -Minimum).Minimum } else { 999 } }
     $inPlace = @($inPlaceIds.get_Keys() | ForEach-Object { $info[$_] } | Sort-Object { & $firstRowNeeding $_.id }, { $_.name })
-    if ($inPlace.Count -gt 0) { $columns.Add([ordered]@{ key = 'inPlace'; title = 'Already in place'; projects = $inPlace }) }
+    if ($inPlace.Count -gt 0) { $columns.Add([ordered]@{ key = 'inPlace'; title = 'Already done or covered'; projects = $inPlace }) }
     if ($startList.Count -gt 0) { $columns.Add([ordered]@{ key = 'start'; title = 'Start now'; projects = $startList }) }
     foreach ($c in @($laterColumns)) { $columns.Add($c) }
 

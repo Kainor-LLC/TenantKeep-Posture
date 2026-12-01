@@ -65,11 +65,15 @@
       "thresholds": {},
       "evidence": [
         "gsa-01-forwarding-profiles.json",
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
       ],
-      "pass": "facts.internetProfileEnabled && facts.webFilteringPolicies > 0",
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
+      ],
+      "pass": "facts.internetProfileEnabled && facts.internetProfileReachesPeople && facts.webFilteringPolicies > 0",
       "remediation": [
-        "Enable the Internet access traffic profile and assign it.",
+        "Enable the Internet access traffic profile and assign it to the people who should use it.",
         "Create a web content filtering policy that blocks the categories the organisation does not allow (malware, phishing, newly registered domains at least) and link it to a security profile.",
         "Apply the security profile through a Conditional Access policy for the users in scope."
       ],
@@ -81,7 +85,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-web-content-filtering",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/WebFilteringPolicy.ReactView",
-      "narrative": "With the Internet Access profile on but no filtering policy linked to a security profile that applies, traffic flows through the service without being checked. A web content filtering policy is what blocks known malware and phishing sites for people wherever they work.",
+      "narrative": "With the Internet Access profile on but no filtering policy linked to a security profile that applies, traffic flows through the service without being checked, and a profile nobody is assigned carries no traffic at all. The check asks for the profile on and handed to someone, and for a web filtering policy of your own on a security profile that applies. The 'All websites' policy Microsoft puts in every tenant lets everything through, so it does not count. A web content filtering policy is what blocks known malware and phishing sites for people wherever they work.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.23",
@@ -91,7 +95,13 @@
       "attack": [
         "T1189",
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25406",
+          "25408"
+        ]
+      }
     },
     {
       "id": "NET-003",
@@ -198,7 +208,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.webFilteringApplied",
       "affected": "facts.webFilteringApplied",
@@ -247,12 +261,16 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.profilesByConditionalAccess >= 1",
       "remediation": [
         "Create a security profile for the group whose rules differ from everyone's: administrators, developers, a regulated team.",
-        "In a Conditional Access policy for that group, under Session, choose Use Global Secure Access security profile and pick the profile.",
+        "In a Conditional Access policy for that group, under Session, choose Use Global Secure Access security profile and pick the profile. Turn the policy and the profile on.",
         "Keep what applies to everyone on the baseline profile."
       ],
       "effort": "M",
@@ -263,7 +281,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-web-content-filtering",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "The baseline profile gives everyone the same rules. A security profile tied to a Conditional Access policy is how filtering follows who the person is, what device they are on and how risky the sign-in looks. With none, an administrator and a contractor browse under identical rules.",
+      "narrative": "The baseline profile gives everyone the same rules. A security profile tied to a Conditional Access policy is how filtering follows who the person is, what device they are on and how risky the sign-in looks. With none, an administrator and a contractor browse under identical rules. A policy that is off or report-only, one whose session control is off, and one that hands out a profile that is off hand out nothing.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.23",
@@ -272,7 +290,12 @@
       },
       "attack": [
         "T1189"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25407"
+        ]
+      }
     },
     {
       "id": "NET-007",
@@ -305,7 +328,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-secure-web-ai-gateway-agents",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/SecurityProfiles.ReactView",
-      "narrative": "An agent built in Copilot Studio can call out to the web through its actions and connectors. Global Secure Access can filter that traffic, and only the baseline profile applies to it. With no filtering policy on the baseline profile, an agent reaches whatever a person could be blocked from.",
+      "narrative": "An agent built in Copilot Studio can call out to the web through its actions and connectors. Global Secure Access can filter that traffic, and only the baseline profile applies to it. The 'All websites' policy Microsoft puts in every tenant lets everything through, so it does not count. With no filtering policy of your own on the baseline profile, an agent reaches whatever a person could be blocked from.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.23",
@@ -314,7 +337,12 @@
       },
       "attack": [
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "27028"
+        ]
+      }
     },
     {
       "id": "NET-008",
@@ -332,14 +360,19 @@
       "thresholds": {},
       "evidence": [
         "gsa-04-security-profiles.json",
-        "gsa-05-filtering-policies.json"
+        "gsa-05-filtering-policies.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.webCategoriesBlocked >= 1 && facts.highRiskCategoriesOpen == 0",
       "affected": "facts.highRiskCategoriesOpen",
       "remediation": [
         "Open your web content filtering policy, or create one with the action Block.",
         "Add a web category rule that names Criminal activity, Hacking and Illegal software, with whatever else your acceptable use policy rules out.",
-        "Link the policy to a security profile that applies (NET-005)."
+        "Link the policy to a security profile that applies (NET-005).",
+        "Where a group needs a site in one of these categories, allow that site by its address and leave the category blocked. A policy that allows the whole category, with a lower priority number than the block, undoes it."
       ],
       "effort": "S",
       "category": "fix",
@@ -349,7 +382,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/reference-web-content-filtering-categories",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/WebFilteringPolicy.ReactView",
-      "narrative": "Category rules block whole classes of site without anyone keeping a list. Criminal activity, Hacking and Illegal software are the three Microsoft's own assessment expects every organisation to block: they are where malware kits, cracked software and stolen credentials are traded. The check counts a category as blocked when a policy that applies blocks it, and does not work out which rule wins where another policy allows the same category.",
+      "narrative": "Category rules block whole classes of site without anyone keeping a list. Criminal activity, Hacking and Illegal software are the three Microsoft's own assessment expects every organisation to block: they are where malware kits, cracked software and stolen credentials are traded. The check counts a category as blocked when a policy that applies blocks it and, on no security profile that applies, a policy that lets the whole category through comes first. It does not ask that the block reaches everyone.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.23",
@@ -359,7 +392,13 @@
       "attack": [
         "T1189",
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25409",
+          "27000"
+        ]
+      }
     },
     {
       "id": "NET-009",
@@ -376,7 +415,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.tlsInspectionApplied",
       "remediation": [
@@ -392,7 +435,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-transport-layer-security",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/TLSInspectionPolicy.ReactView",
-      "narrative": "Nearly all web traffic is encrypted. Without TLS inspection Global Secure Access sees the name of the site and nothing of what is sent or fetched, so file policies, prompt policies and full web address filtering have nothing to read. This check looks for a TLS inspection policy linked, and on, on a security profile that applies.",
+      "narrative": "Nearly all web traffic is encrypted. Without TLS inspection Global Secure Access sees the name of the site and nothing of what is sent or fetched, so file policies, prompt policies and full web address filtering have nothing to read. This check looks for a TLS inspection policy linked, and on, on a security profile that applies: the baseline, or one an enabled Conditional Access policy hands out.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.23",
@@ -401,7 +444,12 @@
       },
       "attack": [
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25411"
+        ]
+      }
     },
     {
       "id": "NET-010",
@@ -421,10 +469,12 @@
       },
       "evidence": [
         "gsa-06-tls-inspection.json",
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
       ],
       "evidenceOptional": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.tlsCertificatesExpiring == 0",
       "affected": "facts.tlsCertificatesExpiring",
@@ -573,7 +623,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.filePolicyApplied",
       "remediation": [
@@ -589,7 +643,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/concept-internet-access",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/SecurityProfiles.ReactView",
-      "narrative": "A person, or malware acting as them, can send a file to any site a browser reaches. A file policy is where Global Secure Access looks at files in transit and stops the ones that should not leave. This check looks for a file policy linked, and on, on a security profile that applies.",
+      "narrative": "A person, or malware acting as them, can send a file to any site a browser reaches. A file policy is where Global Secure Access looks at files in transit and stops the ones that should not leave. This check looks for a file policy linked, and on, on a security profile that applies: the baseline, or one an enabled Conditional Access policy hands out.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.12",
@@ -598,7 +652,12 @@
       },
       "attack": [
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25413"
+        ]
+      }
     },
     {
       "id": "NET-014",
@@ -615,7 +674,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-04-security-profiles.json"
+        "gsa-04-security-profiles.json",
+        "gsa-08-conditional-access.json"
+      ],
+      "evidenceOptional": [
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.promptPolicyApplied",
       "remediation": [
@@ -631,7 +694,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-ai-prompt-shield",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/PromptPolicy.ReactView",
-      "narrative": "Generative AI apps take instructions from whatever text they are given, including text an attacker planted in a document or a web page. The prompt policy in Global Secure Access inspects prompts on their way to those apps and blocks the injection patterns it recognises. This check looks for a prompt policy linked, and on, on a security profile that applies.",
+      "narrative": "Generative AI apps take instructions from whatever text they are given, including text an attacker planted in a document or a web page. The prompt policy in Global Secure Access inspects prompts on their way to those apps and blocks the injection patterns it recognises. This check looks for a prompt policy linked, and on, on a security profile that applies: the baseline, or one an enabled Conditional Access policy hands out.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.23",
@@ -640,7 +703,12 @@
       },
       "attack": [
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25415"
+        ]
+      }
     },
     {
       "id": "NET-015",
@@ -658,9 +726,10 @@
       "thresholds": {},
       "evidence": [
         "gsa-04-security-profiles.json",
-        "gsa-03-settings.json"
+        "gsa-03-settings.json",
+        "gsa-09-cloud-firewall.json"
       ],
-      "pass": "facts.cloudFirewallOnBaseline",
+      "pass": "facts.cloudFirewallOnBaseline && facts.cloudFirewallRuleOn",
       "remediation": [
         "In Secure, Cloud firewall policies, create a policy with rules for what a branch office may reach on the internet.",
         "Link it to the baseline profile, which is the profile remote network traffic uses.",
@@ -674,7 +743,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-cloud-firewall",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/SecurityProfiles.ReactView",
-      "narrative": "A remote network sends a whole office's internet traffic through Global Secure Access: printers, servers and devices with no client and no user signed in. Web filtering reads web traffic only. The cloud firewall is what decides which addresses and ports that office may reach at all. This check applies where a remote network is connected.",
+      "narrative": "A remote network sends a whole office's internet traffic through Global Secure Access: printers, servers and devices with no client and no user signed in. Web filtering reads web traffic only. The cloud firewall is what decides which addresses and ports that office may reach at all. A policy whose rules are all off decides nothing, so the check asks for a rule that is on. It applies where a remote network is connected.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -683,7 +752,12 @@
       },
       "attack": [
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25416"
+        ]
+      }
     },
     {
       "id": "NET-016",
@@ -767,7 +841,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/external-id/tenant-restrictions-v2",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/Settings.ReactView",
-      "narrative": "Without tenant restrictions, anyone on your network can sign in to a Microsoft 365 tenant of their own and move files into it; your controls end at your tenant's edge. Universal tenant restrictions tag the traffic that passes through Global Secure Access so Microsoft enforces your policy on every device and network. Both halves have to be there: the tagging, and a default that blocks.",
+      "narrative": "Without tenant restrictions, anyone on your network can sign in to a Microsoft 365 tenant of their own and move files into it; your controls end at your tenant's edge. Universal tenant restrictions tag the traffic that passes through Global Secure Access so Microsoft enforces your policy on every device and network. Both halves have to be there: the tagging, and a default that blocks all users and all applications; a block on some of either leaves the rest open.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.12",
@@ -777,7 +851,12 @@
       "attack": [
         "T1537",
         "T1567"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25377"
+        ]
+      }
     },
     {
       "id": "NET-018",
@@ -813,7 +892,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-compliant-network",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A stolen token works from the attacker's machine as well as it worked from yours. A policy that requires the compliant network ties access to traffic that came through your Global Secure Access tenant, which a token replayed from elsewhere cannot do. This check looks for the signaling, the location it creates, and an enabled policy that names that location.",
+      "narrative": "A stolen token works from the attacker's machine as well as it worked from yours. A policy that requires the compliant network ties access to traffic that came through your Global Secure Access tenant, which a token replayed from elsewhere cannot do. This check looks for the signaling, the location it creates, and an enabled policy that blocks every location except that one. A policy that asks for something else outside the compliant network, such as MFA, does not require it.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.5",
@@ -822,7 +901,12 @@
       },
       "attack": [
         "T1550.004"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "25379"
+        ]
+      }
     },
     {
       "id": "NET-019",
@@ -842,7 +926,7 @@
       "thresholds": {},
       "evidence": [
         "gsa-03-settings.json",
-        "policies.json"
+        "gsa-08-conditional-access.json"
       ],
       "pass": "facts.signalingEnabled && facts.policiesDisablingCae == 0",
       "affected": "facts.policiesDisablingCae",
@@ -1165,6 +1249,100 @@
         "T1133",
         "T1078.004"
       ]
+    },
+    {
+      "id": "NET-026",
+      "domain": "network",
+      "title": "Groups assigned to a traffic forwarding profile hold no other group",
+      "severityDefault": "Low",
+      "license": [
+        "InternetAccess",
+        "PrivateAccess",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "swg:*",
+        "ztna:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "gsa-01-forwarding-profiles.json"
+      ],
+      "pass": "facts.forwardingProfilesNestedGroups == 0",
+      "affected": "facts.forwardingProfilesNestedGroups",
+      "remediation": [
+        "In Global Secure Access, Connect, Traffic forwarding, open each profile listed and choose User and group assignments.",
+        "Assign the inner groups directly, or make the assigned group dynamic or give it the people themselves."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People who were in an inner group start sending that traffic through Global Secure Access."
+      },
+      "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-manage-users-groups-assignment",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/ForwardingProfile.ReactView",
+      "narrative": "A forwarding profile reaches the direct members of an assigned group only. People who are in it through another group get no profile, their traffic leaves past Global Secure Access, and nothing says so. Each profile is judged whether or not it is on, so one that is being prepared is put right before it is. The profiles listed have an assigned group that holds another group.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-01",
+        "iso27001": "A.8.20",
+        "cmmc": "SC.L2-3.13.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1189"
+        ]
+      }
+    },
+    {
+      "id": "NET-027",
+      "domain": "network",
+      "title": "Groups assigned to a Private Access application hold no other group",
+      "severityDefault": "Low",
+      "license": [
+        "PrivateAccess",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "ztna:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "gsa-07-private-apps.json",
+        "gsa-07-private-apps-summary.json"
+      ],
+      "evidenceOptional": [
+        "gsa-07-private-apps-summary.json"
+      ],
+      "pass": "facts.privateAppsNestedGroups == 0",
+      "affected": "facts.privateAppsNestedGroups",
+      "remediation": [
+        "In Global Secure Access, Applications, Enterprise applications, open each application listed, Users and groups. Quick Access is opened the same way.",
+        "Assign the inner groups directly, or make the assigned group dynamic or give it the people themselves."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People who were in an inner group can reach the application."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/EnterpriseApplicationListBladeV3/fromNav/globalSecureAccess/applicationType/GlobalSecureAccessApplication",
+      "narrative": "An application is given to the direct members of an assigned group only: assignment does not pass through to a group inside it. People in the inner group cannot reach the application and go looking for another way in, often the VPN it was meant to replace. Conditional Access does count them, so a policy can look as if it covers people the application does not. The applications listed, Quick Access among them, have an assigned group that holds another group.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.3",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1192"
+        ]
+      }
     }
   ]
 }

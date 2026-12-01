@@ -38,6 +38,49 @@ Describe 'Shipped check catalog' {
         }
     }
 
+    It 'names in coveredBy only categories New-PostureProfile asks about, and lets another product cover only what it does' {
+        $answers = New-PostureProfile -Path (Join-Path $TestDrive 'categories' 'profile.json') -NonInteractive -PassThru -WhatIf
+        $categories = @($answers.thirdParty.get_Keys())
+        InModuleScope TenantKeep.Posture -Parameters @{ Categories = $categories } {
+            param($Categories)
+            $covered = @{}
+            foreach ($c in (Import-PostureCheckCatalog).checks) {
+                $covered[[string]$c['id']] = @($c['coveredBy'])
+                foreach ($by in @($c['coveredBy'])) { ([string]$by).Split(':')[0] | Should -BeIn $Categories -Because "$($c['id']) could otherwise never be covered" }
+            }
+            foreach ($id in 'AZ-004', 'AZ-051') { $covered[$id] | Should -Be @('cspm:*') -Because "$id asks for a cloud security posture product, which an endpoint product is not" }
+            $covered['EP-035'] | Should -Be @('mdm:*', 'macMdm:*', 'edr:*')
+            $covered['EM-045'] | Should -Be @('email:*')
+            foreach ($id in 'AZ-003', 'AZ-052') { $covered[$id] | Should -BeNullOrEmpty -Because "$id asks for workload protection, which a posture product does not replace" }
+            $covered['PV-020'] | Should -BeNullOrEmpty -Because 'its alerts are wider than mail'
+            foreach ($id in 'DEV-010', 'DEV-028', 'EP-001', 'EP-003', 'EP-025', 'EP-036') { $covered[$id] | Should -Not -Contain 'edr:*' -Because "$id judges something an endpoint detection product does not do" }
+        }
+    }
+
+    It 'says of every command and pattern in a remediation or a narrative that it is code' {
+        InModuleScope TenantKeep.Posture {
+            foreach ($c in (Import-PostureCheckCatalog).checks) {
+                foreach ($text in @($c['steps']) + @([string]$c['narrative'])) {
+                    $rest = $text
+                    foreach ($code in @($c['code'] | Sort-Object Length -Descending)) { $rest = $rest.Replace([string]$code, '') }
+                    $rest | Should -Not -Match '[*_`\[\]~^$<>{|\\]|//|[A-Z][a-z]+-[A-Z]\w+ -\w' -Because "$($c['id']) has a command or a pattern that report.md would escape; list it in the check's code"
+                }
+            }
+        }
+    }
+
+    It 'refuses code that is in none of the check''s steps nor its narrative, and code that could end its own span' {
+        InModuleScope TenantKeep.Posture {
+            foreach ($bad in 'Set-Nothing', 'a`b') {
+                $dir = Join-Path $TestDrive "code-$([guid]::NewGuid().ToString('n'))"
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                $check = [ordered]@{ id = 'XX-001'; domain = 'identity'; title = 't'; severityDefault = 'Low'; license = @(); applicableWhen = @{}; coveredBy = @(); thresholds = @{}; evidence = @(); pass = 'true'; remediation = 'Run a`b now.'; learn = 'h'; deepLink = 'h'; narrative = 'n'; frameworks = @{}; code = @($bad) }
+                @{ domain = 'identity'; checks = @($check) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir 'identity.json')
+                { Import-PostureCheckCatalog -Path $dir } | Should -Throw "*XX-001*code*"
+            }
+        }
+    }
+
     It 'refuses a change that names a check the catalog does not have' {
         InModuleScope TenantKeep.Posture {
             $dir = Join-Path $TestDrive 'bad-changes'

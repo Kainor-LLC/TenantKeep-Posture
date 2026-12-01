@@ -1,0 +1,13 @@
+{
+  "item": "41062",
+  "breaks": "One Defender for Endpoint investigation has waited for approval for over a day.",
+  "edits": [
+    {
+      "file": "evidence/def-08-alerts-summary.json",
+      "path": [
+        "EndpointActionsWaiting"
+      ],
+      "set": 1
+    }
+  ]
+}

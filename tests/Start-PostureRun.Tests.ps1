@@ -477,6 +477,28 @@ Describe 'The child process hand-off' {
         }
     }
 
+    It 'starts a child whose module is in a folder with a quote of any kind in its name' {
+        # Not the real module: one of the same name, in a folder PowerShell would read a quote out of.
+        $folder = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-child o$([char]0x2019)b'rien $([guid]::NewGuid().ToString('n'))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        'function Invoke-PostureChildCollection { 7 }' | Set-Content -LiteralPath (Join-Path $folder 'TenantKeep.Posture.psm1')
+        New-ModuleManifest -Path (Join-Path $folder 'TenantKeep.Posture.psd1') -RootModule 'TenantKeep.Posture.psm1' -FunctionsToExport 'Invoke-PostureChildCollection'
+        try {
+            $code = InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder } {
+                $was = $script:ModuleRoot
+                try {
+                    $script:ModuleRoot = $Folder
+                    $p = Start-PostureChildCollection -Request @{ collectors = @('Exchange') } -NoWait -Confirm:$false
+                    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'the child did not end' }
+                    $p.ExitCode
+                }
+                finally { $script:ModuleRoot = $was }
+            }
+            $code | Should -Be 7
+        }
+        finally { Remove-Item -LiteralPath $folder -Recurse -Force }
+    }
+
     It 'the child side opens Graph and each named service with the tokens it was given, never a refresh token, and counts failures' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             $script:ChildCalls = [System.Collections.Generic.List[string]]::new()

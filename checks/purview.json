@@ -110,7 +110,7 @@
     {
       "id": "PV-003",
       "domain": "purview",
-      "title": "Auto-labeling policy in enforcement",
+      "title": "Auto-labeling policy in enforcement on SharePoint or OneDrive",
       "severityDefault": "Medium",
       "license": [
         "E5",
@@ -122,9 +122,9 @@
       "evidence": [
         "pv-01-autolabel-policies.json"
       ],
-      "pass": "facts.autoLabelPoliciesEnforced > 0",
+      "pass": "facts.autoLabelPoliciesEnforcedOnFiles > 0",
       "remediation": [
-        "Run an auto-labeling policy in simulation for the sensitive information types that matter (financial data, personal data, credentials) and review the matches.",
+        "Run an auto-labeling policy on SharePoint and OneDrive in simulation for the sensitive information types that matter (financial data, personal data, credentials) and review the matches.",
         "Promote it to enforcement."
       ],
       "effort": "M",
@@ -135,7 +135,7 @@
       },
       "learn": "https://learn.microsoft.com/purview/apply-sensitivity-label-automatically",
       "deepLink": "https://purview.microsoft.com/informationprotection/autolabeling",
-      "narrative": "Users label a fraction of what they create. Auto-labeling is how the taxonomy reaches the files already there. A policy left in simulation protects nothing.",
+      "narrative": "Users label a fraction of what they create. Auto-labeling is how the taxonomy reaches the files already there. A policy left in simulation protects nothing. A policy for mail alone labels no file.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.5.13",
@@ -148,7 +148,8 @@
         ],
         "zeroTrust": [
           "35019",
-          "35020"
+          "35020",
+          "35021"
         ]
       },
       "attack": [
@@ -828,6 +829,9 @@
         "In the Purview portal, open Information protection, then Sensitivity labels, and choose \"Turn on now\" where it offers to turn on labels for files in SharePoint and OneDrive.",
         "Or, in SharePoint Online PowerShell, run Set-SPOTenant -EnableAIPIntegration $true."
       ],
+      "code": [
+        "Set-SPOTenant -EnableAIPIntegration $true"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -846,6 +850,189 @@
       "references": {
         "zeroTrust": [
           "35005"
+        ]
+      }
+    },
+    {
+      "id": "PV-020",
+      "domain": "purview",
+      "title": "The built-in alert policies ORCA.242 names are on",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-07-alert-policies.json"
+      ],
+      "pass": "facts.airAlertPoliciesOff == 0",
+      "affected": "facts.airAlertPoliciesOff",
+      "remediation": [
+        "In the Defender portal, open Email & collaboration, Policies & rules, Alert policy.",
+        "Find each listed policy and turn it on. They are built in, so there is nothing to design.",
+        "If one was turned off because it was noisy, tune what feeds it (the report button, the anti-phishing and Safe Links policies) rather than the alert."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for users."
+      },
+      "learn": "https://learn.microsoft.com/defender-xdr/alert-policies#threat-management-alert-policies",
+      "deepLink": "https://security.microsoft.com/alertpoliciesv2",
+      "narrative": "Maester's ORCA.242 names fourteen built-in alerts, among them a click on a malicious link, a message a user reported and malware removed after delivery. Microsoft lists ten of them as starting an automated investigation in Defender for Office 365 Plan 2, which does not start while the alert is off; that investigation is what finds the other copies of the message and the mailbox rule a hijacked account set up. The other four start none, and still tell someone that something is wrong. On a tenant without Plan 2 the alerts it has still warn, and none of them starts an investigation. Only the alerts the tenant has are judged; the others come with plans it may not hold.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.16",
+        "cmmc": "SI.L2-3.14.6",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "ORCA.242"
+        ]
+      },
+      "attack": [
+        "T1566.001",
+        "T1566.002",
+        "T1114.003"
+      ]
+    },
+    {
+      "id": "PV-021",
+      "domain": "purview",
+      "title": "Azure Rights Management and internal licensing on",
+      "severityDefault": "Medium",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-15-irm-configuration.json"
+      ],
+      "pass": "facts.azureRmsEnabled && facts.internalRmsLicensingEnabled",
+      "remediation": [
+        "In Exchange Online PowerShell run Get-IRMConfiguration and look at AzureRMSLicensingEnabled and InternalLicensingEnabled.",
+        "If the Azure Rights Management service itself is off, activate it first, as the linked page says.",
+        "Then run Set-IRMConfiguration -AzureRMSLicensingEnabled $true -InternalLicensingEnabled $true. Test with Test-IRMConfiguration."
+      ],
+      "code": [
+        "Set-IRMConfiguration -AzureRMSLicensingEnabled $true -InternalLicensingEnabled $true"
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People can encrypt mail and open encrypted mail and files inside the organisation. Nothing else changes."
+      },
+      "learn": "https://learn.microsoft.com/purview/activate-rights-management-service",
+      "deepLink": "https://purview.microsoft.com/informationprotection",
+      "narrative": "Azure Rights Management is the service that does the encrypting behind sensitivity labels, encrypted mail and the rules that apply protection. With it off for Exchange, a label that encrypts cannot protect a message. With internal licensing off, people inside cannot work together on protected mail and files, and legal holds, eDiscovery and recovery cannot read what is encrypted. Internal licensing comes on with the service, so either one off is a choice someone made or an old tenant never changed.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.24",
+        "cmmc": "SC.L2-3.13.11",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35024",
+          "35025"
+        ]
+      }
+    },
+    {
+      "id": "PV-022",
+      "domain": "purview",
+      "title": "Sensitivity labels turned on for PDF files in SharePoint and OneDrive",
+      "severityDefault": "Low",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "spo-tenant-settings.json"
+      ],
+      "pass": "facts.spoPdfLabelsEnabled",
+      "remediation": [
+        "Turn on labels for Office files in SharePoint and OneDrive first, if they are off.",
+        "In SharePoint Online PowerShell run Set-SPOTenant -EnableSensitivityLabelforPDF $true."
+      ],
+      "code": [
+        "Set-SPOTenant -EnableSensitivityLabelforPDF $true"
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "PDF files in SharePoint and OneDrive can carry and show a label. Nothing changes on files without one."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels-sharepoint-onedrive-files#adding-support-for-pdf",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labels",
+      "narrative": "Labels on files in SharePoint and OneDrive cover Office files. PDF is a switch of its own, off by default. While it is off, the contract, drawing or statement someone exported to PDF cannot be labelled in the browser, shows no label, and auto-labeling passes it over.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.13",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35006"
+        ]
+      }
+    },
+    {
+      "id": "PV-023",
+      "domain": "purview",
+      "title": "Document libraries may have a default sensitivity label",
+      "severityDefault": "Low",
+      "license": [
+        "E5",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "spo-tenant-settings.json"
+      ],
+      "pass": "!facts.spoLibraryDefaultLabelDisabled",
+      "remediation": [
+        "In SharePoint Online PowerShell run Set-SPOTenant -DisableDocumentLibraryDefaultLabeling $false.",
+        "Then set a default label on the libraries whose files all have the same sensitivity."
+      ],
+      "code": [
+        "Set-SPOTenant -DisableDocumentLibraryDefaultLabeling $false"
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes until a library is given a default label. New files saved there then take it."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels-sharepoint-default-label",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labels",
+      "narrative": "A default label on a document library gives every new file there a label without anyone choosing one, the simplest way to protect a place where everything is equally sensitive. The tenant has turned the feature off, so no site can use it. The check asks only that the feature is available, which it is unless someone turned it off.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.13",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35008"
         ]
       }
     }

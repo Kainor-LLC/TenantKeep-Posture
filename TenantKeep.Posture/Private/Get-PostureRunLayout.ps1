@@ -16,14 +16,20 @@ function Get-PostureRunLayout {
     [OutputType([hashtable])]
     param([Parameter(Mandatory)] [string] $Folder)
 
-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Folder).TrimEnd([System.IO.Path]::DirectorySeparatorChar, '/')
+    # Every evidence read and journal line asks for the layout, so no cmdlets: Test-Path reads a folder's contents to
+    # say it is there, tens of milliseconds where a folder above holds thousands of files. The path methods are the
+    # session state's, which Join-Path and Split-Path call.
+    $paths = $ExecutionContext.SessionState.Path
+    $full = $paths.GetUnresolvedProviderPathFromPSPath($Folder).TrimEnd([System.IO.Path]::DirectorySeparatorChar, '/')
+    $parent = $(if ($full -and $paths.ParseChildName($full) -eq 'evidence') { $paths.ParseParent($full, $null) })
+    if (-not $full -or $parent -eq '') { throw "A run folder cannot be at the root of the file system: $Folder" }
     $root = $null
-    if ((Split-Path $full -Leaf) -eq 'evidence' -and (Test-Path -LiteralPath (Join-Path (Split-Path $full -Parent) 'logs') -PathType Container)) { $root = Split-Path $full -Parent }
-    elseif ((Test-Path -LiteralPath (Join-Path $full 'evidence') -PathType Container) -and (Test-Path -LiteralPath (Join-Path $full 'logs') -PathType Container)) { $root = $full }
+    if ($parent -and [System.IO.Directory]::Exists($paths.Combine($parent, 'logs'))) { $root = $parent }
+    elseif ([System.IO.Directory]::Exists($paths.Combine($full, 'evidence')) -and [System.IO.Directory]::Exists($paths.Combine($full, 'logs'))) { $root = $full }
     if ($root) {
-        return @{ layout = 'folders'; root = $root; evidence = (Join-Path $root 'evidence'); errors = (Join-Path $root 'errors'); logs = (Join-Path $root 'logs'); affected = (Join-Path $root 'affected') }
+        return @{ layout = 'folders'; root = $root; evidence = $paths.Combine($root, 'evidence'); errors = $paths.Combine($root, 'errors'); logs = $paths.Combine($root, 'logs'); affected = $paths.Combine($root, 'affected') }
     }
-    return @{ layout = 'flat'; root = $full; evidence = $full; errors = $full; logs = $full; affected = (Join-Path $full 'affected') }
+    return @{ layout = 'flat'; root = $full; evidence = $full; errors = $full; logs = $full; affected = $paths.Combine($full, 'affected') }
 }
 
 function New-PostureRunFolder {
@@ -118,8 +124,10 @@ TenantKeep Posture run
   errors/         What could not be read and why. The report's Run Health page explains it in plain words.
   logs/           The console transcript, the run plan (run.json), the check results (checks.json).
 
-Collect again only what failed:   Resume-PostureRun
+Collect again only what failed:   {resume}
 Nothing here was written to the tenant. Keep this folder private: the evidence names people, devices and settings.
 '@
+    # ~ for the home folder, as in the report beside it: the cmdlet reads it, and the folder names the operator's account.
+    $text = $text.Replace('{resume}', (ConvertTo-PostureTildePath -Text (Get-PostureResumeCommand -Folder $Layout.root)))
     [System.IO.File]::WriteAllText($path, $text, [System.Text.UTF8Encoding]::new($false))
 }

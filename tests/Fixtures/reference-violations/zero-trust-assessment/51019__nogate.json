@@ -1,0 +1,16 @@
+{
+  "item": "51019",
+  "breaks": "The iOS policy asks for neither a PIN nor work credentials.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-access.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "PinRequired"
+      ],
+      "set": false
+    }
+  ]
+}

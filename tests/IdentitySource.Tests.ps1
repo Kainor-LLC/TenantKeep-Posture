@@ -77,7 +77,7 @@ Describe 'Users and groups managed in AD or in Entra' {
         $r = & $script:Checks $d
         $r.by['HY-032'].status | Should -Be 'fail'
         $r.by['HY-033'].status | Should -Be 'notEvaluated'
-        $r.by['HY-033'].reason | Should -Match 'Resume-PostureRun -Collector Entra'
+        $r.by['HY-033'].reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Entra"
     }
 
     It 'is not applicable to a cloud-only tenant' {

@@ -238,12 +238,17 @@ function Get-PostureLicenseAdvice {
         return $count
     }
 
+    # The suite held was bought without Teams (the suites with requiresBase are those), and a move to one with Teams
+    # brings back what the tenant chose to leave out: it is told of one only after everything else that covers the goals.
+    $withoutTeams = $null -ne $mainSuite -and $mainSuite.Contains('requiresBase') -and @($mainSuite.requiresBase).Count -gt 0
+    $bringsTeams = { param($suite) [int]($withoutTeams -and $null -ne $suite -and -not $suite.Contains('requiresBase')) }
+
     # Step one: every combination that works. Step two: the one to recommend.
     $made = [System.Collections.Generic.List[object]]::new()
     $addPlan = {
         param([string] $Kind, $Suite, $Items, $Replaced, $Kept, [decimal] $Cost)
         $all = @(@($Suite) + @($Items) | Where-Object { $_ })
-        $made.Add(@{ kind = $Kind; suite = $Suite; items = @($Items); replaced = @($Replaced | Where-Object { $_ }); kept = @($Kept | Where-Object { $_ }); cost = $Cost; unasked = $(if ($Kind -eq 'suite' -and $Suite) { [int](& $unaskedOf $Suite) } else { 0 }); count = $all.Count; kindOrder = $(if ($Kind -eq 'suite') { 1 } else { 0 }); overlap = (& $overlapCount $all); order = $made.Count })
+        $made.Add(@{ kind = $Kind; teams = (& $bringsTeams $Suite); suite = $Suite; items = @($Items); replaced = @($Replaced | Where-Object { $_ }); kept = @($Kept | Where-Object { $_ }); cost = $Cost; unasked = $(if ($Kind -eq 'suite' -and $Suite) { [int](& $unaskedOf $Suite) } else { 0 }); count = $all.Count; kindOrder = $(if ($Kind -eq 'suite') { 1 } else { 0 }); overlap = (& $overlapCount $all); order = $made.Count })
     }
     if ($groups.Count) {
         $addOnly = & $coverAll @($have) $groups $OwnedSku $false
@@ -271,6 +276,7 @@ function Get-PostureLicenseAdvice {
     foreach ($m in $made) {
         $better = $(
             if ($null -eq $top) { $true }
+            elseif ($m.teams -ne $top.teams) { $m.teams -lt $top.teams }
             elseif ($usePrice -and $m.cost -ne $top.cost) { $m.cost -lt $top.cost }
             elseif ($m.unasked -ne $top.unasked) { $m.unasked -lt $top.unasked }
             elseif ($m.count -ne $top.count) { $m.count -lt $top.count }
@@ -334,7 +340,7 @@ function Get-PostureLicenseAdvice {
         $keyOf = { param($m) (@(@($m.suite) + @($m.items) | Where-Object { $_ } | ForEach-Object { [string]$_.sku } | Sort-Object) -join '+') }
         $seenPlan = [System.Collections.Generic.HashSet[string]]::new()
         $null = $seenPlan.Add((& $keyOf $top))
-        $others = @($made | Where-Object { -not [object]::ReferenceEquals($_, $top) -and $_.count -le ($top.count + 3) -and ($_.kind -ne 'suite' -or (& $closesAGap $_.suite)) } | Sort-Object { $_.unasked }, { $_.count }, { $_.kindOrder }, { $_.overlap }, { $_.order })
+        $others = @($made | Where-Object { -not [object]::ReferenceEquals($_, $top) -and $_.count -le ($top.count + 3) -and ($_.kind -ne 'suite' -or (& $closesAGap $_.suite)) } | Sort-Object { $_.teams }, { $_.unasked }, { $_.count }, { $_.kindOrder }, { $_.overlap }, { $_.order })
         $alternatives = @(foreach ($m in $others) { if ($seenPlan.Add((& $keyOf $m))) { $other = (& $describe $m).card; if (@($other.noLonger).Count -eq 0) { $other } } }) | Select-Object -First 2
     }
 
@@ -387,7 +393,9 @@ function Get-PostureLicensePageData {
     .SYNOPSIS
         What templates/licensing.js needs to run the advisor in the page: the licensing data in the order the
         PowerShell reads it, the features owned, the vendors, the seats and the profile's goals. No price is in it:
-        the page chooses on function alone. Nor is a licence's verify note, which is for whoever keeps the data.
+        the page chooses on function alone, and functionOnly says that the report's recommendation was chosen with
+        prices (-Record, which the advisor filled), so the page tells the reader when it works an answer out again.
+        Nor is a licence's verify note, which is for whoever keeps the data.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -396,17 +404,19 @@ function Get-PostureLicensePageData {
         [System.Collections.IDictionary] $ThirdParty = @{},
         [int] $Seats = 0,
         [string[]] $Goal = @(),
-        [string[]] $OwnedSku = @()
+        [string[]] $OwnedSku = @(),
+        [System.Collections.IDictionary] $Record = @{}
     )
     $ld = Get-PostureLicensingData
     return [ordered]@{
-        features   = @($ld.features.Values | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; kind = $(if ($_.Contains('kind')) { $_.kind } else { 'security' }); coveredBy = $(if ($_.Contains('coveredBy')) { $_.coveredBy } else { $null }); requires = @($(if ($_.Contains('requires')) { $_.requires })) } })
-        bundles    = @($ld.bundles | ForEach-Object { [ordered]@{ sku = $_.sku; name = $_.name; kind = $_.kind; features = @($_.features); companion = [bool]($_.Contains('companion') -and $_.companion); seatCap = $(if ($_.Contains('seatCap')) { [int]$_.seatCap } else { $null }); requiresBase = @($(if ($_.Contains('requiresBase')) { $_.requiresBase })); madeOf = @($(if ($_.Contains('madeOf')) { $_.madeOf })) } })
-        goals      = @($ld.goals | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; core = [bool]$_.core; needs = @($_.needs | ForEach-Object { , @($_) }) } })
-        owned      = @($Owned)
-        thirdParty = $ThirdParty
-        seats      = $Seats
-        goalIds    = @($Goal)
-        ownedSkus  = @($OwnedSku)
+        features     = @($ld.features.Values | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; kind = $(if ($_.Contains('kind')) { $_.kind } else { 'security' }); coveredBy = $(if ($_.Contains('coveredBy')) { $_.coveredBy } else { $null }); requires = @($(if ($_.Contains('requires')) { $_.requires })) } })
+        bundles      = @($ld.bundles | ForEach-Object { [ordered]@{ sku = $_.sku; name = $_.name; kind = $_.kind; features = @($_.features); companion = [bool]($_.Contains('companion') -and $_.companion); seatCap = $(if ($_.Contains('seatCap')) { [int]$_.seatCap } else { $null }); requiresBase = @($(if ($_.Contains('requiresBase')) { $_.requiresBase })); madeOf = @($(if ($_.Contains('madeOf')) { $_.madeOf })) } })
+        goals        = @($ld.goals | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; core = [bool]$_.core; needs = @($_.needs | ForEach-Object { , @($_) }) } })
+        owned        = @($Owned)
+        thirdParty   = $ThirdParty
+        seats        = $Seats
+        goalIds      = @($Goal)
+        ownedSkus    = @($OwnedSku)
+        functionOnly = [string]$Record['mode'] -eq 'priced'
     }
 }

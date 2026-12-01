@@ -1,0 +1,24 @@
+{
+  "item": "35021",
+  "breaks": "The only policy in enforcement is for mail alone, and the one on files runs as a simulation.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-autolabel-policies.json",
+      "path": [
+        0,
+        "Workload"
+      ],
+      "set": "Exchange"
+    },
+    {
+      "file": "evidence/pv-01-autolabel-policies.json",
+      "path": [],
+      "append": {
+        "Name": "Financial data in files",
+        "Enabled": true,
+        "Mode": "TestWithoutNotifications",
+        "Workload": "SharePoint, OneDriveForBusiness"
+      }
+    }
+  ]
+}

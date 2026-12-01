@@ -78,6 +78,8 @@ Describe 'Company information: reserved names only' {
         @{ Text = 'contact: security@kainor.com, admin@contoso.com, a@b.example' }
         @{ Text = 'Co-Authored-By: Someone <12345+someone@users.noreply.github.com>' }
         @{ Text = 'uses: actions/checkout@v4.1.0' }
+        @{ Text = "`$package['resourceRoleScopes@odata.nextLink'] = 'https://graph.microsoft.com/v1.0/next'" }
+        @{ Text = '"@odata.type": "#microsoft.graph.user", "members@odata.bind": [], "users@odata.count": 2' }
         @{ Text = 'Organization contoso.onmicrosoft.com, site https://contoso-admin.sharepoint.com and https://fernquilldemo-my.sharepoint.com' }
         @{ Text = '$metadata = Invoke-RestMethod -Uri "https://login.microsoftonline.com/$Tenant.onmicrosoft.com/v2.0/.well-known/openid-configuration"' }
         @{ Text = 'Connect-PnPOnline -Url https://$short-admin.sharepoint.com and "https://$($session[''tenantName''])-admin.sharepoint.com"' }
@@ -89,6 +91,23 @@ Describe 'Company information: reserved names only' {
     It 'refuses a mail domain that is not reserved' {
         $hits = @(Test-PostureStagedContent -Path 'samples/users.json' -Content ('"mail": "dana@woodgrove' + '-bank.com"'))   # posture:allow-secret
         $hits.Rule | Should -Be 'mail domain not on the allow list'
+        $hits.Text | Should -Be ('woodgrove' + '-bank.com')
+    }
+
+    It 'refuses an address that only looks like one of Microsoft''s JSON annotations: <Domain>' -ForEach @(
+        @{ Domain = 'odata.nextLink.woodgrove' + '-bank.com' }
+        @{ Domain = 'odata.nextlink' }
+        @{ Domain = 'odata.' + 'company' }
+        @{ Domain = 'mail.odata.type' }
+        @{ Domain = 'odata.id' }
+    ) {
+        $hits = @(Test-PostureStagedContent -Path 'samples/users.json' -Content "dana@$Domain")
+        $hits.Rule | Should -Be 'mail domain not on the allow list'
+        $hits.Text | Should -Be $Domain
+    }
+
+    It 'refuses an address beside an annotation on the same line' {
+        $hits = @(Test-PostureStagedContent -Path 'samples/users.json' -Content ('"members@odata.bind": ["dana@woodgrove' + '-bank.com"]'))   # posture:allow-secret
         $hits.Text | Should -Be ('woodgrove' + '-bank.com')
     }
 
@@ -177,9 +196,15 @@ Describe 'Company information: the local deny list' {
         ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
     }
 
-    It 'scans a commit message and leaves out the comment lines' {
+    It 'scans a commit message, lines that start with # included' {
         @(Test-PostureCommitMessage -Message "Fix the sample`n`nSeen live on Woodgrove Bank." -Deny $script:Deny).Count | Should -Be 1
-        @(Test-PostureCommitMessage -Message "Fix the sample`n# Woodgrove Bank is only in git's comment`n" -Deny $script:Deny) | Should -BeNullOrEmpty
+        # git keeps such a line in a commit made with -m, and the hook cannot tell that from one git strips.
+        $hash = @(Test-PostureCommitMessage -Message "Fix the sample`n`n# Seen live on Woodgrove Bank`n" -Deny $script:Deny)
+        $hash.Count | Should -Be 1
+        $hash[0].Line | Should -Be 3
+        $secret = @(Test-PostureCommitMessage -Message ("Fix the sample`n#-----BEGIN " + 'PRIVATE KEY-----') -Deny $null)
+        $secret.Count | Should -Be 1
+        $secret[0].Rule | Should -Be 'private key block'
         @(Test-PostureCommitMessage -Message "Fix the sample`n`nCo-Authored-By: Someone <12345+someone@users.noreply.github.com>" -Deny $script:Deny) | Should -BeNullOrEmpty
     }
 }
@@ -494,6 +519,15 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
             $r = Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $script:Message }
             $r.Code | Should -Be 1
             $r.Printed | Should -Match 'committer'
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'refuses a message for a line that starts with #, as git commit -m hands it over' {
+            $repo = Initialize-ThrowawayRepo 'message-hash-line'
+            $hash = Join-Path $TestDrive 'HASH_MSG'
+            Set-Content -LiteralPath $hash -Value "An ordinary message`n`n# Seen live on Woodgrove Bank"
+            $r = Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $hash }
+            $r.Code | Should -Be 1
             $r.Printed | Should -Not -Match '(?i)woodgrove'
         }
 

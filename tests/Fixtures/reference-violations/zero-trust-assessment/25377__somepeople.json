@@ -1,0 +1,17 @@
+{
+  "item": "25377",
+  "breaks": "The tenant restrictions default blocks a group of users and not all of them.",
+  "edits": [
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "tenantRestrictions",
+        "usersAndGroups",
+        "targets",
+        0,
+        "target"
+      ],
+      "set": "00000000-0000-4000-8000-00000000ab02"
+    }
+  ]
+}

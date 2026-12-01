@@ -104,7 +104,9 @@ function Invoke-PostureStep {
     }
     catch {
         # One line per failure in errors.txt, whatever the exception text contains.
-        $message = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
+        # A command that names the run's folder is recorded as {run} (errors.jsonl, the journal): the run can be
+        # reported on from another folder, under another home folder, and the report fills in the one it is in.
+        $message = ConvertTo-PostureUnresolvedCommand -Text (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim() -Folder $Folder
         if ($message.Length -gt 600) {
             # Never inside the home folder, nor between it and the separator after it: what is left is no path the
             # report can write as ~ (ConvertTo-PostureTildePath), and it names the operator's account. The cut moves
@@ -123,8 +125,10 @@ function Invoke-PostureStep {
             $message = $message.Substring(0, $cut) + '...'
         }
         Write-Verbose "$Label failed at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())`n$($_.ScriptStackTrace)"
-        Write-Warning "$Label failed: $message"
-        Invoke-PostureFolderLock -Folder $Folder -Script { Add-Content -Path (Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt') -Value "$Label :: $message" }
+        # What is read here, the warning and errors.txt, names the folder.
+        $shown = Resolve-PostureResumeCommand -Text $message -Folder $Folder
+        Write-Warning "$Label failed: $shown"
+        Invoke-PostureFolderLock -Folder $Folder -Script { Add-Content -Path (Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt') -Value "$Label :: $shown" }
         # Where it stopped and the request it was making, for whoever is asked to look (Get-PostureSupportDetail).
         $where = @(([string]$_.ScriptStackTrace) -split "`n" | Where-Object { $_ } | Select-Object -First 4 | ForEach-Object { $_.Trim().Replace([string]$script:ModuleRoot, '<module>') })
         Write-PostureStepFailure -Folder $Folder -Label $Label -Message $message -Where $where -Request ([string]$script:PostureLastCall) -Confirm:$false

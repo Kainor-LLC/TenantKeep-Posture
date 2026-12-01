@@ -156,7 +156,7 @@ function Get-PostureCollaborationFact {
         # CL-022: people who sign in with a one-time code are asked for a new one after so many days. A collection
         # from before 2026-11-23 did not save the two settings.
         $codeRequired = & $v $spo 'EmailAttestationRequired'; $codeDays = & $v $spo 'EmailAttestationReAuthDays'
-        if ($null -eq $codeRequired) { if ($facts.externalSharingToNewPeople) { $notEvaluated['CL-022'] = 'spo-tenant-settings.json was collected before TenantKeep read the verification code settings. Collect SharePoint again (Resume-PostureRun -Collector SharePoint).' } }
+        if ($null -eq $codeRequired) { if ($facts.externalSharingToNewPeople) { $notEvaluated['CL-022'] = "spo-tenant-settings.json was collected before TenantKeep read the verification code settings. Collect SharePoint again ($(Get-PostureResumeCommand -Collector SharePoint))." } }
         else {
             $facts.verificationCodeReauthRequired = [bool]($codeRequired -eq $true)
             $facts.verificationCodeReauthDays = $(if ($null -ne $codeDays) { [int]$codeDays } else { $null })

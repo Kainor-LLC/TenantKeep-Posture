@@ -45,7 +45,8 @@
         "CA-016",
         "EM-017",
         "CA-018",
-        "EM-042"
+        "EM-042",
+        "CA-038"
       ],
       "needs": [
         {
@@ -74,7 +75,8 @@
         "AU-013",
         "AU-014",
         "AU-015",
-        "AU-016"
+        "AU-016",
+        "AU-017"
       ],
       "needs": [
         {
@@ -113,6 +115,7 @@
         "ID-004",
         "ID-006",
         "ID-007",
+        "ID-080",
         "ID-023",
         "GV-002",
         "GV-006",
@@ -130,7 +133,12 @@
         "ID-058",
         "ID-059",
         "ID-061",
-        "ID-062"
+        "ID-062",
+        "ID-063",
+        "ID-064",
+        "DEV-047",
+        "ID-081",
+        "ID-082"
       ],
       "needs": [
         {
@@ -156,7 +164,9 @@
         "CA-024",
         "CA-025",
         "CA-033",
-        "CA-034"
+        "CA-034",
+        "CA-036",
+        "CA-039"
       ],
       "needs": [],
       "after": []
@@ -184,7 +194,14 @@
         "ID-044",
         "ID-045",
         "ID-046",
-        "GV-012"
+        "GV-012",
+        "ID-070",
+        "ID-071",
+        "ID-074",
+        "ID-076",
+        "ID-077",
+        "ID-078",
+        "ID-079"
       ],
       "needs": [],
       "after": []
@@ -198,12 +215,15 @@
         "ID-013",
         "ID-020",
         "ID-021",
+        "ID-072",
         "ID-022",
         "GV-003",
         "GV-004",
         "ID-033",
         "ID-039",
-        "ID-042"
+        "ID-042",
+        "ID-075",
+        "GV-013"
       ],
       "needs": [],
       "after": []
@@ -238,7 +258,12 @@
         "GV-001",
         "GV-005",
         "GV-011",
-        "HY-024"
+        "HY-024",
+        "GV-014",
+        "HY-042",
+        "GV-015",
+        "GV-016",
+        "GV-017"
       ],
       "needs": [],
       "after": []
@@ -249,13 +274,16 @@
       "what": "Sign-in, audit and activity logs kept and sent somewhere that is watched.",
       "checks": [
         "ID-014",
+        "ID-073",
         "OP-001",
         "PV-001",
         "EM-019",
         "AZ-006",
         "AZ-027",
         "PV-012",
-        "PV-013"
+        "PV-013",
+        "PV-020",
+        "DEV-048"
       ],
       "needs": [],
       "after": []
@@ -291,6 +319,7 @@
         "DEV-024",
         "HY-004",
         "HY-034",
+        "HY-036",
         "DEV-038"
       ],
       "needs": [],
@@ -316,7 +345,10 @@
         "DEV-022",
         "DEV-023",
         "DEV-036",
-        "DEV-039"
+        "DEV-039",
+        "DEV-041",
+        "DEV-044",
+        "DEV-046"
       ],
       "needs": [],
       "after": []
@@ -355,7 +387,8 @@
         "CA-021",
         "CA-022",
         "CA-023",
-        "CA-029"
+        "CA-029",
+        "CA-037"
       ],
       "needs": [
         {
@@ -396,7 +429,7 @@
     {
       "id": "PJ-019",
       "name": "Device hardening",
-      "what": "Security baselines, firewall, SmartScreen, macro blocking, update deadlines and a managed local administrator password.",
+      "what": "Security baselines, firewall, SmartScreen, macro blocking, application control, update deadlines and a managed local administrator password.",
       "checks": [
         "EP-001",
         "EP-003",
@@ -413,7 +446,11 @@
         "DEV-033",
         "DEV-034",
         "DEV-035",
-        "DEV-040"
+        "DEV-040",
+        "EP-036",
+        "DEV-042",
+        "DEV-043",
+        "DEV-045"
       ],
       "needs": [
         {
@@ -426,7 +463,7 @@
     {
       "id": "PJ-020",
       "name": "Defender for Endpoint",
-      "what": "Every device onboarded with antivirus, tamper protection and network protection on, device risk fed into compliance, and open vulnerabilities and incidents worked.",
+      "what": "Every device onboarded with antivirus, tamper protection and network protection on, device risk fed into compliance, and open vulnerabilities, incidents and alerts worked.",
       "checks": [
         "EP-005",
         "EP-006",
@@ -437,6 +474,8 @@
         "EP-023",
         "EP-024",
         "EP-025",
+        "EP-037",
+        "EP-038",
         "DEV-012",
         "DEV-015",
         "EP-026",
@@ -446,7 +485,10 @@
         "EP-030",
         "EP-031",
         "EP-035",
-        "DEV-037"
+        "DEV-037",
+        "EP-041",
+        "EP-042",
+        "EP-043"
       ],
       "needs": [
         {
@@ -504,7 +546,9 @@
       "what": "App protection for work apps on phones, with jailbroken and rooted devices blocked.",
       "checks": [
         "EP-018",
-        "UX-018"
+        "UX-018",
+        "EP-039",
+        "EP-040"
       ],
       "needs": [],
       "after": []
@@ -546,7 +590,9 @@
         "EM-035",
         "EM-036",
         "EM-037",
-        "EM-041"
+        "EM-041",
+        "EM-045",
+        "EM-048"
       ],
       "needs": [],
       "after": [
@@ -576,7 +622,9 @@
         "EM-031",
         "EM-033",
         "EM-038",
-        "EM-039"
+        "EM-039",
+        "EM-046",
+        "EM-047"
       ],
       "needs": [],
       "after": [
@@ -659,7 +707,10 @@
         "PV-016",
         "PV-017",
         "PV-018",
-        "PV-019"
+        "PV-019",
+        "PV-021",
+        "PV-022",
+        "PV-023"
       ],
       "needs": [],
       "after": []
@@ -754,7 +805,9 @@
         "HY-027",
         "HY-028",
         "HY-029",
-        "HY-030"
+        "HY-030",
+        "HY-037",
+        "HY-043"
       ],
       "needs": [],
       "after": []
@@ -770,7 +823,12 @@
         "HY-021",
         "HY-022",
         "HY-032",
-        "HY-033"
+        "HY-033",
+        "HY-035",
+        "HY-038",
+        "HY-039",
+        "HY-040",
+        "HY-041"
       ],
       "needs": [],
       "after": []
@@ -788,7 +846,8 @@
         "AZ-010",
         "AZ-023",
         "AZ-025",
-        "AZ-029"
+        "AZ-029",
+        "AZ-054"
       ],
       "needs": [],
       "after": []
@@ -831,6 +890,7 @@
         "AZ-034",
         "AZ-035",
         "AZ-036",
+        "AZ-053",
         "AZ-037",
         "AZ-038"
       ],
@@ -871,7 +931,9 @@
         "NET-022",
         "NET-023",
         "NET-024",
-        "NET-025"
+        "NET-025",
+        "NET-026",
+        "NET-027"
       ],
       "needs": [],
       "after": []

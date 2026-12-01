@@ -246,7 +246,7 @@ function Get-PostureChartData {
         $out.networkProfiles = [ordered]@{
             rows     = @(
                 [ordered]@{ label = 'Microsoft 365 traffic'; on = (& $flag 'microsoftProfileEnabled'); detail = 'compliant network check and tenant restrictions' }
-                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = "$(if ($nw.Contains('webFilteringPolicies')) { [int]$nw['webFilteringPolicies'] } else { 0 }) web filtering policy(ies)" }
+                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = "$(if (-not $nw.Contains('webFilteringPolicies')) { '0 web filtering policy(ies)' } elseif ($null -eq $nw['webFilteringPolicies']) { 'web filtering policies not known' } else { "$([int]$nw['webFilteringPolicies']) web filtering policy(ies)" })" }
                 [ordered]@{ label = 'Private apps'; on = (& $flag 'privateProfileEnabled'); detail = 'Private Access in place of a VPN' }
                 [ordered]@{ label = 'Original source address'; on = (& $flag 'signalingEnabled'); detail = 'Conditional Access sees the real IP' }
             )
@@ -340,7 +340,7 @@ function Get-PostureChartData {
         $mine = [Math]::Round(100 * (& $num (& $v $ss 'CurrentScore')) / (& $num (& $v $ss 'MaxScore')))
         $items = @([ordered]@{ label = 'This tenant'; value = $mine; tone = 'c1' })
         foreach ($a in @(& $v $ss 'AverageComparativeScores' | Where-Object { $_ })) { $items += [ordered]@{ label = $(switch ([string](& $v $a 'Basis')) { 'AllTenants' { 'All tenants (average)' } 'TotalSeats' { 'Tenants of a similar size' } default { [string](& $v $a 'Basis') } }); value = [Math]::Round((& $num (& $v $a 'AverageScore'))); tone = 'na' } }
-        $out.secureScore = [ordered]@{ item = $items; takeaway = "Microsoft Secure Score $mine% (verify: Microsoft's averages read as percentages)." }
+        $out.secureScore = [ordered]@{ item = $items; takeaway = "Microsoft Secure Score $mine%." }   # (verify) that Microsoft's averages are percentages
     }
     $g = [ordered]@{ 'Last 30 days' = 0; '31 to 90 days' = 0; 'Over 90 days' = 0; 'Never signed in' = 0 }
     $guestCount = @{ n = 0 }

@@ -1,0 +1,25 @@
+{
+  "item": "MT.1087",
+  "breaks": "A device reached from public addresses has an exploitable high CVE.",
+  "edits": [
+    {
+      "file": "evidence/def-09-exposed-devices.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "DeviceName": "ws-0007",
+          "MaxEpssScore": 0.4,
+          "MaxCvssScore": 9.8,
+          "CveList": [
+            "CVE-2026-0001"
+          ],
+          "PublicOpenPortList": [
+            3389
+          ]
+        }
+      ]
+    }
+  ]
+}

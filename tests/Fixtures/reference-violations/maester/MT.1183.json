@@ -1,0 +1,14 @@
+{
+  "item": "MT.1183",
+  "breaks": "The bypass for onPremisesObjectIdentifier updates is on.",
+  "edits": [
+    {
+      "file": "evidence/01-onprem-sync-features.json",
+      "path": [
+        "features",
+        "allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

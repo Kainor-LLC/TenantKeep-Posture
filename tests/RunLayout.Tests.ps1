@@ -40,6 +40,31 @@ Describe 'Run folders' {
         }
     }
 
+    It 'takes a folder for a run only when both its folders are there, however the path is written' {
+        InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+            param($root)
+            $l = New-PostureRunFolder -OutRoot $root -Name 'Run [1]' -Confirm:$false
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            foreach ($path in "$($l.root)$sep", (Join-Path $l.evidence ''), (Join-Path $l.root 'logs' '..' 'evidence')) {
+                $a = Get-PostureRunLayout -Folder $path
+                foreach ($part in 'root', 'evidence', 'errors', 'logs', 'affected') { $a.$part | Should -Be (Get-PostureRunLayout -Folder $l.root).$part -Because "$part of $path" }
+                $a.layout | Should -Be 'folders'
+            }
+            $half = Join-Path $root 'half'; New-Item -ItemType Directory -Path (Join-Path $half 'evidence') -Force | Out-Null
+            (Get-PostureRunLayout -Folder $half).layout | Should -Be 'flat' -Because 'there is no logs folder'
+            (Get-PostureRunLayout -Folder (Join-Path $half 'evidence')).root | Should -Be (Join-Path $half 'evidence')
+            Set-Content -LiteralPath (Join-Path $half 'logs') -Value 'a file'
+            (Get-PostureRunLayout -Folder $half).layout | Should -Be 'flat' -Because 'logs is a file'
+            (Get-PostureRunLayout -Folder (Join-Path $half 'evidence')).layout | Should -Be 'flat'
+        }
+    }
+
+    It 'refuses the root of the file system, and an evidence folder in it' -Skip:$IsWindows {
+        InModuleScope TenantKeep.Posture {
+            foreach ($path in '/', '/evidence') { { Get-PostureRunLayout -Folder $path } | Should -Throw "*at the root of the file system: $path" }
+        }
+    }
+
     It 'orders runs by when they started, whatever they are called, and finds the previous run of the same tenant' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = (Join-Path $script:Root 'ordered') } {
             param($root)

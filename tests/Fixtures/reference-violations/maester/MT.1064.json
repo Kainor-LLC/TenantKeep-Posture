@@ -1,0 +1,13 @@
+{
+  "item": "MT.1064",
+  "breaks": "Anyone in the tenant can create a management group.",
+  "edits": [
+    {
+      "file": "evidence/az-01-management-group-settings.json",
+      "path": [
+        "RequireAuthorizationForGroupCreation"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -160,14 +160,23 @@ Describe 'Get-PostureEmailFact' {
         BeforeAll {
             # Outbound spam policies as the collector writes them: the mode is the enum's name, a string.
             $script:ForwardCase = {
-                param([string] $Name, [object[]] $Policies)
+                param([string] $Name, [object[]] $Policies, $Rules = $null)
                 $d = Join-Path $script:Root "fwd-$Name"
                 & $script:Write $d 'exo-02-accepted-domains' @()
                 & $script:Write $d 'exo-04-outbound-spam' $Policies
+                if ($null -ne $Rules) { & $script:Write $d 'exo-04-outbound-spam-rules' @($Rules) }
                 InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
                 $facts = & $script:Facts $d
-                $result = @((Invoke-PostureChecks -Evidence $d -Domain email -PassThru).results | Where-Object { $_.id -eq 'EM-008' })[0]
-                @{ facts = $facts; result = $result }
+                $results = @((Invoke-PostureChecks -Evidence $d -Domain email -PassThru).results)
+                @{ facts = $facts; result = @($results | Where-Object { $_.id -eq 'EM-008' })[0]; em022 = @($results | Where-Object { $_.id -eq 'EM-022' })[0] }
+            }
+            # A policy, and the rule that applies one, as the collector writes them. A test changes what it is about.
+            $script:Policy = { param([string] $Name, [string] $Mode, [bool] $IsDefault = $false) @{ Name = $Name; IsDefault = $IsDefault; AutoForwardingMode = $Mode } }
+            $script:SpamRule = {
+                param([string] $Policy, [string] $State = 'Enabled', [hashtable] $Set = @{})
+                $r = @{ Name = "$Policy rule"; State = $State; HostedOutboundSpamFilterPolicy = $Policy; From = @('finance@contoso.example'); FromMemberOf = @(); SenderDomainIs = $null; ExceptIfFrom = @(); ExceptIfFromMemberOf = @(); ExceptIfSenderDomainIs = @() }
+                foreach ($k in $Set.get_Keys()) { if ($null -eq $Set[$k]) { $r.Remove($k) } else { $r[$k] = $Set[$k] } }
+                $r
             }
         }
 
@@ -179,14 +188,140 @@ Describe 'Get-PostureEmailFact' {
         }
 
         It 'fails on On, naming the policy' {
-            $r = & $script:ForwardCase 'on' @(@{ Name = 'Default'; AutoForwardingMode = 'Off' }, @{ Name = 'Allow forward for finance'; AutoForwardingMode = 'On' })
+            $r = & $script:ForwardCase 'on' @((& $script:Policy 'Default' 'Off' $true), (& $script:Policy 'Allow forward for finance' 'On')) @(& $script:SpamRule 'Allow forward for finance')
             $r.result.status | Should -Be 'fail'
             @($r.result.affected.name) | Should -Be @('Allow forward for finance')
-            $r.result.affected[0].detail | Should -Match '^AutoForwardingMode On'
+            $r.result.affected[0].detail | Should -Be 'AutoForwardingMode On, for 1 sender (rule Allow forward for finance rule)'
+            $r.result.reason | Should -BeNullOrEmpty
+        }
+
+        It 'judges the policies in use: the default always, a custom one when an enabled rule applies it' {
+            $default = & $script:Policy 'Default' 'Off' $true
+            $finance = & $script:Policy 'Finance' 'On'
+            foreach ($case in @(
+                    @{ n = 'norule'; rules = @(); why = 'no rule applies it' }
+                    @{ n = 'disabled'; rules = @(& $script:SpamRule 'Finance' 'Disabled'); why = 'its rule is off' }
+                    @{ n = 'other'; rules = @(& $script:SpamRule 'Sales'); why = 'the enabled rule applies another policy' }
+                )) {
+                $r = & $script:ForwardCase "unused-$($case.n)" @($default, $finance, (& $script:Policy 'Sales' 'Off')) $case.rules
+                $r.result.status | Should -Be 'pass' -Because $case.why
+                $r.result.reason | Should -Match 'Finance' -Because 'a policy left out of the judgement is named'
+                $r.result.reason | Should -Match 'no enabled rule'
+                $r.result.reason | Should -Match 'Secure Score may still count it\.'
+                $r.result.judgedOnPart | Should -BeNullOrEmpty
+            }
+            # The default has no rule and always applies.
+            $on = & $script:ForwardCase 'default-on' @((& $script:Policy 'Default' 'On' $true), $finance) @()
+            $on.result.status | Should -Be 'fail'
+            @($on.result.affected.name) | Should -Be @('Default')
+            # A custom Automatic one in use fails with its reason, as D7 says.
+            $auto = & $script:ForwardCase 'custom-auto' @($default, (& $script:Policy 'Finance' 'Automatic')) @(& $script:SpamRule 'finance')
+            $auto.result.status | Should -Be 'fail' -Because 'Exchange names are not case sensitive'
+            $auto.result.reason | Should -Match '^1 outbound spam policy says Automatic'
+            # A mode nobody can read on a policy nobody is under does not matter.
+            (& $script:ForwardCase 'unused-odd' @($default, (& $script:Policy 'Old' 'Sometimes')) @(& $script:SpamRule 'Old' 'Disabled')).result.status | Should -Be 'pass'
+        }
+
+        It 'without the rules, gives no answer only where they could change it' {
+            $default = & $script:Policy 'Default' 'Off' $true
+            $r = & $script:ForwardCase 'old-custom-on' @($default, (& $script:Policy 'Finance' 'On'))
+            $r.result.status | Should -Be 'notEvaluated'
+            $r.facts.facts.outboundPoliciesAllowingAutoForward | Should -BeNullOrEmpty
+            $r.result.reason | Should -Match 'exo-04-outbound-spam-rules\.json'
+            $r.result.reason | Should -Match 'Finance'
+            (& $script:ForwardCase 'old-off' @($default, (& $script:Policy 'Finance' 'Off'))).result.status | Should -Be 'pass' -Because 'nothing forwards, whatever the rules apply'
+            $on = & $script:ForwardCase 'old-default-on' @((& $script:Policy 'Default' 'On' $true), (& $script:Policy 'Finance' 'On'))
+            $on.result.status | Should -Be 'fail' -Because 'the default applies whatever the rules say'
+            @($on.result.affected.name) | Should -Be @('Default')
+            $on.result.reason | Should -Match 'Finance' -Because 'what is not known is said beside the finding'
+        }
+
+        It 'takes a rule without its policy name or its state, and a policy without its name or IsDefault, as unknown' {
+            $default = & $script:Policy 'Default' 'Off' $true
+            $finance = & $script:Policy 'Finance' 'On'
+            foreach ($case in @(
+                    @{ n = 'rule-policy'; rule = (& $script:SpamRule 'Finance' 'Enabled' @{ HostedOutboundSpamFilterPolicy = $null }) }
+                    @{ n = 'rule-policy-empty'; rule = (& $script:SpamRule 'Finance' 'Enabled' @{ HostedOutboundSpamFilterPolicy = '' }) }
+                    @{ n = 'rule-state'; rule = (& $script:SpamRule 'Finance' 'Enabled' @{ State = $null }) }
+                    @{ n = 'rule-state-odd'; rule = (& $script:SpamRule 'Finance' 'Paused') }
+                )) {
+                (& $script:ForwardCase "unk-$($case.n)" @($default, $finance) @($case.rule)).result.status | Should -Be 'notEvaluated' -Because $case.n
+            }
+            # A rule that is off applies nothing, whichever policy it names; one for another policy does not either.
+            (& $script:ForwardCase 'unk-off' @($default, $finance) @(& $script:SpamRule 'Finance' 'Disabled' @{ HostedOutboundSpamFilterPolicy = $null })).result.status | Should -Be 'pass'
+            (& $script:ForwardCase 'unk-other' @($default, $finance, (& $script:Policy 'Sales' 'Off')) @(& $script:SpamRule 'Sales' 'Enabled' @{ State = $null })).result.status | Should -Be 'pass'
+            $noName = & $script:Policy 'Finance' 'On'; $noName.Remove('Name')
+            (& $script:ForwardCase 'unk-name' @($default, $noName) @(& $script:SpamRule 'Finance')).result.status | Should -Be 'notEvaluated'
+            (& $script:ForwardCase 'unk-name-norule' @($default, $noName) @()).result.status | Should -Be 'pass' -Because 'with no rule at all, no custom policy applies'
+            $noDefault = & $script:Policy 'Default' 'On'; $noDefault.Remove('IsDefault')
+            (& $script:ForwardCase 'unk-default' @($noDefault) @()).result.status | Should -Be 'notEvaluated' -Because 'a policy that does not say whether it is the default may be it'
+        }
+
+        It 'has no answer when an enabled rule names a policy that was not read and a forwarding custom policy has no rule of its own' {
+            # That a rule's HostedOutboundSpamFilterPolicy is the policy's Name has not been seen on a tenant (verify).
+            $default = & $script:Policy 'Default' 'Off' $true
+            $finance = & $script:Policy 'Finance' 'On'
+            foreach ($case in @(
+                    @{ n = 'on'; mode = 'On'; state = 'Enabled' }
+                    @{ n = 'auto'; mode = 'Automatic'; state = 'Enabled' }
+                    @{ n = 'nostate'; mode = 'On'; state = $null }
+                )) {
+                $r = & $script:ForwardCase "orphan-$($case.n)" @($default, (& $script:Policy 'Finance' $case.mode)) @(& $script:SpamRule 'a1b2' 'Enabled' @{ State = $case.state })
+                $r.result.status | Should -Be 'notEvaluated' -Because $case.n
+                $r.result.reason | Should -Match 'Finance'
+                $r.result.reason | Should -Match 'a1b2 rule' -Because 'the rule is named'
+            }
+            # A rule that is off applies nothing, and a policy with a rule of its own is matched by name.
+            (& $script:ForwardCase 'orphan-off' @($default, $finance) @(& $script:SpamRule 'a1b2' 'Disabled')).result.status | Should -Be 'pass'
+            (& $script:ForwardCase 'orphan-own' @($default, $finance) @((& $script:SpamRule 'a1b2'), (& $script:SpamRule 'Finance' 'Disabled'))).result.status | Should -Be 'pass'
+            (& $script:ForwardCase 'orphan-alloff' @($default, (& $script:Policy 'Finance' 'Off')) @(& $script:SpamRule 'a1b2')).result.status | Should -Be 'pass' -Because 'nothing forwards'
+            # The names are compared trimmed and in any case.
+            (& $script:ForwardCase 'orphan-trim' @($default, $finance, (& $script:Policy 'Sales ' 'Off')) @(& $script:SpamRule ' SALES')).result.status | Should -Be 'pass' -Because 'the rule names a policy that was read'
+            (& $script:ForwardCase 'orphan-trim-own' @($default, $finance) @(& $script:SpamRule ' finance ')).result.status | Should -Be 'fail' -Because 'the rule names this policy'
+            # A finding stands, with what is not known beside it.
+            $r = & $script:ForwardCase 'orphan-default-on' @((& $script:Policy 'Default' 'On' $true), $finance) @(& $script:SpamRule 'a1b2')
+            $r.result.status | Should -Be 'fail'
+            $r.result.reason | Should -Match 'Finance'
+        }
+
+        It 'counts for EM-022 the policies in use, as EM-008 does' {
+            $act = { param([string] $Name, $Action, [bool] $IsDefault = $false) $p = @{ Name = $Name; IsDefault = $IsDefault; AutoForwardingMode = 'Off' }; if ($null -ne $Action) { $p.ActionWhenThresholdReached = $Action }; $p }
+            $default = & $act 'Default' 'BlockUser' $true
+            $sales = & $act 'Sales' 'Alert'
+            $r = (& $script:ForwardCase 'limit-unused' @($default, $sales) @(& $script:SpamRule 'Sales' 'Disabled')).em022
+            $r.status | Should -Be 'pass' -Because 'no enabled rule applies the policy'
+            $r.reason | Should -Match 'no enabled rule applies it: outbound spam policy Sales\.'
+            $r.judgedOnPart | Should -BeNullOrEmpty
+            $r = (& $script:ForwardCase 'limit-used' @($default, $sales) @(& $script:SpamRule 'Sales')).em022
+            $r.status | Should -Be 'fail'
+            @($r.affected.name) | Should -Be @('Sales')
+            $r.affected[0].detail | Should -Match '^when limits are reached: Alert'
+            # The default always applies, with or without rules.
+            $r = (& $script:ForwardCase 'limit-default' @((& $act 'Default' 'Alert' $true), $sales) @()).em022
+            $r.status | Should -Be 'fail'
+            @($r.affected.name) | Should -Be @('Default')
+            # Without the rules, or with one that does not say enough, no answer where it could matter.
+            $r = (& $script:ForwardCase 'limit-old' @($default, $sales)).em022
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -Match 'exo-04-outbound-spam-rules\.json'
+            $r.reason | Should -Match 'Sales'
+            (& $script:ForwardCase 'limit-old-safe' @($default, (& $act 'Sales' 'BlockUserForToday'))).em022.status | Should -Be 'pass' -Because 'every policy stops the mailbox, whatever the rules apply'
+            (& $script:ForwardCase 'limit-state' @($default, $sales) @(& $script:SpamRule 'Sales' 'Enabled' @{ State = $null })).em022.status | Should -Be 'notEvaluated'
+            (& $script:ForwardCase 'limit-stray' @($default, $sales) @(& $script:SpamRule 'a1b2')).em022.reason | Should -Match 'a1b2 rule'
+            # A policy that does not say its action: no answer where it may be in use, and no matter where it is not.
+            (& $script:ForwardCase 'limit-unsaid' @($default, (& $act 'Sales' $null)) @(& $script:SpamRule 'Sales')).em022.status | Should -Be 'notEvaluated'
+            (& $script:ForwardCase 'limit-unsaid-off' @($default, (& $act 'Sales' $null)) @(& $script:SpamRule 'Sales' 'Disabled')).em022.status | Should -Be 'pass'
+            (& $script:ForwardCase 'limit-unsaid-found' @((& $act 'Default' 'Alert' $true), (& $act 'Sales' $null)) @(& $script:SpamRule 'Sales')).em022.status | Should -Be 'fail' -Because 'a policy in use that only alerts is a finding whatever the others say'
+        }
+
+        It 'keeps a scoped custom policy set to On a fail, and says in the remediation to record the exception' {
+            $check = @((InModuleScope TenantKeep.Posture { (Import-PostureCheckCatalog).checks }) | Where-Object { $_.id -eq 'EM-008' })[0]
+            ($check.remediation -join ' ') | Should -Match 'exception'
+            ($check.remediation -join ' ') | Should -Not -Match 'Allow it per user only through' -Because 'the check fails that policy'
         }
 
         It 'fails on Automatic and says why Microsoft advises On or Off' {
-            $r = & $script:ForwardCase 'automatic' @(@{ Name = 'Default'; AutoForwardingMode = 'Automatic' })
+            $r = & $script:ForwardCase 'automatic' @(& $script:Policy 'Default' 'Automatic' $true)
             $r.result.status | Should -Be 'fail'
             @($r.result.affected.name) | Should -Be @('Default')
             $detail = [string]$r.result.affected[0].detail
@@ -199,7 +334,7 @@ Describe 'Get-PostureEmailFact' {
             $r.result.reason | Should -Match '^1 outbound spam policy says Automatic'
             $r.result.reason | Should -Match 'before 2021'
             $r.result.reason | Should -Not -Match ([char]0x2014)
-            (& $script:ForwardCase 'on-only' @(@{ Name = 'Default'; AutoForwardingMode = 'On' })).result.reason | Should -BeNullOrEmpty -Because 'On is plainly forwarding; nothing to explain'
+            (& $script:ForwardCase 'on-only' @(& $script:Policy 'Default' 'On' $true)).result.reason | Should -BeNullOrEmpty -Because 'On is plainly forwarding; nothing to explain'
         }
 
         It 'has no answer when a policy does not say its mode, or says one Microsoft does not document' {
@@ -315,19 +450,19 @@ Describe 'Get-PostureEmailFact' {
         It 'asks only for the filter by default, and for .exe, .cmd and .vbe in its list under fileFilterTypes cisa' {
             $d = Join-Path $script:Root 'filetypes'
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $true; ZapEnabled = $true; FileTypes = @('exe', 'cmd', 'bat') })
-            (& $script:Facts $d).facts.malwarePoliciesWithoutFileFilter | Should -Be 0 -Because 'the standard reading does not look at the list'
+            (& $script:Facts $d).facts.malwarePolicyGaps | Should -Be 0 -Because 'the standard reading does not look at the list'
             $r = & $script:Facts $d @{ fileFilterTypes = 'cisa' }
-            $r.facts.malwarePoliciesWithoutFileFilter | Should -Be 1
-            $r.affected.malwarePoliciesWithoutFileFilter[0].detail | Should -Be 'common attachment filter on, without vbe'
+            $r.facts.malwarePolicyGaps | Should -Be 1
+            $r.affected.malwarePolicyGaps[0].detail | Should -Be 'common attachment filter on, without vbe'
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $true; ZapEnabled = $true; FileTypes = @('.EXE', 'cmd', 'vbe') })
-            (& $script:Facts $d @{ fileFilterTypes = 'cisa' }).facts.malwarePoliciesWithoutFileFilter | Should -Be 0 -Because 'a type is matched without its dot and whatever its case'
+            (& $script:Facts $d @{ fileFilterTypes = 'cisa' }).facts.malwarePolicyGaps | Should -Be 0 -Because 'a type is matched without its dot and whatever its case'
         }
 
         It 'has no answer under fileFilterTypes cisa when a policy with the filter on does not carry its list' {
             $d = Join-Path $script:Root 'filetypes-missing'
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $true; ZapEnabled = $true })
-            (& $script:Facts $d @{ fileFilterTypes = 'cisa' }).facts.malwarePoliciesWithoutFileFilter | Should -BeNullOrEmpty
-            (& $script:Facts $d).facts.malwarePoliciesWithoutFileFilter | Should -Be 0 -Because 'the standard reading never needed the list'
+            (& $script:Facts $d @{ fileFilterTypes = 'cisa' }).facts.malwarePolicyGaps | Should -BeNullOrEmpty
+            (& $script:Facts $d).facts.malwarePolicyGaps | Should -Be 0 -Because 'the standard reading never needed the list'
         }
     }
 
@@ -340,6 +475,102 @@ Describe 'Get-PostureEmailFact' {
             $r.affected.malwarePoliciesNotifyingInternalSenders[0].name | Should -Be 'Finance'
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableInternalSenderNotifications = $false }, @{ Name = 'Old'; EnableFileFilter = $true })
             (& $script:Facts $d).facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'a policy that does not carry the setting cannot say'
+        }
+    }
+
+    Context 'EM-023 and zero-hour auto purge in the anti-malware policies (Zero Trust 41029)' {
+        It 'counts a policy without the filter, without auto purge, or without both, once each' {
+            $d = Join-Path $script:Root 'em023zap'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $true; ZapEnabled = $true }, @{ Name = 'No purge'; EnableFileFilter = $true; ZapEnabled = $false }, @{ Name = 'Neither'; EnableFileFilter = $false; ZapEnabled = $false })
+            $r = & $script:Facts $d
+            $r.facts.malwarePolicyGaps | Should -Be 2
+            @($r.affected.malwarePolicyGaps | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('No purge: zero-hour auto purge off', 'Neither: common attachment filter off, zero-hour auto purge off')
+        }
+
+        It 'has no answer when no gap is seen and a policy does not say whether auto purge is on' {
+            $d = Join-Path $script:Root 'em023zap2'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $true })
+            (& $script:Facts $d).facts.malwarePolicyGaps | Should -BeNullOrEmpty
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableFileFilter = $false })
+            (& $script:Facts $d).facts.malwarePolicyGaps | Should -Be 1 -Because 'one gap seen is a finding whatever another setting does not say'
+        }
+    }
+
+    Context 'EM-046, allow entries of the Tenant Allow/Block List (Zero Trust 41040)' {
+        BeforeAll {
+            $script:AllowEntry = { param([hashtable] $Set = @{}) $row = @{ ListType = 'Sender'; Value = 'vendor.example'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = $null; HasNotes = $false; LastModifiedDateTime = '2026-01-01T00:00:00Z' }; foreach ($k in @($Set.get_Keys())) { if ("$($Set[$k])" -eq 'gone') { $row.Remove($k) } else { $row[$k] = $Set[$k] } }; $row }
+            $script:Tabl = { param([string] $Name, $Entries) $d = Join-Path $script:Root "em046-$Name"; & $script:Write $d 'exo-14-allow-block-list' @($Entries); & $script:Facts $d }
+        }
+
+        It 'counts an allow entry an administrator made with no end date and no note' {
+            $r = & $script:Tabl 'bad' @((& $script:AllowEntry), (& $script:AllowEntry @{ Value = 'b.example'; HasNotes = $true }), (& $script:AllowEntry @{ Value = 'c.example'; ExpirationDate = '2027-01-01T00:00:00Z' }))
+            $r.facts.allowEntriesWithoutEndOrNote | Should -Be 1
+            "$($r.affected.allowEntriesWithoutEndOrNote[0].name): $($r.affected.allowEntriesWithoutEndOrNote[0].detail)" | Should -Be 'vendor.example: Sender allow entry, no end date and no note, last changed 2026-01-01'
+        }
+
+        It 'passes with <What>' -ForEach @(
+            @{ What = 'no entry'; Set = $null }
+            @{ What = 'a note'; Set = @{ HasNotes = $true } }
+            @{ What = 'an end date'; Set = @{ ExpirationDate = '2027-01-01T00:00:00Z' } }
+            @{ What = 'an advanced delivery entry'; Set = @{ ListSubType = 'AdvancedDelivery' } }
+            @{ What = 'an entry from a submission'; Set = @{ ListSubType = 'Submission' } }
+            @{ What = 'a block entry'; Set = @{ Action = 'Block' } }
+        ) {
+            $r = & $script:Tabl ([guid]::NewGuid().ToString('n')) $(if ($null -ne $Set) { & $script:AllowEntry $Set } else { @() })
+            $r.facts.allowEntriesWithoutEndOrNote | Should -Be 0
+        }
+
+        It 'has no answer when an entry that could be one does not carry <_>' -ForEach 'ExpirationDate', 'HasNotes', 'ListSubType', 'Action' {
+            $r = & $script:Tabl "gone-$_" @(& $script:AllowEntry @{ $_ = 'gone' })
+            $r.facts.allowEntriesWithoutEndOrNote | Should -BeNullOrEmpty
+            $r.facts.Contains('allowEntriesWithoutEndOrNote') | Should -BeTrue
+            (& $script:Tabl "gone2-$_" @((& $script:AllowEntry @{ $_ = 'gone' }), (& $script:AllowEntry))).facts.allowEntriesWithoutEndOrNote | Should -Be 1 -Because 'one found is a finding whatever another does not say'
+        }
+
+        It 'says the list was not collected' {
+            $d = Join-Path $script:Root 'em046-none'
+            & $script:Write $d 'exo-04-antiphish' @()
+            (& $script:Facts $d).notEvaluated['EM-046'] | Should -Match 'exo-14-allow-block-list\.json was not collected'
+        }
+    }
+
+    Context 'EM-045, exceptions to the built-in protection rule' {
+        It 'counts every recipient, group and domain the rule leaves out, as Maester does, and passes a rule with none' {
+            $d = Join-Path $script:Root 'em045'
+            $rule = @{ Identity = 'ATP Built-In Protection Rule'; State = 'Enabled'; ExceptIfSentTo = @('ceo@contoso.example'); ExceptIfSentToMemberOf = @('Executives', 'Finance'); ExceptIfRecipientDomainIs = @('subsidiary.example') }
+            & $script:Write $d 'exo-04-builtin-protection-rule' @($rule)
+            $r = & $script:Facts $d
+            $r.facts.builtInProtectionExclusions | Should -Be 4
+            @($r.affected.builtInProtectionExclusions | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('ceo@contoso.example: recipient left out', 'Executives: group left out', 'Finance: group left out', 'subsidiary.example: domain left out')
+            & $script:Write $d 'exo-04-builtin-protection-rule' @(@{ Identity = 'ATP Built-In Protection Rule'; State = 'Enabled'; ExceptIfSentTo = @(); ExceptIfSentToMemberOf = $null; ExceptIfRecipientDomainIs = @() })
+            (& $script:Facts $d).facts.builtInProtectionExclusions | Should -Be 0 -Because 'an exception list Exchange leaves empty (null) holds nobody, as Maester reads it'
+        }
+
+        It 'has no answer when the read found no rule, since Defender for Office 365 always has one' {
+            $d = Join-Path $script:Root 'em045c'
+            & $script:Write $d 'exo-04-builtin-protection-rule' @()
+            $r = & $script:Facts $d
+            $r.facts.Contains('builtInProtectionExclusions') | Should -BeFalse -Because 'an empty read must not pass'
+            $r.notEvaluated['EM-045'] | Should -Match '^The read returned no built-in protection rule, which a tenant with Defender for Office 365 always has\. If the tenant has Defender for Office 365, collect Exchange again \(Resume-PostureRun -Path \{run} -Collector Exchange\)\.$'
+        }
+
+        It 'fails an exception it found even when the rule does not carry every exception list' {
+            # A list that is not there could only add exceptions: one found is already a finding.
+            $d = Join-Path $script:Root 'em045d'
+            & $script:Write $d 'exo-04-builtin-protection-rule' @(@{ Identity = 'ATP Built-In Protection Rule'; State = 'Enabled'; ExceptIfSentTo = @('ceo@contoso.example'); ExceptIfSentToMemberOf = @() })
+            $r = & $script:Facts $d
+            $r.facts.builtInProtectionExclusions | Should -Be 1
+            @($r.affected.builtInProtectionExclusions | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('ceo@contoso.example: recipient left out')
+        }
+
+        It 'has no answer when the rule does not carry an exception list, or the file was not collected' {
+            $d = Join-Path $script:Root 'em045b'
+            & $script:Write $d 'exo-04-builtin-protection-rule' @(@{ Identity = 'ATP Built-In Protection Rule'; ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @() })
+            $r = & $script:Facts $d
+            $r.facts.Contains('builtInProtectionExclusions') -and $null -ne $r.facts.builtInProtectionExclusions | Should -BeFalse
+            Remove-Item -LiteralPath (Join-Path $d 'exo-04-builtin-protection-rule.json')
+            & $script:Write $d 'exo-04-antiphish' @()
+            (& $script:Facts $d).notEvaluated['EM-045'] | Should -Match 'exo-04-builtin-protection-rule\.json was not collected'
         }
     }
 
@@ -517,10 +748,10 @@ Describe 'Get-PostureEmailFact' {
 }
 
 Describe 'Email catalog' {
-    It 'ships 44 email checks with coverage only on the delivery checks' {
+    It 'ships 48 email checks with coverage only on the delivery checks' {
         $cat = @(Get-PostureCheckCatalog -Domain email -Full)
-        $cat.Count | Should -Be 44
-        @($cat | Where-Object { $_.CoveredBy -contains 'email:*' } | ForEach-Object { $_.Id }) | Should -Be @('EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-022', 'EM-023', 'EM-030', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037')
-        @($cat | Where-Object { $_.License -contains 'MDO2' } | ForEach-Object { $_.Id }) | Should -Be @('EM-002', 'EM-004', 'EM-005', 'EM-020', 'EM-027', 'EM-030', 'EM-032', 'EM-036', 'EM-037', 'EM-038')
+        $cat.Count | Should -Be 48
+        @($cat | Where-Object { $_.CoveredBy -contains 'email:*' } | ForEach-Object { $_.Id }) | Should -Be @('EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-022', 'EM-023', 'EM-030', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-045', 'EM-048')
+        @($cat | Where-Object { $_.License -contains 'MDO2' } | ForEach-Object { $_.Id }) | Should -Be @('EM-002', 'EM-004', 'EM-005', 'EM-020', 'EM-027', 'EM-030', 'EM-032', 'EM-036', 'EM-037', 'EM-038', 'EM-045', 'EM-048')
     }
 }

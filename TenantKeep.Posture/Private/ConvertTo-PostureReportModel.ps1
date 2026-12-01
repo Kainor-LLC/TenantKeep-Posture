@@ -112,7 +112,7 @@ function ConvertTo-PostureReportModel {
     }
 
     # Copilot readiness (spec 4.7): hard gates must all pass before the page shows anything but Blocked; readiness is
-    # passed gates over evaluated gates, with the not-evaluated rows listed. Statuses come from the engine; the gate
+    # the gates that pass, are covered or are accepted over the evaluated gates, with the not-evaluated rows listed. Statuses come from the engine; the gate
     # codes and hard flags from the catalog.
     $copilot = $null
     $cpResults = @($results | Where-Object { $_.domain -eq 'copilot' })
@@ -124,15 +124,19 @@ function ConvertTo-PostureReportModel {
         $hard = @($gates | Where-Object { $_.hard })
         $hardNotPassed = @($hard | Where-Object { $_.status -notin @('pass', 'acceptedRisk', 'coveredBy') })
         $evaluated = @($gates | Where-Object { $_.status -in @('pass', 'fail', 'acceptedRisk', 'coveredBy') })
-        $passed = @($evaluated | Where-Object { $_.status -ne 'fail' })
+        # Ready: what did not fail. The report says apart how many pass, are covered and are accepted.
+        $ready = @($evaluated | Where-Object { $_.status -ne 'fail' })
         $present = @($gates | Where-Object { $_.status -notin @('notEvaluated', 'notApplicable') }).Count -gt 0
         $copilot = [ordered]@{
             present      = $present
             blocked      = ($hardNotPassed.Count -gt 0)
             blockedBy    = @($hardNotPassed)
-            readinessPct = $(if ($evaluated.Count -gt 0) { [Math]::Round(100.0 * $passed.Count / $evaluated.Count) } else { $null })
+            readinessPct = $(if ($evaluated.Count -gt 0) { [Math]::Round(100.0 * $ready.Count / $evaluated.Count) } else { $null })
             evaluated    = $evaluated.Count
-            passed       = $passed.Count
+            passed       = @($evaluated | Where-Object { $_.status -eq 'pass' }).Count
+            covered      = @($evaluated | Where-Object { $_.status -eq 'coveredBy' }).Count
+            accepted     = @($evaluated | Where-Object { $_.status -eq 'acceptedRisk' }).Count
+            standing     = $(if ($hardNotPassed.Count -eq 0) { Get-PostureCopilotStanding -Gate $gates } else { $null })
             notEvaluated = @($gates | Where-Object { $_.status -eq 'notEvaluated' })
             hardGates    = @($hard)
             gates        = @($gates)
@@ -221,12 +225,14 @@ function ConvertTo-PostureReportModel {
         $key = [string]$cw['framework']
         $refOf = { param($r) $c = $byId[[string]$r.id]; if ($c -and $c['frameworks'] -and $c['frameworks'].Contains($key)) { [string]$c['frameworks'][$key] } else { '' } }
         $rowsOf = { param([string[]] $refs, [bool] $prefix) @($results | Where-Object { $ref = & $refOf $_; $ref -and (@($refs | Where-Object { if ($prefix) { $ref -like "$_*" } else { $ref -eq $_ } }).Count -gt 0) } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; severity = $_.severity; reference = (& $refOf $_) } } | Sort-Object { $_.reference }, { $_.id }) }
+        # The four answers counted apart: a check another product covers, or one accepted, is not a pass.
+        $countOf = { param($Rows, [string] $Status) @($Rows | Where-Object { $_.status -eq $Status }).Count }
         $entries = [System.Collections.Generic.List[object]]::new()
         if ($cw.Contains('controls') -and $cw['controls']) {
-            foreach ($control in @($cw['controls'].Keys)) { $rowsC = & $rowsOf @($cw['controls'][$control] | ForEach-Object { [string]$_ }) $false; $entries.Add([ordered]@{ name = [string]$control; references = @($cw['controls'][$control]); checks = @($rowsC); pass = @($rowsC | Where-Object { $_.status -in @('pass', 'acceptedRisk', 'coveredBy') }).Count; fail = @($rowsC | Where-Object { $_.status -eq 'fail' }).Count }) }
+            foreach ($control in @($cw['controls'].Keys)) { $rowsC = & $rowsOf @($cw['controls'][$control] | ForEach-Object { [string]$_ }) $false; $entries.Add([ordered]@{ name = [string]$control; references = @($cw['controls'][$control]); checks = @($rowsC); pass = (& $countOf $rowsC 'pass'); covered = (& $countOf $rowsC 'coveredBy'); accepted = (& $countOf $rowsC 'acceptedRisk'); fail = (& $countOf $rowsC 'fail') }) }
         }
         elseif ($cw.Contains('groups') -and $cw['groups']) {
-            foreach ($g in @($cw['groups'].Keys)) { $rowsG = & $rowsOf @([string]$g) $true; $entries.Add([ordered]@{ name = "$g $($cw['groups'][$g])"; references = @($g); checks = @($rowsG); pass = @($rowsG | Where-Object { $_.status -in @('pass', 'acceptedRisk', 'coveredBy') }).Count; fail = @($rowsG | Where-Object { $_.status -eq 'fail' }).Count }) }
+            foreach ($g in @($cw['groups'].Keys)) { $rowsG = & $rowsOf @([string]$g) $true; $entries.Add([ordered]@{ name = "$g $($cw['groups'][$g])"; references = @($g); checks = @($rowsG); pass = (& $countOf $rowsG 'pass'); covered = (& $countOf $rowsG 'coveredBy'); accepted = (& $countOf $rowsG 'acceptedRisk'); fail = (& $countOf $rowsG 'fail') }) }
         }
         $crosswalk = [ordered]@{ framework = $key; baseline = [string]$BaselineModel['name']; entries = @($entries) }
     }
@@ -253,7 +259,7 @@ function ConvertTo-PostureReportModel {
             observed = $(if ($r.Contains('observed') -and $r.observed) { $r.observed } else { [ordered]@{} }); thresholds = $r.thresholds
             why = [string]$c['narrative']
             userImpact = $(if ($c.Contains('userImpact')) { $c['userImpact'] } else { $null })
-            steps = @($c['steps']); remediation = [string]$c['remediation']
+            steps = @($c['steps']); remediation = [string]$c['remediation']; code = @($(if ($c.Contains('code')) { $c['code'] }))
             effort = $(if ($c.Contains('effort')) { [string]$c['effort'] } else { $null }); category = [string]$c['category']
             learn = [string]$c['learn']; deepLink = [string]$c['deepLink']; license = @($c['license'])
             frameworks = $(if ($c['frameworks']) { $c['frameworks'] } else { [ordered]@{} })
@@ -411,18 +417,18 @@ function ConvertTo-PostureReportModel {
     $skus = & $load '01-subscribed-skus'
     $licensing = $null
     if ($null -ne $skus) {
-        # A licence Microsoft gives away is not a seat anyone paid for: most tenants hold a million free Fabric seats,
+        # A free licence is not a seat anyone paid for: most tenants hold a million free Fabric seats,
         # and counted with the rest they made "paid seats not assigned" a million. Such a licence is one named in
         # licensing/free-licences.json, or any holding a million seats or more. Names come from the licensing data.
-        $licenceName = @{}; $givenAway = @{}
+        $licenceName = @{}; $freeSku = @{}
         $licenceData = $(try { Get-PostureLicensingData } catch { $null })
         if ($licenceData) {
             foreach ($b in @($licenceData.bundles)) { $licenceName[[string]$b.sku] = [string]$b.name }
-            foreach ($f in @($licenceData.free)) { $givenAway[[string]$f.sku] = $true; $licenceName[[string]$f.sku] = [string]$f.name }
+            foreach ($f in @($licenceData.free)) { $freeSku[[string]$f.sku] = $true; $licenceName[[string]$f.sku] = [string]$f.name }
         }
         $licensing = @(@($skus) | Where-Object { $_ } | ForEach-Object {
                 $bought = [int](Get-PostureValue $_ 'prepaidUnits.enabled'); $used = [int](Get-PostureValue $_ 'consumedUnits'); $part = [string]$_['skuPartNumber']
-                [ordered]@{ sku = $part; name = $(if ($licenceName.ContainsKey($part)) { $licenceName[$part] } else { $null }); purchased = $bought; assigned = $used; available = [Math]::Max(0, $bought - $used); status = [string]$_['capabilityStatus']; free = [bool]($givenAway.ContainsKey($part) -or $bought -ge 1000000) }
+                [ordered]@{ sku = $part; name = $(if ($licenceName.ContainsKey($part)) { $licenceName[$part] } else { $null }); purchased = $bought; assigned = $used; available = [Math]::Max(0, $bought - $used); status = [string]$_['capabilityStatus']; free = [bool]($freeSku.ContainsKey($part) -or $bought -ge 1000000) }
             } | Sort-Object { [int][bool]$_.free }, { - $_.purchased }, { $_.sku })
     }
     # The licensing advisor: features owned, partly assigned or missing, goals, and what to add for the profile's
@@ -437,9 +443,10 @@ function ConvertTo-PostureReportModel {
         $ownedFeatures = @(Get-PostureOwnedFeature -Sku @($skus | Where-Object { $_ }))
         $thirdPartyMap = $(if ($OrgProfile -and $OrgProfile.Contains('thirdParty') -and $OrgProfile['thirdParty']) { $OrgProfile['thirdParty'] } else { @{} })
         $seatCount = $(if ($licensedUsers) { $licensedUsers } else { $members })
-        $licenseAdvice = Get-PostureLicenseAdvice -Owned $ownedFeatures -Goal $goalIds -Seats $seatCount -UsersByPlan $byPlan -LicensedUsers $licensedUsers -ThirdParty $thirdPartyMap -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ }) -Price $LicensePrice -Record $LicenseRecord
+        $choice = $(if ($null -ne $LicenseRecord) { $LicenseRecord } else { @{} })
+        $licenseAdvice = Get-PostureLicenseAdvice -Owned $ownedFeatures -Goal $goalIds -Seats $seatCount -UsersByPlan $byPlan -LicensedUsers $licensedUsers -ThirdParty $thirdPartyMap -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ }) -Price $LicensePrice -Record $choice
         # What the page needs to run the same advisor again when goals or vendors change (templates/licensing.js).
-        $licenseAdvice.page = Get-PostureLicensePageData -Owned $ownedFeatures -ThirdParty $thirdPartyMap -Seats $seatCount -Goal $goalIds -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ })
+        $licenseAdvice.page = Get-PostureLicensePageData -Owned $ownedFeatures -ThirdParty $thirdPartyMap -Seats $seatCount -Goal $goalIds -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ }) -Record $choice
         $licenseAdvice.notEvaluated = @($results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -match '^Requires (.+)\.$' } | Group-Object { [string]$_.reason } | Sort-Object Name | ForEach-Object { [ordered]@{ needs = ($_.Name -replace '^Requires |\.$', ''); checks = @($_.Group | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title } }) } })
     }
 
@@ -463,13 +470,13 @@ function ConvertTo-PostureReportModel {
     $fullTierForHealth = ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*')
     $runHealth = [ordered]@{
         failures = @($failures | Sort-Object { $causeOrder[[string]$_['cause']] }, { [string]$_['collector'] }, { [string]$_['step'] } | ForEach-Object {
-                [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = [string]$_['message']
+                [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
                     support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })))
                 }
             })
         byCause  = [ordered]@{}
-        resume   = "Resume-PostureRun -Path '$((Get-PostureRunLayout -Folder $Evidence).root -replace "'", "''")'"
-        diagnostics = "Export-PostureDiagnostics -Run '$((Get-PostureRunLayout -Folder $Evidence).root -replace "'", "''")'"
+        resume   = (Get-PostureResumeCommand -Folder $Evidence)
+        diagnostics = "Export-PostureDiagnostics -Run $(ConvertTo-PostureQuotedText -Text ([string](Get-PostureRunLayout -Folder $Evidence).root))"
         # Every request the run sent, counted (logs/calls.json), and anything that was not a read.
         calls    = $(try { Get-PostureCallSummary -Folder $Evidence } catch { $null })
         # Evidence brought in from another machine (Import-PostureEvidence): what, from where, and how it was checked.
@@ -608,6 +615,8 @@ function ConvertTo-PostureReportModel {
         admins       = @(if ($fullTier) { $adminsTable })
         ca           = $ca
         caMissing    = $caMissing
+        # The command that takes the snapshot again into this run, for the sentence that says it is incomplete.
+        caResume     = (Get-PostureResumeCommand -Collector Entra -Folder $Evidence)
         copilot      = $(if ($fullTier) { $copilot } else { $null })
         trend        = $trend
         crosswalk    = $crosswalk
@@ -622,13 +631,13 @@ function ConvertTo-PostureReportModel {
         runAs        = $runAs
         appendix     = [ordered]@{
             catalogVersion = $Run.catalogVersion; baseline = $Run.baseline; profile = $Run.profile; profilePresent = [bool]$OrgProfile.present
-            profileAnswers = $(if ($OrgProfile.present) { [ordered]@{ licenses = @($OrgProfile.licenses); platforms = @($OrgProfile.platforms); identityModel = $OrgProfile.identityModel; byod = $OrgProfile.byod; externalCollaboration = $OrgProfile.externalCollaboration; copilot = $OrgProfile.copilot; azure = $OrgProfile.azure; thirdParty = $OrgProfile.thirdParty; frameworks = @($OrgProfile.frameworks); thresholds = $OrgProfile.thresholds; breakGlass = @($OrgProfile.breakGlass) } } else { $null })
+            profileAnswers = $(if ($OrgProfile.present) { [ordered]@{ licenses = @($OrgProfile.licenses); platforms = @($OrgProfile.platforms); identityModel = $OrgProfile.identityModel; byod = $OrgProfile.byod; externalCollaboration = $OrgProfile.externalCollaboration; copilot = $OrgProfile.copilot; azure = $OrgProfile.azure; thirdParty = $OrgProfile.thirdParty; frameworks = @($OrgProfile.frameworks); thresholds = $OrgProfile.thresholds; breakGlass = @($OrgProfile.breakGlass); partnerDomains = @($OrgProfile.partnerDomains | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().TrimStart('@').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique) } } else { $null })
             exceptions = @($Exception)
             evidence = $Evidence
             scopes = @($(if ($collection) { & $v $collection 'scopes' } else { @() }))
             graphApiVersions = @($(if ($collection) { & $v $collection 'graphApiVersions' } else { @() }))
             evidenceFiles = @(Get-ChildItem -LiteralPath $Evidence -File | Where-Object { $_.Extension -in '.json', '.csv' -and $_.Name -notin 'run.json', 'calls.json', 'imports.json' } | ForEach-Object { $_.Name } | Sort-Object)
-            errors = @($(if ($collection) { & $v $collection 'errors' } else { @() }))
+            errors = @($(if ($collection) { & $v $collection 'errors' } else { @() }) | Where-Object { $_ } | ForEach-Object { if ($_ -is [string]) { Resolve-PostureResumeCommand -Text $_ -Folder $Evidence -Stored } else { $_ } })
             notEvaluated = @($results | Where-Object { $_.status -in @('notEvaluated', 'notApplicable') } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; reason = $_.reason } })
             moduleVersion = $script:ModuleVersion
             build = [string]$buildState.detail

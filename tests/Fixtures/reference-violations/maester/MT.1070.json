@@ -1,0 +1,16 @@
+{
+  "item": "MT.1070",
+  "breaks": "Anyone in the organisation may join a device to Entra, Microsoft's default.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "azureADJoin",
+        "allowedToJoin"
+      ],
+      "set": {
+        "@odata.type": "#microsoft.graph.allDeviceRegistrationMembership"
+      }
+    }
+  ]
+}

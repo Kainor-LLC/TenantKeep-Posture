@@ -1,0 +1,18 @@
+{
+  "item": "MT.1147",
+  "breaks": "krbtgt_AzureAD is synced to Entra.",
+  "edits": [
+    {
+      "file": "evidence/01-krbtgt-azuread-synced.json",
+      "path": [],
+      "append": {
+        "Id": "00000000-0000-4000-8000-0000000000b1",
+        "DisplayName": "krbtgt_AzureAD",
+        "UserPrincipalName": "krbtgt_AzureAD@fernquill.example",
+        "MailNickname": "krbtgt_AzureAD",
+        "OnPremisesSamAccountName": "krbtgt_AzureAD",
+        "OnPremisesDistinguishedName": "CN=krbtgt_AzureAD,CN=Users,DC=corp,DC=fernquill,DC=example"
+      }
+    }
+  ]
+}

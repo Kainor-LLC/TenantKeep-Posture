@@ -43,7 +43,7 @@ function Get-PostureAzureFact {
     # Every Azure check stands on the subscription list: a subscription that does not say its id, its name, its state
     # or where it sits could be any of them, so nothing is judged.
     if (-not (Test-PostureRowValue @(& $rows $subs) 'SubscriptionId', 'State')) {
-        return @{ available = $false; reason = 'A subscription in az-01-subscriptions.json does not say its id or state. Collect Azure again (Resume-PostureRun -Collector Azure).' }
+        return @{ available = $false; reason = "A subscription in az-01-subscriptions.json does not say its id or state. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
     }
     $s = @(& $rows $subs | Where-Object { [string](Get-PostureValue $_ 'State') -eq 'Enabled' })
     $facts.subscriptions = $s.Count
@@ -67,7 +67,7 @@ function Get-PostureAzureFact {
     $partial = {
         param([string] $Id, [int] $Gaps, [string] $What)
         if ($read.Count -ge $s.Count) { return }
-        if ($read.Count -eq 0) { $notEvaluated[$Id] = "The evidence does not say which of the $($s.Count) subscriptions were read in detail. Collect Azure again (Resume-PostureRun -Collector Azure)."; return }
+        if ($read.Count -eq 0) { $notEvaluated[$Id] = "The evidence does not say which of the $($s.Count) subscriptions were read in detail. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))."; return }
         if ($Gaps -gt 0) { $notes[$Id] = "Judged on $($read.Count) of $($s.Count) subscriptions; the other $($s.Count - $read.Count) were not read." }
         else { $notEvaluated[$Id] = "No $What among the $($read.Count) subscriptions that were read; the other $($s.Count - $read.Count) were not read (errors.txt says why), so there is no answer for the tenant yet." }
     }
@@ -79,7 +79,7 @@ function Get-PostureAzureFact {
     $coverage = {
         param([object[]] $Rows, [string] $Summary, [int] $OldLimit, [string] $Noun)
         $n = @($Rows).Count
-        $again = 'Collect Azure again (Resume-PostureRun -Collector Azure).'
+        $again = "Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))."
         $sum = & $load $Summary
         # A Total that is not a number says nothing.
         $said = $(if ($null -ne $sum) { Get-PostureValue $sum 'Total' })
@@ -297,7 +297,7 @@ function Get-PostureAzureFact {
         # An assignment that does not say who holds it, which role, how or where, could be any of them. SubscriptionId
         # is empty on one at the root or a management group.
         $raKnown = (Test-PostureRowValue $a 'PrincipalId', 'PrincipalType', 'RoleName', 'ScopeLevel', 'Scope') -and (Test-PostureRowPresent $a 'SubscriptionId')
-        if (-not $raKnown) { foreach ($id in 'AZ-011', 'AZ-012', 'AZ-013', 'AZ-014', 'AZ-015', 'AZ-018') { $notEvaluated[$id] = 'A role assignment in az-05-role-assignments.json does not say who holds it, which role, or at what scope. Collect Azure again (Resume-PostureRun -Collector Azure).' } }
+        if (-not $raKnown) { foreach ($id in 'AZ-011', 'AZ-012', 'AZ-013', 'AZ-014', 'AZ-015', 'AZ-018') { $notEvaluated[$id] = "A role assignment in az-05-role-assignments.json does not say who holds it, which role, or at what scope. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." } }
         # Only the principals the assignments name, read a row at a time from each list, not every user, group and app.
         $principalIds = @($a | ForEach-Object { [string](Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
         $users = Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value $principalIds
@@ -424,7 +424,7 @@ function Get-PostureAzureFact {
     $alertGap = { param($row) $n = & $v $row 'Budgets'; $null -ne $n -and ([int]$n -eq 0 -or ($null -ne (& $v $row 'BudgetsWithAlert') -and [int](& $v $row 'BudgetsWithAlert') -eq 0)) }
     $alertUnknown = { param($row) $n = & $v $row 'Budgets'; $null -eq $n -or ([int]$n -gt 0 -and $null -eq (& $v $row 'BudgetsWithAlert')) }
     $alertDetail = { param($row) if ([int](& $v $row 'Budgets') -eq 0) { 'no budget' } else { "$([int](& $v $row 'Budgets')) budget(s), none alerts anyone" } }
-    $alertBefore = 'collected before TenantKeep counted which budgets alert someone. Collect Azure again (Resume-PostureRun -Collector Azure).'
+    $alertBefore = "collected before TenantKeep counted which budgets alert someone. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))."
     # Why a set of rows has no answer: rows that do not say how many budgets they have, and rows with budgets whose
     # alerts were not counted, each said as what it is.
     $alertWhy = {
@@ -514,40 +514,114 @@ function Get-PostureAzureFact {
             # A policy that does not say its kind or what it is attached to could be one in use; one in use that does not
             # say a setting these checks read has no answer on it.
             $wafKnown = Test-PostureRowValue @(& $rows $wafPolicies) 'Kind', 'Attached'
-            # What a Front Door policy is held to depends on its tier. Microsoft's pages, read 2026-11-24: the managed
-            # rule sets (the default rule set and bot protection) come with Premium only, and Front Door has no HTTP
-            # DDoS rule set, which is Application Gateway's. So a Standard policy is not asked for a managed rule set,
-            # and no Front Door policy for the HTTP DDoS one (verify both on a tenant with Front Door). The tier is the
-            # policy's Sku; Classic is taken to offer the default rule set as Premium does (verify). A policy that
-            # does not say its tier and lacks a rule set that depends on it has no answer on that rule set. The custom
-            # rules (rate limit, JavaScript challenge, CAPTCHA) are asked of every tier (verify that Standard offers
-            # the two challenge actions).
+            # What a Front Door policy is held to depends on its tier. Microsoft's pages, read 2026-11-30: the managed
+            # rule sets (the default rule set, bot protection and, generally available since autumn 2026, HTTP DDoS)
+            # come with Premium, and so do the JavaScript challenge and CAPTCHA; Standard has custom rules only. So a
+            # Standard policy fails on what it can do, its state, mode and request bodies (AZ-035) or its state, mode
+            # and rate limit rule (AZ-036), and otherwise has no answer. Only a Premium policy is asked for bot
+            # protection and the HTTP DDoS rule set (verify on a tenant with Front Door). The tier is the policy's Sku;
+            # Classic is taken to offer the default rule set and both challenges as Premium does (verify). A policy that
+            # does not say its tier and lacks what depends on it has no answer on that.
             $tier = { param($p) [string](Get-PostureValue $p 'Sku') }
             $offersDefault = { param($p) $(if ($kind.name -ne 'FrontDoor') { $true } elseif (-not (& $tier $p)) { $null } else { (& $tier $p) -ne 'Standard_AzureFrontDoor' }) }
             $offersBot = { param($p) $(if ($kind.name -ne 'FrontDoor') { $true } elseif (-not (& $tier $p)) { $null } else { (& $tier $p) -eq 'Premium_AzureFrontDoor' }) }
+            $offersChallenge = $offersDefault
             $tierKnown = { param($Rows, [string] $Set, [scriptblock] $Offers) @($Rows | Where-Object { (Get-PostureValue $_ $Set) -ne $true -and $null -eq (& $Offers $_) }).Count -eq 0 }
             $basicsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'State', 'RequestBodyCheck', 'DefaultRuleSet') -and (Test-PostureRowPresent $inUse 'Mode', 'Sku') -and (& $tierKnown $inUse 'DefaultRuleSet' $offersDefault)
-            $floodsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'RateLimitRules', 'ChallengeRules') -and (Test-PostureRowPresent $inUse 'Sku', 'BotRuleSet') -and (& $tierKnown $inUse 'BotRuleSet' $offersBot) -and $(if ($kind.name -eq 'FrontDoor') { Test-PostureRowValue $inUse 'CaptchaRules' } else { Test-PostureRowValue $inUse 'HttpDdosRuleSet' })
+            # A policy that may be on the Standard tier and lacks a challenge may not have been able to have it.
+            $challengeSets = @($(if ($kind.name -eq 'FrontDoor') { 'ChallengeRules', 'CaptchaRules' } else { 'ChallengeRules' }))
+            $challenged = @($inUse | Where-Object { (& $offersChallenge $_) -ne $false })
+            $challengesKnown = (Test-PostureRowValue $challenged $challengeSets) -and @($challenged | Where-Object { $p = $_; $null -eq (& $offersChallenge $p) -and @($challengeSets | Where-Object { [int](Get-PostureValue $p $_) -eq 0 }).Count -gt 0 }).Count -eq 0
+            # Bots and floods: the policy stops them only when it is on and in Prevention, with the rule sets and rules
+            # there. A gap that is seen stands; a property that is not there is no gap, and leaves no answer where no
+            # gap is seen. A rule of the HTTP DDoS rule set that is turned off is asked of Application Gateway only:
+            # two of Front Door's rules are in preview. Microsoft's 27015 fails a set with every rule off, so here both
+            # rules of the set fail (500100 and 500110; verify that it has no more) and one is a heads-up.
+            $isGateway = $kind.name -ne 'FrontDoor'
+            $ddosKnown = $(if ($isGateway) { (Test-PostureRowValue $inUse 'HttpDdosRuleSet') -and (Test-PostureRowValue @($inUse | Where-Object { (Get-PostureValue $_ 'HttpDdosRuleSet') -eq $true }) 'HttpDdosRulesOff') }
+                else { (Test-PostureRowValue @($inUse | Where-Object { (& $offersBot $_) -ne $false }) 'HttpDdosRuleSet') -and (& $tierKnown $inUse 'HttpDdosRuleSet' $offersBot) })
+            $floodsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'State', 'RateLimitRules') -and (Test-PostureRowPresent $inUse 'Mode', 'Sku', 'BotRuleSet') -and (& $tierKnown $inUse 'BotRuleSet' $offersBot) -and $challengesKnown -and $ddosKnown
             $facts["$($kind.fact)Policies"] = $inUse.Count
             if ($inUse.Count -eq 0) { foreach ($id in $kind.basics, $kind.floods) { $notEvaluated[$id] = "No $($kind.label) WAF policy in use in the subscriptions." } }
             $weak = foreach ($p in $inUse) {
                 $issues = @($(if ([string](Get-PostureValue $p 'State') -ne 'Enabled') { 'the policy is off' }), $(if ([string](Get-PostureValue $p 'Mode') -ne 'Prevention') { "mode $(if ((Get-PostureValue $p 'Mode')) { (Get-PostureValue $p 'Mode') } else { 'not set' })" }), $(if ((Get-PostureValue $p 'RequestBodyCheck') -ne $true) { 'request bodies are not inspected' }), $(if ((& $offersDefault $p) -eq $true -and (Get-PostureValue $p 'DefaultRuleSet') -ne $true) { 'no default rule set' })) | Where-Object { $_ }
                 if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
-            $facts["$($kind.fact)BasicGaps"] = $(if ($basicsKnown) { @($weak).Count } else { $null })
-            $affected["$($kind.fact)BasicGaps"] = @($weak)
             $standard = @($inUse | Where-Object { (& $offersDefault $_) -eq $false })
-            # What the tier offers, on policies that were all read: a plain reason, not an answer on part of the data.
-            if ($standard.Count -gt 0) { $reasons[$kind.basics] = "$($standard.Count) $($kind.label) policy(ies) on the Standard tier, which offers no managed rule sets, judged on state, mode and request bodies only. The default rule set needs the Premium tier." }
+            $facts["$($kind.fact)BasicGaps"] = $(if ($basicsKnown -and ($standard.Count -eq 0 -or @($weak).Count -gt 0)) { @($weak).Count } else { $null })
+            $affected["$($kind.fact)BasicGaps"] = @($weak)
+            # A Standard policy with nothing else wrong: the default rules the title asks for cannot run there, so no answer.
+            # With a gap found, what the tier offers is a plain reason: every policy was read.
+            if ($standard.Count -gt 0 -and $basicsKnown) {
+                $onTier = "$($kind.label) WAF policy on the Standard tier, which offers no managed rule sets: $(@($standard | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '). The default rules need the Premium tier"
+                if (@($weak).Count -eq 0) { $notEvaluated[$kind.basics] = "$onTier, so there is no answer. Nothing else is wrong: the policies in use are on, in Prevention mode and inspect request bodies." }
+                else { $reasons[$kind.basics] = "$onTier, so such a policy is judged on state, mode and request bodies only." }
+            }
+            $isZero = { param($p, [string] $Name) $n = Get-PostureValue $p $Name; $null -ne $n -and [int]$n -eq 0 }
             $open = foreach ($p in $inUse) {
-                # Front Door's CAPTCHA challenge has no Application Gateway twin, and the HTTP DDoS rule set no Front Door one.
-                $issues = @($(if ((& $offersBot $p) -eq $true -and (Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no bot protection rule set' }), $(if ($kind.name -ne 'FrontDoor' -and (Get-PostureValue $p 'HttpDdosRuleSet') -ne $true) { 'no HTTP DDoS rule set' }), $(if ([int](Get-PostureValue $p 'RateLimitRules') -eq 0) { 'no rate limit rule' }),
-                    $(if ([int](Get-PostureValue $p 'ChallengeRules') -eq 0) { 'no JavaScript challenge rule' }), $(if ($kind.name -eq 'FrontDoor' -and [int](Get-PostureValue $p 'CaptchaRules') -eq 0) { 'no CAPTCHA rule' })) | Where-Object { $_ }
+                $off = Get-PostureValue $p 'HttpDdosRulesOff'
+                # Front Door's CAPTCHA challenge has no Application Gateway twin.
+                $issues = @($(if ((Test-PostureRowValue @($p) 'State') -and [string](Get-PostureValue $p 'State') -ne 'Enabled') { 'the policy is off' }), $(if ((Test-PostureRowPresent @($p) 'Mode') -and [string](Get-PostureValue $p 'Mode') -ne 'Prevention') { "mode $(if ((Get-PostureValue $p 'Mode')) { (Get-PostureValue $p 'Mode') } else { 'not set' })" }),
+                    $(if ((& $offersBot $p) -eq $true -and (Test-PostureRowPresent @($p) 'BotRuleSet') -and (Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no bot protection rule set' }), $(if ((& $offersBot $p) -eq $true -and (Get-PostureValue $p 'HttpDdosRuleSet') -eq $false) { 'no HTTP DDoS rule set' }),
+                    $(if ($isGateway -and (Get-PostureValue $p 'HttpDdosRuleSet') -eq $true -and $null -ne $off -and [int]$off -ge 2) { 'every rule of the HTTP DDoS rule set turned off' }), $(if (& $isZero $p 'RateLimitRules') { 'no rate limit rule' }),
+                    $(if ((& $offersChallenge $p) -eq $true -and (& $isZero $p 'ChallengeRules')) { 'no JavaScript challenge rule' }), $(if (-not $isGateway -and (& $offersChallenge $p) -eq $true -and (& $isZero $p 'CaptchaRules')) { 'no CAPTCHA rule' })) | Where-Object { $_ }
                 if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
-            $facts["$($kind.fact)FloodGaps"] = $(if ($floodsKnown) { @($open).Count } else { $null })
+            $facts["$($kind.fact)FloodGaps"] = $(if (@($open).Count -gt 0) { @($open).Count } elseif ($floodsKnown -and $standard.Count -eq 0) { 0 } else { $null })
             $affected["$($kind.fact)FloodGaps"] = @($open)
+            $oneOff = @($(if ($isGateway) { $inUse | Where-Object { (Get-PostureValue $_ 'HttpDdosRuleSet') -eq $true -and [int](Get-PostureValue $_ 'HttpDdosRulesOff') -eq 1 } }))
+            if ($oneOff.Count -gt 0 -and $null -ne $facts["$($kind.fact)FloodGaps"]) { $reasons[$kind.floods] = "$(if (@($open).Count -gt 0) { "$(@($open).Count) WAF policy or policies with gaps. " })Heads-up: $(if ($oneOff.Count -eq 1) { '1 policy has' } else { "$($oneOff.Count) policies have" }) one rule of the HTTP DDoS rule set turned off, which this check does not fail. Turn it back on unless something breaks with it." }
+            if ($isGateway -and $inUse.Count -gt 0 -and $null -eq $facts["$($kind.fact)FloodGaps"] -and -not (Test-PostureRowPresent $inUse 'HttpDdosRulesOff')) { $notEvaluated[$kind.floods] = "No gap is seen, but az-19-waf-policies.json does not say whether rules of the HTTP DDoS rule set are turned off (HttpDdosRulesOff), which this version of TenantKeep collects. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
+            if ($standard.Count -gt 0 -and $floodsKnown) {
+                $onTier = "$($kind.label) WAF policy on the Standard tier, which offers neither bot protection nor the JavaScript and CAPTCHA challenges: $(@($standard | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '). Those need the Premium tier"
+                if (@($open).Count -eq 0) { $notEvaluated[$kind.floods] = "$onTier, so there is no answer. Nothing else is wrong: the policies in use are on, in Prevention mode and have a rate limit rule and what else their tier offers." }
+                else { $reasons[$kind.floods] = "$onTier, so such a policy is judged on its state, mode and rate limit rule only." }
+            }
         }
+    }
+
+    # AZ-053: every Front Door Premium profile has a WAF policy in front of it that stops bots: a Premium policy that
+    # is attached to the profile, on, in Prevention and with the bot protection rule set. A profile with no such policy
+    # fails, one with no policy at all included, which AZ-036 cannot see. A profile whose only candidates do not say
+    # one of these has no answer.
+    $edgeProfiles = & $load 'az-23-front-door-profiles'
+    if ($null -eq $edgeProfiles) { & $missing @('AZ-053') 'az-23-front-door-profiles' }
+    elseif ($null -eq $wafPolicies) { & $missing @('AZ-053') 'az-19-waf-policies' }
+    else {
+        $edgeRows = @(& $rows $edgeProfiles)
+        $premiumProfiles = @($edgeRows | Where-Object { [string](Get-PostureValue $_ 'Sku') -eq 'Premium_AzureFrontDoor' })
+        # A policy that does not say its kind could be a Front Door one; one that is for a gateway is not.
+        $edgeWaf = @(& $rows $wafPolicies | Where-Object { $null -eq (Get-PostureValue $_ 'Kind') -or [string](Get-PostureValue $_ 'Kind') -eq 'FrontDoor' })
+        $bare = [System.Collections.Generic.List[object]]::new(); $unsure = 0
+        foreach ($edge in $premiumProfiles) {
+            $edgeId = ([string](Get-PostureValue $edge 'Id')).ToLowerInvariant()
+            if (-not $edgeId) { $unsure++; continue }
+            $stops = $false; $maybe = $false; $seen = [System.Collections.Generic.List[string]]::new()
+            foreach ($p in $edgeWaf) {
+                # Of each thing asked: no, or not said. A no settles the policy, and one with neither stops bots here.
+                $onKnown = Test-PostureRowValue @($p) 'FrontDoorProfiles'
+                $attachedHere = @(Get-PostureValue $p 'FrontDoorProfiles' | ForEach-Object { [string]$_ }) -contains $edgeId
+                $asked = @(
+                    $(if ($null -eq (Get-PostureValue $p 'Kind')) { 'unsaid' }),
+                    $(if (-not $onKnown) { 'unsaid' } elseif (-not $attachedHere) { 'no' }),
+                    $(if (-not [string](Get-PostureValue $p 'Sku')) { 'unsaid' } elseif ([string](Get-PostureValue $p 'Sku') -ne 'Premium_AzureFrontDoor') { 'no' }),
+                    $(if (-not (Test-PostureRowValue @($p) 'State')) { 'unsaid' } elseif ([string](Get-PostureValue $p 'State') -ne 'Enabled') { 'no' }),
+                    $(if (-not (Test-PostureRowPresent @($p) 'Mode')) { 'unsaid' } elseif ([string](Get-PostureValue $p 'Mode') -ne 'Prevention') { 'no' }),
+                    $(if (-not (Test-PostureRowPresent @($p) 'BotRuleSet')) { 'unsaid' } elseif ((Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no' })
+                )
+                if ($attachedHere) { $seen.Add([string](Get-PostureValue $p 'Name')) }
+                if ($asked -contains 'no') { continue }
+                if ($asked -contains 'unsaid') { $maybe = $true } else { $stops = $true; break }
+            }
+            if ($stops) { continue }
+            if ($maybe) { $unsure++; continue }
+            $bare.Add([ordered]@{ name = [string](Get-PostureValue $edge 'Name'); detail = "$(if ($seen.Count -gt 0) { "attached to $($seen -join ', '), none of them a Premium policy that is on, in Prevention and with the bot protection rule set" } else { 'no WAF policy attached among those read in the subscriptions' }), $(& $label (Get-PostureValue $edge 'SubscriptionId'))" })
+        }
+        $tiersKnown = Test-PostureRowValue $edgeRows 'Sku'
+        $facts.frontDoorPremiumWithoutBotWaf = $(if ($bare.Count -gt 0) { $bare.Count } elseif ($unsure -gt 0 -or -not $tiersKnown) { $null } else { 0 })
+        $affected.frontDoorPremiumWithoutBotWaf = @($bare)
+        if ($null -eq $facts.frontDoorPremiumWithoutBotWaf -and $tiersKnown -and -not (Test-PostureRowValue $edgeWaf 'FrontDoorProfiles')) { $notEvaluated['AZ-053'] = "A row of az-19-waf-policies.json does not say which Front Door profiles its policy is attached to (FrontDoorProfiles), which this version of TenantKeep collects. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
+        elseif ($premiumProfiles.Count -eq 0 -and $tiersKnown) { $notApplicable['AZ-053'] = 'No Front Door Premium profile in the subscriptions; bot protection on Front Door is a Premium feature.' }
     }
 
     # AZ-037: the firewalls, gateways, Front Door profiles and DDoS-protected addresses whose logs go nowhere. A
@@ -670,7 +744,12 @@ function Get-PostureAzureFact {
                 (@($(if ([int](Get-PostureValue $_ 'RetentionDays') -lt [int]$t.sentinelInteractiveDays) { "to hand for $([int](Get-PostureValue $_ 'RetentionDays')) days" }), $(if ($names.Count) { "kept in total: $($names -join ', ')" })) | Where-Object { $_ }) -join '; '
             }
             # AZ-046 and AZ-047: a watchlist, and hunting in use.
-            $facts.sentinelWatchlist = & $one @('Watchlists') { [int](Get-PostureValue $_ 'Watchlists') -ge 1 }
+            # A watchlist marked deleted is none. Evidence from before that was read (no ActiveWatchlists) counts them all,
+            # so it answers only where it counted none.
+            $activeLists = { param($w) $n = Get-PostureValue $w 'ActiveWatchlists'; $all = Get-PostureValue $w 'Watchlists'; if ($null -ne $n) { [int]$n } elseif ($null -ne $all -and [int]$all -eq 0) { 0 } }
+            $facts.sentinelWatchlist = $(if (@($sw | Where-Object { $n = & $activeLists $_; $null -ne $n -and $n -ge 1 }).Count -gt 0) { $true } elseif (@($sw | Where-Object { $null -eq (& $activeLists $_) }).Count -gt 0) { $null } else { $false })
+            $countedAll = @($sw | Where-Object { $null -eq (& $activeLists $_) -and $null -ne (Get-PostureValue $_ 'Watchlists') })
+            if ($null -eq $facts.sentinelWatchlist -and $countedAll.Count -gt 0) { $notEvaluated['AZ-046'] = "$($countedAll.Count) workspace(s) have watchlists, and the evidence does not say whether they are deleted ones (ActiveWatchlists), which this version of TenantKeep collects. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
             # A bookmark is what a hunt leaves. Saved hunting queries are not counted: the solutions installed from
             # the Content hub add their own, and the saved searches the collector reads do not say who wrote one
             # (verify; Sentinel's content metadata would, and is not read). Saved queries with no bookmark are
@@ -679,6 +758,12 @@ function Get-PostureAzureFact {
             if ($facts.sentinelHunting -eq $false -and @($sw | Where-Object { [int](Get-PostureValue $_ 'HuntingQueries') -ge 1 }).Count -gt 0) {
                 $facts.sentinelHunting = $null
                 $notEvaluated['AZ-047'] = 'No workspace has a hunting bookmark, and the saved hunting queries there may be the ones the installed solutions brought, which the evidence cannot tell from your own. Check Hunting in the Sentinel portal for queries your team runs.'
+            }
+            # How many saved queries a workspace has was not read: which of the two it is, is not known either.
+            $queriesUnsaid = @($sw | Where-Object { $null -eq (Get-PostureValue $_ 'HuntingQueries') })
+            if ($facts.sentinelHunting -eq $false -and $queriesUnsaid.Count -gt 0) {
+                $facts.sentinelHunting = $null
+                $notEvaluated['AZ-047'] = "No workspace has a hunting bookmark, and the evidence does not say how many saved hunting queries $($queriesUnsaid.Count) workspace(s) have. Saved queries could be your team's own, so this is no finding. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure)), or check Hunting in the Sentinel portal."
             }
             # AZ-048 and AZ-049: every workspace has a workbook, and a data collection rule that sends to it.
             & $every 'sentinelWithoutWorkbook' @('Workbooks') { [int](Get-PostureValue $_ 'Workbooks') -ge 1 } { 'no workbook' }
@@ -765,6 +850,21 @@ function Get-PostureAzureFact {
         $facts.lighthouseDelegations = $all.Count
         $facts.lighthouseWriteDelegations = $toJustify.Count
         $affected.lighthouseWriteDelegations = @($toJustify)
+    }
+
+    # AZ-054 (Maester MT.1064): who may create management groups, a setting of the root group alone. A 404 is what Azure
+    # answers where the hierarchy settings are not there, which Microsoft does not say the meaning of (verify: a tenant
+    # that never set one may answer so), so it is no answer.
+    $mg = & $load 'az-01-management-group-settings'
+    if ($null -eq $mg) { & $missing @('AZ-054') 'az-01-management-group-settings' }
+    else {
+        $setting = @(& $rows $mg | Select-Object -First 1)
+        $facts.managementGroupCreationRestricted = $(if ($setting.Count -gt 0) { Get-PostureFlag $setting[0] 'RequireAuthorizationForGroupCreation' })
+        if ($null -eq $facts.managementGroupCreationRestricted) {
+            $notEvaluated['AZ-054'] = $(if ($setting.Count -eq 0 -or -not (Get-PostureText $setting[0] 'RootGroup')) { 'The root management group was not among the groups this sign-in can see: the tenant may have none yet, or the sign-in needs Reader on it.' }
+                elseif ((Get-PostureFlag $setting[0] 'SettingsFound') -eq $false) { 'Azure has no hierarchy settings to read on the root management group (404). Open the Settings page of the root group in the Azure portal to see whether write permissions are required for creating management groups.' }
+                else { "az-01-management-group-settings.json does not say whether creating a management group needs permission. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." })
+        }
     }
 
     return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }

@@ -1,0 +1,14 @@
+{
+  "item": "21823",
+  "breaks": "Guests can sign themselves up through a user flow.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-flows-policy.json",
+      "path": [
+        "selfServiceSignUp",
+        "isEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

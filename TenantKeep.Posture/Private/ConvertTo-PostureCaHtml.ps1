@@ -273,7 +273,7 @@ function ConvertTo-PostureCaHtml {
     # The snapshot folder as ~ under the home folder, which names the operator's account, as the Markdown file writes it.
     & $w '<section id="appendix"><h2>Appendix: snapshot</h2><table class="kv"><tbody>'
     foreach ($pair in @(
-            @('Snapshot folder', (ConvertTo-PostureTildePath -Text $d.snapshot.path)), @('Tenant', $d.snapshot.tenantId), @('Account', $d.snapshot.account)
+            @('Snapshot folder', $d.snapshot.path), @('Tenant', $d.snapshot.tenantId), @('Account', $d.snapshot.account)
             @('Scopes', (@($d.snapshot.scopes) -join ', ')), @('Graph API versions', (@($d.snapshot.graphApiVersions) -join ', '))
             @('Module version', $d.snapshot.moduleVersion), @('Exclusion group threshold', $d.options.exclusionGroupThreshold)
             @('Report-only threshold (days)', $d.options.reportOnlyDays), @('Disabled threshold (days)', $d.options.disabledDays)
@@ -286,5 +286,6 @@ function ConvertTo-PostureCaHtml {
     if ($b.footer) { & $w "<footer class=`"doc`">$(& $h $b.footer)</footer>" }
     & $w '</body>'
     & $w '</html>'
-    return $sb.ToString()
+    # The whole page, as the report does: the snapshot's folder is also in the command a check's reason gives.
+    return (ConvertTo-PostureTildePath -Text $sb.ToString())
 }

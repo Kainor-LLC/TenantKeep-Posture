@@ -695,6 +695,11 @@
         "Run Set-ExternalInOutlook -Enabled $true in Exchange Online PowerShell; add trusted partner domains with -AllowList if they should not be tagged.",
         "Then remove any transport rule that adds [EXTERNAL] to subject lines, which breaks threading and search."
       ],
+      "code": [
+        "Set-ExternalInOutlook -Enabled $true",
+        "-AllowList",
+        "[EXTERNAL]"
+      ],
       "effort": "S",
       "category": "improve",
       "userImpact": {
@@ -728,6 +733,10 @@
       "pass": "facts.mailTipsExternalOn",
       "remediation": [
         "Run Set-OrganizationConfig -MailTipsAllTipsEnabled $true -MailTipsExternalRecipientsTipsEnabled $true, and set -MailTipsLargeAudienceThreshold to a size that fits the organisation."
+      ],
+      "code": [
+        "Set-OrganizationConfig -MailTipsAllTipsEnabled $true -MailTipsExternalRecipientsTipsEnabled $true",
+        "-MailTipsLargeAudienceThreshold"
       ],
       "effort": "S",
       "category": "improve",
@@ -803,6 +812,10 @@
       "remediation": [
         "Run Set-OrganizationConfig -AutoExpandingArchive (or Enable-Mailbox -AutoExpandingArchive per mailbox), with archive mailboxes enabled and a retention policy that moves old mail to the archive."
       ],
+      "code": [
+        "Set-OrganizationConfig -AutoExpandingArchive",
+        "Enable-Mailbox -AutoExpandingArchive"
+      ],
       "effort": "S",
       "category": "improve",
       "userImpact": {
@@ -844,7 +857,7 @@
       },
       "learn": "https://learn.microsoft.com/intune/app-management/configuration/configure-company-portal",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/companyPortalBranding",
-      "narrative": "The Company Portal is where people enrol their devices and install work apps. With the organisation's name, its privacy statement and who to contact, people know whose portal it is and who to ask when enrolment stops. The default branding profile has neither the organisation name nor a privacy statement link, and there is no other profile.",
+      "narrative": "The Company Portal is where people enrol their devices and install work apps. With the organisation's name, its privacy statement and who to contact, people know whose portal it is and who to ask when enrolment stops. Either no branding profile has the organisation name or a privacy statement link, or there is no default profile to show them.",
       "frameworks": {},
       "references": {
         "maester": [

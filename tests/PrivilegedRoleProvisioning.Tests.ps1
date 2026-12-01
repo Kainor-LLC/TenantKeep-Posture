@@ -188,6 +188,28 @@ Describe 'Global Administrators against the holders of narrower privileged roles
     }
 }
 
+Describe 'The licence the PIM checks ask for (ID-026, ID-027, ID-058)' {
+    It 'is Entra ID P2 or Entra ID Governance, which includes PIM and is sold on P1 or P2' {
+        $dir = & $script:Tenant 'pim-licence' $script:Balanced $script:BalancedEligible
+        $ask = {
+            param([string[]] $Licence)
+            $p = Join-Path $dir 'licence-profile.json'
+            @{ version = 1; licenses = @($Licence) } | ConvertTo-Json | Set-Content -LiteralPath $p
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $p -OutputPath (Join-Path $dir 'out') -PassThru
+            $by = @{}; foreach ($x in $run.results) { $by[[string]$x.id] = $x }
+            $by
+        }
+        foreach ($held in @('P1', 'P2'), @('P1', 'Governance'), @('P1', 'EntraSuite')) {
+            $by = & $ask $held
+            foreach ($id in 'ID-026', 'ID-027', 'ID-058') { [string]$by[$id].reason | Should -Not -Match '^Requires' -Because "$id on $($held -join ', ')" }
+            $by['ID-058'].status | Should -Be 'pass'
+        }
+        $by = & $ask @('P1')
+        foreach ($id in 'ID-026', 'ID-027', 'ID-058') { $by[$id].reason | Should -Be 'Requires P2 or Governance or EntraSuite.' }
+    }
+}
+
 Describe 'Privileged roles assigned outside PIM (ID-058, MS.AAD.7.5)' {
     It 'passes when every active assignment to a privileged role has a start time' {
         $dir = & $script:Tenant 'pim-pass' $script:Balanced $script:BalancedEligible

@@ -1,0 +1,61 @@
+{
+  "item": "MT.1061",
+  "breaks": "The device settings require MFA to register or join a device, and an enabled policy for all users also targets the user action Register or join devices.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "multiFactorAuthConfiguration"
+      ],
+      "set": "required"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-910",
+        "displayName": "CA-910-Register or join devices-Require MFA",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [
+              "22222222-2222-2222-2222-222222222201"
+            ],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [],
+            "excludeApplications": [],
+            "includeUserActions": [
+              "urn:user:registerdevice"
+            ]
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      }
+    }
+  ]
+}

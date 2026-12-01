@@ -362,6 +362,46 @@ Describe 'Framework baselines and the crosswalk' {
         $html | Should -Match 'not the result of the framework.s own assessment, and some checks hold a lighter bar than the control'
     }
 
+    It 'counts pass, covered, accepted and fail apart, and never counts a covered check as a pass' {
+        # One exception for a failing check, so that each of the four has something to count.
+        $run = { param([string] $Name, [hashtable] $ThirdParty)
+            $dir = Join-Path $script:Root "cw-$Name"
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $null = New-PostureProfile -Path (Join-Path $dir 'profile.json') -NonInteractive -Licenses P1, P2, E5, Intune -Platforms windows, macOS -BreakGlass 'breakglass01@contoso.example' -ThirdParty $ThirdParty
+            @(@{ check = 'ID-013'; justification = 'Open collaboration by policy'; owner = 'CISO'; approver = 'CISO'; expires = '2027-12-31' }) | ConvertTo-Json -AsArray | Set-Content (Join-Path $dir 'exceptions.json')
+            New-PostureReport -Evidence $script:Ev -ProfilePath (Join-Path $dir 'profile.json') -Exceptions (Join-Path $dir 'exceptions.json') -Baseline nist-csf-2 -Format Markdown, Html -OutputPath (Join-Path $dir 'out') -PassThru
+        }
+        $without = & $run 'without' @{}
+        $with = & $run 'with' @{ email = 'Mimecast'; edr = 'CrowdStrike'; mfa = 'Duo'; mdm = 'Workspace ONE'; siem = 'Splunk'; cspm = 'Wiz' }
+        $share = { param($e) $n = $e.pass + $e.covered + $e.accepted + $e.fail; if ($n) { $e.pass / $n } else { 0 } }
+        $covered = 0; $accepted = 0
+        for ($i = 0; $i -lt @($with.Report.crosswalk.entries).Count; $i++) {
+            $a = $without.Report.crosswalk.entries[$i]; $b = $with.Report.crosswalk.entries[$i]
+            $b.name | Should -Be $a.name
+            foreach ($e in $a, $b) {
+                $by = { param([string] $s) @($e.checks | Where-Object { $_.status -eq $s }).Count }
+                "$($e.pass) $($e.covered) $($e.accepted) $($e.fail)" | Should -Be "$(& $by 'pass') $(& $by 'coveredBy') $(& $by 'acceptedRisk') $(& $by 'fail')"
+            }
+            (& $share $b) | Should -BeLessOrEqual (& $share $a) -Because "in this run the vendors turn no check into a pass ($($b.name))"
+            $covered += $b.covered; $accepted += $b.accepted
+        }
+        $covered | Should -BeGreaterThan 0
+        $accepted | Should -BeGreaterThan 0
+        $with.Report.crosswalk.entries | Where-Object { $_.covered } | ForEach-Object {
+            $said = "$($_.pass) pass, $($_.covered) covered by another product, $($_.accepted) accepted, $($_.fail) fail"
+            (Get-Content -Raw (Join-Path $script:Root 'cw-with' 'out' 'report.md')) | Should -Match ([regex]::Escape($said))
+            (Get-Content -Raw (Join-Path $script:Root 'cw-with' 'out' 'report.html')) | Should -Match ([regex]::Escape($said))
+        }
+        $html = Get-Content -Raw (Join-Path $script:Root 'cw-with' 'out' 'report.html')
+        $html | Should -Match 'Share of Answered Checks That Pass, by Group'
+        $html | Should -Match 'Covered by another product and accepted count as answered, not as passing\.'
+        $html | Should -Not -Match 'Share of mapped checks that pass'
+        $e = @($with.Report.crosswalk.entries | Where-Object { $_.covered -and $_.pass })[0]
+        $e | Should -Not -BeNullOrEmpty
+        $bars = [regex]::Match($html, '(?s)Share of Answered Checks That Pass.*?</section>|(?s)Share of Answered Checks That Pass.*?<h3>').Value
+        $bars | Should -Match ([regex]::Escape([System.Net.WebUtility]::HtmlEncode($e.name)) + '[^%]*?\b' + [Math]::Round(100 * (& $share $e)) + '%')
+    }
+
     It 'maps the HIPAA safeguards through the CSF references' {
         $r = New-PostureReport -Evidence $script:Ev -Baseline hipaa -Format Markdown -OutputPath (Join-Path $script:Root 'hipaa') -PassThru
         $entry = @($r.Report.crosswalk.entries | Where-Object { $_.name -like '164.312(a)*' })

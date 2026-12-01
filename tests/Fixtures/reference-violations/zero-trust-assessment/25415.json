@@ -1,0 +1,16 @@
+{
+  "item": "25415",
+  "breaks": "The prompt policy is on a profile that is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-staff"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

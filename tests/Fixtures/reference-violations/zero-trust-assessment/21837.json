@@ -1,0 +1,13 @@
+{
+  "item": "21837",
+  "breaks": "Each person may add 21 devices to Entra; Microsoft fails a limit above 20.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "userDeviceQuota"
+      ],
+      "set": 21
+    }
+  ]
+}

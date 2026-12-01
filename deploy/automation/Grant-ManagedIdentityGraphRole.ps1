@@ -39,10 +39,13 @@
     RoleManagement.ReadWrite.Directory for the Global Reader assignment, and -IncludePowerBI Group.ReadWrite.All.
 
     The Graph roles added on 2026-11-29 (Defender alerts, directory recommendations, PIM alerts, provisioning,
-    Defender for Identity sensors, usage reports and report settings, risky service principals, custom security
-    attributes) take effect when the script is run again with -IncludePosture. The Teams app settings have no
-    application read (Microsoft's page for GET /teamwork/teamsAppSettings lists none), so no role is granted for them
-    and the scheduled run does not read them.
+    Defender for Identity sensors, risky service principals, custom security attributes) take effect when the script is
+    run again with -IncludePosture. The Teams app settings have no application read (Microsoft's page for
+    GET /teamwork/teamsAppSettings lists none), so no role is granted for them and the scheduled run does not read them.
+
+    Policy.Read.DeviceConfiguration, added on 2026-11-30, is how the identity reads the device registration policy
+    (DEV-041 to DEV-045, CA-036). An identity set up earlier gets it when the script is run again with -IncludePosture;
+    until then that one step fails and those checks have no answer.
 
     It only grants. A role an earlier version granted and this one no longer names (Group.Read.All and
     Organization.Read.All, before 2026-11-24) stays on the identity until an administrator removes it.
@@ -79,7 +82,7 @@ foreach ($scope in $needed) { if (@($ctx.Scopes) -notcontains $scope) { throw "T
 $roles = @('Policy.Read.All', 'Directory.Read.All')
 if ($IncludeMailSend) { $roles += 'Mail.Send' }
 # The posture collectors' Graph application roles: every one Invoke-PostureCollection warns about when missing, and
-# the two on the branding line below, which it does not check for.
+# the two on the branding line and the one on the device registration line below, which it does not check for.
 $postureGraphRoles = @(
     'User.Read.All', 'OnPremDirectorySynchronization.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All',
     'RoleManagement.Read.Directory', 'IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All',
@@ -100,16 +103,21 @@ $postureGraphRoles = @(
     # each only with a permission of its own.
     'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All',
     # Approved on 2026-11-29 for the collectors to come: Defender alerts, directory recommendations, PIM alerts,
-    # provisioning, Defender for Identity sensors, usage reports and report settings, risky service principals and
-    # custom security attributes. Microsoft lists an application version of each, and its beta pages "List
+    # provisioning, Defender for Identity sensors, risky service principals and custom security attributes. (Usage
+    # reports and report settings were approved with them and taken off on 2026-11-30: nothing reads with them.)
+    # Microsoft lists an application version of each, and its beta pages "List
     # recommendations" and "List alerts" list the application permission for directory recommendations and PIM
     # alerts. TeamworkAppSettings.Read.All, the Teams app settings read on the TenantKeep app, is not here: the
     # application permission of that name exists, but Microsoft's page for GET /teamwork/teamsAppSettings does not
     # accept it (application: not supported), so granting it would not let the scheduled run read those settings and
     # its checks say not evaluated there.
     'SecurityAlert.Read.All', 'DirectoryRecommendations.Read.All', 'RoleManagementAlert.Read.Directory', 'Synchronization.Read.All',
-    'SecurityIdentitiesSensors.Read.All', 'Reports.Read.All', 'ReportSettings.Read.All', 'IdentityRiskyServicePrincipal.Read.All',
-    'CustomSecAttributeAssignment.Read.All'
+    'SecurityIdentitiesSensors.Read.All', 'IdentityRiskyServicePrincipal.Read.All',
+    'CustomSecAttributeAssignment.Read.All',
+    # The device registration policy, which a person reads with Policy.Read.All. Microsoft lists this as the least
+    # privileged application permission for GET /policies/deviceRegistrationPolicy on v1.0, and does not list
+    # Policy.Read.All for an application (verify on a live run), so the identity alone needs it. Added 2026-11-30.
+    'Policy.Read.DeviceConfiguration'
 )
 if ($IncludePosture) { $roles += $postureGraphRoles }
 

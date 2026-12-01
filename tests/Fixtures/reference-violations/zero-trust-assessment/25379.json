@@ -1,0 +1,16 @@
+{
+  "item": "25379",
+  "breaks": "The one policy that blocks every location but the compliant network is report-only.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-302"
+        },
+        "state"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

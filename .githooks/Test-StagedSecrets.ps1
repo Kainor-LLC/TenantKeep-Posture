@@ -9,7 +9,8 @@
       pre-commit   no arguments: the staged version of every added, copied, modified, renamed or retyped file
                    (a symlink that became a file, or the reverse), by its name and its content. A symlink's content
                    is the path it points to.
-      commit-msg   -MessageFile <file>: the message being committed, and the author and committer it will carry
+      commit-msg   -MessageFile <file>: the message being committed, lines that start with # included (git keeps
+                   them in a commit made with -m), and the author and committer it will carry
       pre-push     -Outgoing <range> -PushedObject <object>: the message, the author and committer, every file name
                    and the added lines of every commit about to leave, so a commit made with --no-verify is caught
                    before it is public. A file git shows no lines for, because it takes it for binary or a
@@ -84,6 +85,9 @@ $script:ContentPatterns = @(
 # Names that are public by design: the publisher, the product, Microsoft's fictitious companies, the demo tenant.
 # Mail domains may also be anything under the reserved .example top-level domain.
 $script:AllowedMailDomains = @('example.com', 'example.org', 'example.net', 'contoso.com', 'fabrikam.com', 'kainor.com', 'tenantkeep.com', 'tenantkeep.app', 'github.com', 'users.noreply.github.com', 'anthropic.com')
+# Microsoft's own JSON annotations, written property@odata.nextLink: a closed list, held to the whole of what follows the
+# at sign and to its case, and none ends in a real top-level domain, so nothing that could be a mail domain passes with them.
+$script:ODataAnnotations = @('odata.nextLink', 'odata.deltaLink', 'odata.count', 'odata.bind')
 $script:AllowedTenantLabels = @('contoso', 'fabrikam', 'tenant', 'fernquilldemo', 'kainor')
 $script:PublicNames = @('kainor', 'tenantkeep', 'lapslock', 'contoso', 'fabrikam', 'fernquill', 'fernquilldemo', 'example', 'tenant', 'client', 'clients', 'test', 'demo', 'sample')
 # Words that say nothing about whose name it is: "Kainor LLC" is still only the publisher.
@@ -390,6 +394,7 @@ function Test-PostureStagedContent {
         $unknown = [System.Collections.Generic.List[string]]::new()
         foreach ($m in [regex]::Matches($line, $script:MailPattern)) {
             $domain = $m.Groups[1].Value
+            if ($domain -cin $script:ODataAnnotations) { continue }
             # A version after an at sign (actions/checkout@v4.1.0) is not a mail domain.
             if ($domain -match '\.[A-Za-z]{2,}$' -and -not (Test-PostureAllowedMailDomain -Domain $domain)) { $unknown.Add($domain) }
         }
@@ -483,7 +488,11 @@ function Invoke-PostureStagedScan {
 function Test-PostureCommitMessage {
     <#
     .SYNOPSIS
-        Scans a commit message (comment lines left out) and returns a finding object per hit.
+        Scans a commit message, every line of it, and returns a finding object per hit.
+    .DESCRIPTION
+        Lines that start with # are scanned too: git keeps them in a commit made with -m or -F, and the hook cannot
+        tell such a message from one whose comment lines git is about to strip. So a message is also refused for a
+        line git would have stripped.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -493,8 +502,7 @@ function Test-PostureCommitMessage {
         [Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex)
     )
 
-    $text = (@($Message -split "`r?`n" | ForEach-Object { if ($_.StartsWith('#')) { '' } else { $_ } }) -join "`n")
-    Test-PostureStagedContent -Path $Label -Content $text -Deny $Deny
+    Test-PostureStagedContent -Path $Label -Content $Message -Deny $Deny
 }
 
 function Test-PostureIdentity {

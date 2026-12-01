@@ -21,6 +21,10 @@ function Get-PosturePowerBILicenceAdvice {
         same pattern (verify against Microsoft's "Product names and service plan identifiers for licensing").
         Microsoft gives no time for Power BI to take up a new licence; its pages say only that signing in to the
         portal is when an account gets one, which is why every answer here sends the account there.
+
+        The command to collect again says {run}, not the run's folder: the step's message is cut at 600 characters
+        and its cause is read from what Power BI answered at its end, which a long folder would push off. Run Health
+        and the end of the run fill the folder in (Resolve-PostureResumeCommand).
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -52,7 +56,7 @@ function Get-PosturePowerBILicenceAdvice {
 
     $account = [string]$script:PostureSession['account']
     $who = $(if ($account) { "the account that signed in ($account)" } else { 'the account that signed in' })
-    $again = 'collect again (Resume-PostureRun -Collector PowerBI)'
+    $again = "run $(Get-PostureResumeCommand -Collector PowerBI)"
     if (-not $best) {
         $count = $held.Count
         $has = $(if ($count -eq 0) { 'Entra shows no licence on it' } elseif ($count -eq 1) { 'Entra shows one licence on it, without Power BI' } else { "Entra shows $count licences on it, none with Power BI" })

@@ -1,0 +1,16 @@
+{
+  "item": "MT.1035",
+  "breaks": "CA-Exclude-LegacyAuth-Printers, which a policy that is on leaves out, is neither role-assignable nor in a restricted management administrative unit.",
+  "edits": [
+    {
+      "file": "evidence/07-ca-groups.json",
+      "path": [
+        {
+          "DisplayName": "CA-Exclude-LegacyAuth-Printers"
+        },
+        "IsManagementRestricted"
+      ],
+      "set": null
+    }
+  ]
+}

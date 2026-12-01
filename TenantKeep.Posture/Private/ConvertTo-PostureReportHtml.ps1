@@ -422,7 +422,7 @@ function ConvertTo-PostureReportHtml {
         $cp = $r.copilot
         & $w '<section class="view" id="copilot"><h2>Copilot Readiness</h2>'
         if ($cp.blocked) { & $w "<p class=`"banner blocked`"><strong>Blocked.</strong> $(@($cp.blockedBy).Count) hard gate(s) not passed: $(& $h (@($cp.blockedBy | ForEach-Object { "$($_.code) $($_.title) ($($statusLabel[$_.status]))" }) -join '; ')).</p>" }
-        else { & $w "<p class=`"banner ready`"><strong>Readiness $(& $num $cp.readinessPct '%').</strong> Every hard gate passes; $($cp.passed) of $($cp.evaluated) evaluated gates pass.</p>" }
+        else { & $w "<p class=`"banner ready`"><strong>Readiness $(& $num $cp.readinessPct '%').</strong> $(& $h $cp.standing)</p>" }
         & $w '<table><thead><tr><th>Gate</th><th>Hard Gate</th><th>Status</th><th>Title</th><th>Affected</th></tr></thead><tbody>'
         foreach ($g in $cp.gates) { & $w "<tr class=`"st-$($g.status)`" data-check=`"$(& $h $g.id)`"><td>$(& $h $g.code)</td><td>$(if ($g.hard) { 'Yes' })</td><td><span class=`"status $(& $h $g.status)`">$(& $h $statusLabel[$g.status])</span></td><td>$(& $h $g.title)</td><td>$(if ($g.affectedCount -gt 0) { $g.affectedCount })</td></tr>" }
         & $w '</tbody></table>'
@@ -433,7 +433,7 @@ function ConvertTo-PostureReportHtml {
     # Conditional Access
     & $w '<section class="view" id="ca"><h2>Conditional Access</h2>'
     $caMissing = @($(if ($r.Contains('caMissing')) { $r.caMissing }))
-    if (-not $r.ca -and $caMissing.Count) { & $w "<p class=`"na-panel`">The Conditional Access snapshot in this run is incomplete: $(& $h ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; Resume-PostureRun -Collector Entra takes the snapshot again.</p>" }
+    if (-not $r.ca -and $caMissing.Count) { & $w "<p class=`"na-panel`">The Conditional Access snapshot in this run is incomplete: $(& $h ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; <code>$(& $h $(if ($r.Contains('caResume')) { $r.caResume } else { Get-PostureResumeCommand -Collector Entra }))</code> takes the snapshot again.</p>" }
     elseif (-not $r.ca) { & $w '<p class="na-panel">No Conditional Access snapshot in the evidence folder.</p>' }
     else {
         & $w "<p>$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation with a page per policy is <code>ca-document.html</code> next to the snapshot.</p>"
@@ -580,10 +580,10 @@ function ConvertTo-PostureReportHtml {
     if ($r.crosswalk) {
         & $w "<section class=`"view`" id=`"crosswalk`"><h2>Framework Crosswalk: $(& $h $(if ($frameworkLabel.Contains([string]$r.crosswalk.framework)) { $frameworkLabel[[string]$r.crosswalk.framework] } else { $r.crosswalk.framework }))</h2>"
         & $w '<p class="muted">Reference numbers only; the framework text is not reproduced. This view maps each control to the TenantKeep checks that answer it. It is not the result of the framework''s own assessment, and some checks hold a lighter bar than the control they map to.</p>'
-        $cov = @($r.crosswalk.entries | Where-Object { ([int]$_.pass + [int]$_.fail) -gt 0 } | ForEach-Object { [ordered]@{ label = $_.name; value = [Math]::Round(100 * [int]$_.pass / ([int]$_.pass + [int]$_.fail)); tone = 'c1' } })
-        if ($cov.Count) { & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Coverage by Group' -Takeaway "Share of mapped checks that pass, per group." -Body (ConvertTo-PostureRankedBarChart -Name 'Framework coverage' -KeepOrder -Top 30 -ValueSuffix '%' -Item $cov)) + '</div>') }
+        $cov = @($r.crosswalk.entries | ForEach-Object { $answered = [int]$_.pass + [int]$_.covered + [int]$_.accepted + [int]$_.fail; if ($answered -gt 0) { [ordered]@{ label = $_.name; value = [Math]::Round(100 * [int]$_.pass / $answered); tone = 'c1' } } })
+        if ($cov.Count) { & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Share of Answered Checks That Pass, by Group' -Takeaway 'Covered by another product and accepted count as answered, not as passing.' -Body (ConvertTo-PostureRankedBarChart -Name 'Share of answered checks that pass, by group' -KeepOrder -Top 30 -ValueSuffix '%' -Item $cov)) + '</div>') }
         foreach ($e in $r.crosswalk.entries) {
-            & $w "<h3>$(& $h $e.name) <span class=`"muted`">($($e.pass) pass, $($e.fail) fail)</span></h3>"
+            & $w "<h3>$(& $h $e.name) <span class=`"muted`">($($e.pass) pass, $($e.covered) covered by another product, $($e.accepted) accepted, $($e.fail) fail)</span></h3>"
             if (@($e.checks).Count -eq 0) { & $w '<p class="muted">No check maps here yet.</p>'; continue }
             & $w '<table><thead><tr><th>Reference</th><th>Check</th><th>Status</th><th>Severity</th></tr></thead><tbody>'
             foreach ($c in $e.checks) { & $w "<tr class=`"st-$($c.status)`" data-check=`"$(& $h $c.id)`"><td>$(& $h $c.reference)</td><td>$(& $h $c.id) $(& $h $c.title)</td><td><span class=`"status $(& $h $c.status)`">$(& $h $statusLabel[$c.status])</span></td><td><span class=`"sev $(& $h $c.severity)`">$(& $h $c.severity)</span></td></tr>" }
@@ -594,17 +594,17 @@ function ConvertTo-PostureReportHtml {
     # ATT&CK coverage: the techniques the evaluated checks name, under each tactic, with how their checks stand.
     if ($r.Contains('attack') -and $r.attack) {
         $at = $r.attack
-        $stand = [ordered]@{ gap = @('err', [string][char]0x2715, 'Gap'); accepted = @('warn', '!', 'Accepted risk'); covered = @('ok', [string][char]0x2713, 'Covered'); unchecked = @('na', [string][char]0x2013, 'Not checked') }
-        & $w ('<section class="view" id="attack"><h2>ATT&amp;CK Coverage</h2><p class="lede">Each check names the MITRE ATT&amp;CK techniques it helps stop or detect. These are the ' + $at.techniques + ' techniques this run''s checks address, under each tactic, with how their checks stand. Covered means those checks pass: the risk is lower, not gone, and ATT&amp;CK does not list every way in.</p>')
+        $stand = [ordered]@{ gap = @('err', [string][char]0x2715, 'Gap'); accepted = @('warn', '!', 'Accepted risk'); covered = @('ok', [string][char]0x2713, 'Done or covered'); unchecked = @('na', [string][char]0x2013, 'Not checked') }
+        & $w ('<section class="view" id="attack"><h2>ATT&amp;CK Coverage</h2><p class="lede">Each check names the MITRE ATT&amp;CK techniques it helps stop or detect. These are the ' + $at.techniques + ' techniques this run''s checks address, under each tactic, with how their checks stand. Done or covered means those checks pass, or another product covers them per the profile: the risk is lower, not gone, and ATT&amp;CK does not list every way in.</p>')
         $seg = @('covered', 'accepted', 'gap', 'unchecked' | ForEach-Object { @{ label = $stand[$_][2]; value = [int]$at.totals[$_]; tone = $stand[$_][0] } })
         $worst = @($at.tactics | Sort-Object { - [int]$_.counts.gap }, { $_.name } | Select-Object -First 1)
         $takeaway = $(if ([int]$at.totals.gap) { "$($at.totals.gap) of $($at.techniques) techniques have a failing check; $($worst[0].name) has the most ($($worst[0].counts.gap))." } else { "No technique the checks address has a failing check." })
         $rows = @($at.tactics | ForEach-Object {
                 $t = $_; $ev = [int]$t.counts.covered + [int]$t.counts.accepted + [int]$t.counts.gap
                 $bar = ConvertTo-PostureBarChart -Thin -Name $t.name -Segment @('covered', 'accepted', 'gap', 'unchecked' | ForEach-Object { @{ label = $stand[$_][2]; value = [int]$t.counts[$_]; tone = $stand[$_][0] } })
-                '<a class="pillar" href="#attack-' + (& $h $t.key) + '"><span class="name">' + (& $h $t.name) + '</span><span class="frac">' + $t.counts.covered + ' of ' + $ev + ' covered</span>' + $bar + '</a>'
+                '<a class="pillar" href="#attack-' + (& $h $t.key) + '"><span class="name">' + (& $h $t.name) + '</span><span class="frac">' + $t.counts.covered + ' of ' + $ev + '</span>' + $bar + '</a>'
             }) -join ''
-        & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Title 'Techniques by Standing' -Takeaway $takeaway -Body (ConvertTo-PostureDonutChart -Name 'ATT&CK techniques by standing' -CenterLabel 'techniques' -Segment $seg)) + (ConvertTo-PostureChartCard -Class 'span2' -Title 'Tactics' -Takeaway 'Techniques covered of those evaluated, per tactic. A technique under two tactics counts in both.' -Body ('<div class="pillars">' + $rows + '</div>' + (ConvertTo-PostureChartLegend -Item $seg))) + '</div>')
+        & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Title 'Techniques by Standing' -Takeaway $takeaway -Body (ConvertTo-PostureDonutChart -Name 'ATT&CK techniques by standing' -CenterLabel 'techniques' -Segment $seg)) + (ConvertTo-PostureChartCard -Class 'span2' -Title 'Tactics' -Takeaway 'Techniques done or covered of those evaluated, per tactic. A technique under two tactics counts in both.' -Body ('<div class="pillars">' + $rows + '</div>' + (ConvertTo-PostureChartLegend -Item $seg))) + '</div>')
         # Failing checks first on each technique, eight at most; the drawer behind each check has the rest of the story.
         $checkRank = @{ fail = 0; acceptedRisk = 1; notEvaluated = 2; pass = 3; coveredBy = 3 }
         # A section for each tactic in the order of an attack, folded until asked for, its techniques across the page.
@@ -616,10 +616,10 @@ function ConvertTo-PostureReportHtml {
                     $x = $_; $st = $stand[[string]$x.status]; $n = @($x.checks).Count
                     $ordered = @($x.checks | Sort-Object { $checkRank[[string]$_.status] }, { $_.id })
                     $checkLinks = (@($ordered | Select-Object -First 8 | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '" class="qw-chip st-' + (& $h $_.status) + '" title="' + (& $h "$($_.title): $($statusLabel[[string]$_.status])") + '">' + (& $h $_.id) + '</a>' }) -join ' ') + $(if ($n -gt 8) { ' <span class="muted">+' + ($n - 8) + '</span>' })
-                    '<li class="attack-tech"><span class="status-dot t-' + $st[0] + '" aria-hidden="true">' + $st[1] + '</span><div><a href="' + (& $h $x.url) + '" target="_blank" rel="noopener"><code>' + (& $h $x.id) + '</code> ' + (& $h $x.name) + '</a><p class="hint">' + $st[2] + ': ' + $x.pass + ' of ' + $n + ' check' + $(if ($n -ne 1) { 's' }) + ' pass</p><p class="attack-checks">' + $checkLinks + '</p></div></li>'
+                    '<li class="attack-tech"><span class="status-dot t-' + $st[0] + '" aria-hidden="true">' + $st[1] + '</span><div><a href="' + (& $h $x.url) + '" target="_blank" rel="noopener"><code>' + (& $h $x.id) + '</code> ' + (& $h $x.name) + '</a><p class="hint">' + $st[2] + ': ' + $x.pass + ' of ' + $n + ' check' + $(if ($n -ne 1) { 's' }) + ' done or covered</p><p class="attack-checks">' + $checkLinks + '</p></div></li>'
                 }) -join ''
             $evaluated = [int]$t.counts.covered + [int]$t.counts.accepted + [int]$t.counts.gap
-            $standing = "$($t.counts.covered) of $evaluated covered" + $(if ([int]$t.counts.gap -gt 0) { ", $($t.counts.gap) with a failing check" } else { '' })
+            $standing = "$($t.counts.covered) of $evaluated done or covered" + $(if ([int]$t.counts.gap -gt 0) { ", $($t.counts.gap) with a failing check" } else { '' })
             & $w ('<details class="attack-tactic" id="attack-' + (& $h $t.key) + '"><summary><span class="area-name">' + (& $h $t.name) + '</span><span class="muted tech">' + (& $h $t.id) + '</span><span class="hint">' + (& $h $standing) + '</span></summary><ul>' + $items + '</ul></details>')
         }
         & $w '</div>'
@@ -686,19 +686,19 @@ function ConvertTo-PostureReportHtml {
             }
             & $w ('<p class="hint">' + (& $h $ad.note) + '</p></div>')
         }
-        # Seats per licence. The bars and the count are the licences someone paid for; the ones Microsoft gives away
+        # Seats per licence. The bars and the count are the licences someone paid for; the free ones
         # (model: free) are named in the sentence and kept in the table, where a million free seats mislead nobody.
         $seatRows = @($r.licensing | Where-Object { $_.purchased -gt 0 })
         if ($seatRows.Count) {
             $paidRows = @($seatRows | Where-Object { -not $_.free })
-            $givenRows = @($seatRows | Where-Object { $_.free })
+            $freeRows = @($seatRows | Where-Object { $_.free })
             $seatLabel = { param($row) if ($row.name) { (& $h $row.name) + ' <code>' + (& $h $row.sku) + '</code>' } else { '<code>' + (& $h $row.sku) + '</code>' } }
             $bars = @($paidRows | Select-Object -First 12 | ForEach-Object { '<div class="seat-row"><span class="seat-name">' + (& $seatLabel $_) + '</span><span class="seat-frac">' + $_.assigned + ' of ' + $_.purchased + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $(if ($_.name) { $_.name } else { $_.sku }) -Segment @(@{ label = 'Assigned'; value = $_.assigned; tone = 'c1' }, @{ label = 'Unassigned'; value = $_.available; tone = 'na' })) + '</div>' }) -join ''
             $free = [int](@($paidRows | ForEach-Object { $_.available }) | Measure-Object -Sum).Sum
             $takeaway = "$free paid seats are not assigned to anyone."
-            if ($givenRows.Count -eq 1) { $takeaway += ' One licence Microsoft gives away is left out of the count.' }
-            elseif ($givenRows.Count -gt 1) { $takeaway += " $($givenRows.Count) licences Microsoft gives away are left out of the count." }
-            $seatTable = @($seatRows | ForEach-Object { , @($(if ($_.name) { "$($_.name) ($($_.sku))" } else { $_.sku }), $_.purchased, $_.assigned, $_.available, $(if ($_.free) { 'given away' } else { 'paid' }), $_.status) })
+            if ($freeRows.Count -eq 1) { $takeaway += ' One free licence is left out of the count.' }
+            elseif ($freeRows.Count -gt 1) { $takeaway += " $($freeRows.Count) free licences are left out of the count." }
+            $seatTable = @($seatRows | ForEach-Object { , @($(if ($_.name) { "$($_.name) ($($_.sku))" } else { $_.sku }), $_.purchased, $_.assigned, $_.available, $(if ($_.free) { 'free' } else { 'paid' }), $_.status) })
             & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Seats Assigned' -Takeaway $takeaway -Body ('<div class="seats">' + $bars + '</div>' + (ConvertTo-PostureChartTable -Header @('Licence', 'Purchased', 'Assigned', 'Unassigned', 'Kind', 'Status') -Row $seatTable))) + '</div>')
         }
         if ($la) {

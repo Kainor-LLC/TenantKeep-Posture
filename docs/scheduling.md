@@ -76,8 +76,10 @@ az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-te
 ```
 
 What the identity gets with -IncludePosture: the Graph application roles the collectors use (every one
-Invoke-PostureCollection warns about, and OrganizationalBranding.Read.All for company branding), Exchange.ManageAsApp
-for app-only Exchange and Purview, the Teams tenant admin API role, and the Global Reader directory role. All read.
+Invoke-PostureCollection warns about, OrganizationalBranding.Read.All for company branding and
+Policy.Read.DeviceConfiguration for the device registration policy), Exchange.ManageAsApp for app-only Exchange and
+Purview, the Teams tenant admin API role, and the Global Reader directory role. All read. An identity set up before
+2026-11-30 gets Policy.Read.DeviceConfiguration when the script is run again with -IncludePosture.
 The script only grants: an identity set up before 2026-11-24 also holds Group.Read.All and Organization.Read.All,
 which nothing reads with now, until an administrator removes them (Entra admin center, Enterprise applications, the
 identity, Permissions; verify the path). The runtime environment also gets
@@ -107,7 +109,7 @@ scripts give it none. Without the variable the run does not try, and the Power B
 
 Power Platform is not read by a scheduled run. Its admin API accepts an unattended identity only when it is
 registered as a management application, which Microsoft treats like a Power Platform Administrator with no way to
-limit it. An administrator collects it with `Start-PostureRun` or `Resume-PostureRun -Collector PowerPlatform`.
+limit it. An administrator collects it with `Start-PostureRun` or `Resume-PostureRun -Path <run folder> -Collector PowerPlatform`.
 
 A job that is stopped carries on. Azure Automation stops a sandbox job after three hours and starts it again from
 the top, up to three times (verify the number of restarts for the PowerShell 7 runtime). The runbook copies the run to the
@@ -195,6 +197,10 @@ lines named until 2026-11-24, is no longer needed.
 | `-EmailAlways` | Send the email on every run, not only when something is risk-relevant. |
 | `-KeepRuns` | Delete the oldest runs beyond this count. 0 keeps everything. A run that could not read the whole snapshot never deletes the last run that did, even beyond the count, because the next run is compared with it; the Automation runbook's `TENANTKEEP_KEEP_RUNS` keeps it the same way. |
 | `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the job fails. Each has its own message, and a night that read nothing is never called a risk-relevant change. A night that read the whole snapshot and found nothing risk-relevant ends normally. |
+
+The GitHub Action commits each run's folder without its `checks.json`, which names the runner's folder and which no later
+run reads; one that an earlier run committed leaves the branch with the next commit and stays in its history. The
+Action in a repository set up before 0.4.1 is a copy: take the Commit step from `github-action.yml` again.
 
 ## What a risky night looks like
 

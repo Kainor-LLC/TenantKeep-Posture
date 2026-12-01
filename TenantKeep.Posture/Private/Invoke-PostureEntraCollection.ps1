@@ -165,6 +165,16 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'Hybrid sync features' -Folder $Folder -Script {
         & $save (& $get 'directory/onPremisesSynchronization') '01-onprem-sync-features'
     } | Out-Null
+    # The synced users whose name starts with krbtgt, for HY-038 (Maester MT.1147): krbtgt_AzureAD, the account of cloud
+    # Kerberos trust, belongs in Active Directory alone. Asked only of a tenant that syncs. One advanced query in place
+    # of Maester's three (verify that Graph takes the or across the three names).
+    if (@(& $load '01-organization' | Where-Object { $_ -and (& $v $_ 'onPremisesSyncEnabled') -eq $true }).Count -gt 0) {
+        Invoke-PostureStep -Label 'Synced krbtgt accounts' -Folder $Folder -Script {
+            $uri = "users?`$count=true&`$filter=onPremisesSyncEnabled eq true and (startsWith(displayName,'krbtgt') or startsWith(userPrincipalName,'krbtgt') or startsWith(mailNickname,'krbtgt'))&`$select=id,displayName,userPrincipalName,mailNickname,onPremisesSamAccountName,onPremisesDistinguishedName"
+            $found = @(Invoke-PostureGraphRequest -Uri $uri -ApiVersion 'v1.0' -Headers @{ ConsistencyLevel = 'eventual' })
+            & $save @($found | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = (& $given $_ 'id'); DisplayName = (& $given $_ 'displayName'); UserPrincipalName = (& $given $_ 'userPrincipalName'); MailNickname = (& $given $_ 'mailNickname'); OnPremisesSamAccountName = (& $given $_ 'onPremisesSamAccountName'); OnPremisesDistinguishedName = (& $given $_ 'onPremisesDistinguishedName') } }) '01-krbtgt-azuread-synced'
+        } | Out-Null
+    }
 
     # ---------- 2. Tenant-wide policies ----------
     # Comma-separated on purpose: newline-separated nested arrays inside @( ) are flattened by PowerShell.
@@ -176,7 +186,14 @@ function Invoke-PostureEntraCollection {
         ('Admin consent request policy', 'policies/adminConsentRequestPolicy', '02-admin-consent-request-policy', $true),
         ('App management policy', 'policies/defaultAppManagementPolicy', '02-app-management-policy', $true),
         ('Cross-tenant access defaults', 'policies/crossTenantAccessPolicy/default', '02-cross-tenant-access-defaults', $true),
-        ('Cross-tenant access partners', 'policies/crossTenantAccessPolicy/partners', '02-cross-tenant-access-partners', $false)
+        ('Cross-tenant access partners', 'policies/crossTenantAccessPolicy/partners', '02-cross-tenant-access-partners', $false),
+        # Who may join a device to Entra, who becomes its local administrator, and whether joining asks for MFA
+        # (DEV-041 to DEV-045, CA-036). Microsoft documents the read on v1.0. A step of its own: a scheduled run's
+        # identity reads it only with Policy.Read.DeviceConfiguration, so a refusal fails this step alone.
+        # It also holds the device limit per person and the Entra LAPS switch (DEV-044, DEV-045).
+        ('Device registration policy', 'policies/deviceRegistrationPolicy', '02-device-registration-policy', $true),
+        # Whether guests may create their own account through a self-service sign-up user flow (ID-075). v1.0, Policy.Read.All.
+        ('Authentication flows policy', 'policies/authenticationFlowsPolicy', '02-authentication-flows-policy', $true)
     )
     foreach ($pol in $policySteps) {
         $label, $uri, $name, $single = $pol
@@ -185,16 +202,42 @@ function Invoke-PostureEntraCollection {
         } | Out-Null
     }
 
+    Invoke-PostureStep -Label 'Automatic enrolment' -Folder $Folder -Script {
+        # Who Windows automatic enrolment applies to, for each MDM service the tenant lists (DEV-046). Microsoft
+        # documents the read on beta only, for a person with Policy.Read.All; an application cannot read it (verify),
+        # so a scheduled run's step fails alone. The addresses of the service and the groups are not asked for.
+        $policies = & $get 'policies/mobileDeviceManagementPolicies?$select=id,displayName,appliesTo' 'beta'
+        & $save @($policies | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); AppliesTo = (& $given $_ 'appliesTo') } }) '02-mdm-policies' $true
+    } | Out-Null
+
     Invoke-PostureStep -Label 'System-preferred MFA' -Folder $Folder -Script {
         # Only the beta endpoint returns systemCredentialPreferences (Microsoft offering each person their strongest
         # registered method first). The whole policy, not $select: Graph answered 400 to the $select on Kainor, 2026-11-21.
         # The same answer carries Report suspicious activity (AU-010), which the v1.0 policy may leave out (verify).
         $p = & $one 'policies/authenticationMethodsPolicy' 'beta'
-        & $saveOne ([ordered]@{
-                State = (& $given $p 'systemCredentialPreferences.state')
-                ReportSuspiciousActivityState = (& $given $p 'reportSuspiciousActivitySettings.state')
-                ReportSuspiciousActivityTarget = (& $given $p 'reportSuspiciousActivitySettings.includeTarget.id')
-            }) '02-auth-system-preferred'
+        $row = [ordered]@{
+            State = (& $given $p 'systemCredentialPreferences.state')
+            ReportSuspiciousActivityState = (& $given $p 'reportSuspiciousActivitySettings.state')
+            ReportSuspiciousActivityTarget = (& $given $p 'reportSuspiciousActivitySettings.includeTarget.id')
+        }
+        # AU-017: whom each method names, from the beta policy, which also lists methods the v1.0 one does not (QR code,
+        # hardware OATH tokens), as Maester's MT.1067 reads it. The ids only, never a name. Left out when Graph did not
+        # send the methods, or sent them null or as an empty list, so a file without it cannot say that no method names
+        # a group: the policy lists every method, on or off, so one with none was not read.
+        $methods = @(& $v $p 'authenticationMethodConfigurations')
+        if (@($methods | Where-Object { $null -ne $_ }).Count -gt 0) {
+            $row.MethodTargets = @(foreach ($m in $methods) {
+                    # Targets not sent, or sent null, are a row with the method alone, which AU-017 has no answer on. An
+                    # empty list names nobody and writes no row. A null among the methods, or among a method's targets, says
+                    # nothing of whom it names, so it is a row too: an empty one for a method, the method alone for a target.
+                    if (-not (Test-PostureRowValue $m 'includeTargets')) { [ordered]@{ Method = (& $given $m 'id' $asText) }; continue }
+                    foreach ($target in @(& $v $m 'includeTargets')) {
+                        # A field Graph did not send is left out, not written empty, so AU-017 can tell it has no answer.
+                        [ordered]@{ Method = (& $given $m 'id' $asText); Id = (& $given $target 'id' $asText); TargetType = (& $given $target 'targetType' $asText) }
+                    }
+                })
+        }
+        & $saveOne $row '02-auth-system-preferred'
     } | Out-Null
 
     Invoke-PostureStep -Label 'Directory settings' -Folder $Folder -Script {
@@ -272,7 +315,8 @@ function Invoke-PostureEntraCollection {
     # A role is held directly, as eligible, or through a group that holds it: as a member, or as someone PIM for
     # Groups lets become a member or an owner. The assignments above name the group, never its people. This step
     # reads who is in each group that holds a role and writes one row per person and role, so every admin set
-    # (registration, users, sign-in tallies, the checks, the admins table) counts people.
+    # (registration, users, sign-in tallies, the checks, the admins table) counts people. The service principals in
+    # those groups are read by the next step, into files of their own.
     Invoke-PostureStep -Label 'Role holders' -Folder $Folder -Script {
         # Nothing to open when the role step did not write its file; its own error is already logged.
         if (-not (Test-Path -LiteralPath (Join-Path $Folder '04-role-assignments-active.json'))) { return }
@@ -351,8 +395,55 @@ function Invoke-PostureEntraCollection {
         if ($eligibleNotRead.Count -gt 0) { throw "Who can join $($eligibleNotRead.Count) group(s) that hold a role through PIM for Groups could not be read: $firstError" }
     } | Out-Null
 
+    # The service principals among the members of each group that holds a role (nested groups included), one row per
+    # service principal and role, in files of their own so the people files stay people. ID-063 counts them, as
+    # Microsoft's Zero Trust Assessment (21812) counts the service principals among a role group's members. Only
+    # members: PIM for Groups lets people join, and Microsoft's test reads a group's members only. Directory.Read.All.
+    # A step of its own, so a refusal is logged and marks only these files as read in part: the people were read by
+    # the step before. The summary names each group not read (ServicePrincipalGroupsNotRead).
+    Invoke-PostureStep -Label 'Role group service principals' -Folder $Folder -DependsOn @{ 'Role holders' = 'the people who hold a role were not read' } -Script {
+        if (-not (Test-Path -LiteralPath (Join-Path $Folder '04-role-assignments-active.json'))) { return }
+        $groupRows = @(@(& $load '04-role-assignments-active') + @(& $load '04-role-assignments-pim-eligible') | Where-Object { $_ -and [string]$_['PrincipalType'] -eq 'group' })
+        $read = @{}; $spNotRead = [System.Collections.Generic.List[string]]::new(); $firstError = $null
+        foreach ($a in $groupRows) {
+            $gid = [string]$a['PrincipalId']
+            if (-not $gid -or $read.ContainsKey($gid)) { continue }
+            try { $read[$gid] = @(& $get "groups/$gid/transitiveMembers/microsoft.graph.servicePrincipal?`$select=id,appId,displayName,accountEnabled&`$top=999") }
+            catch { $read[$gid] = $null; $spNotRead.Add([string]$a['PrincipalName']); if (-not $firstError) { $firstError = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim() } }
+        }
+        $spRows = [System.Collections.Generic.List[object]]::new()
+        foreach ($a in $groupRows) {
+            $members = $read[[string]$a['PrincipalId']]
+            if ($null -eq $members) { continue }
+            foreach ($sp in $members) {
+                $spRows.Add([ordered]@{
+                        ServicePrincipalId = (& $given $sp 'id' $asText); AppId = (& $given $sp 'appId'); DisplayName = (& $given $sp 'displayName'); AccountEnabled = (& $given $sp 'accountEnabled')
+                        Role = $a['Role']; RoleDefinitionId = $a['RoleDefinitionId']; DirectoryScopeId = $a['DirectoryScopeId']; AssignmentType = $a['AssignmentType']
+                        Held = $(if ([string]$a['AssignmentType'] -eq 'Eligible') { 'EligibleGroup' } else { 'Group' }); GroupId = [string]$a['PrincipalId']; GroupName = [string]$a['PrincipalName']
+                    })
+            }
+        }
+        & $save $spRows.ToArray() '04-role-holders-service-principals'
+        & $saveOne ([ordered]@{ GroupsHoldingRoles = $read.get_Count(); GroupsRead = $read.get_Count() - $spNotRead.Count; ServicePrincipalGroupsNotRead = @($spNotRead | Sort-Object -Unique) }) '04-role-holders-service-principals-summary'
+        if ($spNotRead.Count -gt 0) { throw "The service principals among the members of $($spNotRead.Count) group(s) that hold a role could not be read: $firstError" }
+    } | Out-Null
+
     # ---------- 4b. PIM role management policies (ID-006) ----------
     # The policies are named by the role definitions the step above wrote; without them every row would have no role.
+    Invoke-PostureStep -Label 'PIM alerts' -Folder $Folder -DependsOn @{ 'Organization' = 'the tenant id was not read' } -Script {
+        # PIM's alert "Administrators aren't using their privileged roles" (ID-081): whether it is on, whether it found
+        # anyone, and each person and role it names. The incidents are read page by page only while the alert is active,
+        # as an alert that is not names nobody. RoleManagementAlert.Read.Directory, beta: Microsoft has no v1.0 for it.
+        $orgId = [string](& $v @(& $load '01-organization')[0] 'id')
+        $alertId = "DirectoryRole_$($orgId)_RedundantAssignmentAlert"
+        $alert = & $one "identityGovernance/roleManagementAlerts/alerts/$($alertId)?`$expand=alertConfiguration" 'beta'
+        $active = & $given $alert 'isActive'
+        $incidents = $(if ($active -eq $true) { @(& $get "identityGovernance/roleManagementAlerts/alerts/$alertId/alertIncidents" 'beta' | Where-Object { $_ }) })
+        & $saveOne ([ordered]@{
+                Alert = 'RedundantAssignmentAlert'; IsActive = $active; IsEnabled = (& $given $alert 'alertConfiguration.isEnabled'); LastScannedDateTime = (& $given $alert 'lastScannedDateTime')
+                Incidents = @($incidents | Where-Object { $_ } | ForEach-Object { [ordered]@{ AssigneeDisplayName = (& $given $_ 'assigneeDisplayName'); AssigneeUserPrincipalName = (& $given $_ 'assigneeUserPrincipalName'); Role = (& $given $_ 'roleDisplayName'); LastActivationDateTime = (& $given $_ 'lastActivationDateTime') } })
+            }) '04-pim-alerts'
+    } | Out-Null
     Invoke-PostureStep -Label 'PIM role policies' -Folder $Folder -DependsOn @{ 'Role assignments' = 'the role definitions were not read' } -Script {
         # Policy assignments map a role to its policy; the rules carry activation MFA, justification, duration and approval. (verify) scope: RoleManagement.Read.Directory
         $assignments = & $get "policies/roleManagementPolicyAssignments?`$filter=scopeId eq '/' and scopeType eq 'DirectoryRole'&`$expand=policy(`$expand=rules)"
@@ -479,7 +570,9 @@ function Invoke-PostureEntraCollection {
     # ---------- 6. Users ----------
     # One streaming pass, at any size: each page is flattened, written and counted. Nothing holds the user list, and
     # no later step takes anything from this one in memory: the per-user MFA step reads the members from the file.
-    $usersKey = "$adminKey, stale $StaleDays"
+    # The rows' columns are part of the key ("last success" since LastSuccessfulSignIn was added), so a list an earlier
+    # version read, whole or in part, is read again rather than kept without the column or carried on with another.
+    $usersKey = "$adminKey, stale $StaleDays, last success"
     $adminUsers = [System.Collections.Generic.List[object]]::new()
     # Break-glass candidates for ID-005: every role holder (a break-glass account holds Global Administrator) and any
     # account named like one. Small, so the check never needs the full user list.
@@ -509,13 +602,16 @@ function Invoke-PostureEntraCollection {
                     $sia = $(if ($u.ContainsKey('signInActivity')) { $u['signInActivity'] } else { $null })
                     $last = $(if ($sia) { $sia['lastSignInDateTime'] } else { $null })
                     $licences = $(if ($u.ContainsKey('assignedLicenses')) { @($u['assignedLicenses']).Count } else { 0 })
-                    # LicenseCount and the two sign-in dates are worked out, not read: a user without signInActivity
+                    # LicenseCount and the three sign-in dates are worked out, not read: a user without signInActivity
                     # has none on record, and the summary says whether the list was read with it at all.
                     $row = [ordered]@{
                         Id = (& $given $u 'id'); UserPrincipalName = (& $given $u 'userPrincipalName'); DisplayName = (& $given $u 'displayName'); GivenName = (& $given $u 'givenName'); Surname = (& $given $u 'surname'); Mail = (& $given $u 'mail'); AccountEnabled = (& $given $u 'accountEnabled'); UserType = (& $given $u 'userType')
                         OnPremisesSyncEnabled = (& $given $u 'onPremisesSyncEnabled' $asFlag); Source = (Get-PostureObjectSource -Object $u); CreatedDateTime = (& $given $u 'createdDateTime'); Department = (& $given $u 'department'); JobTitle = (& $given $u 'jobTitle')
                         CompanyName = (& $given $u 'companyName'); UsageLocation = (& $given $u 'usageLocation'); CreationType = (& $given $u 'creationType'); ExternalUserState = (& $given $u 'externalUserState')
                         LicenseCount = $licences; LastInteractiveSignIn = $last; LastNonInteractiveSignIn = $(if ($sia) { $sia['lastNonInteractiveSignInDateTime'] } else { $null })
+                        # The last sign-in that succeeded, of either kind; the two before it are attempts, successful or not.
+                        # Null where none is on record, whether Graph sent it null, empty or not at all (verify which).
+                        LastSuccessfulSignIn = $(if ($sia -and $sia['lastSuccessfulSignInDateTime']) { $sia['lastSuccessfulSignInDateTime'] } else { $null })
                     }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
                     # Read back through $v: what Graph did not return is not there, and counts as it did before.
@@ -533,7 +629,7 @@ function Invoke-PostureEntraCollection {
                     if ($isAdmin) { $adminUsers.Add($row) }
                     if ($isAdmin -or $upn -match '(?i)break.?glass|emergency' -or [string](& $v $row 'DisplayName') -match '(?i)break.?glass|emergency') { $breakGlass.Add($row) }
                     # The guest row is copied from the user row as it stands, a property not returned included.
-                    if ($userType -eq 'Guest') { $guestRow = [ordered]@{}; foreach ($k in 'Id', 'UserPrincipalName', 'DisplayName', 'AccountEnabled', 'CreatedDateTime', 'ExternalUserState', 'LastInteractiveSignIn') { $guestRow[$k] = $row[$k] }; Add-PostureEvidenceRow -Stream $guestStream -Row $guestRow }
+                    if ($userType -eq 'Guest') { $guestRow = [ordered]@{}; foreach ($k in 'Id', 'UserPrincipalName', 'DisplayName', 'AccountEnabled', 'CreatedDateTime', 'ExternalUserState', 'LastInteractiveSignIn', 'LastSuccessfulSignIn') { $guestRow[$k] = $row[$k] }; Add-PostureEvidenceRow -Stream $guestStream -Row $guestRow }
                     $member = $userType -eq 'Member'; $guest = $userType -eq 'Guest'
                     $old = $(if ($last) { (& $date $last) -lt $cutoff } else { $false })
                     $c.Total++
@@ -543,7 +639,8 @@ function Invoke-PostureEntraCollection {
                     if ($member -and $row.Source -eq 'EntraFromAD') { $c.EntraManagedFromAd++ }
                     if (-not $enabled) { $c.Disabled++; if ($licences -gt 0) { $c.DisabledWithLicenses++ } }
                     if ($enabled -and $member) { if (-not $last) { $c.EnabledNeverSignedIn++ } elseif ($old) { $c.EnabledInactiveMembers++ } }
-                    if ($guest -and (-not $last -or $old)) { $c.InactiveGuests++ }
+                    # As ID-012 counts them, at this run's number of days.
+                    if ($guest -and (Get-PostureGuestActivity -Row $row -Cutoff $cutoff).state -eq 'inactive') { $c.InactiveGuests++ }
                     if ((& $v $row 'ExternalUserState') -eq 'PendingAcceptance') { $c.PendingGuestInvites++ }
                     if ($last) { $c.WithSignIn++ }
                 }
@@ -779,6 +876,52 @@ function Invoke-PostureEntraCollection {
         & $saveOne ([ordered]@{ Groups = $tally.groups; ByKind = $tally.byKind; RoleAssignable = $tally.roleAssignable; Synced = $tally.synced; Licensed = $tally.licensed; Dynamic = $tally.dynamic }) '07-groups-summary'
     } | Out-Null
 
+    # Which engine each group with a memberOf rule is on (GV-014). Microsoft ended the earlier memberOf preview on
+    # November 3, 2026; a group moved to MemberOf Next keeps its rule and has the priority Standard, which only beta
+    # returns (its page on dynamic groups reads it this way; not on the group resource page, verify live). The groups
+    # are found in the list on disk, a row at a time, and asked for twenty to a request. Directory.Read.All.
+    Invoke-PostureStep -Label 'Groups with a memberOf rule' -Folder $Folder -DependsOn @{ 'Groups' = 'the group list (07-groups) was not read' } -Script {
+        $memberOf = [System.Collections.Generic.List[object]]::new(); $noRule = @{ n = 0 }
+        $haveGroups = Read-PostureEvidenceRow -Folder $Folder -Name '07-groups' -OnRow {
+            param($g)
+            if ([string](& $v $g 'Dynamic') -ne 'True') { return }
+            $rule = [string](& $v $g 'MembershipRule')
+            if (-not $rule) { $noRule.n++ }
+            elseif ($rule -match '(?i)\b(user|device)\.memberOf\b') { $memberOf.Add(@{ Id = [string](& $v $g 'Id'); DisplayName = [string](& $v $g 'DisplayName') }) }
+        }
+        if (-not $haveGroups) { throw 'The group list (07-groups) was not collected, so the groups with a memberOf rule are not known.' }
+        $answers = @(Invoke-PostureGraphBatch -Url @($memberOf | ForEach-Object { "groups/$($_.Id)?`$select=id,displayName,dynamicMembershipPriority" }) -ApiVersion 'beta' -Label 'Groups with a memberOf rule')
+        $refused = [System.Collections.Generic.List[object]]::new()
+        $rows = @(for ($i = 0; $i -lt $memberOf.Count; $i++) {
+                $a = $answers[$i]
+                # Deleted since the list was read: no group, so no row.
+                if ($a.status -eq 404) { continue }
+                $ok = $a.status -gt 0 -and $a.status -lt 400
+                if (-not $ok) { $refused.Add($a) }
+                [ordered]@{ Id = $memberOf[$i].Id; DisplayName = $memberOf[$i].DisplayName; DynamicMembershipPriority = $(if ($ok) { & $given $a.body 'dynamicMembershipPriority' } else { $script:PostureNotReturned }) }
+            })
+        & $save $rows '07-groups-memberof' $true
+        if ($refused.Count -gt 0) { throw "The priority could not be read for $($refused.Count) of $($memberOf.Count) groups with a memberOf rule: $($refused[0].status) $($refused[0].error)" }
+        if ($noRule.n -gt 0) { throw "$($noRule.n) dynamic group(s) came back without a membership rule, so whether they use memberOf is not known." }
+    } | Out-Null
+
+    # Whether each group a Conditional Access policy includes or excludes is protected (CA-039): the policies that are on
+    # or in report-only, from the snapshot in this folder. A run without a snapshot has no list of groups, writes no
+    # file, and CA-039 says so. Directory.Read.All.
+    if (Test-Path -LiteralPath (Join-Path $Folder 'policies.json')) {
+        Invoke-PostureStep -Label 'Conditional Access groups' -Folder $Folder -Script {
+            $caPolicies = & $load 'policies'
+            $used = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($p in @($caPolicies | ForEach-Object { if ($_ -is [System.Collections.IDictionary] -and $_.Contains('value') -and -not $_.Contains('id')) { $_['value'] } else { $_ } } | Where-Object { $_ })) {
+                if ([string](& $v $p 'state') -notin 'enabled', 'enabledForReportingButNotEnforced') { continue }
+                foreach ($id in @(& $v $p 'conditions.users.includeGroups') + @(& $v $p 'conditions.users.excludeGroups')) { if ($id) { $null = $used.Add([string]$id) } }
+            }
+            $read = Read-PostureGroupProtection -Id @($used) -Label 'Conditional Access groups'
+            & $save $read.rows '07-ca-groups' $true
+            if ($read.refused.Count -gt 0) { throw "Whether a group is protected could not be read for $($read.refused.Count) of the $($used.Count) groups Conditional Access policies name: $($read.refused[0].status) $($read.refused[0].error)" }
+        } | Out-Null
+    }
+
     # ---------- 8. Entra devices ----------
     # Streamed, with the join type and staleness counts tallied in the same pass.
     Invoke-PostureStep -Label 'Entra devices' -Folder $Folder -KeepDone -KeepKey "stale $StaleDays" -WhenKept $keepFiles -Script {
@@ -810,16 +953,52 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 10. Applications and service principals ----------
     Invoke-PostureStep -Label 'App registrations' -Folder $Folder -Script {
-        $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain&$top=999' '10-app-registrations' {
+        $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain,servicePrincipalLockConfiguration&$top=999' '10-app-registrations' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             [ordered]@{
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); SignInAudience = (& $given $_ 'signInAudience'); PublisherDomain = (& $given $_ 'publisherDomain'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 Secrets = @(& $v $_ 'passwordCredentials').Count; Certs = @(& $v $_ 'keyCredentials').Count
                 EarliestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
                 ExpiredCredentials = @($ends | Where-Object { $_ -lt $AsOf }).Count
+                # The app instance property lock (ID-074). Microsoft's null, no lock set up, is off; not returned is left out.
+                PropertyLockEnabled = $(if (Test-PostureNotReturned (& $given $_ 'servicePrincipalLockConfiguration')) { $script:PostureNotReturned } elseif ($null -eq (& $v $_ 'servicePrincipalLockConfiguration')) { $false } else { & $given $_ 'servicePrincipalLockConfiguration.isEnabled' })
                 # The longest any of its certificates is valid for, start to end, in days; 0 with none.
                 LongestCertDays = [int](@(@(& $v $_ 'keyCredentials') | Where-Object { $_ } | ForEach-Object { $from = & $date (& $v $_ 'startDateTime'); $to = & $date (& $v $_ 'endDateTime'); if ($from -and $to) { [Math]::Ceiling(($to - $from).TotalDays) } }) + 0 | Measure-Object -Maximum).Maximum
             }
+        }
+    } | Out-Null
+    # The owners of each app registration, in a step of their own so a refusal leaves the registrations read. Plain
+    # $expand=owners, as Microsoft documents it (verify: not yet seen live, nor $top=999 beside $expand): an expanded
+    # list of directory objects holds at most 20, with no link to the rest, so a registration with 20 owners may have
+    # more (OwnersCapped). ID-070 looks each user owner up in the registration report by sign-in name; ID-071 counts
+    # the owners of an application that holds a directory role. It reads nothing another step returned.
+    Invoke-PostureStep -Label 'App registration owners' -Folder $Folder -Script {
+        $null = & $streamed 'applications?$select=id,appId,displayName&$expand=owners&$top=999' '10-app-registration-owners' {
+            # Not $row: the streaming helper's -Row parameter is a script block this one runs beside, and the name would
+            # overwrite it for the next registration.
+            $sent = & $given $_ 'owners'
+            $entry = [ordered]@{ Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName') }
+            # Not returned when Graph sent no owners property, so a reader tells "not read" from "none": the JSON row
+            # leaves the six out and the CSV keeps their columns, empty, whichever row comes first (as the service
+            # principal row's OwnerCount does through $given).
+            if (Test-PostureNotReturned $sent) {
+                foreach ($key in 'OwnerCount', 'UserOwnerCount', 'OwnerUpns', 'OwnersCapped', 'OwnerIds', 'OwnerIdsComplete') { $entry[$key] = $script:PostureNotReturned }
+            }
+            else {
+                $owners = @($sent | Where-Object { $_ })
+                # The type by its key: '@odata.type' holds a dot, which Get-PostureValue reads as a path.
+                $users = @($owners | Where-Object { $_ -is [System.Collections.IDictionary] -and [string]$_['@odata.type'] -eq '#microsoft.graph.user' })
+                $entry.OwnerCount = $owners.Count
+                $entry.UserOwnerCount = $users.Count
+                $entry.OwnerUpns = (@($users | ForEach-Object { [string](Get-PostureValue $_ 'userPrincipalName') } | Where-Object { $_ }) -join ';')
+                $entry.OwnersCapped = ($owners.Count -ge 20)
+                # Every owner by object id, for the guests among them (ID-076), and whether those are all the owners:
+                # fewer than the 20 Graph sends, each with an id.
+                $ownerIds = @($owners | ForEach-Object { [string](Get-PostureValue $_ 'id') } | Where-Object { $_ })
+                $entry.OwnerIds = ($ownerIds -join ';')
+                $entry.OwnerIdsComplete = ($owners.Count -lt 20 -and $ownerIds.Count -eq $owners.Count)
+            }
+            $entry
         }
     } | Out-Null
     Invoke-PostureStep -Label 'Service principals' -Folder $Folder -Script {
@@ -847,9 +1026,30 @@ function Invoke-PostureEntraCollection {
                 # Credentials added to the service principal itself: secrets and certificates other than the token
                 # signing set of a SAML application, which belongs there and is counted apart (SigningCredentials).
                 Secrets = $ownPasswords.Count; Certs = $ownKeys.Count; SigningCredentials = $keys.Count + $passwords.Count - $ownKeys.Count - $ownPasswords.Count
-                OwnerCount = @(@(& $v $_ 'owners') | Where-Object { $_ }).Count   # owners expanded with ids only (Graph caps it at 20); an absent property is zero, not a one-element array of null
+                # Owners expanded with ids only (Graph caps it at 20). Left out when Graph sent no owners property, so a
+                # reader tells "not read" from "none".
+                OwnerCount = (& $given $_ 'owners' { param($x) @($x | Where-Object { $_ }).Count })
+                OwnerIds = (& $given $_ 'owners' { param($x) @($x | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'id') } | Where-Object { $_ }) -join ';' })
+                # Whether those are all the owners: fewer than the 20 Graph sends, each with an id.
+                OwnerIdsComplete = (& $given $_ 'owners' { param($x) $o = @($x | Where-Object { $_ }); $o.Count -lt 20 -and @($o | Where-Object { [string](Get-PostureValue $_ 'id') }).Count -eq $o.Count })
             }
         }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Application Proxy applications' -Folder $Folder -Script {
+        # How each application published through Application Proxy checks people before it lets them through (ID-077).
+        # Beta only. The list is asked for names alone: Microsoft's own Zero Trust Assessment notes that the list answers
+        # with default publishing settings, so each application's are read one at a time, twenty to a request. (verify)
+        # on a tenant with Application Proxy: the filter, and that Application.Read.All is enough. Of the settings only
+        # the pre-authentication kind is kept; the internal and external addresses and the credentials are not.
+        $published = @(& $get "applications?`$filter=onPremisesPublishing/isOnPremPublishingEnabled eq true&`$select=id,appId,displayName&`$top=999" 'beta')
+        $answers = @(Invoke-PostureGraphBatch -Url @($published | ForEach-Object { "applications/$($_.id)?`$select=id,onPremisesPublishing" }) -ApiVersion 'beta' -Label 'Application Proxy applications')
+        $refused = @($answers | Where-Object { $_.status -ge 400 -or $_.status -eq 0 })
+        $rows = @(for ($i = 0; $i -lt $published.Count; $i++) {
+                $ok = $answers[$i].status -gt 0 -and $answers[$i].status -lt 400
+                [ordered]@{ Id = $published[$i].id; AppId = (& $given $published[$i] 'appId'); DisplayName = (& $given $published[$i] 'displayName'); ExternalAuthenticationType = $(if ($ok) { & $given $answers[$i].body 'onPremisesPublishing.externalAuthenticationType' } else { $script:PostureNotReturned }) }
+            })
+        & $save $rows '10-app-proxy' $true
+        if ($refused.Count -gt 0) { throw "The Application Proxy settings could not be read for $($refused.Count) of $($published.Count) applications: $($refused[0].status) $($refused[0].error)" }
     } | Out-Null
     Invoke-PostureStep -Label 'Graph application permissions' -Folder $Folder -Script {
         $graphSp = @(& $get "servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'&`$select=id,appRoles")[0]
@@ -915,6 +1115,165 @@ function Invoke-PostureEntraCollection {
         $orgs = & $get 'identityGovernance/entitlementManagement/connectedOrganizations?$select=id,displayName,state'
         & $save @($packages | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); IsHidden = (& $given $_ 'isHidden'); CreatedDateTime = (& $given $_ 'createdDateTime') } }) 'gov-02-access-packages' $true
         & $saveOne ([ordered]@{ Packages = @($packages).Count; Catalogs = @($catalogs).Count; ConnectedOrganizations = @($orgs).Count }) 'gov-02-access-packages-summary'
+    } | Out-Null
+    # What each access package policy says about approval, for the step that looks its approvers up.
+    $packageApproval = [System.Collections.Generic.List[hashtable]]::new()
+    # Which of these groups are there and whether they hold anyone, by id, twenty to a request: @{ there; members },
+    # each true, false, or null where it could not be read. The expansion carries the first members only, which is all
+    # the answer needs (v1.0).
+    $groupState = {
+        param([string[]] $Ids, [string] $Label)
+        $state = @{}
+        if (@($Ids).Count -eq 0) { return $state }
+        $answers = @(Invoke-PostureGraphBatch -Url @($Ids | ForEach-Object { "groups/$_`?`$select=id&`$expand=members(`$select=id)" }) -ApiVersion 'v1.0' -Label $Label)
+        for ($i = 0; $i -lt @($Ids).Count; $i++) {
+            $a = $answers[$i]; $ok = $a.status -gt 0 -and $a.status -lt 400
+            $state[$Ids[$i]] = @{
+                there   = $(if ($a.status -eq 404) { $false } elseif ($ok) { $true } else { $null })
+                members = $(if ($ok -and (Test-PostureValuePresent $a.body 'members')) { @(@(& $v $a.body 'members') | Where-Object { $_ }).Count -gt 0 } else { $null })
+            }
+        }
+        $state
+    }
+    Invoke-PostureStep -Label 'Access package policies' -Folder $Folder -Script {
+        # Who each access package policy lets in and what ends their access (GV-013). EntitlementManagement.Read.All, v1.0.
+        # A step of its own, so a refusal leaves the packages read. The people and groups a policy names are not kept:
+        # the approvers are held only until the step after this one has looked them up.
+        $packageApproval.Clear()
+        $null = & $streamed 'identityGovernance/entitlementManagement/assignmentPolicies?$expand=accessPackage' 'gov-02-assignment-policies' {
+            # Whether anyone can ask through the policy: true when one of the requestor settings allows it, false when all
+            # six say no or Microsoft sent none (null), left out when some were not sent and none says yes.
+            $flags = 'enableTargetsToSelfAddAccess', 'enableTargetsToSelfRemoveAccess', 'enableTargetsToSelfUpdateAccess', 'enableOnBehalfRequestorsToAddAccess', 'enableOnBehalfRequestorsToRemoveAccess', 'enableOnBehalfRequestorsToUpdateAccess'
+            $settings = & $given $_ 'requestorSettings'
+            $policy = $_
+            $said = @($flags | ForEach-Object { & $v $policy "requestorSettings.$_" } | Where-Object { $_ -is [bool] })
+            $requests = $(if ($null -eq $settings) { $false } elseif (Test-PostureNotReturned $settings) { $settings } elseif ($said -contains $true) { $true } elseif ($said.Count -eq $flags.Count) { $false } else { $script:PostureNotReturned })
+            # Microsoft's null is no expiration, no reviews or no repeat: the row says so with null, and leaves out a
+            # part Microsoft did not send.
+            $part = { param([string[]] $Path) foreach ($p in $Path) { $x = & $given $policy $p; if ((Test-PostureNotReturned $x) -or $null -eq $x) { return $x } }; $x }
+            # Microsoft's null approval settings are no approval. Either kind of approval, to get access or to change it,
+            # counts as required.
+            $approval = & $given $policy 'requestApprovalSettings'
+            $adds = & $v $policy 'requestApprovalSettings.isApprovalRequiredForAdd'; $updates = & $v $policy 'requestApprovalSettings.isApprovalRequiredForUpdate'
+            $packageApproval.Add(@{
+                    id = (& $given $policy 'id'); name = (& $given $policy 'displayName'); package = (& $given $policy 'accessPackage.displayName')
+                    required = $(if ($null -eq $approval) { $false } elseif (Test-PostureNotReturned $approval) { $approval } elseif ($adds -eq $true -or $updates -eq $true) { $true } elseif ($adds -is [bool] -and $updates -is [bool]) { $false } else { $script:PostureNotReturned })
+                    stagesKnown = ($null -eq $approval -or (Test-PostureValuePresent $policy 'requestApprovalSettings.stages'))
+                    stages = @(@(& $v $policy 'requestApprovalSettings.stages') | Where-Object { $_ })
+                })
+            [ordered]@{
+                Id = $_.id; DisplayName = (& $given $_ 'displayName'); AccessPackageId = (& $given $_ 'accessPackage.id'); AccessPackageName = (& $given $_ 'accessPackage.displayName')
+                AllowedTargetScope = (& $given $_ 'allowedTargetScope'); RequestsAllowed = $requests
+                ExpirationType = (& $part 'expiration', 'expiration.type')
+                ReviewEnabled = (& $part 'reviewSettings', 'reviewSettings.isEnabled')
+                ReviewRecurrence = (& $part 'reviewSettings', 'reviewSettings.schedule', 'reviewSettings.schedule.recurrence', 'reviewSettings.schedule.recurrence.pattern', 'reviewSettings.schedule.recurrence.pattern.type')
+            }
+        }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Access package approvers' -Folder $Folder -DependsOn @{ 'Access package policies' = 'the access package policies were not read' } -Script {
+        # Whether the people and groups each policy names as approvers are still there (GV-015, GV-016): the primary
+        # approvers of every stage and their fallbacks, which Graph beta, where Maester reads, keeps in one list. Counts
+        # are kept, never who. A manager or a sponsor is worked out per request and has nothing to look up. An approver
+        # whose kind is not known, or that could not be read, is counted as not read. Directory.Read.All, v1.0.
+        $typeOf = { param($o) ([string](& $v $o '@odata.type')) -replace '^#?microsoft\.graph\.', '' }
+        $people = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); $groups = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $approversOf = { param($Stage) @(@(& $v $Stage 'primaryApprovers') + @(& $v $Stage 'fallbackPrimaryApprovers') | Where-Object { $_ }) }
+        # Graph v1.0 names the person userId and the group groupId; beta calls both id.
+        $idOf = { param($o, [string] $Name) $x = [string](& $v $o $Name); $(if ($x) { $x } else { [string](& $v $o 'id') }) }
+        foreach ($p in $packageApproval) {
+            foreach ($stage in $p.stages) {
+                foreach ($a in @(& $approversOf $stage)) {
+                    switch (& $typeOf $a) {
+                        'singleUser' { $id = & $idOf $a 'userId'; if ($id) { $null = $people.Add($id) } }
+                        'groupMembers' { $id = & $idOf $a 'groupId'; if ($id) { $null = $groups.Add($id) } }
+                    }
+                }
+            }
+        }
+        $groupIs = & $groupState @($groups) 'Access package approvers'
+        $personIs = @{}
+        $ids = @($people)
+        if ($ids.Count -gt 0) {
+            $answers = @(Invoke-PostureGraphBatch -Url @($ids | ForEach-Object { "users/$_`?`$select=id,accountEnabled" }) -ApiVersion 'v1.0' -Label 'Access package approvers')
+            for ($i = 0; $i -lt $ids.Count; $i++) {
+                $enabled = $(if ($answers[$i].status -gt 0 -and $answers[$i].status -lt 400) { & $v $answers[$i].body 'accountEnabled' })
+                $personIs[$ids[$i]] = $(if ($answers[$i].status -eq 404) { 'gone' } elseif ($enabled -eq $true) { 'on' } elseif ($enabled -eq $false) { 'off' } else { 'unread' })
+            }
+        }
+        $unread = @{ n = 0 }
+        & $save @($packageApproval | ForEach-Object {
+                $p = $_
+                $c = @{ bare = 0; named = 0; noId = 0; gone = 0; off = 0; groupsGone = 0; groupsEmpty = 0; notRead = 0; refused = 0 }
+                if (-not $p.stagesKnown) { $c.notRead++ }
+                foreach ($stage in $p.stages) {
+                    if (-not (Test-PostureValuePresent $stage 'primaryApprovers')) { $c.notRead++ }
+                    elseif (@(@(& $v $stage 'primaryApprovers') | Where-Object { $_ }).Count -eq 0) { $c.bare++ }
+                    foreach ($a in @(& $approversOf $stage)) {
+                        switch (& $typeOf $a) {
+                            'singleUser' {
+                                $c.named++; $id = & $idOf $a 'userId'
+                                if (-not $id) { $c.noId++ } else { switch ($personIs[$id]) { 'gone' { $c.gone++ } 'off' { $c.off++ } 'on' { } default { $c.notRead++; $c.refused++ } } }
+                            }
+                            'groupMembers' {
+                                $c.named++; $id = & $idOf $a 'groupId'
+                                if (-not $id) { $c.noId++ } else {
+                                    $g = $groupIs[$id]
+                                    if ($g.there -eq $false) { $c.groupsGone++ } elseif ($null -eq $g.there -or $null -eq $g.members) { $c.notRead++; $c.refused++ } elseif (-not $g.members) { $c.groupsEmpty++ }
+                                }
+                            }
+                            '' { $c.notRead++ }
+                        }
+                    }
+                }
+                $unread.n += $c.refused
+                [ordered]@{
+                    PolicyId = $p.id; PolicyName = $p.name; AccessPackageName = $p.package; ApprovalRequired = $p.required; Stages = $(if ($p.stagesKnown) { @($p.stages).Count } else { $script:PostureNotReturned })
+                    StagesWithoutApprover = $c.bare; PeopleAndGroups = $c.named; WithoutId = $c.noId; PeopleGone = $c.gone; PeopleOff = $c.off; GroupsGone = $c.groupsGone; GroupsEmpty = $c.groupsEmpty; NotRead = $c.notRead
+                }
+            }) 'gov-02-package-approvers' $true
+        if ($unread.n -gt 0) { throw "$($unread.n) approver(s) named by the access package policies could not be read." }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Access package resources' -Folder $Folder -DependsOn @{ 'Access packages' = 'the access packages were not read' } -Script {
+        # What each catalog holds and what each access package hands out (GV-015, GV-017), and whether each group among
+        # them is still there. EntitlementManagement.Read.All and Directory.Read.All, v1.0, twenty to a request. Graph
+        # lists the SharePoint sites of a catalog only to a signed-in person, so a run by an application says they are
+        # not in it.
+        $context = Get-MgContext
+        $packages = @(& $get 'identityGovernance/entitlementManagement/accessPackages?$select=id,displayName' | Where-Object { $_ })
+        $catalogs = @(& $get 'identityGovernance/entitlementManagement/catalogs?$select=id,displayName' | Where-Object { $_ })
+        $packageAnswers = @(Invoke-PostureGraphBatch -Url @($packages | ForEach-Object { "identityGovernance/entitlementManagement/accessPackages/$(& $v $_ 'id')?`$expand=catalog(`$select=id),resourceRoleScopes(`$expand=role,scope)" }) -ApiVersion 'v1.0' -Label 'Access package resources')
+        $catalogAnswers = @(Invoke-PostureGraphBatch -Url @($catalogs | ForEach-Object { "identityGovernance/entitlementManagement/catalogs/$(& $v $_ 'id')/resources" }) -ApiVersion 'v1.0' -Label 'Access package resources')
+        $ok = { param($a) $a.status -gt 0 -and $a.status -lt 400 }
+        $resource = { param($o, [bool] $Named) $r = [ordered]@{}; if ($Named) { $r.DisplayName = & $given $o 'displayName' }; $r.OriginSystem = & $given $o 'originSystem'; $r.OriginId = & $given $o 'originId'; $r }
+        $refused = [System.Collections.Generic.List[object]]::new()
+        $packageRows = @(for ($i = 0; $i -lt $packages.Count; $i++) {
+                $a = $packageAnswers[$i]
+                # Deleted since the list was read.
+                if ($a.status -eq 404) { continue }
+                $read = (& $ok $a) -and (Test-PostureValuePresent $a.body 'resourceRoleScopes') -and -not ($a.body -is [System.Collections.IDictionary] -and $a.body.Contains('resourceRoleScopes@odata.nextLink'))
+                if (-not $read) { $refused.Add($a) }
+                $catalog = [string](& $v $a.body 'catalog.id'); if (-not $catalog) { $catalog = [string](& $v $a.body 'catalogId') }
+                [ordered]@{
+                    Id = (& $given $packages[$i] 'id'); Name = (& $given $packages[$i] 'displayName'); CatalogId = $(if ($catalog) { $catalog } else { $script:PostureNotReturned }); Read = [bool]$read
+                    Resources = @($(if ($read) { @(& $v $a.body 'resourceRoleScopes') | Where-Object { $_ } | ForEach-Object { & $resource (& $v $_ 'scope') $false } }))
+                }
+            })
+        $catalogRows = @(for ($i = 0; $i -lt $catalogs.Count; $i++) {
+                $a = $catalogAnswers[$i]
+                if ($a.status -eq 404) { continue }
+                $read = (& $ok $a) -and (Test-PostureValuePresent $a.body 'value')
+                if (-not $read) { $refused.Add($a) }
+                [ordered]@{
+                    Id = (& $given $catalogs[$i] 'id'); Name = (& $given $catalogs[$i] 'displayName'); Read = [bool]$read
+                    Resources = @($(if ($read) { @(& $v $a.body 'value') | Where-Object { $_ } | ForEach-Object { & $resource $_ $true } }))
+                }
+            })
+        $every = @(@($packageRows) + @($catalogRows) | ForEach-Object { $_.Resources } | Where-Object { [string](& $v $_ 'OriginSystem') -eq 'AadGroup' -and (& $v $_ 'OriginId') })
+        $groupIs = & $groupState @($every | ForEach-Object { [string](& $v $_ 'OriginId') } | Sort-Object -Unique) 'Access package resources'
+        $unread = 0
+        foreach ($r in $every) { $there = $groupIs[[string](& $v $r 'OriginId')].there; if ($null -eq $there) { $unread++ }; $r.GroupExists = $there }
+        & $saveOne ([ordered]@{ SharePointSitesListed = -not (Test-PostureAppOnlySignIn -AuthType ([string](& $v $context 'AuthType'))); Packages = $packageRows; Catalogs = $catalogRows }) 'gov-02-catalog-resources'
+        if ($refused.Count -gt 0 -or $unread -gt 0) { throw "What $($refused.Count) access package(s) or catalog(s) hold, or whether a group in them exists ($unread), could not be read$(if ($refused.Count -gt 0) { ": $($refused[0].status) $($refused[0].error)" })." }
     } | Out-Null
     Invoke-PostureStep -Label 'Lifecycle workflows' -Folder $Folder -Script {
         # LifecycleWorkflows.Read.All (Entra ID Governance). A tenant without that licence answers Forbidden (Kainor, 2026-10-23);
@@ -991,6 +1350,12 @@ function Invoke-PostureEntraCollection {
         Invoke-PostureStep -Label 'Defender for Identity health' -Folder $Folder -Script {
             $open = & $get "security/identities/healthIssues?`$filter=status eq 'open'"
             & $save @($open | Where-Object { [string](& $v $_ 'status') -eq 'open' } | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); HealthIssueType = (& $given $_ 'healthIssueType'); Severity = (& $given $_ 'severity'); Status = (& $given $_ 'status'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Domains = (@(& $v $_ 'domainNames' | Where-Object { $_ }) -join ';'); Sensors = (@(& $v $_ 'sensorDNSNames' | Where-Object { $_ }) -join ';') } }) '13-mdi-health-issues' $true
+        } | Out-Null
+        # SecurityIdentitiesSensors.Read.All, approved for the app on 2026-11-29: a tenant that approved it earlier refuses
+        # this step until an administrator approves the app again. A server's name and state, no account: HY-036.
+        Invoke-PostureStep -Label 'Defender for Identity sensors' -Folder $Folder -Script {
+            $sensors = & $get 'security/identities/sensors'
+            & $save @($sensors | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); DomainName = (& $given $_ 'domainName'); SensorType = (& $given $_ 'sensorType'); Version = (& $given $_ 'version'); DeploymentStatus = (& $given $_ 'deploymentStatus'); ServiceStatus = (& $given $_ 'serviceStatus'); HealthStatus = (& $given $_ 'healthStatus'); OpenHealthIssuesCount = (& $given $_ 'openHealthIssuesCount') } }) '13-mdi-sensors' $true
         } | Out-Null
     }
 

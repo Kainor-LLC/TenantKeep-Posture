@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 // The licensing advisor, in the page: the same combinations as Get-PostureLicenseAdvice, so ticking a goal or naming
 // another product recomputes the recommendation without saving anything. The page holds no price and chooses on
-// function alone: first a combination that brings no product nobody asked for (a suite is made of products, madeOf,
+// function alone: first, for a tenant on a suite without Teams, a combination that does not move it to one with Teams,
+// then a combination that brings no product nobody asked for (a suite is made of products, madeOf,
 // and one the tenant neither holds nor needs for a chosen goal counts against it), then the fewest licences, then
 // keeping the suite the tenant holds, then the least overlap with other products, then the order of the data. A Pester test runs this file under node on the same inputs as the PowerShell
 // (without a price file) and compares the answers; change one, change both.
@@ -124,11 +125,16 @@ var tkLicenseAdvice = (function () {
       return count;
     };
 
+    // The suite held was bought without Teams (the suites with requiresBase are those), and a move to one with Teams
+    // brings back what the tenant chose to leave out: it is told of one only after everything else that covers the goals.
+    var hasBase = function (s) { return !!(s && s.requiresBase && s.requiresBase.length); };
+    var bringsTeams = function (suite) { return hasBase(mainSuite) && suite && !hasBase(suite) ? 1 : 0; };
+
     // Step one: every combination that works. Step two: the one to recommend.
     var made = [];
     var addPlan = function (kind, suite, items, replaced, kept) {
       var all = (suite ? [suite] : []).concat(items);
-      made.push({ kind: kind, suite: suite, items: items, replaced: replaced, kept: kept, unasked: kind === 'suite' && suite ? unaskedOf(suite) : 0, count: all.length, kindOrder: kind === 'suite' ? 1 : 0, overlap: overlapCount(all), order: made.length });
+      made.push({ kind: kind, teams: bringsTeams(suite), suite: suite, items: items, replaced: replaced, kept: kept, unasked: kind === 'suite' && suite ? unaskedOf(suite) : 0, count: all.length, kindOrder: kind === 'suite' ? 1 : 0, overlap: overlapCount(all), order: made.length });
     };
     var skuKey = function (c) { return (c ? c.items : []).map(function (b) { return b.sku; }).join(','); };
     if (groups.length) {
@@ -154,6 +160,7 @@ var tkLicenseAdvice = (function () {
     var top = null;
     made.forEach(function (m) {
       var better = top === null ? true
+        : m.teams !== top.teams ? m.teams < top.teams
         : m.unasked !== top.unasked ? m.unasked < top.unasked
         : m.count !== top.count ? m.count < top.count
           : m.kindOrder !== top.kindOrder ? m.kindOrder < top.kindOrder
@@ -206,7 +213,7 @@ var tkLicenseAdvice = (function () {
       var closesAGap = function (suite) { return groups.some(function (grp) { return grp.some(function (x) { return suite.features.indexOf(x) >= 0; }); }); };
       var seenPlan = {}; seenPlan[keyOf(top)] = true;
       made.filter(function (m) { return m !== top && m.count <= top.count + 3 && (m.kind !== 'suite' || closesAGap(m.suite)); })
-        .sort(function (x, y) { return (x.unasked - y.unasked) || (x.count - y.count) || (x.kindOrder - y.kindOrder) || (x.overlap - y.overlap) || (x.order - y.order); })
+        .sort(function (x, y) { return (x.teams - y.teams) || (x.unasked - y.unasked) || (x.count - y.count) || (x.kindOrder - y.kindOrder) || (x.overlap - y.overlap) || (x.order - y.order); })
         .forEach(function (m) {
           var k = keyOf(m);
           if (seenPlan[k]) { return; }

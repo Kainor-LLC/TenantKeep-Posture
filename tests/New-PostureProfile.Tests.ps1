@@ -46,6 +46,7 @@ Describe 'New-PostureProfile' {
             $j.identityModel | Should -Be 'cloud-only'
             $j.thirdParty.mfa | Should -Be 'duo'
             $j.thirdParty.edr | Should -Be 'none'
+            $j.thirdParty.cspm | Should -Be 'none'
             $j.frameworks | Should -Be @('cisa-scuba')
             $j.thresholds.namePattern | Should -Be '^CA\d{3} - '
             $j.thresholds.maxExclusionGroupMembers | Should -Be 10
@@ -164,10 +165,13 @@ Describe 'New-PostureProfile' {
                     'Platforms in scope*' { @('windows', 'linux') }
                     'Identity model*' { 'hybrid-connect' }
                     'Third-party endpoint detection*' { 'sentinelone' }
+                    'Azure footprint*' { 'workloads' }
+                    'Third-party cloud security posture (Wiz, *' { 'Wiz' }
                     'Regulated frameworks*' { @('hipaa', 'iso27001') }
                     'Threshold maxPermanentGlobalAdmins*' { '4' }
                     'Threshold namePattern*' { '^CA-' }
                     'Break-glass*' { @('bg@fabrikam.example') }
+                    'Partner domains*' { @('@Supplier.example', 'law.example', 'someone@other.example', 'not-a-domain') }
                     'Where should the run folders go*' { '~/Clients/Fabrikam/Runs' }
                     default { $Default }
                 }
@@ -179,14 +183,16 @@ Describe 'New-PostureProfile' {
             $p.identityModel | Should -Be 'hybrid-connect'
             $p.byod | Should -Be 'mam'
             $p.thirdParty.edr | Should -Be 'sentinelone'
+            $p.thirdParty.cspm | Should -Be 'Wiz'
             $p.thirdParty.mfa | Should -Be 'none'
             $p.frameworks | Should -Be @('hipaa', 'iso27001')
             $p.thresholds.maxPermanentGlobalAdmins | Should -Be 4
             $p.thresholds.namePattern | Should -Be '^CA-'
             $p.thresholds.staleDeviceDays | Should -Be 90
             $p.breakGlass | Should -Be @('bg@fabrikam.example')
+            $p.partnerDomains | Should -Be @('supplier.example', 'law.example') -Because 'the wizard takes what -PartnerDomains takes'
             $p.outputRoot | Should -Be '~/Clients/Fabrikam/Runs'
-            Should -Invoke -ModuleName TenantKeep.Posture Read-PostureAnswer -Times 34 -Exactly -Because 'client, licenses, platforms, identity, byod, external, copilot, azure, ten third-party categories, goals, frameworks, eight thresholds, break-glass, break-glass test date, Message Center owner, audience, cadence, run folder'
+            Should -Invoke -ModuleName TenantKeep.Posture Read-PostureAnswer -Times 36 -Exactly -Because 'client, licenses, platforms, identity, byod, external, copilot, azure, eleven third-party categories, goals, frameworks, eight thresholds, break-glass, break-glass test date, Message Center owner, audience, cadence, run folder'
         }
 
         It 'keeps keys it does not own, such as attestations, when it rewrites the file' {
@@ -196,6 +202,36 @@ Describe 'New-PostureProfile' {
             $p.attestations.dspmReviewedUtc | Should -Not -BeNullOrEmpty
             $p.handAdded | Should -Be 'yes'
             (Get-Content -Raw $path) | Should -Match 'dspmReviewedUtc'
+        }
+
+        It 'does not ask about a cloud security posture product when the Azure answer is none, and keeps the one it had' {
+            $path = Join-Path $script:Root 'no-azure.json'
+            @{ version = 1; azure = 'workloads'; thirdParty = @{ edr = 'none'; cspm = 'Wiz' } } | ConvertTo-Json -Depth 4 | Set-Content $path
+            Mock -ModuleName TenantKeep.Posture Read-PostureAnswer { if ($Question -like 'Azure footprint*') { 'none' } else { $Default } }
+            $p = New-PostureProfile -Path $path -Force -PassThru
+            $p.azure | Should -Be 'none'
+            $p.thirdParty.cspm | Should -Be 'Wiz' -Because 'a question that is not asked changes nothing'
+            Should -Invoke -ModuleName TenantKeep.Posture Read-PostureAnswer -Times 0 -Exactly -ParameterFilter { $Question -like 'Third-party cloud security posture*' }
+            Should -Invoke -ModuleName TenantKeep.Posture Read-PostureAnswer -Times 1 -Exactly -ParameterFilter { $Question -like 'Third-party endpoint detection*' }
+        }
+
+        It 'gains the cloud security posture category, at none, when it rewrites a profile written before it existed' {
+            $path = Join-Path $script:Root 'old-categories.json'
+            @{ version = 1; clientName = 'Old'; thirdParty = @{ email = 'none'; edr = 'CrowdStrike'; mfa = 'none' } } | ConvertTo-Json -Depth 4 | Set-Content $path
+            InModuleScope TenantKeep.Posture -Parameters @{ P = $path } { param($P) (Import-PostureProfile -Path $P).thirdParty.Contains('cspm') | Should -BeFalse -Because 'reading an old profile adds nothing to it' }
+            $p = New-PostureProfile -Path $path -NonInteractive -PassThru
+            $p.thirdParty.edr | Should -Be 'CrowdStrike'
+            $p.thirdParty.cspm | Should -Be 'none'
+        }
+
+        It 'records -PartnerDomains, keeps the ones the file has, and gains the key in a profile written before it' {
+            $path = Join-Path $script:Root 'partners.json'
+            @{ version = 1; clientName = 'Old' } | ConvertTo-Json | Set-Content $path
+            $p = New-PostureProfile -Path $path -NonInteractive -PassThru
+            @($p.partnerDomains).Count | Should -Be 0
+            (New-PostureProfile -Path $path -NonInteractive -PartnerDomains 'Supplier.example', '@law.example' -PassThru).partnerDomains | Should -Be @('supplier.example', 'law.example')
+            (New-PostureProfile -Path $path -NonInteractive -PassThru).partnerDomains | Should -Be @('supplier.example', 'law.example')
+            { New-PostureProfile -Path $path -NonInteractive -PartnerDomains 'someone@law.example' } | Should -Throw
         }
 
         It 'records -OutputRoot, and a blank wizard answer leaves it unset' {

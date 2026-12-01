@@ -62,7 +62,8 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $sentinel.AutomationActive | Should -Be 1 -Because 'a rule past its expiry date no longer runs'
             $sentinel.PlaybookRules | Should -Be 1
             $sentinel.PlaybooksOff | Should -Be 1 -Because 'the Logic App the rule runs is turned off'
-            $sentinel.Watchlists | Should -Be 1
+            $sentinel.Watchlists | Should -Be 2
+            $sentinel.ActiveWatchlists | Should -Be 1 -Because 'one is marked deleted'
             $sentinel.Ueba | Should -Be 'off' -Because 'the setting answers 404 until behaviour analytics is first turned on'
             $sentinel.ThreatIntelConnectors | Should -Be ''
             $sentinel.ThreatIndicators | Should -Be 4500
@@ -122,6 +123,35 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @(& $script:Read 'az-09-entra-diagnostic-settings')[0].Categories | Should -Be @('AuditLogs', 'SignInLogs')
         }
 
+        It 'reads the root management group''s settings and where Intune sends its logs (AZ-054, DEV-048)' {
+            $mg = & $script:Read 'az-01-management-group-settings'
+            $mg.RootGroup | Should -Be 'tenant-guid'
+            $mg.SettingsFound | Should -BeTrue
+            $mg.RequireAuthorizationForGroupCreation | Should -BeTrue
+            $intune = @(& $script:Read 'az-24-intune-diagnostic-settings')
+            $intune.Count | Should -Be 1
+            @($intune[0].Categories) | Should -Be @('AuditLogs') -Because 'a log that is off is not sent'
+        }
+
+        It 'records a root group that is not there or has no settings, and logs a refusal' {
+            try {
+                foreach ($c in @(@{ m = 'none'; root = $null; found = $false; errors = 0 }, @{ m = 'unset'; root = 'tenant-guid'; found = $false; errors = 0 }, @{ m = 'refuse'; root = ''; found = $null; errors = 1 })) {
+                    $env:TKP_AZ_MGROOT = $c.m
+                    $folder = Join-Path $TestDrive "mgroot-$($c.m)"
+                    $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+                    $file = Join-Path $folder 'az-01-management-group-settings.json'
+                    $errorsFile = Join-Path $folder 'errors.txt'
+                    @($(if (Test-Path -LiteralPath $errorsFile) { Get-Content -LiteralPath $errorsFile }) | Where-Object { $_ -like 'Azure management group settings*' }).Count | Should -Be $c.errors -Because $c.m
+                    if ($c.errors) { Test-Path -LiteralPath $file | Should -BeFalse; continue }
+                    $mg = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+                    $mg['RootGroup'] | Should -Be $c.root
+                    $mg['SettingsFound'] | Should -Be $c.found
+                    $mg.ContainsKey('RequireAuthorizationForGroupCreation') | Should -BeFalse
+                }
+            }
+            finally { Remove-Item Env:TKP_AZ_MGROOT -ErrorAction SilentlyContinue }
+        }
+
         It 'counts the Azure AI accounts of each subscription by kind, never a row per account' {
             $kinds = @(& $script:Read 'az-06-ai-accounts-by-kind')
             @($kinds | ForEach-Object { "$($_.SubscriptionId)|$($_.Kind)=$($_.Count)" }) | Should -Be @('sub-1|OpenAI=1', 'sub-1|SpeechServices=2')
@@ -162,6 +192,11 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $shop.RateLimitRules | Should -Be 1
             $shop.ChallengeRules | Should -Be 0 -Because 'the one challenge rule is turned off'
             $waf[2].CaptchaRules | Should -Be 1
+            $shop.HttpDdosRulesOff | Should -Be 0
+            @($shop.FrontDoorProfiles).Count | Should -Be 0
+            @($waf[2].FrontDoorProfiles) | Should -Be @('/subscriptions/sub-2/resourcegroups/rg-edge/providers/microsoft.cdn/profiles/fd1') -Because 'the profile a security policy that uses the WAF policy belongs to'
+            $profiles = @(& $script:Read 'az-23-front-door-profiles')
+            @($profiles | ForEach-Object { "$($_.Name)=$($_.Sku)" }) | Should -Be @('fd1=Premium_AzureFrontDoor', 'fd-small=Standard_AzureFrontDoor')
             $waf[2].RequestBodyCheck | Should -BeTrue -Because 'Front Door writes Enabled where Application Gateway writes true'
             Get-Content -Raw (Join-Path $script:Folder 'az-19-waf-policies.json') | Should -Not -Match 'old-challenge' -Because 'the rules are counted, not copied'
         }
@@ -178,9 +213,40 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by['AZ-033'].status | Should -Be 'fail'
             @($by['AZ-033'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('waf-shop: mode Detection, Prod (sub-1)') -Because 'a policy attached to nothing is not judged'
             $by['AZ-034'].status | Should -Be 'fail'
-            $by['AZ-034'].affected[0].detail | Should -Match '^no HTTP DDoS rule set; no JavaScript challenge rule,'
+            $by['AZ-034'].affected[0].detail | Should -Match '^mode Detection; no HTTP DDoS rule set; no JavaScript challenge rule,'
             $by['AZ-035'].status | Should -Be 'pass'
             $by['AZ-036'].status | Should -Be 'pass'
+            $by['AZ-053'].status | Should -Be 'pass' -Because 'the Premium profile has fd-main in front of it, and the Standard one is not judged'
+        }
+
+        It 'counts the HTTP DDoS rules an override turns off, and says nothing when an override has no state' {
+            InModuleScope TenantKeep.Posture {
+                $script:PostureTestRules = @{
+                    none = $null
+                    off  = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500110'; state = 'Enabled' }) })
+                    both = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500110'; state = 'Disabled' }) })
+                    half = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500110'; action = 'Log' }) })
+                    odd  = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; action = 'Log' }) })
+                }
+                Mock Invoke-PostureAzureQuery {
+                    if ($Query -notmatch "applicationgatewaywebapplicationfirewallpolicies'") { return }
+                    foreach ($name in 'none', 'odd', 'off', 'both', 'half') {
+                        [pscustomobject]@{ name = $name; subscriptionId = 'sub-1'; resourceGroup = 'rg'; attached = 1; state = 'Enabled'; mode = 'Prevention'; bodyCheck = 'true'; customRules = @(); ruleSets = @([pscustomobject]@{ ruleSetType = 'Microsoft_HTTPDDoSRuleSet'; ruleSetVersion = '1.0'; ruleGroupOverrides = $script:PostureTestRules[$name] }) }
+                    }
+                }
+                Mock Invoke-PostureAzureRequest { }
+                $folder = Join-Path $TestDrive 'ddos-overrides'
+                New-Item -ItemType Directory -Path $folder | Out-Null
+                $null = Invoke-PostureAzureCollection -Folder $folder -WarningAction SilentlyContinue
+                $rows = @(Get-Content -Raw (Join-Path $folder 'az-19-waf-policies.json') | ConvertFrom-Json -AsHashtable)
+                $by = @{}; foreach ($r in $rows) { $by[$r.Name] = $r }
+                $by.none.HttpDdosRulesOff | Should -Be 0
+                $by.off.HttpDdosRulesOff | Should -Be 1
+                $by.both.HttpDdosRulesOff | Should -Be 2
+                $by.half.HttpDdosRulesOff | Should -BeNullOrEmpty -Because 'the other rule may be off as well, which fails AZ-034'
+                $by.odd.Contains('HttpDdosRulesOff') | Should -BeTrue
+                $by.odd.HttpDdosRulesOff | Should -BeNullOrEmpty -Because 'an override that does not say whether its rule is on leaves the count unknown'
+            }
         }
 
         It 'works out which public IPs have DDoS protection, their own or their network''s, and which it cannot place' {

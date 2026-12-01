@@ -4,7 +4,8 @@ function ConvertTo-PostureRedactedReport {
     .SYNOPSIS
         A copy of the report model with the tenant's people and places replaced by stable placeholders, for a report
         that goes to an AI service or a third party: the tenant id and name, every email address and sign-in name,
-        SharePoint and OneDrive addresses, IP addresses, administrators' names and the name of every affected object.
+        SharePoint and OneDrive addresses, IP addresses, the partner domains the profile names, administrators' names
+        and the name of every affected object. The affected CSVs beside the report are not made from it.
         Returns the redacted model and the key (value, placeholder, kind) to keep private.
     .DESCRIPTION
         Best effort, by pattern and by the names the report itself lists: a name typed into free text the report
@@ -46,6 +47,8 @@ function ConvertTo-PostureRedactedReport {
     foreach ($m in [regex]::Matches($json, '(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])')) {
         if (@(1..4 | Where-Object { [int]$m.Groups[$_].Value -gt 255 }).Count -eq 0) { & $add $m.Value 'ip' }
     }
+    # The partner domains the profile names (EM-048) stand bare in a detail, so no pattern above finds them.
+    foreach ($d in @(Get-PostureValue $Report 'appendix.profileAnswers.partnerDomains')) { & $add (([string]$d).Trim().TrimStart('@')) 'domain' }
     foreach ($a in @($Report.admins)) { if ($a) { & $add ([string]$a.name) 'person' } }
     foreach ($r in @($Report.results)) {
         foreach ($o in @($r.affected)) {
@@ -58,7 +61,7 @@ function ConvertTo-PostureRedactedReport {
     # Longest first, so a name inside an email or an address inside a longer one is replaced as a whole.
     foreach ($value in @($map.get_Keys() | Sort-Object { - $_.Length })) {
         $escaped = (ConvertTo-Json -InputObject ([string]$value) -Compress).Trim('"')
-        $pattern = $(if ($map[$value].kind -in 'person', 'object', 'tenant' -and $value -notmatch '^[0-9a-fA-F-]{36}$') { "(?<![A-Za-z0-9])$([regex]::Escape($escaped))(?![A-Za-z0-9])" } else { [regex]::Escape($escaped) })
+        $pattern = $(if ($map[$value].kind -eq 'domain') { "(?i)(?<![A-Za-z0-9-])$([regex]::Escape($escaped))(?![A-Za-z0-9-])" } elseif ($map[$value].kind -in 'person', 'object', 'tenant' -and $value -notmatch '^[0-9a-fA-F-]{36}$') { "(?<![A-Za-z0-9])$([regex]::Escape($escaped))(?![A-Za-z0-9])" } else { [regex]::Escape($escaped) })
         $json = [regex]::Replace($json, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $map[$value].placeholder })
     }
     $key = @($map.get_Keys() | ForEach-Object { [pscustomobject]@{ Placeholder = $map[$_].placeholder; Kind = $map[$_].kind; Value = $_ } })

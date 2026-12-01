@@ -1,0 +1,16 @@
+{
+  "item": "25401",
+  "breaks": "An Application Proxy application is on passthrough.",
+  "edits": [
+    {
+      "file": "evidence/10-app-proxy.json",
+      "path": [
+        {
+          "DisplayName": "Plotter Gateway"
+        },
+        "ExternalAuthenticationType"
+      ],
+      "set": "passthru"
+    }
+  ]
+}

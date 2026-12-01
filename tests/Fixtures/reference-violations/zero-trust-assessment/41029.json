@@ -1,0 +1,14 @@
+{
+  "item": "41029",
+  "breaks": "The default anti-malware policy has zero-hour auto purge off.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-malware.json",
+      "path": [
+        0,
+        "ZapEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

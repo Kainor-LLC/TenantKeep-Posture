@@ -1,0 +1,16 @@
+{
+  "item": "25411",
+  "breaks": "The TLS inspection policy is on a profile whose only Conditional Access policy is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

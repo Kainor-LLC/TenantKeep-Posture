@@ -1,0 +1,16 @@
+{
+  "item": "24546",
+  "breaks": "Windows automatic enrolment in Microsoft Intune applies to nobody.",
+  "edits": [
+    {
+      "file": "evidence/02-mdm-policies.json",
+      "path": [
+        {
+          "DisplayName": "Microsoft Intune"
+        },
+        "AppliesTo"
+      ],
+      "set": "none"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ New-PostureProfile -Path ~/tenantkeep/clients/contoso/profile.json -Evidence $fo
 | `tenantId`, `clientName` | collection, 01-organization | |
 
 Asked: third-party controls, thresholds, break-glass accounts and when they were last tested, the Message Center
-owner, frameworks, audience, cadence, and `azure` until the Azure collector exists. Every discovered value is printed with its file and rule, a parameter always wins, and
+owner, partner domains, frameworks, audience, cadence, and `azure` until the Azure collector exists. Every discovered value is printed with its file and rule, a parameter always wins, and
 `-AskAll` asks the discovered questions too with the discovered values as defaults. The written profile carries a
 `discovery` block with the evidence folder, the keys discovered and the sources, so a reviewer can see what was
 measured and what was answered.
@@ -41,7 +41,7 @@ measured and what was answered.
   "externalCollaboration": "governed",
   "copilot": "none",
   "azure": "platform",
-  "thirdParty": { "email": "none", "edr": "none", "mfa": "none", "mdm": "none", "siem": "none", "backup": "none" },
+  "thirdParty": { "email": "none", "edr": "none", "mfa": "none", "mdm": "none", "siem": "none", "backup": "none", "cspm": "none" },
   "frameworks": ["cisa-scuba"],
   "thresholds": {
     "maxPermanentGlobalAdmins": 2,
@@ -56,6 +56,7 @@ measured and what was answered.
   "audience": "technical",
   "cadence": "quarterly",
   "breakGlass": ["breakglass01@contoso.example", "breakglass02@contoso.example"],
+  "partnerDomains": ["supplier.example", "law-firm.example"],
   "operations": { "breakGlassTestedUtc": "2026-09-01T00:00:00Z", "messageCenterOwner": "IT operations team" },
   "licensesSource": "evidence:/Users/me/tenantkeep/evidence/20261014-1448",
   "discovery": { "evidence": "...", "timestampUtc": "...", "keys": ["licenses", "platforms", "identityModel", "byod", "externalCollaboration", "copilot", "tenantId", "clientName"], "sources": { "platforms": "..." } },
@@ -74,10 +75,11 @@ measured and what was answered.
 | `externalCollaboration` | locked, governed, open | Guest and sharing targets |
 | `copilot` | none, pilot, deployed | Whether the readiness domain renders |
 | `azure` | none, platform, workloads | Whether the Azure domain renders |
-| `thirdParty` | email, edr, mfa, mdm, macMdm, siem, backup, swg, ztna, training: vendor name, or none. `training` (KnowBe4, Proofpoint Security Awareness) covers the attack simulation check. `mdm` is a vendor for every platform; `macMdm` one for Macs only (Jamf, Kandji, Mosyle), which covers only the macOS checks and is discovered from a partner connected in Intune while it says none | Checks listing the category in `coveredBy` render "Covered by vendor"; the licensing advisor treats the matching Microsoft features (Defender for EDR, Global Secure Access for swg and ztna) as covered and redundant in a bundle |
+| `thirdParty` | email, edr, mfa, mdm, macMdm, siem, backup, swg, ztna, cspm, training: vendor name, or none. `training` (KnowBe4, Proofpoint Security Awareness) covers the attack simulation check. `cspm` is a cloud security posture product (Wiz, Prisma Cloud, CrowdStrike Falcon Cloud Security, SentinelOne Singularity Cloud) and covers the two Defender CSPM checks; an `edr` answer alone covers neither. Where `edr` names a product, DEV-010 and EP-001 leave out what only configures Microsoft Defender. The wizard asks for it only when the `azure` answer is not none. `mdm` is a vendor for every platform; `macMdm` one for Macs only (Jamf, Kandji, Mosyle), which covers only the macOS checks and is discovered from a partner connected in Intune while it says none | Checks listing the category in `coveredBy` render "Covered by vendor"; the licensing advisor treats the matching Microsoft features (Defender for EDR, Global Secure Access for swg and ztna) as covered and redundant in a bundle |
 | `frameworks` | hipaa, pci, cmmc, soc2, iso27001, nist-800-171, cisa-scuba | Crosswalk appendix and severity lifts |
 | `thresholds` | numbers, and `namePattern` | Override the catalog default by key; the appendix prints both. Five targets have no default, because any default would pass every tenant: `minCompliancePct` (DEV-001), `maxHybridJoinedPct` (DEV-003), `minAutopilotPct` (DEV-004), `minLinuxDevices` (DEV-014) and `minPasswordlessCapablePct` (AU-007). Until one is set here or in a baseline, its check is "Not evaluated: no target set" |
 | `breakGlass` | UPNs or display names | Exclusion checks know which accounts belong in exclusions; CA-012 fails when none are named or found |
+| `partnerDomains` | domains | The suppliers and partners whose mail people act on. EM-048 asks that an anti-phishing policy for everyone protects them all from impersonation; with none named it has no answer. A profile without the key loads as before |
 | `audience`, `cadence` | see above | Template depth; trend window |
 | `attestations` | `siteAccessReviewsStartedUtc`, `dspmReviewedUtc`, `copilotSettingsReviewedUtc` (dates) | The Copilot gates no API can answer pass for 90 days from the date you reviewed the portal page; recorded with `Set-PostureAttestation` (the check's panel copies the command), or by hand as an ISO date, for example `"dspmReviewedUtc": "2026-11-20T00:00:00Z"` |
 | `outputRoot` | a folder, `~` allowed | Where this client's run folders go: Start-PostureRun and the exception cmdlets use it unless `-OutRoot` is given; unset means ~/tenantkeep/evidence. The wizard asks for it. A rewrite by New-PostureProfile keeps every key it does not own, attestations included |

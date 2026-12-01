@@ -1,0 +1,29 @@
+{
+  "item": "MT.1067",
+  "breaks": "The QR code method, which only the beta policy lists, names a group that has been deleted.",
+  "edits": [
+    {
+      "file": "evidence/02-auth-system-preferred.json",
+      "path": [
+        "MethodTargets"
+      ],
+      "set": [
+        {
+          "Method": "Fido2",
+          "Id": "all_users",
+          "TargetType": "group"
+        },
+        {
+          "Method": "Fido2",
+          "Id": "22222222-2222-2222-2222-222222222202",
+          "TargetType": "group"
+        },
+        {
+          "Method": "QRCodePin",
+          "Id": "6f1c3a52-0000-4000-8000-0000000000ff",
+          "TargetType": "group"
+        }
+      ]
+    }
+  ]
+}

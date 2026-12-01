@@ -347,6 +347,37 @@ Describe 'Get-PostureLicenseAdvice' {
         }
     }
 
+    It 'does not first tell a tenant on a suite without Teams to move to one with Teams, where anything else covers the goals' {
+        InModuleScope TenantKeep.Posture {
+            $ld = Get-PostureLicensingData
+            $without = @($ld.bundles | Where-Object { $_.kind -eq 'suite' -and $_.Contains('requiresBase') })
+            $goalSets = @(@($ld.goals.id | ForEach-Object { , [string[]]@($_) }) + , [string[]]@($ld.goals.id))
+            $checked = 0; $only = 0
+            $wrong = @(foreach ($b in $without) {
+                    $sku = [string]$b.sku
+                    $owned = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = $sku }))
+                    foreach ($g in $goalSets) {
+                        foreach ($seats in 40, 500) {
+                            $a = (Get-PostureLicenseAdvice -Owned $owned -Seats $seats -Goal $g -OwnedSku $sku).advice
+                            if (-not $a.recommended) { continue }
+                            $checked++
+                            $toTeams = { param($card) @($card.licences | Where-Object { $_.role -eq 'moveTo' -and [string]$_.sku -notin @($without.sku) }).Count -gt 0 }
+                            if (-not (& $toTeams $a.recommended)) { continue }
+                            if (@($a.alternatives | Where-Object { $_ -and -not (& $toTeams $_) }).Count) { "$($b.name) [$($g -join ',')/$seats]: $($a.recommended.title)" } else { $only++ }
+                        }
+                    }
+                })
+            $checked | Should -BeGreaterThan 100
+            $wrong.Count | Should -Be 0 -Because "these were:`n$(@($wrong | Select-Object -First 6) -join "`n")"
+            # The same with prices that make every suite with Teams the cheapest way.
+            $prices = @{}; foreach ($b in $ld.bundles) { $prices[[string]$b.sku] = [decimal]$(if ($b.kind -eq 'suite' -and -not $b.Contains('requiresBase')) { 1 } else { 900 }) }
+            $owned = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'Microsoft_365_E3_(no_Teams)' }))
+            $rec = @{}
+            (Get-PostureLicenseAdvice -Owned $owned -Seats 500 -Goal 'risk-based-access', 'ad-threats' -OwnedSku 'Microsoft_365_E3_(no_Teams)' -Price $prices -Record $rec).advice.recommended.title | Should -Match '\(no Teams\)'
+            $rec.mode | Should -Be 'priced'
+        }
+    }
+
     It 'gives the same answer in the page (templates/licensing.js under node) as in PowerShell without prices' {
         $node = Get-Command node -ErrorAction SilentlyContinue
         if (-not $node) { Set-ItResult -Skipped -Because 'node is not installed'; return }
@@ -571,7 +602,10 @@ Describe 'Choosing with a price file' {
             $pc = & $added $p.recommended; $uc = & $added $u.recommended
             if ($pc -gt $uc) { "${where}: '$($p.recommended.title)' adds $pc, '$($u.recommended.title)' chosen without prices adds $uc" }
             if ($p.recommended.kind -eq 'addons') { foreach ($why in @(& $cheaperSwap $run $p.recommended $c)) { "${where}: $why" } }
-            foreach ($o in @($p.alternatives | Where-Object { $_ })) { $oc = & $added $o; if ($oc -lt $pc) { "${where}: '$($o.title)' beside it adds $oc, less than '$($p.recommended.title)' at $pc" } }
+            # A tenant on a suite without Teams is told of a move to one with Teams last, whatever it adds.
+            $noTeams = @($c.sku | Where-Object { $bySku.ContainsKey([string]$_) -and $bySku[[string]$_].kind -eq 'suite' -and $bySku[[string]$_].Contains('requiresBase') }).Count -gt 0
+            $toTeams = { param($card) @($card.licences | Where-Object { $_.role -eq 'moveTo' -and -not $bySku[[string]$_.sku].Contains('requiresBase') }).Count -gt 0 }
+            foreach ($o in @($p.alternatives | Where-Object { $_ -and -not ($noTeams -and (& $toTeams $_) -and -not (& $toTeams $p.recommended)) })) { $oc = & $added $o; if ($oc -lt $pc) { "${where}: '$($o.title)' beside it adds $oc, less than '$($p.recommended.title)' at $pc" } }
         }
         $problems = @($problems)
         $problems.Count | Should -Be 0 -Because "the $($runs.Count) tenants with gaps should raise none; the first:`n$(@($problems | Select-Object -First 4) -join "`n")"
@@ -694,6 +728,7 @@ Describe 'The licensing section of a report' {
         $html | Should -Match 'Partly assigned</span> <span class="muted">20 of 38 users' -Because 'Intune is switched on for 20 of 38 licensed users'
         $html | Should -Match '2 paid seats are not assigned to anyone\.'
         $html | Should -Match 'id="goals-unmet-only"'
+        [regex]::Match($html, '(?s)<script[^>]*id="data-licensing"[^>]*>(.*?)</script>').Groups[1].Value | Should -Match '"functionOnly":\s*false' -Because 'no price file was used'
         @([regex]::Matches($html, '<div class="advice-card"><h4><span class="chip">Also Covers Them</span> [A-Z]')).Count | Should -Be 0 -Because 'for this tenant every other way is a move that would take something away, and those are not offered'
         (& $script:Section $html) | Should -Not -Match $script:CostWords
         $md = Get-Content -Raw (Get-ChildItem $script:LicRoot -Recurse -Filter 'report.md' | Select-Object -First 1).FullName
@@ -764,7 +799,7 @@ Describe 'The licensing section of a report' {
         finally { Set-Content -LiteralPath $skuFile -Value $before -NoNewline; if ($out -and (Test-Path -LiteralPath $out)) { Remove-Item -LiteralPath $out -Recurse -Force } }
     }
 
-    It 'leaves a licence Microsoft gives away out of the paid seats nobody uses: one it knows by name, and any with a million seats' {
+    It 'leaves a free licence out of the paid seats nobody uses: one it knows by name, and any with a million seats' {
         $skuFile = Join-Path $script:LicEvidence '01-subscribed-skus.json'
         $before = Get-Content -Raw -LiteralPath $skuFile
         try {
@@ -775,10 +810,10 @@ Describe 'The licensing section of a report' {
             $out = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-licgiven-$([guid]::NewGuid().ToString('n'))"
             $null = New-PostureReport -Evidence $script:LicEvidence -OutputPath $out -Format Html 6>$null 3>$null
             $html = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'report.html' | Select-Object -First 1).FullName
-            $html | Should -Match '<p class="takeaway">2 paid seats are not assigned to anyone\. 2 licences Microsoft gives away are left out of the count\.</p>' -Because 'ten thousand free Power Automate seats and a million of anything are not seats someone bought'
+            $html | Should -Match '<p class="takeaway">2 paid seats are not assigned to anyone\. 2 free licences are left out of the count\.</p>' -Because 'ten thousand free Power Automate seats and a million of anything are not seats someone bought'
             $html | Should -Match '<span class="seat-name">Microsoft 365 Business Premium <code>SPB</code></span>'
-            $html | Should -Match '<td>Microsoft Power Automate Free \(FLOW_FREE\)</td><td>10000</td><td>3</td><td>9997</td><td>given away</td>'
-            $html | Should -Match '<td>SOMETHING_NEW_VIRAL</td><td>1000000</td><td>0</td><td>1000000</td><td>given away</td>' -Because 'a licence the list has never heard of is recognised by its million seats'
+            $html | Should -Match '<td>Microsoft Power Automate Free \(FLOW_FREE\)</td><td>10000</td><td>3</td><td>9997</td><td>free</td>'
+            $html | Should -Match '<td>SOMETHING_NEW_VIRAL</td><td>1000000</td><td>0</td><td>1000000</td><td>free</td>' -Because 'a licence the list has never heard of is recognised by its million seats'
             $html | Should -Not -Match '<span class="seat-frac">\d+ of 10000</span>|<span class="seat-frac">\d+ of 1000000</span>'
         }
         finally { Set-Content -LiteralPath $skuFile -Value $before -NoNewline; if ($out -and (Test-Path -LiteralPath $out)) { Remove-Item -LiteralPath $out -Recurse -Force } }
@@ -797,6 +832,20 @@ Describe 'The licensing section of a report' {
         $page = [regex]::Match($html, '(?s)<script[^>]*id="data-licensing"[^>]*>(.*?)</script>').Groups[1].Value
         $page | Should -Not -BeNullOrEmpty
         $page | Should -Not -Match '(?i)"(price|cost|erp|listPrice)[A-Za-z]*"'
+        ($page | ConvertFrom-Json).functionOnly | Should -BeTrue -Because 'the page works an answer out again without the price file, and says so'
+        # What the page's script says then, and that it says nothing when no price file was used.
+        $node = Get-Command node -ErrorAction SilentlyContinue
+        if ($node) {
+            $js = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'templates' 'report.js')
+            $fn = [regex]::Match($js, '(?m)^\s*function adviceNotice\(d\) \{.*\}\s*$').Value.Trim()
+            $fn | Should -Not -BeNullOrEmpty
+            $js | Should -Match 'live\.innerHTML = adviceNotice\(licData\) \+' -Because 'the line is above every recommendation the page works out'
+            $file = Join-Path $script:LicRoot 'notice.js'
+            Set-Content -LiteralPath $file -Value ($fn + "`
+process.stdout.write(adviceNotice({ functionOnly: true }) + '|' + adviceNotice({ functionOnly: false }) + '|' + adviceNotice({}));")
+            (& $node.Source $file) -join '' | Should -Be '<p class="hint">Worked out again in this page without prices, so it can differ from the recommendation the report was built with.</p>||'
+            Remove-Item -LiteralPath $file
+        }
         # What the person running the report is told, and what the logs keep.
         ($said -join "`n") | Should -Match 'Licence prices: licenses\.csv, checked \d{4}-\d\d-\d\d \(3 day\(s\) ago\), US USD, one-year term billed monthly; \d+ licence\(s\) priced\.'
         ($said -join "`n") | Should -Match 'The licence recommendation was chosen with these prices\.'
@@ -825,5 +874,17 @@ Describe 'The licensing section of a report' {
         Join-Path $out 'report.html' | Should -Exist
         Join-Path $out 'licensing-basis.json' | Should -Not -Exist
         foreach ($f in Get-ChildItem $out -Recurse -File) { (Get-Content -Raw -LiteralPath $f.FullName) | Should -Not -Match $script:Sentinel }
+    }
+
+    It 'says nothing of prices in the page when a price file was given and the recommendation was chosen without it' {
+        # A price for the suite held and for nothing else: the comparison is not whole, so function alone decides.
+        $few = Join-Path (Split-Path $script:LicPrices) 'few.csv'
+        $all = @(Get-Content -LiteralPath $script:LicPrices)
+        Set-Content -LiteralPath $few -Value (@($all[0]) + @($all | Where-Object { $_ -match ',SPB$' }))
+        $out = Join-Path $script:LicRoot 'few'
+        $said = New-PostureReport -Evidence $script:LicEvidence -PriceFile $few -OutputPath $out -Format Html 6>&1 3>&1 | ForEach-Object { [string]$_ }
+        ($said -join "`n") | Should -Match 'The licence recommendation was chosen on function alone'
+        $html = Get-Content -Raw -LiteralPath (Join-Path $out 'report.html')
+        ([regex]::Match($html, '(?s)<script[^>]*id="data-licensing"[^>]*>(.*?)</script>').Groups[1].Value | ConvertFrom-Json).functionOnly | Should -BeFalse -Because 'the page works it out the way the report did'
     }
 }

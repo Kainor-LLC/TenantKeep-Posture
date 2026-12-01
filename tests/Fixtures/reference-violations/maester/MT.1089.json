@@ -1,0 +1,18 @@
+{
+  "item": "MT.1089",
+  "breaks": "A device with Credential Guard off reaches a critical account.",
+  "edits": [
+    {
+      "file": "evidence/def-10-critical-credentials.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "DeviceName": "ws-0008",
+          "CriticalUsers": 1
+        }
+      ]
+    }
+  ]
+}

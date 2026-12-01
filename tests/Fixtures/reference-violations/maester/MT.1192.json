@@ -1,0 +1,14 @@
+{
+  "item": "MT.1192",
+  "breaks": "A group assigned to the private application holds another group.",
+  "edits": [
+    {
+      "file": "evidence/gsa-07-private-apps.json",
+      "path": [
+        0,
+        "NestedGroups"
+      ],
+      "set": 1
+    }
+  ]
+}

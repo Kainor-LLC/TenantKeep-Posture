@@ -1,0 +1,13 @@
+{
+  "item": "MT.1185",
+  "breaks": "The MSOnline PowerShell module is not blocked.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "blockMsolPowerShell"
+      ],
+      "set": false
+    }
+  ]
+}

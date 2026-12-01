@@ -10,12 +10,16 @@
     Needs the ActiveDirectory module (RSAT); GroupPolicy adds the GPO inventory when present. On Windows Server install it
     with Install-WindowsFeature GPMC (Add-WindowsCapability reports success there but installs nothing); on Windows 10 or 11
     with Add-WindowsCapability -Online -Name Rsat.GroupPolicy.Management.Tools~~~~0.0.1.0. A domain controller has both. A domain user reads
-    almost everything; AdminSDHolder and template ACLs need elevated read and are left out of this pass. Every step
+    almost everything; AdminSDHolder and template ACLs need elevated read and are left out of this pass. The SMB
+    settings of the domain controllers are the exception: they are read from each one over WinRM (CIM), which takes an
+    account that is an administrator of that domain controller (verify). Without one the collector goes on: each domain
+    controller that cannot be read is recorded as not read. They are read one at a time, up to a minute for one that
+    does not answer. Every step
     writes one file and logs a failure to errors.txt without stopping. Output file names carry the ad- prefix so they
     sit beside the cloud evidence without colliding.
 
     What it reads: forest and domain (functional levels, FSMO, recycle bin, machine account quota, password policies,
-    trusts), domain controllers, privileged group membership (recursive), admin account hygiene, krbtgt and the
+    trusts), domain controllers and their SMB settings, privileged group membership (recursive), admin account hygiene, krbtgt and the
     built-in accounts, delegation, Kerberoastable and AS-REP roastable accounts, LAPS coverage, stale accounts,
     password-never-expires, GPO inventory, AD CS enrollment services and templates (ESC1 candidates), the seamless
     SSO and cloud Kerberos computer accounts.
@@ -123,6 +127,24 @@ try {
         Get-ADDomainController -Filter * @srv | ForEach-Object { [ordered]@{ Name = $_.Name; OperatingSystem = $_.OperatingSystem; OperatingSystemVersion = $_.OperatingSystemVersion; Site = $_.Site; IsGlobalCatalog = $_.IsGlobalCatalog; IsReadOnly = $_.IsReadOnly; IPv4Address = $_.IPv4Address; Supported = ([string]$_.OperatingSystem -match '2016|2019|2022|2025') } } | Save-Evidence -Name 'ad-02-domain-controllers' -Csv
     }
 
+    Invoke-Step 'Domain controller SMB settings' {
+        # Whether each domain controller speaks SMB 1, offers signing and requires it. Read from the machine itself over
+        # WinRM, with CIM; it changes nothing there. A row for every domain controller, and Read says whether it answered:
+        # one that did not has its settings empty, never false, and a line in errors.txt. One at a time, and one that
+        # does not answer can take up to a minute. (verify on Windows PowerShell 5.1 and a live domain)
+        $setting = { param($o, [string] $p) $x = $(if ($null -ne $o -and $o.PSObject.Properties[$p]) { $o.PSObject.Properties[$p].Value } else { $null }); if ($null -eq $x) { $null } else { [bool]$x } }
+        $rows = Get-ADDomainController -Filter * @srv | ForEach-Object {
+            $dc = $_; $smb = $null
+            try {
+                $smb = Get-CimInstance -ComputerName ([string]$dc.HostName) -Namespace 'root/Microsoft/Windows/SMB' -ClassName 'MSFT_SmbServerConfiguration' -OperationTimeoutSec 60 -ErrorAction Stop | Select-Object -First 1
+                if ($null -eq $smb) { throw 'The domain controller answered with no SMB server configuration.' }
+            }
+            catch { Add-Content -Path $errorsPath -Value "Domain controller SMB settings, $($dc.Name) :: $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" -Encoding UTF8 }
+            [ordered]@{ Name = $dc.Name; Read = ($null -ne $smb); EnableSMB1Protocol = (& $setting $smb 'EnableSMB1Protocol'); EnableSecuritySignature = (& $setting $smb 'EnableSecuritySignature'); RequireSecuritySignature = (& $setting $smb 'RequireSecuritySignature') }
+        }
+        @($rows) | Save-Evidence -Name 'ad-02-dc-smb' -Csv
+    }
+
     Invoke-Step 'Privileged groups' {
         $groups = @('Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators', 'Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners')
         $rows = foreach ($g in $groups) {
@@ -144,11 +166,12 @@ try {
     }
 
     Invoke-Step 'krbtgt and built-in accounts' {
-        $krbtgt = Get-ADUser -Identity krbtgt -Properties PasswordLastSet @srv
+        $krbtgt = Get-ADUser -Identity krbtgt -Properties PasswordLastSet, userAccountControl @srv
         $rid500 = Get-ADUser -Identity "$($domain.DomainSID)-500" -Properties Enabled, PasswordLastSet, LastLogonTimestamp @srv
         $guest = Get-ADUser -Identity "$($domain.DomainSID)-501" -Properties Enabled @srv
         [ordered]@{
             KrbtgtPasswordLastSet = (& $iso $krbtgt.PasswordLastSet); KrbtgtPasswordAgeDays = [int]($now - $krbtgt.PasswordLastSet.ToUniversalTime()).TotalDays
+            KrbtgtUserAccountControl = $(if ($null -ne $krbtgt.userAccountControl) { [int]$krbtgt.userAccountControl } else { $null })
             BuiltinAdministratorEnabled = [bool]$rid500.Enabled; BuiltinAdministratorName = $rid500.SamAccountName; BuiltinAdministratorLastLogon = (& $fileTime $rid500.LastLogonTimestamp); BuiltinAdministratorPasswordAgeDays = $(if ($rid500.PasswordLastSet) { [int]($now - $rid500.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null })
             GuestEnabled = [bool]$guest.Enabled
         } | Save-Evidence -Name 'ad-04-builtin-accounts' -Single
@@ -291,9 +314,13 @@ try {
     }
 
     Invoke-Step 'Entra hybrid accounts' {
-        $sso = $null; try { $sso = Get-ADComputer -Identity 'AZUREADSSOACC' -Properties PasswordLastSet @srv } catch { Write-Verbose 'No AZUREADSSOACC account.' }
-        $kerb = $null; try { $kerb = Get-ADComputer -Identity 'AzureADKerberos' -Properties PasswordLastSet @srv } catch { Write-Verbose 'No AzureADKerberos account.' }
+        # Asked by a filter, which answers with nothing where the account is not there; a read that fails fails the step.
+        # Asked by name, as before 0.4.1, a failed read looked the same as no account. LookedUpBy says which way it was,
+        # so HY-037 takes a false only from this one.
+        $sso = Get-ADComputer -LDAPFilter '(sAMAccountName=AZUREADSSOACC$)' -Properties PasswordLastSet @srv | Select-Object -First 1
+        $kerb = Get-ADComputer -LDAPFilter '(sAMAccountName=AzureADKerberos$)' -Properties PasswordLastSet @srv | Select-Object -First 1
         [ordered]@{
+            LookedUpBy = 'filter'
             SeamlessSsoPresent = [bool]$sso; SeamlessSsoKeyAgeDays = $(if ($sso -and $sso.PasswordLastSet) { [int]($now - $sso.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null })
             CloudKerberosTrustPresent = [bool]$kerb
         } | Save-Evidence -Name 'ad-10-entra-accounts' -Single

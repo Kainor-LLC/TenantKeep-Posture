@@ -1,0 +1,14 @@
+{
+  "item": "21953",
+  "breaks": "The Entra switch for Windows LAPS is off.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "localAdminPassword",
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

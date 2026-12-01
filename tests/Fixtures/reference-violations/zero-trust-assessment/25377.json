@@ -1,0 +1,17 @@
+{
+  "item": "25377",
+  "breaks": "The tenant restrictions default blocks one application, so every other one can be signed in to.",
+  "edits": [
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "tenantRestrictions",
+        "applications",
+        "targets",
+        0,
+        "target"
+      ],
+      "set": "00000000-0000-4000-8000-00000000ab01"
+    }
+  ]
+}

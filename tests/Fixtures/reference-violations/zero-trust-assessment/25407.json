@@ -1,0 +1,16 @@
+{
+  "item": "25407",
+  "breaks": "The session control that hands out the security profile is off in the one policy that has it.",
+  "edits": [
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "SecurityProfileOn"
+      ],
+      "set": false
+    }
+  ]
+}

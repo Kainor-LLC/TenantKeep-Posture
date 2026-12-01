@@ -64,14 +64,9 @@ Describe 'TenantKeep.Posture/app.json' {
         # in requirements.json names it yet. The feature batch that adds the read adds its step to requirements.json
         # and takes the name off this list; the test below fails while a name is on both.
         $script:PlannedForCollector = [ordered]@{
-            'SecurityAlert.Read.All'                 = 'Defender alerts'
             'DirectoryRecommendations.Read.All'      = 'Directory recommendations'
-            'RoleManagementAlert.Read.Directory'     = 'PIM alerts'
             'Synchronization.Read.All'               = 'Provisioning'
             'TeamworkAppSettings.Read.All'           = 'Teams app settings'
-            'SecurityIdentitiesSensors.Read.All'     = 'Defender for Identity sensors'
-            'Reports.Read.All'                       = 'Usage reports'
-            'ReportSettings.Read.All'                = 'Report settings'
             'IdentityRiskyServicePrincipal.Read.All' = 'Risky service principals'
             'CustomSecAttributeAssignment.Read.All'  = 'Custom security attributes'
         }
@@ -147,13 +142,17 @@ Describe 'TenantKeep.Posture/app.json' {
         # Every name ever taken off what Posture asks for is on it, so the cleanup still removes what it removed
         # before it was limited to the list.
         $listed = @($retired | ForEach-Object { $e = $_; @($e['scopes']) | ForEach-Object { "$($e['appId']) $_" } })
-        foreach ($name in '00000002-0000-0ff1-ce00-000000000000 Exchange.Manage', '00000003-0000-0ff1-ce00-000000000000 AllSites.FullControl', '00000003-0000-0000-c000-000000000000 Sites.Read.All', '797f4846-ba00-4fd7-ba43-dac1f8f63013 user_impersonation', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239 user_impersonation', '475226c6-020e-4fb2-8a90-7a972cbfc1d4 User', '00000003-0000-0000-c000-000000000000 Group.Read.All', '00000003-0000-0000-c000-000000000000 Organization.Read.All') {
+        foreach ($name in '00000002-0000-0ff1-ce00-000000000000 Exchange.Manage', '00000003-0000-0ff1-ce00-000000000000 AllSites.FullControl', '00000003-0000-0000-c000-000000000000 Sites.Read.All', '797f4846-ba00-4fd7-ba43-dac1f8f63013 user_impersonation', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239 user_impersonation', '475226c6-020e-4fb2-8a90-7a972cbfc1d4 User', '00000003-0000-0000-c000-000000000000 Group.Read.All', '00000003-0000-0000-c000-000000000000 Organization.Read.All', '00000003-0000-0000-c000-000000000000 Reports.Read.All', '00000003-0000-0000-c000-000000000000 ReportSettings.Read.All') {
             $listed | Should -Contain $name
         }
-        # The one exception, the owner's decision of 2026-11-29: Reports.Read.All came back for the usage reports and
-        # report settings, so it is off the list, or the cleanup would take it away again. Sites.Read.All, retired
-        # with it on 2026-11-21, stays retired, and the entry says when and why the other name left it.
-        $listed | Should -Not -Contain '00000003-0000-0000-c000-000000000000 Reports.Read.All'
+        # Reports.Read.All was retired on 2026-11-21 with Sites.Read.All, came back on 2026-11-29 for usage reports and
+        # report settings, and was retired again with ReportSettings.Read.All on 2026-11-30: nothing reads either. Each
+        # name is on the list once, under the date it last left, and the older entry says what became of the other.
+        $listed.Count | Should -Be @($listed | Sort-Object -Unique).Count
+        $reports = @($retired | Where-Object { $_['date'] -eq '2026-11-30' -and $_['appId'] -eq '00000003-0000-0000-c000-000000000000' })
+        $reports.Count | Should -Be 1
+        @($reports[0]['scopes']) | Should -Be @('ReportSettings.Read.All', 'Reports.Read.All')
+        [string]$reports[0]['reason'] | Should -Match '2026-11-29'
         $sites = @($retired | Where-Object { $_['date'] -eq '2026-11-21' -and $_['appId'] -eq '00000003-0000-0000-c000-000000000000' })
         $sites.Count | Should -Be 1
         @($sites[0]['scopes']) | Should -Be @('Sites.Read.All')
@@ -204,6 +203,37 @@ Describe 'TenantKeep.Posture/app.json' {
         }
         foreach ($scope in $used) { $graphScopes | Should -Contain $scope -Because "requirements.json tells admins the app needs $scope" }
         $graphScopes | Should -Not -Contain 'Sites.Read.All' -Because 'no collector reads site content'
+    }
+
+    It 'holds every Graph role the scheduled run''s identity is granted, but for the two an application alone needs' {
+        # A person and the identity read with permissions of the same name, so a role the grant script gives on Graph is
+        # a scope on the app. The exceptions, each for one read Microsoft lets a person make with a scope the app holds
+        # and an application only with a role of its own, which requirements.json names under applicationScopes:
+        #   OrganizationalBranding.Read.All: company branding, which a person reads with User.Read.
+        #   Policy.Read.DeviceConfiguration: the device registration policy, which a person reads with Policy.Read.All
+        #   (verify on a live run). Accepted for the identity on 2026-11-30, and not added to the app.
+        $applicationOnly = @('OrganizationalBranding.Read.All', 'Policy.Read.DeviceConfiguration')
+        $grantPath = Join-Path $PSScriptRoot '..' 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($grantPath, [ref]$null, [ref]$null)
+        # The lists assigned to $roles and $postureGraphRoles, without -IncludeMailSend's += 'Mail.Send', which is no read.
+        $granted = @(foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Operator -eq 'Equals' -and $n.Left.Extent.Text -in '$roles', '$postureGraphRoles' }, $true)) {
+                $a.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }
+            }) | Select-Object -Unique
+        @($granted).Count | Should -BeGreaterThan 30
+        $graphScopes = @(@($script:Manifest['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
+        @($granted | Where-Object { $_ -notin $graphScopes } | Sort-Object) | Should -Be $applicationOnly
+        $requirements = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10
+        $forApps = @($requirements['steps'] | Where-Object { $_.Contains('applicationScopes') } | ForEach-Object { $_['applicationScopes'] } | Sort-Object -Unique)
+        foreach ($role in $forApps) { $granted | Should -Contain $role -Because "requirements.json says an application reads with $role" }
+        foreach ($role in $applicationOnly) {
+            $role | Should -Match '\.Read\.' -Because 'every role on the identity is read-only by its name'
+            $forApps | Should -Contain $role -Because "$role is granted only where requirements.json says an application needs it"
+        }
+        $step = @($requirements['steps'] | Where-Object { $_.Contains('applicationScopes') -and $_['applicationScopes'] -contains 'Policy.Read.DeviceConfiguration' })
+        $step.Count | Should -Be 1
+        $step[0]['scopes'] | Should -Be @('Policy.Read.All')
+        $step[0]['note'] | Should -Match '\(verify\)' -Because 'neither read of the policy has been seen live'
+        $step[0]['note'] | Should -Match 'Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture again' -Because 'an identity set up earlier does not hold the role'
     }
 
     It 'holds read permissions only, on every API, in what Posture asks for and in what a product sharing the app asks for' {
@@ -355,7 +385,7 @@ Describe 'New-PostureClientApp.ps1' {
         $create.Count | Should -Be 1
         $create[0].Body.signInAudience | Should -Be 'AzureADMultipleOrgs'
         $create[0].Body.isFallbackPublicClient | Should -BeTrue
-        $create[0].Body.publicClient.redirectUris | Should -Be @('http://localhost', 'msauth.com.kainor.lapslock://auth', 'msauth.com.kainor.tenantkeep.menubar://auth') -Because 'the phone and Mac app sign in to the same registration'
+        $create[0].Body.publicClient.redirectUris | Should -Be @('http://localhost', 'msauth.com.kainor.lapslock://auth', 'msauth.com.kainor.tenantkeep.menubar://auth', 'msauth.com.kainor.tenantkeep.oncall://auth') -Because 'the phone and Mac app sign in to the same registration'
         $create[0].Body.PSObject.Properties.Name | Should -Not -Contain 'publisherDomain'
         $domain = @($requests | Where-Object { $_.Method -eq 'PATCH' -and $_.Uri -match 'applications/obj-1$' -and $_.Body.PSObject.Properties.Name -contains 'publisherDomain' })
         $domain.Count | Should -Be 1

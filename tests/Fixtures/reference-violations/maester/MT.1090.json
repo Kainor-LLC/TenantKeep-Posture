@@ -1,0 +1,15 @@
+{
+  "item": "MT.1090",
+  "breaks": "Global Administrators are added as local administrators of each device that joins Entra, Microsoft's default.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "azureADJoin",
+        "localAdmins",
+        "enableGlobalAdmins"
+      ],
+      "set": true
+    }
+  ]
+}

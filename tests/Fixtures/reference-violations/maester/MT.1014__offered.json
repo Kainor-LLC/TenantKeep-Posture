@@ -1,0 +1,20 @@
+{
+  "item": "MT.1014",
+  "breaks": "The device is one choice beside MFA.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-920"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "compliantDevice",
+        "mfa"
+      ]
+    }
+  ]
+}

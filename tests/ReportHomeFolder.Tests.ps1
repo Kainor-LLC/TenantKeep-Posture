@@ -96,6 +96,151 @@ Describe 'Paths in the report' {
     }
 }
 
+Describe 'The home folder in every file a report is handed on as' {
+    # The same report made by an operator whose home folder is <Name>: the page, the Markdown, findings.json and the
+    # redacted copies of all three. A quote in the folder is doubled inside a command's quotes, and that spelling
+    # names the operator's account as well as the folder's own does. In the run: checks with no answer, whose reasons
+    # name the command that collects again, and a step whose own message names it as {run}.
+    BeforeDiscovery {
+        $script:Homes = @(
+            @{ Name = 'operator-a' }
+            @{ Name = "o'brien" }
+            @{ Name = "o$([char]0x2019)brien" }
+        )
+    }
+    Context 'a home folder named <Name>' -ForEach $script:Homes {
+        BeforeAll {
+            $script:OwnHome = Join-Path $script:Root 'homes' $Name
+            Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:OwnHome }
+            $run = Join-Path $script:OwnHome 'tenantkeep' 'evidence' 'run-03'
+            foreach ($p in 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $run $p) -Force | Out-Null }
+            $ev = Initialize-CollectionFixture -Root (Join-Path $run 'evidence')
+            # As the collectors record it: the failure lines as errors.txt has them, in collection.json too.
+            InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+                $script:PostureCurrentCollector = 'PowerBI'
+                try { $null = Invoke-PostureStep -Label 'Power BI tenant settings' -Folder $Ev -Script { throw "Power BI refused the account. Sign in there once, and run $(Get-PostureResumeCommand -Collector PowerBI). Power BI answered 401 to GET v1/admin/tenantsettings: UserNotLicensed: User is not licensed" } 3>$null }
+                finally { $script:PostureCurrentCollector = $null }
+            }
+            @{ tenantId = 'tenant-guid'; account = 'reader@contoso.example'; collectors = @('Entra'); timestampUtc = '2026-10-14T01:00:00Z'; errors = @(Get-Content -LiteralPath (Join-Path $run 'errors' 'errors.txt')) } | ConvertTo-Json | Set-Content (Join-Path $ev 'collection.json')
+            $out = Join-Path $script:Root "out-home-$([guid]::NewGuid().ToString('n'))"
+            $null = New-PostureReport -Evidence $ev -Redact -OutputPath $out
+            $script:Out = @{}
+            foreach ($f in 'report.html', 'report.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
+            # Every way the folder is written: as it is, in a command's quotes, and each of them in HTML and in JSON.
+            $quoted = [regex]::Replace($script:OwnHome, "['$([char]0x2019)]", '$0$0')
+            $script:Spelled = @(foreach ($s in $script:OwnHome, $quoted) {
+                    $s; [System.Net.WebUtility]::HtmlEncode($s)
+                    foreach ($how in 'Default', 'EscapeHtml') { (ConvertTo-Json -InputObject $s -Compress -EscapeHandling $how).Trim('"') }
+                }) | Select-Object -Unique
+        }
+
+        It 'is ~ in <File>, with the command that collects again in it' -ForEach @(
+            @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'findings.json' }
+            @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/findings.json' }
+        ) {
+            foreach ($s in $script:Spelled) { $script:Out[$File].Contains($s) | Should -BeFalse -Because "$s in $File names the operator's account" }
+            ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~'
+        }
+
+        It 'is no {run} and no home folder in the block for support, the message or the collection errors' {
+            foreach ($f in 'report.html', 'report.md') { ($script:Out[$f] -match 'Resume-PostureRun -Path (\{|&#123;|\\\{)run') | Should -BeFalse -Because "a reader of $f cannot run it" }
+            $block = [regex]::Match($script:Out['report.html'], '(?s)<pre class="support-text" id="support-1"[^>]*>(.*?)</pre>').Groups[1].Value
+            $block | Should -Match ([regex]::Escape('Resume-PostureRun -Path &lt;run folder&gt; -Collector PowerBI')) -Because 'the block is sent to support, where the path is of no use'
+            $block | Should -Match 'Run: run-03 '
+            $block | Should -Not -Match 'tenantkeep[\\/]evidence'
+        }
+
+        It 'leaves findings.json a document that reads as JSON, as it was but for the folder' {
+            foreach ($f in 'findings.json', 'share/findings.json') {
+                $doc = $script:Out[$f] | ConvertFrom-Json -AsHashtable -Depth 30
+                @($doc['notEvaluated']).Count | Should -BeGreaterThan 0
+                @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*Resume-PostureRun -Path '$(Join-Path '~' 'tenantkeep' 'evidence' 'run-03')'*" }).Count | Should -BeGreaterThan 0
+            }
+        }
+    }
+}
+
+Describe 'A run collected under another home folder' {
+    # The run is collected by another operator, under that operator's home folder, then copied here and reported on.
+    # What it recorded may hold the folder it had: a run recorded with the command filled in, in collection.json, in
+    # errors.jsonl and errors.txt, and in the journal of a step that wrote a file and then failed. The report names
+    # the folder the run is in now, and neither the old folder nor the other home folder anywhere.
+    BeforeAll {
+        $script:OtherHome = Join-Path $script:Root 'elsewhere' "alice's"
+        $script:NewHome = Join-Path $script:Root 'elsewhere' 'bob'
+        $old = Join-Path $script:OtherHome 'tenantkeep' 'evidence' 'run-05'
+        $script:Old = $old
+        foreach ($p in 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $old $p) -Force | Out-Null }
+        $ev = Initialize-CollectionFixture -Root (Join-Path $old 'evidence')
+        $errors = Join-Path $old 'errors'
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Old = $old } {
+            $script:PostureJournalFolder = $Ev
+            try {
+                $script:PostureCurrentCollector = 'PowerBI'
+                $null = Invoke-PostureStep -Label 'Power BI tenant settings' -Folder $Ev -Script { throw "Power BI refused the account. Sign in there once, and run $(Get-PostureResumeCommand -Collector PowerBI). Power BI answered 401 to GET v1/admin/tenantsettings: UserNotLicensed: User is not licensed" } 3>$null
+                # The sign-in ended inside this one: the message is thrown with the folder, as Restore-PostureSignIn does.
+                $script:PostureCurrentCollector = 'Entra'
+                $null = Invoke-PostureStep -Label 'Users' -Folder $Ev -Script {
+                    $null = Write-PostureEvidence -Folder $Ev -Name '10-app-registrations' -InputObject @(@{ DisplayName = 'App'; AppId = 'a1' }) -AsArray -Quiet
+                    throw "The sign-in ended at 14:02 UTC and could not be renewed: there is no one to ask in this run. $(Get-PostureResumeCommand -Folder $Ev) carries on after a new sign-in."
+                } 3>$null
+                # One that was cut inside the folder.
+                $null = Invoke-PostureStep -Label 'Groups' -Folder $Ev -Script { throw "$('x' * 500) $(Get-PostureResumeCommand -Folder $Ev) carries on." } 3>$null
+            }
+            finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+            # Two failures stored with the folder, whatever stores {run} now, the second cut inside the folder.
+            $command = Get-PostureResumeCommand -Folder $Old
+            $cut = $command.Substring(0, $command.Length - 12) + '...'
+            foreach ($m in @{ s = 'Steps not attempted'; m = "The sign-in ended at 14:02 UTC: there is no one to ask. 4 step(s) of Entra were not attempted. $command carries on after a new sign-in." }, @{ s = 'Devices'; m = "Cut short: $cut" }) {
+                [ordered]@{ collector = 'Entra'; step = $m.s; cause = 'token'; roles = @(); scopes = @(); licence = ''; message = $m.m; timeUtc = '2026-10-14T01:00:00Z'; moduleVersion = 'x'; powershell = 'x'; os = 'x'; request = ''; where = @() } | ConvertTo-Json -Compress | Add-Content -LiteralPath (Join-Path $Old 'errors' 'errors.jsonl')
+                Add-Content -LiteralPath (Join-Path $Old 'errors' 'errors.txt') -Value "$($m.s) :: $($m.m)"
+            }
+            # The journal as a run that stored the folder there left it.
+            $journal = Join-Path $Old 'logs' 'journal.jsonl'
+            $text = (Get-Content -Raw -LiteralPath $journal).Replace('Resume-PostureRun -Path {run}', (ConvertTo-Json -InputObject $command -Compress).Trim('"'))
+            [System.IO.File]::WriteAllText($journal, $text)
+        }
+        # Every line collection.json copied from errors.txt, and a piece skipped for the same reason in the run's plan.
+        @{ tenantId = 'tenant-guid'; account = 'reader@contoso.example'; collectors = @('Entra'); timestampUtc = '2026-10-14T01:00:00Z'; errors = @(Get-Content -LiteralPath (Join-Path $errors 'errors.txt')) } | ConvertTo-Json | Set-Content (Join-Path $ev 'collection.json')
+        $skip = "Azure not read: the sign-in ended. $(InModuleScope TenantKeep.Posture -Parameters @{ F = $old } { param($F) Get-PostureResumeCommand -Folder $F }) carries on."
+        @{ tenantId = 'tenant-guid'; planned = @('Entra'); skipped = @{ Azure = $skip } } | ConvertTo-Json | Set-Content (Join-Path $old 'logs' 'run.json')
+
+        $script:New = Join-Path $script:NewHome 'copied' 'run-05'
+        New-Item -ItemType Directory -Path (Split-Path $script:New -Parent) -Force | Out-Null
+        Copy-Item -LiteralPath $old -Destination $script:New -Recurse
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:NewHome }
+        $out = Join-Path $script:Root "out-moved-$([guid]::NewGuid().ToString('n'))"
+        $null = New-PostureReport -Evidence (Join-Path $script:New 'evidence') -Redact -OutputPath $out
+        $script:Out = @{}
+        foreach ($f in 'report.html', 'report.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
+    }
+
+    It 'names neither the other home folder nor the folder the run had in <File>' -ForEach @(
+        @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'findings.json' }
+        @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/findings.json' }
+    ) {
+        # alice, in any spelling of her folder, whole or cut short; and the old run folder's parent.
+        [regex]::Match($script:Out[$File], '.{0,80}elsewhere[\\/]+alice.{0,80}').Value | Should -BeNullOrEmpty
+        [regex]::Match($script:Out[$File], '.{0,80}tenantkeep[\\/]+evidence[\\/]+run-05.{0,40}').Value | Should -BeNullOrEmpty
+        ($script:Out[$File] -match 'Resume-PostureRun -Path (\{|&#123;|\\\{)run') | Should -BeFalse -Because 'no command is left unfilled'
+        ($script:Out[$File] -match "copied[\\/]+run-05") | Should -BeTrue -Because 'the command names the folder the run is in'
+    }
+
+    It 'points the collection errors, a reason on part of the data and the skipped piece at the folder the run is in' {
+        $now = "Resume-PostureRun -Path &#39;$(Join-Path '~' 'copied' 'run-05')&#39;"
+        ($script:Out['report.html'] -match ('(?s)<h3>Collection Errors</h3><ul>.*?Users ::[^<]*' + [regex]::Escape($now))) | Should -BeTrue
+        ($script:Out['report.html'] -match ('Skipped when the run started: Azure not read[^<]*' + [regex]::Escape($now))) | Should -BeTrue
+        $doc = $script:Out['findings.json'] | ConvertFrom-Json -AsHashtable -Depth 30
+        @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*10-app-registrations*could not be renewed*Resume-PostureRun -Path '$(Join-Path '~' 'copied' 'run-05')'*" }).Count | Should -BeGreaterThan 0
+    }
+
+    It 'counts each failure once, where errors.txt and errors.jsonl spell its command differently' {
+        $n = InModuleScope TenantKeep.Posture -Parameters @{ F = $script:New } { param($F) @(Read-PostureRunFailure -Folder $F).Count }
+        $n | Should -Be 5
+    }
+}
+
 Describe 'A failed step''s message cut at 600 characters' {
     # The recorded message is cut at 600 characters. A cut inside the home folder, or just after it, leaves a path
     # the report cannot write as ~ (it starts no path that goes on from the home folder), and what is left of the
@@ -158,6 +303,10 @@ Describe 'ConvertTo-PostureTildePath' {
         @{ Folder = 'C:\Users\Connor'; Text = 'C:/Users/Connor/tenantkeep/run'; Shown = '~/tenantkeep/run' }
         @{ Folder = 'C:\Users\Connor'; Text = '{"evidence":"C:\\Users\\Connor\\tenantkeep\\run"}'; Shown = '{"evidence":"~\\tenantkeep\\run"}' }
         @{ Folder = "C:\Users\O'Brien"; Text = 'C:\Users\O&#39;Brien\run, C:\\Users\\O\u0027Brien\\run'; Shown = '~\run, ~\\run' }
+        @{ Folder = "C:\Users\O'Brien"; Text = "-Path 'C:\Users\O''Brien\run', -Path &#39;C:\Users\O&#39;&#39;Brien\run&#39;"; Shown = "-Path '~\run', -Path &#39;~\run&#39;" }
+        @{ Folder = "C:\Users\O'Brien"; Text = '{"a":"C:\\Users\\O''Brien\\run","b":"-Path ''C:\\Users\\O''''Brien\\run''","c":"-Path \u0027C:\\Users\\O\u0027\u0027Brien\\run\u0027"}'; Shown = '{"a":"~\\run","b":"-Path ''~\\run''","c":"-Path \u0027~\\run\u0027"}' }
+        @{ Folder = "/Users/o'"; Text = "/Users/o'/run -Path '/Users/o''/run'"; Shown = "~/run -Path '~/run'" }
+        @{ Folder = "/Users/o$([char]0x2019)brien"; Text = "-Path '/Users/o$([char]0x2019)$([char]0x2019)brien/run'"; Shown = "-Path '~/run'" }
         @{ Folder = '/Users/connor'; Text = '{"m":"Run this:\n/Users/connor/tenantkeep/x"}'; Shown = '{"m":"Run this:\n~/tenantkeep/x"}' }
         @{ Folder = '/Users/connor'; Text = '{"m":"a\t/Users/connor/tenantkeep/x"}'; Shown = '{"m":"a\t~/tenantkeep/x"}' }
         @{ Folder = 'C:\Users\Connor'; Text = '{"m":"line\nC:\\Users\\Connor\\x"}'; Shown = '{"m":"line\n~\\x"}' }

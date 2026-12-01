@@ -15,7 +15,7 @@ BeforeAll {
     Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
     Mock -ModuleName TenantKeep.Posture Test-PostureExoSession { $env:TKP_EXO_CONNECTED -eq '1' }
     # Mock bodies run in the module scope, so the fixture is dot-sourced from the path in the environment.
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand { . $env:TKP_EXO_FIXTURE; if ($Name -eq 'Get-RoleGroup' -and $env:TKP_EXO_FAIL -eq '1') { throw 'Access denied: View-Only Organization Management required' }; $items = @(Get-ExchangeFixtureObject -Name $Name); if ($PesterBoundParameters.ContainsKey('OnItem')) { foreach ($i in $items) { & $PesterBoundParameters['OnItem'] $i }; return }; $items }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand { . $env:TKP_EXO_FIXTURE; if ($Name -eq 'Get-RoleGroup' -and $env:TKP_EXO_FAIL -eq '1') { throw 'Access denied: View-Only Organization Management required' }; $items = @(Get-ExchangeFixtureObject -Name $Name -Parameters $(if ($PesterBoundParameters.ContainsKey('Parameters')) { $PesterBoundParameters['Parameters'] } else { @{} })); if ($PesterBoundParameters.ContainsKey('OnItem')) { foreach ($i in $items) { & $PesterBoundParameters['OnItem'] $i }; return }; $items }
     Mock -ModuleName TenantKeep.Posture Resolve-PostureDnsRecord { . $env:TKP_EXO_FIXTURE; @(Get-ExchangeFixtureDnsRecord -Name $Name -Type $Type) }
 }
 
@@ -34,7 +34,7 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
         }
 
         It 'writes the A.2 files with the audit plan names' {
-            foreach ($n in 'exo-01-orgconfig', 'exo-01-transport-config', 'exo-01-audit-config', 'exo-02-accepted-domains', 'exo-02-dkim', 'exo-03-inbound-connectors', 'exo-03-transport-rules', 'exo-04-eop-content-filter', 'exo-04-antiphish', 'exo-04-outbound-spam', 'exo-04-preset-rules-eop', 'exo-05-mdo-safelinks', 'exo-05-quarantine-policies', 'exo-09-mailboxes', 'exo-09-mailboxes-by-type', 'exo-09-mailboxes-with-forwarding', 'exo-10-cas-mailboxes', 'exo-10-cas-summary', 'dns-01-mail-records') {
+            foreach ($n in 'exo-01-orgconfig', 'exo-01-transport-config', 'exo-01-audit-config', 'exo-02-accepted-domains', 'exo-02-dkim', 'exo-03-inbound-connectors', 'exo-03-transport-rules', 'exo-04-eop-content-filter', 'exo-04-antiphish', 'exo-04-outbound-spam', 'exo-04-outbound-spam-rules', 'exo-04-preset-rules-eop', 'exo-05-mdo-safelinks', 'exo-05-quarantine-policies', 'exo-09-mailboxes', 'exo-09-mailboxes-by-type', 'exo-09-mailboxes-with-forwarding', 'exo-10-cas-mailboxes', 'exo-10-cas-summary', 'dns-01-mail-records') {
                 Join-Path $script:Folder "$n.json" | Should -Exist
             }
             Join-Path $script:Folder 'exo-09-mailboxes.csv' | Should -Exist
@@ -95,6 +95,87 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             (& $script:Read 'exo-01-orgconfig').DelayedDelicensingEnabledState | Should -Be 'Enabled: False'
         }
 
+        It 'reads the outbound spam rules: which policy each applies, whether it is on, and whose mail it covers' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-HostedOutboundSpamFilterRule' } -Scope Context
+            $rule = @(& $script:Read 'exo-04-outbound-spam-rules')
+            $rule.Count | Should -Be 1
+            @($rule[0].get_Keys()) | Should -Be @('Name', 'State', 'Priority', 'HostedOutboundSpamFilterPolicy', 'From', 'FromMemberOf', 'SenderDomainIs', 'ExceptIfFrom', 'ExceptIfFromMemberOf', 'ExceptIfSenderDomainIs')
+            $rule[0].State | Should -Be 'Enabled'
+            @($rule[0].FromMemberOf) | Should -Be @('Finance team')
+        }
+
+        It 'reads the built-in protection rule with its three exception lists, as Exchange gives them' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-ATPBuiltInProtectionRule' } -Scope Context
+            $rule = @(& $script:Read 'exo-04-builtin-protection-rule')
+            $rule.Count | Should -Be 1
+            @($rule[0].get_Keys()) | Should -Be @('Identity', 'State', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs') -Because 'only who the rule leaves out, and nothing else of the rule'
+            @($rule[0].ExceptIfSentTo) | Should -Be @('pilot@contoso.example')
+            $rule[0].Contains('ExceptIfSentToMemberOf') | Should -BeTrue -Because 'a list Exchange returns empty is written as null, not left out'
+            $rule[0].ExceptIfSentToMemberOf | Should -BeNullOrEmpty
+        }
+
+        It 'reads the allow entries of the four Tenant Allow/Block Lists, without the note, who changed it or what follows a URL''s path' {
+            foreach ($type in 'Sender', 'Url', 'FileHash', 'IP') { Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-TenantAllowBlockListItems' -and $Parameters['ListType'] -eq $type -and $Parameters['Allow'] -eq $true } -Times 1 -Exactly -Scope Context }
+            $rows = @(& $script:Read 'exo-14-allow-block-list')
+            @($rows | ForEach-Object { "$($_.ListType) $($_.Value) note=$($_.HasNotes) end=$($null -ne $_.ExpirationDate)" }) | Should -Be @('Sender vendor.example note=True end=False', 'Sender old.example note=False end=False', 'Sender billing#eu@vendor.example note=True end=False', 'Sender what?now@vendor.example note=True end=False', 'Url contoso.example/path note=False end=True', 'Url contoso.example/page note=False end=True') -Because 'a URL ends at its query or its fragment, and a sender may hold either sign'
+            $rows[0].Contains('ExpirationDate') | Should -BeTrue -Because 'an end date Exchange returned empty is written as null, which is no end date'
+            $text = Get-Content -Raw -LiteralPath (Join-Path $script:Folder 'exo-14-allow-block-list.json')
+            foreach ($private in 'FIXTURE-NOTE', 'FIXTURE-MODIFIER', 'FIXTURE-TOKEN') { $text | Should -Not -Match $private }
+        }
+
+        It 'reads whether Azure Rights Management and internal licensing are on, and nothing else of the IRM configuration' {
+            $irm = & $script:Read 'exo-15-irm-configuration'
+            @($irm.get_Keys()) | Should -Be @('AzureRMSLicensingEnabled', 'InternalLicensingEnabled')
+            "$($irm.AzureRMSLicensingEnabled) $($irm.InternalLicensingEnabled)" | Should -Be 'True True'
+        }
+
+        It 'keeps what it read when one of the lists is refused, so a finding stands and nothing passes' {
+            $env:TKP_TEST_TABL = 'denied'
+            try {
+                $folder = Join-Path $script:Root 'run-tabl'
+                $r = Invoke-PostureCollection -Collector Exchange -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+                @($r.Errors | Where-Object { $_ -match 'Tenant Allow/Block List.*Url' }).Count | Should -Be 1 -Because ($r.Errors -join ' | ')
+                $find = { $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $folder -Domain email -OutputPath (Join-Path $script:Root 'checks-tabl.json') -PassThru).results) { $by[$x.id] = $x }; $by['EM-046'] }
+                $bad = & $find
+                $bad.status | Should -Be 'fail' -Because $bad.reason
+                $bad.reason | Should -Match 'part'
+                $rows = @(Get-Content -Raw (Join-Path $folder 'exo-14-allow-block-list.json') | ConvertFrom-Json -AsHashtable | Where-Object { $_['Value'] -ne 'old.example' })
+                ConvertTo-Json -InputObject $rows | Set-Content (Join-Path $folder 'exo-14-allow-block-list.json')
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+                (& $find).status | Should -Be 'notEvaluated' -Because 'the list that was refused could hold one'
+            }
+            finally { Remove-Item Env:TKP_TEST_TABL -ErrorAction SilentlyContinue }
+        }
+
+        It 'reads the anti-phishing rules with every list that says whom they cover' {
+            $rule = @(& $script:Read 'exo-04-antiphish-rules')
+            $rule.Count | Should -Be 1
+            @($rule[0].get_Keys()) | Should -Be @('Name', 'State', 'Priority', 'AntiPhishPolicy', 'SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')
+            $rule[0].Contains('ExceptIfSentTo') | Should -BeTrue -Because 'a list Exchange returns empty is written as null, not left out'
+        }
+
+        It 'reads which roles each role assignment policy has, from the assignments, and keeps nobody else''s' {
+            $policies = @(& $script:Read 'exo-08-role-assignment-policies')
+            @($policies | ForEach-Object { $_.Name }) | Should -Be @('Default Role Assignment Policy', 'Kiosk')
+            $policies[0].IsDefault | Should -BeTrue
+            @($policies[0].Roles) | Should -Be @('My Marketplace Apps', 'MyBaseOptions')
+            $policies[1].Contains('Roles') | Should -BeTrue
+            @($policies[1].Roles).Count | Should -Be 0
+        }
+
+        It 'writes no roles when an assignment does not say its role, and logs a read that returned none' {
+            $read = { param($Folder) @(Get-Content -Raw (Join-Path $Folder 'exo-08-role-assignment-policies.json') | ConvertFrom-Json -AsHashtable) }
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-ManagementRoleAssignment' } { & $OnItem ([pscustomobject]@{ Name = 'a1'; RoleAssigneeName = 'Default Role Assignment Policy' }) }
+            $folder = Join-Path $script:Root 'run-noroles'
+            $null = Invoke-PostureCollection -Collector Exchange -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            (& $read $folder)[0].ContainsKey('Roles') | Should -BeFalse -Because 'the role not said could be any'
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-ManagementRoleAssignment' } { }
+            $none = Join-Path $script:Root 'run-noassignments'
+            $null = Invoke-PostureCollection -Collector Exchange -SkipCaSnapshot -OutputFolder $none -PassThru -WarningAction SilentlyContinue
+            Join-Path $none 'exo-08-role-assignment-policies.json' | Should -Not -Exist
+            (Get-Content -Raw (Join-Path $none 'errors.txt')) | Should -Match 'Role assignment policies'
+        }
+
         It 'resolves MX, SPF, DMARC, MTA-STS and TLS-RPT for the custom authoritative domains only' {
             $dns = @(& $script:Read 'dns-01-mail-records')
             @($dns | ForEach-Object { $_.Domain }) | Should -Be @('contoso.example', 'legacy.example')
@@ -133,12 +214,15 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             $by['EM-001'].status | Should -Be 'pass'
             $by['EM-002'].status | Should -Be 'fail' -Because 'the MDO preset rule is scoped to a group'
             $by['EM-008'].status | Should -Be 'fail'
+            $by['EM-008'].affected[0].detail | Should -Be 'AutoForwardingMode On, for 1 group (rule Allow forward for finance)'
             $by['EM-016'].status | Should -Be 'fail'
             $by['EM-016'].affectedCount | Should -Be 1 -Because 'one external SMTP forward; the internal one is fine, and the recipient forward names no mailbox, so where it goes is not known'
             $by['EM-016'].reason | Should -Match 'Vendor Contact'
             $by['EM-019'].status | Should -Be 'pass'
             $by['EM-020'].status | Should -Be 'notEvaluated'
             $by['EM-021'].status | Should -Be 'pass' -Because 'the partner connector has trusted sealers in the ARC config, though the organisation config lists none'
+            $by['EM-045'].status | Should -Be 'fail' -Because 'the built-in protection rule leaves a recipient out'
+            $by['EM-045'].affectedCount | Should -Be 1
         }
     }
 
@@ -166,6 +250,34 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             # The check passes on the app alone.
             $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $folder -Domain email -PassThru).results) { $by[$x.id] = $x }
             $by['EM-025'].status | Should -Be 'pass'
+        }
+    }
+
+    Context 'the outbound spam rules, when there are none and when the read is refused' {
+        It 'writes an empty list, so the checks can tell that no rule is there from a list that was not read' {
+            $env:TKP_EXO_CONNECTED = '1'; $env:TKP_EXO_FAIL = ''
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-HostedOutboundSpamFilterRule' } { }
+            $folder = Join-Path $script:Root 'no-spam-rules'
+            $null = Invoke-PostureCollection -Collector Exchange -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            (Get-Content -Raw (Join-Path $folder 'exo-04-outbound-spam-rules.json')).Trim() | Should -Be '[]'
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $r = @((Invoke-PostureChecks -Evidence $folder -Domain email -PassThru).results | Where-Object { $_.id -eq 'EM-008' })[0]
+            $r.status | Should -Be 'pass' -Because 'no rule applies the one policy that forwards'
+            $r.reason | Should -Match 'Allow forward for finance'
+        }
+
+        It 'writes no file when the read is refused, records the step, and EM-008 has no answer' {
+            $env:TKP_EXO_CONNECTED = '1'; $env:TKP_EXO_FAIL = ''
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-HostedOutboundSpamFilterRule' } { throw 'Access denied: View-Only Organization Management required' }
+            $folder = Join-Path $script:Root 'refused-spam-rules'
+            $null = Invoke-PostureCollection -Collector Exchange -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            Join-Path $folder 'exo-04-outbound-spam-rules.json' | Should -Not -Exist
+            Join-Path $folder 'exo-04-outbound-spam.json' | Should -Exist
+            @(InModuleScope TenantKeep.Posture -Parameters @{ F = $folder } { Read-PostureRunFailure -Folder $F }).step | Should -Be @('Outbound spam rules')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $r = @((Invoke-PostureChecks -Evidence $folder -Domain email -PassThru).results | Where-Object { $_.id -eq 'EM-008' })[0]
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -Match 'exo-04-outbound-spam-rules\.json'
         }
     }
 

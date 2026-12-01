@@ -1,6 +1,6 @@
 {
   "demo": "hybrid",
-  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1036, a policy names each account, group and location the other enabled policies leave out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain.",
+  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain. For MT.1078, Drawing Vault Sync, which holds the Application Administrator role, has no owner on its app registration or its enterprise application. For EIDSCA.AS04 and EIDSCA.AV01, SMS is off as well as voice call. For EIDSCA.AP07, guests have the most restricted access. For EIDSCA.AP04, the demo already lets only administrators and Guest Inviters invite. For MT.1067, the beta policy's method targets are in the file and name only all users and a group the demo has. For MT.1090, Global Administrators are not added as local administrators of a device that joins; the demo keeps Microsoft's default, which adds them. For MT.1014, a policy holds the fourteen administrator roles to a compliant device for every app. For MT.1027, no app registration has a client secret. For MT.1035 and MT.1103, the group the demo leaves open in each list is management-restricted. For MT.1185, the MSOnline module is blocked. For MT.1050 and MT.1051, the two delegated grants of such a permission are cut to User.Read. For AD-DCOMP-06, the computers the demo has not seen for months are gone from Active Directory. For MT.1064 and MT.1100, the tenant has an Azure subscription, creating a management group needs permission, and an Intune diagnostic setting sends the audit log to a workspace. For MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04, AD-KRBTGT-03 and MT.1041, the demo already meets the test. For MT.1189 and MT.1192, the tenant holds Private Access and its forwarding profile and private application are assigned to groups with no group inside. For MT.1085, no critical asset classification waits for a decision.",
   "edits": [
     {
       "for": "MT.1002",
@@ -41,69 +41,6 @@
           "restrictForAppsCreatedAfterDateTime": null
         }
       ]
-    },
-    {
-      "for": "MT.1036",
-      "file": "evidence/policies.json",
-      "append": {
-        "id": "p-900",
-        "displayName": "CA-900-Exclusions-Require phishing-resistant MFA",
-        "state": "enabled",
-        "createdDateTime": "2025-03-04T10:00:00Z",
-        "modifiedDateTime": "2026-01-15T09:30:00Z",
-        "conditions": {
-          "authenticationFlows": null,
-          "users": {
-            "includeUsers": [
-              "11111111-1111-1111-1111-111111111111",
-              "11111111-1111-1111-1111-111111111112"
-            ],
-            "excludeUsers": [],
-            "includeGroups": [
-              "22222222-2222-2222-2222-222222222201",
-              "22222222-2222-2222-2222-222222222202",
-              "22222222-2222-2222-2222-222222222203",
-              "22222222-2222-2222-2222-222222222299"
-            ],
-            "excludeGroups": [],
-            "includeRoles": [],
-            "excludeRoles": [
-              "d29b2b05-8046-44ba-8758-1e26182fcf32"
-            ]
-          },
-          "applications": {
-            "includeApplications": [
-              "All"
-            ],
-            "excludeApplications": [],
-            "includeUserActions": []
-          },
-          "clientAppTypes": [
-            "all"
-          ],
-          "platforms": null,
-          "locations": {
-            "includeLocations": [
-              "AllTrusted",
-              "55555555-5555-5555-5555-555555555599"
-            ],
-            "excludeLocations": []
-          },
-          "signInRiskLevels": [],
-          "userRiskLevels": []
-        },
-        "grantControls": {
-          "operator": "OR",
-          "builtInControls": [],
-          "customAuthenticationFactors": [],
-          "termsOfUse": [],
-          "authenticationStrength": {
-            "id": "00000000-0000-0000-0000-000000000004",
-            "displayName": "Phishing-resistant MFA"
-          }
-        },
-        "sessionControls": null
-      }
     },
     {
       "for": "MT.1021",
@@ -219,6 +156,341 @@
         "DelayedDelicensingEnabledState"
       ],
       "set": "Enabled: True"
+    },
+    {
+      "for": "MT.1078",
+      "file": "evidence/10-service-principals.json",
+      "path": [
+        {
+          "DisplayName": "Drawing Vault Sync"
+        },
+        "OwnerCount"
+      ],
+      "set": 0
+    },
+    {
+      "for": "MT.1078",
+      "file": "evidence/10-app-registration-owners.json",
+      "path": [
+        {
+          "DisplayName": "Drawing Vault Sync"
+        },
+        "OwnerCount"
+      ],
+      "set": 0
+    },
+    {
+      "for": "MT.1078",
+      "file": "evidence/10-app-registration-owners.json",
+      "path": [
+        {
+          "DisplayName": "Drawing Vault Sync"
+        },
+        "OwnerUpns"
+      ],
+      "set": ""
+    },
+    {
+      "for": "MT.1078",
+      "file": "evidence/10-app-registration-owners.json",
+      "path": [
+        {
+          "DisplayName": "Drawing Vault Sync"
+        },
+        "UserOwnerCount"
+      ],
+      "set": 0
+    },
+    {
+      "for": "EIDSCA.AS04, EIDSCA.AV01",
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    },
+    {
+      "for": "EIDSCA.AP07",
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "guestUserRoleId"
+      ],
+      "set": "2af84b1e-32c8-42b7-82bc-daa82404023b"
+    },
+    {
+      "for": "MT.1067",
+      "file": "evidence/02-auth-system-preferred.json",
+      "path": [
+        "MethodTargets"
+      ],
+      "set": [
+        {
+          "Method": "Fido2",
+          "Id": "all_users",
+          "TargetType": "group"
+        },
+        {
+          "Method": "Fido2",
+          "Id": "22222222-2222-2222-2222-222222222202",
+          "TargetType": "group"
+        }
+      ]
+    },
+    {
+      "for": "MT.1090",
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "azureADJoin",
+        "localAdmins",
+        "enableGlobalAdmins"
+      ],
+      "set": false
+    },
+    {
+      "file": "client/profile.json",
+      "path": [
+        "licenses"
+      ],
+      "append": "PrivateAccess",
+      "for": "MT.1189, MT.1192"
+    },
+    {
+      "file": "evidence/gsa-01-forwarding-profiles.json",
+      "write": [
+        {
+          "Name": "Private access traffic forwarding profile",
+          "TrafficForwardingType": "private",
+          "State": "enabled",
+          "AssignmentRequired": true,
+          "Assigned": true,
+          "NestedGroups": 0
+        }
+      ],
+      "for": "MT.1189, MT.1192"
+    },
+    {
+      "file": "evidence/gsa-07-private-apps.json",
+      "write": [
+        {
+          "Name": "Plan archive",
+          "AppId": "d7000000-0000-4000-8000-000000000001",
+          "QuickAccess": false,
+          "Enabled": true,
+          "AssignmentRequired": true,
+          "Assigned": true,
+          "NestedGroups": 0
+        }
+      ],
+      "for": "MT.1192"
+    },
+    {
+      "file": "evidence/gsa-07-private-apps-summary.json",
+      "write": {
+        "Read": 1,
+        "Total": 1,
+        "Truncated": false,
+        "Limit": 500
+      },
+      "for": "MT.1192"
+    },
+    {
+      "file": "evidence/def-08-critical-asset-approvals.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [],
+      "for": "MT.1085"
+    },
+    {
+      "for": "AD-DCOMP-06",
+      "file": "evidence/ad-06-computers.json",
+      "path": [
+        {
+          "Stale": true
+        }
+      ],
+      "remove": true
+    },
+    {
+      "for": "MT.1064",
+      "file": "client/profile.json",
+      "path": [
+        "azure"
+      ],
+      "set": "platform"
+    },
+    {
+      "for": "MT.1064",
+      "file": "evidence/az-01-subscriptions.json",
+      "write": [
+        {
+          "SubscriptionId": "00000000-0000-4000-8000-0000000000a1",
+          "Name": "Fernquill platform",
+          "State": "Enabled",
+          "ManagementGroupChain": "Platform / Root",
+          "ManagementGroupNames": [
+            "platform",
+            "root"
+          ],
+          "AtTenantRoot": false,
+          "DetailRead": true
+        }
+      ]
+    },
+    {
+      "for": "MT.1064",
+      "file": "evidence/az-01-management-group-settings.json",
+      "write": {
+        "RootGroup": "root",
+        "SettingsFound": true,
+        "RequireAuthorizationForGroupCreation": true
+      }
+    },
+    {
+      "for": "MT.1100",
+      "file": "evidence/az-24-intune-diagnostic-settings.json",
+      "write": [
+        {
+          "Name": "intune-to-workspace",
+          "WorkspaceId": "/subscriptions/00000000-0000-4000-8000-0000000000a1/resourceGroups/rg-logs/providers/Microsoft.OperationalInsights/workspaces/law",
+          "EventHub": null,
+          "StorageAccountId": null,
+          "Categories": [
+            "AuditLogs",
+            "OperationalLogs"
+          ]
+        }
+      ]
+    },
+    {
+      "for": "MT.1014",
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-920",
+        "displayName": "CA-920-Admins-Require compliant device",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [],
+            "excludeUsers": [
+              "11111111-1111-1111-1111-111111111111"
+            ],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [
+              "62e90394-69f5-4237-9190-012177145e10",
+              "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+              "c4e39bd9-1100-46d3-8c65-fb160da0071f",
+              "b0f54661-2d74-4c50-afa3-1ec803f12efe",
+              "158c047a-c907-4556-b7ef-446551a6b5f7",
+              "b1be1c3e-b65d-4f19-8427-f6fa0d97feb9",
+              "29232cdf-9323-42fd-ade2-1d097af3e4de",
+              "729827e3-9c14-49f7-bb1b-9608f156bbb8",
+              "966707d0-3269-4727-9be2-8c3a10f19b9d",
+              "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
+              "e8611ab8-c189-46e8-94e1-60213ab1f814",
+              "194ae4cb-b126-40b2-bd5b-6091b380977d",
+              "f28a1f50-f6e7-4571-818b-6a12f2af6b6c",
+              "fe930be7-5e62-47db-91af-98c3a49a38b1"
+            ],
+            "excludeRoles": [
+              "d29b2b05-8046-44ba-8758-1e26182fcf32"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "compliantDevice",
+            "domainJoinedDevice"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      }
+    },
+    {
+      "for": "MT.1027",
+      "file": "evidence/10-app-registrations.json",
+      "path": [
+        "*",
+        "Secrets"
+      ],
+      "set": 0
+    },
+    {
+      "for": "MT.1035",
+      "file": "evidence/07-ca-groups.json",
+      "path": [
+        {
+          "DisplayName": "CA-Exclude-LegacyAuth-Printers"
+        },
+        "IsManagementRestricted"
+      ],
+      "set": true
+    },
+    {
+      "for": "MT.1103",
+      "file": "evidence/09-intune-role-groups.json",
+      "path": [
+        {
+          "DisplayName": "Mac Team"
+        },
+        "IsManagementRestricted"
+      ],
+      "set": true
+    },
+    {
+      "for": "MT.1185",
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "blockMsolPowerShell"
+      ],
+      "set": true
+    },
+    {
+      "for": "MT.1050",
+      "file": "evidence/10-oauth2-delegated-grants.json",
+      "path": [
+        {
+          "Scope": "User.Read UserAuthenticationMethod.ReadWrite.All"
+        },
+        "Scope"
+      ],
+      "set": "User.Read"
+    },
+    {
+      "for": "MT.1051",
+      "file": "evidence/10-oauth2-delegated-grants.json",
+      "path": [
+        {
+          "Scope": "User.Read Group.ReadWrite.All"
+        },
+        "Scope"
+      ],
+      "set": "User.Read"
     }
   ]
 }

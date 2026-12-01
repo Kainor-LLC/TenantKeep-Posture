@@ -1,0 +1,20 @@
+{
+  "item": "MT.1014",
+  "breaks": "The policy is for Office 365 and not every app.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-920"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "Office365"
+      ]
+    }
+  ]
+}

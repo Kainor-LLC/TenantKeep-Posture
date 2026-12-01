@@ -18,9 +18,9 @@ function Initialize-PostureClient {
         The tenant this folder is for, by its id or a domain. The licence must name it; Start-PostureRun -Client refuses
         a sign-in to any other. Default: the tenant the licence names. A licence and the profile hold the tenant's id,
         so a domain is matched to an id from the sign-in this session already holds (Connect-PostureSession), by the
-        tenant's initial domain (<name>.onmicrosoft.com). Nothing is asked of Microsoft. A domain that cannot be matched
-        that way is taken to be the tenant the licence names, with a warning; without a licence the profile then
-        records no tenant, and the first Start-PostureRun records the id it signs in to.
+        tenant's initial domain (<name>.onmicrosoft.com). Nothing is asked of Microsoft. A licence beside a domain that
+        cannot be matched that way is refused, since they may be two tenants; without a licence the profile then records
+        no tenant, and the first Start-PostureRun records the id it signs in to.
     .PARAMETER ClientName
         How the report names the customer. Default: the customer named in the licence.
     .PARAMETER PassThru
@@ -28,7 +28,7 @@ function Initialize-PostureClient {
     .EXAMPLE
         Initialize-PostureClient -LicensePath ~/Downloads/tenantkeep.lic
     .EXAMPLE
-        Initialize-PostureClient -Path /Volumes/Clients/Contoso/posture -LicensePath ./tenantkeep.lic -TenantId contoso.onmicrosoft.com
+        Initialize-PostureClient -Path /Volumes/Clients/Contoso/posture -LicensePath ./tenantkeep.lic -TenantId 00000000-0000-0000-0000-000000000000
     .EXAMPLE
         Initialize-PostureClient -Path ~/tenantkeep/clients/contoso -ClientName 'Contoso Ltd'   # no licence yet: Conditional Access only
     #>
@@ -64,14 +64,15 @@ function Initialize-PostureClient {
     if ($LicensePath) {
         $LicensePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LicensePath)
         if (-not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) { throw "No licence file at $LicensePath." }
-        # Without a tenant id the folder is for the tenant the licence names. The tier is granted later, against the
-        # tenant in each run's evidence (Get-PostureEntitlement), and Start-PostureRun -Client refuses a sign-in to a
-        # tenant other than the one the profile records, so a domain taken on trust here grants nothing.
+        # Without -TenantId the folder is for the tenant the licence names. A domain no sign-in has matched to a tenant
+        # id is refused below: the licence's tenant may be another one. The tier is granted later, against the tenant in
+        # each run's evidence (Get-PostureEntitlement), and Start-PostureRun -Client refuses a sign-in to a tenant other
+        # than the one the profile records.
         $r = $(if (& $isId $TenantId) { Test-PostureLicense -Path $LicensePath -TenantId $TenantId } else { Test-PostureLicense -Path $LicensePath -AnyTenant })
         if (-not $r.valid) { throw "The licence at $LicensePath is not usable: $($r.reason)" }
         $licence = $r.licence
         if ($TenantId -and -not (& $isId $TenantId)) {
-            Write-Warning "No sign-in in this session says which tenant $TenantId is, so the folder is for the tenant the licence names, $($licence.tenantId). Start-PostureRun refuses a sign-in to any other tenant."
+            throw "The licence at $LicensePath is for tenant $($licence.tenantId), and no sign-in in this session says that $TenantId is that tenant, so the folder was not made. If they are the same tenant, sign in first (Connect-PostureSession -TenantId $TenantId; the tenant's initial <name>.onmicrosoft.com domain is the one that is matched), or run this again with -TenantId $($licence.tenantId), or leave -TenantId out. If they are not, use the licence for $TenantId."
         }
         if (-not (& $isId $TenantId)) { $TenantId = [string]$licence.tenantId }
         if (-not $ClientName) { $ClientName = [string]$licence.customer }

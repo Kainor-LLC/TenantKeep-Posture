@@ -1,0 +1,16 @@
+{
+  "item": "41052",
+  "breaks": "The only assigned App Control for Business policy is audit only: it logs what it would block and blocks nothing.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_applicationcontrol_enable_app_control"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_applicationcontrol_enable_app_control_audit_only"
+    }
+  ]
+}

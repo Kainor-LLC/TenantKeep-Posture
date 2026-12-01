@@ -1,0 +1,24 @@
+{
+  "item": "21777",
+  "breaks": "An app registration other organisations can use has no app instance property lock.",
+  "edits": [
+    {
+      "file": "evidence/10-app-registrations.json",
+      "path": [],
+      "append": {
+        "Id": "f6000000-0009-4009-803f-000000000009",
+        "AppId": "f7000000-0009-4009-803f-000000000009",
+        "DisplayName": "Survey Portal",
+        "SignInAudience": "AzureADMultipleOrgs",
+        "PublisherDomain": "fernquill.example",
+        "CreatedDateTime": "2026-01-01T00:00:00Z",
+        "Secrets": 0,
+        "Certs": 0,
+        "EarliestExpiry": null,
+        "ExpiredCredentials": 0,
+        "PropertyLockEnabled": false,
+        "LongestCertDays": 0
+      }
+    }
+  ]
+}

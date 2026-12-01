@@ -59,17 +59,19 @@ function Get-PostureAgentFinding {
     # row is empty when the collector could not read that part.
     foreach ($part in @(@{ id = 'ID-047'; column = 'Owners'; fact = 'agentObjectsWithoutOwner'; word = 'owner' }, @{ id = 'ID-048'; column = 'Sponsors'; fact = 'agentObjectsWithoutSponsor'; word = 'sponsor' })) {
         if (-not $allThree) { continue }
-        $unread = [System.Collections.Generic.List[string]]::new(); $without = [System.Collections.Generic.List[object]]::new()
+        $unread = [System.Collections.Generic.List[string]]::new(); $without = [System.Collections.Generic.List[object]]::new(); $unsaid = $false
         foreach ($k in $kinds) {
             $rows = @($k.rows)
             if ($rows.Count -gt 0 -and @($rows | Where-Object { $null -ne (Get-PostureValue $_ $part.column) }).Count -eq 0) { $unread.Add($k.many); continue }
+            # Some rows say and one does not: none found missing among the rest is no answer for that one.
+            if (@($rows | Where-Object { $null -eq (Get-PostureValue $_ $part.column) }).Count -gt 0) { $unsaid = $true }
             foreach ($row in @($rows | Where-Object { $null -ne (Get-PostureValue $_ $part.column) -and [int](Get-PostureValue $_ $part.column) -eq 0 })) { $without.Add([ordered]@{ name = (& $name $row); detail = "$($k.kind) with no $($part.word)" }) }
         }
         if ($unread.Count -gt 0) {
             $facts[$part.fact] = $null
             $notEvaluated[$part.id] = "The $($part.word)s of the $($unread -join ' and the ') could not be read: Graph refused that part of the list. 10-agent-summary.json names what was not read."
         }
-        else { $facts[$part.fact] = $without.Count; $affected[$part.fact] = $without.ToArray() }
+        else { $facts[$part.fact] = $(if ($without.Count -gt 0 -or -not $unsaid) { $without.Count } else { $null }); $affected[$part.fact] = $without.ToArray() }
     }
 
     # ID-049: an agent, or a blueprint's service principal, that was turned off and left where it is.
@@ -148,7 +150,7 @@ function Get-PostureAgentFinding {
         $rolePart = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -in '04-role-assignments-pim-eligible', '04-role-holders' } | ForEach-Object { "$([string]$_.name).json" })
         if ($rolePart.Count -gt 0 -and $held.Count -eq 0 -and $null -ne $facts.agentsWithPrivilegedRoles) {
             $facts.agentsWithPrivilegedRoles = $null
-            $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part. Collect Entra again (Resume-PostureRun -Collector Entra)."
+            $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
         }
     }
 
@@ -200,7 +202,7 @@ function Get-PostureAgentFinding {
         $counted = Test-PostureRowValue $blueprints 'ExpiredCredentials', 'LongestCredentialDays', 'ActiveSecrets'
         if ($problems.Count -eq 0 -and -not $counted) {
             $facts.agentBlueprintsWithCredentialProblems = $null
-            $notEvaluated['ID-056'] = 'An agent blueprint in 10-agent-blueprints.json does not say how many credentials it holds or how long they last. Collect Entra again (Resume-PostureRun -Collector Entra).'
+            $notEvaluated['ID-056'] = "An agent blueprint in 10-agent-blueprints.json does not say how many credentials it holds or how long they last. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
         }
         elseif ($problems.Count -eq 0 -and $unknownFederated -gt 0) {
             $facts.agentBlueprintsWithCredentialProblems = $null

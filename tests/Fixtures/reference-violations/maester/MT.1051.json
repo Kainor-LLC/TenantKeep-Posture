@@ -1,0 +1,16 @@
+{
+  "item": "MT.1051",
+  "breaks": "Plotter Gateway holds Application.ReadWrite.OwnedBy as an application permission, which ID-011 does not list.",
+  "edits": [
+    {
+      "file": "evidence/10-graph-app-permissions.json",
+      "append": {
+        "PrincipalDisplayName": "Plotter Gateway",
+        "PrincipalId": "f8000000-0000-4000-8000-000000000004",
+        "PrincipalType": "ServicePrincipal",
+        "Permission": "Application.ReadWrite.OwnedBy",
+        "CreatedDateTime": "2026-02-01T09:00:00Z"
+      }
+    }
+  ]
+}

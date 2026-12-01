@@ -438,3 +438,27 @@ Describe 'github-action.yml signs in to Graph' {
         $thrown | Should -Match '^Nothing was read tonight: the sign-in to Microsoft Graph failed \(AADSTS70021: No matching federated identity record found for presented assertion\), so there is no new snapshot to compare\.$'
     }
 }
+
+Describe 'github-action.yml commits the snapshots folder' {
+    It 'without checks.json, which names the runner''s folder, and takes one an earlier run committed out' -Skip:($IsWindows) {
+        $yaml = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'github-action.yml'))
+        $at = [array]::FindIndex([string[]]$yaml, [Predicate[string]] { param($l) $l -match '^\s*- name: Commit the snapshot' })
+        $run = $at + 1; while ($yaml[$run] -notmatch '^\s*run: \|\s*$') { $run++ }
+        $step = @($yaml | Select-Object -Skip ($run + 1) | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'git push' })
+        $repo = Join-Path $TestDrive 'customer'
+        foreach ($d in '20261129-0215-ca', '20261130-0215-ca') {
+            New-Item -ItemType Directory -Path (Join-Path $repo 'snapshots' $d) -Force | Out-Null
+            foreach ($f in 'policies.json', 'checks.json') { '[]' | Set-Content -LiteralPath (Join-Path $repo 'snapshots' $d $f) }
+        }
+        Push-Location -LiteralPath $repo
+        try {
+            $null = & git init -q . 2>&1
+            & git config user.name t; & git config user.email t@contoso.example; & git config commit.gpgsign false; & git config core.hooksPath /dev/null
+            & git add snapshots/20261129-0215-ca; $null = & git commit -q -m earlier
+            $out = & bash -e -c ($step -join "`n") 2>&1
+            $LASTEXITCODE | Should -Be 0 -Because "$out"
+            @(& git ls-tree -r --name-only HEAD) | Should -Be @('snapshots/20261129-0215-ca/policies.json', 'snapshots/20261130-0215-ca/policies.json')
+        }
+        finally { Pop-Location }
+    }
+}

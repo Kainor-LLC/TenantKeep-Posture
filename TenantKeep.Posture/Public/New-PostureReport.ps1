@@ -40,8 +40,9 @@ function New-PostureReport {
         that folder.
     .PARAMETER Redact
         Also write share/report.html, share/report.md and share/findings.json with the tenant's people and places
-        replaced by placeholders (user-001, site-014, ip-002), for a report that goes to an AI service or a third
-        party. The key that maps them back is logs/redaction-key.csv: keep it private. Best effort: read it first.
+        replaced by placeholders (user-001, site-014, domain-001), for a report that goes to an AI service or a third
+        party. Those files are the only redacted ones: the CSV of each check's affected objects (affected/, which
+        findings.json names) is not redacted and is not in share/. The key that maps them back is logs/redaction-key.csv: keep it private. Best effort: read it first.
     .PARAMETER PassThru
         Return the report model and the written file paths.
     .EXAMPLE
@@ -180,8 +181,10 @@ function New-PostureReport {
             $path = Join-Path $Folder "report.$ext"
             if ($PSCmdlet.ShouldProcess($path, "Write $f report")) { [System.IO.File]::WriteAllText($path, $content, $utf8); $written.Add($path); $paths[$f] = $path }
         }
+        # As the page and the Markdown: a path under the operator's home folder, such as the run's in a command, has
+        # the folder as ~, in the share copy and in the private one.
         $fj = Join-Path $Folder 'findings.json'
-        if ($PSCmdlet.ShouldProcess($fj, 'Write findings.json')) { [System.IO.File]::WriteAllText($fj, (ConvertTo-Json -InputObject $Model.findings -Depth 20), $utf8); $written.Add($fj) }
+        if ($PSCmdlet.ShouldProcess($fj, 'Write findings.json')) { [System.IO.File]::WriteAllText($fj, (ConvertTo-PostureTildePath -Text (ConvertTo-Json -InputObject $Model.findings -Depth 20)), $utf8); $written.Add($fj) }
         $paths
     }
     $paths = & $render $report $outFolder

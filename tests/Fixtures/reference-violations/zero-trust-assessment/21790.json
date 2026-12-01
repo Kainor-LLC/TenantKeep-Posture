@@ -1,0 +1,22 @@
+{
+  "item": "21790",
+  "breaks": "The outbound default for B2B collaboration allows a group of users to reach any other tenant, where Microsoft asks that it blocks all users.",
+  "edits": [
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "b2bCollaborationOutbound",
+        "usersAndGroups"
+      ],
+      "set": {
+        "accessType": "allowed",
+        "targets": [
+          {
+            "target": "5f0a7c21-0000-4000-8000-00000000c0de",
+            "targetType": "group"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -12,7 +12,7 @@
 #    object of every file it parsed (each with its place in the file), and Get-PostureValue every read made through
 #    it, so each read is known as a domain, a file and a property path.
 # 2. Who depends on what. For each property read, its value in every row of the file is changed, one way after
-#    another until a check moves: a flag flipped, 1,000 added to a number and then 0, a date moved back 1,000 days and
+#    another, and every check that any of the ways moves is recorded: a flag flipped, 1,000 added to a number and then 0, a date moved back 1,000 days and
 #    then to today, a string replaced by one Microsoft does not use, a list emptied or given one such item, every row
 #    given a value another row has, and each value the provider's own source names near the read. The domains that
 #    read the property are evaluated again. A check whose status moves depends on that property. A value of the
@@ -61,15 +61,33 @@ BeforeAll {
     $script:Ev = $made.Evidence
     $write = { param([string] $Name, $Data) if (-not (Test-Path -LiteralPath (Join-Path $script:Ev "$Name.json"))) { [System.IO.File]::WriteAllText((Join-Path $script:Ev "$Name.json"), (ConvertTo-Json -InputObject $Data -Depth 10)) } }
 
+    # Outbound spam: a custom policy an enabled rule applies, and one set to On whose rule is off (EM-008).
+    $spamFile = Join-Path $script:Ev 'exo-04-outbound-spam.json'
+    $spamRows = @(Get-Content -Raw -LiteralPath $spamFile | ConvertFrom-Json -AsHashtable)
+    $spamRows[0]['Name'] = 'Default'
+    $spamRows += @{ Name = 'Sales'; IsDefault = $false; AutoForwardingMode = 'Off'; ActionWhenThresholdReached = 'BlockUser' }, @{ Name = 'Old'; IsDefault = $false; AutoForwardingMode = 'On'; ActionWhenThresholdReached = 'BlockUser' }
+    [System.IO.File]::WriteAllText($spamFile, (ConvertTo-Json -InputObject $spamRows -Depth 10))
+    [System.IO.File]::WriteAllText((Join-Path $script:Ev 'exo-04-outbound-spam-rules.json'), (ConvertTo-Json -InputObject @(
+                @{ Name = 'Sales'; State = 'Enabled'; Priority = 0; HostedOutboundSpamFilterPolicy = 'Sales'; From = @(); FromMemberOf = @('Sales team'); SenderDomainIs = @(); ExceptIfFrom = @(); ExceptIfFromMemberOf = @(); ExceptIfSenderDomainIs = @() }
+                @{ Name = 'Old'; State = 'Disabled'; Priority = 1; HostedOutboundSpamFilterPolicy = 'Old'; From = @('someone@fernquill.example'); FromMemberOf = @(); SenderDomainIs = @(); ExceptIfFrom = @(); ExceptIfFromMemberOf = @(); ExceptIfSenderDomainIs = @() }
+            ) -Depth 10))
+
+    # A role assignment policy that lets people install Outlook add-ins (EM-047).
+    [System.IO.File]::WriteAllText((Join-Path $script:Ev 'exo-08-role-assignment-policies.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Roles = @('My Marketplace Apps') }) -Depth 5))
+
     # Active Directory, as the Windows collector writes it, and the sync settings Entra keeps for it. Every value is
     # made up; the shapes are those of collectors/windows/Get-ADBaseline.ps1.
     & $write '01-onprem-sync-features' @(@{ id = 't'; features = @{ passwordSyncEnabled = $true; blockSoftMatchEnabled = $false; blockCloudObjectTakeoverThroughHardMatchEnabled = $true; passwordWritebackEnabled = $false } })
-    & $write 'ad-01-forest-domain' @{ ForestFunctionalLevel = 'Windows2016Forest'; DomainFunctionalLevel = 'Windows2012R2Domain'; RecycleBinEnabled = $true; MachineAccountQuota = 10; PasswordPolicy = @{ MaxPasswordAgeDays = 42; MinPasswordLength = 8; LockoutThreshold = 10; ReversibleEncryptionEnabled = $false } }
+    & $write 'ad-01-forest-domain' @{ CollectedUtc = '2026-11-15T12:00:00Z'; ForestFunctionalLevel = 'Windows2016Forest'; DomainFunctionalLevel = 'Windows2012R2Domain'; RecycleBinEnabled = $true; MachineAccountQuota = 10; PasswordPolicy = @{ MaxPasswordAgeDays = 42; MinPasswordLength = 8; LockoutThreshold = 10; ReversibleEncryptionEnabled = $false } }
     & $write 'ad-01-trusts' @(@{ Name = 'partner.example'; Direction = 'Outbound'; TrustType = 'Uplevel'; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $false }, @{ Name = 'child.fernquill.example'; Direction = 'BiDirectional'; TrustType = 'Uplevel'; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $true })
+    # The Defender for Identity sensors, which the cloud half of the demo does not have (HY-036).
+    & $write '13-mdi-sensors' @(@{ Id = 'sensor-1'; DisplayName = 'DC01'; DomainName = 'fernquill.example'; SensorType = 'domainControllerIntegrated'; Version = '2.251.18800.1'; DeploymentStatus = 'upToDate'; ServiceStatus = 'running'; HealthStatus = 'healthy'; OpenHealthIssuesCount = 0 })
     & $write 'ad-02-domain-controllers' @(@{ Name = 'DC01'; OperatingSystem = 'Windows Server 2022 Standard'; Supported = $true }, @{ Name = 'DC02'; OperatingSystem = 'Windows Server 2012 R2 Standard'; Supported = $false })
     & $write 'ad-03-privileged-groups' @(@{ Group = 'Domain Admins'; SamAccountName = 'adm-alice'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'adm-bob'; ObjectClass = 'user' }, @{ Group = 'Schema Admins'; SamAccountName = 'adm-alice'; ObjectClass = 'user' }, @{ Group = 'DnsAdmins'; SamAccountName = 'svc-dns'; ObjectClass = 'user' })
     & $write 'ad-03-admin-accounts' @(@{ SamAccountName = 'adm-alice'; Enabled = $true; PasswordAgeDays = 900; HasSpn = $false; AccountNotDelegated = $true; InProtectedUsers = $true; HasMailbox = $false }, @{ SamAccountName = 'adm-bob'; Enabled = $true; PasswordAgeDays = 30; HasSpn = $false; AccountNotDelegated = $false; InProtectedUsers = $false; HasMailbox = $true })
-    & $write 'ad-04-builtin-accounts' @{ KrbtgtPasswordAgeDays = 400; BuiltinAdministratorEnabled = $true; GuestEnabled = $false }
+    & $write 'ad-02-dc-smb' @(@{ Name = 'DC01'; Read = $true; EnableSMB1Protocol = $false; EnableSecuritySignature = $true; RequireSecuritySignature = $true }, @{ Name = 'DC02'; Read = $true; EnableSMB1Protocol = $true; EnableSecuritySignature = $true; RequireSecuritySignature = $false })
+    & $write '01-krbtgt-azuread-synced' @(@{ Id = 'k1'; DisplayName = 'krbtgt test'; UserPrincipalName = 'krbtgt.test@fernquill.example'; MailNickname = 'krbtgt_AzureAD'; OnPremisesSamAccountName = 'krbtgt.test'; OnPremisesDistinguishedName = 'CN=krbtgt test,OU=Svc,DC=fernquill,DC=example' })
+    & $write 'ad-04-builtin-accounts' @{ KrbtgtPasswordAgeDays = 400; KrbtgtUserAccountControl = 514; BuiltinAdministratorEnabled = $true; GuestEnabled = $false }
     & $write 'ad-05-delegation' @(@{ Name = 'DC01'; ObjectClass = 'computer'; IsDomainController = $true; Unconstrained = $true }, @{ Name = 'APP01'; ObjectClass = 'computer'; IsDomainController = $false; Unconstrained = $true })
     & $write 'ad-05-kerberoastable' @(@{ SamAccountName = 'svc-sql'; Enabled = $true; Spns = 2; PasswordAgeDays = 1200; AesOnly = $false; Privileged = $false })
     & $write 'ad-05-asrep-roastable' @()
@@ -78,7 +96,7 @@ BeforeAll {
     & $write 'ad-08-gpos' @(@{ Name = 'Default Domain Policy'; Links = 1; HasCpassword = $false }, @{ Name = 'Old drive maps'; Links = 0; HasCpassword = $true })
     & $write 'ad-09-adcs' @{ Present = $true; EnrollmentServices = @(@{ Name = 'fernquill-CA' }) }
     & $write 'ad-09-adcs-templates' @(@{ Name = 'User'; Published = $true; Esc1Candidate = $false }, @{ Name = 'VPN-Legacy'; Published = $true; Esc1Candidate = $true })
-    & $write 'ad-10-entra-accounts' @{ SeamlessSsoPresent = $true; SeamlessSsoKeyAgeDays = 400; CloudKerberosTrustPresent = $false }
+    & $write 'ad-10-entra-accounts' @{ LookedUpBy = 'filter'; SeamlessSsoPresent = $true; SeamlessSsoKeyAgeDays = 400; CloudKerberosTrustPresent = $false }
 
     # Azure, as the Azure collector writes it from the made-up tenant of the Azure collection tests. Only files the
     # demo does not have are added.
@@ -154,6 +172,8 @@ $text = $(if ($list.Count -eq 0) { '' } else { ((@((@($Columns | ForEach-Object 
     # The demo's profile, hybrid, with workloads in Azure, and with no SIEM named, so that EP-025 is judged here.
     $profileDoc = Get-Content -Raw -LiteralPath (Join-Path $made.Client 'profile.json') | ConvertFrom-Json -AsHashtable
     $profileDoc['identityModel'] = 'hybrid-connect'; $profileDoc['azure'] = 'workloads'; $profileDoc['thirdParty']['siem'] = 'none'
+    # A share of hybrid joined devices to judge (DEV-003), which has no default: the organisation chooses it.
+    $profileDoc['thresholds']['maxHybridJoinedPct'] = 50
     $script:ProfilePath = Join-Path $script:Root 'profile.json'
     [System.IO.File]::WriteAllText($script:ProfilePath, (ConvertTo-Json -InputObject $profileDoc -Depth 10))
 
@@ -164,7 +184,7 @@ AfterAll {
 }
 
 # The dynamic part runs where TKP_PROPERTY_CONTRACT is 1: build.ps1 -Task Test sets it (the pre-push hook and every
-# release run that), and CI runs it in a job of its own (ci.yml, property-contract). It takes about two minutes on a
+# release run that), and CI runs it in a job of its own (ci.yml, property-contract). It takes about four minutes on a
 # sixteen-core machine and longer on fewer cores, so a run of one test file at a time leaves it out unless asked.
 Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1') {
     BeforeAll {
@@ -323,29 +343,35 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
             Clear-PostureEvidenceCache
             # The providers through a wrapper that keeps the thresholds the engine hands each domain, so a provider can be
             # asked again on its own: a change that moves none of a domain's facts moves none of its checks, and needs no
-            # evaluation of its own.
-            $thresholdsOf = @{}; $providers = @{}; $commands = @{}
+            # evaluation of its own. One that does is evaluated on the answers the providers have just given ($given),
+            # so no provider is asked twice about the same change.
+            $thresholdsOf = @{}; $providers = @{}; $commands = @{}; $given = @{}; $answered = @{}
             foreach ($d in @($catalog.checks | ForEach-Object { [string]$_['domain'] } | Sort-Object -Unique)) {
                 $cmd = Get-Command -Name "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact" -ErrorAction SilentlyContinue
                 if (-not $cmd) { continue }
                 $commands[$d] = $cmd
                 $providers[$d] = { param($Evidence, $OrgProfile, $Thresholds) $thresholdsOf[$d] = $Thresholds; & $cmd -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds }.GetNewClosure()
+                $answered[$d] = { if ($given[$d] -is [string]) { throw $given[$d] }; $given[$d] }.GetNewClosure()
             }
             $evaluate = {
-                param([string[]] $Domain)
+                param([string[]] $Domain, [hashtable] $From = $providers)
                 $out = @{}
-                foreach ($r in @((Invoke-PostureCheckEvaluation -Catalog $catalog -Baseline $baseline -OrgProfile $orgProfile -Exception @() -Evidence $Ev -Entitlement $entitlement -Domain $Domain -FactProvider $providers).results)) {
+                foreach ($r in @((Invoke-PostureCheckEvaluation -Catalog $catalog -Baseline $baseline -OrgProfile $orgProfile -Exception @() -Evidence $Ev -Entitlement $entitlement -Domain $Domain -FactProvider $From).results)) {
                     $out[[string]$r.id] = @{ status = [string]$r.status; reason = [string]$r.reason; domain = [string]$r.domain; part = [string]$r.judgedOnPart }
                 }
                 $out
             }
             $factsOf = {
                 param([string[]] $Domain)
-                @(foreach ($d in @($Domain | Sort-Object)) {
-                        if (-not $commands.ContainsKey($d) -or -not $thresholdsOf.ContainsKey($d)) { "$d|unknown"; continue }
-                        try { $r = & $commands[$d] -Evidence $Ev -OrgProfile $orgProfile -Thresholds $thresholdsOf[$d]; ConvertTo-Json -InputObject @{ a = $r['available']; r = $r['reason']; f = $r['facts']; n = $r['notEvaluated']; o = $r['notes']; p = $r['partial'] } -Compress -Depth 8 }
-                        catch { "$d|failed|$([guid]::NewGuid())" }
-                    }) -join "`n"
+                $said = @{}
+                foreach ($d in $Domain) {
+                    if (-not $commands.ContainsKey($d) -or -not $thresholdsOf.ContainsKey($d)) { $said[$d] = "$d|unknown"; continue }
+                    $said[$d] = $(
+                        try { $r = & $commands[$d] -Evidence $Ev -OrgProfile $orgProfile -Thresholds $thresholdsOf[$d]; $given[$d] = $r; ConvertTo-Json -InputObject @{ a = $r['available']; r = $r['reason']; f = $r['facts']; n = $r['notEvaluated']; o = $r['notes']; p = $r['partial']; x = $r['notApplicable'] } -Compress -Depth 8 }
+                        catch { $given[$d] = [string]$_.Exception.Message; "$d|failed|$([guid]::NewGuid())" }
+                    )
+                }
+                $said
             }
             $null = & $evaluate @($Jobs | ForEach-Object { $_.domains } | Sort-Object -Unique)
             $factsBase = @{}
@@ -404,12 +430,11 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
                 }
                 $kept = @(foreach ($s in @(& $slots $roots[$job.file] $job.path)) { , @($s[0], $s[1], $s[0][$s[1]]) })
                 if ($kept.Count -eq 0) { continue }
-                $pathIds = @(& $inDomains $job.domains)
-                # What the domains that read it state before any change, once for each set of domains.
-                $key = @($job.domains | Sort-Object) -join ','
-                if (-not $factsBase.ContainsKey($key)) { $factsBase[$key] = & $factsOf $job.domains }
+                # What the domains that read it state before any change, once for each domain.
+                $unasked = @($job.domains | Where-Object { -not $factsBase.ContainsKey($_) })
+                if ($unasked.Count) { $asked = & $factsOf $unasked; foreach ($d in $unasked) { $factsBase[$d] = $asked[$d] } }
                 # The value changed, judged by the domains that read it: first the generic change, then each value the
-                # provider compares it with, until a check moves.
+                # provider compares it with. Every check that any of them moves depends on the property.
                 # A list emptied moves nothing where an empty list and the demo's list read alike; a list of one value
                 # Microsoft does not use, or of one the provider compares with, does.
                 $isList = @($kept | Where-Object { $_[2] -is [System.Collections.IList] }).Count -gt 0
@@ -425,12 +450,12 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
                 $tries = @(@{ generic = $true }) + @(if ($isNumberOrDate) { @{ other = $true } }) + @(if ($seenValues.Count -gt 1) { foreach ($x in $seenValues) { @{ same = $x } } }) + @(if ($isList) { @{ value = 'tkp-not-a-microsoft-value' } }) + @(if ($isList -or $named) { foreach ($x in @($job.values | Select-Object -First 6)) { @{ value = $x } } })
                 # A row where the property is null gets the value another row has, or true when no row has one.
                 $sample = @($kept | Where-Object { $null -ne $_[2] } | ForEach-Object { $_[2] } | Select-Object -First 1)
-                $depends = @()
+                # Two ways that put the same values in the same rows are one change, tried once.
+                $triedValues = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+                $depends = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal); $crashed = $false
                 foreach ($try in $tries) {
                     $typed = $true
-                    try {
-                        $any = $false
-                        foreach ($k in $kept) {
+                    $changes = @(foreach ($k in $kept) {
                             if ($try.Contains('generic')) {
                                 if ($null -eq $k[2]) { if ($sample.Count) { $new = $sample[0] } else { $new = $true; $typed = $false } }
                                 else { $new = & $changed $k[2]; if ($null -eq $new) { continue } }
@@ -443,19 +468,23 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
                             }
                             elseif ($k[2] -is [System.Collections.IList]) { $new = @($try.value) }
                             elseif ($k[2] -is [string] -and $k[2] -ne $try.value) { $new = $try.value } else { continue }
-                            $k[0][$k[1]] = $new; $any = $true
-                        }
-                        if (-not $any) { continue }
+                            @{ slot = $k; new = $new }
+                        })
+                    if ($changes.Count -eq 0 -or -not $triedValues.Add((ConvertTo-Json -InputObject @($changes | ForEach-Object { , @([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($_.slot[0]), $_.new) }) -Compress -Depth 6))) { continue }
+                    try {
+                        foreach ($c in $changes) { $c.slot[0][$c.slot[1]] = $c.new }
                         & $csvSync $job.file
-                        if ((& $factsOf $job.domains) -eq $factsBase[$key]) { continue }
-                        $now = & $evaluate $job.domains
+                        $said = & $factsOf $job.domains
+                        # Only the domains whose facts moved are evaluated again.
+                        $moved = @($job.domains | Where-Object { $said[$_] -ne $factsBase[$_] })
+                        if ($moved.Count -eq 0) { continue }
+                        $now = & $evaluate $moved $answered
                     }
-                    finally { foreach ($k in $kept) { $k[0][$k[1]] = $k[2] }; if ($any) { & $csvBack $job.file } }
+                    finally { foreach ($k in $kept) { $k[0][$k[1]] = $k[2] }; & $csvBack $job.file }
                     # A value of the property's own kind that Microsoft does not use is no reason for a provider to fail: one
                     # odd row would blank the domain.
-                    if ($typed) { foreach ($id in @($pathIds | Where-Object { $now[$_].reason -like $providerFailed } | Select-Object -First 1)) { $out.Add((& $say 'crashed' $job $id $now)) } }
-                    $depends = @($pathIds | Where-Object { $now[$_].status -ne $Base[$_].status -and $now[$_].reason -notlike $providerFailed })
-                    if ($depends.Count) { break }
+                    if ($typed -and -not $crashed) { foreach ($id in @($now.get_Keys() | Where-Object { $now[$_].reason -like $providerFailed } | Select-Object -First 1)) { $crashed = $true; $out.Add((& $say 'crashed' $job $id $now)) } }
+                    foreach ($id in $now.get_Keys()) { if ($now[$id].status -ne $Base[$id].status -and $now[$id].reason -notlike $providerFailed) { $null = $depends.Add($id) } }
                 }
                 if ($depends.Count -eq 0) { continue }
                 # The property gone, judged by the domains that read it. (A domain that reads it some other way, and
@@ -535,6 +564,10 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         & $script:Say @(& $script:Of 'dependent' | Where-Object { $_.Base -ne 'notEvaluated' -and -not ($_.Status -eq 'notEvaluated' -and $_.Reason -notlike 'Fact provider for*failed*') -and -not ($_.Status -eq 'fail' -and $_.Part) }) | Should -BeNullOrEmpty
     }
 
+    It 'gives no answer to a check that depends on the property and had none to begin with' {
+        & $script:Say @(& $script:Of 'dependent' | Where-Object { $_.Base -eq 'notEvaluated' -and $_.Status -ne 'notEvaluated' }) | Should -BeNullOrEmpty
+    }
+
     It 'leaves every other check of the domains that read the file with its answer, or with none' {
         & $script:Say (& $script:Of 'broken') | Should -BeNullOrEmpty
     }
@@ -549,16 +582,19 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
 
     It 'allows an answer without the property only where the read says so' {
         # Each is marked -AbsentIsAnswer at the read, with a comment saying what the absence means: the Azure
-        # subscriptions' DetailRead (evidence from before the collector wrote it), and the Conditional Access
-        # policies as Graph sends them (a part that is not there is not set up), read by the Conditional Access domain,
+        # subscriptions' DetailRead (evidence from before the collector wrote it), and what
+        # the Conditional Access domain reads under a policy's conditions, grant controls and session controls, as Graph
+        # sends them (a part that is not there is not set up; a policy's own properties, its dates among them, are not),
         # and whether a role holder is synced from AD on the role rows (Get-PostureRoleHolder): not there, the
         # person's row in 06-users-admins answers, and only when that does not say either is it unknown
         # (tests/IdentityAuthFacts.Tests.ps1 holds the case where neither says). Every domain that counts role holders
         # makes that read.
         $roleRows = { param([string] $Read) $Read -like '*|04-role-holders|Synced' -or $Read -like '*|04-role-assignments-active|PrincipalSynced' -or $Read -like '*|04-role-assignments-pim-eligible|PrincipalSynced' }
-        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notlike 'ca|policies|*' -and -not (& $roleRows $_) }) | Should -BeNullOrEmpty
+        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notmatch '^ca\|policies\|(conditions|grantControls|sessionControls)(\.|$)' -and -not (& $roleRows $_) }) | Should -BeNullOrEmpty
         @($script:Recorded.Marked) | Should -Contain 'azure|az-01-subscriptions|DetailRead'
         @($script:Recorded.Marked) | Should -Contain 'identity|04-role-holders|Synced'
+        # How long a policy has been in report-only or off is counted from its modifiedDateTime.
+        foreach ($id in 'CA-006', 'CA-014') { @(& $script:Of 'dependent' | Where-Object { $_.Check -eq $id -and $_.File -eq 'policies' -and $_.Path -eq 'modifiedDateTime' }).Count | Should -Be 1 -Because $id }
     }
 
     It 'reads the long lists from their CSV, as a real run does' {
@@ -567,7 +603,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         $script:CsvNames.Count | Should -BeGreaterThan 10
         # Every list a reader reads a row at a time has its CSV here, and the providers read their rows from it.
         @($script:CsvNames | Where-Object { -not $script:CsvColumns.Contains($_) }) | Should -BeNullOrEmpty -Because 'the demo, with the made-up Active Directory files, has every such list'
-        foreach ($read in 'auth|05-per-user-mfa', 'collaboration|spo-sites', 'devices|08-entra-devices', 'devices|09-intune-managed-devices', 'devices|ad-06-computers', 'email|exo-09-mailboxes', 'endpoint|def-01-devices', 'endpoint|def-02-av-state', 'experience|06-users', 'hybrid|07-groups', 'identity|06-users-guests', 'identity|10-service-principals', 'identity|11-risky-users') {
+        foreach ($read in 'auth|05-per-user-mfa', 'collaboration|spo-sites', 'devices|08-entra-devices', 'devices|09-intune-managed-devices', 'devices|ad-06-computers', 'email|exo-09-mailboxes', 'endpoint|def-01-devices', 'endpoint|def-02-av-state', 'experience|06-users', 'hybrid|07-groups', 'identity|10-service-principals', 'identity|11-risky-users') {
             @($script:Recorded.CsvReads) | Should -Contain $read
         }
         # And a property gone from them was tried both ways, with checks that depend on it.
@@ -578,18 +614,44 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
     It 'lets an empty CSV cell answer only where the read takes null for Microsoft''s answer' {
         # Each asks whether the property is there and says at the read what null means: an account with no email
         # address (UX-009), a group that never synced (HY-032, HY-033), a device Entra does not know (EP-019), a
-        # computer in Active Directory that never reported an operating system (DEV-020), a mailbox that forwards to no
+        # computer in Active Directory that never reported an operating system (DEV-020) or never signed in (HY-042), a mailbox that forwards to no
         # address (EM-016: Exchange holds no value there until forwarding is set).
-        $allowed = @('06-users|Mail', '07-groups|OnPremisesSyncEnabled', '09-intune-managed-devices|AzureAdDeviceId', 'ad-06-computers|OperatingSystem', 'def-01-devices|AadDeviceId', 'exo-09-mailboxes|ForwardingSmtpAddress')
+        $allowed = @('06-users|Mail', '07-groups|OnPremisesSyncEnabled', '09-intune-managed-devices|AzureAdDeviceId', 'ad-06-computers|LastLogon', 'ad-06-computers|OperatingSystem', 'def-01-devices|AadDeviceId', 'exo-09-mailboxes|ForwardingSmtpAddress')
         & $script:Say @(& $script:Of 'emptyIsNull' | Where-Object { "$($_.File)|$($_.Path)" -notin $allowed }) | Should -BeNullOrEmpty
         @(& $script:Of 'emptyIsNull' | ForEach-Object { "$($_.File)|$($_.Path)" } | Sort-Object -Unique) | Should -Be $allowed
     }
 
+    # Every check the search finds. One that drops out is no longer held to the contract by any property of this tenant.
     It 'finds <_> depending on a property of a file' -ForEach @(
-        'ID-008', 'ID-016', 'ID-020', 'ID-021', 'EM-019', 'CL-002', 'CL-016', 'CL-021', 'CL-022', 'CP-005',
-        'ID-054', 'ID-055', 'ID-056', 'HY-014', 'HY-015', 'HY-016', 'HY-024', 'HY-026', 'HY-031', 'CL-005', 'CL-010', 'CL-011', 'CL-012',
-        'EP-024', 'EP-025', 'GV-001', 'CA-001', 'CA-007', 'AZ-028', 'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008',
-        'CL-013', 'EM-017', 'CP-012', 'GV-003', 'GV-004', 'PV-004', 'AU-008', 'ID-057', 'ID-058', 'PV-014', 'ID-059', 'CA-033', 'CA-034'
+        'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-006', 'AU-008', 'AU-009', 'AU-010', 'AU-011', 'AU-012', 'AU-013', 'AU-014', 'AU-015', 'AU-016', 'AU-017',
+        'AZ-001', 'AZ-002', 'AZ-003', 'AZ-004', 'AZ-005', 'AZ-006', 'AZ-008', 'AZ-009', 'AZ-010', 'AZ-011', 'AZ-012', 'AZ-014', 'AZ-016', 'AZ-022', 'AZ-023', 'AZ-026',
+        'AZ-027', 'AZ-028', 'AZ-029', 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036', 'AZ-037', 'AZ-038', 'AZ-039', 'AZ-040', 'AZ-041', 'AZ-043', 'AZ-044',
+        'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-051', 'AZ-052', 'AZ-053', 'AZ-054',
+        'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008',
+        'CA-001', 'CA-002', 'CA-003', 'CA-004', 'CA-005', 'CA-006', 'CA-007', 'CA-008', 'CA-009', 'CA-010', 'CA-011', 'CA-012', 'CA-013', 'CA-014', 'CA-015', 'CA-016',
+        'CA-017', 'CA-018', 'CA-019', 'CA-020', 'CA-021', 'CA-022', 'CA-023', 'CA-024', 'CA-025', 'CA-028', 'CA-029', 'CA-030', 'CA-031', 'CA-032', 'CA-033', 'CA-034',
+        'CA-035', 'CA-036', 'CA-037', 'CA-038', 'CA-039',
+        'CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-008', 'CL-009', 'CL-010', 'CL-011', 'CL-012', 'CL-013', 'CL-014', 'CL-016', 'CL-017', 'CL-019', 'CL-020',
+        'CL-021', 'CL-022', 'CL-023', 'CL-024', 'CL-025', 'CL-026', 'CL-027', 'CL-028', 'CL-029',
+        'CP-001', 'CP-004', 'CP-005', 'CP-006', 'CP-007', 'CP-011', 'CP-012', 'CP-018',
+        'DEV-002', 'DEV-003', 'DEV-005', 'DEV-006', 'DEV-009', 'DEV-011', 'DEV-012', 'DEV-013', 'DEV-015', 'DEV-016', 'DEV-017', 'DEV-020', 'DEV-026', 'DEV-027', 'DEV-028', 'DEV-029', 'DEV-030',
+        'DEV-031', 'DEV-033', 'DEV-034', 'DEV-035', 'DEV-037', 'DEV-038', 'DEV-039', 'DEV-040', 'DEV-041', 'DEV-042', 'DEV-043', 'DEV-044', 'DEV-045', 'DEV-046', 'DEV-047', 'DEV-048',
+        'EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-008', 'EM-009', 'EM-012', 'EM-014', 'EM-016', 'EM-017', 'EM-018', 'EM-019', 'EM-020',
+        'EM-022', 'EM-023', 'EM-025', 'EM-026', 'EM-027', 'EM-028', 'EM-029', 'EM-030', 'EM-031', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-039', 'EM-040',
+        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048',
+        'EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-014', 'EP-015', 'EP-016', 'EP-018', 'EP-019', 'EP-020', 'EP-021', 'EP-022', 'EP-023', 'EP-024',
+        'EP-025', 'EP-027', 'EP-028', 'EP-029', 'EP-031', 'EP-033', 'EP-034', 'EP-035', 'EP-036', 'EP-037', 'EP-038', 'EP-039', 'EP-040', 'EP-041', 'EP-042', 'EP-043',
+        'GV-001', 'GV-002', 'GV-003', 'GV-004', 'GV-006', 'GV-009', 'GV-010', 'GV-012', 'GV-013', 'GV-014', 'GV-015', 'GV-016', 'GV-017',
+        'HY-001', 'HY-002', 'HY-003', 'HY-004', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-020', 'HY-022', 'HY-023', 'HY-024',
+        'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-029', 'HY-030', 'HY-031', 'HY-032', 'HY-033', 'HY-036', 'HY-037', 'HY-038', 'HY-039', 'HY-040', 'HY-041', 'HY-042', 'HY-043',
+        'ID-001', 'ID-002', 'ID-003', 'ID-004', 'ID-005', 'ID-006', 'ID-007', 'ID-008', 'ID-009', 'ID-011', 'ID-012', 'ID-013', 'ID-014', 'ID-015', 'ID-016', 'ID-017',
+        'ID-018', 'ID-020', 'ID-021', 'ID-023', 'ID-024', 'ID-025', 'ID-026', 'ID-027', 'ID-030', 'ID-031', 'ID-033', 'ID-034', 'ID-035', 'ID-036', 'ID-037', 'ID-040',
+        'ID-041', 'ID-042', 'ID-043', 'ID-044', 'ID-045', 'ID-046', 'ID-047', 'ID-048', 'ID-049', 'ID-050', 'ID-053', 'ID-054', 'ID-055', 'ID-056', 'ID-057', 'ID-058',
+        'ID-059', 'ID-060', 'ID-061', 'ID-062', 'ID-063', 'ID-070', 'ID-071', 'ID-072', 'ID-074', 'ID-075', 'ID-076', 'ID-077', 'ID-078', 'ID-079', 'ID-080', 'ID-081', 'ID-082',
+        'OP-005', 'OP-009', 'OP-010', 'OP-011',
+        'PP-001', 'PP-002', 'PP-003', 'PP-004', 'PP-005', 'PP-006', 'PP-007',
+        'PV-001', 'PV-002', 'PV-004', 'PV-006', 'PV-010', 'PV-011', 'PV-012', 'PV-013', 'PV-014', 'PV-016', 'PV-017', 'PV-018', 'PV-019', 'PV-020', 'PV-021', 'PV-022', 'PV-023',
+        'UX-003', 'UX-006', 'UX-008', 'UX-009', 'UX-011', 'UX-012', 'UX-013', 'UX-016', 'UX-017', 'UX-018', 'UX-020', 'UX-021', 'UX-022', 'UX-024', 'UX-025'
     ) {
         $id = $_
         @(& $script:Of 'dependent' | Where-Object { $_.Check -eq $id }) | Should -Not -BeNullOrEmpty
@@ -622,7 +684,7 @@ Describe 'Row properties read only through the helper' {
             elseif ($node -is [System.Collections.IList]) { foreach ($i in $node) { $todo.Push($i) } }
         }
         $private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
-        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureServicePrincipalSummary', 'Get-PostureAgentFinding', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
+        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureServicePrincipalSummary', 'Get-PostureGuestActivity', 'Get-PostureAgentFinding', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
         # The reads that are not of a row, each with why: a file on disk, a regular expression's match, and two of the
         # providers' own tables that happen to use a collector's name.
         $allowed = @(

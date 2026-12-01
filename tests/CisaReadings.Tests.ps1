@@ -154,6 +154,7 @@ Describe 'The same refusal in the other providers that take a reading' {
         @{ Provider = 'Identity'; Check = 'ID-003'; Name = 'syncedAdminScope'; Value = 'eligible' }
         @{ Provider = 'Identity'; Check = 'ID-008'; Name = 'userConsentAllowed'; Value = 'never' }
         @{ Provider = 'Identity'; Check = 'ID-020'; Name = 'guestInviters'; Value = 'admins' }
+        @{ Provider = 'Identity'; Check = 'ID-021'; Name = 'guestAccess'; Value = 'members' }
     ) {
         $dir = switch ($Provider) {
             'Ca' { Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' }

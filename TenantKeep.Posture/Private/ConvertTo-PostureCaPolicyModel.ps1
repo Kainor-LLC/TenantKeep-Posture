@@ -43,7 +43,8 @@ function ConvertTo-PostureCaPolicyModel {
     # Graph omits empty lists; @($null) would be a one-element array, so lists go through here. A part of a policy
     # that is not there is a part that is not set up (Graph leaves out what has no value; verify for every property),
     # so the reads of a policy below are marked -AbsentIsAnswer: tests/PropertyContract.Tests.ps1 allows them to answer
-    # without the property. The policy's id, name and state are always there and are not marked.
+    # without the property, and lists them. The policy's id, name and state are always there, and its dates say nothing by
+    # being absent (Get-PostureCaFact, CA-006 and CA-014): neither are marked.
     $list = { param([object] $Value) , @(@($Value) | Where-Object { $null -ne $_ }) }
     $strengthById = @{}
     foreach ($s in $Snapshot.AuthStrengths) { $strengthById[[string](Get-PostureValue $s 'id')] = $s }
@@ -129,8 +130,8 @@ function ConvertTo-PostureCaPolicyModel {
             name        = [string](Get-PostureValue $p 'displayName')
             state       = $state
             stateLabel  = $stateLabel
-            created     = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'createdDateTime' -AbsentIsAnswer)
-            modified    = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'modifiedDateTime' -AbsentIsAnswer)
+            created     = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'createdDateTime')
+            modified    = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'modifiedDateTime')
             assignments = $assignments
             targets     = $targets
             conditions  = $conditions

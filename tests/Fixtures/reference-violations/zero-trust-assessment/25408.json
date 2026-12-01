@@ -1,0 +1,20 @@
+{
+  "item": "25408",
+  "breaks": "The tenant's own web filtering link is off; only Microsoft's All websites policy is linked.",
+  "edits": [
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-base"
+        },
+        "Links",
+        {
+          "PolicyId": "wf-1"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

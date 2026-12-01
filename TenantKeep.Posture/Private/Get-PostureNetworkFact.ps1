@@ -12,8 +12,10 @@ function Get-PostureNetworkFact {
         when the profile names another secure web gateway (swg) or ZTNA vendor.
 
         A security profile applies when it is on and is either the baseline profile, which covers all traffic, or
-        handed out by at least one Conditional Access policy. A policy linked to a profile that applies to nobody
-        protects nobody, so the checks on what is filtered look only at links that are on, on profiles that apply.
+        handed out by at least one Conditional Access policy that is enabled, with that session control on (Graph's
+        beta policies, in gsa-08-conditional-access: v1.0, which policies.json is read from, does not carry the
+        control). A policy linked to a profile that applies to nobody protects nobody, so the checks on what is
+        filtered look only at links that are on, on profiles that apply.
 
         A setting the collector could not read is empty in the evidence, and the check that needs it has no answer.
     #>
@@ -34,10 +36,36 @@ function Get-PostureNetworkFact {
     $fp = & $load 'gsa-01-forwarding-profiles'
     if ($null -eq $fp) { return @{ available = $false; reason = 'Global Secure Access was not read: the tenant holds no Internet Access or Private Access licence, or NetworkAccess.Read.All was not consented.' } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
-    $again = 'Collect Entra again with this version (Resume-PostureRun -Collector Entra) and check errors.txt.'
+    # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
+    $partial = @{}
+    $again = "Collect Entra again with this version ($(Get-PostureResumeCommand -Collector Entra)) and check errors.txt."
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected. $again" } }
     $unread = { param([string[]] $Ids, [string] $What) foreach ($id in $Ids) { $notEvaluated[$id] = "$What could not be read. $again" } }
     $enabled = { param($o) [string](& $v $o 'State') -eq 'enabled' }
+    # True, false, or null for not known: a state the file does not carry is neither on nor off.
+    $isOn = { param($o) $s = & $v $o 'State'; $(if ($null -eq $s) { $null } else { [string]$s -eq 'enabled' }) }
+    $all = { $unknown = $false; foreach ($x in $args) { if ($x -eq $false) { return $false }; if ($null -eq $x) { $unknown = $true } }; $(if ($unknown) { $null } else { $true }) }
+    $any = { $unknown = $false; foreach ($x in $args) { if ($x -eq $true) { return $true }; if ($null -eq $x) { $unknown = $true } }; $(if ($unknown) { $null } else { $false }) }
+
+    # ---- NET-026 and NET-027 (Maester's MT.1189 and MT.1192): no group assigned to a forwarding profile, or to a private
+    # application, holds another group. Microsoft gives a profile or an application to a group's direct members only.
+    # Every profile and application is judged, on or off, as Maester judges them. NestedGroups is empty where who is
+    # assigned, or what a group holds, could not be read, and is not there in a file an earlier version wrote: neither
+    # is an answer, and one with a count above 0 fails whatever the others say.
+    $nesting = {
+        param([string] $Id, [string] $Fact, $Rows, [string] $What, [string] $File)
+        $said = @($Rows | Where-Object { $null -ne (& $v $_ 'NestedGroups') })
+        $nested = @($said | Where-Object { (Get-PostureNumber $_ 'NestedGroups') -gt 0 })
+        $facts[$Fact] = $nested.Count
+        $affected[$Fact] = @($nested | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "$((& $v $_ 'NestedGroups')) assigned group(s) with another group inside" } })
+        if ($said.Count -lt @($Rows).Count) {
+            $short = "$(@($Rows).Count - $said.Count) of $(@($Rows).Count) $What do not say whether a group assigned to them holds another group ($File.json)"
+            $partial[$Id] = @{ note = "Judged on the others; $short."; noAnswer = "$short. $again" }
+        }
+    }
+    $profileRows = @($fp | Where-Object { $_ })
+    if ($profileRows.Count -eq 0) { $notEvaluated['NET-026'] = 'Microsoft returned no traffic forwarding profile.' }
+    else { & $nesting 'NET-026' 'forwardingProfilesNestedGroups' $profileRows 'traffic forwarding profiles' 'gsa-01-forwarding-profiles' }
 
     # ---- Forwarding profiles: which are on (NET-001 to NET-003), and whether one that asks for an assignment has anyone assigned (NET-016) ----
     $profilesOn = @($fp | Where-Object { $_ -and (& $enabled $_) })
@@ -45,6 +73,12 @@ function Get-PostureNetworkFact {
     $facts.microsoftProfileEnabled = & $on 'm365'
     $facts.internetProfileEnabled = & $on 'internet'
     $facts.privateProfileEnabled = & $on 'private'
+    # NET-002: the Internet profile is handed to someone: it asks for no assignment, or someone is assigned.
+    $reaches = { param($o) $required = & $v $o 'AssignmentRequired'; $assigned = & $v $o 'Assigned'; & $any $(if ($null -eq $required) { $null } else { $required -eq $false }) $(if ($null -eq $assigned) { $null } else { $assigned -eq $true }) }
+    $internet = @($profilesOn | Where-Object { [string](& $v $_ 'TrafficForwardingType') -eq 'internet' })
+    $reachList = @($internet | ForEach-Object { & $reaches $_ })
+    $facts.internetProfileReachesPeople = & $any @reachList
+    $affected.internetProfileReachesPeople = @($internet | Where-Object { (& $reaches $_) -eq $false } | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'on, with nobody assigned' } })
     if ($profilesOn.Count -eq 0) { $notEvaluated['NET-016'] = 'No traffic forwarding profile is on; NET-001 to NET-003 ask for them.' }
     else {
         $known = @($profilesOn | Where-Object { $null -ne (& $v $_ 'AssignmentRequired') -and $null -ne (& $v $_ 'Assigned') })
@@ -69,8 +103,17 @@ function Get-PostureNetworkFact {
     elseif ($null -eq $xtap) { & $missing @('NET-017') '02-cross-tenant-access-defaults' }
     else {
         $facts.tenantRestrictionsTagging = [string]$tagging -eq 'enabled'
-        # What the tenant restrictions policy says by default about other tenants: blocked for users and for applications.
-        $facts.tenantRestrictionsBlockByDefault = [string](& $v $xtap 'tenantRestrictions.usersAndGroups.accessType') -eq 'blocked' -and [string](& $v $xtap 'tenantRestrictions.applications.accessType') -eq 'blocked'
+        # What the tenant restrictions policy says by default about other tenants: blocked for all users and for all
+        # applications. A block on a few of either leaves the rest free to sign in elsewhere.
+        $blocks = {
+            param([string] $Part, [string] $Target)
+            $access = & $v $xtap "tenantRestrictions.$Part.accessType"
+            $at = Resolve-PostureValuePath -Object $xtap -Path "tenantRestrictions.$Part.targets"
+            $names = @(@($at.value) | Where-Object { $_ } | ForEach-Object { & $v $_ 'target' })
+            $hit = $(if (-not $at.found -or $null -eq $at.value) { $null } elseif ($names -contains $Target) { $true } elseif (@($names | Where-Object { $null -eq $_ }).Count) { $null } else { $false })
+            & $all $(if ($null -eq $access) { $null } else { [string]$access -eq 'blocked' }) $hit
+        }
+        $facts.tenantRestrictionsBlockByDefault = & $all (& $blocks 'usersAndGroups' 'AllUsers') (& $blocks 'applications' 'AllApplications')
     }
     if ($null -eq (& $setting 'PrivateNetworks')) { & $unread @('NET-022') 'The private networks' } else { $facts.privateNetworks = [int](& $setting 'PrivateNetworks') }
     if ($null -eq (& $setting 'DeploymentsRecent')) { & $unread @('NET-023') 'The deployment log' }
@@ -82,47 +125,148 @@ function Get-PostureNetworkFact {
     # ---- Security profiles and what is linked to them (NET-005 to NET-009, NET-012 to NET-015) ----
     $linked = 'NET-005', 'NET-006', 'NET-007', 'NET-008', 'NET-009', 'NET-012', 'NET-013', 'NET-014', 'NET-015'
     $profiles = & $load 'gsa-04-security-profiles'
+    $caRead = & $load 'gsa-08-conditional-access'
+    $caRows = @($caRead | Where-Object { $_ })
     $appliedTls = $false
     if ($null -eq $profiles) { & $missing (@('NET-002') + $linked) 'gsa-04-security-profiles' }
     else {
-        $pr = @($profiles | Where-Object { $_ })
-        $baseline = @($pr | Where-Object { (& $enabled $_) -and (& $v $_ 'Baseline') -eq $true })
-        $byPolicy = @($pr | Where-Object { (& $enabled $_) -and (& $v $_ 'Baseline') -ne $true -and [int](& $v $_ 'ConditionalAccessPolicies') -gt 0 })
-        $applied = @($baseline) + @($byPolicy)
-        $links = { param($Set, [string] $Kind) @($Set | ForEach-Object { @(& $v $_ 'Links') } | Where-Object { $_ -and [string](& $v $_ 'Kind') -eq $Kind -and [string](& $v $_ 'State') -eq 'enabled' }) }
+        # What Conditional Access hands out: a policy that is enabled, whose session control for a security profile is
+        # on. Report-only and disabled policies hand out nothing.
+        $handedOut = {
+            param($SecurityProfile)
+            if ($null -eq $caRead) { return $null }
+            $id = [string](& $v $SecurityProfile 'Id')
+            $answers = @($caRows | ForEach-Object {
+                    $has = & $v $_ 'HasSecurityProfile'; $named = [string](& $v $_ 'SecurityProfileId'); $turnedOn = & $v $_ 'SecurityProfileOn'
+                    $same = $(if ($null -eq $has) { $null } elseif ($has -ne $true) { $false } elseif (-not $id -or -not $named) { $null } else { $named -eq $id })
+                    & $all (& $isOn $_) $same $(if ($null -eq $turnedOn -and $has -ne $false) { $null } else { $turnedOn -eq $true })
+                })
+            & $any @answers
+        }
+        # Each profile with whether it is the baseline (the fixed priority 65000) and whether it applies.
+        $pr = @($profiles | Where-Object { $_ } | ForEach-Object {
+                $isBase = $(if ((& $v $_ 'Baseline') -eq $true) { $true } elseif ($null -eq (& $v $_ 'Priority')) { $null } else { $false })
+                $stateOn = & $isOn $_
+                $handed = $(if ($isBase -eq $true) { $false } else { & $handedOut $_ })
+                $linksAt = Resolve-PostureValuePath -Object $_ -Path 'Links'
+                @{ row = $_; baseline = (& $all $stateOn $isBase); handed = (& $all $stateOn $(if ($null -eq $isBase) { $null } else { -not $isBase }) $handed); applies = (& $all $stateOn (& $any $isBase $handed)); linksKnown = ($linksAt.found -and $null -ne $linksAt.value); links = @(@($linksAt.value) | Where-Object { $_ }) }
+            })
+        # A link to the 'All websites' policy Microsoft puts in every tenant lets everything through, so it filters
+        # nothing; a link whose policy does not say its name is not known to be another one.
+        $allowAll = 'All websites'
+        $configured = { param($Link) $name = [string](& $v $Link 'Policy'); $(if (-not $name -or -not [string](& $v $Link 'PolicyId')) { $null } else { $name -ne $allowAll }) }
+        # Whether a link of a kind is on, on a profile of the set (applies, baseline).
+        $linkedOn = {
+            param([string] $Set, [string] $Kind, [scriptblock] $Also)
+            $answers = @($pr | ForEach-Object {
+                    $p = $_
+                    if (-not $p.linksKnown) { & $all $p[$Set] $null }
+                    foreach ($l in @($p.links | Where-Object { [string](& $v $_ 'Kind') -eq $Kind })) { & $all $p[$Set] (& $isOn $l) $(if ($Also) { & $Also $l } else { $true }) }
+                })
+            & $any @answers
+        }
         $facts.securityProfiles = $pr.Count
-        $facts.webFilteringApplied = @(& $links $applied 'webFiltering').Count -gt 0
+        $facts.webFilteringApplied = & $linkedOn 'applies' 'webFiltering'
         # NET-002: the web filtering policies that reach someone, each counted once however many profiles link it.
-        $facts.webFilteringPolicies = @(& $links $applied 'webFiltering' | ForEach-Object { $id = [string](& $v $_ 'PolicyId'); $(if ($id) { $id } else { [guid]::NewGuid().ToString() }) } | Sort-Object -Unique).Count
-        $facts.profilesByConditionalAccess = $byPolicy.Count
-        $facts.baselineWebFiltering = @(& $links $baseline 'webFiltering').Count -gt 0
-        $facts.tlsInspectionApplied = @(& $links $applied 'tlsInspection').Count -gt 0
+        $reaching = @{}; $maybe = $false
+        foreach ($p in $pr) {
+            if (-not $p.linksKnown -and $p.applies -ne $false) { $maybe = $true }
+            foreach ($l in @($p.links | Where-Object { [string](& $v $_ 'Kind') -eq 'webFiltering' })) {
+                $answer = & $all $p.applies (& $isOn $l) (& $configured $l)
+                if ($answer) { $reaching[[string](& $v $l 'PolicyId')] = $true } elseif ($null -eq $answer) { $maybe = $true }
+            }
+        }
+        $facts.webFilteringPolicies = $(if ($reaching.get_Count() -eq 0 -and $maybe) { $null } else { $reaching.get_Count() })
+        $handedSure = @($pr | Where-Object { $_.handed -eq $true }).Count
+        $facts.profilesByConditionalAccess = $(if ($handedSure -eq 0 -and @($pr | Where-Object { $null -eq $_.handed }).Count) { $null } else { $handedSure })
+        $facts.baselineWebFiltering = & $linkedOn 'baseline' 'webFiltering' $configured
+        $facts.tlsInspectionApplied = & $linkedOn 'applies' 'tlsInspection'
         # NET-012 asks for the floor: threat intelligence on the baseline profile, which reaches all traffic. A policy
         # on a profile that Conditional Access hands to some people leaves the rest without it.
-        $facts.threatIntelligenceOnBaseline = @(& $links $baseline 'threatIntelligence').Count -gt 0
-        $facts.filePolicyApplied = @(& $links $applied 'file').Count -gt 0
-        $facts.promptPolicyApplied = @(& $links $applied 'prompt').Count -gt 0
-        $facts.cloudFirewallOnBaseline = @(& $links $baseline 'cloudFirewall').Count -gt 0
+        $facts.threatIntelligenceOnBaseline = & $linkedOn 'baseline' 'threatIntelligence'
+        $facts.filePolicyApplied = & $linkedOn 'applies' 'file'
+        $facts.promptPolicyApplied = & $linkedOn 'applies' 'prompt'
+        $facts.cloudFirewallOnBaseline = & $linkedOn 'baseline' 'cloudFirewall'
+        # NET-015: a firewall policy with no rule that is on decides nothing.
+        $firewalls = & $load 'gsa-09-cloud-firewall'
+        $ruleOn = {
+            param($Link)
+            $id = [string](& $v $Link 'PolicyId')
+            $count = $(if ($id) { $row = $firewalls | Where-Object { $_ -and [string](& $v $_ 'Id') -eq $id } | Select-Object -First 1; & $v $row 'RulesOn' } else { $null })
+            $(if ($null -eq $count) { $null } else { [int]$count -gt 0 })
+        }
+        $facts.cloudFirewallRuleOn = & $linkedOn 'baseline' 'cloudFirewall' $ruleOn
         $appliedTls = $facts.tlsInspectionApplied
-        # Profiles that are on, hold a link and apply to nobody: neither the baseline nor named by a policy.
-        $affected.webFilteringApplied = @($pr | Where-Object { (& $enabled $_) -and $_ -notin $applied -and @(& $v $_ 'Links').Count -gt 0 } | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'on, with policies linked, and no Conditional Access policy hands it out' } })
+        # Profiles that are on, hold a link and apply to nobody: neither the baseline nor handed out by a policy.
+        $affected.webFilteringApplied = @($pr | Where-Object { (& $isOn $_.row) -eq $true -and $_.applies -eq $false -and $_.links.Count -gt 0 } | ForEach-Object { [ordered]@{ name = [string](& $v $_.row 'Name'); detail = 'on, with policies linked, and no enabled Conditional Access policy hands it out' } })
         if ($null -eq (& $setting 'RemoteNetworks')) { & $unread @('NET-015') 'The remote networks' }
         elseif ([int](& $setting 'RemoteNetworks') -eq 0) { $notEvaluated['NET-015'] = 'No remote network (branch office) is connected to Global Secure Access.' }
         else { $facts.remoteNetworks = [int](& $setting 'RemoteNetworks') }
 
-        # NET-008: the categories a web filtering policy that applies blocks. Which rule wins when another policy
-        # allows the same category is not worked out: a category counts as blocked when an applied policy blocks it.
+        # NET-008: the categories a web filtering policy that applies blocks. A category is open when no applied policy
+        # blocks it, and also when, on an applied profile, a policy that lets the category through comes before the one
+        # that blocks it: the links of a profile are taken in the order of their priority, so the block is never reached.
         $policies = & $load 'gsa-05-filtering-policies'
         if ($null -eq $policies) { & $missing @('NET-008') 'gsa-05-filtering-policies' }
         else {
-            $appliedIds = @(& $links $applied 'webFiltering' | ForEach-Object { [string](& $v $_ 'PolicyId') } | Where-Object { $_ })
-            $blocking = @($policies | Where-Object { $_ -and [string](& $v $_ 'Id') -in $appliedIds -and [string](& $v $_ 'Action') -eq 'block' })
-            $blocked = @($blocking | ForEach-Object { @(& $v $_ 'WebCategories') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+            $byId = @{}
+            foreach ($policy in @($policies | Where-Object { $_ -and (& $v $_ 'Id') })) { $byId[[string](& $v $policy 'Id')] = $policy }
+            # One entry per link that may count: its profile, whether it is known to apply and be on, and its policy.
+            $filters = @(foreach ($p in $pr) {
+                    foreach ($l in @($p.links | Where-Object { [string](& $v $_ 'Kind') -eq 'webFiltering' })) {
+                        $live = & $all $p.applies (& $isOn $l)
+                        if ($live -eq $false) { continue }
+                        $policyId = [string](& $v $l 'PolicyId')
+                        $policy = $(if ($policyId) { $byId[$policyId] })
+                        # A policy the list of policies does not hold: there is nothing to read its categories from.
+                        $categories = $(if ($policy) { Resolve-PostureValuePath -Object $policy -Path 'WebCategories' } else { @{ found = $false; value = $null } })
+                        $action = [string]$(if ($null -ne (& $v $l 'Action')) { & $v $l 'Action' } elseif ($policy) { & $v $policy 'Action' })
+                        $name = [string]$(if ($policy) { & $v $policy 'Name' })
+                        @{ profile = $p; live = $live; order = (& $v $l 'Priority'); action = $action; name = $name; known = ($categories.found -and $null -ne $categories.value); categories = @(@($categories.value) | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+                    }
+                })
+            # block, allow, none (no link of the profile names the category), or unknown.
+            $verdict = {
+                param($SecurityProfile, [string] $Category)
+                if ($SecurityProfile.applies -eq $false) { return 'none' }
+                $here = @($filters | Where-Object { [object]::ReferenceEquals($_.profile, $SecurityProfile) -and (-not $_.known -or $_.categories -contains $Category) })
+                # The 'All websites' policy is Microsoft's and blocks nothing: it never counts as a block.
+                $here = @($here | Where-Object { -not ($_.name -eq $allowAll -and $_.action -eq 'block') })
+                if (-not $SecurityProfile.linksKnown) { return 'unknown' }
+                if ($here.Count -eq 0) { return 'none' }
+                if (@($here | Where-Object { -not $_.known -or $null -eq $_.live -or -not $_.action -or ($_.action -eq 'block' -and -not $_.name) }).Count) { return 'unknown' }
+                $kinds = @($here | ForEach-Object { $_.action -eq 'block' } | Select-Object -Unique)
+                if ($kinds.Count -eq 1) { return $(if ($kinds[0]) { 'block' } else { 'allow' }) }
+                if (@($here | Where-Object { $null -eq $_.order }).Count) { return 'unknown' }
+                $first = ($here | ForEach-Object { [long]$_.order } | Measure-Object -Minimum).Minimum
+                $(if (@($here | Where-Object { [long]$_.order -eq $first -and $_.action -ne 'block' }).Count) { 'allow' } else { 'block' })
+            }
+            $blocked = @($filters | Where-Object { $_.live -eq $true -and $_.action -eq 'block' -and $_.name -and $_.name -ne $allowAll } | ForEach-Object { $_.categories } | Sort-Object -Unique)
             $highRisk = [ordered]@{ CriminalActivity = 'Criminal activity'; Hacking = 'Hacking'; IllegalSoftware = 'Illegal software' }
-            $open = @($highRisk.get_Keys() | Where-Object { $_ -notin $blocked })
-            $facts.webCategoriesBlocked = $blocked.Count
-            $facts.highRiskCategoriesOpen = $open.Count
-            $affected.highRiskCategoriesOpen = @($open | ForEach-Object { [ordered]@{ name = [string]$highRisk[$_]; detail = 'no web filtering policy that applies blocks this category' } })
+            $open = [System.Collections.Generic.List[object]]::new(); $unsure = $false
+            foreach ($category in @($highRisk.get_Keys())) {
+                $said = @($pr | ForEach-Object { @{ profile = [string](& $v $_.row 'Name'); says = (& $verdict $_ $category) } })
+                $allowing = @($said | Where-Object { $_.says -eq 'allow' })
+                if ($allowing.Count) { $open.Add([ordered]@{ name = [string]$highRisk[$category]; detail = "let through on $(@($allowing | ForEach-Object { $_.profile }) -join ', '), where no block comes before it" }) }
+                elseif (@($said | Where-Object { $_.says -eq 'unknown' }).Count) { $unsure = $true }
+                elseif (@($said | Where-Object { $_.says -eq 'block' }).Count -eq 0) { $open.Add([ordered]@{ name = [string]$highRisk[$category]; detail = 'no web filtering policy that applies blocks this category' }) }
+            }
+            $facts.webCategoriesBlocked = $(if ($blocked.Count -eq 0 -and $unsure) { $null } else { $blocked.Count })
+            $facts.highRiskCategoriesOpen = $(if ($open.Count -eq 0 -and $unsure) { $null } else { $open.Count })
+            $affected.highRiskCategoriesOpen = @($open)
+        }
+        # What turns on a profile that is not the baseline has no answer without the policies that hand it out.
+        if ($null -eq $caRead) {
+            $waits = @(
+                if ($null -eq $facts.webFilteringPolicies -and $facts.internetProfileEnabled -and $facts.internetProfileReachesPeople -ne $false) { 'NET-002' }
+                if ($null -eq $facts.webFilteringApplied) { 'NET-005' }
+                if ($null -eq $facts.profilesByConditionalAccess) { 'NET-006' }
+                if ($facts.Contains('highRiskCategoriesOpen') -and $null -eq $facts.highRiskCategoriesOpen -and $facts.webCategoriesBlocked -ne 0) { 'NET-008' }
+                if ($null -eq $facts.tlsInspectionApplied) { 'NET-009' }
+                if ($null -eq $facts.filePolicyApplied) { 'NET-013' }
+                if ($null -eq $facts.promptPolicyApplied) { 'NET-014' }
+            )
+            & $missing $waits 'gsa-08-conditional-access'
         }
     }
 
@@ -156,13 +300,26 @@ function Get-PostureNetworkFact {
             elseif ($null -eq $facts.tlsBypassPoliciesStale) { $notEvaluated['NET-011'] = "When the TLS inspection policies were last changed could not be read. $again" }
         }
     }
-    if (-not $appliedTls -and -not $notEvaluated.ContainsKey('NET-010') -and $null -ne $profiles) { $notEvaluated['NET-010'] = 'TLS inspection is not linked to a security profile that applies; NET-009 asks for that first.' }
+    if ($appliedTls -eq $false -and -not $notEvaluated.ContainsKey('NET-010') -and $null -ne $profiles) { $notEvaluated['NET-010'] = 'TLS inspection is not linked to a security profile that applies; NET-009 asks for that first.' }
 
-    # ---- Conditional Access and the network: the compliant network (NET-018), continuous access evaluation (NET-019), Private Access applications (NET-021) ----
+    # ---- Continuous access evaluation (NET-019): an enabled policy whose session control turns it off. From the beta read: ----
+    # v1.0, which policies.json is read from, does not carry the control (verify), so the snapshot cannot say.
+    # No control, and any mode but disabled, is on. A policy that does not say, and could be on, is unknown.
+    if ($null -eq $caRead) { & $missing @('NET-019') 'gsa-08-conditional-access' }
+    else {
+        $caeAnswers = @($caRows | ForEach-Object { @{ row = $_; off = (& $all (& $isOn $_) $(if (Test-PostureValuePresent $_ 'ContinuousAccessEvaluation') { [string](& $v $_ 'ContinuousAccessEvaluation') -eq 'disabled' } else { $null })) } })
+        $caeOff = @($caeAnswers | Where-Object { $_.off -eq $true } | ForEach-Object { $_.row })
+        $caeUnknown = @($caeAnswers | Where-Object { $null -eq $_.off }).Count
+        $facts.policiesDisablingCae = $(if ($caeOff.Count -eq 0 -and $caeUnknown -gt 0) { $null } else { $caeOff.Count })
+        $affected.policiesDisablingCae = @($caeOff | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'turns continuous access evaluation off' } })
+        if ($caeOff.Count -eq 0 -and $caeUnknown -gt 0) { $notEvaluated['NET-019'] = "$caeUnknown row(s) of gsa-08-conditional-access.json do not say whether the policy turns continuous access evaluation off. $again" }
+    }
+
+    # ---- Conditional Access and the network: the compliant network (NET-018), Private Access applications (NET-021) ----
     $raw = & $load 'policies'
     $caPolicies = $(if ($null -eq $raw) { $null } else { @($(if ($raw -is [System.Collections.IDictionary] -and $raw.Contains('value')) { $raw['value'] } else { $raw }) | Where-Object { $_ -and [string](& $v $_ 'state') -eq 'enabled' }) })
     $list = { param($policy, [string] $path) @(& $v $policy $path | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
-    if ($null -eq $caPolicies) { & $missing @('NET-018', 'NET-019', 'NET-021', 'NET-025') 'policies' }
+    if ($null -eq $caPolicies) { & $missing @('NET-018', 'NET-021', 'NET-025') 'policies' }
     else {
         # Read straight from the object: an empty list (the location does not exist) is an answer, and passing it
         # through a script block would turn it into nothing, which here means "not read".
@@ -174,22 +331,33 @@ function Get-PostureNetworkFact {
         else {
             $ids = @($compliant | Where-Object { $_ } | ForEach-Object { [string]$_ })
             $facts.compliantNetworkLocation = $ids.Count -gt 0
-            # A policy that names the compliant network either way: required by blocking everywhere else, or as a condition.
-            $using = @($caPolicies | Where-Object { $p = $_; @(@(& $list $p 'conditions.locations.includeLocations') + @(& $list $p 'conditions.locations.excludeLocations') | Where-Object { $_ -in $ids }).Count -gt 0 })
-            $facts.compliantNetworkPolicies = $using.Count
+            # A policy that requires the compliant network: it blocks every location except that one. A policy that asks
+            # for something else outside it, or that names it as a place to block, lets people in from elsewhere.
+            # Null where the list is not in the snapshot; a policy with no location condition or no grant control has
+            # an answer, which is no.
+            $holds = {
+                param($Policy, [string] $Above, [string] $Name, [string[]] $Wanted)
+                $up = Resolve-PostureValuePath -Object $Policy -Path $Above
+                if ($up.found -and $null -eq $up.value) { return $false }
+                $at = Resolve-PostureValuePath -Object $Policy -Path "$Above.$Name"
+                if (-not $at.found) { return $null }
+                @(@($at.value) | Where-Object { $_ -and [string]$_ -in $Wanted }).Count -gt 0
+            }
+            $using = @($caPolicies | ForEach-Object { & $all (& $holds $_ 'conditions.locations' 'includeLocations' @('All')) (& $holds $_ 'conditions.locations' 'excludeLocations' $ids) (& $holds $_ 'grantControls' 'builtInControls' @('block')) })
+            $requiring = @($using | Where-Object { $_ -eq $true }).Count
+            $facts.compliantNetworkPolicies = $(if ($requiring -eq 0 -and @($using | Where-Object { $null -eq $_ }).Count) { $null } else { $requiring })
         }
-        $caeOff = @($caPolicies | Where-Object { [string](& $v $_ 'sessionControls.continuousAccessEvaluation.mode') -eq 'disabled' })
-        $facts.policiesDisablingCae = $caeOff.Count
-        $affected.policiesDisablingCae = @($caeOff | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'displayName'); detail = 'turns continuous access evaluation off' } })
     }
 
     # ---- Private Access applications: assigned to someone (NET-020), and under Conditional Access with strong authentication (NET-021) ----
     $apps = & $load 'gsa-07-private-apps'
-    if ($null -eq $apps) { & $missing @('NET-020', 'NET-021', 'NET-025') 'gsa-07-private-apps' }
+    if ($null -eq $apps) { & $missing @('NET-020', 'NET-021', 'NET-025', 'NET-027') 'gsa-07-private-apps' }
     else {
         $listed = @($apps | Where-Object { $_ })
         $pa = @($listed | Where-Object { (& $v $_ 'Enabled') -ne $false })
         $facts.privateApps = $pa.Count
+        if ($listed.Count -eq 0) { $notEvaluated['NET-027'] = 'No Private Access application is published; NET-003 asks whether private apps are reached this way.' }
+        else { & $nesting 'NET-027' 'privateAppsNestedGroups' $listed 'Private Access applications' 'gsa-07-private-apps' }
         # The collector lists every application and looks up who is assigned for the first 500; the summary beside
         # the list says how many it looked up (Read) of how many (Total). A file from before the summary held the
         # first 500 applications and nothing beyond, so one with 500 rows may have stopped there; one with fewer is
@@ -226,14 +394,14 @@ function Get-PostureNetworkFact {
             # A file from before the summary, at the old cap: a gap among the applications in it is a finding, and
             # with none there is no answer.
             if ($oldCap) {
-                $why = "which was collected before TenantKeep recorded how much it read, so there may be more. Collect Entra again with this version (Resume-PostureRun -Collector Entra)."
+                $why = "which was collected before TenantKeep recorded how much it read, so there may be more. Collect Entra again with this version ($(Get-PostureResumeCommand -Collector Entra))."
                 foreach ($id in 'NET-020', 'NET-021', 'NET-025') {
                     if ($notEvaluated.ContainsKey($id)) { continue }
                     $gaps = switch ($id) { 'NET-020' { $facts.privateAppsUnassigned } 'NET-021' { $facts.privateAppsWithoutStrongAuth } 'NET-025' { $facts.privateAppsFromAnyDevice } }
                     # Not judged at all (no Conditional Access policies to judge against): the engine says why.
                     if ($null -eq $gaps) { continue }
                     if ($gaps -ge 1) { $notes[$id] = (@("Judged on the $($listed.Count) Private Access applications in the file, $why", $notes[$id]) | Where-Object { $_ }) -join ' ' }
-                    else { $notEvaluated[$id] = "Every one of the $($listed.Count) Private Access applications in the file passes, and the file was collected before TenantKeep recorded how much it read, so there may be more and there is no answer for the tenant yet. Collect Entra again with this version (Resume-PostureRun -Collector Entra)." }
+                    else { $notEvaluated[$id] = "Every one of the $($listed.Count) Private Access applications in the file passes, and the file was collected before TenantKeep recorded how much it read, so there may be more and there is no answer for the tenant yet. Collect Entra again with this version ($(Get-PostureResumeCommand -Collector Entra))." }
                 }
             }
         }
@@ -241,7 +409,7 @@ function Get-PostureNetworkFact {
 
     # ---- NET-024: the network access logs leave Entra for a workspace, from the Azure collector's read of the Entra diagnostic settings ----
     $diag = & $load 'az-09-entra-diagnostic-settings'
-    if ($null -eq $diag) { $notEvaluated['NET-024'] = 'az-09-entra-diagnostic-settings.json was not collected (the Azure collector reads the Entra diagnostic settings; Resume-PostureRun -Collector Azure).' }
+    if ($null -eq $diag) { $notEvaluated['NET-024'] = "az-09-entra-diagnostic-settings.json was not collected (the Azure collector reads the Entra diagnostic settings; $(Get-PostureResumeCommand -Collector Azure))." }
     else {
         $sent = @(@($diag | Where-Object { $_ -and ((& $v $_ 'WorkspaceId') -or (& $v $_ 'EventHub')) }) | ForEach-Object { @(& $v $_ 'Categories') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $wanted = @('NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs')
@@ -250,5 +418,5 @@ function Get-PostureNetworkFact {
         $affected.networkLogCategoriesMissing = @($lost | ForEach-Object { [ordered]@{ name = $_; detail = 'not sent to a workspace or an event hub' } })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; partial = $partial; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json') }
 }

@@ -1,0 +1,20 @@
+{
+  "item": "MT.1112",
+  "breaks": "An enabled account is linked to a person whose primary account is disabled.",
+  "edits": [
+    {
+      "file": "evidence/def-11-linked-accounts.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "AccountUpn": "adm-old@fernquill.example",
+          "AccountName": "Old Admin",
+          "PrimaryUpn": "old@fernquill.example",
+          "LinkType": "Manual"
+        }
+      ]
+    }
+  ]
+}

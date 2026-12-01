@@ -1,0 +1,16 @@
+{
+  "item": "21929",
+  "breaks": "A policy for connected organisations has no expiration and no access review.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-assignment-policies.json",
+      "path": [
+        {
+          "DisplayName": "Partner engineers"
+        },
+        "ExpirationType"
+      ],
+      "set": "noExpiration"
+    }
+  ]
+}

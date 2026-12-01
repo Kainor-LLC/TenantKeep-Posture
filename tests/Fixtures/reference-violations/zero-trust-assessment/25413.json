@@ -1,0 +1,20 @@
+{
+  "item": "25413",
+  "breaks": "The link to the file policy is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-staff"
+        },
+        "Links",
+        {
+          "PolicyId": "file-1"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

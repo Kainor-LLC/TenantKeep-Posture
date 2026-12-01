@@ -1,0 +1,20 @@
+{
+  "item": "24561",
+  "breaks": "No Mac profile creates a local administrator.",
+  "edits": [
+    {
+      "file": "evidence/09-apple-ade-profiles.json",
+      "path": [
+        {
+          "Id": "ade-mac"
+        },
+        "HasAdminAccount"
+      ],
+      "set": false
+    },
+    {
+      "file": "evidence/09-apple-ade-profile-devices.json",
+      "write": []
+    }
+  ]
+}

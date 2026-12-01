@@ -1,0 +1,14 @@
+{
+  "item": "24561",
+  "breaks": "No device is assigned to the Mac profile that creates a local administrator.",
+  "edits": [
+    {
+      "file": "evidence/09-apple-ade-profile-devices.json",
+      "path": [
+        0,
+        "HasDevices"
+      ],
+      "set": false
+    }
+  ]
+}

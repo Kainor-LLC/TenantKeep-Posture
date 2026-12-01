@@ -4,7 +4,7 @@ function Invoke-PostureExchangeCollection {
     .SYNOPSIS
         The A.2 Exchange Online collector plus the spec 4.10 additions: org, ARC and transport config, authentication and
         audit settings, accepted domains, DKIM, connectors, transport rules, EOP and MDO policies, preset policy
-        rules, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, mailboxes and CAS
+        rules and the built-in protection rule, the allow entries of the Tenant Allow/Block List, the IRM configuration, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, mailboxes and CAS
         protocols, and the mail DNS records (MX, SPF, DMARC, MTA-STS, TLS-RPT).
     .DESCRIPTION
         Needs a connected Exchange Online session (Connect-ExchangeOnline, read-only roles such as View-Only
@@ -44,15 +44,30 @@ function Invoke-PostureExchangeCollection {
         ('EOP connection filter', 'Get-HostedConnectionFilterPolicy', 'exo-04-eop-connection-filter', $false, $null),
         ('EOP anti-malware', 'Get-MalwareFilterPolicy', 'exo-04-eop-malware', $false, $null),
         ('Anti-phish', 'Get-AntiPhishPolicy', 'exo-04-antiphish', $false, $null),
+        # Whom each custom anti-phishing policy covers, for EM-048 (CISA MS.SECURITYSUITE.2.3). The default policy has no
+        # rule and a preset has its own (below). Read with the same roles as the policies; not yet seen on a tenant (verify).
+        ('Anti-phish rules', 'Get-AntiPhishRule', 'exo-04-antiphish-rules', $false, @('Name', 'State', 'Priority', 'AntiPhishPolicy', 'SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')),
         ('Outbound spam', 'Get-HostedOutboundSpamFilterPolicy', 'exo-04-outbound-spam', $false, $null),
+        # Which outbound spam policy each rule applies, whether the rule is on, and whose mail it covers (EM-008). The
+        # default policy has no rule. Global Reader and View-Only Organization Management read outbound spam policies
+        # (Microsoft's outbound spam policy page); this cmdlet is not yet seen on a tenant (verify).
+        ('Outbound spam rules', 'Get-HostedOutboundSpamFilterRule', 'exo-04-outbound-spam-rules', $false, @('Name', 'State', 'Priority', 'HostedOutboundSpamFilterPolicy', 'From', 'FromMemberOf', 'SenderDomainIs', 'ExceptIfFrom', 'ExceptIfFromMemberOf', 'ExceptIfSenderDomainIs')),
         ('Preset policy rules (EOP)', 'Get-EOPProtectionPolicyRule', 'exo-04-preset-rules-eop', $false, @('Name', 'State', 'Priority', 'SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')),
         ('Preset policy rules (MDO)', 'Get-ATPProtectionPolicyRule', 'exo-04-preset-rules-mdo', $false, @('Name', 'State', 'Priority', 'SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')),
+        # The one rule of the built-in protection preset (Defender for Office 365): who it leaves out, for EM-045
+        # (Maester ORCA.239). Where the tenant has no Defender for Office 365 the cmdlet is expected to be missing and the
+        # step to fail, as for the other Defender for Office 365 steps (verify).
+        ('Built-in protection rule', 'Get-ATPBuiltInProtectionRule', 'exo-04-builtin-protection-rule', $false, @('Identity', 'State', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')),
         ('MDO Safe Links', 'Get-SafeLinksPolicy', 'exo-05-mdo-safelinks', $false, $null),
         ('MDO Safe Attachments', 'Get-SafeAttachmentPolicy', 'exo-05-mdo-safeattachments', $false, $null),
         ('MDO global settings', 'Get-AtpPolicyForO365', 'exo-05-mdo-global', $false, $null),
         ('External sender tag', 'Get-ExternalInOutlook', 'exo-13-external-in-outlook', $false, $null),
         ('User reported settings', 'Get-ReportSubmissionPolicy', 'exo-13-report-submission', $false, $null),
         ('Quarantine policies', 'Get-QuarantinePolicy', 'exo-05-quarantine-policies', $false, @('Name', 'EndUserQuarantinePermissions', 'ESNEnabled', 'QuarantinePolicyType', 'EndUserQuarantinePermissionsValue')),
+        # Whether the rights management service behind encrypting labels and mail is on (PV-021), and nothing else of it:
+        # the configuration also holds licensing addresses. Global Reader is expected to be enough, as for the other Get
+        # cmdlets here; not yet seen on a tenant (verify).
+        ('IRM configuration', 'Get-IRMConfiguration', 'exo-15-irm-configuration', $true, @('AzureRMSLicensingEnabled', 'InternalLicensingEnabled')),
         ('Remote domains', 'Get-RemoteDomain', 'exo-06-remote-domains', $false, @('Name', 'DomainName', 'AutoForwardEnabled', 'AutoReplyEnabled', 'AllowedOOFType', 'TNEFEnabled')),
         ('Sharing policies', 'Get-SharingPolicy', 'exo-06-sharing-policies', $false, $null),
         ('OWA mailbox policies', 'Get-OwaMailboxPolicy', 'exo-06-owa-policies', $false, @('Name', 'IsDefault', 'OfflineEnabledWin', 'OfflineEnabledWeb', 'ThirdPartyFileProvidersEnabled', 'ConditionalAccessPolicy', 'LinkedInEnabled')),
@@ -68,6 +83,63 @@ function Invoke-PostureExchangeCollection {
             if ($single) { & $saveOne $(if ($rows.Count -gt 0) { $rows[0] } else { [ordered]@{} }) $name } else { & $save $rows $name $false }
         } | Out-Null
     }
+
+    Invoke-PostureStep -Label 'Tenant Allow/Block List' -Folder $Folder -Script {
+        # The allow entries of the four lists (EM-046): what is allowed, until when, and whether a note says why, never
+        # the note itself or who wrote it. A URL is kept without its query and its fragment. A property an entry does
+        # not have is left out; an end date Exchange returns empty is null, which is no end date. One list refused does not lose the
+        # others: the rows read are kept, and the step then fails, so the file is known to be read in part. Microsoft
+        # documents -Allow on every list; the shape is not yet seen on a tenant (verify).
+        $refused = [System.Collections.Generic.List[string]]::new(); $firstRefusal = ''
+        $listTypes = 'Sender', 'Url', 'FileHash', 'IP'
+        $stream = Open-PostureEvidenceStream -Folder $Folder -Name 'exo-14-allow-block-list' -Csv -Confirm:$false
+        try {
+            foreach ($listType in $listTypes) {
+                $valueOf = $(if ($listType -eq 'Url') { { param($x) ([string]$x -split '[?#]')[0] } } else { { param($x) [string]$x } })
+                try {
+                    Invoke-PostureExoCommand -Name 'Get-TenantAllowBlockListItems' -Parameters @{ ListType = $listType; Allow = $true } -OnItem {
+                        param($entry)
+                        $of = { param([string] $Name, [scriptblock] $Then) Get-PostureReturnedValue -Object $entry -Path $Name -Then $Then }
+                        $asText = { param($x) if ($null -eq $x) { $null } else { [string]$x } }
+                        Add-PostureEvidenceRow -Stream $stream -Row ([ordered]@{
+                                ListType = $listType; Value = (& $of 'Value' $valueOf); Action = (& $of 'Action' $asText); ListSubType = (& $of 'ListSubType' $asText)
+                                ExpirationDate = (& $of 'ExpirationDate'); HasNotes = (& $of 'Notes' { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) }); LastModifiedDateTime = (& $of 'LastModifiedDateTime')
+                            })
+                    }
+                }
+                catch { $refused.Add($listType); if (-not $firstRefusal) { $firstRefusal = [string]$_.Exception.Message } }
+            }
+            if ($refused.Count -eq $listTypes.Count) { throw $firstRefusal }
+            $files.Add((Close-PostureEvidenceStream -Stream $stream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
+        if ($refused.Count -gt 0) { throw "The $($refused -join ', ') entries of the Tenant Allow/Block List could not be read. The first: $firstRefusal" }
+    } | Out-Null
+
+    # Which user roles each role assignment policy gives the mailboxes it is on (EM-047, Maester MT.1041). The roles come
+    # from the assignments, as Maester reads them, streamed and kept by policy; the assignments of role groups and people
+    # are passed over. One that does not say its role or who holds it could be any, so then no policy's roles are written.
+    # Global Reader and View-Only Organization Management are expected to read both (verify on a live tenant).
+    Invoke-PostureStep -Label 'Role assignment policies' -Folder $Folder -Script {
+        $policies = @(& $flat (& $exo 'Get-RoleAssignmentPolicy') @('Name', 'IsDefault'))
+        $held = @{}
+        foreach ($p in $policies) { if ($p['Name']) { $held[[string]$p['Name']] = [System.Collections.Generic.List[string]]::new() } }
+        $tally = @{ seen = 0; notSaid = 0 }
+        Invoke-PostureExoCommand -Name 'Get-ManagementRoleAssignment' -OnItem {
+            param($a)
+            $tally.seen++
+            $said = { param([string] $Name) $x = $a.PSObject.Properties[$Name]; if ($x -and $null -ne $x.Value) { [string]$x.Value } else { '' } }
+            $role = & $said 'Role'; $holder = & $said 'RoleAssigneeName'
+            if (-not $role -or -not $holder) { $tally.notSaid++; return }
+            if ($held.ContainsKey($holder)) { $held[$holder].Add($role) }
+        }
+        if ($tally.seen -eq 0) { throw 'Exchange returned no management role assignment, and every organisation has some, so the roles of the role assignment policies are not known.' }
+        & $save @($policies | ForEach-Object {
+                $row = $_
+                if ($tally.notSaid -eq 0 -and $row['Name']) { $row['Roles'] = @($held[[string]$row['Name']] | Sort-Object -Unique) }
+                $row
+            }) 'exo-08-role-assignment-policies'
+    } | Out-Null
 
     if (-not $SkipMailboxEnumeration) {
         # The two mailbox lists are the long reads here. Exchange has no page link to carry on from, so a list that

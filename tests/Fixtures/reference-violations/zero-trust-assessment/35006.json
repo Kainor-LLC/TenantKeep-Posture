@@ -1,0 +1,13 @@
+{
+  "item": "35006",
+  "breaks": "PDF files in SharePoint and OneDrive cannot be labelled.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "EnableSensitivityLabelforPDF"
+      ],
+      "set": false
+    }
+  ]
+}

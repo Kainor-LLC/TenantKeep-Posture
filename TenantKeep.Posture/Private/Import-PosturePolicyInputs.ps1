@@ -53,6 +53,7 @@ function Import-PostureProfile {
         frameworks            = @()
         thresholds            = @{}
         breakGlass            = @()
+        partnerDomains        = @()
         audience              = 'technical'
         cadence               = $null
         tenantId              = $null

@@ -1,0 +1,16 @@
+{
+  "item": "21868",
+  "breaks": "A guest owns a service principal.",
+  "edits": [
+    {
+      "file": "evidence/10-service-principals.json",
+      "path": [
+        {
+          "DisplayName": "Mailbox Archiver"
+        },
+        "OwnerIds"
+      ],
+      "set": "c2000000-0001-4001-8007-00009e3779b1"
+    }
+  ]
+}

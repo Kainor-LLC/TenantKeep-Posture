@@ -19,7 +19,7 @@ AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -
 Describe 'Gap checks from existing evidence' {
     It 'judges outbound spam action, the attachment filter and partner connectors' {
         $d = Join-Path $script:Root 'mail'
-        & $script:Write $d 'exo-04-outbound-spam' @(@{ Name = 'Default'; AutoForwardingMode = 'Off'; ActionWhenThresholdReached = 'Alert' }, @{ Name = 'Strict'; AutoForwardingMode = 'Off'; ActionWhenThresholdReached = 'BlockUser' })
+        & $script:Write $d 'exo-04-outbound-spam' @(@{ Name = 'Default'; IsDefault = $true; AutoForwardingMode = 'Off'; ActionWhenThresholdReached = 'Alert' }, @{ Name = 'Strict'; AutoForwardingMode = 'Off'; ActionWhenThresholdReached = 'BlockUser' })
         & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; ZapEnabled = $true; EnableFileFilter = $true }, @{ Name = 'Legacy'; ZapEnabled = $true; EnableFileFilter = $false })
         & $script:Write $d 'exo-03-inbound-connectors' @(@{ Name = 'Partner A'; Enabled = $true; ConnectorType = 'Partner'; RestrictDomainsToCertificate = $true; RestrictDomainsToIPAddresses = $false }, @{ Name = 'Partner B'; Enabled = $true; ConnectorType = 'Partner'; RestrictDomainsToCertificate = $false; RestrictDomainsToIPAddresses = $false }, @{ Name = 'OnPrem'; Enabled = $true; ConnectorType = 'OnPremises' })
         $by = & $script:Checks $d 'email'

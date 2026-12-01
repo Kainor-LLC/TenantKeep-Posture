@@ -234,7 +234,9 @@ Describe 'The Markdown report' {
 
     It 'carries no tag from the data: not the administrators'' names, the organisation''s name or a collection error' {
         $script:Md | Should -Not -Match '<script|<img|<!--|</script'
-        $script:Md | Should -Not -Match '<' -Because 'the renderer writes no angle bracket of its own, so any here came from the data'
+        # A backtick with a backslash before it opens no code: the text after it is text.
+        ($script:Md -replace '(?<!\\)`[^`\r\n]*`', '') | Should -Not -Match '<' -Because 'outside the catalog''s own commands, the renderer writes no angle bracket, so any here came from the data'
+        @([regex]::Matches($script:Md, '(?<!\\)`[^`\r\n]*`') | ForEach-Object { $_.Value -creplace '<[a-z][a-z ]*>', '' } | Where-Object { $_ -match '<' }) | Should -BeNullOrEmpty -Because 'a command holds placeholders such as <domain> and nothing else'
     }
 
     It 'shows each hostile string as text, encoded, where it was' {
@@ -250,6 +252,41 @@ Describe 'The Markdown report' {
         $model.runHealth.failures = @([ordered]@{ collector = 'Entra'; step = 'Users'; cause = 'permission'; causeLabel = 'Needs a permission'; advice = 'Approve the app again.'; approve = $link })
         $md = InModuleScope TenantKeep.Posture -Parameters @{ M = $model } { ConvertTo-PostureReportMarkdown -Report $M }
         $md | Should -Match ('(?m)^A Global Administrator approves the TenantKeep app again here: ' + [regex]::Escape($link) + '\r?$')
+    }
+}
+
+Describe 'Commands and patterns in the Markdown report' {
+    It 'writes the catalog''s commands and patterns as code, as they are typed, and the text around them as before' {
+        InModuleScope TenantKeep.Posture {
+            $step = 'Turn it off in [one] place: Get-User -Filter "A -eq ''True''" | Set-User -Remote $false. Publish _dmarc.<domain> and _mta-sts.<domain>.'
+            $md = ConvertTo-PostureMarkdownStep -Text $step -Code '_dmarc.<domain>', '_mta-sts.<domain>', 'Get-User -Filter "A -eq ''True''" | Set-User -Remote $false'
+            $md | Should -Be 'Turn it off in \[one\] place: `Get-User -Filter "A -eq ''True''" | Set-User -Remote $false`. Publish `_dmarc.<domain>` and `_mta-sts.<domain>`.'
+            $html = (ConvertFrom-Markdown -InputObject $md).Html
+            $html | Should -Match ([regex]::Escape('<code>_dmarc.&lt;domain&gt;</code>'))
+            ConvertTo-PostureMarkdownStep -Text $step -Code @() | Should -Be (ConvertTo-PostureMarkdownText $step -As Cell)
+            # Code that could end its own span, or open a tag, is written as text.
+            ConvertTo-PostureMarkdownStep -Text 'Run a`b now' -Code 'a`b' | Should -Be 'Run a\`b now'
+            ConvertTo-PostureMarkdownStep -Text 'Run <img src=x> now' -Code '<img src=x>' | Should -Be 'Run &lt;img src=x&gt; now'
+            ConvertTo-PostureMarkdownStep -Text 'Run </script> now' -Code '</script>' | Should -Be 'Run &lt;/script&gt; now'
+            # In a table a | would end the cell.
+            ConvertTo-PostureMarkdownText 'Get-X | Set-Y' -As Command | Should -Be '`Get-X | Set-Y`'
+            ConvertTo-PostureMarkdownText 'Get-X | Set-Y' -As TableCommand | Should -Be 'Get-X \| Set-Y'
+            ConvertTo-PostureMarkdownText 'Import-PostureEvidence -Path <the folder the script wrote>' -As TableCommand | Should -Be '`Import-PostureEvidence -Path <the folder the script wrote>`'
+        }
+    }
+
+    It 'shows them so in a report, the commands that complete an assessment included' {
+        $model = [ordered]@{}; foreach ($k in $script:R.Report.Keys) { $model[$k] = $script:R.Report[$k] }
+        $first = @($model.recommendations.Values | ForEach-Object { $_ } | Where-Object { $_ })[0]
+        $card = [ordered]@{}; foreach ($k in $first.Keys) { $card[$k] = $first[$k] }
+        $card.steps = @('One [step].', 'Run Set-OrganizationConfig -RejectDirectSend $true. It takes a while.'); $card.code = @('Set-OrganizationConfig -RejectDirectSend $true'); $card.why = 'Why ~all is weak.'
+        $model.recommendations = [ordered]@{ 'Foundations' = @($card) }
+        $model.completion = @([ordered]@{ title = 'Active Directory'; note = ''; checks = 3; who = 'w'; where = 'x'; get = "Export-PostureCollector -Kind ActiveDirectory -Run '/audit/run_1'"; bring = 'Nothing to bring back: *it* collects.' })
+        $md = InModuleScope TenantKeep.Posture -Parameters @{ M = $model } { ConvertTo-PostureReportMarkdown -Report $M }
+        $md | Should -Match ('(?m)^2\. Run `' + [regex]::Escape('Set-OrganizationConfig -RejectDirectSend $true') + '`\. It takes a while\.\r?$')
+        $md | Should -Match ('(?m)^1\. ' + [regex]::Escape('One \[step\].') + '\r?$')
+        $md | Should -Match ([regex]::Escape("| ``Export-PostureCollector -Kind ActiveDirectory -Run '/audit/run_1'`` | Nothing to bring back: \*it\* collects. |"))
+        @($script:R.Report.recommendations.Values | ForEach-Object { $_ } | Where-Object { $_ -and -not $_.Contains('code') }).Count | Should -Be 0 -Because 'the model carries what the catalog says is code'
     }
 }
 

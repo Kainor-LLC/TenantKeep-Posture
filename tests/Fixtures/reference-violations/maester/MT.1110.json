@@ -1,0 +1,19 @@
+{
+  "item": "MT.1110",
+  "breaks": "A catalog that has access packages holds an application none of them hands out.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-catalog-resources.json",
+      "path": [
+        "Catalogs",
+        0,
+        "Resources"
+      ],
+      "append": {
+        "DisplayName": "Old plotter",
+        "OriginSystem": "AadApplication",
+        "OriginId": "d7000000-0000-4000-8000-000000000099"
+      }
+    }
+  ]
+}

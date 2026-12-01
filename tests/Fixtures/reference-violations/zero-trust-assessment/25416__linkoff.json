@@ -1,0 +1,20 @@
+{
+  "item": "25416",
+  "breaks": "The link to the cloud firewall policy is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-base"
+        },
+        "Links",
+        {
+          "PolicyId": "fw-1"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "MT.1063",
+  "breaks": "Morgan Fairbanks, who owns the Timesheet Export app registration, has no MFA method registered.",
+  "edits": [
+    {
+      "file": "evidence/05-auth-registration.json",
+      "path": [
+        {
+          "UserPrincipalName": "morgan.fairbanks@fernquill.example"
+        },
+        "IsMfaRegistered"
+      ],
+      "set": false
+    }
+  ]
+}

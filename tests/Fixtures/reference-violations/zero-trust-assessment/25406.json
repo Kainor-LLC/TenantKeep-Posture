@@ -1,0 +1,16 @@
+{
+  "item": "25406",
+  "breaks": "The Internet profile is on, asks for an assignment, and nobody is assigned.",
+  "edits": [
+    {
+      "file": "evidence/gsa-01-forwarding-profiles.json",
+      "path": [
+        {
+          "TrafficForwardingType": "internet"
+        },
+        "Assigned"
+      ],
+      "set": false
+    }
+  ]
+}

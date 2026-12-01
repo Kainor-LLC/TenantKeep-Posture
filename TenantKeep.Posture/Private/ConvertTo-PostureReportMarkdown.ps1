@@ -13,7 +13,7 @@ function ConvertTo-PostureReportMarkdown {
     $ErrorActionPreference = 'Stop'
     $sb = [System.Text.StringBuilder]::new()
     $line = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
-    # Every value from the model is written through one of these four, which ConvertTo-PostureMarkdownText says in
+    # Every value from the model is written through one of these, which ConvertTo-PostureMarkdownText says in
     # full. Names, descriptions and error messages come from the tenant (a guest chooses their own display name), so
     # each shows as the text it is: no tag, link, image, struck-through text or code is ever made of it, and the
     # operator's home folder is written as ~. $enc is text; $esc also keeps a value on one line and inside its table
@@ -22,6 +22,8 @@ function ConvertTo-PostureReportMarkdown {
     $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
     $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
     $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
+    # A step or a narrative of the catalog, with the commands and patterns its check lists written as code.
+    $step = { param([object] $Text, [object] $Card) ConvertTo-PostureMarkdownStep -Text ([string]$Text) -Code @($(if ($Card.Contains('code')) { $Card['code'] })) }
     $url = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Url }
     $effortWord = @{ S = 'quick fix'; M = 'planned change'; L = 'project' }
     $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
@@ -71,7 +73,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line '### Copilot readiness'
         & $line
         if ($cp.blocked) { & $line "**Blocked.** $(@($cp.blockedBy).Count) hard gate(s) not passed: $(@($cp.blockedBy | ForEach-Object { "$(& $esc $_.code) $(& $esc $_.title) ($(& $esc $_.status))" }) -join '; ')." }
-        else { & $line "**Readiness $(& $esc (& $num $cp.readinessPct '%')).** Every hard gate passes; $($cp.passed) of $($cp.evaluated) evaluated gates pass." }
+        else { & $line "**Readiness $(& $esc (& $num $cp.readinessPct '%')).** $(& $esc $cp.standing)" }
         & $line
         & $table @('Gate', 'Hard', 'Status', 'Title') @($cp.gates | ForEach-Object { , @($_.code, $(if ($_.hard) { 'yes' } else { '' }), $_.status, $_.title) })
         if (@($cp.notEvaluated).Count -gt 0) { & $line "Not evaluated: $(@($cp.notEvaluated | ForEach-Object { "$(& $esc $_.code) ($(& $esc $_.reason))" }) -join '; ')."; & $line }
@@ -111,7 +113,12 @@ function ConvertTo-PostureReportMarkdown {
         & $line
         & $line "$(@($r.completion).Count) piece$(if (@($r.completion).Count -ne 1) { 's are' } else { ' is' }) not in this run. The checks that wait for each say not evaluated."
         & $line
-        & $table @('What is missing', 'Checks waiting', 'Who', 'Where', 'Command', 'Then') @(foreach ($t in $r.completion) { , @($(if ($t.note) { "$($t.title) ($($t.note))" } else { $t.title }), $(if ($null -ne $t.checks) { [string]$t.checks } else { '' }), $t.who, $t.where, $t.get, $t.bring) })
+        # A command is written as code; the sentences beside them (Save the CSV in ...) as text.
+        $todoCell = { param([string] $Text) ConvertTo-PostureMarkdownText $Text -As $(if ($Text -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { 'TableCommand' } else { 'Cell' }) }
+        & $line '| What is missing | Checks waiting | Who | Where | Command | Then |'
+        & $line '|---|---|---|---|---|---|'
+        foreach ($t in $r.completion) { & $line "| $(& $esc $(if ($t.note) { "$($t.title) ($($t.note))" } else { $t.title })) | $(if ($null -ne $t.checks) { & $esc $t.checks }) | $(& $esc $t.who) | $(& $esc $t.where) | $(& $todoCell $t.get) | $(& $todoCell $t.bring) |" }
+        & $line
     }
     & $line '## Domain scorecards'
     & $line
@@ -156,7 +163,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line
         $planEntry = {
             param($p)
-            $waits = @($p.waitsOn | ForEach-Object { $(if ($_.kind -eq 'needs') { 'needs ' } else { 'better after ' }) + $_.name + $(if ($_.state -eq 'done') { ' (in place)' } elseif ($_.state -eq 'unknown') { ' (not judged, check it first)' }) }) -join '; '
+            $waits = @($p.waitsOn | ForEach-Object { $(if ($_.kind -eq 'needs') { 'needs ' } else { 'better after ' }) + $_.name + $(if ($_.state -eq 'done') { ' (done or covered)' } elseif ($_.state -eq 'unknown') { ' (not judged, check it first)' }) }) -join '; '
             "- **$(& $esc $p.name)**$(if ($p.risk -and -not $p.improvementsOnly) { " ($(& $esc $p.risk))" }): $(& $esc $p.toFix) to $(if ($p.improvementsOnly) { 'do' } else { 'fix' }) ($(@($p.checks | ForEach-Object { & $esc $_.id }) -join ', '))$(if ($waits) { '; ' + (& $esc $waits) })"
         }
         foreach ($col in $r.plan.columns) {
@@ -198,10 +205,10 @@ function ConvertTo-PostureReportMarkdown {
             $found = @(@($x.observed.Keys | ForEach-Object { "$(if ($lf.facts.Contains($_)) { $lf.facts[$_] } else { $_ }): $(if ($x.observed[$_] -is [bool]) { if ($x.observed[$_]) { 'yes' } else { 'no' } } else { $x.observed[$_] })" }) + @($(if ($x.thresholds) { $x.thresholds.Keys | ForEach-Object { "$(if ($lf.thresholds.Contains($_)) { $lf.thresholds[$_] } else { "threshold $_" }): $(if ($null -eq $x.thresholds[$_]) { 'not set' } else { $x.thresholds[$_] })" } })))
             if ($x.reason) { & $line "Found: $(& $esc $x.reason)"; & $line }
             if ($found.Count) { & $line "Values: $(& $esc ($found -join '; '))"; & $line }
-            & $line "Why it matters: $(& $esc $x.why)"
+            & $line "Why it matters: $(& $step $x.why $x)"
             & $line
-            if (@($x.steps).Count -gt 1) { $n = 0; foreach ($st in $x.steps) { $n++; & $line "$n. $(& $esc $st)" } }
-            else { & $line (& $esc $x.remediation) }
+            if (@($x.steps).Count -gt 1) { $n = 0; foreach ($st in $x.steps) { $n++; & $line "$n. $(& $step $st $x)" } }
+            else { & $line (& $step $x.remediation $x) }
             & $line
             if ($x.userImpact) { & $line "What users notice ($(& $esc $x.userImpact['level'])): $(& $esc $x.userImpact['text'])"; & $line }
             if ($x.Contains('attack') -and @($x.attack).Count) { & $line "MITRE ATT&CK: $(@($x.attack | ForEach-Object { "[$(& $esc $_.id)]($(& $url $_.url)) $(& $esc $_.name)" }) -join '; ')"; & $line }
@@ -267,7 +274,7 @@ function ConvertTo-PostureReportMarkdown {
     & $line '## Conditional Access'
     & $line
     $caMissing = @($(if ($r.Contains('caMissing')) { $r.caMissing }))
-    if (-not $r.ca -and $caMissing.Count) { & $line "The Conditional Access snapshot in this run is incomplete: $(& $esc ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; Resume-PostureRun -Collector Entra takes the snapshot again."; & $line }
+    if (-not $r.ca -and $caMissing.Count) { & $line "The Conditional Access snapshot in this run is incomplete: $(& $esc ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; $(& $code $(if ($r.Contains('caResume')) { $r.caResume } else { Get-PostureResumeCommand -Collector Entra })) takes the snapshot again."; & $line }
     elseif (-not $r.ca) { & $line 'No Conditional Access snapshot in the evidence folder.'; & $line }
     else {
         & $line "$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation is in ca-document.html next to the snapshot."
@@ -286,7 +293,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line 'Reference numbers only; the framework text is not reproduced. Each row lists the checks that map to the group or control, with their results. The crosswalk is not the result of the framework''s own assessment, and some checks hold a lighter bar than the control they map to.'
         & $line
         foreach ($e in $r.crosswalk.entries) {
-            & $line "### $(& $esc $e.name) ($($e.pass) pass, $($e.fail) fail)"
+            & $line "### $(& $esc $e.name) ($($e.pass) pass, $($e.covered) covered by another product, $($e.accepted) accepted, $($e.fail) fail)"
             & $line
             if (@($e.checks).Count -eq 0) { & $line 'No check maps here yet.'; & $line; continue }
             & $table @('Reference', 'Check', 'Status', 'Severity') @($e.checks | ForEach-Object { , @($_.reference, "$($_.id) $($_.title)", $_.status, $_.severity) })

@@ -1,0 +1,34 @@
+{
+  "item": "EIDSCA.AS04",
+  "breaks": "SMS is on for one group, and that group may use a text message to sign in (isUsableForSignIn true on its target).",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "state"
+      ],
+      "set": "enabled"
+    },
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "includeTargets"
+      ],
+      "set": [
+        {
+          "targetType": "group",
+          "id": "22222222-2222-2222-2222-222222222202",
+          "isUsableForSignIn": true
+        }
+      ]
+    }
+  ]
+}

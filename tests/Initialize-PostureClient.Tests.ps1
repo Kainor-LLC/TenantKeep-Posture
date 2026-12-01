@@ -76,14 +76,22 @@ Describe 'Initialize-PostureClient' {
         BeforeEach { InModuleScope TenantKeep.Posture { $script:PostureSession = $null } }
         AfterAll { InModuleScope TenantKeep.Posture { $script:PostureSession = $null } }
 
-        It 'takes the licence''s tenant when no sign-in says which tenant the domain is, and says so' {
+        It 'refuses a licence and a domain no sign-in matches to it, says what to do, and writes nothing' {
             $target = Join-Path $script:Root 'clients' 'domain-licence'
-            $r = Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId 'contoso.onmicrosoft.com' -PassThru -WarningVariable said 3>$null
-            $r.Licence.Valid | Should -BeTrue -Because $r.Licence.Reason
-            $r.TenantId | Should -Be $script:Tenant
-            $r.Next | Should -Be "Start-PostureRun -Client '$target' -TenantId $($script:Tenant)"
-            (Get-Content -Raw (Join-Path $target 'profile.json') | ConvertFrom-Json -AsHashtable).tenantId | Should -Be $script:Tenant
-            "$said" | Should -Match ([regex]::Escape($script:Tenant)) -Because 'the admin is told which tenant the folder is now for, since the domain could not be matched'
+            $said = $(try { $null = Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId 'contoso.onmicrosoft.com' -PassThru 3>$null; '' } catch { [string]$_.Exception.Message })
+            $said | Should -Match ([regex]::Escape("is for tenant $($script:Tenant)"))
+            $said | Should -Match 'Connect-PostureSession -TenantId contoso\.onmicrosoft\.com'
+            $said | Should -Match ([regex]::Escape("-TenantId $($script:Tenant)"))
+            $target | Should -Not -Exist
+            # Either thing it says to do works.
+            (Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId $script:Tenant -PassThru).TenantId | Should -Be $script:Tenant
+        }
+
+        It 'refuses a domain that is not the tenant signed in to' {
+            InModuleScope TenantKeep.Posture -Parameters @{ T = $script:Tenant } { $script:PostureSession = @{ tenantId = $T; tenantName = 'contoso' } }
+            $target = Join-Path $script:Root 'clients' 'domain-fabrikam'
+            { Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId 'fabrikam.onmicrosoft.com' -PassThru 3>$null } | Should -Throw '*fabrikam.onmicrosoft.com*'
+            $target | Should -Not -Exist
         }
 
         It 'matches the domain to the signed-in tenant, in any case, and then refuses a licence for another tenant' {

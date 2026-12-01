@@ -1,0 +1,19 @@
+{
+  "item": "27000",
+  "breaks": "The web filtering policy that applies does not name Hacking.",
+  "edits": [
+    {
+      "file": "evidence/gsa-05-filtering-policies.json",
+      "path": [
+        {
+          "Id": "wf-1"
+        },
+        "WebCategories"
+      ],
+      "set": [
+        "CriminalActivity",
+        "IllegalSoftware"
+      ]
+    }
+  ]
+}

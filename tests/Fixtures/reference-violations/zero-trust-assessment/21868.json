@@ -1,0 +1,16 @@
+{
+  "item": "21868",
+  "breaks": "A guest owns an app registration.",
+  "edits": [
+    {
+      "file": "evidence/10-app-registration-owners.json",
+      "path": [
+        {
+          "DisplayName": "Timesheet Export"
+        },
+        "OwnerIds"
+      ],
+      "set": "c2000000-0001-4001-8007-00009e3779b1"
+    }
+  ]
+}

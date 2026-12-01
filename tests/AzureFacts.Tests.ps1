@@ -2,7 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # Get-PostureAzureFact on evidence written here, one case at a time: orphaned role assignments (AZ-015), delete locks
-# on vaults (AZ-007), orphaned resources (AZ-010) and the Front Door web application firewall (AZ-035, AZ-036).
+# on vaults (AZ-007), orphaned resources (AZ-010) and the web application firewalls (AZ-034 to AZ-036, AZ-053).
 # Every value is made up.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
@@ -21,10 +21,11 @@ BeforeAll {
     }
     $script:Azure = { param([string] $Folder) InModuleScope TenantKeep.Posture -Parameters @{ E = $Folder } { param($E) Get-PostureAzureFact -Evidence $E -OrgProfile @{} -Thresholds @{} } }
     $script:Judge = {
-        param([string] $Folder)
+        param([string] $Folder, [hashtable] $ThirdParty)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $pf = Join-Path $Folder 'profile.json'
-        '{ "version": 1, "azure": "workloads" }' | Set-Content -LiteralPath $pf
+        $answers = @{ version = 1; azure = 'workloads' }; if ($ThirdParty) { $answers.thirdParty = $ThirdParty }
+        $answers | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $pf
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $Folder -Domain azure -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }; $by
     }
 }
@@ -125,24 +126,64 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
             param([string] $Sku, [hashtable] $Set = @{})
             $p = [ordered]@{
                 Kind = 'FrontDoor'; Name = 'fd-edge'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-edge'; Sku = $Sku; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true
-                DefaultRuleSet = ($Sku -ne 'Standard_AzureFrontDoor'); BotRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); HttpDdosRuleSet = $false; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1
+                DefaultRuleSet = ($Sku -ne 'Standard_AzureFrontDoor'); BotRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); HttpDdosRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1
             }
             foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }
             $p
         }
     }
 
-    It 'can pass on the Standard tier, which offers no managed rule sets, and says what it judged there' {
+    It 'gives no answer on the Standard tier, which cannot run the default rules, when nothing else fails' {
         $f = & $script:Folder 'fd-standard'
         & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor'))
         $by = & $script:Judge $f
-        $by['AZ-035'].status | Should -Be 'pass' -Because 'Standard has no default rule set to assign'
+        $by['AZ-035'].status | Should -Be 'notEvaluated' -Because 'Standard has no default rule set to assign, and the title asks for it'
         $by['AZ-035'].reason | Should -Match 'Standard tier'
-        $by['AZ-035'].judgedOnPart | Should -BeNullOrEmpty -Because 'every policy was read; the tier decides what there is to judge, which is not an answer on part of the data'
-        $by['AZ-036'].status | Should -Be 'pass' -Because 'bot protection is Premium only'
+        $by['AZ-035'].reason | Should -Match 'fd-edge'
+        (& $script:Azure $f).facts.frontDoorWafBasicGaps | Should -BeNullOrEmpty
+        $by['AZ-036'].status | Should -Be 'notEvaluated' -Because 'Microsoft offers bot protection and both challenges on Premium only, and the title asks for a defence against bots'
+        $by['AZ-036'].reason | Should -Match 'Standard tier'
+        $by['AZ-036'].reason | Should -Match 'fd-edge'
+        (& $script:Azure $f).facts.frontDoorWafFloodGaps | Should -BeNullOrEmpty
+        # Beside a Premium policy that has everything, the Standard one still leaves no answer.
+        $m = & $script:Folder 'fd-mixed'
+        & $script:Write $m 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor'), (& $script:Waf 'Standard_AzureFrontDoor' @{ Name = 'fd-small' }))
+        $both = & $script:Judge $m
+        foreach ($mixed in $both['AZ-035'], $both['AZ-036']) {
+            $mixed.status | Should -Be 'notEvaluated'
+            $mixed.reason | Should -Match 'fd-small'
+            $mixed.reason | Should -Not -Match 'fd-edge'
+        }
     }
 
-    It 'can pass on Premium without an HTTP DDoS rule set, which Front Door does not offer' {
+    It 'still fails a Standard policy on what it can do, and any policy beside one' {
+        foreach ($set in @{ RequestBodyCheck = $false }, @{ Mode = 'Detection' }, @{ State = 'Disabled' }) {
+            $f = & $script:Folder "fd-standard-$(@($set.get_Keys())[0])"
+            & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' $set))
+            $r = (& $script:Judge $f)['AZ-035']
+            $r.status | Should -Be 'fail' -Because "$(@($set.get_Keys())[0]) is wrong on any tier"
+            $r.reason | Should -Match 'Standard tier'
+            $r.judgedOnPart | Should -BeNullOrEmpty
+            $r.affected[0].detail | Should -Not -Match 'default rule set'
+        }
+        $g = & $script:Folder 'fd-mixed-gap'
+        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ DefaultRuleSet = $false }), (& $script:Waf 'Standard_AzureFrontDoor' @{ Name = 'fd-small' }))
+        $r = (& $script:Judge $g)['AZ-035']
+        $r.status | Should -Be 'fail'
+        @($r.affected.name) | Should -Be @('fd-edge')
+        # A Standard policy that does not say something it can do: the ordinary no answer, not the tier's.
+        $h = & $script:Folder 'fd-standard-unsaid'
+        $p = & $script:Waf 'Standard_AzureFrontDoor'; $p.Remove('RequestBodyCheck')
+        & $script:Write $h 'az-19-waf-policies' @(, $p)
+        (& $script:Judge $h)['AZ-035'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'holds Premium to the HTTP DDoS rule set, which no other Front Door tier offers' {
+        $n = & $script:Folder 'fd-premium-no-ddos'
+        & $script:Write $n 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ HttpDdosRuleSet = $false }), (& $script:Waf 'Classic_AzureFrontDoor' @{ Name = 'fd-classic'; HttpDdosRuleSet = $false }))
+        $r = (& $script:Judge $n)['AZ-036']
+        $r.status | Should -Be 'fail'
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('fd-edge: no HTTP DDoS rule set, Prod (sub-1)')
         $f = & $script:Folder 'fd-premium'
         & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor'))
         $by = & $script:Judge $f
@@ -158,9 +199,35 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
         $by['AZ-035'].affected[0].detail | Should -Match '^no default rule set,'
         $by['AZ-036'].status | Should -Be 'fail'
         $by['AZ-036'].affected[0].detail | Should -Match '^no bot protection rule set,'
-        $g = & $script:Folder 'fd-standard-gaps'
-        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' @{ CaptchaRules = 0 }))
+        $g = & $script:Folder 'fd-premium-captcha'
+        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ CaptchaRules = 0 }))
         (& $script:Judge $g)['AZ-036'].affected[0].detail | Should -Match '^no CAPTCHA rule,' -Because 'the remediation asks for a JavaScript challenge rule and a CAPTCHA rule'
+    }
+
+    It 'holds Standard to the rate limit rule alone, the one of the four it offers' {
+        # Microsoft's pages, read 2026-11-30: custom rules only on Standard, and the JavaScript challenge and CAPTCHA
+        # actions on Premium only.
+        $g = & $script:Folder 'fd-standard-gaps'
+        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' @{ CaptchaRules = 0; ChallengeRules = 0 }))
+        (& $script:Judge $g)['AZ-036'].status | Should -Be 'notEvaluated'
+        $h = & $script:Folder 'fd-standard-norate'
+        & $script:Write $h 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' @{ CaptchaRules = 0; ChallengeRules = 0; RateLimitRules = 0 }))
+        $r = (& $script:Judge $h)['AZ-036']
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Match '^no rate limit rule, '
+        $r.reason | Should -Match 'Standard tier'
+        $r.judgedOnPart | Should -BeNullOrEmpty
+        # What it cannot have need not be said; what it can, must.
+        $p = & $script:Waf 'Standard_AzureFrontDoor'; $p.Remove('CaptchaRules'); $p.Remove('ChallengeRules'); $p['RateLimitRules'] = 0
+        $k = & $script:Folder 'fd-standard-nochallenge'
+        & $script:Write $k 'az-19-waf-policies' @(, $p)
+        (& $script:Judge $k)['AZ-036'].status | Should -Be 'fail'
+        $q = & $script:Waf 'Standard_AzureFrontDoor'; $q.Remove('RateLimitRules')
+        $l = & $script:Folder 'fd-standard-ratenotsaid'
+        & $script:Write $l 'az-19-waf-policies' @(, $q)
+        $r = (& $script:Judge $l)['AZ-036']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Not -Match 'Nothing else is wrong'
     }
 
     It 'has no answer on a rule set that depends on the tier when the policy does not say its tier' {
@@ -171,10 +238,155 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
         $r.facts.frontDoorWafFloodGaps | Should -BeNullOrEmpty
         # With the rule sets there, the tier does not matter.
         $g = & $script:Folder 'fd-no-tier-full'
-        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf '' @{ DefaultRuleSet = $true; BotRuleSet = $true }))
+        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf '' @{ DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true }))
         $s = & $script:Azure $g
         $s.facts.frontDoorWafBasicGaps | Should -Be 0
         $s.facts.frontDoorWafFloodGaps | Should -Be 0
+    }
+}
+
+Describe 'Web application firewalls that are off or only watching (AZ-034, AZ-036)' {
+    BeforeAll {
+        $script:FrontDoor = [ordered]@{ Kind = 'FrontDoor'; Name = 'fd-edge'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-edge'; Sku = 'Standard_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $false; BotRuleSet = $false; HttpDdosRuleSet = $false; HttpDdosRulesOff = 0; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1; FrontDoorProfiles = @() }
+        $script:Gateway = [ordered]@{ Kind = 'ApplicationGateway'; Name = 'waf-shop'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-web'; Sku = ''; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true; HttpDdosRulesOff = 0; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 0; FrontDoorProfiles = @() }
+        $script:JudgeWaf = {
+            param([string] $Name, [System.Collections.IDictionary[]] $Row, [string] $Id)
+            $f = & $script:Folder $Name
+            & $script:Write $f 'az-19-waf-policies' @($Row)
+            (& $script:Judge $f)[$Id]
+        }
+        $script:With = { param($Base, [hashtable] $Set, [string[]] $Without = @()) $p = [ordered]@{}; foreach ($k in $Base.get_Keys()) { $p[$k] = $Base[$k] }; foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }; foreach ($k in $Without) { $p.Remove($k) }; $p }
+    }
+
+    It 'passes a gateway policy with everything on, and fails <Breaks> (Zero Trust <Item>)' -ForEach @(
+        @{ Item = '26882'; Breaks = 'a policy that is off'; Set = @{ State = 'Disabled' }; Detail = 'the policy is off, Prod (sub-1)' }
+        @{ Item = '27016'; Breaks = 'a policy in Detection'; Set = @{ Mode = 'Detection' }; Detail = 'mode Detection, Prod (sub-1)' }
+        @{ Item = '26882'; Breaks = 'no bot protection'; Set = @{ BotRuleSet = $false }; Detail = 'no bot protection rule set, Prod (sub-1)' }
+        @{ Item = '27015'; Breaks = 'no HTTP DDoS rule set'; Set = @{ HttpDdosRuleSet = $false }; Detail = 'no HTTP DDoS rule set, Prod (sub-1)' }
+        @{ Item = '27015'; Breaks = 'every rule of the HTTP DDoS rule set turned off'; Set = @{ HttpDdosRulesOff = 2 }; Detail = 'every rule of the HTTP DDoS rule set turned off, Prod (sub-1)' }
+        @{ Item = '27016'; Breaks = 'no rate limit rule'; Set = @{ RateLimitRules = 0 }; Detail = 'no rate limit rule, Prod (sub-1)' }
+        @{ Item = '27017'; Breaks = 'no JavaScript challenge'; Set = @{ ChallengeRules = 0 }; Detail = 'no JavaScript challenge rule, Prod (sub-1)' }
+    ) {
+        (& $script:JudgeWaf 'agw-good' @($script:Gateway) 'AZ-034').status | Should -Be 'pass'
+        $r = & $script:JudgeWaf "agw-$(@($Set.get_Keys())[0])-$Item" @((& $script:With $script:Gateway $Set)) 'AZ-034'
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Be $Detail
+    }
+
+    It 'fails a Front Door policy, Standard included, that is off, in Detection or without a rate limit rule (Zero Trust 27018)' {
+        $premium = & $script:With $script:FrontDoor @{ Sku = 'Premium_AzureFrontDoor'; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true }
+        (& $script:JudgeWaf 'fdp-good' @($premium) 'AZ-036').status | Should -Be 'pass'
+        (& $script:JudgeWaf 'fds-good' @($script:FrontDoor) 'AZ-036').status | Should -Be 'notEvaluated' -Because 'Standard offers no defence against bots, so nothing wrong there is no pass'
+        foreach ($set in @{ State = 'Disabled' }, @{ Mode = 'Detection' }, @{ RateLimitRules = 0 }) {
+            $name = @($set.get_Keys())[0]
+            (& $script:JudgeWaf "fdp-$name" @((& $script:With $premium $set)) 'AZ-036').status | Should -Be 'fail' -Because $name
+            $r = & $script:JudgeWaf "fds-$name" @((& $script:With $script:FrontDoor $set)) 'AZ-036'
+            $r.status | Should -Be 'fail' -Because $name
+            $r.reason | Should -Match 'Standard tier.*state, mode and rate limit rule only'
+            $r.affected[0].detail | Should -Not -Match ';'
+        }
+    }
+
+    It 'has no answer on <_> that a Front Door policy does not say, and still fails on a gap that is seen' -ForEach 'State', 'Mode', 'BotRuleSet', 'HttpDdosRuleSet', 'RateLimitRules', 'ChallengeRules', 'CaptchaRules' {
+        $premium = & $script:With $script:FrontDoor @{ Sku = 'Premium_AzureFrontDoor'; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true }
+        (& $script:JudgeWaf "fdp-no-$_" @((& $script:With $premium @{} @($_))) 'AZ-036').status | Should -Be 'notEvaluated'
+        $other = $(if ($_ -eq 'RateLimitRules') { @{ BotRuleSet = $false } } else { @{ RateLimitRules = 0 } })
+        (& $script:JudgeWaf "fdp-no-$_-gap" @((& $script:With $premium $other @($_))) 'AZ-036').status | Should -Be 'fail'
+        # Standard: what it cannot have need not be said, and the tier's no answer says all is well only when all it can do was read.
+        $r = & $script:JudgeWaf "fds-no-$_" @((& $script:With $script:FrontDoor @{} @($_))) 'AZ-036'
+        $r.status | Should -Be 'notEvaluated'
+        if ($_ -in 'State', 'Mode', 'RateLimitRules') { $r.reason | Should -Not -Match 'Nothing else is wrong' }
+    }
+
+    It 'has no answer on <_> that is not there, and still fails on a gap that is' -ForEach 'State', 'Mode', 'BotRuleSet', 'HttpDdosRuleSet', 'HttpDdosRulesOff', 'RateLimitRules', 'ChallengeRules' {
+        (& $script:JudgeWaf "agw-no-$_" @((& $script:With $script:Gateway @{} @($_))) 'AZ-034').status | Should -Be 'notEvaluated'
+        $other = $(if ($_ -eq 'RateLimitRules') { @{ BotRuleSet = $false } } else { @{ RateLimitRules = 0 } })
+        $r = & $script:JudgeWaf "agw-no-$_-gap" @((& $script:With $script:Gateway $other @($_))) 'AZ-034'
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Not -Match ';' -Because 'what is not known is not listed as a gap'
+    }
+
+    It 'passes a policy with one rule of the HTTP DDoS rule set turned off, and says so as a heads-up, on a fail too' {
+        (& $script:JudgeWaf 'agw-all-on' @($script:Gateway) 'AZ-034').reason | Should -BeNullOrEmpty
+        $one = & $script:With $script:Gateway @{ HttpDdosRulesOff = 1 }
+        $r = & $script:JudgeWaf 'agw-one-off' @($one) 'AZ-034'
+        $r.status | Should -Be 'pass' -Because 'Microsoft''s 27015 fails only a set with every rule off'
+        $r.reason | Should -Match '^Heads-up: 1 policy has one rule of the HTTP DDoS rule set turned off'
+        $r = & $script:JudgeWaf 'agw-one-off-gap' @((& $script:With $one @{ RateLimitRules = 0 })) 'AZ-034'
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Be 'no rate limit rule, Prod (sub-1)'
+        $r.reason | Should -Match 'Heads-up: 1 policy has one rule'
+        $r.reason | Should -Not -Match 'waf-shop'
+        (& $script:JudgeWaf 'agw-two-off' @($one, (& $script:With $one @{ Name = 'waf-two' })) 'AZ-034').reason | Should -Match 'Heads-up: 2 policies have one rule'
+        (& $script:JudgeWaf 'agw-one-off-unknown' @((& $script:With $one @{} @('RateLimitRules'))) 'AZ-034').status | Should -Be 'notEvaluated'
+    }
+
+    It 'asks about the rules turned off only where the policy has the HTTP DDoS rule set' {
+        $r = & $script:JudgeWaf 'agw-old' @((& $script:With $script:Gateway @{ HttpDdosRuleSet = $false } @('HttpDdosRulesOff'))) 'AZ-034'
+        $r.status | Should -Be 'fail' -Because 'evidence from before the count still shows that the rule set is missing'
+    }
+}
+
+Describe 'A WAF that stops bots in front of every Front Door Premium profile (AZ-053, Zero Trust 26884)' {
+    BeforeAll {
+        $script:ProfileId = '/subscriptions/sub-1/resourcegroups/rg-edge/providers/microsoft.cdn/profiles/fd1'
+        $script:EdgeWaf = {
+            param([hashtable] $Set = @{}, [string[]] $Without = @())
+            $p = [ordered]@{ Kind = 'FrontDoor'; Name = 'fd-edge'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-edge'; Sku = 'Premium_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true; HttpDdosRulesOff = 0; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1; FrontDoorProfiles = @($script:ProfileId) }
+            foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }
+            foreach ($k in $Without) { $p.Remove($k) }
+            $p
+        }
+        $script:FrontDoorProfile = { param([string] $Name = 'fd1', [string] $Sku = 'Premium_AzureFrontDoor') [ordered]@{ Name = $Name; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-edge'; Sku = $Sku; Id = "/subscriptions/sub-1/resourceGroups/rg-edge/providers/Microsoft.Cdn/profiles/$Name" } }
+        $script:JudgeEdge = {
+            param([string] $Name, $Profiles, $Waf)
+            $f = & $script:Folder $Name
+            if ($null -ne $Profiles) { & $script:Write $f 'az-23-front-door-profiles' @($Profiles) }
+            if ($null -ne $Waf) { & $script:Write $f 'az-19-waf-policies' @($Waf) }
+            (& $script:Judge $f)['AZ-053']
+        }
+    }
+
+    It 'passes a Premium profile with a working policy attached, whatever the case of its id' {
+        (& $script:JudgeEdge 'edge-good' (& $script:FrontDoorProfile) (& $script:EdgeWaf)).status | Should -Be 'pass'
+        (& $script:JudgeEdge 'edge-two' (& $script:FrontDoorProfile) @((& $script:EdgeWaf @{ Name = 'fd-watch'; Mode = 'Detection' }), (& $script:EdgeWaf))).status | Should -Be 'pass' -Because 'one working policy on the profile is what Microsoft''s test asks'
+    }
+
+    It 'fails a Premium profile <Because>' -ForEach @(
+        @{ Because = 'whose policy is off'; Set = @{ State = 'Disabled' } }
+        @{ Because = 'whose policy only detects'; Set = @{ Mode = 'Detection' } }
+        @{ Because = 'whose policy has no bot protection'; Set = @{ BotRuleSet = $false } }
+        @{ Because = 'whose policy is on the Standard tier'; Set = @{ Sku = 'Standard_AzureFrontDoor' } }
+        @{ Because = 'that no policy is attached to'; Set = @{ FrontDoorProfiles = @() } }
+    ) {
+        $r = & $script:JudgeEdge "edge-$(@($Set.get_Keys())[0])" (& $script:FrontDoorProfile) (& $script:EdgeWaf $Set)
+        $r.status | Should -Be 'fail'
+        @($r.affected.name) | Should -Be @('fd1')
+    }
+
+    It 'fails a Premium profile in a tenant with no WAF policy at all, where AZ-036 has nothing to judge' {
+        $f = & $script:Folder 'edge-none'
+        & $script:Write $f 'az-23-front-door-profiles' @((& $script:FrontDoorProfile))
+        & $script:Write $f 'az-19-waf-policies' @()
+        $by = & $script:Judge $f
+        $by['AZ-053'].status | Should -Be 'fail'
+        $by['AZ-053'].affected[0].detail | Should -Match '^no WAF policy attached among those read in the subscriptions' -Because 'a policy in a subscription this run did not read could be attached'
+        $by['AZ-036'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'is not applicable without a Premium profile, and has no answer without either file or the attachment' {
+        (& $script:JudgeEdge 'edge-standard' (& $script:FrontDoorProfile 'fd-small' 'Standard_AzureFrontDoor') @()).status | Should -Be 'notApplicable'
+        (& $script:JudgeEdge 'edge-empty' @() @()).status | Should -Be 'notApplicable'
+        (& $script:JudgeEdge 'edge-no-profiles' $null (& $script:EdgeWaf)).status | Should -Be 'notEvaluated'
+        (& $script:JudgeEdge 'edge-no-waf' (& $script:FrontDoorProfile) $null).status | Should -Be 'notEvaluated'
+        $old = & $script:JudgeEdge 'edge-old' (& $script:FrontDoorProfile) (& $script:EdgeWaf @{} @('FrontDoorProfiles'))
+        $old.status | Should -Be 'notEvaluated'
+        $old.reason | Should -Match 'FrontDoorProfiles'
+        foreach ($name in 'Kind', 'Sku', 'State', 'Mode', 'BotRuleSet') { (& $script:JudgeEdge "edge-no-$name" (& $script:FrontDoorProfile) (& $script:EdgeWaf @{} @($name))).status | Should -Be 'notEvaluated' -Because $name }
+        foreach ($name in 'Id', 'Sku') { $p = & $script:FrontDoorProfile; $p.Remove($name); (& $script:JudgeEdge "edge-profile-no-$name" $p (& $script:EdgeWaf)).status | Should -Be 'notEvaluated' -Because $name }
+        $two = & $script:JudgeEdge 'edge-gap-stands' @((& $script:FrontDoorProfile), (& $script:FrontDoorProfile 'fd2')) (& $script:EdgeWaf @{} @('State'))
+        $two.status | Should -Be 'fail' -Because 'no policy is attached to fd2, whatever the state of the one on fd1'
+        @($two.affected.name) | Should -Be @('fd2')
     }
 }
 
@@ -214,6 +426,34 @@ Describe 'Defender CSPM on every subscription (AZ-051) and Defender for AI Servi
         & $script:Write $g 'az-06-resources-by-type' @()
         (& $script:Azure $g).facts.subscriptionsWithoutDefenderCspm | Should -Be 0 -Because 'the disabled subscription is not judged'
         (& $script:Judge $g)['AZ-051'].status | Should -Be 'pass'
+    }
+
+    It 'is covered by a cloud security posture product the profile names, and AZ-003 and AZ-052 are not' {
+        $f = & $script:TwoSubs 'cspm-vendor'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Free'), (& $script:Plan 'sub-b' 'CloudPosture' 'Free'))
+        & $script:Write $f 'az-06-resources-by-type' @()
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 })
+        $by = & $script:Judge $f @{ cspm = 'Wiz'; edr = 'none' }
+        foreach ($id in 'AZ-051', 'AZ-004') {
+            $by[$id].status | Should -Be 'coveredBy' -Because $id
+            $by[$id].coveredBy | Should -Be 'cspm:Wiz'
+            $by[$id].reason | Should -Match '^Covered by Wiz'
+        }
+        $by['AZ-052'].status | Should -Be 'fail' -Because 'a posture product does not detect attacks on an AI workload'
+        $by['AZ-003'].status | Should -Not -Be 'coveredBy' -Because 'a posture product does not replace workload protection'
+    }
+
+    It 'is not covered by an endpoint product alone, by a posture answer of none, or in a profile written before the category existed' {
+        $f = & $script:TwoSubs 'cspm-edr-alone'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Free'), (& $script:Plan 'sub-b' 'CloudPosture' 'Free'))
+        & $script:Write $f 'az-06-resources-by-type' @()
+        $plain = & $script:Judge $f
+        $plain['AZ-051'].status | Should -Be 'fail'
+        $plain['AZ-051'].severity | Should -Be 'Medium'
+        foreach ($answer in @{ edr = 'CrowdStrike' }, @{ edr = 'CrowdStrike'; cspm = 'none' }, @{ email = 'none'; edr = 'none'; siem = 'Splunk' }) {
+            $by = & $script:Judge $f $answer
+            foreach ($id in 'AZ-051', 'AZ-004') { $by[$id].status | Should -Be $plain[$id].status -Because "$id with $($answer | ConvertTo-Json -Compress)" }
+        }
     }
 
     It 'has no answer on Defender CSPM when a plan row does not say its tier' {

@@ -1,0 +1,16 @@
+{
+  "item": "25416",
+  "breaks": "Every rule of the cloud firewall policy on the baseline profile is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-09-cloud-firewall.json",
+      "path": [
+        {
+          "Id": "fw-1"
+        },
+        "RulesOn"
+      ],
+      "set": 0
+    }
+  ]
+}

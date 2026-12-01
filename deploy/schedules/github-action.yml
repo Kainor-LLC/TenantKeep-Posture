@@ -76,6 +76,8 @@ jobs:
         run: |
           git config user.name "ca-snapshot[bot]"
           git config user.email "ca-snapshot@users.noreply.github.com"
+          # checks.json names the runner's folder, and the next run does not read it: it stays out of the repository.
+          find snapshots -name checks.json -type f -delete
           git add snapshots
           git commit -m "CA snapshot $(date -u +%Y-%m-%dT%H:%MZ)" || echo "nothing to commit"
           git push

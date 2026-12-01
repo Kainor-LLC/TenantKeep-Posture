@@ -1,0 +1,13 @@
+{
+  "item": "35008",
+  "breaks": "The tenant has turned default labels on document libraries off.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "DisableDocumentLibraryDefaultLabeling"
+      ],
+      "set": true
+    }
+  ]
+}

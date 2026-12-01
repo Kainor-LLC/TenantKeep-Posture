@@ -35,12 +35,12 @@ Describe 'Demo tenant' {
 
     It 'leaves unevaluated only what the demo leaves out on purpose' {
         # Azure and Active Directory are not part of it, Global Secure Access is unlicensed, the organisation holds no
-        # Workload Identities licence (CA-026, CA-027), a few Copilot gates wait on an attestation or a report
-        # nobody can collect, and the profile sets none of the targets the organisation chooses (AU-007, DEV-001,
-        # DEV-003, DEV-004).
-        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'OP-007', 'CA-026', 'CA-027', 'AU-007', 'DEV-001', 'DEV-003', 'DEV-004'
+        # Workload Identities licence (CA-026, CA-027), and a few Copilot gates wait on an attestation or a report
+        # nobody can collect.
+        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'ID-073', 'OP-007', 'CA-026', 'CA-027', 'DEV-048'
         $left = @($script:Results | Where-Object { $r = $_; $r['status'] -eq 'notEvaluated' -and -not @($expected | Where-Object { $r['id'] -like $_ }).Count })
         $left | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
+        @($script:Results | Where-Object { [string]$_['reason'] -match '^No target set' }) | Should -BeNullOrEmpty -Because 'the profile sets the targets the organisation chooses'
     }
 
     It 'answers the email checks that read the subscriptions as the demo sets them up' {
@@ -165,10 +165,10 @@ Describe 'The page a reader opens' {
 
     It 'counts the seats someone paid for, names each licence, and keeps the pill beside a wrapped title its own height' {
         $seats = [regex]::Match($script:Page, '<h4>Seats Assigned</h4>.{0,9000}?</figure>', 'Singleline').Value
-        $seats | Should -Match '<p class="takeaway">25 paid seats are not assigned to anyone\. One licence Microsoft gives away is left out of the count\.</p>' -Because 'the demo tenant, like most real ones, holds a million free Fabric seats, and they used to be counted as paid'
+        $seats | Should -Match '<p class="takeaway">25 paid seats are not assigned to anyone\. One free licence is left out of the count\.</p>' -Because 'the demo tenant, like most real ones, holds a million free Fabric seats, and they used to be counted as paid'
         $seats | Should -Match '<span class="seat-name">Microsoft 365 E5 <code>SPE_E5</code></span>'
         $seats | Should -Not -Match '<span class="seat-frac">22 of 1000000</span>' -Because 'a licence nobody paid for has no bar'
-        $seats | Should -Match '<td>Microsoft Fabric \(Free\) \(POWER_BI_STANDARD\)</td><td>1000000</td><td>22</td><td>999978</td><td>given away</td>' -Because 'it is still in the table'
+        $seats | Should -Match '<td>Microsoft Fabric \(Free\) \(POWER_BI_STANDARD\)</td><td>1000000</td><td>22</td><td>999978</td><td>free</td>' -Because 'it is still in the table'
         $script:Css | Should -Match '(?m)^\.do-today li \.sev \{ align-self: start; \}'
         $script:Css | Should -Match '(?m)^@media screen and \(max-width: 760px\) \{ th, td \{ min-width: 8\.5em; \} td:has\(\.cmd\) \{ min-width: 20em; \} \}'
     }
@@ -211,8 +211,10 @@ Describe 'The page a reader opens' {
         # A column for each tactic left the short tactics standing beside the long ones with holes under them.
         $attack = [regex]::Match($script:Page, '<section class="view" id="attack">(.*?)</section>', 'Singleline').Groups[1].Value
         $attack | Should -Match '<button type="button" class="fold-toggle" data-fold="details\.attack-tactic" aria-expanded="false">Open all</button>'
-        $tactics = [regex]::Matches($attack, '<details class="attack-tactic" id="attack-([a-z-]+)"><summary><span class="area-name">[^<]+</span><span class="muted tech">TA\d{4}</span><span class="hint">(\d+) of (\d+) covered[^<]*</span></summary><ul>')
+        $tactics = [regex]::Matches($attack, '<details class="attack-tactic" id="attack-([a-z-]+)"><summary><span class="area-name">[^<]+</span><span class="muted tech">TA\d{4}</span><span class="hint">(\d+) of (\d+) done or covered[^<]*</span></summary><ul>')
         $tactics.Count | Should -BeGreaterThan 8
+        $attack | Should -Match 'Done or covered means' -Because 'a technique another product covers is in the same group as one whose checks pass'
+        $attack | Should -Not -Match '>\d+ of \d+ covered<'
         foreach ($t in $tactics) { $attack | Should -Match ('<a class="pillar" href="#attack-' + $t.Groups[1].Value + '">') -Because 'each bar leads to its section' }
         $attack | Should -Not -Match '<details class="attack-tactic"[^>]* open'
         $script:Page | Should -Match "el\.tagName === 'DETAILS'" -Because 'a link to a folded section opens it'

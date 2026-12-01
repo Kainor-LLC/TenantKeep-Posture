@@ -1,0 +1,17 @@
+{
+  "item": "MT.1107",
+  "breaks": "A catalog holds a group that was deleted. Maester looks up each group among a catalog's resources.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-catalog-resources.json",
+      "path": [
+        "Catalogs",
+        0,
+        "Resources",
+        0,
+        "GroupExists"
+      ],
+      "set": false
+    }
+  ]
+}

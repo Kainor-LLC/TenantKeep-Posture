@@ -41,7 +41,7 @@
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
-        "cisa-scuba": "MS.AAD.7.1v1"
+        "cisa-scuba": ""
       },
       "references": {
         "secureScore": [
@@ -59,7 +59,7 @@
     {
       "id": "ID-002",
       "domain": "identity",
-      "title": "No permanent privileged assignments outside break-glass",
+      "title": "No permanent privileged role outside break-glass beyond Global Reader and Security Reader",
       "severityDefault": "High",
       "license": [
         "P2"
@@ -83,7 +83,7 @@
       "affected": "facts.permanentPrivilegedOutsideBreakGlass",
       "remediation": [
         "Convert each permanent privileged assignment listed to a PIM eligible assignment with activation MFA, justification, a maximum duration of eight hours or less, and approval for Global Administrator.",
-        "Keep only the break-glass accounts permanent."
+        "Keep only the break-glass accounts permanent. A permanent Global Reader or Security Reader is not a finding here, but is best made eligible in PIM as well."
       ],
       "effort": "M",
       "category": "fix",
@@ -93,7 +93,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-configure",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
-      "narrative": "A standing privileged role is a standing target. Eligible assignments mean the role exists only for the hours it is activated, every activation is logged with a reason, and an attacker who lands in the account outside that window gets a normal user. This is what Entra ID P2 is for. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
+      "narrative": "A standing privileged role is a standing target. Eligible assignments mean the role exists only for the hours it is activated, every activation is logged with a reason, and an attacker who lands in the account outside that window gets a normal user. This is what Entra ID P2 is for. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed, with two exceptions: a permanent Global Reader or Security Reader does not fail the check, and the result names the accounts as a heads-up. Entra marks both roles privileged, and Microsoft lets both read BitLocker recovery keys, so they are best held through PIM too.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -564,12 +564,17 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/access-reviews-overview",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
-      "narrative": "A guest who has not signed in for months still holds whatever was shared with them, under an identity another organisation controls. Inactive guests are the longest-lived access in most tenants and the least looked at.",
+      "narrative": "A guest who has not signed in for months still holds whatever was shared with them, under an identity another organisation controls. Inactive guests are the longest-lived access in most tenants and the least looked at. A guest counts as inactive when their last interactive sign-in is older than the threshold, or when their last successful sign-in is: Entra records a failed attempt as a sign-in too, so a guest someone keeps trying to get into can look active. Entra has recorded successful sign-ins since December 2023; a guest with none on record, or who has never signed in at all, is judged by the day the account was made.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21858"
+        ]
       },
       "attack": [
         "T1078.004"
@@ -927,18 +932,20 @@
     {
       "id": "ID-021",
       "domain": "identity",
-      "title": "Guest access limited to their own objects",
+      "title": "Guests see only their own directory objects",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "guestAccess": "restricted"
+      },
       "evidence": [
         "02-authorization-policy.json"
       ],
-      "pass": "!facts.guestAccessAsMembers",
+      "pass": "!facts.guestAccessTooOpen",
       "remediation": [
-        "In Entra, External Identities, External collaboration settings, set Guest user access to Guest user access is restricted to properties and memberships of their own directory objects (most restrictive), or at least limited access."
+        "In Entra, External Identities, External collaboration settings, set Guest user access to Guest user access is restricted to properties and memberships of their own directory objects (most restrictive)."
       ],
       "effort": "S",
       "category": "fix",
@@ -948,12 +955,20 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/users/users-restrict-guest-permissions",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/Settings",
-      "narrative": "A guest with the same directory access as members can list every user, group and device, which is reconnaissance for phishing and a map of the organisation. Restricted access is CISA's baseline and breaks nothing guests normally do.",
+      "narrative": "A guest with the same directory access as members can list every user, group and device, which is reconnaissance for phishing and a map of the organisation. Microsoft's default, limited access, still lets a guest look up other users and groups. The most restricted level shows guests only their own objects, which Microsoft's Zero Trust Assessment and Maester ask for, and breaks nothing guests normally do. Under the CISA SCuBA baseline limited access passes too, as CISA's policy allows it.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": "MS.AAD.8.1v1"
+      },
+      "references": {
+        "zeroTrust": [
+          "21792"
+        ],
+        "maester": [
+          "EIDSCA.AP07"
+        ]
       },
       "attack": [
         "T1069.003",
@@ -963,7 +978,7 @@
     {
       "id": "ID-022",
       "domain": "identity",
-      "title": "Outbound guest access to other tenants reviewed",
+      "title": "Outbound access to other tenants blocked by default",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -972,26 +987,32 @@
       "evidence": [
         "02-cross-tenant-access-defaults.json"
       ],
-      "pass": "!facts.crossTenantOutboundDefaultOpen",
+      "pass": "facts.crossTenantOutboundDefaultBlocked",
       "remediation": [
-        "In Entra, External Identities, Cross-tenant access settings, Default settings, review Outbound access settings for B2B collaboration.",
-        "Block the default and allow the partner organisations people work with under Organizational settings, or limit the default to a group.",
-        "If the open default is intended, record it as an accepted risk with the reason."
+        "In Entra, External Identities, Cross-tenant access settings, Default settings, open Outbound access settings.",
+        "On B2B collaboration and on B2B direct connect, set both External users and groups and External applications to Block access for all users and all applications.",
+        "Allow the partner organisations people work with under Organizational settings, each with the users and applications it needs.",
+        "If an open default is intended, record it as an accepted risk with the reason."
       ],
       "effort": "M",
       "category": "improve",
       "userImpact": {
         "level": "medium",
-        "text": "People can accept guest invitations only from the partner organisations allowed; others are refused at sign-in."
+        "text": "People can accept guest invitations, and use shared channels, only with the partner organisations allowed; others are refused at sign-in."
       },
       "learn": "https://learn.microsoft.com/entra/external-id/cross-tenant-access-settings-b2b-collaboration",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/CrossTenantAccessSettings",
-      "narrative": "By default every user can accept a guest invitation to any other Microsoft 365 tenant and take the organisation's files into it under their work identity. Allowing only known partners closes a quiet exfiltration route that data loss prevention does not watch.",
+      "narrative": "By default every user can accept a guest invitation to any other Microsoft 365 tenant and take the organisation's files into it under their work identity. Blocking the default for B2B collaboration and B2B direct connect, and allowing only known partners, closes a quiet exfiltration route that data loss prevention does not watch. A default open to a group, or to some applications, leaves that route open to them, so it fails as Microsoft's Zero Trust Assessment does.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.5.14",
         "cmmc": "AC.L2-3.1.20",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21790"
+        ]
       },
       "attack": [
         "T1537"
@@ -1019,6 +1040,9 @@
         "For each tool listed, open its enterprise application (create it first with New-MgServicePrincipal -AppId <id> if the tenant has none yet), set Assignment required to Yes, and assign a group of the administrators and developers who use it, including the account that runs TenantKeep Posture.",
         "Or block the tools in Conditional Access for everyone except that group; for Azure CLI and Azure PowerShell, blocking Windows Azure Service Management for everyone else does the same.",
         "Note that Restrict access to Microsoft Entra admin center only hides the portal: it does not stop PowerShell or Graph."
+      ],
+      "code": [
+        "New-MgServicePrincipal -AppId <id>"
       ],
       "effort": "S",
       "category": "fix",
@@ -1150,7 +1174,9 @@
       "title": "Handing out a privileged role alerts someone",
       "severityDefault": "Medium",
       "license": [
-        "P2"
+        "P2",
+        "Governance",
+        "EntraSuite"
       ],
       "applicableWhen": {},
       "coveredBy": [],
@@ -1197,7 +1223,9 @@
       "title": "Activating a privileged role alerts someone",
       "severityDefault": "Medium",
       "license": [
-        "P2"
+        "P2",
+        "Governance",
+        "EntraSuite"
       ],
       "applicableWhen": {},
       "coveredBy": [],
@@ -1486,6 +1514,9 @@
         "With Microsoft Graph PowerShell, as a Global Administrator: Update-MgPolicyAuthorizationPolicy -AllowedToSignUpEmailBasedSubscriptions:$false -AllowEmailVerifiedUsersToJoinOrganization:$false",
         "Read the authorization policy back (Get-MgPolicyAuthorizationPolicy) and check both values are False."
       ],
+      "code": [
+        "Update-MgPolicyAuthorizationPolicy -AllowedToSignUpEmailBasedSubscriptions:$false -AllowEmailVerifiedUsersToJoinOrganization:$false"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -1528,6 +1559,9 @@
         "The admin center has no switch for this.",
         "With Microsoft Graph PowerShell, as a Global Administrator: Update-MgPolicyAuthorizationPolicy -AllowedToUseSspr:$false",
         "Make sure at least two administrators can reset each other's passwords, and that the break-glass accounts are tested."
+      ],
+      "code": [
+        "Update-MgPolicyAuthorizationPolicy -AllowedToUseSspr:$false"
       ],
       "effort": "S",
       "category": "improve",
@@ -1574,6 +1608,9 @@
         "In the Entra admin center, open Enterprise apps, Consent and permissions, User consent settings, and check what users may consent to.",
         "Risk-based step-up consent is on unless someone turned it off. To turn it back on with Microsoft Graph PowerShell: Update-MgPolicyAuthorizationPolicy -AllowUserConsentForRiskyApps:$false",
         "If the tenant has a consent settings object, set BlockUserConsentForRiskyApps to true there as well."
+      ],
+      "code": [
+        "Update-MgPolicyAuthorizationPolicy -AllowUserConsentForRiskyApps:$false"
       ],
       "effort": "S",
       "category": "fix",
@@ -1798,6 +1835,9 @@
         "With Microsoft Graph PowerShell, as a Global Administrator: Update-MgPolicyAuthorizationPolicy -BlockMsolPowerShell:$true",
         "Move any script that still loads MSOnline to Microsoft Graph PowerShell first; Microsoft has retired the module."
       ],
+      "code": [
+        "Update-MgPolicyAuthorizationPolicy -BlockMsolPowerShell:$true"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -1812,6 +1852,11 @@
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1185"
+        ]
       },
       "attack": [
         "T1087.004"
@@ -1938,6 +1983,7 @@
       },
       "references": {
         "maester": [
+          "MT.1027",
           "MT.1057"
         ]
       },
@@ -2565,7 +2611,9 @@
       "title": "No privileged role assigned outside PIM",
       "severityDefault": "High",
       "license": [
-        "P2"
+        "P2",
+        "Governance",
+        "EntraSuite"
       ],
       "applicableWhen": {},
       "coveredBy": [],
@@ -2820,6 +2868,709 @@
       "attack": [
         "T1078.004",
         "T1199"
+      ]
+    },
+    {
+      "id": "ID-063",
+      "domain": "identity",
+      "title": "No more than eight Global Administrators, eligible ones counted",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxGlobalAdminsAnyHold": 8
+      },
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
+      ],
+      "evidenceOptional": [
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
+      ],
+      "pass": "facts.globalAdminsAnyHold <= thresholds.maxGlobalAdminsAnyHold",
+      "affected": "facts.globalAdminsAnyHold",
+      "remediation": [
+        "List everyone who holds Global Administrator in Entra, Roles and administrators, Global Administrator, including Eligible assignments and the members of any group that holds the role.",
+        "Remove the role from anyone who does not need it, or give them the narrower role their work needs, such as User Administrator or Exchange Administrator.",
+        "Keep the break-glass accounts and a few named administrators, with the role eligible in PIM rather than permanent."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators who lose Global Administrator use a narrower role for their work, and ask a Global Administrator for the rest."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "An eligible Global Administrator is one activation away from full control of the tenant, so an attacker who takes over the account takes the role with it. ID-001 counts those who hold the role now; this check counts everyone who can hold it: eligible in PIM, through a group, and service principals. Microsoft's Zero Trust Assessment fails more than eight, and so does this check.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21812"
+        ]
+      },
+      "attack": [
+        "T1078.004",
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-064",
+      "domain": "identity",
+      "title": "The legacy Azure AD PowerShell module is blocked",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-service-principals.json"
+      ],
+      "pass": "facts.azureAdPowerShellBlocked",
+      "remediation": [
+        "In Entra, Enterprise applications, find Azure Active Directory PowerShell (application ID 1b730954-1685-4b74-9bfd-dac224a7b894). If it is not there, create it first with Microsoft Graph PowerShell: New-MgServicePrincipal -AppId 1b730954-1685-4b74-9bfd-dac224a7b894",
+        "Under Properties, set Enabled for users to sign in to No.",
+        "Move any script that still loads the AzureAD or AzureADPreview module to Microsoft Graph PowerShell first."
+      ],
+      "code": [
+        "New-MgServicePrincipal -AppId 1b730954-1685-4b74-9bfd-dac224a7b894"
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Nothing changes for users. A script that still uses the AzureAD or AzureADPreview module stops working."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/disable-user-sign-in-portal",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "The AzureAD and AzureADPreview PowerShell modules are retired. While the module's enterprise application is on and open, people in the organisation may still be able to sign in to it and read the directory with it. Turning the application off closes that way in. Where it is on and requires assignment, only those assigned can sign in to it, so the check has no answer: look at who they are, or turn the application off. Microsoft's Zero Trust Assessment also fails a tenant with no such application, so the check asks you to create it and turn it off.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21844"
+        ]
+      },
+      "attack": [
+        "T1059.009",
+        "T1087.004"
+      ]
+    },
+    {
+      "id": "ID-070",
+      "domain": "identity",
+      "title": "Every owner of an app registration has MFA registered",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-app-registration-owners.json",
+        "05-auth-registration.json"
+      ],
+      "pass": "facts.appOwnersWithoutMfa == 0",
+      "affected": "facts.appOwnersWithoutMfa",
+      "remediation": [
+        "For each owner listed, have them register an MFA method now, or take them off the registration if they no longer look after it.",
+        "Prefer a phishing-resistant method such as a passkey for anyone who owns an application, since the owner can add a credential to it.",
+        "Keep owners few: an application that holds wide permissions needs one or two named owners, not a team."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Only the owners listed are asked to register a method; nobody else sees a change."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/overview-assign-app-owners",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+      "narrative": "An owner of an app registration can add a secret or a certificate to it and sign in as the application, with every permission the application holds. An owner whose account has no MFA method is protected by a password alone, so whoever takes that password can do the same. Each owner is looked up in Microsoft's registration report; an owner the report does not list, such as a service principal or a deleted account, is set aside. Only the first 20 owners of a registration can be read, so for a registration with 20 or more, and for one with a user owner whose sign-in name was not given, this check can find a problem but cannot confirm that every owner is covered: it then fails on what it found, or gives no answer.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1063"
+        ]
+      },
+      "attack": [
+        "T1098.001",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-071",
+      "domain": "identity",
+      "title": "No application holding a directory role has an owner",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json",
+        "10-service-principals.json",
+        "10-app-registration-owners.json"
+      ],
+      "evidenceOptional": [
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "pass": "facts.appsWithRolesAndOwners == 0",
+      "affected": "facts.appsWithRolesAndOwners",
+      "remediation": [
+        "For each application listed, remove its owners, on the app registration and on the enterprise application, and leave it to the administrators whose role already covers it.",
+        "If someone must look after the application day to day, ask whether it needs the directory role at all. A Graph permission scoped to what it does, or a role for an administrative unit only, is often enough.",
+        "Check the sign-in and audit logs for credentials added to these applications by their owners."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people. The former owners manage the application through an admin instead."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/overview-assign-app-owners",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+      "narrative": "An application that holds a directory role acts with that role whenever it signs in. Its owners can add a secret or a certificate to it, so each owner can use the role without holding it, outside PIM, approval and the role's own Conditional Access. Every directory role counts here, held, eligible or activated, and owners on either the app registration or the enterprise application. A service principal that holds a role only through a group it belongs to is not counted.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1078"
+        ]
+      },
+      "attack": [
+        "T1098.001",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-072",
+      "domain": "identity",
+      "title": "Only administrators and Guest Inviters can invite guests",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-authorization-policy.json"
+      ],
+      "pass": "!facts.guestInvitesBeyondInviters",
+      "remediation": [
+        "In Entra, External Identities, External collaboration settings, set Guest invite settings to Only users assigned to specific admin roles can invite guest users.",
+        "Give the Guest Inviter role to the people who bring in partners, so they can still invite without a wider admin role.",
+        "Tell members who used to invite guests to ask a Guest Inviter, or to request access through an access package if you use them."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Members can no longer invite guests themselves; they ask a Guest Inviter or an administrator."
+      },
+      "learn": "https://learn.microsoft.com/entra/external-id/external-collaboration-settings-configure",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/Settings",
+      "narrative": "ID-020 stops guests inviting guests. This check goes further: when every member can invite, one phished or careless account can bring anyone into the directory, and nobody whose job it is to vet partners sees it happen. Keeping invitations with administrators and the Guest Inviter role puts each new guest in front of someone who answers for it. Maester (EIDSCA.AP04) and CISA's baseline ask for the same.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.19",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "EIDSCA.AP04"
+        ]
+      },
+      "attack": [
+        "T1136.003"
+      ]
+    },
+    {
+      "id": "ID-073",
+      "domain": "identity",
+      "title": "Every Entra log category Microsoft lists is exported",
+      "severityDefault": "Low",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-09-entra-diagnostic-settings.json"
+      ],
+      "pass": "facts.entraLogCategoriesMissing == 0",
+      "affected": "facts.entraLogCategoriesMissing",
+      "remediation": [
+        "In Entra, Monitoring and health, Diagnostic settings, open the setting that exports your logs, or add one.",
+        "Turn on the categories listed. A category for a feature you do not use, such as Global Secure Access, sends little or nothing.",
+        "Before turning on MicrosoftGraphActivityLogs and the non-interactive sign-ins, check how much data they would add to the workspace: both can be large. A storage account is the usual place to keep them.",
+        "If you choose to leave a category out, record it as an accepted exception."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "An admin setting users never see. The destination stores more data."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/DiagnosticSettings",
+      "narrative": "ID-014 asks that the sign-in and audit logs leave Entra. An attacker with a stolen token or an application's secret shows up in the others: the non-interactive and service principal sign-ins, the risk events, the requests made to Microsoft Graph. Microsoft's Zero Trust Assessment asks for fifteen categories, and this check lists those no diagnostic setting exports. It counts a category sent to any destination, and does not judge how long it is kept.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.15",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21860"
+        ]
+      },
+      "attack": [
+        "T1685.002"
+      ]
+    },
+    {
+      "id": "ID-074",
+      "domain": "identity",
+      "title": "Multitenant app registrations have the app instance property lock on",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-app-registrations.json"
+      ],
+      "pass": "facts.multitenantAppsWithoutLock == 0",
+      "affected": "facts.multitenantAppsWithoutLock",
+      "remediation": [
+        "For each registration listed, ask first whether other organisations need it. If not, set Supported account types to this organisation only.",
+        "If they do, open it in Entra, App registrations, Authentication, App instance property lock, Configure, and turn on Enable property lock with All properties, or with at least the credentials used for verification.",
+        "The lock applies to the copy of the application in every organisation that uses it. Make sure no customer adds a credential of their own to that copy, such as a SAML signing certificate, before locking credentials used for signing."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for the people who sign in. An administrator of another organisation can no longer change the locked properties of their copy."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity-platform/howto-configure-app-instance-property-locks",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+      "narrative": "An application that other organisations can use has a copy of itself, a service principal, in each of them. Without the lock, an administrator there, or an attacker who became one, can add a secret or a certificate to that copy and sign in as your application. With the lock on, the properties it names can only be changed on the registration, which you hold. Only registrations open to other organisations are judged, and only whether the lock is on, not which properties it names.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.10",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21777"
+        ]
+      },
+      "attack": [
+        "T1098.001"
+      ]
+    },
+    {
+      "id": "ID-075",
+      "domain": "identity",
+      "title": "Guests cannot create their own account through a sign-up user flow",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-authentication-flows-policy.json"
+      ],
+      "pass": "!facts.guestSelfServiceSignUp",
+      "remediation": [
+        "In Entra, External Identities, User flows, check whether an application uses a sign-up flow today and who relies on it.",
+        "In External Identities, External collaboration settings, set Enable guest self-service sign up via user flows to No.",
+        "Bring partners in by invitation, or by an access package with an approver, instead. If an application is meant to take sign-ups from the public, move it to an external tenant, or record an exception with its owner."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People from outside can no longer sign themselves up. Guests who already have an account keep it."
+      },
+      "learn": "https://learn.microsoft.com/entra/external-id/external-collaboration-settings-configure",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/CompanyRelationshipsMenuBlade/~/Settings",
+      "narrative": "With this setting on, an application can carry a sign-up page that gives anyone who fills it in a guest account in the directory. Nobody invites them and, unless the flow adds an approval step, nobody looks at who they are. A guest account is a foothold: it can be granted access later, and it can see whatever guests are allowed to see. The setting is on.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.19",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21823"
+        ]
+      },
+      "attack": [
+        "T1136.003"
+      ]
+    },
+    {
+      "id": "ID-076",
+      "domain": "identity",
+      "title": "No guest owns an app registration or enterprise application",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-app-registration-owners.json",
+        "10-service-principals.json",
+        "06-users-guests.json"
+      ],
+      "pass": "facts.guestOwnedApps == 0",
+      "affected": "facts.guestOwnedApps",
+      "remediation": [
+        "For each application listed, find who in the organisation is responsible for it and make them an owner.",
+        "Remove the guest as an owner, on the app registration and on the enterprise application.",
+        "Look in the Entra audit log for credentials the guest added to the application, and replace the ones still in use."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "The guests listed can no longer change the application. The people who sign in to it see no change."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/overview-assign-app-owners",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+      "narrative": "An owner of an application can add a secret or a certificate to it and sign in as it, with every permission it holds. A guest's account is protected by another organisation, which decides how it signs in and when it is closed. A guest who owns an application keeps that way in until someone here notices. Owners of app registrations and of enterprise applications both count. Only the first 20 owners of each can be read, so for one with 20 this check can find a guest but cannot confirm that there is none.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.19",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21868"
+        ]
+      },
+      "attack": [
+        "T1098.001",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-077",
+      "domain": "identity",
+      "title": "Application Proxy applications ask for an Entra sign-in first",
+      "severityDefault": "High",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-app-proxy.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.proxyAppsWithoutPreauthentication == 0",
+      "affected": "facts.proxyAppsWithoutPreauthentication",
+      "remediation": [
+        "For each application listed, test with a few people that it works with an Entra sign-in in front: an app or device that signs in to it by itself may need a change first.",
+        "In Entra, Enterprise applications, the application, Application proxy, set Pre Authentication to Microsoft Entra ID and assign the people who use it.",
+        "Put a Conditional Access policy on it. If an application has to stay on passthrough, record an exception that says what protects it instead."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People sign in with their work account before they reach the application. An app or device that cannot do an Entra sign-in stops working."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/app-proxy/application-proxy-security",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "Application Proxy publishes an application inside the network to the internet. With passthrough, anyone on the internet reaches the application's own sign-in page, or the application itself if it has none, and any flaw in it. Conditional Access, MFA and sign-in risk do not apply. With Entra pre-authentication nobody reaches it before they have signed in. The applications listed do not ask for that sign-in. An application that checks people well by itself still fails.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "AC.L2-3.1.12",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "25401"
+        ]
+      },
+      "attack": [
+        "T1190"
+      ]
+    },
+    {
+      "id": "ID-078",
+      "domain": "identity",
+      "title": "No application holds a permission with a direct path to Global Administrator",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-graph-app-permissions.json",
+        "10-oauth2-delegated-grants.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.appsWithDirectAdminPath == 0",
+      "affected": "facts.appsWithDirectAdminPath",
+      "remediation": [
+        "For each application listed, find its owner and what it uses the permission for.",
+        "Remove the permission, or replace it with a narrower one, in Entra, Enterprise applications, the application, Permissions. For a script run by an administrator, sign in with the narrower scope and remove the old grant.",
+        "Where an application has to keep it, such as the privileged access tool of the organisation, hold it to certificates or a managed identity, few owners and known locations, and record an exception with an owner and a review date."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "An application whose permission is removed may lose a feature; check with its owner first."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/manage-application-permissions",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "A few permissions let their holder become Global Administrator in one step: assign a role, reset an administrator's sign-in methods, or switch off the policies in the way. An application that holds one as itself is as powerful as a Global Administrator, with a credential that is seldom watched. Granted for a signed-in user, it turns any administrator who opens the application into that path. This check lists both. ID-011 judges application permissions by another list, which also holds the ones that reach data.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1050"
+        ]
+      },
+      "attack": [
+        "T1098.003",
+        "T1550.001"
+      ]
+    },
+    {
+      "id": "ID-079",
+      "domain": "identity",
+      "title": "No application holds a permission with an indirect path to Global Administrator",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-graph-app-permissions.json",
+        "10-oauth2-delegated-grants.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.appsWithIndirectAdminPath == 0",
+      "affected": "facts.appsWithIndirectAdminPath",
+      "remediation": [
+        "For each application listed, find its owner and what it uses the permission for.",
+        "Replace a tenant-wide write permission with a read permission or a narrower one, and remove delegated grants left over from a script or a tool tried once, Microsoft Graph PowerShell and Graph Explorer included.",
+        "Record an exception, with an owner and a review date, for an application that has to keep it."
+      ],
+      "effort": "L",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "An application or script whose permission is removed may lose a feature; check with its owner first."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/manage-application-permissions",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "These permissions reach Global Administrator in two steps or more: change a group that holds a role, add a credential to a stronger application, grant oneself another permission, or run code on an administrator's device. Many tenants hold some, often a delegated grant of Directory.ReadWrite.All or Group.ReadWrite.All made once for an administrator's script. Each should have a reason and an owner, or go.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1051"
+        ]
+      },
+      "attack": [
+        "T1098.003",
+        "T1550.001"
+      ]
+    },
+    {
+      "id": "ID-080",
+      "domain": "identity",
+      "title": "No application holds a permanent privileged role",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json",
+        "04-role-privilege.json",
+        "10-service-principals.json",
+        "10-agent-identities.json",
+        "10-agent-blueprint-principals.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json",
+        "04-role-privilege.json",
+        "10-service-principals.json",
+        "10-agent-identities.json",
+        "10-agent-blueprint-principals.json"
+      ],
+      "pass": "facts.applicationsWithPrivilegedRoles == 0",
+      "affected": "facts.applicationsWithPrivilegedRoles",
+      "remediation": [
+        "For each application or managed identity listed, find its owner and what it uses the role for, in its sign-in logs and the Entra audit log. Remove the role where nothing uses it. One that ID-007 (Global Administrator) or ID-051 (agents) lists as well leaves that finding too.",
+        "Replace the role with the narrowest Microsoft Graph application permission that covers the work, then remove the role. Take it out of the group where it holds the role through one.",
+        "Where only a directory role will do, use one Entra does not mark as privileged, or assign the role over one administrative unit or one application instead of the whole tenant. A scoped assignment is still listed here: record an exception with its owner and purpose.",
+        "Replace client secrets of an application that keeps the role with a managed identity, a federated credential or a certificate, and see that nobody who is not an administrator owns it."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "No people involved. A workload that uses the role stops working if its narrower permission is not in place first."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "An application with a privileged role is an administrator with no MFA and nobody at the keyboard, and whoever gets its secret or owns it acts as that administrator. Applications cannot activate a role in PIM, so the role is always on. This check lists every application and managed identity that holds a privileged role, directly or through a group: a role Entra marks as privileged, or one of the sixteen the catalog has always listed. As in ID-002, every assignment that is not a PIM activation counts, one with an end date included. Left out are Microsoft's own service principals, known by the organisation that owns them, and the two directory synchronization roles, known by their ids, which Entra Connect's own identity holds; the result says how many hold one. ID-007 lists applications with Global Administrator and ID-051 lists agents, so the same one can appear in two findings; fixing it clears both.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1078.004",
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-081",
+      "domain": "identity",
+      "title": "Eligible administrators use the roles they can activate",
+      "severityDefault": "Low",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-pim-alerts.json"
+      ],
+      "pass": "facts.eligibleRolesNotUsed == 0",
+      "affected": "facts.eligibleRolesNotUsed",
+      "remediation": [
+        "For each person and role listed, ask whether the role is still needed. Remove the eligible assignment where it is not.",
+        "For work that comes round rarely, keep the assignment and record why, with an end date.",
+        "Set up a regular access review of the roles in PIM, so that unused ones are found without the alert."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone whose unused role is removed asks for it again when they need it."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
+      "narrative": "An eligible role gives its holder the right to become an administrator at any moment. If it has gone unused for as long as the alert allows, it is most likely no longer needed, and whoever takes over the account gets it too. This is PIM's own alert, \"Administrators aren't using their privileged roles\"; the number of days is the one set in PIM. Everyone the alert names is listed, whatever the role. A break-glass account in it is listed as well: such an account should hold its role permanently, as it may be needed when nothing can be activated.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1030"
+        ]
+      },
+      "attack": [
+        "T1078.004",
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-082",
+      "domain": "identity",
+      "title": "No enabled account belongs to a person whose main account is disabled",
+      "severityDefault": "High",
+      "license": [
+        "MDI"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-11-linked-accounts.json"
+      ],
+      "pass": "facts.linkedAccountsOfDisabledPeople == 0",
+      "affected": "facts.linkedAccountsOfDisabledPeople",
+      "remediation": [
+        "For each account listed, find out whether its owner has left. If so, disable it, end its sessions and remove its roles and group memberships.",
+        "If the main account was disabled for another reason, record it, or correct the link in Defender, Identities, the person, Accounts.",
+        "Add the accounts a person holds besides the main one, administrator accounts above all, to what is done when someone leaves."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Only accounts whose owner's main account is already disabled are affected."
+      },
+      "learn": "https://learn.microsoft.com/defender-for-identity/manage-related-identities-accounts",
+      "deepLink": "https://security.microsoft.com/identity-inventory",
+      "narrative": "When someone leaves, the account everyone knows is disabled, and the second one, often the administrator account, is forgotten. Its password still works and nobody is watching it. Defender for Identity links the accounts that belong to one person. The accounts listed are enabled, and the main account they are linked to is disabled. Every linked account counts, not only an administrator's: an ordinary second account still opens mail and files after its owner has left. The links Defender reported in the last 30 days are read.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.16",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1112"
+        ]
+      },
+      "attack": [
+        "T1078.004"
       ]
     }
   ]

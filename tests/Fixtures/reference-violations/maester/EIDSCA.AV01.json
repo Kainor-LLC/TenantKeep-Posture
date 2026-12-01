@@ -1,0 +1,33 @@
+{
+  "item": "EIDSCA.AV01",
+  "breaks": "Voice call is on, for one group.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Voice"
+        },
+        "state"
+      ],
+      "set": "enabled"
+    },
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Voice"
+        },
+        "includeTargets"
+      ],
+      "set": [
+        {
+          "targetType": "group",
+          "id": "22222222-2222-2222-2222-222222222202"
+        }
+      ]
+    }
+  ]
+}

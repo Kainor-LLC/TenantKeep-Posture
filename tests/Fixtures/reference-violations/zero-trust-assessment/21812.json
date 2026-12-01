@@ -1,0 +1,101 @@
+{
+  "item": "21812",
+  "breaks": "Five more people are made eligible for Global Administrator in PIM: nine in all with the four who already hold it or are eligible for it, where Microsoft fails more than eight.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [],
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000004",
+        "UserPrincipalName": "morgan.fairbanks@fernquill.example",
+        "DisplayName": "Morgan Fairbanks",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [],
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000003",
+        "UserPrincipalName": "riley.okonkwo@fernquill.example",
+        "DisplayName": "Riley Okonkwo",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [],
+      "append": {
+        "UserId": "b1000000-0001-4001-8007-00009e3779b1",
+        "UserPrincipalName": "ellis.ingram@fernquill.example",
+        "DisplayName": "Ellis Ingram",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [],
+      "append": {
+        "UserId": "b1000000-0004-4004-801c-000278dde6c4",
+        "UserPrincipalName": "sasha.pembrook@fernquill.example",
+        "DisplayName": "Sasha Pembrook",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [],
+      "append": {
+        "UserId": "b1000000-0002-4002-800e-00013c6ef362",
+        "UserPrincipalName": "casey.ingram@fernquill.example",
+        "DisplayName": "Casey Ingram",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    }
+  ]
+}

@@ -201,7 +201,7 @@ Describe 'The Power BI and Power Platform collectors' {
         $said | Should -Match 'although Entra shows a licence with Power BI on it \(Microsoft Fabric \(Free\)\)' -Because 'reported from a live tenant, 2026-11-23: the licence was assigned and the run still said there was none'
         $said | Should -Match 'Sign in at app\.powerbi\.com with that account once'
         $said | Should -Not -Match 'has no Power BI or Fabric licence' -Because 'the account has one, and being told to assign it again sends the admin in a circle'
-        $said | Should -Match 'Resume-PostureRun -Collector PowerBI'
+        $said | Should -Match 'Resume-PostureRun -Path ''.+'' -Collector PowerBI'
     }
 
     It 'says when Power BI is switched off in the licence, or the licence is not ready, and takes the best of several' {
@@ -245,7 +245,7 @@ Describe 'The Power BI and Power Platform collectors' {
                 $advice = Get-PostureFailureAdvice -Failure @{ cause = 'permission'; roles = @('Fabric Administrator'); scopes = @(); licence = 'a licence'; message = $Message }
                 $advice | Should -Match '^Power BI refused the account that signed in'
                 $advice | Should -Not -Match 'Power BI answered|Fabric Administrator'
-                $advice | Should -Match 'Resume-PostureRun -Collector PowerBI'
+                $advice | Should -Match 'Resume-PostureRun -Path ''.+'' -Collector PowerBI'
             }
         }
     }

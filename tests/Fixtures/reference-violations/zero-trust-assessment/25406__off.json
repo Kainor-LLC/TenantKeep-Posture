@@ -1,0 +1,16 @@
+{
+  "item": "25406",
+  "breaks": "The Internet profile is off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-01-forwarding-profiles.json",
+      "path": [
+        {
+          "TrafficForwardingType": "internet"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

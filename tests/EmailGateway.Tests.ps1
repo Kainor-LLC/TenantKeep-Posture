@@ -99,4 +99,16 @@ Describe 'A third-party email gateway in front of Microsoft 365' {
         $by['EM-020'].status | Should -Be 'coveredBy'
         $by['EM-020'].reason | Should -Match 'KnowBe4'
     }
+
+    It 'lets an email product cover exceptions to the built-in protection policy, and nothing else does' {
+        $d = Join-Path $TestDrive 'builtin'
+        & $script:Base $d '10 mx1.contoso-example.pphosted.com'
+        & $script:Write $d 'exo-03-inbound-connectors' @()
+        & $script:Write $d 'exo-04-builtin-protection-rule' @(@{ Identity = 'ATP Built-In Protection Rule'; State = 'Enabled'; ExceptIfSentTo = @('ceo@contoso.example'); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() })
+        (& $script:Checks $d)['EM-045'].status | Should -Be 'fail'
+        (& $script:Checks $d @{ edr = 'CrowdStrike' })['EM-045'].status | Should -Be 'fail'
+        $by = & $script:Checks $d @{ email = 'Proofpoint' }
+        $by['EM-045'].status | Should -Be 'coveredBy'
+        $by['EM-045'].coveredBy | Should -Be 'email:Proofpoint'
+    }
 }

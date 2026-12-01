@@ -26,7 +26,7 @@ function Initialize-CollectionFixture {
         @{ Id = 'u3'; UserPrincipalName = 'admin3@contoso.example'; DisplayName = 'Admin Three'; AccountEnabled = $true; UserType = 'Member'; OnPremisesSyncEnabled = $false; LicenseCount = 1; LastInteractiveSignIn = '2026-10-01T00:00:00Z' }
         @{ Id = 'g1'; UserPrincipalName = 'old_guest#EXT#@contoso.example'; DisplayName = 'Old Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = '2025-01-01T00:00:00Z' }
         @{ Id = 'g2'; UserPrincipalName = 'new_guest#EXT#@contoso.example'; DisplayName = 'New Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = '2026-10-10T00:00:00Z' }
-        @{ Id = 'g3'; UserPrincipalName = 'never_guest#EXT#@contoso.example'; DisplayName = 'Never Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = $null }
+        @{ Id = 'g3'; UserPrincipalName = 'never_guest#EXT#@contoso.example'; DisplayName = 'Never Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; CreatedDateTime = '2025-01-01T00:00:00Z'; LastInteractiveSignIn = $null }
     )
     & $w '06-users-summary' @{ Total = 7; Members = 4; Guests = 3; EnabledInactiveMembers = 0; SignInActivityAvailable = $true; StaleDays = 90 }
     & $w '02-authorization-policy' @{ id = 'authorizationPolicy'; defaultUserRolePermissions = @{ permissionGrantPoliciesAssigned = @('ManagePermissionGrantsForSelf.microsoft-user-default-legacy') } }

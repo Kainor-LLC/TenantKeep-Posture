@@ -1,0 +1,13 @@
+{
+  "item": "25377",
+  "breaks": "Traffic is not tagged for tenant restrictions.",
+  "edits": [
+    {
+      "file": "evidence/gsa-03-settings.json",
+      "path": [
+        "TenantRestrictionsTagging"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

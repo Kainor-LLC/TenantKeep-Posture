@@ -18,11 +18,13 @@ function Get-PostureServicePrincipalSummary {
 
         It holds, for each service principal, nothing, unless the row is one a reader goes on to look at by itself;
         then it holds that row as the evidence reader parsed it (about twenty properties):
-        - toolsByAppId: Microsoft's admin command-line tools (Get-PostureAdminToolRestriction: ID-023, EM-025), by app id.
+        - toolsByAppId: Microsoft's admin command-line tools (Get-PostureAdminToolRestriction: ID-023, EM-025) and the
+          legacy Azure AD PowerShell module (ID-064), by app id.
         - withCredentials: those with a secret or a certificate of their own (ID-045, ID-046).
         - enterpriseApps: those listed as enterprise applications and not turned off (GV-007, GV-008, GV-010, GV-012).
         - samlWithExpiry: SAML applications with a signing certificate date (OP-006).
         - hrConnectors: those named like an HR provisioning connector (GV-011).
+        - owned: for those with an owner, the name, the owners' ids and whether there may be more (ID-076); not the row.
         And, over every row: count, and flags for whether every row says what a reader judges on (a row that does
         not leaves that reader's checks with no answer, as it did when the reader saw every row).
     #>
@@ -35,7 +37,7 @@ function Get-PostureServicePrincipalSummary {
     $key = "10-service-principals|$Evidence"
     if ($share -and $script:PostureEvaluationShared.ContainsKey($key)) { return $script:PostureEvaluationShared[$key] }
 
-    $tools = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:PostureAdminTools.get_Keys()), [System.StringComparer]::OrdinalIgnoreCase)
+    $tools = [System.Collections.Generic.HashSet[string]]::new([string[]]@(@($script:PostureAdminTools.get_Keys()) + $script:PostureAzureAdPowerShellAppId), [System.StringComparer]::OrdinalIgnoreCase)
     # (verify) HR connector detection by name; API-driven inbound provisioning apps carry the template name
     $hrName = '(?i)workday|successfactors|api-driven|oracle hcm|oracle fusion|\bukg\b|bamboohr|\badp\b'
     $s = @{
@@ -45,6 +47,9 @@ function Get-PostureServicePrincipalSummary {
         enterpriseApps = [System.Collections.Generic.List[object]]::new()
         samlWithExpiry = [System.Collections.Generic.List[object]]::new()
         hrConnectors = [System.Collections.Generic.List[object]]::new()
+        owned = [System.Collections.Generic.List[object]]::new()
+        # Every row says who its owners are: a collection from before the owners' ids were kept has none.
+        ownersKnown = $true
         # Some row has Secrets: a collection from before the credentials of a service principal were counted has none.
         credentialsCounted = $false
         # Every row has a value for Secrets and Certs, and has AppOwnerOrganizationId, with a value or Microsoft's null.
@@ -75,12 +80,15 @@ function Get-PostureServicePrincipalSummary {
         if ($null -eq $secrets -or $null -eq $certs) { $s.credentialsKnown = $false }
         elseif ($secrets + $certs -gt 0) { $s.withCredentials.Add($row) }
         if ((Get-PostureValue $row 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $row 'AccountEnabled') -ne $false) { $s.enterpriseApps.Add($row) }
+        $ownerIds = Get-PostureValue $row 'OwnerIds'; $allOwners = Get-PostureValue $row 'OwnerIdsComplete'
+        if ($null -eq $ownerIds -or $allOwners -isnot [bool]) { $s.ownersKnown = $false }
+        elseif ([string]$ownerIds -or -not $allOwners) { $s.owned.Add(@{ name = [string](Get-PostureValue $row 'DisplayName'); ids = @(([string]$ownerIds).Split(';') | Where-Object { $_ }); notAll = -not $allOwners }) }
         if ((Get-PostureValue $row 'SamlCertExpiry') -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { $s.samlWithExpiry.Add($row) }
         if ([string](Get-PostureValue $row 'DisplayName') -match $hrName) { $s.hrConnectors.Add($row) }
     }
     $summary = $null
     if ($read) {
-        foreach ($list in 'withCredentials', 'enterpriseApps', 'samlWithExpiry', 'hrConnectors') { $s[$list] = $s[$list].ToArray() }
+        foreach ($list in 'withCredentials', 'enterpriseApps', 'samlWithExpiry', 'hrConnectors', 'owned') { $s[$list] = $s[$list].ToArray() }
         $summary = $s
     }
     if ($share) { $script:PostureEvaluationShared[$key] = $summary }

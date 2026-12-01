@@ -127,6 +127,101 @@ Describe 'The AD collector writes CSV columns from the row keys' {
     }
 }
 
+Describe 'The AD collector''s steps, run with stand-in directory commands' {
+    BeforeAll {
+        # A step as the script has it, with Save-Evidence, Invoke-Step and the two date helpers, in a PowerShell of its
+        # own. The directory commands are functions of the test's. Every value is made up.
+        $script:RunStep = {
+            param([string] $Step, [string] $StandIns, [string] $Label)
+            $dir = Join-Path $script:Root "step-$Label"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $functions = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-Evidence', 'Invoke-Step' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+            $helpers = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$fileTime', '$iso' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+            $call = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-Step' -and $n.CommandElements[1].Extent.Text.Trim("'") -eq $Step }, $true))
+            $call.Count | Should -Be 1 -Because "the collector has a step named $Step"
+            $script = @"
+`$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+`$out = '$dir'
+`$errorsPath = Join-Path `$out 'errors.txt'
+`$now = [datetime]::new(2026, 11, 20, 8, 0, 0, [System.DateTimeKind]::Utc)
+`$written = New-Object System.Collections.Generic.List[string]
+`$srv = @{}
+`$domain = [pscustomobject]@{ DomainSID = 'S-1-5-21-1' }
+$functions
+$helpers
+$StandIns
+$($call[0].Extent.Text)
+"@
+            $file = Join-Path $dir 'step.ps1'
+            Set-Content -LiteralPath $file -Value $script -Encoding utf8BOM
+            $exe = $(if ($script:WindowsPowerShell) { $script:WindowsPowerShell.Source } else { $script:Pwsh })
+            $arguments = @('-NoProfile', '-NonInteractive') + $(if ($script:WindowsPowerShell) { '-ExecutionPolicy', 'Bypass' })
+            $output = & $exe @arguments -File $file 2>&1 3>&1
+            if ($LASTEXITCODE -ne 0) { throw "The step failed: $($output -join ' ')" }
+            $dir
+        }
+        $script:Json = { param([string] $Dir, [string] $Name) Get-Content -Raw -LiteralPath (Join-Path $Dir "$Name.json") | ConvertFrom-Json -AsHashtable }
+        $script:Errors = { param([string] $Dir) @($(if (Test-Path -LiteralPath (Join-Path $Dir 'errors.txt')) { Get-Content -LiteralPath (Join-Path $Dir 'errors.txt') })) }
+    }
+
+    It 'says neither account is there when the directory answers with none, and that it looked by filter' {
+        $dir = & $script:RunStep 'Entra hybrid accounts' 'function Get-ADComputer { param($LDAPFilter, $Identity, $Properties) if ($Identity) { throw "asked by name" } }' 'none'
+        $a = & $script:Json $dir 'ad-10-entra-accounts'
+        $a['LookedUpBy'] | Should -Be 'filter'
+        $a['SeamlessSsoPresent'] | Should -BeFalse
+        $a['SeamlessSsoKeyAgeDays'] | Should -BeNullOrEmpty
+        $a['CloudKerberosTrustPresent'] | Should -BeFalse
+        @(& $script:Errors $dir).Count | Should -Be 0
+    }
+
+    It 'finds each account by its own sAMAccountName' {
+        $dir = & $script:RunStep 'Entra hybrid accounts' 'function Get-ADComputer { param($LDAPFilter, $Identity, $Properties) if ($LDAPFilter -eq "(sAMAccountName=AZUREADSSOACC`$)" -or $LDAPFilter -eq "(sAMAccountName=AzureADKerberos`$)") { [pscustomobject]@{ Name = $LDAPFilter; PasswordLastSet = [datetime]::new(2026, 11, 10, 8, 0, 0, [System.DateTimeKind]::Utc) } } }' 'both'
+        $a = & $script:Json $dir 'ad-10-entra-accounts'
+        $a['SeamlessSsoPresent'] | Should -BeTrue
+        $a['SeamlessSsoKeyAgeDays'] | Should -Be 10
+        $a['CloudKerberosTrustPresent'] | Should -BeTrue
+    }
+
+    It 'writes no file and logs the step when the read of <_> fails' -ForEach 'AZUREADSSOACC', 'AzureADKerberos' {
+        $dir = & $script:RunStep 'Entra hybrid accounts' "function Get-ADComputer { param(`$LDAPFilter, `$Identity, `$Properties) if (`"`$LDAPFilter `$Identity`" -match '$_') { throw 'Unable to contact the server.' } }" "fail-$_"
+        Join-Path $dir 'ad-10-entra-accounts.json' | Should -Not -Exist
+        @(& $script:Errors $dir) | Should -Be @('Entra hybrid accounts :: Unable to contact the server.')
+    }
+
+    It 'reads each domain controller''s SMB settings, and records one that refuses or sends nothing as not read' {
+        $dir = & $script:RunStep 'Domain controller SMB settings' @'
+function Get-ADDomainController { param($Filter) foreach ($n in 'DC01', 'DC02', 'DC03') { [pscustomobject]@{ Name = $n; HostName = "$n.contoso.example" } } }
+function Get-CimInstance {
+    [CmdletBinding()] param($ComputerName, $Namespace, $ClassName, $OperationTimeoutSec)
+    if ($Namespace -ne 'root/Microsoft/Windows/SMB' -or $ClassName -ne 'MSFT_SmbServerConfiguration') { throw 'another class' }
+    if ($ComputerName -eq 'DC02.contoso.example') { throw 'Access is denied.' }
+    if ($ComputerName -eq 'DC01.contoso.example') { [pscustomobject]@{ EnableSMB1Protocol = $false; EnableSecuritySignature = $true; RequireSecuritySignature = $true } }
+}
+'@ 'smb'
+        $rows = @(& $script:Json $dir 'ad-02-dc-smb')
+        @($rows | ForEach-Object { "$($_['Name'])=$($_['Read'])" }) | Should -Be @('DC01=True', 'DC02=False', 'DC03=False')
+        $rows[0]['EnableSMB1Protocol'] | Should -BeFalse
+        $rows[0]['RequireSecuritySignature'] | Should -BeTrue
+        foreach ($r in $rows[1], $rows[2]) { foreach ($p in 'EnableSMB1Protocol', 'EnableSecuritySignature', 'RequireSecuritySignature') { $r.ContainsKey($p) | Should -BeTrue; $r[$p] | Should -Be $null -Because "$($r['Name']) $p was not read" } }
+        $csv = @(Import-Csv -LiteralPath (Join-Path $dir 'ad-02-dc-smb.csv'))
+        @($csv[0].PSObject.Properties.Name) | Should -Be @('Name', 'Read', 'EnableSMB1Protocol', 'EnableSecuritySignature', 'RequireSecuritySignature')
+        foreach ($p in 'EnableSMB1Protocol', 'EnableSecuritySignature', 'RequireSecuritySignature') { $csv[1].$p | Should -Be '' }
+        $log = @(& $script:Errors $dir)
+        $log.Count | Should -Be 2
+        $log[0] | Should -Be 'Domain controller SMB settings, DC02 :: Access is denied.'
+        $log[1] | Should -Match '^Domain controller SMB settings, DC03 :: '
+    }
+
+    It 'writes the krbtgt flags, and null when the directory gives none' {
+        $stand = 'function Get-ADUser { param($Identity, $Properties) $d = [datetime]::new(2026, 11, 10, 8, 0, 0, [System.DateTimeKind]::Utc); if ($Identity -eq "krbtgt") { if ($Properties -notcontains "userAccountControl") { throw "not asked for" }; [pscustomobject]@{ PasswordLastSet = $d; userAccountControl = FLAGS } } else { [pscustomobject]@{ Enabled = $false; SamAccountName = "x"; PasswordLastSet = $d; LastLogonTimestamp = $null } } }'
+        (& $script:Json (& $script:RunStep 'krbtgt and built-in accounts' $stand.Replace('FLAGS', '514') 'krbtgt') 'ad-04-builtin-accounts')['KrbtgtUserAccountControl'] | Should -Be 514
+        $none = & $script:Json (& $script:RunStep 'krbtgt and built-in accounts' $stand.Replace('FLAGS', '$null') 'krbtgt-none') 'ad-04-builtin-accounts'
+        $none.ContainsKey('KrbtgtUserAccountControl') | Should -BeTrue
+        $none['KrbtgtUserAccountControl'] | Should -Be $null
+    }
+}
+
 Describe 'The SharePoint collector reads each site on its own for what the site list leaves out' {
     BeforeAll {
         $script:Tid = '33333333-3333-3333-3333-333333333333'

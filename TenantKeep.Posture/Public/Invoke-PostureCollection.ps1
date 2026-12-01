@@ -168,6 +168,7 @@ function Invoke-PostureCollection {
         'SharePointTenantSettings.Read.All'       = 'SharePoint tenant settings (Graph)'
         'DeviceManagementRBAC.Read.All'           = 'Intune roles, Intune scope tags, Multi-admin approval'
         'SecurityIdentitiesHealth.Read.All'       = 'Defender for Identity health (hybrid tenants)'
+        'SecurityIdentitiesSensors.Read.All'      = 'Defender for Identity sensors (hybrid tenants)'
         'ServiceHealth.Read.All'                  = 'Service health'
         'ServiceMessage.Read.All'                 = 'Message Center'
         'Domain-InternalFederation.Read.All'      = 'Federation settings (tenants with a federated domain)'
@@ -178,6 +179,7 @@ function Invoke-PostureCollection {
         'BackupRestore-Configuration.Read.All'    = 'Microsoft 365 Backup (with the Azure collector)'
         'ThreatHunting.Read.All'                  = 'Defender devices, antivirus state, secure configuration, vulnerabilities (advanced hunting)'
         'SecurityIncident.Read.All'               = 'Defender incidents'
+        'SecurityAlert.Read.All'                  = 'Defender alerts'
         'SecurityEvents.Read.All'                 = 'Secure Score'
     }
     # A missing scope is worth a warning only when a collector in this call reads with it: requirements.json says
@@ -225,7 +227,7 @@ function Invoke-PostureCollection {
     $run = @{}
     $run['Defender'] = $Collector -contains 'Defender'
     if ($run['Defender'] -and 'ThreatHunting.Read.All' -notin $granted) {
-        if ($PSBoundParameters.ContainsKey('Collector')) { throw 'The Defender collector needs ThreatHunting.Read.All on the Graph session (plus SecurityIncident.Read.All and SecurityEvents.Read.All for incidents and Secure Score).' }
+        if ($PSBoundParameters.ContainsKey('Collector')) { throw 'The Defender collector needs ThreatHunting.Read.All on the Graph session (plus SecurityIncident.Read.All, SecurityAlert.Read.All and SecurityEvents.Read.All for incidents, alerts and Secure Score).' }
         Write-Warning 'ThreatHunting.Read.All not granted; skipping the Defender collector. Add it to Connect-MgGraph -Scopes, or name the collectors you want in -Collector to silence this.'
         $run['Defender'] = $false
     }
@@ -312,7 +314,8 @@ function Invoke-PostureCollection {
                     staleDays        = $StaleDays
                     files            = @(Get-ChildItem -LiteralPath $folder -File | Where-Object { $_.Name -notin @('transcript.txt', 'run.json') -and -not $_.Name.StartsWith('errors') -and -not $_.Name.StartsWith('.') -and $_.Extension -ne '.part' } | ForEach-Object { $_.Name } | Sort-Object)
                     errorCount       = $errors.Count
-                    errors           = $errors
+                    # As errors.txt has them, with {run} for the folder in a command: the report fills in where the run is then.
+                    errors           = @($errors | ForEach-Object { ConvertTo-PostureUnresolvedCommand -Text $_ -Folder $folder })
                     timings          = $allTimings
                 }
                 # Written after every collector, so a run that dies later has a manifest of what finished; the row
@@ -337,9 +340,11 @@ function Invoke-PostureCollection {
             $endedSignIn = Get-PostureEndedSignIn -Collector $Name
             if ($endedSignIn) {
                 $left = $script:PostureStepsSkipped - $skipped0
-                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm')) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $left step(s) of $Name were not attempted. Resume-PostureRun carries on after a new sign-in."
-                Write-Warning "${Name}: $message"
-                Invoke-PostureFolderLock -Folder $folder -Script { Add-Content -Path $errorsPath -Value "Steps not attempted :: $message" }
+                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm')) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $left step(s) of $Name were not attempted. $(Get-PostureResumeCommand) carries on after a new sign-in."
+                # The console and errors.txt name the folder; what a later report reads keeps {run} (Invoke-PostureStep).
+                $shown = Resolve-PostureResumeCommand -Text $message -Folder $folder
+                Write-Warning "${Name}: $shown"
+                Invoke-PostureFolderLock -Folder $folder -Script { Add-Content -Path $errorsPath -Value "Steps not attempted :: $shown" }
                 Write-PostureStepFailure -Folder $folder -Label 'Steps not attempted' -Message $message -Collector $Name -Confirm:$false
                 Write-PostureJournal -Folder $folder -Entry @{ kind = 'collector'; state = 'stopped'; collector = $Name; cause = 'token'; notAttempted = $left }
                 $null = & $writeManifest
@@ -399,7 +404,7 @@ function Invoke-PostureCollection {
 
         $manifest = & $writeManifest -Final
         Invoke-PostureStepCompleted -Folder $folder -State collector
-        $errors = @($manifest['errors'])
+        $errors = @($manifest['errors'] | ForEach-Object { Resolve-PostureResumeCommand -Text $_ -Folder $folder -Stored })
         # errors.txt is the run's, and a run is often several collections into one folder: say how many failed since
         # this one began, and nothing when none did, so an earlier collector's failures are not read as this one's.
         $failedSince = $errors.Count - $errorsAtStart

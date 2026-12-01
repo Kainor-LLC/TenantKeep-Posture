@@ -1,0 +1,18 @@
+{
+  "item": "MT.1014",
+  "breaks": "The policy leaves out one of the fourteen roles, Global Administrator.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-920"
+        },
+        "conditions",
+        "users",
+        "excludeRoles"
+      ],
+      "append": "62e90394-69f5-4237-9190-012177145e10"
+    }
+  ]
+}

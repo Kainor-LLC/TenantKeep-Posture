@@ -1,0 +1,13 @@
+{
+  "item": "41062",
+  "breaks": "One Defender for Endpoint investigation on a high-severity alert over a day old failed.",
+  "edits": [
+    {
+      "file": "evidence/def-08-alerts-summary.json",
+      "path": [
+        "EndpointActionsUnfinished"
+      ],
+      "set": 1
+    }
+  ]
+}

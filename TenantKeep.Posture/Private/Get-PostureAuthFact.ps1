@@ -10,8 +10,9 @@ function Get-PostureAuthFact {
         Fact provider for the authentication methods domain (spec 4.2). Reads the authentication methods policy and
         the registration report from a collection folder.
     .DESCRIPTION
-        Files read: 02-authentication-methods-policy, 05-auth-registration, 05-auth-registration-summary,
-        04-role-assignments-active. Thresholds read: minMfaRegisteredPct, minPasswordlessCapablePct, weakMethodsScope.
+        Files read: 02-authentication-methods-policy, 02-auth-system-preferred, 05-auth-registration,
+        05-auth-registration-summary, 04-role-assignments-active, and 07-groups by id (Find-PostureEvidenceRow).
+        Thresholds read: minMfaRegisteredPct, minPasswordlessCapablePct, weakMethodsScope.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -58,7 +59,7 @@ function Get-PostureAuthFact {
             (Test-PostureValuePresent $policyV1 'reportSuspiciousActivitySettings.includeTarget.id'))
     }
     if (-not $rsaState) {
-        $notEvaluated['AU-010'] = $(if ($null -eq $policyV1 -and $null -eq $policyBeta) { '02-authentication-methods-policy.json was not collected.' } else { 'The authentication methods policy was collected before TenantKeep read Report suspicious activity. Collect Entra again (Resume-PostureRun -Collector Entra).' })
+        $notEvaluated['AU-010'] = $(if ($null -eq $policyV1 -and $null -eq $policyBeta) { '02-authentication-methods-policy.json was not collected.' } else { "The authentication methods policy was collected before TenantKeep read Report suspicious activity. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." })
     }
     else {
         $facts.reportSuspiciousActivityState = $rsaState
@@ -71,11 +72,11 @@ function Get-PostureAuthFact {
     }
     elseif (@(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ }).Count -eq 0) {
         # The policy always lists its methods. A file without them is not a tenant with every method off.
-        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = '02-authentication-methods-policy.json lists no authentication methods, so the policy was not read whole. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = "02-authentication-methods-policy.json lists no authentication methods, so the policy was not read whole. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
     elseif (-not (Test-PostureRowValue @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ }) 'id', 'state')) {
         # A method that does not say which it is, or whether it is on, could be any of them.
-        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = 'A method in 02-authentication-methods-policy.json does not say which it is or whether it is on. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = "A method in 02-authentication-methods-policy.json does not say which it is or whether it is on. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
     else {
         $configs = @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ })
@@ -90,12 +91,17 @@ function Get-PostureAuthFact {
         }
         $enabled = { param($c) [bool]($c -and (& $v $c 'state') -eq 'enabled') }
         # On for someone: on, and naming at least one target. Microsoft's Zero Trust Assessment (21839, 21889) fails a
-        # method that is on with no target. One that does not say whom it targets has no answer.
+        # method that is on with no target. One that does not say whom it targets has no answer, and neither has one whose
+        # list is null, or has a null in it and no target beside it: the null may stand for one.
         $enabledForSomeone = {
             param($c)
             if (-not $c -or (& $v $c 'state') -ne 'enabled') { return $false }
             if (-not (Test-PostureValuePresent $c 'includeTargets')) { return $null }
-            return [bool](@(& $v $c 'includeTargets' | Where-Object { $_ }).Count -gt 0)
+            # Resolved, not through Get-PostureValue, which hands a list of one null back as nothing.
+            $list = (Resolve-PostureValuePath -Object $c -Path 'includeTargets').value
+            if (@($list | Where-Object { $_ }).Count -gt 0) { return $true }
+            if ($null -eq $list -or @($list).Count -gt 0) { return $null }
+            return $false
         }
 
         $sms = & $cfg 'Sms'; $voice = & $cfg 'Voice'
@@ -153,15 +159,15 @@ function Get-PostureAuthFact {
 
         # AU-016: passwordless sign-in in Authenticator, offered to someone. Microsoft's Zero Trust Assessment (21889)
         # asks for a target whose authentication mode is any or deviceBasedPush; push alone keeps the password in use.
-        # A mode Graph sent empty fails, as it does upstream; a target that does not carry the mode at all has no
-        # answer, unless another target already allows passwordless.
+        # A mode Graph sent empty fails, as it does upstream; a target that does not carry the mode at all, or is null,
+        # has no answer, unless another target already allows passwordless.
         $facts.authenticatorPasswordlessOffered = $(
             $on = & $enabledForSomeone $auth
             if ($on -ne $true) { $on }
             else {
-                $targets = @(& $v $auth 'includeTargets' | Where-Object { $_ })
-                if (@($targets | Where-Object { [string](& $v $_ 'authenticationMode') -in 'any', 'deviceBasedPush' }).Count -gt 0) { $true }
-                elseif (@($targets | Where-Object { -not (Test-PostureValuePresent $_ 'authenticationMode') }).Count -gt 0) { $null }
+                $targets = @((Resolve-PostureValuePath -Object $auth -Path 'includeTargets').value)
+                if (@($targets | Where-Object { $_ -and [string](& $v $_ 'authenticationMode') -in 'any', 'deviceBasedPush' }).Count -gt 0) { $true }
+                elseif (@($targets | Where-Object { $null -eq $_ -or -not (Test-PostureValuePresent $_ 'authenticationMode') }).Count -gt 0) { $null }
                 else { $false }
             })
 
@@ -185,7 +191,7 @@ function Get-PostureAuthFact {
         else {
             if ($null -eq $facts.fido2SelfService) { $notEvaluated['AU-012'] = 'The authentication methods policy did not say whether people may add a passkey themselves.' }
             if ($null -eq (& $v $fido 'keyRestrictions')) { $notEvaluated['AU-013'] = 'The authentication methods policy did not carry the passkey key restrictions.' }
-            elseif ($facts.fido2KeyRestrictionsEnforced -eq $true -and $null -eq $facts.fido2KeyRestrictionType) { $notEvaluated['AU-013'] = 'The passkey key restrictions are enforced, but the policy does not say whether the keys named are allowed or refused. Collect Entra again (Resume-PostureRun -Collector Entra), or check Restrict specific keys in Passkey (FIDO2), Configure.' }
+            elseif ($facts.fido2KeyRestrictionsEnforced -eq $true -and $null -eq $facts.fido2KeyRestrictionType) { $notEvaluated['AU-013'] = "The passkey key restrictions are enforced, but the policy does not say whether the keys named are allowed or refused. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or check Restrict specific keys in Passkey (FIDO2), Configure." }
         }
         # AU-014: the six-digit code in Microsoft Authenticator. The setting is absent from older answers of the API.
         $otp = & $v $auth 'isSoftwareOathEnabled'
@@ -209,6 +215,69 @@ function Get-PostureAuthFact {
         $facts.tapOneTimeDefault = $(if ($tap) { Get-PostureFlag $tap 'isUsableOnce' } else { $false })
 
         $facts.methodsEnabled = (@($configs | Where-Object { (& $v $_ 'state') -eq 'enabled' } | ForEach-Object { & $v $_ 'id' }) -join ', ')
+    }
+
+    # AU-017: every group a method names still exists, as Maester's MT.1067 asks. Maester reads the include targets of
+    # every method in the beta policy, on or off, takes each id that is a GUID (all_users is not) and fails on a group
+    # it cannot read. The collector keeps those targets from the beta answer (MethodTargets); a run made before that has
+    # only the v1.0 policy, which leaves out the methods only beta lists, so there a missing group still fails and
+    # finding none is no answer. A group missing from 07-groups read whole is one that no longer exists; a list read in
+    # part leaves the check with no answer (the engine, from the journal). Maester also fails a group it is refused,
+    # which a reader with Directory.Read.All is not (verify). A resumed run can keep the groups read up to a day
+    # earlier and read the policy again, so a group made and targeted in between shows as missing until the next full
+    # collection; the detail says so (verify how often a resume does that).
+    # Maester looks every GUID up as a group, whatever its target type, so a target that is not a group is looked up
+    # too and fails when it is not in 07-groups, said as "no such group or user". Whether Entra ever returns a user
+    # target in the authentication methods policy is not known (verify).
+    $targetRows = $null; $targetSource = $null; $targetsUnknown = $null
+    if ($policyBeta -is [System.Collections.IDictionary] -and $policyBeta.Contains('MethodTargets')) {
+        $targetSource = 'beta'
+        # Resolved, not through Get-PostureValue, which hands an empty list back as nothing: [] names no group, null is no answer.
+        if ($null -eq (Resolve-PostureValuePath -Object $policyBeta -Path 'MethodTargets').value) { $targetsUnknown = "02-auth-system-preferred.json holds the method targets empty (null), so which groups the methods name is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        # A null row is kept: it is one that does not say its group.
+        else { $targetRows = @(& $v $policyBeta 'MethodTargets') }
+    }
+    elseif ($null -ne $policy) {
+        # Resolved, so a null in the list is a method that does not say whom it names, and a list not there is no method.
+        $targetRows = @(foreach ($m in (Resolve-PostureValuePath -Object $policy -Path 'authenticationMethodConfigurations').value) {
+                # As the collector writes the beta policy: a method whose targets were not sent, or sent null, is a row without an id, and so is a null target.
+                if (-not (Test-PostureRowValue $m 'includeTargets')) { [ordered]@{ Method = [string](& $v $m 'id') }; continue }
+                foreach ($target in @(& $v $m 'includeTargets')) { [ordered]@{ Method = [string](& $v $m 'id'); Id = [string](& $v $target 'id'); TargetType = [string](& $v $target 'targetType') } }
+            })
+        $targetSource = 'v1.0'
+    }
+    if ($targetsUnknown) { $notEvaluated['AU-017'] = $targetsUnknown }
+    elseif ($null -eq $targetRows) { $notEvaluated['AU-017'] = 'The authentication methods policy was not collected (02-auth-system-preferred.json, 02-authentication-methods-policy.json).' }
+    else {
+        # An empty id is no id: the v1.0 rows above carry one for a target the policy gave none. A row without one could
+        # name a deleted group, so nothing missing among the others is no answer; a group known to be missing fails.
+        $unsaidSay = 'A method in the authentication methods policy, or one of its targets, does not say which group it names'
+        $saidRows = @($targetRows | Where-Object { (Test-PostureRowValue @($_) 'Id') -and [string](& $v $_ 'Id') -ne '' })
+        $unsaid = @($targetRows).Count -gt $saidRows.Count
+        $named = [ordered]@{}; $notGroup = @{}
+        foreach ($row in $saidRows) {
+            $gid = [string](& $v $row 'Id')
+            if ($gid -notmatch '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') { continue }
+            if (-not $named.Contains($gid)) { $named[$gid] = [System.Collections.Generic.List[string]]::new() }
+            $method = $(if (Test-PostureRowValue $row 'Method') { [string](& $v $row 'Method') } else { 'a method that does not say its name' })
+            if (-not $named[$gid].Contains($method)) { $named[$gid].Add($method) }
+            if ([string](& $v $row 'TargetType') -ne 'group') { $notGroup[$gid] = $true }
+        }
+        $groupIds = @($named.get_Keys())
+        $found = $(if ($groupIds.Count -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '07-groups' -Key 'Id' -Value $groupIds } else { @{} })
+        if ($null -eq $found) { $notEvaluated['AU-017'] = '07-groups was not collected (the Entra collector), so the groups the authentication methods name cannot be looked up.' }
+        else {
+            $gone = @($groupIds | Where-Object { -not $found.ContainsKey($_) })
+            if ($gone.Count -eq 0 -and $unsaid) { $notEvaluated['AU-017'] = "$unsaidSay. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            elseif ($gone.Count -eq 0 -and $targetSource -eq 'v1.0') {
+                $notEvaluated['AU-017'] = "Every group the v1.0 authentication methods policy names exists, but that policy leaves out the methods only the beta policy lists. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+            }
+            else {
+                if ($unsaid) { $notes['AU-017'] = "$unsaidSay, so another group may be missing too. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+                $facts.authMethodGroupsMissing = $gone.Count
+                $affected.authMethodGroupsMissing = @($gone | ForEach-Object { [ordered]@{ name = $_; detail = "named by $(@($named[$_]) -join ', ') in the authentication methods policy; no such $(if ($notGroup.ContainsKey($_)) { 'group or user' } else { 'group' }) in the directory. A group created after the groups were read can show here until the next full collection." } })
+            }
+        }
     }
 
     $summary = & $load '05-auth-registration-summary'
@@ -259,7 +328,7 @@ function Get-PostureAuthFact {
         $gap = $(if (@($gap).Count -gt 0) { @($gap) -join '; ' } else { $null })
         if ($regUnknown -gt 0) { $gap = @(@($gap) + @("$regUnknown administrator row(s) of the registration report do not say who they are or what is registered") | Where-Object { $_ }) -join '; ' }
         if ($gap -and $without.Count -gt 0) { $notes['AU-008'] = "Judged on the $($adminUpns.Count) administrators that were read; $gap." }
-        elseif ($gap) { $notEvaluated['AU-008'] = "No administrator without a phishing-resistant method among the $($adminUpns.Count) that were read, but $gap. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        elseif ($gap) { $notEvaluated['AU-008'] = "No administrator without a phishing-resistant method among the $($adminUpns.Count) that were read, but $gap. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
 
     $perUser = & $load '05-per-user-mfa-summary'

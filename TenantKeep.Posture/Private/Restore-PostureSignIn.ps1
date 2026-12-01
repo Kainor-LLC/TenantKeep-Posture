@@ -106,7 +106,7 @@ function Restore-PostureSignIn {
     $ErrorActionPreference = 'Stop'
     $code = [regex]::Match($Reason, 'AADSTS\d+').Value
     $ended = $script:PostureSessionEnded
-    $say = { param([datetime] $When, [string] $Why) "The sign-in ended at $($When.ToString('HH:mm')) UTC and could not be renewed: $Why Resume-PostureRun carries on after a new sign-in." }
+    $say = { param([datetime] $When, [string] $Why) "The sign-in ended at $($When.ToString('HH:mm')) UTC and could not be renewed: $Why $(Get-PostureResumeCommand -Folder $script:PostureJournalFolder) carries on after a new sign-in." }
     # The thread that renews for the second process cannot ask anyone and keeps no record: once the main thread
     # has signed in again its next renewal works.
     if ($Session.Contains('serviceThread') -and $Session['serviceThread']) { throw (& $say ([datetime]::UtcNow) "the main window has to sign in again$(if ($code) { " ($code)" }).") }
@@ -215,7 +215,7 @@ function Get-PostureSignInFrequencyNotice {
     }
     if ($null -eq $best) { return $null }
     $every = $(if ($best.hours -ge 48 -and $best.hours % 24 -eq 0) { "$([int]($best.hours / 24)) days" } elseif ($best.hours -eq 1) { 'hour' } else { "$($best.hours) hours" })
-    $then = $(if ($Interactive) { 'When this run outlasts that, it pauses and asks for the sign-in again, then carries on.' } else { 'When this run outlasts that, it stops there, and Resume-PostureRun carries on after a new sign-in.' })
+    $then = $(if ($Interactive) { 'When this run outlasts that, it pauses and asks for the sign-in again, then carries on.' } else { "When this run outlasts that, it stops there, and $(Get-PostureResumeCommand -Folder $Folder) carries on after a new sign-in." })
     $best.text = "Sign-in frequency: the Conditional Access policy '$($best.policy)' $(if ($best.certain) { 'asks this account' } else { 'may ask this account' }) to sign in again every $every. $then"
     return $best
 }

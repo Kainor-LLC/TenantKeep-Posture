@@ -385,7 +385,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/app-provisioning/inbound-provisioning-api-concepts",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "When HR is the source of truth, a leaver is disabled the day HR says so. The check looks for a known HR connector by name and cannot see a custom integration; an exception documents one. (verify) connector names.",
+      "narrative": "When HR is the source of truth, a leaver is disabled the day HR says so. The check looks for a known HR connector by name and cannot see a custom integration; an exception documents one.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.16",
@@ -438,6 +438,222 @@
       "attack": [
         "T1078.004"
       ]
+    },
+    {
+      "id": "GV-013",
+      "domain": "governance",
+      "title": "Access packages guests can ask for expire or are reviewed",
+      "severityDefault": "Medium",
+      "license": [
+        "P2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-assignment-policies.json"
+      ],
+      "pass": "facts.guestPackagePoliciesOpenEnded == 0",
+      "affected": "facts.guestPackagePoliciesOpenEnded",
+      "remediation": [
+        "For each policy listed, open the access package in Entra, Identity Governance, Entitlement management, and edit the policy.",
+        "On the Lifecycle tab, set access package assignments to expire on a date or after a number of days that fits the work.",
+        "Or require access reviews there, repeating, with the sponsor or the package owner as the reviewer. Do both for access to anything sensitive."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Guests with access through these packages have to ask again when it runs out, or are confirmed by a reviewer."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-access-package-lifecycle-policy",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "An access package lets someone ask for access and get it by a policy. Where the policy reaches guests and sets neither an end date nor a repeating review, the access stays after the project, and the guest's employment, has ended, and nobody is asked about it again. Policies for connected organisations, for everyone outside and for all directory users (guests included) are judged; one nobody can ask through is not. Either an expiration or a repeating review is enough. It is stricter than Microsoft's Zero Trust Assessment in two ways: a policy for all directory users is judged, which Microsoft's test may leave out, and only a date or a number of days counts as an expiration, where Microsoft's test takes anything but none.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21929"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "GV-014",
+      "domain": "governance",
+      "title": "No dynamic group is left on the ended memberOf preview",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "07-groups-memberof.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.memberOfGroupsNotMoved == 0",
+      "affected": "facts.memberOfGroupsNotMoved",
+      "remediation": [
+        "For each group listed, see what it grants: applications, licences, Conditional Access policies, devices.",
+        "With Microsoft Entra ID Governance, check that every source group in the rule still exists, then set the group's priority to Standard in Entra, Groups, the group, Properties. It then updates twice a day.",
+        "Without it, rewrite the rule on user or device attributes, or make the membership assigned."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People join and leave the group again as its source groups change, so some may gain or lose access it grants."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/users/groups-dynamic-rule-member-of",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups",
+      "narrative": "Microsoft ended the earlier memberOf preview on November 3, 2026. A dynamic group that uses a memberOf rule and was not moved to its replacement stopped updating: someone who has left a source group keeps what the group grants, and someone who joins one gets nothing. A group with the priority Standard is on the replacement, MemberOf Next, and passes. A group that came back without a priority, or with an empty one, has no answer: Microsoft's reference for a group does not document the property, so an empty one is not read as the default. Dynamic administrative units and entitlement management policies that use memberOf stopped in the same way and are not judged here.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      }
+    },
+    {
+      "id": "GV-015",
+      "domain": "governance",
+      "title": "Access packages and catalogs name no deleted group",
+      "severityDefault": "Medium",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-catalog-resources.json",
+        "gov-02-package-approvers.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.accessPackageGroupsGone == 0",
+      "affected": "facts.accessPackageGroupsGone",
+      "remediation": [
+        "For each access package listed, open it in Entra, Identity Governance, Entitlement management, and remove the deleted group on the Resource roles tab. Where the group was deleted by mistake less than 30 days ago, restore it instead if it can be restored.",
+        "For each catalog listed, remove the deleted group on its Resources tab once no package uses it.",
+        "For each policy listed, edit its request settings and name a group or a person who is still there as approver."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A package that failed to deliver because of the deleted group works again, and requests reach an approver."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-access-package-resources",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "An access package hands out membership of groups, and its policies can name groups as approvers. When one of those groups is deleted, the package keeps its name: people ask for access, the request is approved, and what they were promised never arrives, or the request waits for an approver who is not there. The packages, catalogs and policies listed name a group that no longer exists.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1107"
+        ]
+      }
+    },
+    {
+      "id": "GV-016",
+      "domain": "governance",
+      "title": "Access package approvals reach someone who can answer",
+      "severityDefault": "Medium",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-package-approvers.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.packagePoliciesWithBrokenApproval == 0",
+      "affected": "facts.packagePoliciesWithBrokenApproval",
+      "remediation": [
+        "For each policy listed, open the access package in Entra, Identity Governance, Entitlement management, and edit the policy's Requests settings.",
+        "Replace each approver who has left or whose account is disabled, and each group that is gone or has no members. Give every stage at least one approver.",
+        "Name a group that the team keeps up to date rather than one person, and set a fallback approver where the approver is the requestor's manager."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Requests that waited until they ran out reach someone who can approve them."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-access-package-approval-policy",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "A policy that asks for approval is only as good as its approvers. Where an approver has left, has a disabled account, or is a group with nobody in it, the request waits until it expires; people stop asking and find another way, and an administrator who gives the access by hand leaves no approval on record. The policies listed require approval and have a stage with no approver, or name an approver who cannot answer. The primary approvers and their fallbacks are judged; a manager or a sponsor is worked out for each request and is not.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1109"
+        ]
+      }
+    },
+    {
+      "id": "GV-017",
+      "domain": "governance",
+      "title": "Catalogs hold no resource that no access package hands out",
+      "severityDefault": "Low",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-catalog-resources.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.catalogResourcesUnused == 0",
+      "affected": "facts.catalogResourcesUnused",
+      "remediation": [
+        "For each resource listed, ask the catalog's owner whether a package for it is still coming.",
+        "If it is, add the resource to the package. If not, remove it from the catalog: Entra, Identity Governance, Catalogs, the catalog, Resources."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "None. A resource that no package hands out gives nobody access."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-catalog-create",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "A catalog is the list of groups, applications and sites its owners may hand out, and a catalog owner does not have to own the resource. One that no package uses is usually left from a package that was removed or never finished, and it stays within the reach of everyone who may make packages in the catalog. It is upkeep more than exposure. The resources listed are in a catalog that has access packages and in none of them; a catalog with no package yet is left out.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1110"
+        ]
+      }
     }
   ]
 }

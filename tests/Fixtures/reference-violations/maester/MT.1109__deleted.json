@@ -1,0 +1,14 @@
+{
+  "item": "MT.1109",
+  "breaks": "A policy that requires approval names an approver who was deleted.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-package-approvers.json",
+      "path": [
+        0,
+        "PeopleGone"
+      ],
+      "set": 1
+    }
+  ]
+}

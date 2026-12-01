@@ -38,6 +38,12 @@ function Get-AzureFixtureQuery {
             & $o @{ vnet = '/subscriptions/sub-1/resourcegroups/rg-net/providers/microsoft.network/virtualnetworks/vnet-hub'; name = 'vnet-hub'; ddos = $true }
             break
         }
+        # The Front Door profiles: a Premium one fd-main is attached to, and a Standard one.
+        "microsoft\.cdn/profiles' \| where" {
+            & $o @{ id = '/subscriptions/sub-2/resourceGroups/rg-edge/providers/Microsoft.Cdn/profiles/fd1'; name = 'fd1'; subscriptionId = 'sub-2'; resourceGroup = 'rg-edge'; sku = 'Premium_AzureFrontDoor' }
+            & $o @{ id = '/subscriptions/sub-2/resourceGroups/rg-edge/providers/Microsoft.Cdn/profiles/fd-small'; name = 'fd-small'; subscriptionId = 'sub-2'; resourceGroup = 'rg-edge'; sku = 'Standard_AzureFrontDoor' }
+            break
+        }
         # What the diagnostic settings are read for: a firewall, a gateway with a WAF and a Front Door profile.
         "microsoft\.cdn/profiles'" {
             # As Resource Graph lists them: the type in whatever case it keeps, the gateway's tier, the profile's SKU.
@@ -60,10 +66,12 @@ function Get-AzureFixtureQuery {
             break
         }
         "frontdoorwebapplicationfirewallpolicies'" {
-            & $o @{ name = 'fd-main'; subscriptionId = 'sub-2'; resourceGroup = 'rg-edge'; sku = 'Premium_AzureFrontDoor'; attached = 2; state = 'Enabled'; mode = 'Prevention'; bodyCheck = 'Enabled'; ruleSets = @((& $o @{ ruleSetType = 'Microsoft_DefaultRuleSet' }), (& $o @{ ruleSetType = 'Microsoft_BotManagerRuleSet' }), (& $o @{ ruleSetType = 'Microsoft_HTTPDDoSRuleSet' })); customRules = @((& $o @{ ruleType = 'RateLimitRule'; enabledState = 'Enabled'; action = 'Block' }), (& $o @{ ruleType = 'MatchRule'; enabledState = 'Enabled'; action = 'JSChallenge' }), (& $o @{ ruleType = 'MatchRule'; enabledState = 'Enabled'; action = 'Captcha' })) }
+            & $o @{ name = 'fd-main'; subscriptionId = 'sub-2'; resourceGroup = 'rg-edge'; sku = 'Premium_AzureFrontDoor'; attached = 2; securityPolicies = @((& $o @{ id = '/subscriptions/sub-2/resourceGroups/rg-edge/providers/Microsoft.Cdn/profiles/fd1/securityPolicies/all-domains' })); state = 'Enabled'; mode = 'Prevention'; bodyCheck = 'Enabled'; ruleSets = @((& $o @{ ruleSetType = 'Microsoft_DefaultRuleSet' }), (& $o @{ ruleSetType = 'Microsoft_BotManagerRuleSet' }), (& $o @{ ruleSetType = 'Microsoft_HTTPDDoSRuleSet' })); customRules = @((& $o @{ ruleType = 'RateLimitRule'; enabledState = 'Enabled'; action = 'Block' }), (& $o @{ ruleType = 'MatchRule'; enabledState = 'Enabled'; action = 'JSChallenge' }), (& $o @{ ruleType = 'MatchRule'; enabledState = 'Enabled'; action = 'Captcha' })) }
             break
         }
         "microsoft\.resources/subscriptions'" { & $o @{ subscriptionId = 'sub-1'; name = 'Prod'; state = 'Enabled'; chain = @(@{ displayName = 'Landing zones'; name = 'lz' }, @{ displayName = 'Tenant Root Group'; name = 'root' }) }; & $o @{ subscriptionId = 'sub-2'; name = 'Sandbox'; state = 'Enabled'; chain = @(@{ displayName = 'Tenant Root Group'; name = 'root' }) }; break }
+        # The root management group, whose name is the tenant's id. TKP_AZ_MGROOT 'none': the sign-in does not see it.
+        "managementgroups' \| where name =~ tostring\(tenantId\)" { if ($env:TKP_AZ_MGROOT -ne 'none') { & $o @{ name = 'tenant-guid' } }; break }
         "microsoft\.management/managementgroups'" { & $o @{ name = 'lz'; displayName = 'Landing zones'; parent = 'root' }; break }
         "microsoft\.security/securescores'" { & $o @{ subscriptionId = 'sub-1'; name = 'ascScore'; current = 30.5; max = 58; percentage = 0.53 }; break }
         "microsoft\.security/assessments'.*summarize Count" { & $o @{ subscriptionId = 'sub-1'; status = 'Unhealthy'; severity = 'High'; Count = 4 }; break }
@@ -166,7 +174,7 @@ function Get-AzureFixtureRequest {
         # health logging on Sentinel's own resource, and an audit table kept 90 days on the Basic plan.
         '/providers/Microsoft\.SecurityInsights/alertRules' { @{ kind = 'Fusion'; properties = @{ enabled = $true } }, @{ kind = 'Scheduled'; properties = @{ enabled = $true } }, @{ kind = 'NRT'; properties = @{ enabled = $false } }; break }
         '/providers/Microsoft\.SecurityInsights/automationRules' { @{ properties = @{ triggeringLogic = @{ isEnabled = $true }; actions = @(@{ actionType = 'RunPlaybook'; actionConfiguration = @{ logicAppResourceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.Logic/workflows/Isolate-Device' } }) } }, @{ properties = @{ triggeringLogic = @{ isEnabled = $true; expirationTimeUtc = '2020-01-01T00:00:00Z' }; actions = @(@{ actionType = 'ModifyProperties' }) } }; break }
-        '/providers/Microsoft\.SecurityInsights/watchlists' { @{ name = 'vip-accounts' }; break }
+        '/providers/Microsoft\.SecurityInsights/watchlists' { @{ name = 'vip-accounts'; properties = @{ isDeleted = $false } }; @{ name = 'old-list'; properties = @{ isDeleted = $true } }; break }
         '/providers/Microsoft\.SecurityInsights/settings/Ueba\?' { throw "GET $Path returned 404: NotFound" }
         '/providers/Microsoft\.SecurityInsights/threatIntelligence/main/metrics' { @{ properties = @{ sourceMetrics = @(@{ metricName = 'Microsoft Defender Threat Intelligence'; metricValue = 4200 }, @{ metricName = 'TAXII'; metricValue = 300 }) } }; break }
         '/providers/Microsoft\.SecurityInsights/settings/SentinelHealth/providers/microsoft\.insights/diagnosticSettings' { @{ name = 'health'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec'; logs = @(@{ categoryGroup = 'allLogs'; enabled = $true }) } }; break }
@@ -189,6 +197,10 @@ function Get-AzureFixtureRequest {
         '/subscriptions/sub-2/providers/Microsoft\.Insights/diagnosticSettings' { @(); break }
         '/providers/Microsoft\.Authorization/classicAdministrators' { if ($Path -match 'sub-2') { @{ properties = @{ emailAddress = 'old@contoso.example'; role = 'CoAdministrator' } } } else { @() }; break }
         '/providers/Microsoft\.ADHybridHealthService/services' { @{ serviceName = 'AadSyncService-contoso'; type = 'AadSyncService'; health = 'Healthy'; activeAlerts = 0 }; break }
+        # The hierarchy settings of the root group. TKP_AZ_MGROOT 'unset': there are none (404); 'refuse': a 403.
+        '/managementGroups/tenant-guid/settings/default' { if ($env:TKP_AZ_MGROOT -eq 'unset') { & $refuse 404 'NotFound' } elseif ($env:TKP_AZ_MGROOT -eq 'refuse') { & $refuse 403 'AuthorizationFailed' } else { @{ name = 'default'; properties = @{ tenantId = 'tenant-guid'; requireAuthorizationForGroupCreation = $true } } }; break }
+        # One Intune setting, with one log on and one off.
+        '/providers/microsoft\.intune/diagnosticSettings' { @{ name = 'intune-to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'AuditLogs'; enabled = $true }, @{ category = 'OperationalLogs'; enabled = $false }) } }; break }
         '/providers/microsoft\.aadiam/diagnosticSettings' { @{ name = 'entra-to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'AuditLogs'; enabled = $true }, @{ category = 'SignInLogs'; enabled = $true }, @{ category = 'ProvisioningLogs'; enabled = $false }) } }; break }
         # sub-1 has a budget that emails someone at 80 percent and one with no alert at all.
         '/subscriptions/sub-1/providers/Microsoft\.Consumption/budgets' { @{ name = 'monthly'; properties = @{ amount = 500; notifications = @{ Actual_GreaterThan_80_Percent = @{ enabled = $true; operator = 'GreaterThan'; threshold = 80; contactEmails = @('finance@contoso.example'); contactRoles = @(); contactGroups = @() } } } }, @{ name = 'silent'; properties = @{ amount = 100; notifications = @{} } }; break }

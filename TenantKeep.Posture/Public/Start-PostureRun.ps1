@@ -276,7 +276,7 @@ function Start-PostureRun {
         $colour = @{ ok = 'Green'; missing = 'Yellow'; unknown = 'DarkGray' }[$row.Status]
         Write-Host ('  {0,-11} {1}' -f $row.Collector, $row.Detail) -ForegroundColor $colour
     }
-    if ($short.Count -gt 0) { Write-Host "  $($short.Count) domain(s) will come back incomplete. Grant the role and run again, or carry on and use Resume-PostureRun after. PIM roles count once activated." -ForegroundColor Yellow }
+    if ($short.Count -gt 0) { Write-Host "  $($short.Count) domain(s) will come back incomplete. Grant the role and run again, or carry on: the end of the run says how to collect only what failed. PIM roles count once activated." -ForegroundColor Yellow }
 
     $awake = $(if ($AllowSleep) { $null } else { Enable-PostureKeepAwake })
     if ($awake) { Write-Host "Keeping this computer awake until the run ends ($($awake['method'])); a closed lid still sleeps." }
@@ -299,7 +299,7 @@ function Start-PostureRun {
         # How big the tenant is and what that means for this run, before anything long starts. Three small reads;
         # a count Graph will not give is said as unknown.
         if ($main.Count -gt 0) {
-            $previewArgs = @{ Size = (Get-PostureTenantSize); Collector = @(@($main) + @($localPlan) + @($child)); FullPerUserMfa = [bool]$FullPerUserMfa }
+            $previewArgs = @{ Size = (Get-PostureTenantSize); Collector = @(@($main) + @($localPlan) + @($child)); FullPerUserMfa = [bool]$FullPerUserMfa; Folder = $runLayout.root }
             foreach ($line in @(Get-PostureRunPreview @previewArgs)) { Write-Host $line }
         }
         $runAs = [ordered]@{ account = [string]$session.account; roles = @($heldRoles); checkedUtc = [datetime]::UtcNow.ToString('o'); coverage = @($coverage | ForEach-Object { [ordered]@{ collector = $_.Collector; status = $_.Status; detail = $_.Detail } }) }
@@ -424,7 +424,7 @@ function Start-PostureRun {
             $running = Get-Process -Id $childId -ErrorAction SilentlyContinue
             $sameProcess = $running -and ($null -eq $childStart -or $(try { $running.StartTime.ToUniversalTime() -le $childStart.AddSeconds(5) } catch { $true }))
             if ($sameProcess) {
-                Write-Warning "The run stopped before the second process (Exchange and Purview, process $childId) finished; it is being stopped too. Resume-PostureRun collects them again."
+                Write-Warning "The run stopped before the second process (Exchange and Purview, process $childId) finished; it is being stopped too. $(Get-PostureResumeCommand -Collector $child -Folder $runLayout.root) collects them again."
                 try { $running.Kill($true); $childLeft = -not $running.WaitForExit(30000) }
                 catch { $childLeft = [bool](Get-Process -Id $childId -ErrorAction SilentlyContinue); Write-Verbose "The second process could not be stopped: $($_.Exception.Message)" }
                 if ($childLeft) { Write-Warning "The second process (process $childId) could not be stopped. The run folder stays locked until it ends." }
@@ -457,7 +457,7 @@ function Start-PostureRun {
         foreach ($group in @($failures | Group-Object { [string]$_['cause'] } | Sort-Object Count -Descending)) {
             $steps = @($group.Group | ForEach-Object { "$($_['collector']) $($_['step'])".Trim() } | Select-Object -Unique)
             Write-Host "  $($steps -join '; ')" -ForegroundColor Yellow
-            foreach ($advice in @($group.Group | ForEach-Object { Get-PostureFailureAdvice -Failure $_ } | Select-Object -Unique)) { Write-Host "    $advice" }
+            foreach ($advice in @($group.Group | ForEach-Object { Get-PostureFailureAdvice -Failure $_ -Folder $runLayout.root } | Select-Object -Unique)) { Write-Host "    $advice" }
         }
         # Only when collecting again can change something: a licence the tenant does not have, or a read Microsoft
         # does not give this sign-in, says the same the second time.
@@ -467,7 +467,7 @@ function Start-PostureRun {
             # -OutRoot, or one that is not the newest, is named by its folder.
             $defaultClients = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients'
             $byName = (Split-Path $Client -Parent) -eq $defaultClients -and $(try { (Find-PostureLatestRun -Client (Split-Path $Client -Leaf)) -eq $runLayout.root } catch { $false })
-            $resume = $(if ($byName) { "Resume-PostureRun -Client $(Split-Path $Client -Leaf)" } else { "Resume-PostureRun -Path '$($runLayout.root -replace "'", "''")'" })
+            $resume = $(if ($byName) { "Resume-PostureRun -Client $(Split-Path $Client -Leaf)" } else { Get-PostureResumeCommand -Folder $runLayout.root })
             Write-Host "  Then collect only what failed, into this run: $resume" -ForegroundColor Cyan
         }
         elseif (@($failures | Where-Object { Test-PostureTeamsSignInOffer -Failure $_ }).Count -gt 0) { Write-Host '  None of these is fixed by collecting again the same way. A step that can be read another way says how, above.' }

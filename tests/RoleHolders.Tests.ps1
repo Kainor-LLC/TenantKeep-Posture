@@ -23,7 +23,7 @@ BeforeAll {
     }
     $script:Group = @{ Id = 'g-tier0'; Name = 'SG-Tier0-Admins' }
     $script:Tenant = {
-        param([string] $Name, [switch] $NoHolders, [string[]] $GroupsNotRead = @(), [string[]] $EligibleNotRead = @(), [hashtable] $Methods = @{}, [int] $ExtraGlobalAdmins = 0)
+        param([string] $Name, [switch] $NoHolders, [string[]] $GroupsNotRead = @(), [string[]] $EligibleNotRead = @(), [hashtable] $Methods = @{}, [int] $ExtraGlobalAdmins = 0, [object[]] $GroupServicePrincipals = @(), [switch] $NoServicePrincipalRead, [switch] $ServicePrincipalsNotRead, [switch] $NoServicePrincipalList)
         $dir = Join-Path $script:Root $Name
         New-Item -ItemType Directory -Path $dir | Out-Null
         $p = $script:People; $g = $script:Group
@@ -45,7 +45,18 @@ BeforeAll {
                     elseif ($opened) { foreach ($who in $p.tina, $p.tom) { & $row $a $who 'Group' 'Member' } }
                 })
             & $script:Write $dir '04-role-holders' $holders
-            & $script:Write $dir '04-role-holders-summary' @{ Holders = @($holders | ForEach-Object { $_.UserPrincipalName } | Sort-Object -Unique).Count; GroupsHoldingRoles = 1; GroupsRead = $(if ($opened) { 1 } else { 0 }); GroupsNotRead = @($GroupsNotRead); EligibleMembersNotRead = @($EligibleNotRead) }
+            $summary = @{ Holders = @($holders | ForEach-Object { $_.UserPrincipalName } | Sort-Object -Unique).Count; GroupsHoldingRoles = 1; GroupsRead = $(if ($opened) { 1 } else { 0 }); GroupsNotRead = @($GroupsNotRead); EligibleMembersNotRead = @($EligibleNotRead) }
+            & $script:Write $dir '04-role-holders-summary' $summary
+            # The service principals among the group's members, as the Role group service principals step writes them; a
+            # collection from before that step has neither file. -ServicePrincipalsNotRead names the group as refused,
+            # -NoServicePrincipalList leaves the list out of the summary.
+            if (-not $NoServicePrincipalRead) {
+                $refused = @(if ($ServicePrincipalsNotRead -or $g.Name -in $GroupsNotRead) { $g.Name })
+                & $script:Write $dir '04-role-holders-service-principals' @(if (-not $refused) { $GroupServicePrincipals | ForEach-Object { [ordered]@{ ServicePrincipalId = $_.Id; AppId = "app-$($_.Id)"; DisplayName = $_.Name; AccountEnabled = $true; Role = 'Global Administrator'; RoleDefinitionId = 'r-GlobalAdministrator'; DirectoryScopeId = '/'; AssignmentType = 'Assigned'; Held = 'Group'; GroupId = $g.Id; GroupName = $g.Name } } })
+                $spSummary = @{ GroupsHoldingRoles = 1; GroupsRead = 1 - $refused.Count }
+                if (-not $NoServicePrincipalList) { $spSummary.ServicePrincipalGroupsNotRead = $refused }
+                & $script:Write $dir '04-role-holders-service-principals-summary' $spSummary
+            }
         }
         $everyone = @($p.get_Values()) + @($extra)
         & $script:Write $dir '05-auth-registration-admins' @($everyone | ForEach-Object { $m = $(if ($Methods.ContainsKey($_.Upn)) { $Methods[$_.Upn] } else { $_.Methods }); [ordered]@{ UserPrincipalName = $_.Upn; UserDisplayName = $_.Name; UserType = 'member'; IsAdmin = $false; IsMfaRegistered = $true; MethodsRegistered = $m } })
@@ -208,7 +219,7 @@ Describe 'A group that holds a role and was not opened' {
             $r = $script:T.by['ID-001']
             $r.status | Should -Be 'notEvaluated' -Because 'two would pass, and the group could hold twenty more'
             $r.reason | Should -Match '^2 Global Administrator\(s\) among the role holders that were read, but 1 group\(s\) hold Global Administrator'
-            $r.reason | Should -Match 'Resume-PostureRun -Collector Entra'
+            $r.reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Entra"
         }
 
         It 'has no answer where it saw nothing wrong (ID-003), and a finding with a note where it did (ID-002)' {
@@ -247,6 +258,104 @@ Describe 'A group that holds a role and was not opened' {
         $t.by['AU-008'].reason | Should -Match 'who can join 1 group\(s\) that hold a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
         $t.by['ID-001'].status | Should -Be 'pass' -Because 'the members were read: the people who hold the role today are known'
         $t.by['ID-001'].reason | Should -BeNullOrEmpty
+    }
+
+    It 'ID-063 counts every Global Administrator, eligible and through a group included, and fails above eight' {
+        # Two break-glass accounts, the group's two members and Erin, who is only eligible: five, plus the extras.
+        $t = & $script:Checks (& $script:Tenant 'ga-eight' -ExtraGlobalAdmins 3)
+        $t.identity.globalAdminsAnyHold | Should -Be 8
+        $t.by['ID-063'].status | Should -Be 'pass'
+        $t = & $script:Checks (& $script:Tenant 'ga-nine' -ExtraGlobalAdmins 4)
+        $t.identity.globalAdminsAnyHold | Should -Be 9
+        $t.by['ID-063'].status | Should -Be 'fail' -Because 'Microsoft''s test fails more than eight, eligible ones counted'
+        @($t.by['ID-063'].affected.name) | Should -Contain 'Erin Eligible'
+    }
+
+    It 'ID-063 counts a service principal that holds or is eligible for Global Administrator' {
+        $dir = & $script:Tenant 'ga-sp' -ExtraGlobalAdmins 3
+        $eligible = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-pim-eligible.json') | ConvertFrom-Json -AsHashtable)
+        $eligible += [ordered]@{ Role = 'Global Administrator'; RoleDefinitionId = 'r-GlobalAdministrator'; AssignmentType = 'Eligible'; MemberType = 'Direct'; DirectoryScopeId = '/'; PrincipalType = 'servicePrincipal'; PrincipalName = 'Automation App'; PrincipalUpn = $null; PrincipalSynced = $false; PrincipalId = 'sp-auto' }
+        & $script:Write $dir '04-role-assignments-pim-eligible' $eligible
+        $t = & $script:Checks $dir
+        $t.identity.globalAdminsAnyHold | Should -Be 9 -Because 'Microsoft''s test counts users and service principals'
+        $t.by['ID-063'].status | Should -Be 'fail'
+    }
+
+    It 'ID-063 counts a service principal that is a member of a group that holds Global Administrator' {
+        # Eight people, and a service principal in the group: nine for Microsoft's test, which reads a group's
+        # service principal members as well as its users.
+        $t = & $script:Checks (& $script:Tenant 'ga-group-sp' -ExtraGlobalAdmins 3 -GroupServicePrincipals @(@{ Id = 'sp-in-group'; Name = 'Deploy Pipeline' }))
+        $t.identity.globalAdminsAnyHold | Should -Be 9
+        $t.by['ID-063'].status | Should -Be 'fail'
+        @($t.by['ID-063'].affected.name) | Should -Contain 'Deploy Pipeline'
+        $t.by['ID-001'].status | Should -Not -Be 'notEvaluated' -Because 'the people checks do not read the service principal file'
+    }
+
+    It 'ID-063 has no answer on a collection from before the service principals in role groups were read, unless already over eight' {
+        $t = & $script:Checks (& $script:Tenant 'ga-old-sp' -ExtraGlobalAdmins 3 -NoServicePrincipalRead)
+        $t.by['ID-063'].status | Should -Be 'notEvaluated'
+        $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but the service principals among the members of 1 group\(s\) that hold Global Administrator were not read'
+        $t = & $script:Checks (& $script:Tenant 'ga-old-sp-many' -ExtraGlobalAdmins 4 -NoServicePrincipalRead)
+        $t.by['ID-063'].status | Should -Be 'fail'
+        $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals'
+    }
+
+    It 'ID-063 has no answer when the people were read and the group''s service principals were refused, unless already over eight' {
+        $t = & $script:Checks (& $script:Tenant 'ga-sp-refused' -ExtraGlobalAdmins 3 -ServicePrincipalsNotRead)
+        $t.by['ID-063'].status | Should -Be 'notEvaluated'
+        $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
+        $t.by['ID-001'].status | Should -Not -Be 'notEvaluated' -Because 'the people were read'
+        $t = & $script:Checks (& $script:Tenant 'ga-sp-refused-many' -ExtraGlobalAdmins 4 -ServicePrincipalsNotRead)
+        $t.by['ID-063'].status | Should -Be 'fail'
+        $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
+    }
+
+    It 'ID-063 has no answer when the service principal summary does not carry the list of groups not read' {
+        $t = & $script:Checks (& $script:Tenant 'ga-sp-nolist' -ExtraGlobalAdmins 3 -NoServicePrincipalList)
+        $t.by['ID-063'].status | Should -Be 'notEvaluated'
+        $t.by['ID-063'].reason | Should -Match 'does not say which groups'' service principals were not read'
+    }
+
+    It 'ID-063 has no answer when a row of the group''s service principals does not say its role, unless already over eight' {
+        # The row could be a Global Administrator, so it is a gap, as a row that does not say which service principal it is.
+        foreach ($case in @{ Name = 'ga-sp-norole'; Extra = 3 }, @{ Name = 'ga-sp-norole-many'; Extra = 4 }) {
+            $dir = & $script:Tenant $case.Name -ExtraGlobalAdmins $case.Extra -GroupServicePrincipals @(@{ Id = 'sp-unknown-role'; Name = 'Unknown Role App' })
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-holders-service-principals.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($r in $rows) { $r.Remove('Role') }
+            & $script:Write $dir '04-role-holders-service-principals' $rows
+            $t = & $script:Checks $dir
+            if ($case.Extra -eq 3) {
+                $t.by['ID-063'].status | Should -Be 'notEvaluated' -Because 'eight people were read and the row with no role may be a ninth'
+                $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but a row of 04-role-holders-service-principals\.json does not say which role it holds'
+            }
+            else {
+                $t.by['ID-063'].status | Should -Be 'fail'
+                $t.by['ID-063'].reason | Should -Match '^At least 9: a row of 04-role-holders-service-principals\.json does not say which role it holds'
+            }
+        }
+    }
+
+    It 'ID-063 says each kind of gap in the group''s service principals once, however many rows have it' {
+        $sps = @(1..4 | ForEach-Object { @{ Id = "sp-gap-$_"; Name = "Gap App $_" } })
+        $dir = & $script:Tenant 'ga-sp-gaps' -ExtraGlobalAdmins 3 -GroupServicePrincipals $sps
+        $rows = @(Get-Content -Raw (Join-Path $dir '04-role-holders-service-principals.json') | ConvertFrom-Json -AsHashtable)
+        $rows.Count | Should -Be 4
+        $rows[0].Remove('Role'); $rows[1].Remove('Role'); $rows[2].Remove('ServicePrincipalId'); $rows[3].Remove('ServicePrincipalId')
+        & $script:Write $dir '04-role-holders-service-principals' $rows
+        $t = & $script:Checks $dir
+        $t.by['ID-063'].status | Should -Be 'notEvaluated'
+        foreach ($clause in 'does not say which role it holds', 'does not say which service principal it is') {
+            [regex]::Matches($t.by['ID-063'].reason, [regex]::Escape($clause)).Count | Should -Be 1 -Because "two rows have this gap, and the reason says it once: $($t.by['ID-063'].reason)"
+        }
+    }
+
+    It 'ID-063 has no answer while a group that holds the role is unopened, unless those seen are already over eight' {
+        $t = & $script:Checks (& $script:Tenant 'ga-unopened' -GroupsNotRead 'SG-Tier0-Admins' -ExtraGlobalAdmins 4)
+        $t.by['ID-063'].status | Should -Be 'notEvaluated'
+        $t.by['ID-063'].reason | Should -Match '^7 Global Administrator\(s\) among the role holders that were read, but the members of 1 group'
+        $t = & $script:Checks (& $script:Tenant 'ga-unopened-many' -GroupsNotRead 'SG-Tier0-Admins' -ExtraGlobalAdmins 6)
+        $t.by['ID-063'].status | Should -Be 'fail'
+        $t.by['ID-063'].reason | Should -Match '^At least 9: the members of 1 group'
     }
 }
 
@@ -289,6 +398,24 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         # A made-up tenant: two Global Administrators, a Helpdesk Administrator, someone eligible for User
         # Administrator, an Exchange Administrator (a role Entra does not mark privileged) and, unless left out, a
         # Security Administrator. Entra's flags are Microsoft's for those roles; 'Custom Approver' is a custom role.
+        # The role definition ids are made up, but for the two readers, which ID-002 tells by their template id. A
+        # person's RoleId sets the id; an empty one leaves the property out.
+        $script:ReaderId = @{ 'Global Reader' = 'f2ef992c-3afb-46b9-b7cf-a126ee74c451'; 'Security Reader' = '5d6b6bb7-de71-4623-b4af-96380a352509' }
+        $script:RoleIdOf = { param([string] $Role) $(if ($script:ReaderId.ContainsKey($Role)) { $script:ReaderId[$Role] } else { "r-$($Role -replace ' ', '')" }) }
+        $script:WithRoleId = {
+            param($Row, [hashtable] $Person)
+            if (-not $Person.ContainsKey('RoleId')) { $Row.RoleDefinitionId = & $script:RoleIdOf $Person.Role }
+            elseif ($Person.RoleId) { $Row.RoleDefinitionId = $Person.RoleId }
+            else { $Row.Remove('RoleDefinitionId') }
+            $Row
+        }
+        # Only the people named hold their role for good; everyone else is made eligible.
+        $script:StandingOnly = {
+            param([string] $Dir, [string[]] $Keep)
+            $rows = @(Get-Content -Raw (Join-Path $Dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($r in $rows) { if ($r.UserPrincipalName -notin $Keep) { $r.AssignmentType = 'Eligible'; $r.Held = 'Eligible' } }
+            & $script:Write $Dir '04-role-holders' $rows
+        }
         $script:Priv = {
             param([string] $Name, [switch] $NoDefinitions, [switch] $NoSecurity, [hashtable] $UserType = @{}, [hashtable[]] $Extra = @(), [string[]] $NoPolicy = @(), [hashtable] $Flags = @{})
             $dir = Join-Path $script:Root $Name
@@ -300,11 +427,11 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
                 @{ Id = 'p-u1'; Upn = 'users@contoso.example'; Name = 'User Admin'; Role = 'User Administrator'; Type = 'Eligible'; Held = 'Eligible' }
                 @{ Id = 'p-x1'; Upn = 'mail@contoso.example'; Name = 'Mail Admin'; Role = 'Exchange Administrator'; Type = 'Assigned'; Held = 'Direct' }
             ) + @($(if (-not $NoSecurity) { @{ Id = 'p-s1'; Upn = 'sec@contoso.example'; Name = 'Sec Admin'; Role = 'Security Administrator'; Type = 'Assigned'; Held = 'Direct' } })) + @($Extra)
-            $assign = { param($p) [ordered]@{ Role = $p.Role; RoleDefinitionId = "r-$($p.Role -replace ' ', '')"; AssignmentType = $p.Type; MemberType = 'Direct'; DirectoryScopeId = '/'; StartDateTime = '2026-01-01T00:00:00Z'; PrincipalType = 'user'; PrincipalName = $p.Name; PrincipalUpn = $p.Upn; PrincipalSynced = $false; PrincipalId = $p.Id } }
+            $assign = { param($p) & $script:WithRoleId ([ordered]@{ Role = $p.Role; RoleDefinitionId = ''; AssignmentType = $p.Type; MemberType = 'Direct'; DirectoryScopeId = '/'; StartDateTime = '2026-01-01T00:00:00Z'; PrincipalType = 'user'; PrincipalName = $p.Name; PrincipalUpn = $p.Upn; PrincipalSynced = $false; PrincipalId = $p.Id }) $p }
             & $script:Write $dir '04-role-assignments-active' @($people | Where-Object { $_.Type -ne 'Eligible' } | ForEach-Object { & $assign $_ })
             & $script:Write $dir '04-role-assignments-pim-eligible' @($people | Where-Object { $_.Type -eq 'Eligible' } | ForEach-Object { & $assign $_ })
             & $script:Write $dir '04-role-assignments-summary' @{ source = 'pim'; active = 1; eligible = 1 }
-            & $script:Write $dir '04-role-holders' @($people | ForEach-Object { [ordered]@{ UserId = $_.Id; UserPrincipalName = $_.Upn; DisplayName = $_.Name; AccountEnabled = $true; Synced = $false; Role = $_.Role; RoleDefinitionId = "r-$($_.Role -replace ' ', '')"; DirectoryScopeId = '/'; AssignmentType = $_.Type; Held = $_.Held; GroupId = $null; GroupName = $null; Membership = '' } })
+            & $script:Write $dir '04-role-holders' @($people | ForEach-Object { & $script:WithRoleId ([ordered]@{ UserId = $_.Id; UserPrincipalName = $_.Upn; DisplayName = $_.Name; AccountEnabled = $true; Synced = $false; Role = $_.Role; RoleDefinitionId = ''; DirectoryScopeId = '/'; AssignmentType = $_.Type; Held = $_.Held; GroupId = $null; GroupName = $null; Membership = '' }) $_ })
             & $script:Write $dir '04-role-holders-summary' @{ Holders = $people.Count; GroupsHoldingRoles = 0; GroupsRead = 0; GroupsNotRead = @(); EligibleMembersNotRead = @() }
             & $script:Write $dir '06-users-admins' @($people | ForEach-Object {
                     $row = [ordered]@{ Id = $_.Id; UserPrincipalName = $_.Upn; DisplayName = $_.Name; AccountEnabled = $true; OnPremisesSyncEnabled = $false; LicenseCount = 0; UserType = 'Member' }
@@ -315,12 +442,12 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             foreach ($k in @($Flags.get_Keys())) { $flag[$k] = $Flags[$k] }
             if (-not $NoDefinitions) {
                 & $script:Write $dir '04-role-privilege' @($flag.get_Keys() | ForEach-Object {
-                        $row = [ordered]@{ Id = "r-$($_ -replace ' ', '')"; DisplayName = $_; IsBuiltIn = ($_ -ne 'Custom Approver') }
+                        $row = [ordered]@{ Id = (& $script:RoleIdOf $_); DisplayName = $_; IsBuiltIn = ($_ -ne 'Custom Approver') }
                         if ($null -ne $flag[$_]) { $row.IsPrivileged = $flag[$_] }
                         $row
                     })
             }
-            $policy = { param([string] $Role) [ordered]@{ Role = $Role; RoleDefinitionId = "r-$($Role -replace ' ', '')"; PolicyId = "p-$($Role -replace ' ', '')"; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 0 } }
+            $policy = { param([string] $Role) [ordered]@{ Role = $Role; RoleDefinitionId = (& $script:RoleIdOf $Role); PolicyId = "p-$($Role -replace ' ', '')"; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 0 } }
             & $script:Write $dir '04-pim-role-policies' @(@($flag.get_Keys()) + @('Privileged Role Administrator', 'Conditional Access Administrator') | Where-Object { $_ -notin $NoPolicy } | ForEach-Object { & $policy $_ })
             $dir
         }
@@ -385,10 +512,27 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match '04-role-privilege\.json'
         $f = & $script:Id (& $script:Priv 'priv-unknown' -NoSecurity -Extra @(@{ Id = 'p-c1'; Upn = 'approver@contoso.example'; Name = 'Approver'; Role = 'Custom Approver'; Type = 'Assigned'; Held = 'Direct' }))
-        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether 1 role\(s\) held here are privileged \(Custom Approver\)'
+        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role\(s\) held here privileged \(Custom Approver\)'
         $f = & $script:Id (& $script:Priv 'priv-unknown-pass' -Extra @(@{ Id = 'p-c1'; Upn = 'approver@contoso.example'; Name = 'Approver'; Role = 'Custom Approver'; Type = 'Assigned'; Held = 'Direct' }))
         $f.notEvaluated.Contains('ID-061') | Should -BeFalse -Because 'one more holder of another role could only lower a share already under half'
         $f.notes['ID-061'] | Should -Match 'Custom Approver'
+    }
+
+    It 'ID-061 has no answer when a role on the catalog''s list does not say whether Entra marks it, or an unread group holds a role that does not' {
+        # ID-061 counts only the roles Entra marks, so a role on the list without the flag is unknown to it too.
+        $f = & $script:Id (& $script:Priv 'priv-unknown-listed' -NoSecurity -Flags @{ 'Helpdesk Administrator' = $null })
+        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role\(s\) held here privileged \(Helpdesk Administrator\)'
+        $f.facts.globalAdminSharePercent | Should -BeNullOrEmpty
+        $f = & $script:Id (& $script:Priv 'priv-unknown-listed-pass' -Extra @(@{ Id = 'p-s2'; Upn = 'sec2@contoso.example'; Name = 'Sec Two'; Role = 'Security Administrator'; Type = 'Assigned'; Held = 'Direct' }) -Flags @{ 'Helpdesk Administrator' = $null })
+        $f.notEvaluated.Contains('ID-061') | Should -BeFalse -Because 'one more holder of another role could only lower a share already under half'
+        $f.notes['ID-061'] | Should -Match 'Helpdesk Administrator'
+        # A group holds Custom Approver, which the file does not classify, and its members were not read.
+        $dir = & $script:Priv 'priv-unknown-group' -NoSecurity
+        $active = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable)
+        $group = $active[0].Clone(); $group.Role = 'Custom Approver'; $group.PrincipalType = 'group'; $group.PrincipalName = 'Approvers'; $group.PrincipalUpn = $null; $group.PrincipalId = 'g-1'
+        & $script:Write $dir '04-role-assignments-active' @($active + @($group))
+        & $script:Write $dir '04-role-holders-summary' @{ Holders = 5; GroupsHoldingRoles = 1; GroupsRead = 0; GroupsNotRead = @('Approvers'); EligibleMembersNotRead = @() }
+        (& $script:Id $dir).notEvaluated['ID-061'] | Should -Match 'Approvers' -Because 'its members could hold a role Entra marks, which would lower a share at half'
     }
 
     It 'ID-062 fails a guest in a privileged role, and has no answer when the account type is not said' {
@@ -495,38 +639,281 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
     }
 
     It 'ID-002 has no answer without the file when no permanent assignment on the catalog''s list is found, and fails on one that is' {
-        # ID-002 counts every role Entra marks privileged, Global Reader among them: without the file a permanent
-        # holder of a role off the catalog's list could be there unseen.
-        $standingOnly = {
-            param([string] $Dir, [string[]] $Keep)
-            $rows = @(Get-Content -Raw (Join-Path $Dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
-            foreach ($r in $rows) { if ($r.UserPrincipalName -notin $Keep) { $r.AssignmentType = 'Eligible'; $r.Held = 'Eligible' } }
-            & $script:Write $Dir '04-role-holders' $rows
-        }
+        # Without the file a permanent holder of a role Entra marks, off the catalog's list, could be there unseen. That
+        # is so with or without a Global Reader among the holders.
         $reader = @(@{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Global Reader'; Type = 'Assigned'; Held = 'Direct' })
-        $dir = & $script:Priv 'priv-perm-old' -NoDefinitions -Extra $reader
-        & $standingOnly $dir @('reader@contoso.example')
-        $f = & $script:Id $dir
-        $f.facts.permanentPrivilegedOutsideBreakGlass | Should -BeNullOrEmpty
-        $f.notEvaluated['ID-002'] | Should -Match '04-role-privilege\.json was not collected, so the roles Entra marks privileged were not read'
-        $dir = & $script:Priv 'priv-perm-new' -Extra $reader
-        & $standingOnly $dir @('reader@contoso.example')
-        $f = & $script:Id $dir
-        @($f.affected.permanentPrivilegedOutsideBreakGlass.name) | Should -Be @('Auditor: Global Reader') -Because 'with the file Global Reader is a privileged role'
+        foreach ($extra in @(, @()) + @(, $reader)) {
+            $dir = & $script:Priv "priv-perm-old-$($extra.Count)" -NoDefinitions -Extra $extra
+            & $script:StandingOnly $dir @('reader@contoso.example')
+            $f = & $script:Id $dir
+            $f.facts.permanentPrivilegedOutsideBreakGlass | Should -BeNullOrEmpty
+            $f.notEvaluated['ID-002'] | Should -Match '04-role-privilege\.json was not collected, so the roles Entra marks privileged were not read'
+        }
         $dir = & $script:Priv 'priv-perm-old-list' -NoDefinitions -Extra $reader
-        & $standingOnly $dir @('help@contoso.example')
+        & $script:StandingOnly $dir @('help@contoso.example', 'reader@contoso.example')
         $f = & $script:Id $dir
         $f.facts.permanentPrivilegedOutsideBreakGlass | Should -Be 1 -Because 'a permanent Helpdesk Administrator is a finding with or without the file'
         $f.notEvaluated.Contains('ID-002') | Should -BeFalse
+        $f.notes['ID-002'] | Should -Match '04-role-privilege\.json was not collected'
+        $f.reasons['ID-002'] | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\)' -Because 'the heads-up needs no mark from Entra'
     }
 
-    It 'ID-002 counts a role Entra marks that is not on the catalog''s list, and says the list was used without the file' {
-        $extra = @(@{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Global Reader'; Type = 'Assigned'; Held = 'Direct' })
-        $f = & $script:Id (& $script:Priv 'priv-reader' -Extra $extra)
-        @($f.affected.permanentPrivilegedOutsideBreakGlass.name) | Should -Contain 'Auditor: Global Reader'
-        $f = & $script:Id (& $script:Priv 'priv-reader-old' -NoDefinitions -Extra $extra)
-        @($f.affected.permanentPrivilegedOutsideBreakGlass.name) | Should -Not -Contain 'Auditor: Global Reader'
-        $f.notes['ID-002'] | Should -Match '04-role-privilege\.json was not collected'
+    Context 'ID-002 and the two reader roles' {
+        BeforeAll {
+            $script:GlobalReader = @{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Global Reader'; Type = 'Assigned'; Held = 'Direct' }
+            $script:SecurityReader = @{ Id = 'p-r2'; Upn = 'watcher@contoso.example'; Name = 'Watcher'; Role = 'Security Reader'; Type = 'Assigned'; Held = 'Direct' }
+            $script:Marks = @{ 'Security Reader' = $true }
+            # Runs one tenant: -Keep names who holds a role for good.
+            $script:Two = {
+                param([string] $Name, [hashtable[]] $Extra, [string[]] $Keep, [hashtable] $Flags = $script:Marks)
+                $dir = & $script:Priv $Name -Extra $Extra -Flags $Flags
+                & $script:StandingOnly $dir $Keep
+                $dir
+            }
+            $script:Readers = 'reader@contoso.example', 'watcher@contoso.example'
+            # A group that holds a role for good and was not opened.
+            $script:ClosedGroup = {
+                param([string] $Dir, [string] $Role, $RoleId, [string] $Type = 'Assigned')
+                $file = $(if ($Type -eq 'Eligible') { '04-role-assignments-pim-eligible' } else { '04-role-assignments-active' })
+                $rows = @(Get-Content -Raw (Join-Path $Dir "$file.json") | ConvertFrom-Json -AsHashtable)
+                $row = [ordered]@{ Role = $Role; AssignmentType = $Type; MemberType = 'Direct'; DirectoryScopeId = '/'; StartDateTime = '2026-01-01T00:00:00Z'; PrincipalType = 'group'; PrincipalName = 'SG-Closed'; PrincipalUpn = $null; PrincipalSynced = $false; PrincipalId = 'g-closed' }
+                if ($RoleId) { $row.RoleDefinitionId = $RoleId }
+                & $script:Write $Dir $file (@($rows) + @($row))
+                & $script:Write $Dir '04-role-holders-summary' @{ Holders = 1; GroupsHoldingRoles = 1; GroupsRead = 0; GroupsNotRead = @('SG-Closed'); EligibleMembersNotRead = @() }
+            }
+        }
+
+        It 'passes with a heads-up that names the accounts and how many, when only readers are permanent' {
+            $r = (& $script:Checks (& $script:Two 'rd-pass' @($script:GlobalReader, $script:SecurityReader) $script:Readers)).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match '^Heads-up: 2 account\(s\) hold permanent read access to security settings'
+            $r.reason | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\); Security Reader, 1 account \(watcher@contoso\.example\)'
+            $r.reason | Should -Match 'through PIM'
+            $r.reason | Should -Match 'BitLocker recovery keys'
+            $r.reason | Should -Not -Match '\bsafe\b'
+            $r.judgedOnPart | Should -BeNullOrEmpty -Because 'everything was read'
+            $r.affectedCount | Should -Be 0
+        }
+
+        It 'fails on another permanent role, says so first and gives the heads-up after it' {
+            $r = (& $script:Checks (& $script:Two 'rd-fail' @($script:GlobalReader) ($script:Readers + 'help@contoso.example'))).by['ID-002']
+            $r.status | Should -Be 'fail'
+            $r.reason | Should -Match '^1 permanent privileged assignment\(s\) outside break-glass\. Heads-up: 1 account\(s\)'
+            @($r.affected.name) | Should -Be @('Help Desk: Helpdesk Administrator')
+            $r.observed['permanentPrivilegedOutsideBreakGlass'] | Should -Be 1
+        }
+
+        It 'has no reason to give when nobody is a permanent reader, or only a break-glass account is' {
+            $r = (& $script:Checks (& $script:Two 'rd-none' @() @('help@contoso.example'))).by['ID-002']
+            $r.status | Should -Be 'fail'; $r.reason | Should -BeNullOrEmpty
+            $bg = @{ Id = 'p-b'; Upn = 'breakglass01@contoso.example'; Name = 'BreakGlass-01'; Role = 'Global Reader'; Type = 'Assigned'; Held = 'Direct' }
+            $r = (& $script:Checks (& $script:Two 'rd-bg' @($bg) @('breakglass01@contoso.example'))).by['ID-002']
+            $r.status | Should -Be 'pass'; $r.reason | Should -BeNullOrEmpty
+        }
+
+        It 'matches by template id: a custom role called Global Reader counts, and a reader under another name does not' {
+            $custom = $script:GlobalReader.Clone(); $custom.RoleId = '11111111-2222-3333-4444-555555555555'
+            $r = (& $script:Checks (& $script:Two 'rd-custom' @($custom) $script:Readers)).by['ID-002']
+            $r.status | Should -Be 'fail'
+            @($r.affected.name) | Should -Be @('Auditor: Global Reader')
+            $both = $script:GlobalReader.Clone(); $both.RoleId = $custom.RoleId
+            $r = (& $script:Checks (& $script:Two 'rd-custom-both' @($script:GlobalReader, $both) $script:Readers)).by['ID-002']
+            $r.status | Should -Be 'fail' -Because 'the built-in role held beside it does not hide the custom one'
+            $r.reason | Should -Match 'Heads-up: 1 account\(s\)'
+            $renamed = $script:GlobalReader.Clone(); $renamed.Role = 'Lecteur global'; $renamed.RoleId = $script:ReaderId['Global Reader'].ToUpperInvariant()
+            $r = (& $script:Checks (& $script:Two 'rd-renamed' @($renamed) $script:Readers)).by['ID-002']
+            $r.status | Should -Be 'pass'
+        }
+
+        It 'has no answer for a reader''s name with no id when nothing else fails, and keeps a fail with a note' {
+            $noId = $script:GlobalReader.Clone(); $noId.RoleId = ''
+            $r = (& $script:Checks (& $script:Two 'rd-noid' @($noId) $script:Readers)).by['ID-002']
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -Match 'named Global Reader or Security Reader'
+            $r = (& $script:Checks (& $script:Two 'rd-noid-fail' @($noId) ($script:Readers + 'help@contoso.example'))).by['ID-002']
+            $r.status | Should -Be 'fail' -Because 'the Helpdesk Administrator is a finding whatever the row is'
+            $r.judgedOnPart | Should -Match 'named Global Reader or Security Reader'
+            @($r.affected.name) | Should -Be @('Help Desk: Helpdesk Administrator')
+            $r = (& $script:Checks (& $script:Two 'rd-noid-unmarked' @($noId) $script:Readers @{ 'Global Reader' = $false })).by['ID-002']
+            $r.status | Should -Be 'pass' -Because 'no role of that name is privileged, so which one it is changes nothing'
+        }
+
+        It 'is never unanswerable because of a reader row: unclassified, incomplete, or held by a group that was not opened' {
+            $unmarked = @{ 'Global Reader' = $null; 'Security Reader' = $null }
+            $r = (& $script:Checks (& $script:Two 'rd-unclassified' @($script:GlobalReader, $script:SecurityReader) $script:Readers $unmarked)).by['ID-002']
+            $r.status | Should -Be 'pass' -Because 'the readers do not count, whatever their mark'
+            $dir = & $script:Two 'rd-group' @() @()
+            & $script:ClosedGroup $dir 'Global Reader' $script:ReaderId['Global Reader']
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match '^Heads-up: the members of 1 group\(s\) that hold Global Reader or Security Reader for good were not read'
+            $dir = & $script:Two 'rd-vague' @($script:GlobalReader) $script:Readers
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Remove('PrincipalType') } }
+            & $script:Write $dir '04-role-assignments-active' $rows
+            $holders = @(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $holders) { if ($x.Role -eq 'Global Reader') { $x.Remove('UserPrincipalName') } }
+            & $script:Write $dir '04-role-holders' $holders
+            $t = & $script:Checks $dir
+            $t.by['ID-002'].status | Should -Be 'pass' -Because 'a row that assigns a reader role cannot change the answer, whoever it names'
+            $t.by['ID-001'].status | Should -Be 'notEvaluated' -Because 'the other checks read the incomplete rows as before'
+        }
+
+        It 'still has no answer for an unopened group that holds another privileged role, or a reader''s name with no id' {
+            foreach ($case in @(@{ N = 'rd-group-ga'; Role = 'Global Administrator'; Id = 'r-GlobalAdministrator' }, @{ N = 'rd-group-noid'; Role = 'Global Reader'; Id = $null }, @{ N = 'rd-group-custom'; Role = 'Global Reader'; Id = '11111111-2222-3333-4444-555555555555' })) {
+                $dir = & $script:Two $case.N @() @()
+                & $script:ClosedGroup $dir $case.Role $case.Id
+                (& $script:Checks $dir).by['ID-002'].status | Should -Be 'notEvaluated' -Because $case.N
+            }
+            $dir = & $script:Two 'rd-vague-other' @() @()
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable)
+            $rows[0].Remove('PrincipalType'); & $script:Write $dir '04-role-assignments-active' $rows
+            (& $script:Checks $dir).by['ID-002'].status | Should -Be 'notEvaluated'
+        }
+
+        It 'reads the role id from the assignments on a run from before the role holders' {
+            $dir = & $script:Two 'rd-old' @($script:GlobalReader) $script:Readers
+            Remove-Item (Join-Path $dir '04-role-holders.json'), (Join-Path $dir '04-role-holders-summary.json')
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable | Where-Object { $_.Role -eq 'Global Reader' })
+            & $script:Write $dir '04-role-assignments-active' $rows
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\)'
+        }
+
+        It 'fails <Role> held permanently, under its real template id<Cisa>' -ForEach @(
+            # Microsoft's built-in roles page, read 2026-11-30. The first eight are CISA's highly privileged roles
+            # (MS.AAD.7.4v1; ScubaGear v2.0.0, ScubaConfigDefaults.json privilegedRoles).
+            @{ Role = 'Global Administrator'; Template = '62e90394-69f5-4237-9190-012177145e10'; Cisa = ' (CISA)' }
+            @{ Role = 'Privileged Role Administrator'; Template = 'e8611ab8-c189-46e8-94e1-60213ab1f814'; Cisa = ' (CISA)' }
+            @{ Role = 'User Administrator'; Template = 'fe930be7-5e62-47db-91af-98c3a49a38b1'; Cisa = ' (CISA)' }
+            @{ Role = 'SharePoint Administrator'; Template = 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c'; Cisa = ' (CISA)' }
+            @{ Role = 'Exchange Administrator'; Template = '29232cdf-9323-42fd-ade2-1d097af3e4de'; Cisa = ' (CISA)' }
+            @{ Role = 'Hybrid Identity Administrator'; Template = '8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2'; Cisa = ' (CISA)' }
+            @{ Role = 'Application Administrator'; Template = '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3'; Cisa = ' (CISA)' }
+            @{ Role = 'Cloud Application Administrator'; Template = '158c047a-c907-4556-b7ef-446551a6b5f7'; Cisa = ' (CISA)' }
+            @{ Role = 'Authentication Administrator'; Template = 'c4e39bd9-1100-46d3-8c65-fb160da0071f'; Cisa = '' }
+            @{ Role = 'Billing Administrator'; Template = 'b0f54661-2d74-4c50-afa3-1ec803f12efe'; Cisa = '' }
+            @{ Role = 'Conditional Access Administrator'; Template = 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9'; Cisa = '' }
+            @{ Role = 'Helpdesk Administrator'; Template = '729827e3-9c14-49f7-bb1b-9608f156bbb8'; Cisa = '' }
+            @{ Role = 'Password Administrator'; Template = '966707d0-3269-4727-9be2-8c3a10f19b9d'; Cisa = '' }
+            @{ Role = 'Privileged Authentication Administrator'; Template = '7be44c8a-adaf-4e2a-84d6-ab2649e08a13'; Cisa = '' }
+            @{ Role = 'Security Administrator'; Template = '194ae4cb-b126-40b2-bd5b-6091b380977d'; Cisa = '' }
+            @{ Role = 'Intune Administrator'; Template = '3a2c62db-5318-420d-8d74-23affee5d9d5'; Cisa = '' }
+        ) {
+            $who = @{ Id = 'p-e'; Upn = 'holder@contoso.example'; Name = 'Holder'; Role = $Role; RoleId = $Template; Type = 'Assigned'; Held = 'Direct' }
+            $r = (& $script:Checks (& $script:Two "rd-id-$Template" @($who, $script:GlobalReader) ($script:Readers + 'holder@contoso.example'))).by['ID-002']
+            $r.status | Should -Be 'fail'
+            @($r.affected.name) | Should -Be @("Holder: $Role")
+        }
+
+        It 'excepts exactly the two reader roles' {
+            $ids = InModuleScope TenantKeep.Posture { @($script:PostureStandingReaderRole.get_Keys()) }
+            @($ids | Sort-Object) | Should -Be @('5d6b6bb7-de71-4623-b4af-96380a352509', 'f2ef992c-3afb-46b9-b7cf-a126ee74c451')
+        }
+
+        It 'leaves ID-003 counting a synced person once, whatever ids the rows of one role name carry (<Case>)' -ForEach @(@{ Case = 'a custom role of the same name'; Other = '11111111-2222-3333-4444-555555555555' }, @{ Case = 'one row without an id'; Other = '' }) {
+            $second = $script:GlobalReader.Clone(); $second.RoleId = $Other
+            $dir = & $script:Two "rd-id003-$($Case.Length)" @($script:GlobalReader, $second) $script:Readers
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $rows) { if ($x.UserPrincipalName -eq 'reader@contoso.example') { $x.Synced = $true } }
+            & $script:Write $dir '04-role-holders' $rows
+            $t = & $script:Checks $dir
+            $t.identity.adminsSyncedFromOnPrem | Should -Be 1
+            @($t.by['ID-003'].affected.name) | Should -Be @('Auditor: Global Reader')
+            $t.by['ID-003'].status | Should -Be 'fail'
+        }
+
+        It 'counts an account with both roles once, and says how many more than five there are' {
+            $both = $script:SecurityReader.Clone(); $both.Id = 'p-r1'; $both.Upn = 'reader@contoso.example'
+            $r = (& $script:Checks (& $script:Two 'rd-both' @($script:GlobalReader, $both) $script:Readers)).by['ID-002']
+            $r.reason | Should -Match '^Heads-up: 1 account\(s\) hold'
+            $r.reason | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\); Security Reader, 1 account \(reader@contoso\.example\)'
+            $r.reason | Should -Match 'Global Reader and Security Reader can both read BitLocker recovery keys'
+            $seven = @(1..7 | ForEach-Object { $x = $script:GlobalReader.Clone(); $x.Id = "p-m$_"; $x.Upn = "r$_@contoso.example"; $x })
+            $r = (& $script:Checks (& $script:Two 'rd-seven' $seven @($seven.Upn))).by['ID-002']
+            $r.reason | Should -Match '^Heads-up: 7 account\(s\) hold'
+            $r.reason | Should -Match 'Global Reader, 7 accounts \(r1@contoso\.example, .*r5@contoso\.example and 2 more\)'
+        }
+
+        It 'says nothing of an unopened group that is only eligible for a reader role' {
+            $dir = & $script:Two 'rd-group-eligible' @() @()
+            & $script:ClosedGroup $dir 'Global Reader' $script:ReaderId['Global Reader'] -Type 'Eligible'
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'; $r.reason | Should -BeNullOrEmpty
+        }
+
+        It 'says in the heads-up that rows naming a reader role could not be read' {
+            # In the role holders, with no sign-in name; beside another reader that was read.
+            $dir = & $script:Two 'rd-unread-holders' @($script:GlobalReader, $script:SecurityReader) $script:Readers
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Remove('UserPrincipalName') } }
+            & $script:Write $dir '04-role-holders' $rows
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match 'Security Reader, 1 account \(watcher@contoso\.example\)\. There may be more: 1 row\(s\) of 04-role-holders\.json that assign Global Reader or Security Reader are incomplete\.'
+            # The same rows, eligible: who may take the role up is not who holds it for good.
+            foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Held = 'Eligible'; $x.AssignmentType = 'Eligible' } }
+            & $script:Write $dir '04-role-holders' $rows
+            (& $script:Checks $dir).by['ID-002'].reason | Should -Not -Match 'There may be more'
+            # In the assignments alone, and nobody else a reader.
+            $dir = & $script:Two 'rd-unread-active' @() @()
+            $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable)
+            $rows += [ordered]@{ Role = 'Global Reader'; RoleDefinitionId = $script:ReaderId['Global Reader']; AssignmentType = 'Assigned' }
+            & $script:Write $dir '04-role-assignments-active' $rows
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match '^Heads-up: 1 row\(s\) of 04-role-assignments-active\.json that assign Global Reader or Security Reader are incomplete\.'
+        }
+
+        It 'names both files for one broken assignment, so it does not read as two, and is true when the missing piece is the <Missing>' -ForEach @(
+            @{ Missing = 'role''s name'; Holder = 'Role'; Assignment = 'Role' }
+            @{ Missing = 'holder'; Holder = 'UserPrincipalName'; Assignment = 'PrincipalType' }
+        ) {
+            $dir = & $script:Two "rd-unread-both-$Holder" @($script:GlobalReader, $script:SecurityReader) $script:Readers
+            foreach ($f in @{ name = '04-role-holders'; gone = $Holder }, @{ name = '04-role-assignments-active'; gone = $Assignment }) {
+                $rows = @(Get-Content -Raw (Join-Path $dir "$($f.name).json") | ConvertFrom-Json -AsHashtable)
+                foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Remove($f.gone) } }
+                & $script:Write $dir $f.name $rows
+            }
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'
+            $r.reason | Should -Match 'There may be more: 1 row\(s\) of 04-role-holders\.json and 1 row\(s\) of 04-role-assignments-active\.json that assign Global Reader or Security Reader are incomplete \(one assignment can be in both\)\.'
+            $r.reason | Should -Not -Match '2 row'
+            $r.reason | Should -Not -Match 'do not say who holds it'
+        }
+
+        It 'says nothing of an unopened group whose reader assignment is activated, which ends by itself' {
+            $dir = & $script:Two 'rd-group-activated' @() @()
+            & $script:ClosedGroup $dir 'Global Reader' $script:ReaderId['Global Reader'] -Type 'Activated'
+            $r = (& $script:Checks $dir).by['ID-002']
+            $r.status | Should -Be 'pass'; $r.reason | Should -BeNullOrEmpty
+        }
+
+        It 'leaves ID-026, ID-027, ID-059, ID-061 and ID-062 judging <Role>' -ForEach @(@{ Role = 'Global Reader' }, @{ Role = 'Security Reader' }) {
+            $who = @{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = $Role; Type = 'Assigned'; Held = 'Direct' }
+            $n = "rd-five-$($Role -replace ' ')"
+            $flags = @{ 'Security Reader' = $true; 'Custom Approver' = $false }
+            $dir = & $script:Priv $n -NoSecurity -Extra @($who) -Flags $flags -UserType @{ 'reader@contoso.example' = 'Guest' }
+            $rows = @(Get-Content -Raw (Join-Path $dir '06-users-admins.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $rows) {
+                $when = $(if ($x.UserPrincipalName -eq 'reader@contoso.example') { '2025-01-01T00:00:00Z' } else { [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') })
+                $x.LastInteractiveSignIn = $when; $x.LastNonInteractiveSignIn = $when; $x.CreatedDateTime = '2024-01-01T00:00:00Z'
+            }
+            & $script:Write $dir '06-users-admins' $rows
+            & $script:Write $dir '06-users-summary' @{ Total = 10; Members = 10; Guests = 0; SignInActivityAvailable = $true }
+            $policies = @(Get-Content -Raw (Join-Path $dir '04-pim-role-policies.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($x in $policies) { if ($x.Role -eq $Role) { $x.EligibleAlertToAdmins = $false; $x.ActivationAlertToAdmins = $false } }
+            & $script:Write $dir '04-pim-role-policies' $policies
+            $t = & $script:Checks $dir
+            @($t.by['ID-026'].affected.name) | Should -Be @($Role)
+            @($t.by['ID-027'].affected.name) | Should -Be @($Role)
+            @($t.by['ID-059'].affected.name) | Should -Be @('Auditor')
+            $t.identity.otherPrivilegedRoleHolders | Should -Be 3 -Because 'ID-061 counts Helpdesk, User Administrator and the reader'
+            $t.by['ID-061'].status | Should -Be 'pass'
+            @($t.by['ID-062'].affected).Count | Should -Be 1
+            $t.by['ID-062'].status | Should -Be 'fail'
+        }
     }
 
     It 'ID-027 fails a role Entra marks privileged whose PIM policy did not come back, and asks nothing of a role it does not mark' {

@@ -20,6 +20,8 @@ function Import-PostureCheckCatalog {
         Score control ids (BlockLegacyAuthentication) the check overlaps, so the report can say which of Microsoft's
         open actions a check here also judges. scuba lists CISA SCuBA policy ids the check covers beyond the one in
         frameworks.cisa-scuba. checks/references/ holds each public reference's full list (returned as references).
+        code is optional: the commands and patterns in the steps or the narrative (Set-OrganizationConfig -X $true,
+        _dmarc.<domain>), each word for word, which report.md writes as code and not as escaped text.
         evidencePartial is optional, and its one value is findingsStand: the check's findings stand on part of the
         data (a weak setting seen in a policy that was read), so on a file its step wrote and then failed it can
         still fail, never pass (Invoke-PostureCheckEvaluation).
@@ -93,6 +95,10 @@ function Import-PostureCheckCatalog {
                 if ($steps.Count -eq 0) { throw "$($file.Name): check '$($c['id'])' has no remediation" }
                 $c['steps'] = $steps
                 $c['remediation'] = $steps -join ' '
+                if ($c.Contains('code')) {
+                    $badCode = @(@($c['code']) | Where-Object { -not ($_ -is [string]) -or -not $_ -or $_ -match '[`\r\n]' -or (-not $c['remediation'].Contains($_) -and -not ([string]$c['narrative']).Contains($_)) })
+                    if (-not ($c['code'] -is [array]) -or $badCode.Count) { throw "$($file.Name): check '$($c['id'])' code must be a list of commands or patterns as they stand in its remediation or narrative, with no backtick or line break ($($badCode -join ', '))" }
+                }
                 # The evidence contract (Invoke-PostureCheckEvaluation): evidenceOptional and evidenceAnyOf only name files the evidence list has.
                 $evidenceNames = @($c['evidence'] | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })
                 foreach ($n in @($(if ($c.Contains('evidenceOptional')) { $c['evidenceOptional'] }))) { if ((([string]$n) -replace '\.(json|csv)$', '') -notin $evidenceNames) { throw "$($file.Name): check '$($c['id'])' lists '$n' in evidenceOptional but not in evidence" } }

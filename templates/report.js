@@ -143,6 +143,8 @@
     if (rec.alsoIncludes.length) { parts += '<p class="muted"><strong>Also includes</strong> ' + esc(rec.alsoIncludes.join(', ')) + '.</p>'; }
     return parts + '</div>';
   }
+  // The report's recommendation was chosen with prices: an answer worked out here uses none, so one line above it says so (functionOnly).
+  function adviceNotice(d) { return d.functionOnly ? '<p class="hint">Worked out again in this page without prices, so it can differ from the recommendation the report was built with.</p>' : ''; }
   function renderAdvice() {
     if (!licData || !live || typeof tkLicenseAdvice !== 'function') { return; }
     var forEl = $('advice-for');
@@ -156,7 +158,7 @@
       body += '<h4 class="adv-sub">Other Ways to Cover the Same Goals</h4><p class="hint">Each of these covers every goal chosen. They differ in what else they bring and what they replace, so take them to your Microsoft partner beside the one above and see which suits.</p>' +
         a.alternatives.map(function (o) { return recommendationHtml(o, true); }).join('');
     }
-    live.innerHTML = '<p>Missing: ' + esc(a.missing.map(function (g) { return g.join(' or '); }).join('; ')) + '.</p>' + body +
+    live.innerHTML = adviceNotice(licData) + '<p>Missing: ' + esc(a.missing.map(function (g) { return g.join(' or '); }).join('; ')) + '.</p>' + body +
       '<p class="hint">For ' + licData.seats + ' licensed users. Eligibility and terms are your Microsoft partner\'s to confirm.</p>' +
       a.prerequisite.map(function (q) { return '<p class="hint">' + esc(q) + '</p>'; }).join('');
   }

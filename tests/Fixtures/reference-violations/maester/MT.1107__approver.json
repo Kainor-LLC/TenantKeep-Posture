@@ -1,0 +1,14 @@
+{
+  "item": "MT.1107",
+  "breaks": "A policy names as approver a group that was deleted, and does not require approval. Maester looks up the approver groups of every stage.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-package-approvers.json",
+      "path": [
+        1,
+        "GroupsGone"
+      ],
+      "set": 1
+    }
+  ]
+}

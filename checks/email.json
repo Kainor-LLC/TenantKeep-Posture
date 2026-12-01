@@ -353,13 +353,17 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "exo-04-outbound-spam.json"
+        "exo-04-outbound-spam.json",
+        "exo-04-outbound-spam-rules.json"
+      ],
+      "evidenceOptional": [
+        "exo-04-outbound-spam-rules.json"
       ],
       "pass": "facts.outboundPoliciesAllowingAutoForward == 0",
       "affected": "facts.outboundPoliciesAllowingAutoForward",
       "remediation": [
         "Set automatic forwarding to Off in the default outbound spam policy and every custom one. Automatic is not enough: Microsoft says it can still allow forwarding in an organisation that used it before 2021, and advises On or Off instead.",
-        "Allow it per user only through a scoped custom policy set to On, with a documented reason."
+        "If someone must forward, use a custom policy set to On for the fewest senders. This check still fails that policy, however few it covers, so record it as an object-level exception with an owner and a reason. Turn off or remove a custom policy nobody should be under."
       ],
       "effort": "S",
       "category": "fix",
@@ -369,7 +373,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/outbound-spam-policies-external-email-forwarding",
       "deepLink": "https://security.microsoft.com/antispam",
-      "narrative": "Attackers who get a mailbox set a forward and read quietly for months. Setting automatic forwarding to Off in the outbound spam policies stops both inbox rules and mailbox forwarding from leaving the tenant. A policy set to Automatic counts as forwarding here, because Microsoft says Automatic can still mean On in an organisation that used it before 2021.",
+      "narrative": "Attackers who get a mailbox set a forward and read quietly for months. Setting automatic forwarding to Off in the outbound spam policies stops both inbox rules and mailbox forwarding from leaving the tenant. The default policy always applies, and a custom one is counted when an enabled rule applies it to someone. A policy set to Automatic counts as forwarding here, because Microsoft says Automatic can still mean On in an organisation that used it before 2021.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.7",
@@ -579,6 +583,9 @@
         "Move to p=quarantine as a dated step, with the threshold lowered in the profile until then.",
         "Move to p=reject."
       ],
+      "code": [
+        "_dmarc.<domain>"
+      ],
       "effort": "M",
       "category": "fix",
       "userImpact": {
@@ -624,6 +631,9 @@
       "pass": "facts.spfGaps == 0",
       "affected": "facts.spfGaps",
       "remediation": "Publish one SPF record per domain that lists the real senders, stays under ten DNS lookups, and ends with -all. Flatten includes if the count is close.",
+      "code": [
+        "~all"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -666,6 +676,11 @@
       "pass": "facts.mtaStsGaps == 0",
       "affected": "facts.mtaStsGaps",
       "remediation": "Publish _mta-sts.<domain> with the policy file hosted at https://mta-sts.<domain>/.well-known/mta-sts.txt, and _smtp._tls.<domain> with a reporting address.",
+      "code": [
+        "_mta-sts.<domain>",
+        "https://mta-sts.<domain>/.well-known/mta-sts.txt",
+        "_smtp._tls.<domain>"
+      ],
       "effort": "M",
       "category": "improve",
       "userImpact": {
@@ -945,7 +960,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "exo-04-outbound-spam.json"
+        "exo-04-outbound-spam.json",
+        "exo-04-outbound-spam-rules.json"
+      ],
+      "evidenceOptional": [
+        "exo-04-outbound-spam-rules.json"
       ],
       "pass": "facts.outboundPoliciesAlertOnly == 0",
       "affected": "facts.outboundPoliciesAlertOnly",
@@ -961,7 +980,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/outbound-spam-policies-configure",
       "deepLink": "https://security.microsoft.com/antispam",
-      "narrative": "A compromised mailbox is used to send phishing to customers and partners from a trusted address. Restricting the sender at the limit stops the damage within minutes; only alerting lets it carry on until someone reads the alert.",
+      "narrative": "A compromised mailbox is used to send phishing to customers and partners from a trusted address. Restricting the sender at the limit stops the damage within minutes; only alerting lets it carry on until someone reads the alert. The default policy always applies, and a custom one is counted when an enabled rule applies it to someone.",
       "frameworks": {
         "nist-csf-2": "RS.MI-01",
         "iso27001": "A.8.23",
@@ -983,7 +1002,7 @@
     {
       "id": "EM-023",
       "domain": "email",
-      "title": "Common attachment filter on in every anti-malware policy",
+      "title": "Common attachment filter and zero-hour auto purge on in every anti-malware policy",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -996,21 +1015,22 @@
       "evidence": [
         "exo-04-eop-malware.json"
       ],
-      "pass": "facts.malwarePoliciesWithoutFileFilter == 0",
-      "affected": "facts.malwarePoliciesWithoutFileFilter",
+      "pass": "facts.malwarePolicyGaps == 0",
+      "affected": "facts.malwarePolicyGaps",
       "remediation": [
         "In each anti-malware policy listed, turn on Enable the common attachments filter and keep Microsoft's default list of file types, adding any your business never receives.",
+        "In the same policy, turn on Enable zero-hour auto purge for malware.",
         "CISA's baseline asks that the list holds at least .exe, .cmd and .vbe."
       ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "Attachments of risky file types (scripts, executables, disk images) are quarantined instead of delivered."
+        "text": "Attachments of risky file types (scripts, executables, disk images) are quarantined instead of delivered, and a delivered message found to hold malware later moves to quarantine."
       },
       "learn": "https://learn.microsoft.com/defender-office-365/anti-malware-policies-configure",
       "deepLink": "https://security.microsoft.com/antimalwarev2",
-      "narrative": "Most malware arrives as a file type nobody needs by email: scripts, executables, disk images and shortcut files. The common attachment filter blocks those by type before any scanning has to recognise them.",
+      "narrative": "Most malware arrives as a file type nobody needs by email: scripts, executables, disk images and shortcut files. The common attachment filter blocks those by type before any scanning has to recognise them. Zero-hour auto purge does the rest: it takes out of mailboxes a message whose attachment is recognised as malware only after delivery. A policy without either leaves a gap for everyone under it. The check counts every anti-malware policy, one no rule applies included, because the rules that apply them are not collected.",
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.8.7",
@@ -1023,6 +1043,9 @@
         ],
         "maester": [
           "ORCA.205"
+        ],
+        "zeroTrust": [
+          "41029"
         ]
       },
       "attack": [
@@ -1102,6 +1125,9 @@
         "Turn it off for new accounts too, as part of account creation, since it is on by default.",
         "Or close the Exchange Online PowerShell app to everyone but an assigned group (ID-023), which covers new accounts without a script."
       ],
+      "code": [
+        "Get-User -ResultSize Unlimited -Filter \"RemotePowerShellEnabled -eq 'True'\" | Where-Object { the account is not an admin } | Set-User -RemotePowerShellEnabled $false"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -1144,6 +1170,9 @@
         "Create (or edit) an inbound connector from Partner organization, for sender domains *, that rejects mail unless it comes from the gateway's IP addresses, or from its TLS certificate name.",
         "Take the gateway's published IP ranges or certificate name from the vendor's documentation (Proofpoint, Mimecast and others publish both), and keep them current.",
         "Test by sending straight to the domain's tenant.mail.protection.outlook.com host from outside: the message should be refused."
+      ],
+      "code": [
+        "*"
       ],
       "effort": "S",
       "category": "fix",
@@ -1235,6 +1264,9 @@
         "Give each one a way that still works: SMTP client submission with a mailbox, or a partner inbound connector that matches its certificate or its address.",
         "Then turn Direct Send off: Set-OrganizationConfig -RejectDirectSend $true. It takes about half an hour to apply.",
         "Watch the message trace for rejected mail for a week and add a connector for anything that was missed."
+      ],
+      "code": [
+        "Set-OrganizationConfig -RejectDirectSend $true"
       ],
       "effort": "M",
       "category": "improve",
@@ -1871,11 +1903,15 @@
       "pass": "facts.malwarePoliciesNotifyingInternalSenders == 0",
       "affected": "facts.malwarePoliciesNotifyingInternalSenders",
       "remediation": [
-        "Microsoft lists no control for this notice in Exchange Online: the Defender portal offers only the admin notifications, and Set-MalwareFilterPolicy documents -EnableInternalSenderNotifications for on-premises Exchange only, with off as the default. (verify) whether Exchange Online accepts it.",
+        "Microsoft lists no control for this notice in Exchange Online: the Defender portal offers only the admin notifications, and Set-MalwareFilterPolicy documents -EnableInternalSenderNotifications for on-premises Exchange only, with off as the default.",
         "Try it first in Exchange Online PowerShell: Set-MalwareFilterPolicy -Identity \"<policy>\" -EnableInternalSenderNotifications $false.",
-        "If Exchange refuses it on a custom policy, create a new anti-malware policy with the same settings, give it the same users, groups and domains, and delete the old one. If it is the default policy, create a new anti-malware policy with the same settings and the notice off, make it the default with Set-MalwareFilterPolicy -Identity \"<new policy>\" -MakeDefault, then remove the old one. (verify) that Exchange Online accepts -MakeDefault and then lets the old policy be removed.",
+        "If Exchange refuses it on a custom policy, create a new anti-malware policy with the same settings, give it the same users, groups and domains, and delete the old one. If it is the default policy, create a new anti-malware policy with the same settings and the notice off, make it the default with Set-MalwareFilterPolicy -Identity \"<new policy>\" -MakeDefault, then remove the old one if Exchange allows it.",
         "If neither route works, ask Microsoft support to turn the notice off.",
         "ORCA, where Maester's test comes from, advises turning the notice to internal senders off and notifying an admin instead."
+      ],
+      "code": [
+        "Set-MalwareFilterPolicy -Identity \"<policy>\" -EnableInternalSenderNotifications $false",
+        "Set-MalwareFilterPolicy -Identity \"<new policy>\" -MakeDefault"
       ],
       "effort": "S",
       "category": "fix",
@@ -1885,7 +1921,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/anti-malware-policies-configure",
       "deepLink": "https://security.microsoft.com/antimalwarev2",
-      "narrative": "When an internal sender is told that their message held malware, so is whoever controls that mailbox. An attacker sending from a compromised account learns which payloads were caught and can try again with one that is not. Every policy is judged, including one whose rule is off, because the rules are not collected. Microsoft documents the setting as off by default and offers no switch for it in the Defender portal, so a policy that has it on most likely carries it from an older configuration (verify).",
+      "narrative": "When an internal sender is told that their message held malware, so is whoever controls that mailbox. An attacker sending from a compromised account learns which payloads were caught and can try again with one that is not. Every policy is judged, including one whose rule is off, because the rules are not collected. Microsoft documents the setting as off by default and offers no switch for it in the Defender portal, so a policy that has it on most likely carries it from an older configuration.",
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.8.7",
@@ -1917,6 +1953,9 @@
       "remediation": [
         "In the Microsoft 365 admin center, under Settings, Org settings, Modern authentication, turn on modern authentication for Outlook 2013 for Windows and later.",
         "Or in Exchange Online PowerShell: Set-OrganizationConfig -OAuth2ClientProfileEnabled $true."
+      ],
+      "code": [
+        "Set-OrganizationConfig -OAuth2ClientProfileEnabled $true"
       ],
       "effort": "S",
       "category": "fix",
@@ -1959,6 +1998,9 @@
       "remediation": [
         "In Exchange Online PowerShell: Set-OrganizationConfig -DelayedDelicensingEnabled $true. It can take a day or two to apply.",
         "Leave the admin and user notifications that come with it on, and expedite the removal for someone who is meant to lose their mailbox."
+      ],
+      "code": [
+        "Set-OrganizationConfig -DelayedDelicensingEnabled $true"
       ],
       "effort": "S",
       "category": "improve",
@@ -2027,6 +2069,198 @@
           "MT.1074"
         ]
       }
+    },
+    {
+      "id": "EM-045",
+      "domain": "email",
+      "title": "Nobody is left out of the built-in protection policy",
+      "severityDefault": "Medium",
+      "license": [
+        "MDO1",
+        "MDO2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "email:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "exo-04-builtin-protection-rule.json"
+      ],
+      "pass": "facts.builtInProtectionExclusions == 0",
+      "affected": "facts.builtInProtectionExclusions",
+      "remediation": [
+        "In the Defender portal open Preset security policies, and under Built-in protection select Add exclusions.",
+        "Remove each user, group and domain listed. If someone needs different Safe Links or Safe Attachments settings, give them a policy of their own instead, which applies before built-in protection. The one reason Microsoft names for an exception is people who have no Defender for Office 365 licence."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Links and attachments sent to the people listed are checked as they are for everyone else."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/preset-security-policies",
+      "deepLink": "https://security.microsoft.com/presetSecurityPolicies",
+      "narrative": "Built-in protection gives Safe Links and Safe Attachments to everyone no other policy covers, so it is the last safety net when a custom policy misses someone. A person, group or domain excepted from it gets no link or attachment scanning at all unless another policy happens to reach them. The check fails on any exception, whether or not another policy covers that person. The one reason Microsoft names for an exception is people who have no Defender for Office 365 licence.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-02",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L1-3.14.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "ORCA.239"
+        ]
+      },
+      "attack": [
+        "T1566.001",
+        "T1566.002"
+      ]
+    },
+    {
+      "id": "EM-046",
+      "domain": "email",
+      "title": "Allow entries in the Tenant Allow/Block List have an end date or a note",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-14-allow-block-list.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.allowEntriesWithoutEndOrNote == 0",
+      "affected": "facts.allowEntriesWithoutEndOrNote",
+      "remediation": [
+        "In the Defender portal open Email & collaboration, Policies & rules, Threat policies, Tenant Allow/Block Lists, and look at each entry listed on the Domains & addresses, URLs, Files and IP addresses tabs.",
+        "Delete an entry nobody can give a reason for. Where Microsoft blocked good mail, submit the message as clean instead, which makes an entry that ends by itself.",
+        "Give the rest an end date, or write in the note who asked for it and why. An entry set to end some time after its last use counts as having no end date, and a note alone clears it."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Mail from a sender whose entry is deleted is filtered like any other, and some of it may go to junk or quarantine."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/tenant-allow-block-list-about",
+      "deepLink": "https://security.microsoft.com/tenantAllowBlockList",
+      "narrative": "An allow entry tells Microsoft 365 to pass mail from a sender, or with a link, a file or an address, that it would have filtered. Entries are made for a reason that ends: a supplier fixes its mail, a project closes. One with no end date and no note stays after everyone has forgotten why, and an attacker who takes over the allowed sender or link inherits the pass. The check lists the entries an administrator made that have neither. An entry set to go some time after its last use counts as having no end date, since it stays for as long as it is used. Entries from advanced delivery and from submissions are left out.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L2-3.14.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41040"
+        ]
+      },
+      "attack": [
+        "T1566.001",
+        "T1566.002"
+      ]
+    },
+    {
+      "id": "EM-047",
+      "domain": "email",
+      "title": "People cannot install Outlook add-ins themselves",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-08-role-assignment-policies.json"
+      ],
+      "pass": "facts.addInInstallPolicies == 0",
+      "affected": "facts.addInInstallPolicies",
+      "remediation": [
+        "List the add-ins people use and deploy the ones you keep from the Microsoft 365 admin center, Integrated apps.",
+        "In the Exchange admin center, Roles, User roles, open the policies listed and clear My Custom Apps, My Marketplace Apps and My ReadWriteMailbox Apps.",
+        "Give someone who has to build add-ins a policy of their own with the roles, and put only their mailbox on it."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "People can no longer add Outlook add-ins; the ones you deploy stay, and one they added may stop working."
+      },
+      "learn": "https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/add-ins-for-outlook/specify-who-can-install-and-manage-add-ins",
+      "deepLink": "https://admin.exchange.microsoft.com/#/userroles",
+      "narrative": "An Outlook add-in can read the message that is open, and with the right permission the whole mailbox. Exchange lets everyone add one from the store, or from a file, until these three roles come off the policy mailboxes get. The check reads the policy named Default Role Assignment Policy and the one that is the default; another policy, given to a few people on purpose, is yours to judge.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-05",
+        "iso27001": "A.8.19",
+        "cmmc": "CM.L2-3.4.9",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1041"
+        ]
+      },
+      "attack": [
+        "T1671"
+      ]
+    },
+    {
+      "id": "EM-048",
+      "domain": "email",
+      "title": "Impersonation protection for partner domains",
+      "severityDefault": "Low",
+      "license": [
+        "MDO1",
+        "MDO2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "email:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "exo-04-antiphish.json",
+        "exo-04-antiphish-rules.json",
+        "exo-04-preset-rules-eop.json",
+        "exo-04-preset-rules-mdo.json",
+        "exo-02-accepted-domains.json",
+        "profile.json"
+      ],
+      "evidenceOptional": [
+        "exo-04-antiphish-rules.json",
+        "exo-04-preset-rules-eop.json",
+        "exo-04-preset-rules-mdo.json",
+        "exo-02-accepted-domains.json",
+        "profile.json"
+      ],
+      "pass": "facts.partnerDomainsProtected",
+      "affected": "facts.partnerDomainGaps",
+      "remediation": [
+        "In the Defender portal, Anti-phishing, open the policy that covers everyone (the default one, or a preset or custom policy for all your domains).",
+        "Under Impersonation, turn on Enable domains to protect, include custom domains, and add every partner domain the profile names.",
+        "Under Actions, set a message detected as domain impersonation to Quarantine the message."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Mail from a lookalike of a partner's domain goes to quarantine; now and then a real one may too."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/anti-phishing-policies-about#impersonation-settings-in-anti-phishing-policies-in-microsoft-defender-for-office-365",
+      "deepLink": "https://security.microsoft.com/antiphishing",
+      "narrative": "An invoice from a supplier's domain with one letter changed is a common way to get one paid to the wrong account. Defender can watch for lookalikes of the domains you name, and it does not know which suppliers matter to you. Name them under partnerDomains in the profile. One policy that covers everyone has to name them all and quarantine, and another policy can still apply first to some people.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-02",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L1-3.14.2",
+        "cisa-scuba": "MS.SECURITYSUITE.2.3v1"
+      },
+      "attack": [
+        "T1657",
+        "T1684.001"
+      ]
     }
   ]
 }

@@ -1,0 +1,50 @@
+{
+  "item": "25409",
+  "breaks": "The policy with web category rules is linked to a profile that nothing hands out.",
+  "edits": [
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-base"
+        },
+        "Links",
+        {
+          "PolicyId": "wf-1"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    },
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-staff"
+        },
+        "Links",
+        {
+          "PolicyId": "tls-1"
+        }
+      ],
+      "set": {
+        "Kind": "webFiltering",
+        "State": "enabled",
+        "Priority": 100,
+        "PolicyId": "wf-1",
+        "Policy": "Block high-risk sites",
+        "Action": "block"
+      }
+    },
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "State"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

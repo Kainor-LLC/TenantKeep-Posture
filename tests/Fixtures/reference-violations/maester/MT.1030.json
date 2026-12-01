@@ -1,0 +1,25 @@
+{
+  "item": "MT.1030",
+  "breaks": "PIM's alert for administrators who do not use their privileged roles is active and names an eligible Security Administrator. Maester counts each person the active alert names in a Control Plane role.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-alerts.json",
+      "path": [
+        "IsActive"
+      ],
+      "set": true
+    },
+    {
+      "file": "evidence/04-pim-alerts.json",
+      "path": [
+        "Incidents"
+      ],
+      "append": {
+        "AssigneeDisplayName": "Riley Okonkwo",
+        "AssigneeUserPrincipalName": "riley@fernquill.example",
+        "Role": "Security Administrator",
+        "LastActivationDateTime": "2026-03-02T08:00:00Z"
+      }
+    }
+  ]
+}

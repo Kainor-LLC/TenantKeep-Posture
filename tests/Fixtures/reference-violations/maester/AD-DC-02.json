@@ -1,0 +1,16 @@
+{
+  "item": "AD-DC-02",
+  "breaks": "SMB 1 is on on one domain controller.",
+  "edits": [
+    {
+      "file": "evidence/ad-02-dc-smb.json",
+      "path": [
+        {
+          "Name": "DC02"
+        },
+        "EnableSMB1Protocol"
+      ],
+      "set": true
+    }
+  ]
+}

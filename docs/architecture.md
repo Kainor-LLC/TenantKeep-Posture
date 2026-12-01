@@ -70,10 +70,11 @@ decisions; `(verify)` marks what has not been proven live yet.
   publisher verified. A customer who wants no third-party app registers their own with the same manifest and passes
   its id to `Connect-PostureSession -ClientId`, or opens each session by hand.
 - **Automation** uses the account's system-assigned managed identity. `Grant-ManagedIdentityGraphRole.ps1
-  -IncludePosture` gives it the Graph application roles every collector needs, Exchange.ManageAsApp, SharePoint
-  Sites.FullControl.All (verify the least that works), the Teams tenant admin API role and the Global Reader directory
-  role; the deployer adds Reader and Security Reader on the subscriptions. The identity also has Storage Blob Data
-  Contributor on the deployment's storage account and nothing else.
+  -IncludePosture` gives it the Graph application roles every collector needs, Exchange.ManageAsApp, the
+  Teams tenant admin API role and the Global Reader directory role. It reads the SharePoint tenant settings through
+  Graph; only `-IncludeSharePointAdminRead`, opt-in beside it, adds SharePoint Sites.FullControl.All (verify the least
+  that works), which the site list needs. The deployer adds Reader and Security Reader on the subscriptions. The
+  identity also has Storage Blob Data Contributor on the deployment's storage account and nothing else.
 - **Purview in Automation** (decided and built 2026-10-15, first live run pending): Microsoft's module has no managed identity sign-in for
   Purview, only a certificate-backed app registration. The customer's setup script creates that app and a certificate
   in a Key Vault in the customer's own subscription; the managed identity reads the certificate at run time and signs

@@ -78,10 +78,58 @@ Describe 'Who manages the Windows fleet' {
         $r.by['DEV-020'].status | Should -Be 'notEvaluated' -Because 'a computer that does not say whether it is a server could be a workstation Entra never heard of'
     }
 
+    It 'never passes without the AD collector''s list, and keeps a fail found without it' {
+        # The workstations Entra does not know are in Active Directory's list alone.
+        $d = Join-Path $TestDrive 'no-ad'
+        & $script:Write $d '08-entra-devices' @($script:Entra[2])
+        & $script:Write $d '09-intune-managed-devices' @($script:Managed[0])
+        $r = & $script:Checks $d
+        $r.by['DEV-020'].status | Should -Be 'notEvaluated'
+        $r.by['DEV-020'].reason | Should -Match 'ad-06-computers\.json was not collected'
+        $r.by['DEV-020'].reason | Should -Match 'Get-ADBaseline\.ps1'
+        # No hybrid-joined device in use at all: a share of nothing, not a share of zero.
+        & $script:Write $d '08-entra-devices' @($script:Entra[4])
+        $r = & $script:Checks $d
+        $r.by['DEV-020'].status | Should -Be 'notEvaluated'
+        $r.by['DEV-020'].reason | Should -Match 'ad-06-computers\.json was not collected'
+        $r.run.domains['devices'].facts['adOnlyWindowsPct'] | Should -BeNullOrEmpty
+        & $script:Write $d '08-entra-devices' $script:Entra
+        & $script:Write $d '09-intune-managed-devices' $script:Managed
+        $r = & $script:Checks $d
+        $r.by['DEV-020'].status | Should -Be 'fail' -Because 'one more workstation could only raise the share'
+        $r.by['DEV-020'].judgedOnPart | Should -Match 'ad-06-computers\.json was not collected'
+    }
+
+    It 'has no answer when a Windows device in use does not say how it is joined, unless the answer is the same either way' {
+        $d = Join-Path $TestDrive 'no-join'
+        $unsaid = { param([int] $N, [bool] $IsManaged, [bool] $IsStale) @(1..$N | ForEach-Object { @{ DeviceId = "u$_"; DisplayName = "UNSAID-$_"; OperatingSystem = 'Windows'; JoinType = ''; AccountEnabled = $true; ApproximateLastSignInDateTime = '2026-11-01T00:00:00Z'; IsManaged = $IsManaged; Stale = $IsStale } }) }
+        & $script:Write $d '09-intune-managed-devices' @($script:Managed[0])
+        & $script:Write $d 'ad-06-computers' @(@{ Name = 'INTUNE-1'; OperatingSystem = 'Windows 11 Enterprise'; IsServer = $false; IsDomainController = $false; Stale = $false })
+        $judge = { param([object[]] $Rows) & $script:Write $d '08-entra-devices' $Rows; (& $script:Checks $d).by['DEV-020'] }
+        $r = & $judge @(@($script:Entra[2]) + @(& $unsaid 1 $false $false))
+        $r.status | Should -Be 'notEvaluated' -Because 'hybrid joined, it would be half of them'
+        $r.reason | Should -Match '1 Windows device\(s\) in use in 08-entra-devices do not say how they are joined'
+        # Two of three fail today; nineteen times as many devices, all managed, could take the share under the limit.
+        (& $judge @($script:Entra[0..2] + @(& $unsaid 40 $true $false))).status | Should -Be 'notEvaluated'
+        $fail = & $judge @($script:Entra[0..2] + @(& $unsaid 2 $true $false))
+        $fail.status | Should -Be 'fail' -Because 'two of five is still over the limit'
+        $fail.judgedOnPart | Should -Match '2 Windows device\(s\) in use'
+        (& $judge @(@($script:Entra[2]) + @(& $unsaid 3 $true $false))).status | Should -Be 'pass' -Because 'Intune manages them however they are joined'
+        (& $judge @(@($script:Entra[2]) + @(& $unsaid 3 $false $true))).status | Should -Be 'pass' -Because 'a device not in use is not counted either way'
+        # Two of three fail today, and more devices nothing manages only raise the share.
+        (& $judge @($script:Entra[0..2] + @(& $unsaid 40 $false $false))).status | Should -Be 'fail' -Because 'the ones that turn out hybrid joined are over the limit too'
+        # Entra does not call it managed, and Intune has it all the same: managed however it is joined.
+        $known = @(& $unsaid 1 $false $false); $known[0].DeviceId = 'u-intune'
+        $second = $script:Managed[0].Clone(); $second.AzureAdDeviceId = 'u-intune'
+        & $script:Write $d '09-intune-managed-devices' @($script:Managed[0], $second)
+        (& $judge @(@($script:Entra[2]) + $known)).status | Should -Be 'pass' -Because 'Intune manages it however it is joined'
+    }
+
     It 'passes when Intune manages everything, and says plainly when the evidence predates the workload read' {
         $d = Join-Path $TestDrive 'clean'
         & $script:Write $d '08-entra-devices' @($script:Entra[2])
         & $script:Write $d '09-intune-managed-devices' @($script:Managed[0])
+        & $script:Write $d 'ad-06-computers' @(@{ Name = 'INTUNE-1'; OperatingSystem = 'Windows 11 Enterprise'; IsServer = $false; IsDomainController = $false; Stale = $false })
         $r = & $script:Checks $d
         foreach ($id in 'DEV-019', 'DEV-020', 'DEV-021') { $r.by[$id].status | Should -Be 'pass' -Because "$id has nothing to flag" }
         $old = Join-Path $TestDrive 'old'
@@ -147,6 +195,123 @@ Describe 'Targets the organisation chooses (DEV-001, DEV-003, DEV-004, DEV-014)'
         $by['DEV-004'].status | Should -Be 'fail' -Because 'no Windows device came through Autopilot'
         $by['DEV-014'].status | Should -Be 'fail' -Because 'no Linux device is enrolled'
         $by['DEV-001'].status | Should -BeIn @('pass', 'fail') -Because ($by['DEV-001'].reason)
+    }
+}
+
+Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
+    # The collector writes an empty join type for a device Entra sent no trustType for. It may be hybrid joined or not,
+    # joined to Entra or only registered: an answer only when it is the same either way.
+    BeforeAll {
+        $script:JoinRun = {
+            param([string] $Name, [object[]] $Rows, [string[]] $Key = @(), [hashtable] $Thresholds = @{ maxHybridJoinedPct = 50; minBitLockerEscrowedPct = 80 })
+            $d = Join-Path $TestDrive "join-$Name"
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            & $script:Write $d '08-entra-devices' $Rows
+            & $script:Write $d '08-bitlocker-keys-by-device' @($Key | ForEach-Object { @{ DeviceId = $_; Keys = 1 } })
+            $pf = Join-Path $d 'profile.json'
+            @{ version = 1; identityModel = 'cloud-only'; platforms = @('windows'); licenses = @('Intune', 'P1'); thresholds = $Thresholds } | ConvertTo-Json -Depth 5 | Set-Content $pf
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $d -Domain devices -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }; $by
+        }
+        # Devices of one join type, with ids <prefix>1, <prefix>2 and so on.
+        $script:Join = {
+            param([string] $Prefix, [int] $N, [string] $JoinType, [string] $Os = 'Windows', [bool] $Enabled = $true, [bool] $Stale = $false, [object] $LastSignIn = '2026-11-01T00:00:00Z')
+            @(1..$N | ForEach-Object { @{ DeviceId = "$Prefix$_"; DisplayName = "PC-$Prefix$_"; OperatingSystem = $Os; JoinType = $JoinType; AccountEnabled = $Enabled; ApproximateLastSignInDateTime = $LastSignIn; IsManaged = $true; IsCompliant = $true; Stale = $Stale } })
+        }
+        # Devices that do not say how they are joined and are not in use: last sign-in long ago, sent empty (never
+        # signed in), or not sent at all, which the collector calls stale too.
+        $script:Idle = {
+            param([string] $Kind, [int] $N)
+            $rows = @(& $script:Join 'u' $N '' 'Windows' $true $true $(if ($Kind -eq 'long ago') { '2026-01-01T00:00:00Z' } else { $null }))
+            if ($Kind -eq 'not sent') { foreach ($r in $rows) { $r.Remove('ApproximateLastSignInDateTime') } }
+            $rows
+        }
+        $script:KeyOf = { param([string] $Prefix, [int] $N) @(1..$N | ForEach-Object { "$Prefix$_" }) }
+    }
+
+    It 'DEV-003 has no answer when the share of hybrid joined devices could be on either side of the target' {
+        $r = (& $script:JoinRun 'h-either' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 4 'EntraJoined') + @(& $script:Join 'u' 2 '')))['DEV-003']
+        $r.status | Should -Be 'notEvaluated' -Because 'four of ten today, six of ten if both are hybrid joined'
+        $r.reason | Should -Match '^2 device\(s\) in 08-entra-devices do not say how they are joined'
+        $all = (& $script:JoinRun 'h-all' @(& $script:Join 'u' 2 ''))['DEV-003']
+        $all.status | Should -Be 'notEvaluated'
+        $all.reason | Should -Match '^2 device\(s\) in 08-entra-devices do not say how they are joined'
+    }
+
+    It 'DEV-003 keeps an answer that is the same either way' {
+        (& $script:JoinRun 'h-pass' @(@(& $script:Join 'h' 1 'HybridJoined') + @(& $script:Join 'e' 8 'EntraJoined') + @(& $script:Join 'u' 1 '')))['DEV-003'].status | Should -Be 'pass' -Because 'two of ten at most'
+        $fail = (& $script:JoinRun 'h-fail' @(@(& $script:Join 'h' 8 'HybridJoined') + @(& $script:Join 'e' 1 'EntraJoined') + @(& $script:Join 'u' 1 '')))['DEV-003']
+        $fail.status | Should -Be 'fail' -Because 'eight of ten at least'
+        $fail.judgedOnPart | Should -Match '1 device\(s\) in 08-entra-devices'
+        (& $script:JoinRun 'h-off' @(@(& $script:Join 'h' 1 'HybridJoined') + @(& $script:Join 'e' 1 'EntraJoined') + @(& $script:Join 'u' 5 '' 'Windows' $false)))['DEV-003'].status | Should -Be 'pass' -Because 'a disabled device is not counted'
+        (& $script:JoinRun 'h-target' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'u' 2 '')) @() @{})['DEV-003'].reason | Should -Match '^No target set'
+    }
+
+    It 'leaves out a device not in use: last sign-in <Kind>' -ForEach @(
+        @{ Kind = 'long ago' }
+        @{ Kind = 'never' }
+    ) {
+        $idle = @(& $script:Idle $Kind 10)
+        $name = $Kind -replace ' '
+        $rows = @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 6 'EntraJoined'))
+        $keys = @(@(& $script:KeyOf 'h' 4) + @(& $script:KeyOf 'e' 6))
+        $by = & $script:JoinRun "idle-pass-$name" @($rows + $idle) $keys
+        $by['DEV-003'].status | Should -Be 'pass' -Because 'four of the ten that count'
+        $by['DEV-003'].reason | Should -Be '10 devices that are not in use and do not say how they are joined were left out of the share.'
+        $by['DEV-005'].status | Should -Be 'pass' -Because 'ten of the ten that count'
+        # Left out of the share altogether: four of six are hybrid joined, not four of sixteen.
+        $by = & $script:JoinRun "idle-fail-$name" @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 2 'EntraJoined') + $idle) @()
+        $by['DEV-003'].status | Should -Be 'fail'
+        $by['DEV-003'].reason | Should -Be '10 devices that are not in use and do not say how they are joined were left out of the share.'
+        $by['DEV-003'].judgedOnPart | Should -BeNullOrEmpty
+        $by['DEV-005'].status | Should -Be 'fail'
+        $by['DEV-005'].judgedOnPart | Should -BeNullOrEmpty
+        $alone = & $script:JoinRun "idle-alone-$name" $idle
+        $alone['DEV-003'].reason | Should -Match '^No enabled device in Entra .* 10 devices that are not in use and do not say how they are joined were left out of the share\.$'
+        $alone['DEV-005'].reason | Should -Match '^No Windows devices joined to Entra'
+    }
+
+    It 'DEV-003 says how many were left out beside a share it cannot place, and nothing when none were' {
+        $mix = @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 4 'EntraJoined'))
+        $either = (& $script:JoinRun 'idle-either' @($mix + @(& $script:Join 'n' 2 '') + @(& $script:Idle 'never' 1)))['DEV-003']
+        $either.status | Should -Be 'notEvaluated'
+        $either.reason | Should -Match '^2 device\(s\) .* 1 device that is not in use and does not say how it is joined was left out of the share\.$'
+        $over = (& $script:JoinRun 'idle-over' @(@(& $script:Join 'h' 8 'HybridJoined') + @(& $script:Join 'n' 1 '') + @(& $script:Idle 'never' 1)))['DEV-003']
+        $over.status | Should -Be 'fail'
+        $over.reason | Should -Match '^1 device that is not in use .* left out of the share\. 1 device\(s\) in 08-entra-devices do not say how they are joined'
+        $over.judgedOnPart | Should -Not -Match 'left out of the share'
+        (& $script:JoinRun 'idle-none' $mix)['DEV-003'].reason | Should -BeNullOrEmpty
+    }
+
+    It 'keeps a device whose last sign-in was not sent, which may be in use' {
+        $by = & $script:JoinRun 'idle-unsent' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 6 'EntraJoined') + @(& $script:Idle 'not sent' 10)) @(@(& $script:KeyOf 'h' 4) + @(& $script:KeyOf 'e' 6))
+        $by['DEV-003'].status | Should -Be 'notEvaluated'
+        $by['DEV-003'].reason | Should -Match '^10 device\(s\)'
+        $by['DEV-005'].status | Should -Be 'notEvaluated'
+        $by['DEV-005'].reason | Should -Match '^10 Windows device\(s\)'
+    }
+
+    It 'DEV-005 has no answer when the share of Windows devices with a recovery key could be on either side of the limit' {
+        # Eight of ten joined devices have a key, which is the limit; one more without a key would take it under.
+        $rows = @(& $script:Join 'e' 10 'EntraJoined')
+        $r = (& $script:JoinRun 'k-under' @($rows + @(& $script:Join 'u' 1 '')) (& $script:KeyOf 'e' 8))['DEV-005']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '^1 Windows device\(s\) in 08-entra-devices do not say how they are joined'
+        # Seven of ten are under it; five more with a key would take it over.
+        (& $script:JoinRun 'k-over' @($rows + @(& $script:Join 'u' 5 '')) @(@(& $script:KeyOf 'e' 7) + @(& $script:KeyOf 'u' 5)))['DEV-005'].status | Should -Be 'notEvaluated'
+        # No device that says it is joined: none that has to have a key, or these.
+        $none = (& $script:JoinRun 'k-none' @(& $script:Join 'u' 2 '') (& $script:KeyOf 'u' 2))['DEV-005']
+        $none.status | Should -Be 'notEvaluated'
+        $none.reason | Should -Match '^2 Windows device\(s\) in 08-entra-devices do not say how they are joined'
+    }
+
+    It 'DEV-005 keeps an answer that is the same either way' {
+        $rows = @(& $script:Join 'e' 10 'EntraJoined')
+        (& $script:JoinRun 'k-pass' @($rows + @(& $script:Join 'u' 1 '')) @(@(& $script:KeyOf 'e' 8) + 'u1'))['DEV-005'].status | Should -Be 'pass' -Because 'it has a key'
+        (& $script:JoinRun 'k-room' @($rows + @(& $script:Join 'u' 1 '')) (& $script:KeyOf 'e' 10))['DEV-005'].status | Should -Be 'pass' -Because 'ten of eleven is over the limit'
+        $fail = (& $script:JoinRun 'k-fail' @($rows + @(& $script:Join 'u' 1 '')) @(@(& $script:KeyOf 'e' 2) + 'u1'))['DEV-005']
+        $fail.status | Should -Be 'fail' -Because 'three of eleven at most'
+        $fail.judgedOnPart | Should -Match '1 Windows device\(s\) in 08-entra-devices'
+        (& $script:JoinRun 'k-phone' @($rows + @(& $script:Join 'u' 5 '' 'Android')) (& $script:KeyOf 'e' 8))['DEV-005'].status | Should -Be 'pass' -Because 'a phone has no BitLocker key to expect'
     }
 }
 
@@ -300,13 +465,14 @@ Describe 'Intune tenant settings Maester reads (DEV-038 to DEV-040)' {
         $script:MacLaps = @{ TokenName = 'ABM'; Id = 'p1'; DisplayName = 'Macs'; Type = 'depMacOSEnrollmentProfile'; IsDefault = $true; HasAdminAccount = $true; HasPasswordRotation = $true; AutoRotationPeriodInDays = 30; RotateOnRetrieval = $true }
         $script:IosProfile = @{ TokenName = 'ABM'; Id = 'p2'; DisplayName = 'iPhones'; Type = 'depIOSEnrollmentProfile'; IsDefault = $true }
         $script:TenantDir = {
-            param([string] $Name, $Android = $script:Android, $Authority = @{ MobileDeviceManagementAuthority = 'intune' }, $Profiles = @($script:MacLaps, $script:IosProfile))
+            param([string] $Name, $Android = $script:Android, $Authority = @{ MobileDeviceManagementAuthority = 'intune' }, $Profiles = @($script:MacLaps, $script:IosProfile), $Devices = @(@{ TokenName = 'ABM'; ProfileId = 'p1'; DisplayName = 'Macs'; HasDevices = $true }))
             $d = Join-Path $TestDrive $Name
             & $script:Write $d '08-entra-devices' @()
             & $script:Write $d '09-intune-managed-devices' @()
             & $script:Write $d '09-android-enterprise' $Android
             & $script:Write $d '09-intune-mdm-authority' $Authority
             & $script:Write $d '09-apple-ade-profiles' @($Profiles)
+            if ($null -ne $Devices) { & $script:Write $d '09-apple-ade-profile-devices' @($Devices) }
             $d
         }
         $script:TenantIds = @('DEV-038', 'DEV-039', 'DEV-040')
@@ -380,6 +546,33 @@ Describe 'Intune tenant settings Maester reads (DEV-038 to DEV-040)' {
         (& $script:TenantRun (& $script:TenantDir 'mac-one-vague' -Profiles @($script:MacLaps, $q)))['DEV-040'].status | Should -Be 'pass' -Because 'one profile found is an answer whatever the others say'
     }
 
+    It 'fails DEV-040 when no device is assigned to a Mac profile that rotates (Zero Trust 24561)' {
+        $status = { param([string] $Name, $Devices, $Profiles = @($script:MacLaps)) "$((& $script:TenantRun (& $script:TenantDir "macdev-$Name" -Profiles $Profiles -Devices $Devices))['DEV-040'].status)" }
+        & $status 'empty' @(@{ ProfileId = 'p1'; HasDevices = $false }) | Should -Be 'fail'
+        $static = $script:MacLaps.Clone(); $static.Id = 'p3'; $static.HasPasswordRotation = $false
+        & $status 'other' @(@{ ProfileId = 'p1'; HasDevices = $false }, @{ ProfileId = 'p3'; HasDevices = $true }) @($script:MacLaps, $static) | Should -Be 'fail' -Because 'the profile with devices is not the one that rotates'
+        & $status 'silent' @(@{ ProfileId = 'p1' }) | Should -Be 'notEvaluated' -Because 'a profile whose devices Graph did not send has no answer'
+        & $status 'missing' @() | Should -Be 'notEvaluated' -Because 'a profile with no row was not asked about'
+        & $status 'older' $null | Should -Be 'notEvaluated' -Because 'an earlier collection has no such file'
+        & $status 'older-none' $null @() | Should -Be 'fail' -Because 'with no Mac profile at all the devices do not matter'
+    }
+
+    It 'says why the devices of a Mac profile that rotates were not read, in the failed step''s own words (DEV-040)' {
+        $dir = & $script:TenantDir 'macdev-refused' -Profiles @($script:MacLaps) -Devices $null
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Intune'; step = 'Apple ADE profile devices' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Intune'; step = 'Apple ADE profile devices'; cause = 'permission'; message = 'Response status code does not indicate success: Forbidden.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        $r = (& $script:TenantRun $dir)['DEV-040']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match "'Apple ADE profile devices' failed: Response status code does not indicate success: Forbidden\. "
+        $static = $script:MacLaps.Clone(); $static.HasPasswordRotation = $false
+        & $script:Write $dir '09-apple-ade-profiles' @($static)
+        (& $script:TenantRun $dir)['DEV-040'].status | Should -Be 'fail' -Because 'with no profile that rotates the devices do not matter'
+    }
+
     It 'is not applicable for DEV-040 without Macs in the profile, and has no answer when a profile does not say its kind or its admin account' {
         $by = & $script:TenantRun (& $script:TenantDir 'mac-none-no-macs' -Profiles @()) @('windows')
         $by['DEV-040'].status | Should -Be 'notApplicable'
@@ -395,5 +588,92 @@ Describe 'Intune tenant settings Maester reads (DEV-038 to DEV-040)' {
         & $script:Write $d '09-intune-managed-devices' @()
         $by = & $script:TenantRun $d
         foreach ($id in $script:TenantIds) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id`: $($by[$id].reason)" }
+    }
+}
+
+Describe 'Who may join a device to Entra, and who becomes its local administrator (DEV-041 to DEV-043)' {
+    # The tenant's device registration policy (policies/deviceRegistrationPolicy, v1.0), as the Entra collector saves it.
+    # DEV-041: joining restricted to selected people or to nobody (Maester's MT.1070). DEV-042: Global Administrators
+    # are not added as local administrators on join (MT.1090). DEV-043: the person who joins a device is not added as
+    # its local administrator for everyone; Maester's MT.1091 also fails "Selected", which DEV-043 passes (planned).
+    BeforeAll {
+        $script:Join = { param([string] $Kind) @{ '@odata.type' = "#microsoft.graph.$($Kind)DeviceRegistrationMembership" } }
+        $script:Good = {
+            @{
+                id = 'deviceRegistrationPolicy'; userDeviceQuota = 50; multiFactorAuthConfiguration = 'notRequired'
+                azureADJoin = @{
+                    isAdminConfigurable = $true; allowedToJoin = @{ '@odata.type' = '#microsoft.graph.enumeratedDeviceRegistrationMembership'; users = @(); groups = @('g-joiners') }
+                    localAdmins = @{ enableGlobalAdmins = $false; registeringUsers = (& $script:Join 'no') }
+                }
+                localAdminPassword = @{ isEnabled = $true }
+            }
+        }
+        $script:RegRun = {
+            param([string] $Name, $Policy)
+            $d = Join-Path $TestDrive $Name
+            & $script:Write $d '08-entra-devices' @()
+            & $script:Write $d '09-intune-managed-devices' @()
+            if ($null -ne $Policy) { & $script:Write $d '02-device-registration-policy' $Policy }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $pf = Join-Path $d 'profile.json'
+            @{ version = 1; identityModel = 'cloud-only'; platforms = @('windows'); licenses = @('Intune', 'P1') } | ConvertTo-Json -Depth 5 | Set-Content $pf
+            $r = Invoke-PostureChecks -Evidence $d -Domain devices -ProfilePath $pf -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        }
+        $script:RegIds = @('DEV-041', 'DEV-042', 'DEV-043')
+    }
+
+    It 'passes each when joining is limited to a group, and neither Global Administrators nor the joining person become local administrators' {
+        $by = & $script:RegRun 'reg-good' (& $script:Good)
+        foreach ($id in $script:RegIds) { $by[$id].status | Should -Be 'pass' -Because "$id`: $($by[$id].reason)" }
+    }
+
+    It 'passes DEV-041 when nobody may join, and DEV-043 when only selected people become local administrators' {
+        $p = & $script:Good; $p.azureADJoin.allowedToJoin = & $script:Join 'no'; $p.azureADJoin.localAdmins.registeringUsers = @{ '@odata.type' = '#microsoft.graph.enumeratedDeviceRegistrationMembership'; users = @('u-tech'); groups = @() }
+        $by = & $script:RegRun 'reg-none-selected' $p
+        $by['DEV-041'].status | Should -Be 'pass' -Because $by['DEV-041'].reason
+        $by['DEV-043'].status | Should -Be 'pass' -Because $by['DEV-043'].reason
+    }
+
+    It 'fails each on Microsoft''s defaults: anyone may join, and Global Administrators and the joining person become local administrators' {
+        $p = & $script:Good; $p.azureADJoin.allowedToJoin = & $script:Join 'all'; $p.azureADJoin.localAdmins.enableGlobalAdmins = $true; $p.azureADJoin.localAdmins.registeringUsers = & $script:Join 'all'
+        $by = & $script:RegRun 'reg-defaults' $p
+        foreach ($id in $script:RegIds) { $by[$id].status | Should -Be 'fail' -Because "$id`: $($by[$id].reason)" }
+    }
+
+    It 'fails DEV-041 and DEV-043 on a kind of membership Microsoft has not documented, as Maester does for joining' {
+        $p = & $script:Good; $p.azureADJoin.allowedToJoin = @{ '@odata.type' = '#microsoft.graph.someNewDeviceRegistrationMembership' }; $p.azureADJoin.localAdmins.registeringUsers = @{ '@odata.type' = '#microsoft.graph.someNewDeviceRegistrationMembership' }
+        $by = & $script:RegRun 'reg-unknown' $p
+        $by['DEV-041'].status | Should -Be 'fail' -Because $by['DEV-041'].reason
+        $by['DEV-043'].status | Should -Be 'fail' -Because $by['DEV-043'].reason
+    }
+
+    It 'has no answer for <Id> when the policy does not say <What>' -ForEach @(
+        @{ Id = 'DEV-041'; What = 'who may join'; Case = 'noJoin' }
+        @{ Id = 'DEV-041'; What = 'the kind of the join membership'; Case = 'noJoinType' }
+        @{ Id = 'DEV-042'; What = 'whether Global Administrators are added'; Case = 'noGa' }
+        @{ Id = 'DEV-043'; What = 'whether the joining person is added'; Case = 'noRegistering' }
+        @{ Id = 'DEV-043'; What = 'the kind of the local administrator membership'; Case = 'noRegisteringType' }
+    ) {
+        $p = & $script:Good
+        switch ($Case) {
+            'noJoin' { $p.azureADJoin.Remove('allowedToJoin') }
+            'noJoinType' { $p.azureADJoin.allowedToJoin.Remove('@odata.type') }
+            'noGa' { $p.azureADJoin.localAdmins.Remove('enableGlobalAdmins') }
+            'noRegistering' { $p.azureADJoin.localAdmins.Remove('registeringUsers') }
+            'noRegisteringType' { $p.azureADJoin.localAdmins.registeringUsers.Remove('@odata.type') }
+        }
+        $by = & $script:RegRun "reg-$Case" $p
+        $by[$Id].status | Should -Be 'notEvaluated' -Because $by[$Id].reason
+    }
+
+    It 'has no answer for any when the policy says nothing of joining, or was not collected' {
+        $p = & $script:Good; $p.Remove('azureADJoin')
+        $by = & $script:RegRun 'reg-no-join' $p
+        foreach ($id in $script:RegIds) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id`: $($by[$id].reason)" }
+        $by = & $script:RegRun 'reg-missing' $null
+        foreach ($id in $script:RegIds) {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "$id`: $($by[$id].reason)"
+            $by[$id].reason | Should -Match '02-device-registration-policy'
+        }
     }
 }

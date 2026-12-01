@@ -137,16 +137,17 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         @((& $script:ReadState)['grants'] | ForEach-Object { $_['id'] }) | Should -Be @('g-graph', 'g-pbi', 'g-other')
     }
 
-    It 'keeps Reports.Read.All, which came back on 2026-11-29, and still removes Sites.Read.All, retired with it on 2026-11-21' {
-        # A tenant that approved the app before 2026-11-21 still holds both. Reports.Read.All is asked for again (the
-        # usage reports and report settings), so the cleanup must leave it; Sites.Read.All is still retired.
-        & $script:Change { param($state) @($state['grants'] | Where-Object { $_['id'] -eq 'g-graph' })[0]['scope'] += ' Reports.Read.All Sites.Read.All' }
+    It 'removes Reports.Read.All and ReportSettings.Read.All, retired on 2026-11-30, and Sites.Read.All, retired on 2026-11-21' {
+        # A tenant that approved the app on 2026-11-29, when the two were on it, holds them; one that approved it before
+        # 2026-11-21 holds the first and Sites.Read.All.
+        & $script:Change { param($state) @($state['grants'] | Where-Object { $_['id'] -eq 'g-graph' })[0]['scope'] += ' Reports.Read.All ReportSettings.Read.All Sites.Read.All' }
         $out = (& $script:Script -TenantId $script:Tid -AppJsonPath $script:AppJson -Confirm:$false 6>&1) -join "`n"
         $graph = & $script:ScopeOf 'g-graph'
-        $graph | Should -Contain 'Reports.Read.All' -Because 'a permission the app asks for again is not the cleanup''s to take away'
-        $graph | Should -Not -Contain 'Sites.Read.All'
-        $out | Should -Match 'Removed from Microsoft Graph, granted for the organisation: (\S+, )*Sites\.Read\.All'
-        $out | Should -Not -Match 'Removed from [^\n]*Reports\.Read\.All'
+        foreach ($name in 'Reports.Read.All', 'ReportSettings.Read.All', 'Sites.Read.All') {
+            $graph | Should -Not -Contain $name
+            $out | Should -Match "Removed from Microsoft Graph, granted for the organisation: (\S+, )*$([regex]::Escape($name))"
+        }
+        $graph | Should -Contain 'Policy.Read.All' -Because 'a permission the app asks for is not the cleanup''s to take away'
     }
 
     It 'keeps a permission the app.json on this machine does not know, so a copy from an older release removes nothing newer' {

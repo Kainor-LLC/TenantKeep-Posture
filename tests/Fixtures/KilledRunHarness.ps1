@@ -55,7 +55,7 @@ $module = Get-Module TenantKeep.Posture
         'DeviceManagementManagedDevices.Read.All', 'DeviceManagementConfiguration.Read.All', 'DeviceManagementServiceConfig.Read.All', 'DeviceManagementApps.Read.All',
         'BitLockerKey.ReadBasic.All', 'AttackSimulation.Read.All', 'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'LifecycleWorkflows.Read.All',
         'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'AdministrativeUnit.Read.All', 'SharePointTenantSettings.Read.All', 'DeviceManagementRBAC.Read.All',
-        'SecurityIdentitiesHealth.Read.All', 'ServiceHealth.Read.All', 'ServiceMessage.Read.All', 'Domain-InternalFederation.Read.All', 'NetworkAccess.Read.All',
+        'SecurityIdentitiesHealth.Read.All', 'SecurityIdentitiesSensors.Read.All', 'ServiceHealth.Read.All', 'ServiceMessage.Read.All', 'Domain-InternalFederation.Read.All', 'NetworkAccess.Read.All',
         'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All', 'BackupRestore-Configuration.Read.All')
     # An unsigned token with the tenant and scopes, as the broker would hand the second process: only its claims are read.
     $b64 = { param([string] $Text) [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Text)).TrimEnd('=').Replace('+', '-').Replace('/', '_') }

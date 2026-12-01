@@ -100,8 +100,8 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         $script:By = @{}; foreach ($r in $script:Run.results) { $script:By[$r.id] = $r }
     }
 
-    It 'evaluates all 35 CA checks against the shipped catalog version' {
-        $script:Run.results.Count | Should -Be 35
+    It 'evaluates all 39 CA checks against the shipped catalog version' {
+        $script:Run.results.Count | Should -Be 39
         $script:Run.catalogVersion | Should -Match '^\d{4}\.'
         Join-Path $script:Root 'checks.json' | Should -Exist
     }
@@ -152,6 +152,77 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
     }
 }
 
+Describe 'A policy that does not say when it was last changed (CA-006, CA-014)' {
+    # How long a policy has been in report-only, or off, is counted from its last change. In the sample (read on
+    # 2026-10-13) p-004 and p-008 are in report-only and p-006 is off, all three past the 90 days.
+    BeforeAll {
+        $script:Undated = {
+            param([string] $Name, [scriptblock] $Change)
+            $dir = Join-Path $script:Root "undated-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+            foreach ($p in $list) { & $Change $p }
+            ConvertTo-Json -InputObject $list -Depth 20 | Set-Content -LiteralPath $file
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $by = @{}; foreach ($r in (Invoke-PostureChecks -Evidence $dir -Domain ca -OutputPath $dir -PassThru).results) { $by[$r.id] = $r }
+            $by
+        }
+    }
+
+    It 'has no answer when the date is <Case>' -ForEach @(
+        @{ Case = 'gone'; Change = { param($p) $p.Remove('modifiedDateTime') } }
+        @{ Case = 'gone, and the creation date with it'; Change = { param($p) $p.Remove('modifiedDateTime'); $p.Remove('createdDateTime') } }
+        @{ Case = 'empty, and the creation date gone'; Change = { param($p) $p['modifiedDateTime'] = $null; $p.Remove('createdDateTime') } }
+        @{ Case = 'empty, and the creation date too'; Change = { param($p) $p['modifiedDateTime'] = $null; $p['createdDateTime'] = $null } }
+    ) {
+        $by = & $script:Undated "all-$($Case -replace '\W', '-')" $Change
+        $by['CA-006'].status | Should -Be 'notEvaluated'
+        $by['CA-006'].reason | Should -Match '2 policy\(ies\) in report-only .*\(modifiedDateTime\).*Sign-in risk: require MFA'
+        $by['CA-014'].status | Should -Be 'notEvaluated'
+        $by['CA-014'].reason | Should -Match '1 disabled policy\(ies\) .*\(modifiedDateTime\).*CA-006-WorkloadIDs'
+    }
+
+    It 'counts from the creation date when the date is sent empty, which is a policy nobody changed since' {
+        $by = & $script:Undated 'null' { param($p) $p['modifiedDateTime'] = $null }
+        $by['CA-006'].status | Should -Be 'fail'
+        @($by['CA-006'].affected.name | Sort-Object) | Should -Be @('CA-004-Guests-Require MFA and limit apps', 'Sign-in risk: require MFA (report-only pilot)')
+        $by['CA-014'].status | Should -Be 'fail'
+        @($by['CA-014'].affected.name) | Should -Be @('CA-006-WorkloadIDs-Block from untrusted locations')
+        foreach ($id in 'CA-006', 'CA-014') { $by[$id].judgedOnPart | Should -BeNullOrEmpty -Because "$id knows how old each policy is" }
+        # One dated and one sent empty: both are named.
+        $by = & $script:Undated 'null-one' { param($p) if ($p['id'] -eq 'p-004') { $p['modifiedDateTime'] = $null } }
+        $by['CA-006'].affectedCount | Should -Be 2
+        $by = & $script:Undated 'null-young' { param($p) if ($p['state'] -ne 'enabled') { $p['modifiedDateTime'] = $null; $p['createdDateTime'] = '2026-09-20T09:00:00Z' } }
+        foreach ($id in 'CA-006', 'CA-014') { $by[$id].status | Should -Be 'pass' -Because $id }
+    }
+
+    It 'keeps a fail found on a policy that says, and says what it was judged on' {
+        $by = & $script:Undated 'one' { param($p) if ($p['id'] -eq 'p-004') { $p.Remove('modifiedDateTime') } }
+        $by['CA-006'].status | Should -Be 'fail'
+        @($by['CA-006'].affected.name) | Should -Be @('Sign-in risk: require MFA (report-only pilot)')
+        $by['CA-006'].judgedOnPart | Should -Match '1 policy\(ies\) in report-only .*CA-004-Guests'
+        $by['CA-014'].status | Should -Be 'fail'
+        $by['CA-014'].judgedOnPart | Should -BeNullOrEmpty -Because 'the disabled policy says when it was changed'
+    }
+
+    It 'has no answer, not a pass, when every policy that says is under the limit' {
+        $by = & $script:Undated 'rest' { param($p) if ($p['id'] -eq 'p-004') { $p.Remove('modifiedDateTime') } elseif ($p['id'] -eq 'p-008') { $p['modifiedDateTime'] = '2026-10-01T09:00:00Z' } }
+        $by['CA-006'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'passes a policy without the date that was created within the limit' {
+        # Changed after it was created, or not at all: it cannot have been in its state longer than it exists.
+        $by = & $script:Undated 'young' { param($p) if ($p['state'] -ne 'enabled') { $p.Remove('modifiedDateTime'); $p['createdDateTime'] = '2026-09-20T09:00:00Z' } }
+        foreach ($id in 'CA-006', 'CA-014') { $by[$id].status | Should -Be 'pass' -Because $id }
+    }
+
+    It 'asks nothing of a policy that is on' {
+        $by = & $script:Undated 'on' { param($p) if ($p['state'] -eq 'enabled') { $p.Remove('modifiedDateTime') } else { $p['modifiedDateTime'] = '2026-10-01T09:00:00Z' } }
+        foreach ($id in 'CA-006', 'CA-014') { $by[$id].status | Should -Be 'pass' -Because $id }
+    }
+}
+
 Describe 'The readings CISA''s baseline sets through thresholds' {
     # The sample snapshot with one more policy, so that each reading has a policy that one setting moves in or out.
     BeforeAll {
@@ -185,7 +256,7 @@ Describe 'The readings CISA''s baseline sets through thresholds' {
         $f = & $script:CaFacts $both @{ riskPolicyControl = 'blockHigh' }
         $f.facts.userRiskPolicies | Should -Be 0 -Because 'a policy with both conditions acts only when both are met'
         $f.facts.signInRiskPolicies | Should -Be 0
-        (& $script:CaFacts $medium @{}).facts.signInRiskPolicies | Should -Be 1
+        (& $script:CaFacts $medium @{}).facts.signInRiskPolicies | Should -Be 0 -Because 'the standard reading asks for the high level (Zero Trust 21799)'
         (& $script:CaFacts $medium @{ riskPolicyControl = 'blockHigh' }).facts.signInRiskPolicies | Should -Be 0
     }
 
@@ -427,5 +498,58 @@ Describe 'An excluded group whose members could not be read' {
         $by['CA-007'].status | Should -Be 'fail'
         $by['CA-007'].affected[0].name | Should -Be 'CA-Exclude-MFA-Legacy'
         $by['CA-007'].judgedOnPart | Should -Match 'the members of 1 could not be read: CA-Exclude-LegacyAuth-Printers'
+    }
+}
+
+Describe 'Multifactor authentication for device registration asked in one place (CA-036)' {
+    # Maester's MT.1061: when an enabled policy targets the user action Register or join devices, the device setting
+    # that requires MFA to register or join must be off, or Microsoft says the policy is not properly enforced.
+    BeforeAll {
+        $script:Registration = {
+            param([string] $Name, [string] $Mfa, [string] $State = 'enabled', [switch] $NoPolicy, [switch] $NoFile)
+            $dir = Join-Path $script:Root "devreg-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            if (-not $NoPolicy) {
+                $file = Join-Path $dir 'policies.json'
+                $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable -NoEnumerate)
+                $p = [ordered]@{
+                    id = "p-devreg-$Name"; displayName = 'Require MFA to register or join devices'; state = $State; createdDateTime = '2026-06-01T09:00:00Z'; modifiedDateTime = '2026-06-01T09:00:00Z'
+                    conditions = [ordered]@{ users = [ordered]@{ includeUsers = @('All'); excludeUsers = @(); includeGroups = @(); excludeGroups = @(); includeRoles = @(); excludeRoles = @() }; applications = [ordered]@{ includeApplications = @(); excludeApplications = @(); includeUserActions = @('urn:user:registerdevice') }; clientAppTypes = @('all'); platforms = $null; locations = $null; signInRiskLevels = @(); userRiskLevels = @() }
+                    grantControls = [ordered]@{ operator = 'OR'; builtInControls = @('mfa'); customAuthenticationFactors = @(); termsOfUse = @() }
+                    sessionControls = $null
+                }
+                ConvertTo-Json -InputObject @($list + @($p)) -Depth 20 | Set-Content -LiteralPath $file
+            }
+            if (-not $NoFile) {
+                $reg = @{ id = 'deviceRegistrationPolicy'; azureADJoin = @{ allowedToJoin = @{ '@odata.type' = '#microsoft.graph.allDeviceRegistrationMembership' } } }
+                if ($Mfa) { $reg.multiFactorAuthConfiguration = $Mfa }
+                ConvertTo-Json -InputObject $reg -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '02-device-registration-policy.json')
+            }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $r = Invoke-PostureChecks -Evidence $dir -Domain ca -OutputPath (Join-Path $dir 'out') -PassThru
+            @($r.results | Where-Object { $_.id -eq 'CA-036' })[0]
+        }
+    }
+
+    It 'fails when the device setting requires MFA and an enabled policy targets registering devices' {
+        $r = & $script:Registration 'both' 'required'
+        $r.status | Should -Be 'fail' -Because $r.reason
+    }
+
+    It 'passes when <What>' -ForEach @(
+        @{ What = 'only the policy asks for MFA'; Name = 'ca-only'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $false }
+        @{ What = 'only the device setting asks for MFA'; Name = 'setting-only'; Mfa = 'required'; State = 'enabled'; NoPolicy = $true }
+        @{ What = 'the policy on registering devices is only in report-only'; Name = 'report-only'; Mfa = 'required'; State = 'enabledForReportingButNotEnforced'; NoPolicy = $false }
+    ) {
+        $r = & $script:Registration $Name $Mfa $State -NoPolicy:$NoPolicy
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'has no answer when the device registration policy was not collected, or does not say whether it requires MFA' {
+        $r = & $script:Registration 'no-file' 'required' -NoFile
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match '02-device-registration-policy'
+        $r = & $script:Registration 'no-mfa-value' ''
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
     }
 }

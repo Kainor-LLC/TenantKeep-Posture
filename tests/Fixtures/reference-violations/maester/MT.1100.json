@@ -1,0 +1,16 @@
+{
+  "item": "MT.1100",
+  "breaks": "No Intune diagnostic setting sends the audit log.",
+  "edits": [
+    {
+      "file": "evidence/az-24-intune-diagnostic-settings.json",
+      "path": [
+        0,
+        "Categories"
+      ],
+      "set": [
+        "OperationalLogs"
+      ]
+    }
+  ]
+}

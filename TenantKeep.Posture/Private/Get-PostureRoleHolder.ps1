@@ -1,4 +1,8 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+# The two roles ID-002 does not count when they are held for good, by template id, which a built-in role definition has
+# as its own id (Microsoft's built-in roles page, read 2026-11-30). No other check leaves them out.
+$script:PostureStandingReaderRole = [ordered]@{ 'f2ef992c-3afb-46b9-b7cf-a126ee74c451' = 'Global Reader'; '5d6b6bb7-de71-4623-b4af-96380a352509' = 'Security Reader' }
+
 function Get-PostureRoleHolder {
     <#
     .SYNOPSIS
@@ -19,11 +23,13 @@ function Get-PostureRoleHolder {
     .OUTPUTS
         Hashtable: available (false when no role file is in the folder), source ('holders' or 'assignments'),
         people (ordered, by user principal name in lower case: upn, id, name, synced, enabled, roles = list of role,
-        held, assignmentType, groupId, groupName, membership), upns (a case-insensitive set of the names), incomplete
+        roleId (the role definition's id, empty when the row does not say), held, assignmentType, groupId, groupName,
+        membership), upns (a case-insensitive set of the names), incomplete
         (how many rows of 04-role-holders lack the holder, the role or how it is held; Get-PostureRoleHolderGap
-        names them), unread
-        (one entry per group whose people are not all known: name, missing = 'members' or 'eligible', roles = list
-        of role and assignmentType), servicePrincipals and groups (the assignment rows of those principal types).
+        names them), incompleteRoles (roleId, held and assignmentType of each of those rows, empty where it does not
+        say), unread (one entry per group whose people are not all known: name, missing = 'members' or 'eligible',
+        roles = list of role, roleId and assignmentType), servicePrincipals and groups (the assignment rows of those
+        principal types).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -65,7 +71,7 @@ function Get-PostureRoleHolder {
         people = [ordered]@{}; upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         unread = @(); servicePrincipals = @(); groups = @()
         # Rows of 04-role-holders that do not say who holds which role, or how: who they are is unknown.
-        incomplete = 0
+        incomplete = 0; incompleteRoles = [System.Collections.Generic.List[object]]::new()
     }
     $add = {
         param([string] $Upn, [string] $Id, [string] $Name, $Synced, $Enabled, [hashtable] $Role)
@@ -91,16 +97,16 @@ function Get-PostureRoleHolder {
     foreach ($g in $out.groups) {
         $name = [string](& $v $g 'PrincipalName')
         if (-not $held.ContainsKey($name)) { $held[$name] = [System.Collections.Generic.List[object]]::new() }
-        $held[$name].Add(@{ role = [string](& $v $g 'Role'); assignmentType = [string](& $v $g 'AssignmentType') })
+        $held[$name].Add(@{ role = [string](& $v $g 'Role'); roleId = [string](& $v $g 'RoleDefinitionId'); assignmentType = [string](& $v $g 'AssignmentType') })
     }
     $unread = { param([string] $Name, [string] $Missing) @{ name = $Name; missing = $Missing; roles = @($(if ($held.ContainsKey($Name)) { $held[$Name] })) } }
 
     if ($null -ne $holders) {
         $out.source = 'holders'
         foreach ($h in @(& $rows $holders)) {
-            if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType')) { $out.incomplete++; continue }
+            if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType')) { $out.incomplete++; $out.incompleteRoles.Add(@{ roleId = [string](& $v $h 'RoleDefinitionId'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType') }); continue }
             & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $roleSynced $h 'Synced') (& $v $h 'AccountEnabled') @{
-                role = [string](& $v $h 'Role'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType')
+                role = [string](& $v $h 'Role'); roleId = [string](& $v $h 'RoleDefinitionId'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType')
                 groupId = [string](& $v $h 'GroupId'); groupName = [string](& $v $h 'GroupName'); membership = [string](& $v $h 'Membership')
             }
         }
@@ -120,7 +126,7 @@ function Get-PostureRoleHolder {
         if ([string](& $v $a 'PrincipalType') -notin 'user', '' -or -not (& $v $a 'PrincipalUpn')) { continue }
         $type = [string](& $v $a 'AssignmentType')
         & $add ([string](& $v $a 'PrincipalUpn')) ([string](& $v $a 'PrincipalId')) ([string](& $v $a 'PrincipalName')) (& $roleSynced $a 'PrincipalSynced') $null @{
-            role = [string](& $v $a 'Role'); held = $(if ($type -eq 'Eligible') { 'Eligible' } else { 'Direct' }); assignmentType = $type; groupId = ''; groupName = ''; membership = ''
+            role = [string](& $v $a 'Role'); roleId = [string](& $v $a 'RoleDefinitionId'); held = $(if ($type -eq 'Eligible') { 'Eligible' } else { 'Direct' }); assignmentType = $type; groupId = ''; groupName = ''; membership = ''
         }
     }
     $out.unread = @($held.get_Keys() | Sort-Object | ForEach-Object { & $unread ([string]$_) 'members' })
@@ -138,24 +144,28 @@ function Get-PostureRoleHolderGap {
         was not opened, the check says so: a gap it saw is still a finding, judged on those read; with no gap among
         them it has no answer. -Role narrows the question to groups holding one of those roles. -Standing asks only
         about people who hold a role today: groups assigned the role (not eligible for it) whose members are unread;
-        who could join a group later does not change who holds the role now.
+        who could join a group later does not change who holds the role now. -ExceptRoleId leaves out the roles with
+        those definition ids (ID-002 and the two reader roles): a group that holds only such a role, and an incomplete
+        row that names one, are no gap.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [hashtable] $Holder,
         [string[]] $Role = @(),
+        [string[]] $ExceptRoleId = @(),
         [switch] $Standing
     )
 
     $ErrorActionPreference = 'Stop'
     $relevant = @(foreach ($u in @($Holder.unread)) {
             if ($Standing -and $u.missing -ne 'members') { continue }
-            $roles = @($u.roles | Where-Object { (-not $Standing -or $_.assignmentType -ne 'Eligible') -and ($Role.Count -eq 0 -or $_.role -in $Role) })
+            $roles = @($u.roles | Where-Object { (-not $Standing -or $_.assignmentType -ne 'Eligible') -and ($Role.Count -eq 0 -or $_.role -in $Role) -and (-not $_.roleId -or $_.roleId -notin $ExceptRoleId) })
             # A group the summary names with no assignment row beside it still counts when no role is asked for.
             if ($roles.Count -gt 0 -or ($Role.Count -eq 0 -and -not $Standing -and @($u.roles).Count -eq 0)) { $u }
         })
     $incomplete = $(if ($Holder.Contains('incomplete')) { [int]$Holder['incomplete'] } else { 0 })
+    if ($ExceptRoleId.Count -gt 0 -and $Holder.Contains('incompleteRoles')) { $incomplete -= @($Holder['incompleteRoles'] | Where-Object { $_.roleId -and $_.roleId -in $ExceptRoleId }).Count }
     if ($relevant.Count -eq 0 -and $incomplete -eq 0) { return $null }
     $what = $(if ($Role.Count -eq 1) { $Role[0] } else { 'a role' })
     $names = { param($list) $n = @($list | ForEach-Object { [string]$_.name }); "$(@($n | Select-Object -First 5) -join ', ')$(if ($n.Count -gt 5) { " and $($n.Count - 5) more" })" }
@@ -205,7 +215,7 @@ function Get-PosturePrivilegedRole {
     foreach ($n in @($List | Where-Object { $_ })) { $null = $out.list.Add($n); $null = $out.names.Add($n) }
     $defs = Read-PostureEvidenceFile -Folder $Folder -Name '04-role-privilege'
     if ($null -eq $defs) {
-        $out.note = "04-role-privilege.json was not collected, so the roles Entra marks privileged were not read: only the $($out.list.Count) roles TenantKeep lists were judged. Collect Entra again (Resume-PostureRun -Collector Entra)."
+        $out.note = "04-role-privilege.json was not collected, so the roles Entra marks privileged were not read: only the $($out.list.Count) roles TenantKeep lists were judged. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
         return $out
     }
     $out.source = 'definitions'

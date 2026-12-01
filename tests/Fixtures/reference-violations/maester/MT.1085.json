@@ -1,0 +1,18 @@
+{
+  "item": "MT.1085",
+  "breaks": "One kind of critical asset waits for a decision.",
+  "edits": [
+    {
+      "file": "evidence/def-08-critical-asset-approvals.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "Classification": "Domain Controller",
+          "PendingApproval": 2
+        }
+      ]
+    }
+  ]
+}

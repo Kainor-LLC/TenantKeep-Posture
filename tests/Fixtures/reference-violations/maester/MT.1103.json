@@ -1,0 +1,16 @@
+{
+  "item": "MT.1103",
+  "breaks": "Mac Team, which holds the Policy and Profile manager role, is neither role-assignable nor in a restricted management administrative unit.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-role-groups.json",
+      "path": [
+        {
+          "DisplayName": "Mac Team"
+        },
+        "IsManagementRestricted"
+      ],
+      "set": false
+    }
+  ]
+}

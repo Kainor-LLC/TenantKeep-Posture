@@ -45,7 +45,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
     BeforeAll {
         # A tenant set up the way every check asks, as the collector saves it; a test changes what it is about.
         $script:Good = {
-            $baselineLinks = @(@{ Kind = 'webFiltering'; State = 'enabled'; PolicyId = 'wf-1'; Policy = 'Block bad sites' }, @{ Kind = 'threatIntelligence'; State = 'enabled'; PolicyId = 'ti-1' }, @{ Kind = 'tlsInspection'; State = 'enabled'; PolicyId = 'tls-1' }, @{ Kind = 'cloudFirewall'; State = 'enabled'; PolicyId = 'fw-1' })
+            $baselineLinks = @(@{ Kind = 'webFiltering'; State = 'enabled'; Priority = 100; PolicyId = 'wf-1'; Policy = 'Block bad sites'; Action = 'block' }, @{ Kind = 'threatIntelligence'; State = 'enabled'; PolicyId = 'ti-1' }, @{ Kind = 'tlsInspection'; State = 'enabled'; PolicyId = 'tls-1' }, @{ Kind = 'cloudFirewall'; State = 'enabled'; PolicyId = 'fw-1' })
             [ordered]@{
                 'gsa-01-forwarding-profiles' = @(
                     @{ Name = 'Microsoft traffic'; TrafficForwardingType = 'm365'; State = 'enabled'; AssignmentRequired = $true; Assigned = $true }
@@ -54,12 +54,17 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
                 'gsa-02-filtering-profiles'  = @(@{ Name = 'Baseline'; State = 'enabled'; Priority = 65000; Policies = 4 })
                 'gsa-03-settings'            = @{ RemoteNetworks = 1; SignalingStatus = 'enabled'; TenantRestrictionsTagging = 'enabled'; PrivateNetworks = 1; DeploymentsRecent = 3; DeploymentsFailed = 0; DevicesSeen = 40; CompliantNetworkLocations = @('loc-compliant') }
                 'gsa-04-security-profiles'   = @(
-                    @{ Name = 'Baseline'; State = 'enabled'; Priority = 65000; Baseline = $true; ConditionalAccessPolicies = 0; Links = $baselineLinks }
-                    @{ Name = 'Developers'; State = 'enabled'; Priority = 100; Baseline = $false; ConditionalAccessPolicies = 1; Links = @(@{ Kind = 'file'; State = 'enabled'; PolicyId = 'f-1' }, @{ Kind = 'prompt'; State = 'enabled'; PolicyId = 'p-1' }) })
+                    @{ Id = 'prof-base'; Name = 'Baseline'; State = 'enabled'; Priority = 65000; Baseline = $true; ConditionalAccessPolicies = 0; Links = $baselineLinks }
+                    @{ Id = 'prof-dev'; Name = 'Developers'; State = 'enabled'; Priority = 100; Baseline = $false; ConditionalAccessPolicies = 1; Links = @(@{ Kind = 'file'; State = 'enabled'; PolicyId = 'f-1' }, @{ Kind = 'prompt'; State = 'enabled'; PolicyId = 'p-1' }) })
+                # What Conditional Access hands out, from the beta read; a policy with no such control, and one that is off.
+                'gsa-08-conditional-access'  = @(
+                    @{ Id = 'ca-1'; Name = 'Developer web rules'; State = 'enabled'; HasSecurityProfile = $true; SecurityProfileId = 'prof-dev'; SecurityProfileOn = $true; ContinuousAccessEvaluation = $null }
+                    @{ Id = 'ca-2'; Name = 'MFA for everything'; State = 'enabled'; HasSecurityProfile = $false; ContinuousAccessEvaluation = $null })
+                'gsa-09-cloud-firewall'      = @(@{ Id = 'fw-1'; Name = 'Branches'; Rules = 2; RulesOn = 1 })
                 'gsa-05-filtering-policies'  = @(@{ Id = 'wf-1'; Name = 'Block bad sites'; Action = 'block'; RuleTypes = @('fqdn', 'webCategory'); WebCategories = @('CriminalActivity', 'Gambling', 'Hacking', 'IllegalSoftware'); HostRules = 2 })
                 'gsa-06-tls-inspection'      = @{ Policies = @(@{ Id = 'tls-1'; Name = 'Inspect'; DefaultAction = 'inspect'; LastModifiedUtc = '2026-11-01T00:00:00Z'; Rules = 3; BypassRules = 2 }); CertificatesRead = $true; Certificates = @(@{ Name = 'ca-2026'; Status = 'active'; ExpiresUtc = '2027-11-01T00:00:00Z' }) }
                 'gsa-07-private-apps'        = @(@{ Name = 'Quick Access'; AppId = 'app-qa'; QuickAccess = $true; Enabled = $true; AssignmentRequired = $true; Assigned = $true }, @{ Name = 'Payroll'; AppId = 'app-pay'; QuickAccess = $false; Enabled = $true; AssignmentRequired = $true; Assigned = $true })
-                '02-cross-tenant-access-defaults' = @{ tenantRestrictions = @{ usersAndGroups = @{ accessType = 'blocked' }; applications = @{ accessType = 'blocked' } } }
+                '02-cross-tenant-access-defaults' = @{ tenantRestrictions = @{ usersAndGroups = @{ accessType = 'blocked'; targets = @(@{ target = 'AllUsers'; targetType = 'user' }) }; applications = @{ accessType = 'blocked'; targets = @(@{ target = 'AllApplications'; targetType = 'application' }) } } }
                 'policies'                   = @(
                     @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @() }; locations = $null }; grantControls = @{ builtInControls = @('mfa') }; sessionControls = $null }
                     @{ displayName = 'Compliant network only'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('Office365') }; locations = @{ includeLocations = @('All'); excludeLocations = @('loc-compliant') } }; grantControls = @{ builtInControls = @('block') } })
@@ -70,7 +75,11 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
             param([System.Collections.IDictionary] $Files)
             $d = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
             foreach ($name in $Files.Keys) { & $script:Write $d $name $Files[$name] }
-            & $script:Checks $d '{ "version": 1, "licenses": ["EntraSuite"] }'
+            $by = & $script:Checks $d '{ "version": 1, "licenses": ["EntraSuite"] }'
+            # A provider that stops leaves every check without an answer, which must not pass for one of these tests' own.
+            $stopped = @($by.get_Values() | Where-Object { [string]$_.reason -match 'Fact provider for' } | Select-Object -First 1)
+            if ($stopped.Count) { throw $stopped[0].reason }
+            $by
         }
         $script:New = { 'NET-005', 'NET-006', 'NET-007', 'NET-008', 'NET-009', 'NET-010', 'NET-011', 'NET-012', 'NET-013', 'NET-014', 'NET-015', 'NET-016', 'NET-017', 'NET-018', 'NET-019', 'NET-020', 'NET-021', 'NET-022', 'NET-023', 'NET-024' }
     }
@@ -102,7 +111,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         # The baseline holds threat intelligence, TLS inspection and a firewall, but its web filtering link moves to a
         # profile that no Conditional Access policy hands out. gsa-02 still counts four linked policies.
         $files['gsa-04-security-profiles'][0].Links = @($files['gsa-04-security-profiles'][0].Links | Where-Object { $_.Kind -ne 'webFiltering' })
-        $files['gsa-04-security-profiles'] += @{ Name = 'Unused'; State = 'enabled'; Priority = 200; Baseline = $false; ConditionalAccessPolicies = 0; Links = @(@{ Kind = 'webFiltering'; State = 'enabled'; PolicyId = 'wf-1' }) }
+        $files['gsa-04-security-profiles'] += @{ Id = 'prof-unused'; Name = 'Unused'; State = 'enabled'; Priority = 200; Baseline = $false; ConditionalAccessPolicies = 0; Links = @(@{ Kind = 'webFiltering'; State = 'enabled'; PolicyId = 'wf-1'; Policy = 'Block bad sites' }) }
         (& $script:Judge $files)['NET-002'].status | Should -Be 'fail' -Because 'no web filtering policy reaches anyone'
         # On a profile that applies, a link that is off does not count either.
         $files = & $script:Good
@@ -114,7 +123,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $files = & $script:Good
         # The baseline profile is turned off, and the other profile has no Conditional Access policy.
         $files['gsa-04-security-profiles'][0].State = 'disabled'
-        $files['gsa-04-security-profiles'][1].ConditionalAccessPolicies = 0
+        $files['gsa-08-conditional-access'][0].State = 'disabled'
         $by = & $script:Judge $files
         foreach ($id in 'NET-005', 'NET-006', 'NET-007', 'NET-009', 'NET-012', 'NET-013', 'NET-014', 'NET-015') { $by[$id].status | Should -Be 'fail' -Because $id }
         @($by['NET-005'].affected).name | Should -Be @('Developers') -Because 'it is on, holds policies and reaches nobody'
@@ -132,7 +141,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $by = & $script:Judge $files
         $by['NET-008'].status | Should -Be 'fail'
         @($by['NET-008'].affected).name | Should -Be @('Criminal activity', 'Illegal software')
-        $files['gsa-05-filtering-policies'][0].Action = 'allow'
+        $files['gsa-05-filtering-policies'][0].Action = 'allow'; $files['gsa-04-security-profiles'][0].Links[0].Action = 'allow'
         @((& $script:Judge $files)['NET-008'].affected).Count | Should -Be 3 -Because 'a policy that allows a category does not block it'
     }
 
@@ -206,6 +215,36 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         (& $script:Judge $files)['NET-025'].reason | Should -Match '^No Private Access application is published'
     }
 
+    It 'NET-019 fails an enabled policy that turns continuous access evaluation off, which the v1.0 snapshot does not say' {
+        # policies.json as Graph v1.0 sends it: session controls without continuousAccessEvaluation.
+        $files = & $script:Good
+        $files['policies'] += @{ displayName = 'Legacy app sessions'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All') } }; sessionControls = @{ signInFrequency = $null; persistentBrowser = $null } }
+        $files['gsa-08-conditional-access'] += @{ Id = 'ca-3'; Name = 'Legacy app sessions'; State = 'enabled'; HasSecurityProfile = $false; ContinuousAccessEvaluation = 'disabled' }
+        $by = & $script:Judge $files
+        $by['NET-019'].status | Should -Be 'fail'
+        @($by['NET-019'].affected).name | Should -Be @('Legacy app sessions')
+        $files['gsa-08-conditional-access'][2].State = 'enabledForReportingButNotEnforced'
+        (& $script:Judge $files)['NET-019'].status | Should -Be 'pass' -Because 'a report-only policy turns nothing off'
+        $files['gsa-08-conditional-access'][2].State = 'enabled'; $files['gsa-08-conditional-access'][2].ContinuousAccessEvaluation = 'strictLocation'
+        (& $script:Judge $files)['NET-019'].status | Should -Be 'pass' -Because 'a stricter evaluation is not off'
+    }
+
+    It 'NET-019 has no answer when the mode was not read, and names the file' {
+        $files = & $script:Good; $files.Remove('gsa-08-conditional-access')
+        $r = (& $script:Judge $files)['NET-019']
+        $r.status | Should -Be 'notEvaluated'; $r.reason | Should -Match 'gsa-08-conditional-access\.json'
+        # A run made before the mode was kept: the rows are there without it.
+        $files = & $script:Good; foreach ($row in $files['gsa-08-conditional-access']) { $row.Remove('ContinuousAccessEvaluation') }
+        $r = (& $script:Judge $files)['NET-019']
+        $r.status | Should -Be 'notEvaluated'; $r.reason | Should -Match 'gsa-08-conditional-access\.json.*Collect Entra again'
+        $files['gsa-08-conditional-access'] += @{ Id = 'ca-3'; Name = 'Off'; State = 'enabled'; HasSecurityProfile = $false; ContinuousAccessEvaluation = 'disabled' }
+        (& $script:Judge $files)['NET-019'].status | Should -Be 'fail' -Because 'a policy that says it is off stands, whatever the others leave out'
+        $files['gsa-08-conditional-access'][2].Remove('State')
+        (& $script:Judge $files)['NET-019'].status | Should -Be 'notEvaluated' -Because 'a policy that does not say whether it is on could be'
+        $files['gsa-08-conditional-access'] = @()
+        (& $script:Judge $files)['NET-019'].status | Should -Be 'pass' -Because 'a tenant with no policy turns nothing off'
+    }
+
     It 'judges what Conditional Access is told about the network' {
         $files = & $script:Good
         $files['policies'][1].conditions.locations.excludeLocations = @('some-other-location')
@@ -214,16 +253,155 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $files['gsa-03-settings'].CompliantNetworkLocations = @()
         (& $script:Judge $files)['NET-018'].status | Should -Be 'fail' -Because 'the location does not exist until signaling is turned on'
         $files = & $script:Good
-        $files['policies'] += @{ displayName = 'Legacy app sessions'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('legacy') } }; sessionControls = @{ continuousAccessEvaluation = @{ mode = 'disabled' } } }
-        $by = & $script:Judge $files
-        $by['NET-019'].status | Should -Be 'fail'
-        @($by['NET-019'].affected).name | Should -Be @('Legacy app sessions')
-        $files = & $script:Good
         $files['02-cross-tenant-access-defaults'].tenantRestrictions.applications.accessType = 'allowed'
         (& $script:Judge $files)['NET-017'].status | Should -Be 'fail' -Because 'tagging with a default that allows everything restricts nothing'
         $files = & $script:Good
         $files['gsa-03-settings'].TenantRestrictionsTagging = 'disabled'
         (& $script:Judge $files)['NET-017'].status | Should -Be 'fail'
+    }
+
+    It 'takes a profile as handed out only by an enabled policy whose session control is on' -ForEach @(
+        @{ Change = 'report-only'; Edit = { param($f) $f['gsa-08-conditional-access'][0].State = 'enabledForReportingButNotEnforced' }; Expect = 'fail' }
+        @{ Change = 'session control off'; Edit = { param($f) $f['gsa-08-conditional-access'][0].SecurityProfileOn = $false }; Expect = 'fail' }
+        @{ Change = 'another profile'; Edit = { param($f) $f['gsa-08-conditional-access'][0].SecurityProfileId = 'prof-gone' }; Expect = 'fail' }
+        @{ Change = 'profile off'; Edit = { param($f) $f['gsa-04-security-profiles'][1].State = 'disabled' }; Expect = 'fail' }
+        @{ Change = 'profile id not saved'; Edit = { param($f) $f['gsa-04-security-profiles'][1].Remove('Id') }; Expect = 'notEvaluated' }
+        @{ Change = 'policy state not sent'; Edit = { param($f) $f['gsa-08-conditional-access'][0].Remove('State') }; Expect = 'notEvaluated' }
+        @{ Change = 'control not sent'; Edit = { param($f) $f['gsa-08-conditional-access'][0].Remove('HasSecurityProfile') }; Expect = 'notEvaluated' }
+        @{ Change = 'switch not sent'; Edit = { param($f) $f['gsa-08-conditional-access'][0].Remove('SecurityProfileOn') }; Expect = 'notEvaluated' }
+        @{ Change = 'links not sent'; Edit = { param($f) $f['gsa-04-security-profiles'][1].Remove('Links') }; Expect = 'notEvaluated'; Ids = 'NET-013', 'NET-014' }
+        @{ Change = 'no policies read'; Edit = { param($f) $f.Remove('gsa-08-conditional-access') }; Expect = 'notEvaluated' }
+        @{ Change = 'no policies at all'; Edit = { param($f) $f['gsa-08-conditional-access'] = @() }; Expect = 'fail' }
+    ) {
+        $files = & $script:Good
+        & $Edit $files
+        $by = & $script:Judge $files
+        foreach ($id in $(if ($_.Contains('Ids')) { $_.Ids } else { 'NET-006', 'NET-013', 'NET-014' })) { $by[$id].status | Should -Be $Expect -Because "$Change, ${id}: $($by[$id].reason)" }
+        # The baseline applies to all traffic without Conditional Access, whatever is known of the policies.
+        foreach ($id in 'NET-002', 'NET-005', 'NET-007', 'NET-009') { $by[$id].status | Should -Be 'pass' -Because "$Change, ${id}: $($by[$id].reason)" }
+        if (-not $files.Contains('gsa-08-conditional-access')) { $by['NET-006'].reason | Should -Match 'gsa-08-conditional-access\.json was not collected' }
+    }
+
+    It 'has no answer, for what only a handed-out profile could pass, in evidence from before the policies were read' {
+        $files = & $script:Good
+        $files['gsa-04-security-profiles'][1].Links += $files['gsa-04-security-profiles'][0].Links
+        $files['gsa-04-security-profiles'][0].Links = @()
+        $files['gsa-04-security-profiles'][1].Remove('Id'); $files.Remove('gsa-08-conditional-access')
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-002', 'NET-005', 'NET-008', 'NET-009', 'NET-013', 'NET-014') {
+            $by[$id].status | Should -Be 'notEvaluated' -Because $id
+            $by[$id].reason | Should -Match 'gsa-08-conditional-access\.json was not collected' -Because $id
+        }
+        $by['NET-010'].status | Should -Be 'pass' -Because 'whether inspection is in use is not known, and the certificate is judged as it was without the profiles'
+        # What is already a fail without it stays one.
+        $files['gsa-01-forwarding-profiles'][1].State = 'disabled'
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'fail'
+    }
+
+    It 'NET-002 and NET-007 do not count the All websites policy, and have no answer where a policy does not say its name' {
+        $files = & $script:Good
+        $files['gsa-04-security-profiles'][0].Links[0].Policy = 'All websites'
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-002', 'NET-007') { $by[$id].status | Should -Be 'fail' -Because $id }
+        $files['gsa-04-security-profiles'][0].Links[0].Remove('Policy')
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-002', 'NET-007') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+        # A state that is not in the file is neither on nor off.
+        $files = & $script:Good
+        $files['gsa-04-security-profiles'][0].Links[0].Remove('State')
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-002', 'NET-005', 'NET-007', 'NET-008') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+    }
+
+    It 'NET-002 wants the Internet profile to reach someone' {
+        $files = & $script:Good
+        $files['gsa-01-forwarding-profiles'][1].AssignmentRequired = $true
+        $by = & $script:Judge $files
+        $by['NET-002'].status | Should -Be 'fail'
+        $files['gsa-01-forwarding-profiles'][1].Assigned = $true
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'pass'
+        $files['gsa-01-forwarding-profiles'][1].Assigned = $null
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'notEvaluated'
+        $files['gsa-01-forwarding-profiles'][1].AssignmentRequired = $null
+        $files['gsa-01-forwarding-profiles'][1].Assigned = $false
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'NET-008 takes a category as open where a policy that lets it through comes before the block' {
+        $allow = { param([int] $Priority) @{ Kind = 'webFiltering'; State = 'enabled'; Priority = $Priority; PolicyId = 'wf-2'; Policy = 'Security team'; Action = 'allow' } }
+        $second = @{ Id = 'wf-2'; Name = 'Security team'; Action = 'allow'; RuleTypes = @('webCategory'); WebCategories = @('Hacking'); HostRules = 0 }
+        # On the baseline itself, before the block and after it.
+        $files = & $script:Good
+        $files['gsa-05-filtering-policies'] += $second
+        $files['gsa-04-security-profiles'][0].Links += & $allow 50
+        $by = & $script:Judge $files
+        $by['NET-008'].status | Should -Be 'fail' -Because 'the allow is reached first'
+        @($by['NET-008'].affected).name | Should -Be @('Hacking')
+        @($by['NET-008'].affected)[0].detail | Should -Match '^let through on Baseline'
+        $files['gsa-04-security-profiles'][0].Links[-1].Priority = 200
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'pass'
+        $files['gsa-04-security-profiles'][0].Links[-1].Priority = 100
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'fail' -Because 'two at the same priority: which wins is not known to be the block'
+        $files['gsa-04-security-profiles'][0].Links[-1].Remove('Priority')
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'notEvaluated'
+        # On a profile that comes before the baseline, when it is handed out.
+        $files = & $script:Good
+        $files['gsa-05-filtering-policies'] += $second
+        $files['gsa-04-security-profiles'][1].Links += & $allow 100
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'fail'
+        $files['gsa-08-conditional-access'][0].State = 'disabled'
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'pass' -Because 'nobody gets that profile'
+        $files.Remove('gsa-08-conditional-access')
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'notEvaluated' -Because 'whether anyone gets that profile is not known'
+        # An address rule that allows one site is the exception the remediation names.
+        $files = & $script:Good
+        $files['gsa-05-filtering-policies'] += @{ Id = 'wf-2'; Name = 'Security team'; Action = 'allow'; RuleTypes = @('fqdn'); WebCategories = @(); HostRules = 1 }
+        $files['gsa-04-security-profiles'][1].Links += & $allow 100
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'pass'
+        $files['gsa-05-filtering-policies'][0].Remove('WebCategories')
+        (& $script:Judge $files)['NET-008'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'NET-015 wants a rule that is on in the cloud firewall policy of the baseline' {
+        $files = & $script:Good
+        $files['gsa-09-cloud-firewall'][0].RulesOn = 0
+        (& $script:Judge $files)['NET-015'].status | Should -Be 'fail'
+        foreach ($row in @($null, 'gone')) {
+            $files['gsa-09-cloud-firewall'] = $(if ($row) { @(@{ Id = 'fw-other'; RulesOn = 3 }) } else { @(@{ Id = 'fw-1'; RulesOn = $null }) })
+            (& $script:Judge $files)['NET-015'].status | Should -Be 'notEvaluated'
+        }
+        $files.Remove('gsa-09-cloud-firewall')
+        $by = & $script:Judge $files
+        $by['NET-015'].status | Should -Be 'notEvaluated'
+        $by['NET-015'].reason | Should -Match 'gsa-09-cloud-firewall\.json'
+    }
+
+    It 'NET-017 wants all users and all applications blocked by default' {
+        foreach ($part in 'usersAndGroups', 'applications') {
+            $files = & $script:Good
+            $files['02-cross-tenant-access-defaults'].tenantRestrictions[$part].targets[0].target = 'some-id'
+            (& $script:Judge $files)['NET-017'].status | Should -Be 'fail' -Because "$part blocks only some"
+            foreach ($gone in 'targets', 'accessType') {
+                $files = & $script:Good
+                $files['02-cross-tenant-access-defaults'].tenantRestrictions[$part].Remove($gone)
+                (& $script:Judge $files)['NET-017'].status | Should -Be 'notEvaluated' -Because "$part without $gone"
+            }
+        }
+    }
+
+    It 'NET-018 counts only a policy that blocks every location but the compliant network' -ForEach @(
+        @{ Change = 'named as a place to block'; Edit = { param($p) $p.conditions.locations.includeLocations = @('loc-compliant'); $p.conditions.locations.excludeLocations = @() }; Expect = 'fail' }
+        @{ Change = 'asks for MFA outside it'; Edit = { param($p) $p.grantControls.builtInControls = @('mfa') }; Expect = 'fail' }
+        @{ Change = 'blocks one other place'; Edit = { param($p) $p.conditions.locations.includeLocations = @('loc-elsewhere') }; Expect = 'fail' }
+        @{ Change = 'report-only'; Edit = { param($p) $p.state = 'enabledForReportingButNotEnforced' }; Expect = 'fail' }
+        @{ Change = 'no location condition'; Edit = { param($p) $p.conditions.locations = $null }; Expect = 'fail' }
+        @{ Change = 'no grant control'; Edit = { param($p) $p.grantControls = $null }; Expect = 'fail' }
+        @{ Change = 'control not in the snapshot'; Edit = { param($p) $p.grantControls.Remove('builtInControls') }; Expect = 'notEvaluated' }
+        @{ Change = 'excluded locations not in the snapshot'; Edit = { param($p) $p.conditions.locations.Remove('excludeLocations') }; Expect = 'notEvaluated' }
+    ) {
+        $files = & $script:Good
+        & $Edit $files['policies'][1]
+        (& $script:Judge $files)['NET-018'].status | Should -Be $Expect -Because $Change
     }
 
     It 'judges branch offices, deployments and logs, each with its own no-answer case' {

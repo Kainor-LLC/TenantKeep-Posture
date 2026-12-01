@@ -128,11 +128,6 @@
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "21829"
-        ]
-      },
       "attack": [
         "T1484.002",
         "T1606.002"
@@ -1005,7 +1000,7 @@
         "ad-10-entra-accounts.json"
       ],
       "pass": "facts.seamlessSsoKeyAgeDays <= thresholds.maxSsoKeyAgeDays",
-      "remediation": "Roll the AZUREADSSOACC Kerberos decryption key every 30 days with the Entra Connect PowerShell module.",
+      "remediation": "If you keep Seamless SSO, roll the AZUREADSSOACC Kerberos decryption key every 30 days with the Entra Connect PowerShell module. HY-037 is about turning it off.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -1313,6 +1308,463 @@
       "attack": [
         "T1003.003",
         "T1021.002",
+        "T1558"
+      ]
+    },
+    {
+      "id": "HY-035",
+      "domain": "hybrid",
+      "title": "Entra Connect signs in as an application, not as a user account",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-role-assignments-active.json",
+        "06-users.json"
+      ],
+      "evidenceOptional": [
+        "06-users.json"
+      ],
+      "pass": "facts.enabledSyncUsers == 0",
+      "affected": "facts.enabledSyncUsers",
+      "remediation": [
+        "On the Entra Connect server, bring Entra Connect Sync to a current version, from the Entra admin center.",
+        "Run the Entra Connect wizard, Additional tasks, Configure application-based authentication to Microsoft Entra ID. A server with a TPM keeps the certificate's key in hardware.",
+        "Once a sync has run, remove the old account with Remove-ADSyncAADServiceAccount, as Microsoft recommends. Where an account cannot be removed, take the Directory Synchronization Accounts role from it.",
+        "Do the same for a staging server, and delete an account left by a server that is gone.",
+        "If Entra cloud sync is in use too, find out which account it signs in as before you remove one. Leave that account, and record it as an accepted exception."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Users notice nothing; sync pauses while the server is switched over."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/authenticate-application-id",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "Older installations of Entra Connect sign in to Entra as a user account with a password, which MFA cannot protect and which is usually left out of Conditional Access. Whoever takes the password off the sync server can sign in from anywhere and change what the sync may change. Current versions sign in as an application with a certificate, and an existing server has to be switched by hand. The accounts listed are turned on and hold a directory synchronization role. A leftover account nobody uses any more is listed too.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24570"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "HY-036",
+      "domain": "hybrid",
+      "title": "Every Defender for Identity sensor running, current and healthy",
+      "severityDefault": "High",
+      "license": [
+        "MDI"
+      ],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "13-mdi-sensors.json"
+      ],
+      "pass": "facts.mdiDomainControllerSensors >= 1 && facts.mdiSensorsAtFault == 0",
+      "affected": "facts.mdiSensorsAtFault",
+      "remediation": [
+        "In the Defender portal, Settings, Identities, Sensors, open each sensor listed and read its status and its health issues.",
+        "Start a stopped or disabled sensor service on the server. Reinstall a sensor that fails to update, and give one that is not configured the settings it asks for.",
+        "Open the server's way to the Defender for Identity service where a sensor is disconnected, and remove the entry of a server that is gone.",
+        "Install a sensor on every domain controller, and on AD FS, AD CS and Entra Connect servers where you have them."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "None for users. A sensor that is fixed starts watching its server again."
+      },
+      "learn": "https://learn.microsoft.com/defender-for-identity/sensor-settings",
+      "deepLink": "https://security.microsoft.com/securitysettings/identities",
+      "narrative": "Each domain controller sees only its own sign-ins and changes, so one without a working sensor is where an attacker can take credentials unseen. AD FS, AD CS and Entra Connect servers hold the same power over the directory and have sensors of their own. HY-034 lists the health issues Defender for Identity has open; this check reads each sensor. At fault is one that is disconnected, unreachable, not configured, at least three versions behind, stopped or disabled, one whose update or start failed, and one with an open health issue. A tenant whose sensors include none on a domain controller fails too. A server with no sensor at all is not in Defender for Identity's list, so compare the list with your domain controllers.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.16",
+        "cmmc": "SI.L2-3.14.6",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41002",
+          "41003"
+        ]
+      },
+      "attack": [
+        "T1003.003",
+        "T1021.002",
+        "T1558"
+      ]
+    },
+    {
+      "id": "HY-037",
+      "domain": "hybrid",
+      "title": "Seamless SSO is off",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "ad-10-entra-accounts.json"
+      ],
+      "pass": "facts.seamlessSsoDeployed == false",
+      "remediation": [
+        "Check that no device still needs it: Windows 10 and later that are joined or registered to Entra sign in with their own token. Windows 7 and 8.1, and domain computers that are not joined to Entra, do not.",
+        "In the Microsoft Entra Connect wizard, Change user sign-in, clear Enable single sign-on.",
+        "With the AzureADSSO PowerShell module on the Entra Connect server, run Disable-AzureADSSOForest in each forest, then check that the AZUREADSSOACC computer account is gone from Active Directory."
+      ],
+      "code": [
+        "Disable-AzureADSSOForest"
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "A computer that is not joined to Entra asks for a password where it signed in by itself before."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/how-to-connect-sso-faq",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "Seamless SSO puts a computer account, AZUREADSSOACC, in Active Directory whose key signs tickets Entra accepts for any synced user. Windows devices joined to Entra do not use it, so most organisations keep the key and its risk for nothing. This check fails wherever the account exists, whether or not it was used lately; HY-028 asks that the key is rotated where you keep it.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1084"
+        ]
+      },
+      "attack": [
+        "T1558.002"
+      ]
+    },
+    {
+      "id": "HY-038",
+      "domain": "hybrid",
+      "title": "krbtgt_AzureAD is not synced to Entra",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "01-krbtgt-azuread-synced.json"
+      ],
+      "pass": "facts.syncedKrbtgtAzureAd == 0",
+      "affected": "facts.syncedKrbtgtAzureAd",
+      "remediation": [
+        "In Entra Connect or Cloud Sync, leave the container that holds krbtgt_AzureAD (CN=Users, unless it was moved) out of the sync scope, or filter the account out.",
+        "Run a sync and check that the account is gone from Entra. Do not delete krbtgt_AzureAD from Active Directory: cloud Kerberos trust needs it there."
+      ],
+      "code": [
+        "krbtgt_AzureAD"
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "A sync setting users never see."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/authentication/howto-authentication-passwordless-security-key-on-premises",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "krbtgt_AzureAD holds the key Entra uses to issue Kerberos tickets for the domain. Nothing in the cloud signs in as it. Synced, it becomes a directory object that cloud administrators can change, and what they change there has no business near that account.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.16",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1147"
+        ]
+      },
+      "attack": [
+        "T1558"
+      ]
+    },
+    {
+      "id": "HY-039",
+      "domain": "hybrid",
+      "title": "The bypass for onPremisesObjectIdentifier updates is off",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "01-onprem-sync-features.json"
+      ],
+      "pass": "facts.objectIdentifierUpdatesAllowed == false",
+      "remediation": [
+        "Finish the migration or recovery the bypass was opened for.",
+        "Set allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled to false on the directory synchronization features with Microsoft Graph."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "A sync setting users never see."
+      },
+      "learn": "https://learn.microsoft.com/graph/api/resources/onpremisesdirectorysynchronizationfeature",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "Entra refuses a sync that would attach an on-premises object to a cloud account already tied to another one, or to an account that holds a privileged role. This switch lifts that refusal, for a migration. Left on, whoever controls an account in Active Directory can take over a cloud administrator.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.16",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1183"
+        ]
+      },
+      "attack": [
+        "T1098",
+        "T1556.007"
+      ]
+    },
+    {
+      "id": "HY-040",
+      "domain": "hybrid",
+      "title": "SMB 1 is off on every domain controller",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "ad-02-dc-smb.json"
+      ],
+      "pass": "facts.domainControllersWithSmb1 == 0",
+      "affected": "facts.domainControllersWithSmb1",
+      "remediation": [
+        "Turn on SMB 1 auditing on the domain controllers listed (Set-SmbServerConfiguration -AuditSmb1Access $true) and deal with whatever still uses it.",
+        "Turn it off: Set-SmbServerConfiguration -EnableSMB1Protocol $false, and remove the SMB 1 feature from the server."
+      ],
+      "code": [
+        "Set-SmbServerConfiguration -AuditSmb1Access $true",
+        "Set-SmbServerConfiguration -EnableSMB1Protocol $false"
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A very old device, such as a scanner or a Windows XP machine, stops reaching files on the domain controllers."
+      },
+      "learn": "https://learn.microsoft.com/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "SMB 1 has no protection against tampering worth the name, and the worms of 2017 spread through it. On a domain controller it puts the whole domain behind a protocol Windows itself no longer installs. A domain controller that could not be read leaves this check without an answer.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.20",
+        "cmmc": "SC.L2-3.13.8",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "AD-DC-02"
+        ]
+      },
+      "attack": [
+        "T1210"
+      ]
+    },
+    {
+      "id": "HY-041",
+      "domain": "hybrid",
+      "title": "SMB signing is on and required on every domain controller",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "ad-02-dc-smb.json"
+      ],
+      "pass": "facts.domainControllersWithoutSigning == 0",
+      "affected": "facts.domainControllersWithoutSigning",
+      "remediation": [
+        "In the Default Domain Controllers Policy, under Security Options, set Microsoft network server: Digitally sign communications (always) and (if client agrees) to Enabled, as Windows ships them.",
+        "Check that no other policy turns either off, and that the domain controllers listed have applied it."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Every supported Windows signs already; users notice nothing."
+      },
+      "learn": "https://learn.microsoft.com/windows-server/storage/file-server/smb-signing-overview",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "Without signing, someone between a computer and a domain controller can change the Group Policy and the logon scripts it downloads, or relay a sign-in. Requiring it is what protects; the second setting, which only offers it, matters to SMB 1 alone, and this check asks for both because Windows sets both on a domain controller and Maester fails the second. A domain controller that could not be read leaves this check without an answer.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-02",
+        "iso27001": "A.8.20",
+        "cmmc": "SC.L2-3.13.8",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "AD-DC-04"
+        ]
+      },
+      "attack": [
+        "T1557.001"
+      ]
+    },
+    {
+      "id": "HY-042",
+      "domain": "hybrid",
+      "title": "No enabled computer account unused for 180 days",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {
+        "maxComputerInactiveDays": 180
+      },
+      "evidence": [
+        "ad-06-computers.json",
+        "ad-01-forest-domain.json"
+      ],
+      "pass": "facts.inactiveComputers == 0",
+      "affected": "facts.inactiveComputers",
+      "remediation": [
+        "Disable the computer accounts listed and move them to a quarantine OU; delete them after the retention period.",
+        "Run it on a schedule. A computer made ahead of its machine is listed until it signs in, so make it close to the day; AZUREADSSOACC, where Seamless SSO is on, may be listed too, and goes with HY-037. Record one you mean to keep as an object-level exception."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A computer that comes back after months away has to be enabled again."
+      },
+      "learn": "https://learn.microsoft.com/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "A computer account is a sign-in like any other, and one whose machine is gone still has a password nobody watches. This counts the enabled computers with no sign-in in the 180 days before the domain was read, and those that never signed in. Active Directory copies the last sign-in between domain controllers every week or two, so the date is close, not exact.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "AD-DCOMP-06"
+        ]
+      },
+      "attack": [
+        "T1078.002"
+      ]
+    },
+    {
+      "id": "HY-043",
+      "domain": "hybrid",
+      "title": "krbtgt is a disabled account with its standard flags",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "identityModel": [
+          "hybrid-connect",
+          "hybrid-cloud-sync",
+          "hybrid-adfs"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "ad-04-builtin-accounts.json"
+      ],
+      "pass": "facts.krbtgtUserAccountControl == 514",
+      "remediation": [
+        "Find out who changed the account and why: nothing needs to.",
+        "Set userAccountControl on krbtgt back to 514 (a normal account, disabled), then rotate its password twice (HY-014)."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nobody signs in as krbtgt."
+      },
+      "learn": "https://learn.microsoft.com/troubleshoot/windows-server/active-directory/useraccountcontrol-manipulate-account-properties",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
+      "narrative": "The krbtgt password signs every Kerberos ticket in the domain. Windows makes the account disabled and with nothing else set, the value 514. Another value is someone's change: an account that can sign in, whose password is never asked for, or that is trusted to act for others.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "AD-KRBTGT-03"
+        ]
+      },
+      "attack": [
         "T1558"
       ]
     }

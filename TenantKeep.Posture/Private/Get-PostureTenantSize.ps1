@@ -39,7 +39,9 @@ function Get-PostureRunPreview {
         [Parameter(Mandatory)] [System.Collections.IDictionary] $Size,
         [string[]] $Collector = @(),
         [switch] $FullPerUserMfa,
-        [switch] $IncludeOneDriveSites
+        [switch] $IncludeOneDriveSites,
+        # The run's folder, for the command that carries on in it.
+        [string] $Folder
     )
 
     $n = { param($count) if ($null -eq $count) { 'an unknown number of' } else { '{0:N0}' -f [long]$count } }
@@ -52,7 +54,7 @@ function Get-PostureRunPreview {
         else { $lines.Add('  Per-user MFA is read for a sample: every administrator and 1,000 other members. -FullPerUserMfa reads everyone.') }
     }
     if ('SharePoint' -in $Collector -and $users -gt 5000 -and -not $IncludeOneDriveSites) { $lines.Add('  OneDrive sites are not listed: there is one for each user, and no check reads them.') }
-    if ($users -gt 20000) { $lines.Add('  At this size the run takes hours. It can be stopped and resumed: Resume-PostureRun carries on in the same run, and lists that finished are not read again.') }
+    if ($users -gt 20000) { $lines.Add("  At this size the run takes hours. It can be stopped and resumed: $(Get-PostureResumeCommand -Folder $Folder) carries on in the same run, and lists that finished are not read again.") }
     return $lines.ToArray()
 }
 

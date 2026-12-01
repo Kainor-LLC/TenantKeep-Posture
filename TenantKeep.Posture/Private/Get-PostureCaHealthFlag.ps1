@@ -1,4 +1,23 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+function Get-PostureCaLastChange {
+    <#
+    .SYNOPSIS
+        When a policy was last changed, or $null when the snapshot does not say.
+    .DESCRIPTION
+        Every example response on Microsoft's "Create conditionalAccessPolicy" page has modifiedDateTime null beside a
+        createdDateTime: null is a policy not changed since it was created, so its creation date answers. That a later
+        read keeps null until the first change is not stated there (verify). A modifiedDateTime that is not there says
+        nothing.
+    #>
+    [CmdletBinding()]
+    [OutputType([datetime])]
+    param([Parameter(Mandatory)] [System.Collections.IDictionary] $Policy)
+
+    if ($Policy.modified) { return $Policy.modified }
+    if ((Test-PostureValuePresent $Policy['raw'] 'modifiedDateTime') -and $null -eq (Get-PostureValue $Policy['raw'] 'modifiedDateTime')) { return $Policy.created }
+    return $null
+}
+
 function Get-PostureCaHealthFlag {
     <#
     .SYNOPSIS
@@ -20,7 +39,8 @@ function Get-PostureCaHealthFlag {
     $flags = [System.Collections.Generic.List[object]]::new()
     $flag = { param([string] $Code, [string] $Severity, [string] $Message) $flags.Add([ordered]@{ code = $Code; severity = $Severity; message = $Message }) }
 
-    $ageDays = if ($Policy.modified) { [int][Math]::Floor(($AsOf - $Policy.modified).TotalDays) } else { $null }
+    $changed = Get-PostureCaLastChange -Policy $Policy
+    $ageDays = if ($changed) { [int][Math]::Floor(($AsOf - $changed).TotalDays) } else { $null }
 
     if ($Policy.state -eq 'reportOnly' -and $null -ne $ageDays -and $ageDays -gt $ReportOnlyDays) {
         & $flag 'reportOnlyAge' 'warning' "In report-only for $ageDays days (threshold $ReportOnlyDays). Decide: enforce or delete."

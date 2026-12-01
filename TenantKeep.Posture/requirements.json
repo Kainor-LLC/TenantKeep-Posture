@@ -1,6 +1,6 @@
 {
   "version": "2026.11.0",
-  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes on the TenantKeep app, and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3). A step's noBroaderPermission says why no broader permission makes its read: only for those steps does Run Health say Microsoft refuses the read without the missing permission whatever the role, and every other step is told the permission is one the read can need. A step's applicationScopes are what an application reads it with, when that differs from a person's scopes.",
+  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes on the TenantKeep app, and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3). A step's noBroaderPermission says why no broader permission makes its read: only for those steps does Run Health say Microsoft refuses the read without the missing permission whatever the role, and every other step is told the permission is one the read can need. A step's applicationScopes are what an application reads it with, when that differs from a person's scopes. A step's personOnly says why an application cannot make the read whatever it is granted: Run Health then names no role or permission for an application's own sign-in.",
   "collectors": {
     "Entra": {
       "service": "Microsoft Graph",
@@ -196,6 +196,20 @@
     },
     {
       "collector": "Entra",
+      "match": "^PIM alerts$",
+      "roles": [
+        "Global Reader",
+        "Security Reader",
+        "Privileged Role Administrator"
+      ],
+      "scopes": [
+        "RoleManagementAlert.Read.Directory"
+      ],
+      "licence": "Microsoft Entra ID P2 or ID Governance",
+      "note": "Graph beta, the only version Microsoft has for it: the alert for administrators who do not use their privileged roles, for ID-081 (not yet seen from a live tenant, verify)."
+    },
+    {
+      "collector": "Entra",
       "match": "^Role assignments$",
       "roles": [
         "Global Reader"
@@ -226,6 +240,17 @@
         "PrivilegedEligibilitySchedule.Read.AzureADGroup"
       ],
       "note": "The members of the groups that hold a role, and who PIM for Groups lets join them."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Role group service principals$",
+      "roles": [
+        "Global Reader"
+      ],
+      "scopes": [
+        "Directory.Read.All"
+      ],
+      "note": "The service principals among the members of the groups that hold a role. Without them ID-063 has no answer unless the count is already over eight."
     },
     {
       "collector": "Entra",
@@ -279,7 +304,7 @@
     },
     {
       "collector": "Entra",
-      "match": "^Access packages$",
+      "match": "^(Access packages|Access package policies)$",
       "roles": [
         "Global Reader",
         "Identity Governance Administrator"
@@ -288,6 +313,20 @@
         "EntitlementManagement.Read.All"
       ],
       "licence": "Microsoft Entra ID P2 or ID Governance"
+    },
+    {
+      "collector": "Entra",
+      "match": "^Access package (approvers|resources)$",
+      "roles": [
+        "Global Reader",
+        "Identity Governance Administrator"
+      ],
+      "scopes": [
+        "EntitlementManagement.Read.All",
+        "Directory.Read.All"
+      ],
+      "licence": "Microsoft Entra ID P2 or ID Governance",
+      "note": "v1.0. Whether each approver and each group is still there is a directory read. Graph lists the SharePoint sites of a catalog only to a signed-in person (not yet seen from a live tenant, verify)."
     },
     {
       "collector": "Entra",
@@ -314,6 +353,44 @@
     },
     {
       "collector": "Entra",
+      "match": "^Synced krbtgt accounts$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "Directory Readers (verify)"
+      ],
+      "scopes": [
+        "Directory.Read.All"
+      ],
+      "note": "The synced users whose name starts with krbtgt, for HY-038, asked only of a tenant that syncs. The query is not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Entra",
+      "match": "^(Groups with a memberOf rule|Conditional Access groups)$",
+      "roles": [
+        "Global Reader",
+        "Directory Readers"
+      ],
+      "scopes": [
+        "Directory.Read.All"
+      ],
+      "note": "Groups with a memberOf rule reads each such group's dynamicMembershipPriority on beta, which Microsoft's page on dynamic groups uses; its group resource page lists neither the property nor the permission that reads it (verify). Conditional Access groups reads isAssignableToRole and isManagementRestricted on v1.0 for each group a policy names."
+    },
+    {
+      "collector": "Intune",
+      "match": "^Intune role groups$",
+      "roles": [
+        "Global Reader",
+        "Directory Readers"
+      ],
+      "scopes": [
+        "Directory.Read.All"
+      ],
+      "note": "v1.0: isAssignableToRole and isManagementRestricted of each group that holds an Intune role. A directory read, beside the Intune roles read it depends on."
+    },
+    {
+      "collector": "Entra",
       "match": "^Administrative units$",
       "roles": [
         "Global Reader"
@@ -324,7 +401,7 @@
     },
     {
       "collector": "Entra",
-      "match": "^(App registrations|Service principals|Graph application permissions|Delegated OAuth2 grants)$",
+      "match": "^(App registrations|App registration owners|Service principals|Application Proxy applications|Graph application permissions|Delegated OAuth2 grants)$",
       "roles": [
         "Global Reader",
         "Application Administrator"
@@ -332,7 +409,8 @@
       "scopes": [
         "Application.Read.All",
         "Directory.Read.All"
-      ]
+      ],
+      "note": "App registration owners is its own read of the registrations with their owners ($expand=owners), under the same permissions, so a refusal leaves the registrations read (the form Microsoft documents; verify, as it and $top=999 beside $expand are not yet seen live). Graph returns at most 20 owners of each registration in an expanded list, with no link to the rest; a registration with 20 is marked OwnersCapped. Application Proxy applications is read on beta, the list by the filter onPremisesPublishing/isOnPremPublishingEnabled and then each application by itself; whether Application.Read.All is enough for those settings is not yet seen live (verify)."
     },
     {
       "collector": "Intune",
@@ -343,7 +421,7 @@
     },
     {
       "collector": "Intune",
-      "match": "^(Intune apps|App protection policies)$",
+      "match": "^(Intune apps|App protection policies|App protection access settings)$",
       "scopes": [
         "DeviceManagementApps.Read.All"
       ]
@@ -388,7 +466,7 @@
     },
     {
       "collector": "Intune",
-      "match": "^(Apple push certificate|Apple VPP tokens|Apple ADE tokens|Apple ADE profiles|Certificate connectors|Enrollment restrictions|Autopilot devices|Device cleanup rules)$",
+      "match": "^(Apple push certificate|Apple VPP tokens|Apple ADE tokens|Apple ADE profiles|Apple ADE profile devices|Certificate connectors|Enrollment restrictions|Autopilot devices|Device cleanup rules)$",
       "roles": [
         "Global Reader",
         "Intune Administrator"
@@ -398,7 +476,7 @@
         "DeviceManagementConfiguration.Read.All"
       ],
       "licence": "Intune",
-      "note": "Apple ADE profiles reads each Automated Device Enrollment token's enrollment profiles (beta), and writes flags only: never the local administrator's name or password."
+      "note": "Apple ADE profiles reads each Automated Device Enrollment token's enrollment profiles (beta), and writes flags only: never the local administrator's name or password. Apple ADE profile devices asks whether a device is assigned to each profile that creates one (beta), and keeps that answer only."
     },
     {
       "collector": "Intune",
@@ -466,6 +544,19 @@
     },
     {
       "collector": "Defender",
+      "match": "^(Critical asset approvals|Devices exposed to the internet|Devices with critical credentials|Linked accounts)$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "ThreatHunting.Read.All"
+      ],
+      "licence": "Defender for Endpoint P2 (the exposure management and vulnerability tables) or Defender for Identity (the IdentityAccountInfo table)",
+      "note": "Advanced hunting, for EP-041 to EP-043 and ID-082. Which licence brings which table was not seen on a live tenant (verify)."
+    },
+    {
+      "collector": "Defender",
       "match": "^Defender incidents$",
       "roles": [
         "Security Reader",
@@ -477,6 +568,18 @@
     },
     {
       "collector": "Defender",
+      "match": "^Defender alerts$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "SecurityAlert.Read.All"
+      ],
+      "note": "Open alerts of every Defender service, counted, for EP-037 and EP-038. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
+    },
+    {
+      "collector": "Defender",
       "match": "^Secure Score$",
       "roles": [
         "Security Reader",
@@ -485,6 +588,68 @@
       "scopes": [
         "SecurityEvents.Read.All"
       ]
+    },
+    {
+      "collector": "Exchange",
+      "match": "^Outbound spam rules$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-HostedOutboundSpamFilterRule: which outbound spam policies are in use, for EM-008. Microsoft names Global Reader, Security Reader and View-Only Organization Management for reading outbound spam policies; the cmdlet is not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
+      "match": "^Built-in protection rule$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "licence": "Defender for Office 365 Plan 1 or Plan 2",
+      "note": "Get-ATPBuiltInProtectionRule: who the built-in protection preset leaves out, for EM-045. Expected to be readable under Global Reader like the other Defender for Office 365 cmdlets, not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
+      "match": "^Anti-phish rules$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-AntiPhishRule: whom each custom anti-phishing policy covers, for EM-048. Expected to be readable under Global Reader like the policies themselves, not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
+      "match": "^Role assignment policies$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-RoleAssignmentPolicy and Get-ManagementRoleAssignment: whether people can install Outlook add-ins, for EM-047. Not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
+      "match": "^(Tenant Allow/Block List|IRM configuration)$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "licence": "",
+      "note": "Get-TenantAllowBlockListItems (allow entries only), for EM-046, and Get-IRMConfiguration, for PV-021. Expected to be readable under Global Reader like the other Exchange cmdlets, not yet seen on a tenant (verify)."
     },
     {
       "collector": "Exchange",
@@ -632,7 +797,7 @@
     },
     {
       "collector": "Azure",
-      "match": "^(Azure AI accounts|Management ports open to the internet|Backup vault protection|Microsoft Sentinel|Microsoft Sentinel configuration|Network security policies|Public IP DDoS protection|Network diagnostic settings|Entra Domain Services)$",
+      "match": "^(Azure AI accounts|Management ports open to the internet|Backup vault protection|Microsoft Sentinel|Microsoft Sentinel configuration|Network security policies|Front Door profiles|Public IP DDoS protection|Network diagnostic settings|Entra Domain Services)$",
       "roles": [
         "Reader"
       ],
@@ -659,6 +824,24 @@
         "Security Reader"
       ],
       "note": "verify"
+    },
+    {
+      "collector": "Azure",
+      "match": "^Intune diagnostic settings$",
+      "roles": [
+        "Global Reader",
+        "Security Reader"
+      ],
+      "note": "Where Intune sends its logs, for DEV-048. Which role reads it is not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Azure",
+      "match": "^Azure management group settings$",
+      "roles": [
+        "Reader (on the root management group) (verify)",
+        "Hierarchy Settings Administrator (on the root management group)"
+      ],
+      "note": "Whether creating a management group needs permission, for AZ-054."
     },
     {
       "collector": "Azure",
@@ -752,7 +935,21 @@
         "NetworkAccess.Read.All"
       ],
       "licence": "Microsoft Entra Internet Access or Private Access (Entra Suite)",
-      "note": "Read only where the tenant holds Internet Access or Private Access."
+      "note": "Read only where the tenant holds Internet Access or Private Access. Who is assigned to a profile or an application, and whether an assigned group holds another group, are directory reads (Directory.Read.All)."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Security profiles in Conditional Access$",
+      "roles": [
+        "Global Reader",
+        "Security Reader",
+        "Conditional Access Administrator"
+      ],
+      "scopes": [
+        "Policy.Read.All"
+      ],
+      "licence": "Microsoft Entra Internet Access or Private Access (Entra Suite)",
+      "note": "Beta: identity/conditionalAccess/policies, for the session controls that hand out a Global Secure Access security profile and that set continuous access evaluation (verify). Read only where the tenant holds Internet Access or Private Access."
     },
     {
       "collector": "Azure",
@@ -821,6 +1018,19 @@
         "SecurityIdentitiesHealth.Read.All"
       ],
       "licence": "Microsoft Defender for Identity"
+    },
+    {
+      "collector": "Entra",
+      "match": "^Defender for Identity sensors$",
+      "roles": [
+        "Security Reader",
+        "Global Reader (verify)"
+      ],
+      "scopes": [
+        "SecurityIdentitiesSensors.Read.All"
+      ],
+      "licence": "Microsoft Defender for Identity",
+      "note": "Read on a tenant that syncs from a domain, for HY-036. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
     },
     {
       "collector": "Entra",
@@ -909,6 +1119,49 @@
         "Power Platform Administrator"
       ],
       "note": "The Power Platform admin API (api.bap.microsoft.com) with the PowerApps Service permission, which is not read-only by name. Three GETs and the one POST that lists tenant settings. The tenant settings call answered for a Global Administrator on Kainor, 2026-11-23."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Device registration policy$",
+      "roles": [
+        "Global Reader",
+        "Cloud Device Administrator",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "Policy.Read.All"
+      ],
+      "applicationScopes": [
+        "Policy.Read.DeviceConfiguration"
+      ],
+      "licence": "",
+      "note": "v1.0: policies/deviceRegistrationPolicy. Microsoft lists Policy.Read.DeviceConfiguration as the least privileged permission and Policy.Read.All as a higher one for a person; for an application it lists only Policy.Read.DeviceConfiguration (or its write twin), so a person reads the policy with Policy.Read.All and an application cannot (verify). The scheduled run's identity is granted Policy.Read.DeviceConfiguration since 2026-11-30: one set up earlier gets it by running deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture again; until then the step fails alone there and DEV-041 to DEV-045 and CA-036 have no answer."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Authentication flows policy$",
+      "roles": [
+        "Global Reader",
+        "Security Reader"
+      ],
+      "scopes": [
+        "Policy.Read.All"
+      ],
+      "note": "v1.0: policies/authenticationFlowsPolicy. Microsoft lists Policy.Read.All for a person and for an application, and does not offer the read in the US Government clouds."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Automatic enrolment$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "Policy.Read.All"
+      ],
+      "licence": "Microsoft Entra ID P1",
+      "personOnly": "Microsoft gives this read only to a signed-in person, so a scheduled run's identity cannot make it and DEV-046 has no answer there.",
+      "note": "beta: policies/mobileDeviceManagementPolicies, which Microsoft documents on beta only and for a signed-in person only; an application cannot read it (verify), so in a scheduled run the step fails alone and DEV-046 has no answer."
     }
   ]
 }

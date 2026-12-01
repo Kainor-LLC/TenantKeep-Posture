@@ -5,7 +5,7 @@ function Get-ExchangeFixtureObject {
         Synthetic Exchange Online cmdlet output by cmdlet name, for mocking Invoke-PostureExoCommand. Every value is made up.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)] [string] $Name)
+    param([Parameter(Mandatory)] [string] $Name, [hashtable] $Parameters = @{})
 
     $o = { param([hashtable] $h) [pscustomobject]$h }
     switch ($Name) {
@@ -43,16 +43,40 @@ function Get-ExchangeFixtureObject {
         }
         'Get-HostedConnectionFilterPolicy' { & $o @{ Name = 'Default'; IPAllowList = @('198.51.100.0/24', '203.0.113.77'); IPBlockList = @(); EnableSafeList = $false } }
         'Get-MalwareFilterPolicy' { & $o @{ Name = 'Default'; ZapEnabled = $true; EnableFileFilter = $true; FileTypes = @('exe', 'js') } }
+        # The Tenant Allow/Block List, allow entries only, by list type (Parameters are the cmdlet's). The
+        # shape is Microsoft's Zero Trust Assessment's reading of it, not yet seen on a tenant (verify).
+        # TKP_TEST_TABL=denied: the URL list is refused.
+        'Get-TenantAllowBlockListItems' {
+            if ($env:TKP_TEST_TABL -eq 'denied' -and $Parameters['ListType'] -eq 'Url') { throw 'Access denied: the URL list' }
+            switch ([string]$Parameters['ListType']) {
+                'Sender' {
+                    & $o @{ Value = 'vendor.example'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = $null; Notes = 'FIXTURE-NOTE ticket 42'; LastModifiedDateTime = [datetime]::new(2026, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc); ModifiedBy = 'FIXTURE-MODIFIER' }
+                    & $o @{ Value = 'old.example'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = $null; Notes = ''; LastModifiedDateTime = [datetime]::new(2025, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc) }
+                    & $o @{ Value = 'billing#eu@vendor.example'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = $null; Notes = 'FIXTURE-NOTE ticket 43'; LastModifiedDateTime = [datetime]::new(2026, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc) }
+                    & $o @{ Value = 'what?now@vendor.example'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = $null; Notes = 'FIXTURE-NOTE ticket 44'; LastModifiedDateTime = [datetime]::new(2026, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc) }
+                }
+                'Url' {
+                    & $o @{ Value = 'contoso.example/path?token=FIXTURE-TOKEN'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = [datetime]::new(2027, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc); Notes = $null; LastModifiedDateTime = $null }
+                    & $o @{ Value = 'contoso.example/page#token=FIXTURE-TOKEN'; Action = 'Allow'; ListSubType = 'Tenant'; ExpirationDate = [datetime]::new(2027, 1, 2, 3, 4, 5, [System.DateTimeKind]::Utc); Notes = $null; LastModifiedDateTime = $null }
+                }
+            }
+        }
+        'Get-IRMConfiguration' { & $o @{ Identity = 'ControlPoint Config'; AzureRMSLicensingEnabled = $true; InternalLicensingEnabled = $true; ExternalLicensingEnabled = $true; LicensingLocation = @('https://FIXTURE-RMS.example/_wmcs/licensing') } }
         'Get-AntiPhishPolicy' {
             & $o @{ Name = 'Office365 AntiPhish Default'; Enabled = $true; IsDefault = $true; EnableSpoofIntelligence = $true; HonorDmarcPolicy = $true; EnableTargetedUserProtection = $false; TargetedUsersToProtect = @(); EnableOrganizationDomainsProtection = $true; EnableMailboxIntelligence = $true; PhishThresholdLevel = 1 }
             & $o @{ Name = 'Execs'; Enabled = $true; IsDefault = $false; EnableSpoofIntelligence = $false; HonorDmarcPolicy = $true; EnableTargetedUserProtection = $true; TargetedUsersToProtect = @('CEO;ceo@contoso.example'); EnableOrganizationDomainsProtection = $true; EnableMailboxIntelligence = $true; PhishThresholdLevel = 3 }
         }
         'Get-HostedOutboundSpamFilterPolicy' {
-            & $o @{ Name = 'Default'; AutoForwardingMode = 'Off'; RecipientLimitExternalPerHour = 500 }
-            & $o @{ Name = 'Allow forward for finance'; AutoForwardingMode = 'On'; RecipientLimitExternalPerHour = 500 }
+            & $o @{ Name = 'Default'; IsDefault = $true; AutoForwardingMode = 'Off'; RecipientLimitExternalPerHour = 500 }
+            & $o @{ Name = 'Allow forward for finance'; IsDefault = $false; AutoForwardingMode = 'On'; RecipientLimitExternalPerHour = 500 }
         }
+        # The default policy has no rule (Microsoft); a custom one is applied by its rule (verify the shape on a live tenant).
+        'Get-HostedOutboundSpamFilterRule' { & $o @{ Name = 'Allow forward for finance'; State = 'Enabled'; Priority = 0; HostedOutboundSpamFilterPolicy = 'Allow forward for finance'; From = $null; FromMemberOf = @('Finance team'); SenderDomainIs = $null; ExceptIfFrom = @(); ExceptIfFromMemberOf = @(); ExceptIfSenderDomainIs = @(); Comments = 'not kept' } }
         'Get-EOPProtectionPolicyRule' { & $o @{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 0; SentTo = @(); SentToMemberOf = @(); RecipientDomainIs = @(); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() } }
         'Get-ATPProtectionPolicyRule' { & $o @{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 0; SentTo = @(); SentToMemberOf = @('Pilot users'); RecipientDomainIs = @(); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() } }
+        # The one rule of the built-in protection preset, with one recipient left out (ORCA.239, EM-045). The group list
+        # comes back empty as null, which the collector writes as it finds it (verify the shape on a live tenant).
+        'Get-ATPBuiltInProtectionRule' { & $o @{ Identity = 'ATP Built-In Protection Rule'; Name = 'ATP Built-In Protection Rule'; State = 'Enabled'; Priority = -1; ExceptIfSentTo = @('pilot@contoso.example'); ExceptIfSentToMemberOf = $null; ExceptIfRecipientDomainIs = @(); WhenChanged = [datetime]'2026-01-01' } }
         'Get-SafeLinksPolicy' { & $o @{ Name = 'Standard Preset Security Policy1234'; IsEnabled = $true; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; ScanUrls = $true; DeliverMessageAfterScan = $true; TrackClicks = $true; AllowClickThrough = $false } }
         'Get-SafeAttachmentPolicy' { & $o @{ Name = 'Standard Preset Security Policy1234'; Enable = $true; Action = 'Block'; Redirect = $false; QuarantineTag = 'AdminOnlyAccessPolicy' } }
         'Get-AtpPolicyForO365' { & $o @{ Name = 'Default'; EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false; AllowSafeDocsOpen = $false } }
@@ -66,6 +90,18 @@ function Get-ExchangeFixtureObject {
         'Get-ActiveSyncOrganizationSettings' { & $o @{ DefaultAccessLevel = 'Allow'; AdminMailRecipients = @() } }
         'Get-MobileDeviceMailboxPolicy' { & $o @{ Name = 'Default'; IsDefault = $true; PasswordEnabled = $false; RequireDeviceEncryption = $false } }
         'Get-RoleGroup' { & $o @{ Name = 'Organization Management'; Members = @('admin@contoso.example'); Roles = @('Mail Recipients', 'Transport Rules') } }
+        # A custom anti-phishing policy's rule (the default policy has none); Exchange's empty lists come back as null
+        # (verify the shape on a live tenant).
+        'Get-AntiPhishRule' { & $o @{ Name = 'Execs'; State = 'Enabled'; Priority = 0; AntiPhishPolicy = 'Execs'; SentTo = @('ceo@contoso.example'); SentToMemberOf = $null; RecipientDomainIs = $null; ExceptIfSentTo = $null; ExceptIfSentToMemberOf = $null; ExceptIfRecipientDomainIs = $null } }
+        'Get-RoleAssignmentPolicy' {
+            & $o @{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Description = 'x' }
+            & $o @{ Name = 'Kiosk'; IsDefault = $false; Description = 'x' }
+        }
+        'Get-ManagementRoleAssignment' {
+            & $o @{ Name = 'a1'; Role = 'MyBaseOptions'; RoleAssigneeName = 'Default Role Assignment Policy'; RoleAssigneeType = 'RoleAssignmentPolicy' }
+            & $o @{ Name = 'a2'; Role = 'My Marketplace Apps'; RoleAssigneeName = 'Default Role Assignment Policy'; RoleAssigneeType = 'RoleAssignmentPolicy' }
+            & $o @{ Name = 'a3'; Role = 'Mail Recipients'; RoleAssigneeName = 'Organization Management'; RoleAssigneeType = 'RoleGroup' }
+        }
         'Get-EXOMailbox' {
             & $o @{ UserPrincipalName = 'admin1@contoso.example'; DisplayName = 'Admin One'; PrimarySmtpAddress = 'admin1@contoso.example'; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $false; InPlaceHolds = @(); ArchiveStatus = 'None'; ForwardingSmtpAddress = 'smtp:someone@gmail.example'; ForwardingAddress = $null; DeliverToMailboxAndForward = $true; AuditEnabled = $true; WhenMailboxCreated = [datetime]'2024-01-01'; ExternalDirectoryObjectId = 'u1' }
             & $o @{ UserPrincipalName = 'admin3@contoso.example'; DisplayName = 'Admin Three'; PrimarySmtpAddress = 'admin3@contoso.onmicrosoft.com'; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $true; InPlaceHolds = @('h1'); ArchiveStatus = 'Active'; ForwardingSmtpAddress = 'smtp:admin1@contoso.example'; ForwardingAddress = $null; DeliverToMailboxAndForward = $true; AuditEnabled = $true; WhenMailboxCreated = [datetime]'2024-01-01'; ExternalDirectoryObjectId = 'u3' }

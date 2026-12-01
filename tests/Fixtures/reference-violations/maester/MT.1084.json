@@ -1,0 +1,20 @@
+{
+  "item": "MT.1084",
+  "breaks": "The Seamless SSO account is in Active Directory, its key fresh, so people's computers sign in with it.",
+  "edits": [
+    {
+      "file": "evidence/ad-10-entra-accounts.json",
+      "path": [
+        "SeamlessSsoPresent"
+      ],
+      "set": true
+    },
+    {
+      "file": "evidence/ad-10-entra-accounts.json",
+      "path": [
+        "SeamlessSsoKeyAgeDays"
+      ],
+      "set": 4
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "item": "MT.1107",
+  "breaks": "An access package hands out membership of a group that was deleted. Maester looks up each group a package's resource scope names.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-catalog-resources.json",
+      "path": [
+        "Packages",
+        0,
+        "Resources",
+        0,
+        "GroupExists"
+      ],
+      "set": false
+    }
+  ]
+}

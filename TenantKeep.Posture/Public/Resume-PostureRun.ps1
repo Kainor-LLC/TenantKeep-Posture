@@ -144,11 +144,11 @@ function Resume-PostureRun {
             $retaken = @(@($again) + @($(if ($caState -ne 'done') { 'ConditionalAccess' })))
             $retry = @($failures | Where-Object { [string]$_['collector'] -in $retaken })
             $keys = [System.Collections.Generic.HashSet[string]]::new()
-            foreach ($f in $retry) { $null = $keys.Add("$($f['step']) :: $($f['message'])") }
+            foreach ($f in $retry) { $null = $keys.Add((ConvertTo-PostureUnresolvedCommand -Text "$($f['step']) :: $($f['message'])")) }
             if ($retry.Count -gt 0) { Add-Content -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors-previous.jsonl') -Value @($retry | ForEach-Object { $_['retriedUtc'] = [datetime]::UtcNow.ToString('o'); $_ | ConvertTo-Json -Compress -Depth 5 }) }
             $keepJson = @($failures | Where-Object { [string]$_['collector'] -notin $retaken } | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
             if (Test-Path -LiteralPath $jsonl) { Set-Content -LiteralPath $jsonl -Value $keepJson }
-            if (Test-Path -LiteralPath $txt) { Set-Content -LiteralPath $txt -Value @(Get-Content -LiteralPath $txt | Where-Object { $_.Trim() -and -not $keys.Contains($_.Trim()) }) }
+            if (Test-Path -LiteralPath $txt) { Set-Content -LiteralPath $txt -Value @(Get-Content -LiteralPath $txt | Where-Object { $_.Trim() -and -not $keys.Contains((ConvertTo-PostureUnresolvedCommand -Text $_.Trim())) }) }
         }
 
         # The snapshot is no collector of Start-PostureRun's: it takes it again by itself, with no collector named

@@ -8,13 +8,14 @@ BeforeAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-hardening-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    . (Join-Path $PSScriptRoot 'Fixtures' 'SharedCatalog.ps1')
     $script:Judge = {
         param([string] $Domain, [System.Collections.IDictionary] $Files, [string] $Baseline = 'standard')
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $dir | Out-Null
         foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject $Files[$name] -Depth 8 | Set-Content (Join-Path $dir "$name.json") }
         '{ "version": 1, "licenses": ["E5", "MDO1", "MDO2", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
-        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+        # A folder of its own each time, and Invoke-PostureChecks lets the parsed evidence go when it ends.
         $run = Invoke-PostureChecks -Evidence $dir -Domain $Domain -Baseline $Baseline -ProfilePath (Join-Path $dir 'profile.json') -PassThru
         $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
         $by
@@ -30,6 +31,7 @@ BeforeAll {
 AfterAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
     if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
+    & $script:AssertCatalogUnchanged
 }
 
 Describe 'Email settings (catalog 2026.11.3)' {
@@ -177,6 +179,27 @@ Describe 'DLP rules and alert policies (catalog 2026.11.3)' {
         $old['PV-012'].status | Should -Be 'pass' -Because 'whether a policy is on was saved all along'
         $old['PV-013'].reason | Should -Match 'collected before TenantKeep read who an alert is sent to'
     }
+
+    It 'PV-020 fails on a built-in alert Maester ORCA.242 names that is turned off, as ORCA.242 does' {
+        $air = { param([string] $Name, $Disabled = $true, $System = $true) $row = @{ Name = $Name; Disabled = $Disabled; IsSystemRule = $System; NotifyUser = @('TenantAdmins'); NotificationEnabled = $true }; if ($null -eq $Disabled) { $row.Remove('Disabled') }; $row }
+        $with = { param([object[]] $Extra) @{ 'pv-07-alert-policies' = @((& $script:Alerts)['pv-07-alert-policies'] + @($Extra)) } }
+        $r = (& $script:Judge 'purview' (& $with @(& $air 'Email reported by user as malware or phish' $false)))['PV-020']
+        $r.status | Should -Be 'pass'
+        (& $script:Judge 'purview' (& $script:Alerts))['PV-020'].status | Should -Be 'pass' -Because 'an alert the tenant does not have is not judged: Maester skips it, and its plan may not be held'
+        $r = (& $script:Judge 'purview' (& $with @((& $air 'Email reported by user as malware or phish'), (& $air 'A user clicked through to a potentially malicious URL' $false))))['PV-020']
+        $r.status | Should -Be 'fail'
+        @($r.affected.name) | Should -Be @('Email reported by user as malware or phish')
+        # Maester names the forwarding alert with capitals, and compares without regard to case.
+        (& $script:Judge 'purview' (& $script:Alerts -Off 'Suspicious email forwarding activity'))['PV-020'].status | Should -Be 'fail'
+        (& $script:Judge 'purview' (& $with @(& $air 'Email messages removed after delivery' $true $false)))['PV-020'].status | Should -Be 'pass' -Because 'Maester reads the built-in alerts only, and a custom policy that shares a name is not one'
+        $unmarked = & $air 'Email messages removed after delivery'; $unmarked.Remove('IsSystemRule')
+        (& $script:Judge 'purview' (& $with @($unmarked)))['PV-020'].status | Should -Be 'fail' -Because 'a policy that does not say whether it is built in may be the built-in one'
+        $unsaid = (& $script:Judge 'purview' (& $with @(& $air 'Email messages removed after delivery' $null)))['PV-020']
+        $unsaid.status | Should -Be 'notEvaluated' -Because 'an alert that does not say whether it is off has no answer'
+        $nameless = (& $script:Judge 'purview' (& $with @(@{ Disabled = $true; IsSystemRule = $true })))['PV-020']
+        $nameless.status | Should -Be 'notEvaluated' -Because 'an alert that does not say its name could be one of those asked for'
+        (& $script:Judge 'purview' @{ 'pv-07-alert-policies' = @() })['PV-020'].status | Should -Be 'notEvaluated' -Because 'a tenant always has built-in alert policies, so none means not read'
+    }
 }
 
 Describe 'Teams recording and custom apps (catalog 2026.11.3)' {
@@ -243,6 +266,14 @@ Describe 'Role alerts and the app management policy (catalog 2026.11.3)' {
         $blank = & $script:Judge 'identity' (& $script:Pim (& $script:AlertRules $null $null))
         $blank['ID-026'].reason | Should -Match 'without their assignment alert rules'
         $blank['ID-027'].reason | Should -Match 'without their activation alert rule'
+    }
+
+    It 'ID-026 and ID-027 say which licence brings PIM when no role settings came back' {
+        $none = & $script:Judge 'identity' @{ '04-pim-role-policies' = @() }
+        foreach ($id in 'ID-026', 'ID-027') {
+            $none[$id].status | Should -Be 'notEvaluated' -Because $id
+            $none[$id].reason | Should -Be 'No PIM role management policies were returned (PIM needed, which Entra ID P2 and Entra ID Governance include).' -Because $id
+        }
     }
 
     It 'ID-028 wants the policy on and new secrets refused' {
@@ -314,7 +345,6 @@ Describe 'CA-017: registering a sign-in method is protected' {
         }
         $script:Registration = {
             param([string] $Folder, [string] $Baseline = 'standard')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $Folder -Domain ca -Baseline $Baseline -ProfilePath (Join-Path $Folder 'profile.json') -PassThru
             @($run.results | Where-Object { $_.id -eq 'CA-017' })[0]
         }
@@ -560,7 +590,6 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
             if ($Change) { & $Change $byId }
             ConvertTo-Json -InputObject @($policies) -Depth 30 | Set-Content -LiteralPath $path
             '{ "version": 1, "licenses": ["E5", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by
@@ -641,7 +670,6 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
             ConvertTo-Json -InputObject @(@{ SubscriptionId = 'sub-1'; Name = 'Prod'; State = 'Enabled'; ManagementGroupChain = 'Landing zones / Tenant Root Group'; ManagementGroupNames = @('lz', 'root'); AtTenantRoot = $false; DetailRead = $true }) -Depth 4 | Set-Content (Join-Path $dir 'az-01-subscriptions.json')
             foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject @($Files[$name]) -Depth 6 | Set-Content (Join-Path $dir "$name.json") }
             '{ "version": 1, "azure": "workloads", "licenses": ["E5", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain azure -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by
@@ -663,15 +691,15 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
         $old['AZ-035'].reason | Should -Match 'az-19-waf-policies\.json was not collected'
     }
 
-    It 'judges a Standard firewall policy on threat intelligence alone, and Front Door bot rules on Premium alone' {
+    It 'judges a Standard firewall policy on threat intelligence alone, and Front Door default and bot rules on Premium alone' {
         $r = & $script:Azure @{
             'az-18-firewall-policies' = @(@{ Name = 'fw'; SubscriptionId = 'sub-1'; Tier = 'Standard'; ThreatIntelMode = 'Deny'; IdpsMode = ''; TlsInspection = $false; Firewalls = 1 })
             'az-19-waf-policies'      = @(@{ Kind = 'FrontDoor'; Name = 'fd-standard'; SubscriptionId = 'sub-1'; Sku = 'Standard_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $false; HttpDdosRuleSet = $true; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1 })
         }
         $r['AZ-031'].status | Should -Be 'pass' -Because 'intrusion detection is a Premium feature and is not held against a Standard policy'
         $r['AZ-032'].status | Should -Be 'notEvaluated'
-        $r['AZ-035'].status | Should -Be 'pass'
-        $r['AZ-036'].status | Should -Be 'pass' -Because 'the bot rule set comes with Front Door Premium only'
+        $r['AZ-035'].status | Should -Be 'notEvaluated' -Because 'Standard cannot run the default rules, whatever the policy lists'
+        $r['AZ-036'].status | Should -Be 'notEvaluated' -Because 'the bot rule set and the challenges come with Front Door Premium only'
     }
 }
 
@@ -683,7 +711,7 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
             param([System.Collections.IDictionary] $Change = @{})
             $row = [ordered]@{
                 Workspace = 'law-soc'; SubscriptionId = 'sub-1'; RulesEnabled = 14; RuleKinds = 'Fusion, MicrosoftSecurityIncidentCreation, Scheduled'; AutomationActive = 2; PlaybookRules = 1; PlaybooksOff = 0
-                Watchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 'MicrosoftThreatIntelligence'; ThreatIndicators = 5200; HealthLogs = 'on'
+                Watchlists = 1; ActiveWatchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 'MicrosoftThreatIntelligence'; ThreatIndicators = 5200; HealthLogs = 'on'
                 RetentionDays = 90; TableRetention = 'SigninLogs=365; AuditLogs=730; SecurityAlert=365'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics; SecurityAlert=Analytics'
                 HuntingQueries = 3; Bookmarks = 2; Workbooks = 2; CollectionRules = 1; Solutions = 'Microsoft Entra ID; Microsoft Defender XDR'; NotRead = ''
             }
@@ -722,7 +750,14 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         @((& $script:Sentinel @(& $script:Workspace @{ UebaSources = '' }))['AZ-042'].affected)[0].detail | Should -Be 'on, with no data source chosen'
         (& $script:Sentinel @(& $script:Workspace @{ ThreatIndicators = 0 }))['AZ-043'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ HealthLogs = 'off' }))['AZ-044'].status | Should -Be 'fail'
-        (& $script:Sentinel @(& $script:Workspace @{ Watchlists = 0 }))['AZ-046'].status | Should -Be 'fail'
+        (& $script:Sentinel @(& $script:Workspace @{ Watchlists = 0; ActiveWatchlists = 0 }))['AZ-046'].status | Should -Be 'fail'
+        (& $script:Sentinel @(& $script:Workspace @{ Watchlists = 2; ActiveWatchlists = 0 }))['AZ-046'].status | Should -Be 'fail' -Because 'a watchlist marked deleted is none (Zero Trust 41208)'
+        $before = & $script:Workspace; $before.Remove('ActiveWatchlists')
+        $old = (& $script:Sentinel @(, $before))['AZ-046']
+        $old.status | Should -Be 'notEvaluated' -Because 'the one watchlist counted could be a deleted one'
+        $old.reason | Should -Match 'deleted'
+        $before.Watchlists = 0
+        (& $script:Sentinel @(, $before))['AZ-046'].status | Should -Be 'fail' -Because 'with none listed, none is active'
         (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 0; Bookmarks = 0 }))['AZ-047'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 0; Bookmarks = 4 }))['AZ-047'].status | Should -Be 'pass' -Because 'a bookmark is what a hunt leaves'
         # Saved hunting queries alone could be the ones the installed solutions brought, which the evidence cannot
@@ -730,6 +765,11 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         $queries = (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 12; Bookmarks = 0 }))['AZ-047']
         $queries.status | Should -Be 'notEvaluated'
         $queries.reason | Should -Match 'solutions'
+        # No bookmark, and how many saved queries there are was not read: the same no answer, never a fail.
+        $unsaid = (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = $null; Bookmarks = 0 }))['AZ-047']
+        $unsaid.status | Should -Be 'notEvaluated'
+        $unsaid.reason | Should -Match 'does not say how many saved hunting queries 1 workspace'
+        (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = $null; Bookmarks = 4 }))['AZ-047'].status | Should -Be 'pass' -Because 'a bookmark answers it'
         (& $script:Sentinel @(& $script:Workspace @{ Workbooks = 0 }))['AZ-048'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ CollectionRules = 0 }))['AZ-049'].status | Should -Be 'fail'
         $plan = & $script:Sentinel @(& $script:Workspace @{ TablePlans = 'SigninLogs=Basic; AuditLogs=Analytics' })
@@ -746,7 +786,7 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
     }
 
     It 'asks "one workspace" of some checks and "every workspace" of others' {
-        $two = & $script:Sentinel @((& $script:Workspace), (& $script:Workspace @{ Workspace = 'law-dev'; RulesEnabled = 0; RuleKinds = ''; AutomationActive = 0; PlaybookRules = 0; Watchlists = 0; ThreatIndicators = 0; HealthLogs = 'off'; HuntingQueries = 0; Bookmarks = 0; Ueba = 'off'; UebaSources = ''; Workbooks = 0; CollectionRules = 0; RetentionDays = 30 }))
+        $two = & $script:Sentinel @((& $script:Workspace), (& $script:Workspace @{ Workspace = 'law-dev'; RulesEnabled = 0; RuleKinds = ''; AutomationActive = 0; PlaybookRules = 0; Watchlists = 0; ActiveWatchlists = 0; ThreatIndicators = 0; HealthLogs = 'off'; HuntingQueries = 0; Bookmarks = 0; Ueba = 'off'; UebaSources = ''; Workbooks = 0; CollectionRules = 0; RetentionDays = 30 }))
         foreach ($id in 'AZ-039', 'AZ-040', 'AZ-041', 'AZ-043', 'AZ-044', 'AZ-046', 'AZ-047') { $two[$id].status | Should -Be 'pass' -Because "${id}: one workspace that does it is enough" }
         foreach ($id in 'AZ-042', 'AZ-045', 'AZ-048', 'AZ-049') {
             $two[$id].status | Should -Be 'fail' -Because "${id}: every workspace is asked"
@@ -762,7 +802,7 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         $mixed = & $script:Sentinel @((& $script:Workspace @{ Ueba = 'off'; UebaSources = '' }), (& $script:Workspace @{ Workspace = 'law-2'; Ueba = $null; UebaSources = $null; NotRead = 'UEBA' }))
         $mixed['AZ-042'].status | Should -Be 'fail'
         # One workspace read and passing settles a "one workspace" check; none passing with one unread does not.
-        $one = & $script:Sentinel @((& $script:Workspace @{ Watchlists = 0 }), (& $script:Workspace @{ Workspace = 'law-2'; Watchlists = $null; NotRead = 'watchlists' }))
+        $one = & $script:Sentinel @((& $script:Workspace @{ Watchlists = 0; ActiveWatchlists = 0 }), (& $script:Workspace @{ Workspace = 'law-2'; Watchlists = $null; ActiveWatchlists = $null; NotRead = 'watchlists' }))
         $one['AZ-046'].status | Should -Be 'notEvaluated'
     }
 }
@@ -784,7 +824,6 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
             $policies = @(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 30) + @($Add | Where-Object { $_ })
             ConvertTo-Json -InputObject @($policies) -Depth 30 | Set-Content -LiteralPath $path
             '{ "version": 1, "licenses": ["E5", "P1", "P2", "WorkloadID"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by
@@ -895,7 +934,6 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
             ConvertTo-Json -InputObject @($rows) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
             ConvertTo-Json -InputObject @(@{ Id = 'p1'; Name = 'Antivirus'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 13; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 }) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by
@@ -965,12 +1003,29 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
         (& $script:Av $settings)['EP-031'].status | Should -Be 'pass'
     }
 
+    It 'EP-030 fails when an assigned policy turns local admin merge back on, though another turns it off' {
+        # Zero Trust 41119 fails a policy that sets Disable Local Admin Merge to No: the devices that get it keep the
+        # exclusions their administrators add. One policy that sets Yes does not make up for it.
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $id = 'device_vendor_msft_defender_configuration_disablelocaladminmerge'
+        $row = { param([string] $Policy, [string] $Value) @{ PolicyId = $Policy; PolicyName = $Policy; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Platforms = 'windows10'; SettingDefinitionId = $id; Value = "$id$Value" } }
+        $policy = { param([string] $Policy) @{ Id = $Policy; Name = $Policy; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 1; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 } }
+        ConvertTo-Json -InputObject @((& $row 'p1' '_1'), (& $row 'p2' '_0')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
+        ConvertTo-Json -InputObject @((& $policy 'p1'), (& $policy 'p2')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+        '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
+        $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'EP-030' })[0]
+        $r.status | Should -Be 'fail'
+        @($r.affected).name | Should -Be @('p2') -Because 'the affected list names the policy that sets No, and not the one that sets Yes'
+        $r.affected[0].detail | Should -Match 'Disable Local Admin Merge to No'
+    }
+
     It 'says the settings were not collected when the file is missing' {
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $dir | Out-Null
         '[]' | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
         '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
-        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
         $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
         foreach ($r in @($run.results | Where-Object { $_.id -in $script:AvIds })) { $r.status | Should -Be 'notEvaluated'; $r.reason | Should -Match '09-intune-policy-settings\.json' }
     }
@@ -1068,7 +1123,6 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         foreach ($location in @($(if ($locations -is [System.Collections.IDictionary] -and $locations.Contains('value')) { $locations['value'] } else { $locations }))) { if ($location.Contains('isTrusted')) { $location['isTrusted'] = $false } }
         ConvertTo-Json -InputObject $locations -Depth 20 | Set-Content -LiteralPath $path
         '{ "version": 1, "licenses": ["E5", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
-        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
         $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
         @($run.results | Where-Object { $_.id -eq 'CA-028' })[0].status | Should -Be 'fail'
     }
@@ -1092,7 +1146,6 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
             ConvertTo-Json -InputObject @($devices) -Depth 5 | Set-Content (Join-Path $dir '09-intune-managed-devices.json')
             ConvertTo-Json -InputObject @($Policies) -Depth 5 | Set-Content (Join-Path $dir '09-intune-compliance-policies.json')
             '{ "version": 1, "licenses": ["Intune", "P1"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain devices -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             @($run.results | Where-Object { $_.id -eq 'DEV-027' })[0]
         }
@@ -1119,7 +1172,6 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
             $policies = @(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 30 | Where-Object { @($_.grantControls.builtInControls) -notcontains 'compliantApplication' }) + @($Add | Where-Object { $_ })
             ConvertTo-Json -InputObject @($policies) -Depth 30 | Set-Content -LiteralPath $path
             $profileJson | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             @($run.results | Where-Object { $_.id -eq 'CA-029' })[0]
         }
@@ -1143,7 +1195,6 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
             $policies = @(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 30 | Where-Object { @($_.grantControls.builtInControls) -notcontains 'compliantApplication' }) + @($Add | Where-Object { $_ })
             ConvertTo-Json -InputObject @($policies) -Depth 30 | Set-Content -LiteralPath $path
             $profileJson | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             @($run.results | Where-Object { $_.id -eq 'CA-029' })[0]
         }
@@ -1196,12 +1247,12 @@ Describe 'Endpoint security policies and Apple update policies (Zero Trust 24540
             }
         }
         $script:Ep = {
-            param([System.Collections.IDictionary] $Files)
+            param([System.Collections.IDictionary] $Files, [hashtable] $ThirdParty)
             $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $dir | Out-Null
             foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject $Files[$name] -Depth 8 -AsArray:($Files[$name] -is [array]) | Set-Content (Join-Path $dir "$name.json") }
-            '{ "version": 1, "licenses": ["Intune", "P1", "MDE2"], "platforms": ["windows", "macOS", "iOS"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $answers = @{ version = 1; licenses = @('Intune', 'P1', 'MDE2'); platforms = @('windows', 'macOS', 'iOS') }; if ($ThirdParty) { $answers.thirdParty = $ThirdParty }
+            $answers | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $dir 'profile.json')
             $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by
@@ -1341,6 +1392,16 @@ Describe 'Endpoint security policies and Apple update policies (Zero Trust 24540
         (& $script:Ep $files)['EP-035'].status | Should -Be 'fail'
     }
 
+    It 'EP-035 is covered by an endpoint product the profile names, and the firewall check EP-003 is not' {
+        $files = & $script:Good
+        $files['09-intune-config-profiles-settings-catalog'] = @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -notin 'mac-av', 'fw' })
+        $by = & $script:Ep $files @{ edr = 'CrowdStrike'; mdm = 'none'; macMdm = 'none' }
+        $by['EP-035'].status | Should -Be 'coveredBy'
+        $by['EP-035'].coveredBy | Should -Be 'edr:CrowdStrike'
+        $by['EP-003'].status | Should -Be 'fail' -Because 'a firewall policy is not an endpoint detection product''s job'
+        (& $script:Ep $files @{ edr = 'none'; cspm = 'Wiz' })['EP-035'].status | Should -Be 'fail' -Because 'a cloud posture product does not protect a Mac'
+    }
+
     It 'has no answer when a policy does not say its technologies, or the template profiles were not collected' {
         $files = & $script:Good
         foreach ($p in $files['09-intune-config-profiles-settings-catalog']) { $p.Remove('Technologies') }
@@ -1374,7 +1435,6 @@ Describe 'EP-014: feature update profiles in support (Maester MT.1102)' {
             if ($null -ne $Profiles) { $files['09-intune-feature-update-profiles'] = $Profiles }
             foreach ($name in $files.Keys) { ConvertTo-Json -InputObject @($files[$name]) -Depth 8 -AsArray | Set-Content (Join-Path $dir "$name.json") }
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
-            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             @($run.results | Where-Object { $_.id -eq 'EP-014' })[0]
         }
@@ -1404,5 +1464,166 @@ Describe 'EP-014: feature update profiles in support (Maester MT.1102)' {
         $r = & $script:Ep14 @((& $script:Profile '25H2' $script:Future), (& $script:Profile 'garbled' 'end of 2027'))
         $r.status | Should -Be 'notEvaluated' -Because 'a date that cannot be read could be in the past'
         $r.reason | Should -Match 'featureUpdateProfilesPastSupport'
+    }
+}
+
+Describe 'EP-036: App Control for Business enforced on Windows (Zero Trust 41052 and 51018)' {
+    # Microsoft's 51018 asks for an assigned App Control for Business policy for Windows with a way of building it
+    # chosen (the built-in controls, XML entered or XML uploaded); 41052 asks that one is enforced, not audit only.
+    # EP-036 asks for both. Each folder holds what an Intune collection saves: the settings catalog policies and the
+    # settings of the assigned ones, flattened a row a setting.
+    BeforeAll {
+        $script:AcPrefix = 'device_vendor_msft_policy_config_applicationcontrol'
+        $script:AcOption = "$($script:AcPrefix)_policies_{policyguid}_policiesoptions"
+        $script:AcPolicy = {
+            param([string] $Id, [int] $Assignments = 1, [string] $Platforms = 'windows10')
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business'; SettingCount = 2; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+        }
+        $script:AcRow = { param($Policy, [string] $Id, $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
+        # The built-in controls, with trust of Windows components enforced (enabled) or audit only.
+        $script:AcBuiltIn = {
+            param($Policy, [string] $Mode = 'enabled')
+            (& $script:AcRow $Policy $script:AcOption "$($script:AcOption)_built_in_controls_selected")
+            (& $script:AcRow $Policy "$($script:AcPrefix)_enable_app_control" "$($script:AcPrefix)_enable_app_control_$Mode")
+        }
+        $script:AcXml = {
+            param($Policy, $Xml)
+            (& $script:AcRow $Policy $script:AcOption "$($script:AcOption)_configure_xml_selected")
+            (& $script:AcRow $Policy "$($script:AcPrefix)_policies_{policyguid}_xml" $Xml)
+        }
+        $script:SiPolicy = {
+            param([string] $Type = 'Base Policy', [string[]] $Options = @('Enabled:Unsigned System Integrity Policy'))
+            $rules = ($Options | ForEach-Object { "<Rule><Option>$_</Option></Rule>" }) -join ''
+            "<?xml version=`"1.0`" encoding=`"utf-8`"?><SiPolicy xmlns=`"urn:schemas-microsoft-com:sipolicy`" PolicyType=`"$Type`"><VersionEx>10.0.0.0</VersionEx><Rules>$rules</Rules></SiPolicy>"
+        }
+        $script:Ac = {
+            param([object[]] $Policies, [object[]] $Settings, [string] $Platforms = '"windows"')
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            ConvertTo-Json -InputObject @($Policies) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+            ConvertTo-Json -InputObject @($Settings) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
+            "{ `"version`": 1, `"licenses`": [`"Intune`", `"P1`"], `"platforms`": [$Platforms] }" | Set-Content (Join-Path $dir 'profile.json')
+            $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'EP-036' })[0]
+        }
+    }
+
+    It 'passes on an assigned policy that enforces the built-in controls' {
+        $p = & $script:AcPolicy 'ac'
+        $r = & $script:Ac @($p) @(& $script:AcBuiltIn $p)
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'fails when the only policy is audit only, and names it' {
+        $p = & $script:AcPolicy 'ac-audit'
+        $r = & $script:Ac @($p) @(& $script:AcBuiltIn $p 'audit_only')
+        $r.status | Should -Be 'fail'
+        @($r.affected).name | Should -Be @('ac-audit')
+        $r.affected[0].detail | Should -Match 'audit only'
+    }
+
+    It 'fails with no App Control policy, with one assigned to nobody, and with one that chooses no way of building it' {
+        (& $script:Ac @() @()).status | Should -Be 'fail'
+        $unassigned = & $script:AcPolicy 'ac-none' 0
+        (& $script:Ac @($unassigned) @()).status | Should -Be 'fail' -Because 'the settings of a policy assigned to nobody are not collected, and it reaches no device'
+        $installer = & $script:AcPolicy 'ac-installer'
+        (& $script:Ac @($installer) @(& $script:AcRow $installer "$($script:AcPrefix)_managedinstaller_enable" "$($script:AcPrefix)_managedinstaller_enable_1")).status | Should -Be 'fail' -Because 'a managed installer alone allows apps; it blocks nothing'
+    }
+
+    It 'counts only a policy for Windows' {
+        $p = & $script:AcPolicy 'ac-other' 1 'linux'
+        (& $script:Ac @($p) @(& $script:AcBuiltIn $p)).status | Should -Be 'fail'
+    }
+
+    It 'reads the mode from XML, as text or Base64, and does not count a supplemental policy alone' {
+        $p = & $script:AcPolicy 'ac-xml'
+        (& $script:Ac @($p) @(& $script:AcXml $p (& $script:SiPolicy))).status | Should -Be 'pass'
+        $audit = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((& $script:SiPolicy 'Base Policy' @('Enabled:Unsigned System Integrity Policy', 'Enabled:Audit Mode'))))
+        $r = & $script:Ac @($p) @(& $script:AcXml $p $audit)
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Match 'audit only'
+        $r = & $script:Ac @($p) @(& $script:AcXml $p (& $script:SiPolicy 'Supplemental Policy'))
+        $r.status | Should -Be 'fail' -Because 'a supplemental policy adds to a base policy and enforces nothing by itself'
+    }
+
+    It 'reads Base64 of UTF-16 in either byte order' {
+        $p = & $script:AcPolicy 'ac-xml'
+        $audit = & $script:SiPolicy 'Base Policy' @('Enabled:Unsigned System Integrity Policy', 'Enabled:Audit Mode')
+        $r = & $script:Ac @($p) @(& $script:AcXml $p ([Convert]::ToBase64String([Text.Encoding]::BigEndianUnicode.GetBytes($audit))))
+        $r.status | Should -Be 'fail' -Because 'Microsoft''s own test also decodes big-endian UTF-16, so the mode is read'
+        $r.affected[0].detail | Should -Match 'audit only'
+    }
+
+    It 'has no answer for XML with a DTD, or with an element inside an Option' {
+        # A DTD is refused, never parsed: here an entity would expand to the Audit Mode option. An element inside an
+        # Option hides what the option says, so the option is read as nothing rather than as a rule that is not Audit
+        # Mode, which would make the policy enforced.
+        $p = & $script:AcPolicy 'ac-xml'
+        $cases = [ordered]@{
+            'a DTD'                   = '<?xml version="1.0"?><!DOCTYPE SiPolicy [<!ENTITY m "Enabled:Audit Mode">]><SiPolicy PolicyType="Base Policy"><Rules><Rule><Option>&m;</Option></Rule></Rules></SiPolicy>'
+            'an Option in an Option'  = & $script:SiPolicy 'Base Policy' @('Enabled:Unsigned System Integrity Policy', 'x<Option>Enabled:Audit Mode</Option>')
+            'an element in an Option' = & $script:SiPolicy 'Base Policy' @('Enabled:Unsigned System Integrity Policy', 'Enabled:<b> </b>Audit Mode')
+        }
+        foreach ($name in $cases.Keys) {
+            $r = & $script:Ac @($p) @(& $script:AcXml $p $cases[$name])
+            $r.status | Should -Be 'notEvaluated' -Because "XML with $name could be audit only"
+        }
+    }
+
+    It 'has no answer when an assigned policy''s mode cannot be read, and nothing else is enforced' {
+        $p = & $script:AcPolicy 'ac-hidden'
+        $r = & $script:Ac @($p) @(& $script:AcXml $p $null)
+        $r.status | Should -Be 'notEvaluated' -Because 'XML that was not saved could be enforced'
+        $r.reason | Should -Match 'App Control'
+        (& $script:Ac @($p) @(& $script:AcXml $p 'not xml at all')).status | Should -Be 'notEvaluated'
+        $two = @(& $script:AcBuiltIn $p) + @(& $script:AcRow $p $script:AcOption "$($script:AcOption)_upload_xml_selected")
+        (& $script:Ac @($p) $two).status | Should -Be 'notEvaluated' -Because 'a policy with two ways of building it chosen says neither'
+        $ok = & $script:AcPolicy 'ac-ok'
+        (& $script:Ac @($p, $ok) (@(& $script:AcXml $p $null) + @(& $script:AcBuiltIn $ok))).status | Should -Be 'pass' -Because 'one enforced policy is enough'
+    }
+
+    It 'is not applicable where the profile names no Windows devices' {
+        (& $script:Ac @() @() '"macOS"').status | Should -Be 'notApplicable'
+    }
+
+    It 'has no answer when a policy does not say its id or its platforms' {
+        foreach ($drop in 'Id', 'Platforms') {
+            $p = & $script:AcPolicy 'ac'
+            $rows = @(& $script:AcBuiltIn $p)
+            $p.Remove($drop)
+            $r = & $script:Ac @($p) $rows
+            $r.status | Should -Be 'notEvaluated' -Because "a policy without its $drop could be an enforced App Control policy for Windows"
+        }
+    }
+
+    It 'has no answer for XML nested too deep or too long to read, and the run carries on' {
+        # Each case runs in a pwsh of its own: a reader that walked the nesting would end that process with a stack
+        # overflow, which no try and catch can stop, and this test would see it as a failure rather than die with it.
+        $child = Join-Path $script:Root 'ep036-child.ps1'
+        Set-Content -LiteralPath $child -Value @'
+param([string] $Module, [string] $Dir)
+Import-Module $Module -Force
+& (Get-Module TenantKeep.Posture) { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+$run = Invoke-PostureChecks -Evidence $Dir -Domain endpoint -ProfilePath (Join-Path $Dir 'profile.json') -PassThru -WarningAction SilentlyContinue
+'STATUS=' + @($run.results | Where-Object { $_.id -eq 'EP-036' })[0].status
+'@
+        $nest = ('<a>' * 300000) + ('</a>' * 300000)
+        $cases = [ordered]@{
+            'nested under Option'     = '<SiPolicy PolicyType="Base Policy"><Rules><Rule><Option>' + $nest + '</Option></Rule></Rules></SiPolicy>'
+            'nested under PolicyType' = '<SiPolicy><PolicyType>' + $nest + '</PolicyType></SiPolicy>'
+            'nested under Rules'      = '<SiPolicy PolicyType="Base Policy"><Rules>' + $nest + '</Rules></SiPolicy>'
+            'longer than 4 MB'        = '<SiPolicy PolicyType="Base Policy"><Rules>' + ('<Rule><Option>Enabled:UMCI</Option></Rule>' * 100000) + '</Rules></SiPolicy>'
+        }
+        foreach ($name in $cases.Keys) {
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $p = & $script:AcPolicy 'ac'
+            ConvertTo-Json -InputObject @($p) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+            ConvertTo-Json -InputObject @(& $script:AcXml $p $cases[$name]) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
+            '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
+            $out = @(& (Join-Path $PSHOME 'pwsh') -NoProfile -NonInteractive -File $child -Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Dir $dir 2>&1)
+            $LASTEXITCODE | Should -Be 0 -Because "the run lives through XML $name"
+            @($out | Where-Object { "$_" -like 'STATUS=*' })[-1] | Should -Be 'STATUS=notEvaluated' -Because "XML $name could be anything, so it is no answer"
+        }
     }
 }

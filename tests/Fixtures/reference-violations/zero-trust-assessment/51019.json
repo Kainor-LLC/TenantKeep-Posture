@@ -1,0 +1,16 @@
+{
+  "item": "51019",
+  "breaks": "The Android policy checks access again after 12 hours.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-access.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "PeriodOnlineBeforeAccessCheck"
+      ],
+      "set": "PT12H"
+    }
+  ]
+}

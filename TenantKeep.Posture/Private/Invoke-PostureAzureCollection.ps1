@@ -80,6 +80,21 @@ function Invoke-PostureAzureCollection {
         & $save @($rows | ForEach-Object { [ordered]@{ Name = (& $str $_.name); DisplayName = (& $str $_.displayName); Parent = (& $str $_.parent) } }) 'az-01-management-groups' $true
     } | Out-Null
 
+    Invoke-PostureStep -Label 'Azure management group settings' -Folder $Folder -Script {
+        # Whether creating a management group needs write permission on the root one (AZ-054, Maester MT.1064). The root
+        # group's name is the tenant's id; a sign-in with no role on the root group does not see it. Reader on the root
+        # group is expected to be enough, as its actions are */read (verify).
+        $root = @(& $q "resourcecontainers | where type == 'microsoft.management/managementgroups' | where name =~ tostring(tenantId) | project name | order by name asc" | Select-Object -First 1)
+        $doc = [ordered]@{ RootGroup = $(if ($root.Count -gt 0) { & $str $root[0].name }); SettingsFound = $false }
+        if ($root.Count -gt 0) {
+            # A 404 is an answer, with no setting in it: recorded, not logged as a failed read. Anything else is a failure.
+            $settings = @(try { & $rest "/providers/Microsoft.Management/managementGroups/$($doc.RootGroup)/settings/default?api-version=2020-05-01" } catch { if ($_.Exception.Data['StatusCode'] -eq 404) { $null } else { throw } })
+            $found = @($settings | Where-Object { $_ } | Select-Object -First 1)
+            if ($found.Count -gt 0) { $doc.SettingsFound = $true; $doc.RequireAuthorizationForGroupCreation = (& $given $found[0] 'properties.requireAuthorizationForGroupCreation') }
+        }
+        & $saveOne $doc 'az-01-management-group-settings'
+    } | Out-Null
+
     # ---------- 2. Defender for Cloud ----------
     Invoke-PostureStep -Label 'Defender for Cloud plans' -Folder $Folder -DependsOn $needsList -Script {
         $rows = & $eachSub 'Defender for Cloud plans' {
@@ -246,6 +261,17 @@ function Invoke-PostureAzureCollection {
         & $save @($settings | ForEach-Object { [ordered]@{ Name = (& $given $_ 'name'); WorkspaceId = (& $v $_ 'properties.workspaceId'); EventHub = (& $v $_ 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $_ 'properties.storageAccountId'); Categories = @(@(& $v $_ 'properties.logs') | Where-Object { (& $v $_ 'enabled') -eq $true } | ForEach-Object { [string](& $v $_ 'category') }) } }) 'az-09-entra-diagnostic-settings' $true
     } | Out-Null
 
+    Invoke-PostureStep -Label 'Intune diagnostic settings' -Folder $Folder -Script {
+        # Where Intune sends its logs, and which of them are on (DEV-048, Maester MT.1100). The API answers only at this
+        # preview version, as for Entra's own; which role reads it is not seen on a tenant (verify).
+        $settings = @(& $rest '/providers/microsoft.intune/diagnosticSettings?api-version=2017-04-01-preview')
+        & $save @($settings | Where-Object { $_ } | ForEach-Object {
+                $row = [ordered]@{ Name = (& $given $_ 'name'); WorkspaceId = (& $v $_ 'properties.workspaceId'); EventHub = (& $v $_ 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $_ 'properties.storageAccountId') }
+                if (Test-PostureValuePresent $_ 'properties.logs') { $row.Categories = @(@(& $v $_ 'properties.logs') | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true } | ForEach-Object { [string](& $v $_ 'category') }) }
+                $row
+            }) 'az-24-intune-diagnostic-settings' $true
+    } | Out-Null
+
     # ---------- 5b. Exposure, cost guard rails, backup vaults, Sentinel, Entra Domain Services ----------
     Invoke-PostureStep -Label 'Management ports open to the internet' -Folder $Folder -Script {
         # Inbound allow rules from anywhere on network security groups attached to something; ports judged here.
@@ -324,7 +350,7 @@ function Invoke-PostureAzureCollection {
                 $row = [ordered]@{ Workspace = (Split-Path $id -Leaf); SubscriptionId = (& $str $_.subscriptionId) }
                 # Each part by itself: one refusal leaves the others read.
                 $part = { param([string] $What, [scriptblock] $Read) try { & $Read } catch { $notRead.Add($What); Write-Verbose "Sentinel $What not read for $($row.Workspace): $($_.Exception.Message)" } }
-                foreach ($field in 'RulesEnabled', 'RuleKinds', 'AutomationActive', 'PlaybookRules', 'PlaybooksOff', 'Watchlists', 'Ueba', 'UebaSources', 'ThreatIntelConnectors', 'ThreatIndicators', 'HealthLogs', 'RetentionDays', 'TableRetention', 'TablePlans', 'HuntingQueries', 'Bookmarks', 'Workbooks', 'CollectionRules', 'Solutions') { $row[$field] = $null }
+                foreach ($field in 'RulesEnabled', 'RuleKinds', 'AutomationActive', 'PlaybookRules', 'PlaybooksOff', 'Watchlists', 'ActiveWatchlists', 'Ueba', 'UebaSources', 'ThreatIntelConnectors', 'ThreatIndicators', 'HealthLogs', 'RetentionDays', 'TableRetention', 'TablePlans', 'HuntingQueries', 'Bookmarks', 'Workbooks', 'CollectionRules', 'Solutions') { $row[$field] = $null }
                 & $part 'analytics rules' {
                     $on = @(& $rest "$si/alertRules?api-version=2024-09-01" | Where-Object { (& $v $_ 'properties.enabled') -eq $true })
                     $row.RulesEnabled = $on.Count
@@ -342,7 +368,12 @@ function Invoke-PostureAzureCollection {
                     # A playbook the list of Logic Apps shows as turned off. One it does not show (a Standard Logic App) is not counted.
                     if ($null -ne $shared.logicApps) { $row.PlaybooksOff = @($playbooks | Where-Object { $p = $_; @($shared.logicApps | Where-Object { [string]$_.id -eq $p -and [string]$_.state -ne 'Enabled' }).Count -gt 0 }).Count }
                 }
-                & $part 'watchlists' { $row.Watchlists = @(& $rest "$si/watchlists?api-version=2024-09-01").Count }
+                & $part 'watchlists' {
+                    # Every watchlist listed, and those not marked deleted (verify that Sentinel lists a deleted one).
+                    $watchlists = @(& $rest "$si/watchlists?api-version=2024-09-01")
+                    $row.Watchlists = $watchlists.Count
+                    $row.ActiveWatchlists = @($watchlists | Where-Object { (& $v $_ 'properties.isDeleted') -ne $true }).Count
+                }
                 & $part 'UEBA' {
                     try { $ueba = @(& $rest "$si/settings/Ueba?api-version=2024-10-01-preview")[0]; $sources = @(@(& $v $ueba 'properties.dataSources') | Where-Object { $_ }); $row.Ueba = 'on'; $row.UebaSources = ($sources -join ', ') }
                     catch { if ([string]$_.Exception.Message -match 'returned 404') { $row.Ueba = 'off'; $row.UebaSources = '' } else { throw } }
@@ -399,8 +430,30 @@ function Invoke-PostureAzureCollection {
             }) 'az-18-firewall-policies' $true
         $count = { param($Rules, [scriptblock] $Test) @(@($Rules) | Where-Object { $_ } | Where-Object $Test).Count }
         $has = { param($Sets, [string[]] $Kind) [bool]@(@($Sets) | Where-Object { $_ -and [string]$_.ruleSetType -in $Kind }).Count }
+        # How many rules of the HTTP DDoS rule set an override turns off. A rule with no override keeps its default,
+        # which is on. Unknown (null) when an override does not say whether its rule is on and the others do not turn
+        # off both rules the set has (500100 and 500110; verify). The property is state on
+        # Application Gateway and enabledState on Front Door (verify on a tenant that overrides one).
+        $ddosOff = {
+            param($Sets, [string] $Property)
+            $off = 0; $unsaid = $false
+            foreach ($set in @(@($Sets) | Where-Object { $_ -and [string]$_.ruleSetType -eq 'Microsoft_HTTPDDoSRuleSet' })) {
+                foreach ($group in @(@(& $v $set 'ruleGroupOverrides') | Where-Object { $_ })) {
+                    foreach ($rule in @(@(& $v $group 'rules') | Where-Object { $_ })) { switch ([string](& $v $rule $Property)) { 'Disabled' { $off++ } '' { $unsaid = $true } } }
+                }
+            }
+            if ($unsaid -and $off -lt 2) { $null } else { $off }
+        }
+        # The Front Door profiles a policy is attached to: each link is a security policy of a profile, whose id starts
+        # with the profile's. Unknown (null) when a link has no id.
+        $profilesOf = {
+            param($Links)
+            $ids = @(@($Links) | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'id') })
+            if (@($ids | Where-Object { -not $_ }).Count -gt 0) { return $null }
+            return , @($ids | ForEach-Object { ($_ -replace '(?i)/securitypolicies/[^/]*$', '').ToLowerInvariant() } | Sort-Object -Unique)
+        }
         $appGw = & $q "resources | where type =~ 'microsoft.network/applicationgatewaywebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, attached = coalesce(array_length(properties.applicationGateways), 0), state = tostring(properties.policySettings.state), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules | order by subscriptionId asc, resourceGroup asc, name asc"
-        $frontDoor = & $q "resources | where type =~ 'microsoft.network/frontdoorwebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, sku = tostring(sku.name), attached = coalesce(array_length(properties.frontendEndpointLinks), 0) + coalesce(array_length(properties.securityPolicyLinks), 0), state = tostring(properties.policySettings.enabledState), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules.rules | order by subscriptionId asc, resourceGroup asc, name asc"
+        $frontDoor = & $q "resources | where type =~ 'microsoft.network/frontdoorwebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, sku = tostring(sku.name), attached = coalesce(array_length(properties.frontendEndpointLinks), 0) + coalesce(array_length(properties.securityPolicyLinks), 0), state = tostring(properties.policySettings.enabledState), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules.rules, securityPolicies = properties.securityPolicyLinks | order by subscriptionId asc, resourceGroup asc, name asc"
         $waf = @(
             @($appGw | ForEach-Object {
                     [ordered]@{
@@ -408,6 +461,7 @@ function Invoke-PostureAzureCollection {
                         State = (& $str $_.state); Mode = (& $str $_.mode); RequestBodyCheck = [bool]((& $str $_.bodyCheck) -match '(?i)^(true|enabled)$')
                         DefaultRuleSet = (& $has $_.ruleSets @('Microsoft_DefaultRuleSet', 'OWASP')); BotRuleSet = (& $has $_.ruleSets @('Microsoft_BotManagerRuleSet')); HttpDdosRuleSet = (& $has $_.ruleSets @('Microsoft_HTTPDDoSRuleSet'))
                         RateLimitRules = (& $count $_.customRules { [string]$_.ruleType -eq 'RateLimitRule' -and [string]$_.state -eq 'Enabled' }); ChallengeRules = (& $count $_.customRules { [string]$_.action -eq 'JSChallenge' -and [string]$_.state -eq 'Enabled' }); CaptchaRules = 0
+                        HttpDdosRulesOff = (& $ddosOff $_.ruleSets 'state'); FrontDoorProfiles = @()
                     }
                 })
             @($frontDoor | ForEach-Object {
@@ -417,10 +471,17 @@ function Invoke-PostureAzureCollection {
                         DefaultRuleSet = (& $has $_.ruleSets @('Microsoft_DefaultRuleSet')); BotRuleSet = (& $has $_.ruleSets @('Microsoft_BotManagerRuleSet')); HttpDdosRuleSet = (& $has $_.ruleSets @('Microsoft_HTTPDDoSRuleSet'))
                         RateLimitRules = (& $count $_.customRules { [string]$_.ruleType -eq 'RateLimitRule' -and [string]$_.enabledState -eq 'Enabled' }); ChallengeRules = (& $count $_.customRules { [string]$_.action -eq 'JSChallenge' -and [string]$_.enabledState -eq 'Enabled' })
                         CaptchaRules = (& $count $_.customRules { [string]$_.action -eq 'Captcha' -and [string]$_.enabledState -eq 'Enabled' })
+                        HttpDdosRulesOff = (& $ddosOff $_.ruleSets 'enabledState'); FrontDoorProfiles = (& $profilesOf $_.securityPolicies)
                     }
                 })
         )
         & $save @($waf | Where-Object { $_ }) 'az-19-waf-policies' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'Front Door profiles' -Folder $Folder -Script {
+        # Every Front Door Standard and Premium profile, so that a Premium one with no WAF in front of it is seen: the
+        # WAF policies alone cannot show it. Which policy is attached to which profile is in az-19-waf-policies.
+        $profiles = & $q "resources | where type =~ 'microsoft.cdn/profiles' | where tostring(sku.name) in~ ('Standard_AzureFrontDoor', 'Premium_AzureFrontDoor') | project id, name, subscriptionId, resourceGroup, sku = tostring(sku.name) | order by id asc"
+        & $save @($profiles | ForEach-Object { [ordered]@{ Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); Sku = (& $str $_.sku); Id = (& $str $_.id) } }) 'az-23-front-door-profiles' $true
     } | Out-Null
     # The public IPs found to be protected, kept for the diagnostic settings step that follows.
     $protectedIps = [System.Collections.Generic.List[object]]::new()

@@ -113,7 +113,7 @@ Describe 'Macs on a partner MDM' {
         & $script:Base $d
         $by = & $script:Checks $d 'Jamf'
         $by['DEV-022'].status | Should -Be 'notEvaluated'
-        $by['DEV-022'].reason | Should -Match 'Resume-PostureRun -Collector Intune'
+        $by['DEV-022'].reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Intune"
     }
 
     It 'discovers the Mac MDM from a connected partner, without overriding a vendor the profile already names' {

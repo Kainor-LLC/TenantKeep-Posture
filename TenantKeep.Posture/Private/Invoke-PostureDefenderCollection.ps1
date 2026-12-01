@@ -4,12 +4,13 @@ function Invoke-PostureDefenderCollection {
     .SYNOPSIS
         The Defender effective-state collector (spec 4.11, Defender half, and the scores of 4.12) through Microsoft
         Graph: advanced hunting for device onboarding, sensor health, antivirus mode, secure configuration assessment
-        and vulnerabilities; outbound mail from the onmicrosoft.com domain (Defender for Office 365 Plan 2); security
-        incidents; Secure Score and its control profiles.
+        and vulnerabilities; outbound mail from the onmicrosoft.com domain (Defender for Office 365 Plan 2); exposure
+        management findings and linked accounts; security incidents; the open alerts, counted; Secure Score and its control profiles.
     .DESCRIPTION
         Everything is a Graph read on the signed-in session: advanced hunting is a query-style POST
         (security/runHuntingQuery) that changes nothing. Scopes: ThreatHunting.Read.All (hunting),
-        SecurityIncident.Read.All (incidents), SecurityEvents.Read.All (Secure Score). Hunting answers at most 10,000
+        SecurityIncident.Read.All (incidents), SecurityAlert.Read.All (alerts), SecurityEvents.Read.All (Secure Score).
+        Hunting answers at most 10,000
         rows per query, so the device tables are read in 16 shards by the first character of the device id.
         Licence: Defender for Endpoint P2 for the vulnerability and configuration tables (verify: P1 answers the
         DeviceInfo table only).
@@ -162,6 +163,161 @@ function Invoke-PostureDefenderCollection {
         & $saveOne ([ordered]@{ Days = $days; Threshold = $threshold; Rows = @($rows | ForEach-Object { [ordered]@{ SenderMailFromDomain = (& $v $_ 'SenderMailFromDomain'); Day = (& $v $_ 'Day'); Count = (& $v $_ 'count_') } }) }) 'def-07-onmicrosoft-outbound'
     } | Out-Null
 
+    # ---------- Exposure management and linked identities (licensed; not seen on a live tenant, verify) ----------
+    # Maester 2.3.0's own queries, kept as it writes them, so that what it finds is found here. Maester also asks for one
+    # day (Timespan P1D), which shortens the windows written into a query; here the query's own windows hold, so the rows
+    # are those and more. Each answer is a list of findings, empty when there is none; an answer without its results is a
+    # failed step, never none. A query is asked only of a tenant whose subscriptions hold a licence its check asks for,
+    # so one without gets no error line; a folder with no subscriptions in it (Defender collected alone), or with one
+    # that does not list its plans, is asked anyway.
+    $licensed = {
+        param([string[]] $Token)
+        $skus = Read-PostureEvidenceFile -Folder $Folder -Name '01-subscribed-skus'
+        if ($null -eq $skus) { return $true }
+        $skuRows = @($skus | Where-Object { $_ })
+        if (@($skuRows | Where-Object { -not (Test-PostureValuePresent $_ 'servicePlans') }).Count -gt 0) { return $true }
+        if (@(Get-PostureLicenseToken -Sku $skuRows | Where-Object { $_ -in $Token }).Count -gt 0) { return $true }
+        Write-Verbose "No $($Token -join ' or ') among the subscriptions; not asked."
+        $false
+    }
+    # A list in a hunting answer: an array, or the same written as a JSON string (verify which Graph sends).
+    $listOf = {
+        param($x)
+        if ($x -is [string] -and $x.TrimStart().StartsWith('[')) { try { $x = ConvertFrom-Json -InputObject $x } catch { Write-Verbose "Not a JSON list: $($_.Exception.Message)" } }
+        , @(@($x) | Where-Object { $_ })
+    }
+    $found = {
+        param([string] $Query)
+        $r = Invoke-PostureGraphRequest -Uri 'security/runHuntingQuery' -Method 'POST' -Body @{ Query = $Query } -ApiVersion 'v1.0'   # posture:read-only-post
+        if (-not (Test-PostureValuePresent $r 'results')) { throw 'The advanced hunting answer held no results.' }
+        @(@(& $v $r 'results') | Where-Object { $_ })
+    }
+    Invoke-PostureStep -Label 'Critical asset approvals' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2', 'MDI')) { return }
+        # EP-043 (MT.1085): assets Microsoft thinks are critical and is not sure of, by the kind it proposes, counted.
+        $rows = @(& $found "ExposureGraphNodes | where isnotempty(parse_json(NodeProperties)['rawData']['criticalityConfidenceLow']) | mv-expand parse_json(NodeProperties)['rawData']['criticalityConfidenceLow'] | extend Classification = tostring(NodeProperties_rawData_criticalityConfidenceLow) | summarize PendingApproval = count() by Classification | sort by Classification asc")
+        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ Classification = (& $v $_ 'Classification'); PendingApproval = (& $v $_ 'PendingApproval') } }) }) 'def-08-critical-asset-approvals'
+    } | Out-Null
+    Invoke-PostureStep -Label 'Devices exposed to the internet' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2')) { return }
+        # EP-041 (MT.1087): devices with a high exposure score, inbound connections from public addresses in the last 7
+        # days, and a High or Critical CVE that is exploitable over the network with no user's help, with a public
+        # exploit and a 10% or better chance of use (EPSS).
+        $rows = @(& $found (@(
+                    'let epss_threshold = 0.1;'
+                    'let exploit_statusses = dynamic([''ExploitIsPublic'',''ExploitIsInKit'',''ExploitIsVerified'']);'
+                    'let xspm_base = materialize ('
+                    '    ExposureGraphNodes'
+                    '    | mv-expand EntityIds'
+                    '    | where EntityIds.type == ''DeviceInventoryId'''
+                    '    | extend DeviceId = tostring(parse_json(EntityIds)[''id'']),'
+                    '        ExposureScore = tostring(parse_json(NodeProperties)[''rawData''][''exposureScore'']),'
+                    '        HasHighOrCriticalCve = tostring(parse_json(NodeProperties)[''rawData''][''highRiskVulnerabilityInsights''][''hasHighOrCritical''])'
+                    '    | where ExposureScore == ''High'''
+                    '    | extend RceExploitLevels = parse_json(NodeProperties)[''rawData''][''highRiskVulnerabilityInsights''][''vulnerableToRemoteCodeExecution''][''explotabilityLevels'']'
+                    '    | extend PrivEscExploitLevels = parse_json(NodeProperties)[''rawData''][''highRiskVulnerabilityInsights''][''vulnerableToPrivilegeEscalation''][''explotabilityLevels'']'
+                    '    | where RceExploitLevels has_any (exploit_statusses) or PrivEscExploitLevels has_any (exploit_statusses)'
+                    '    | join kind=inner ('
+                    '        DeviceNetworkEvents'
+                    '        | where Timestamp > ago(7d)'
+                    '        | where ActionType contains ''InboundConnection'''
+                    '        | where RemoteIPType == ''Public'''
+                    '        | where InitiatingProcessFileName != ''rapportd'' and InitiatingProcessFileName != ''controlcenter'''
+                    '        | distinct DeviceName, DeviceId, LocalPort, InitiatingProcessFolderPath, InitiatingProcessVersionInfoProductName, InitiatingProcessFileName'
+                    '    ) on $left.DeviceId == $right.DeviceId'
+                    '    | summarize PublicOpenPortList = make_set(LocalPort) by DeviceId'
+                    ');'
+                    'let flagged_devices = toscalar('
+                    '    xspm_base'
+                    '    | summarize make_set(DeviceId)'
+                    ');'
+                    'let cve_base = materialize ('
+                    '    DeviceTvmSoftwareVulnerabilities'
+                    '    | where VulnerabilitySeverityLevel in (''High'', ''Critical'')'
+                    '    | where DeviceId in ( flagged_devices )'
+                    ');'
+                    'let flagged_cves = toscalar('
+                    '    cve_base'
+                    '    | summarize make_set(CveId)'
+                    ');'
+                    'cve_base'
+                    '| join kind=inner ('
+                    '    DeviceTvmSoftwareVulnerabilitiesKB'
+                    '    | where CveId in ( flagged_cves )'
+                    '    | where CvssVector contains ''/AV:N'' and CvssVector contains ''/UI:N'''
+                    '    | where IsExploitAvailable != 0'
+                    '    | distinct CveId, EpssScore, CvssScore, CvssVector, IsExploitAvailable, AffectedSoftwareList=tostring(AffectedSoftware)'
+                    ') on CveId'
+                    '| project DeviceId, DeviceName, OSPlatform, OSVersion, OSArchitecture, SoftwareName, SoftwareVendor, SoftwareVersion, CveId, VulnerabilitySeverityLevel, EpssScore, CvssScore, CvssVector, IsExploitAvailable, AffectedSoftwareList'
+                    '| where EpssScore >= epss_threshold'
+                    '| summarize MaxEpssScore = max(EpssScore), MaxCvssScore = max(CvssScore), CveList = make_set(CveId) by DeviceId, DeviceName'
+                    '| join kind=inner xspm_base on DeviceId'
+                    '| extend CveCount = array_length(CveList)'
+                    '| sort by CveCount desc'
+                    '| project-away DeviceId1, DeviceId, CveCount'
+                ) -join "`n"))
+        & $saveOne ([ordered]@{ WindowDays = 7; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); MaxEpssScore = (& $v $_ 'MaxEpssScore'); MaxCvssScore = (& $v $_ 'MaxCvssScore'); CveList = (& $listOf (& $v $_ 'CveList')); PublicOpenPortList = (& $listOf (& $v $_ 'PublicOpenPortList')) } }) }) 'def-09-exposed-devices'
+    } | Out-Null
+    Invoke-PostureStep -Label 'Devices with critical credentials' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2')) { return }
+        # EP-042 (MT.1089): devices whose Credential Guard is misconfigured and from which a user of the highest
+        # criticality can be reached in three steps or fewer. How many users is kept, never who.
+        $rows = @(& $found (@(
+                    'let no_credguard_devices = ('
+                    '        ExposureGraphNodes'
+                    '        | where array_length(NodeProperties.rawData.hasGuardMisconfigurations) > 0'
+                    '        | extend DeviceName = tostring(parse_json(NodeProperties)["rawData"]["deviceName"]),'
+                    '            DeviceId = tostring(EntityIds.id)'
+                    '        | extend DeviceName = iff(isempty(DeviceName), NodeName, DeviceName)'
+                    '        | distinct NodeId, DeviceName'
+                    '    );'
+                    '    let critical_users = toscalar('
+                    '        ExposureGraphNodes'
+                    '        | where NodeLabel == "user"'
+                    '        | extend CriticalityLevel = todynamic(NodeProperties).rawData.criticalityLevel.criticalityLevel'
+                    '        | extend RuleNames = todynamic(NodeProperties).rawData.criticalityLevel.ruleNames'
+                    '        | where CriticalityLevel == 0'
+                    '        | distinct NodeName, NodeId, tostring(CriticalityLevel), tostring(RuleNames)'
+                    '        | summarize make_set(NodeName)'
+                    '    );'
+                    '    ExposureGraphEdges'
+                    '    | make-graph SourceNodeId --> TargetNodeId with ExposureGraphNodes on NodeId'
+                    '    | graph-match (SourceNode)-[anyEdge*1..3]->(TargetNode)'
+                    '        where SourceNode.NodeLabel in ("device", "microsoft.compute/virtualmachines") and TargetNode.NodeLabel == "user" and TargetNode.NodeName in ( critical_users )'
+                    '        project SourceNodeName = SourceNode.NodeName,'
+                    '        SourceNodeId = SourceNode.NodeId,'
+                    '        Edges = anyEdge.EdgeLabel,'
+                    '        TargetNodeId = TargetNode.NodeId,'
+                    '        TargetNodeName = TargetNode.NodeName,'
+                    '        TargetNodeLabel = TargetNode.NodeLabel,'
+                    '        TargetCriticalityLevel = TargetNode.NodeProperties.rawData.criticalityLevel.criticalityLevel,'
+                    '        TargetRuleNames = TargetNode.NodeProperties.rawData.criticalityLevel.ruleNames'
+                    '    | distinct SourceNodeId, SourceNodeName, TargetNodeId, TargetNodeName, tostring(TargetCriticalityLevel), tostring(TargetRuleNames)'
+                    '    | join kind=inner no_credguard_devices on $left.SourceNodeId == $right.NodeId'
+                    '    | summarize UserList = make_list(TargetNodeName) by DeviceName'
+                    '    | extend UserCount = array_length(UserList)'
+                    '    | sort by UserCount desc'
+                ) -join "`n"))
+        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'UserCount') } }) }) 'def-10-critical-credentials'
+    } | Out-Null
+    Invoke-PostureStep -Label 'Linked accounts' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDI')) { return }
+        # ID-082 (MT.1112): enabled Entra accounts that Defender links to a person whose primary account is disabled. The
+        # two joins are Maester's (its UnifiedIdentityInfo query). Maester keeps the privileged ones, but takes an
+        # account that has no criticality for a critical one, so every linked account counts for it, and does here. The
+        # links are read over the API's default of 30 days (verify), the accounts' own state over the last 14.
+        $rows = @(& $found (@(
+                    'let Accounts = IdentityAccountInfo | where SourceProvider == "AzureActiveDirectory" | summarize arg_max(Timestamp, *) by AccountId;'
+                    'let Primary = Accounts | where IsPrimary == true | where AccountStatus =~ "Disabled" | project IdentityId, PrimaryUpn = AccountUpn;'
+                    'let People = IdentityInfo | where Timestamp > ago(14d) | summarize arg_max(Timestamp, *) by AccountObjectId | where Type =~ "User" and IsAccountEnabled == true | project AccountObjectId, Upn = AccountUpn, Name = AccountDisplayName;'
+                    'Accounts | where IsPrimary == false'
+                    '| join kind=inner Primary on IdentityId'
+                    '| join kind=inner People on $left.SourceProviderAccountId == $right.AccountObjectId'
+                    '| distinct Upn, Name, PrimaryUpn, IdentityLinkType'
+                ) -join "`n"))
+        & $saveOne ([ordered]@{ WindowDays = 30; Rows = @($rows | ForEach-Object { [ordered]@{ AccountUpn = (& $v $_ 'Upn'); AccountName = (& $v $_ 'Name'); PrimaryUpn = (& $v $_ 'PrimaryUpn'); LinkType = (& $v $_ 'IdentityLinkType') } }) }) 'def-11-linked-accounts'
+    } | Out-Null
+
     Invoke-PostureStep -Label 'Defender incidents' -Folder $Folder -Script {
         # SecurityIncident.Read.All; active incidents only.
         # Written and counted as the pages arrive.
@@ -207,6 +363,67 @@ function Invoke-PostureDefenderCollection {
             }
         }
         & $saveOne ([ordered]@{ Days = 90; Incidents = $seen.n; Weeks = @($weeks.Values) }) 'def-05-incidents-weekly'
+    } | Out-Null
+
+    Invoke-PostureStep -Label 'Defender alerts' -Folder $Folder -Script {
+        # SecurityAlert.Read.All, approved for the app on 2026-11-29: a tenant that approved it earlier refuses this step
+        # until an administrator approves the app again. Every open alert of every Defender service, for EP-037 and
+        # EP-038 (Zero Trust 41062 and 41121). An alert names people, devices and files, so the request names the eight
+        # properties the two checks need and only counts are saved, by service, with the date of the oldest. Microsoft's page
+        # for this list does not name $select (verify); where it is not honoured the answer is longer and the counts
+        # are the same.
+        # The request asks for open alerts, and each alert's own status is checked again, as for the health issues of
+        # Defender for Identity: one that says another status is not open. One that does not say is kept.
+        # Each question is answered yes, no, or not said: what a missing property could still make a yes is counted apart,
+        # so that a check never passes on it.
+        $windowHours = 24
+        $since = $AsOf.ToUniversalTime().AddHours(-$windowHours)
+        $all = { param([object[]] $Answer) if ($Answer -contains $false) { $false } elseif (@($Answer | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $true } }
+        $before = { param($o, [string] $p) $at = ConvertTo-PostureUtcDateTime (& $v $o $p); if ($at) { $at -lt $since } else { $null } }
+        $isOneOf = { param($o, [string] $p, [string[]] $values) if (Test-PostureValuePresent $o $p) { [string](& $v $o $p) -in $values } else { $null } }
+        $t = @{ open = 0; highNotTriaged = 0; highNotTriagedUnknown = 0; actionWaiting = 0; actionUnfinished = 0; actionUnknown = 0 }
+        $groups = @{}
+        $count = {
+            param([string] $Kind, $Alert)
+            $t[$Kind]++
+            $service = [string](& $v $Alert 'serviceSource')
+            $key = "$Kind|$service"
+            if (-not $groups.ContainsKey($key)) { $groups[$key] = @{ kind = $Kind; service = $service; count = 0; oldest = $null } }
+            $groups[$key].count++
+            $created = ConvertTo-PostureUtcDateTime (& $v $Alert 'createdDateTime')
+            if ($created -and ($null -eq $groups[$key].oldest -or $created -lt $groups[$key].oldest)) { $groups[$key].oldest = $created }
+        }
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=status eq 'new' or status eq 'inProgress'&`$select=status,severity,assignedTo,classification,serviceSource,investigationState,createdDateTime,lastUpdateDateTime&`$top=100" -ApiVersion 'v1.0' -Label 'Defender alerts' -OnPage {
+            param($page)
+            foreach ($alert in $page) {
+                $status = [string](& $v $alert 'status')
+                if ($status -and $status -notin 'new', 'inProgress') { continue }
+                $t.open++
+                $old = & $before $alert 'createdDateTime'
+                # High, open for over a day, and either still new or assigned to nobody. Microsoft leaves out an alert
+                # somebody has classified as harmless.
+                $isNew = & $isOneOf $alert 'status' @('new')
+                $unassigned = $(if (Test-PostureValuePresent $alert 'assignedTo') { [string]::IsNullOrWhiteSpace([string](& $v $alert 'assignedTo')) } else { $null })
+                $notTriaged = $(if ($isNew -eq $true -or $unassigned -eq $true) { $true } elseif ($null -eq $isNew -or $null -eq $unassigned) { $null } else { $false })
+                $harmless = & $isOneOf $alert 'classification' @('falsePositive', 'informationalExpectedActivity')
+                $answer = & $all @((& $isOneOf $alert 'severity' @('high')), $old, $notTriaged, $(if ($null -eq $harmless) { $null } else { -not $harmless }))
+                if ($answer -eq $true) { & $count 'highNotTriaged' $alert } elseif ($null -eq $answer) { $t.highNotTriagedUnknown++ }
+                # Defender for Endpoint: an investigation that has waited for approval for a day, or one on a medium or
+                # high alert over a day old that failed or stopped part way. An alert holds one state.
+                $endpoint = & $isOneOf $alert 'serviceSource' @('microsoftDefenderForEndpoint')
+                $waiting = & $all @($endpoint, (& $isOneOf $alert 'investigationState' @('pendingApproval')), (& $before $alert 'lastUpdateDateTime'))
+                $unfinished = & $all @($endpoint, (& $isOneOf $alert 'investigationState' @('failed', 'innerFailure', 'partiallyRemediated', 'partiallyInvestigated')), (& $isOneOf $alert 'severity' @('medium', 'high')), $old)
+                if ($waiting -eq $true) { & $count 'actionWaiting' $alert }
+                elseif ($unfinished -eq $true) { & $count 'actionUnfinished' $alert }
+                elseif ($null -eq $waiting -or $null -eq $unfinished) { $t.actionUnknown++ }
+            }
+        }
+        & $saveOne ([ordered]@{
+                Open = $t.open; WindowHours = $windowHours
+                HighNotTriaged = $t.highNotTriaged; HighNotTriagedUnknown = $t.highNotTriagedUnknown
+                EndpointActionsWaiting = $t.actionWaiting; EndpointActionsUnfinished = $t.actionUnfinished; EndpointActionsUnknown = $t.actionUnknown
+                Groups = @($groups.get_Keys() | Sort-Object | ForEach-Object { $g = $groups[$_]; [ordered]@{ Kind = $g.kind; Service = $g.service; Count = $g.count; OldestCreatedDateTime = $(if ($g.oldest) { $g.oldest.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }) } })
+            }) 'def-08-alerts-summary'
     } | Out-Null
 
     Invoke-PostureStep -Label 'Secure Score' -Folder $Folder -Script {

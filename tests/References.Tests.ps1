@@ -9,11 +9,11 @@ BeforeDiscovery {
     $fixtures = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
     $coverage = & (Get-Module TenantKeep.Posture) { Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) }
     # The covered Zero Trust Assessment tests still owed a fixture. Each reads evidence the demo tenant does not have:
-    # Azure (AZ-012, the firewall, WAF, Sentinel and Defender plan checks), Global Secure Access (NET-*), Defender for Identity
-    # (HY-034) and a Workload ID licence (CA-026). A fixture for one takes its id off this list; the cases below fail
+    # Azure (AZ-012, ID-073, the firewall, WAF, Sentinel and Defender plan checks), Global Secure Access (NET-*), Defender for Identity
+    # (HY-034, HY-036) and a Workload ID licence (CA-026). A fixture for one takes its id off this list; the cases below fail
     # on an id here that has a fixture, or that no check covers.
-    $zeroTrustPending = @('21788', '21883', '25370', '25371', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26887',
-        '26888', '27001', '27002', '41018', '41020', '41204', '41205', '41206', '41207', '41209', '41210', '41211', '41212', '41213', '41217', '61004', '61022')
+    $zeroTrustPending = @('21788', '21860', '21883', '25370', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26882', '26884', '26887',
+        '26888', '27001', '27002', '27015', '27016', '27017', '27018', '41002', '41003', '41018', '41020', '41204', '41205', '41206', '41207', '41208', '41209', '41210', '41211', '41212', '41213', '41217', '61004', '61022')
     $zeroTrust = @($coverage | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
     $script:ZeroTrustPendingCases = foreach ($id in $zeroTrustPending) {
         @{ Id = $id; Covered = [bool]@($zeroTrust.items | Where-Object { $_.id -eq $id -and $_.checks.Count -gt 0 }); File = (Join-Path $fixtures 'zero-trust-assessment' "$id.json") }
@@ -63,6 +63,29 @@ Describe 'Public references the catalog is measured against' {
             $teams51 = @($scuba.items | Where-Object { $_.id -eq 'MS.TEAMS.5.1v2' })[0]
             $teams51.reason | Should -Be 'outOfScope'
             $teams51.note | Should -Match '^Out of scope until the publisher decides which reading of the policy to hold a tenant to' -Because 'a note that says a check could be filed, under a reason that says the report does not judge it, contradicts itself'
+            $teams51.note | Should -Not -Match 'could become a check|the other way' -Because 'the note takes neither side: it says what the code does and what the text says'
+            # MS.AAD.7.1: ScubaGear counts eligible Global Administrators, which ID-001 does not, and ID-063 judges the most only.
+            $ga = @($scuba.items | Where-Object { $_.id -eq 'MS.AAD.7.1v1' })[0]
+            $ga.reason | Should -Be 'planned'
+            $ga.note | Should -Match 'ID-001.*ID-063'
+        }
+    }
+
+    It 'keeps planned an item a check passes where the reference fails a tenant, and says in what tenant' {
+        InModuleScope TenantKeep.Posture {
+            $all = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog))
+            $of = { param([string] $Reference, [string] $Id) @(@($all | Where-Object { $_.name -eq $Reference })[0].items | Where-Object { $_.id -eq $Id })[0] }
+            $gap = & $of 'maester' 'MT.1036'
+            $gap.reason | Should -Be 'planned'
+            $gap.note | Should -Match 'CA-034.*directory synchronization roles.*Test-MtCaGap \(2\.3\.0\).*compares the policy object, not the role'
+            $cloud = & $of 'zero-trust-assessment' '21829'
+            $cloud.reason | Should -Be 'planned'
+            $cloud.note | Should -Match 'HY-003.*cloud-only'
+            $apps = & $of 'zero-trust-assessment' '21836'
+            $apps.reason | Should -Be 'planned'
+            $apps.note | Should -Match 'ID-080.*eligible'
+            foreach ($id in 'MT.1022', 'MT.1023', 'MT.1076') { (& $of 'maester' $id).note | Should -Match 'Reports\.Read\.All' -Because "$id waits on a read the app does not ask for" }
+            (& $of 'maester' 'MT.1024').note | Should -Match 'DirectoryRecommendations\.Read\.All, which the app holds'
         }
     }
 
@@ -73,13 +96,14 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '2.3.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 617 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests, the four whose ids are built at run time included'
-            $maester.counts.covered | Should -Be 219 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 257 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
             @($maester.items | Where-Object { $_.id -eq 'MT.1005' })[0].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester asks for an emergency account left out of every policy'
             @($maester.items | Where-Object { $_.id -eq 'EIDSCA.AT01' })[0].checks | Should -Be @('AU-005')
             @($maester.items | Where-Object { $_.id -eq 'ORCA.120.1' })[0].checks | Should -Be @('EM-006')
+            @($maester.items | Where-Object { $_.id -eq 'ORCA.239' })[0].checks | Should -Be @('EM-045') -Because 'the Exchange collector reads the built-in protection rule, and EM-045 fails on any exception to it'
             @($maester.items | Where-Object { $_.id -like 'CIS.*' }).Count | Should -Be 0 -Because 'CIS benchmark content is licensed and is not reproduced'
         }
     }
@@ -93,7 +117,8 @@ Describe 'Public references the catalog is measured against' {
             foreach ($i in @($maester.items)) { $item[$i.id] = $i }
             foreach ($id in 'MT.1024', 'MT.1033', 'MT.1034', 'MT.1059') { $item.ContainsKey($id) | Should -BeTrue -Because "$id is a Maester 2.3.0 test" }
             $item['MT.1059'].checks | Should -Be @('HY-034') -Because 'Maester fails a Defender for Identity health issue that is open, and so does HY-034'
-            $item['MT.1033'].reason | Should -Be 'planned' -Because 'CA-001 judges the policies, and an excluded member under its limit still passes it'
+            $item['MT.1033'].reason | Should -Be 'planned' -Because 'CA-038 allows the break-glass accounts, and Maester can pick one it does not work out as an emergency account'
+            $item['MT.1033'].note | Should -Match 'CA-038'
             $item['MT.1034'].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester fails any policy that applies to an emergency account'
             $item['MT.1024'].reason | Should -Be 'planned'
         }
@@ -141,10 +166,9 @@ Describe 'Public references the catalog is measured against' {
         # stays planned (decision D5: no new request, no new permission), and its note names that read instead of
         # saying the data is there.
         $needs = [ordered]@{
-            'ORCA.226' = 'Get-SafeLinksRule'; 'ORCA.227' = 'Get-SafeAttachmentRule'; 'ORCA.239' = 'Get-ATPBuiltInProtectionRule'
-            'MT.1061' = 'policies/deviceRegistrationPolicy'; 'MT.1070' = 'policies/deviceRegistrationPolicy'; 'MT.1090' = 'policies/deviceRegistrationPolicy'; 'MT.1091' = 'policies/deviceRegistrationPolicy'
-            'MT.1035' = 'isManagementRestricted'; 'MT.1099' = 'dataProcessorServiceForWindowsFeaturesOnboarding'
-            'MT.1080' = 'ExposureGraph'; 'MT.1085' = 'ExposureGraphNodes'; 'MT.1086' = 'ExposureGraph'; 'MT.1087' = 'ExposureGraph'; 'MT.1088' = 'ExposureGraph'; 'MT.1089' = 'ExposureGraph'
+            'ORCA.226' = 'Get-SafeLinksRule'; 'ORCA.227' = 'Get-SafeAttachmentRule'
+            'MT.1099' = 'dataProcessorServiceForWindowsFeaturesOnboarding'
+            'MT.1080' = 'does not make this query'; 'MT.1086' = 'does not make this query'; 'MT.1088' = 'does not make this query'
             'MT.1058' = 'Get-ApplicationAccessPolicy'
         }
         InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
@@ -161,8 +185,48 @@ Describe 'Public references the catalog is measured against' {
         $collectors = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
         $read = @(Get-ChildItem -LiteralPath $collectors -Filter 'Invoke-Posture*Collection.ps1')
         $read.Count | Should -BeGreaterThan 5
-        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'Get-ATPBuiltInProtectionRule', 'Get-ApplicationAccessPolicy', 'deviceRegistrationPolicy', 'dataProcessorServiceForWindowsFeaturesOnboarding', 'isManagementRestricted', 'ExposureGraph') {
+        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'Get-ApplicationAccessPolicy', 'dataProcessorServiceForWindowsFeaturesOnboarding') {
             @($read | Select-String -SimpleMatch $name).Count | Should -Be 0 -Because "a collector that reads $name makes its Maester test due a check"
+        }
+    }
+
+    It 'covers the device registration tests the Entra collector now reads for, and leaves MT.1091 planned, since DEV-043 passes Selected' {
+        # Maester 2.3.0 reads policies/deviceRegistrationPolicy for four tests. MT.1061, MT.1070 and MT.1090 are covered
+        # by CA-036, DEV-041 and DEV-042 with a fixture each. MT.1091 passes only None; DEV-043 also passes Selected, the
+        # few people chosen to become administrators of the computers they join, so a tenant on Selected fails Maester
+        # and passes DEV-043, and the item waits on the owner.
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @{}
+            foreach ($i in @($maester.items)) { $item[$i.id] = $i }
+            $item['MT.1061'].checks | Should -Be @('CA-036')
+            $item['MT.1070'].checks | Should -Be @('DEV-041')
+            $item['MT.1090'].checks | Should -Be @('DEV-042')
+            $item['MT.1091'].checks.Count | Should -Be 0
+            $item['MT.1091'].reason | Should -Be 'planned'
+            $item['MT.1091'].note | Should -Match 'DEV-043 also passes Selected'
+            $item['MT.1091'].note | Should -Match 'Waiting on the owner'
+        }
+    }
+
+    It 'covers the Maester tests on administrators'' devices, application permissions and protected groups, and leaves MT.1197 planned' {
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @{}
+            foreach ($i in @($maester.items)) { $item[$i.id] = $i }
+            foreach ($pair in @('MT.1014', 'CA-037'), @('MT.1027', 'ID-043'), @('MT.1035', 'CA-039'), @('MT.1050', 'ID-078'), @('MT.1051', 'ID-079'), @('MT.1103', 'DEV-047'), @('MT.1185', 'ID-040')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
+            $item['MT.1197'].checks.Count | Should -Be 0 -Because 'GV-014 passes a group moved to MemberOf Next, and Maester fails it'
+            $item['MT.1197'].reason | Should -Be 'planned'
+            $item['MT.1197'].note | Should -Match 'GV-014'
+        }
+    }
+
+    It 'covers the Maester tests on access packages, nested groups, exposure management, unused roles and linked accounts, one check each' {
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @{}
+            foreach ($i in @($maester.items)) { $item[$i.id] = $i }
+            foreach ($pair in @('MT.1030', 'ID-081'), @('MT.1085', 'EP-043'), @('MT.1087', 'EP-041'), @('MT.1089', 'EP-042'), @('MT.1107', 'GV-015'), @('MT.1109', 'GV-016'), @('MT.1110', 'GV-017'), @('MT.1112', 'ID-082'), @('MT.1189', 'NET-026'), @('MT.1192', 'NET-027')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
         }
     }
 
@@ -192,6 +256,43 @@ Describe 'Public references the catalog is measured against' {
             $item['EIDSCA.ST09'].note | Should -Match 'AllowGuestsToAccessGroups'
             $item['MT.1190'].reason | Should -Be 'noReadApi' -Because 'Microsoft lists only Directory.ReadWrite.All for reading a connector group'
             $item['MT.1190'].note | Should -Match 'Directory\.ReadWrite\.All'
+        }
+    }
+
+    It 'says once in the <_> notice that a covered or not applicable answer is not a pass' -ForEach 'maester', 'zero-trust-assessment' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Name = $_ } {
+            param($Name)
+            $notice = [string](Import-PostureCheckCatalog).references[$Name]['notice']
+            [regex]::Matches($notice, 'Covered by <vendor>').Count | Should -Be 1
+            $notice | Should -Match 'neither is a pass'
+            $notice | Should -Not -Match ([char]0x2014)
+        }
+    }
+
+    It 'says in the Maester notice which tests of a platform or licence the tenant lacks are out of scope, and that others count as covered' {
+        InModuleScope TenantKeep.Posture {
+            $catalog = Import-PostureCheckCatalog
+            $doc = $catalog.references['maester']
+            $doc['notice'] | Should -Match ([regex]::Escape('By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217).'))
+            $doc['notice'] | Should -Match ([regex]::Escape('Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent.'))
+            $byDesign = @($doc['notCovered'].get_Keys() | Where-Object { $doc['notCovered'][$_]['note'] -match 'not applicable, by design' } | Sort-Object)
+            $byDesign | Should -Be @('MT.1176', 'MT.1179', 'MT.1180', 'MT.1217') -Because 'the notice names all of them'
+            foreach ($id in $byDesign) { $doc['notCovered'][$id]['reason'] | Should -Be 'outOfScope' }
+            $items = @{}
+            foreach ($i in @((Get-PostureReferenceCoverage -Catalog $catalog | Where-Object { $_.name -eq 'maester' }).items)) { $items[$i.id] = $i }
+            foreach ($pair in @('MT.1123', 'EP-002'), @('MT.1177', 'EP-004'), @('MT.1214', 'EP-016'), @('MT.1215', 'EP-016')) {
+                $items[$pair[0]].checks | Should -Be @($pair[1]) -Because "$($pair[0]) is one of the same shape that counts as covered"
+                @($catalog.checks | Where-Object { $_['id'] -eq $pair[1] })[0]['applicableWhen']['platforms'] | Should -Not -BeNullOrEmpty -Because "$($pair[1]) is not applicable without its platform"
+            }
+        }
+    }
+
+    It 'says in the Zero Trust notice that tests of a platform the tenant lacks count as covered' {
+        InModuleScope TenantKeep.Posture {
+            $doc = (Import-PostureCheckCatalog).references['zero-trust-assessment']
+            $doc['notice'] | Should -Match ([regex]::Escape("Some of Microsoft's tests fail a tenant that has no device of the platform, where the check is not applicable; such tests count as covered."))
+            $doc['notCovered'].get_Keys() | Should -Not -Contain '24784' -Because 'EP-035 covers it, gated on Macs'
+            @($doc['notCovered'].get_Keys() | Where-Object { $doc['notCovered'][$_]['note'] -match 'not applicable, by design' }).Count | Should -Be 0
         }
     }
 
@@ -227,7 +328,9 @@ Describe 'Public references the catalog is measured against' {
         $writers = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Invoke-Posture*Collection.ps1') + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Public' 'Export-PostureCaSnapshot.ps1')) + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'collectors') -Recurse -Filter '*.ps1')
         $sources = @($writers | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
         $maester = InModuleScope TenantKeep.Posture { @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0] }
-        $checked = 'MT.1033', 'MT.1034', 'MT.1011', 'MT.1005', 'MT.1014', 'MT.1027', 'MT.1028', 'MT.1050', 'MT.1051', 'EIDSCA.AP07', 'EIDSCA.AS04', 'EIDSCA.AV01'
+        # EIDSCA.AP07, AS04 and AV01 left the list when ID-021 and AU-015 came to cover them, each with a violation fixture.
+        # MT.1014, MT.1027, MT.1050 and MT.1051 left it too, for CA-037, ID-043, ID-078 and ID-079.
+        $checked = 'MT.1033', 'MT.1034', 'MT.1011', 'MT.1005', 'MT.1028'
         foreach ($id in $checked) {
             $item = @($maester.items | Where-Object { $_.id -eq $id })[0]
             $item.reason | Should -Be 'planned' -Because 'this step changes no mapping'
@@ -247,10 +350,11 @@ Describe 'Public references the catalog is measured against' {
             $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
             $zta.version | Should -Be '3.1.0'
             $zta.counts.total | Should -Be 364
-            $zta.counts.covered | Should -Be 107 -Because 'a covered test is one whose checks fail when it fails (the violation fixtures below); read against release 3.1.0, the rest of the 202 once named are weak, placeholders or never fail. Change this number and the changelog says why'
+            $zta.counts.covered | Should -Be 157 -Because 'a covered test is one whose checks fail when it fails (the violation fixtures below); read against release 3.1.0, the rest of the 202 once named are weak, placeholders or never fail. Change this number and the changelog says why'
             $item = @{}
             foreach ($i in @($zta.items)) { $item[$i.id] = $i }
             $item['21808'].checks | Should -Be @('CA-016')
+            foreach ($pair in @('21777', 'ID-074'), @('21823', 'ID-075'), @('21837', 'DEV-044'), @('21858', 'ID-012'), @('21868', 'ID-076'), @('21929', 'GV-013'), @('21953', 'DEV-045'), @('24546', 'DEV-046'), @('25401', 'ID-077')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
             $item['21796'].reason | Should -Be 'planned' -Because 'CA-001 passes the two legacy client types blocked by two policies, and Microsoft asks for one policy that blocks both'
             $item['21796'].note | Should -Match 'one enabled policy for all users that blocks both'
             $item['41033'].reason | Should -Be 'planned' -Because 'EM-003 and EM-004 judge a few of the anti-phishing settings Microsoft judges'
@@ -300,7 +404,7 @@ Describe 'Public references the catalog is measured against' {
         $sources = @($writers | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
         $zta = InModuleScope TenantKeep.Posture { @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0] }
         $claims = @($zta.items | Where-Object { $_.note -match 'collected \(' })
-        $claims.Count | Should -BeGreaterThan 40
+        $claims.Count | Should -BeGreaterThan 20 -Because 'a sanity floor: the count falls as planned tests with such a note become covered'
         foreach ($item in $claims) {
             $named = @([regex]::Matches($item.note, 'collected \(([^)]*)\)') | ForEach-Object { [regex]::Matches($_.Groups[1].Value, '([a-z0-9][a-z0-9-]*)(\*)?\.json') } | ForEach-Object { @{ name = $_.Groups[1].Value; family = $_.Groups[2].Success } })
             $named.Count | Should -BeGreaterThan 0 -Because "the note on $($item.id) says what is collected by its file name"
@@ -315,16 +419,15 @@ Describe 'Public references the catalog is measured against' {
         # Each of these needs a request no collector makes (decision D5: no new request, no new permission), so it stays
         # planned, its note says no collector reads it, and none does. A collector that starts to makes the test due a check.
         $needs = [ordered]@{
-            '21777' = 'servicePrincipalLockConfiguration'; '21780' = 'directory/recommendations'; '21866' = 'directory/recommendations'; '22124' = 'directory/recommendations'
-            '21810' = 'RscConfiguration'; '21823' = 'authenticationFlowsPolicy'; '21837' = 'deviceRegistrationPolicy'; '21953' = 'deviceRegistrationPolicy'
-            '21862' = 'riskyServicePrincipals'; '22659' = 'servicePrincipalRiskDetections'; '21875' = 'assignmentPolicies'; '21878' = 'assignmentPolicies'
-            '21879' = 'assignmentPolicies'; '21929' = 'assignmentPolicies'; '21822' = 'B2BManagementPolicy'; '21874' = 'B2BManagementPolicy'; '21886' = 'synchronization/jobs'
-            '24576' = 'userExperienceAnalytics'; '24794' = 'termsAndConditions'; '35006' = 'EnableSensitivityLabelforPDF'; '35007' = 'IrmEnabled'
+            '21780' = 'directory/recommendations'; '21866' = 'directory/recommendations'; '22124' = 'directory/recommendations'
+            '21810' = 'RscConfiguration'
+            '21862' = 'riskyServicePrincipals'; '22659' = 'servicePrincipalRiskDetections'
+            '21822' = 'B2BManagementPolicy'; '21874' = 'B2BManagementPolicy'; '21886' = 'synchronization/jobs'
+            '24576' = 'userExperienceAnalytics'; '24794' = 'termsAndConditions'; '35007' = 'IrmEnabled'
             '35009' = 'Get-PolicyConfig'; '35011' = 'Get-AipService'; '35022' = 'Get-SensitiveInformationScan'; '35023' = 'Get-OcrConfiguration'
-            '35024' = 'Get-IRMConfiguration'; '35025' = 'Get-IRMConfiguration'; '35026' = 'Get-IRMConfiguration'; '35027' = 'Get-OMEConfiguration'
+            '35026' = 'SimplifiedClientAccessEnabled'; '35027' = 'Get-OMEConfiguration'
             '35033' = 'Get-DlpSensitiveInformationType'; '35034' = 'Get-DlpEdmSchema'; '35039' = 'Get-SupervisoryReviewRule'; '35040' = 'Get-SupervisoryReviewRule'
-            '41002' = 'identities/sensors'; '41003' = 'identities/sensors'; '41019' = 'alerts_v2'; '41022' = 'alerts_v2'; '41062' = 'alerts_v2'; '41081' = 'alerts_v2'
-            '41121' = 'alerts_v2'; '41040' = 'Get-TenantAllowBlockListItems'; '41114' = 'Get-TeamsProtectionPolicy'; '41203' = 'dataConnectorDefinitions'
+            '41114' = 'Get-TeamsProtectionPolicy'; '41203' = 'dataConnectorDefinitions'
         }
         InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
             param($Needs)
@@ -429,7 +532,8 @@ Describe 'A covered reference item fails its checks when it fails' {
         $script:FixtureRoot = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
         $script:FixtureBaseline = @{ 'cisa-scuba' = 'cisa-scuba'; maester = 'standard'; 'zero-trust-assessment' = 'standard' }
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
-        $catalog = InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog }
+        . (Join-Path $PSScriptRoot 'Fixtures' 'SharedCatalog.ps1')
+        $catalog = $script:SharedCatalog
         $script:CheckDomain = @{}
         foreach ($c in @($catalog.checks)) { $script:CheckDomain[[string]$c['id']] = [string]$c['domain'] }
         $script:Coverage = InModuleScope TenantKeep.Posture -Parameters @{ Catalog = $catalog } { param($Catalog) Get-PostureReferenceCoverage -Catalog $Catalog }
@@ -448,6 +552,12 @@ Describe 'A covered reference item fails its checks when it fails' {
             Set-ReferenceViolationEdit -RunFolder $made.Path -Fixture $base -Name "$name/base.json" -Confirm:$false
             $script:BaseRun[$name] = $made.Path
         }
+        # A copy of a base run for one fixture. Copy-Item takes seconds for the same two hundred files.
+        $script:CopyRun = {
+            param([string] $From, [string] $To)
+            foreach ($d in @($From) + @([System.IO.Directory]::EnumerateDirectories($From, '*', 'AllDirectories'))) { $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::Combine($To, [System.IO.Path]::GetRelativePath($From, $d))) }
+            foreach ($f in [System.IO.Directory]::EnumerateFiles($From, '*', 'AllDirectories')) { [System.IO.File]::Copy($f, [System.IO.Path]::Combine($To, [System.IO.Path]::GetRelativePath($From, $f))) }
+        }
         $script:Evaluate = {
             param([string] $Run, [string] $Reference, [string[]] $Checks)
             $domains = @($Checks | ForEach-Object { $script:CheckDomain[$_] } | Sort-Object -Unique)
@@ -460,6 +570,7 @@ Describe 'A covered reference item fails its checks when it fails' {
 
     AfterAll {
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+        & $script:AssertCatalogUnchanged
     }
 
     It 'has a fixture only for an item a check covers' {
@@ -496,7 +607,7 @@ Describe 'A covered reference item fails its checks when it fails' {
         $fixture = Read-ReferenceViolationFixture -Path $File
         [string]$fixture['item'] | Should -Be $Id
         $run = Join-Path $TestDrive "$Reference-$([System.IO.Path]::GetFileNameWithoutExtension($File))"
-        Copy-Item -LiteralPath $script:BaseRun[$Reference] -Destination $run -Recurse
+        & $script:CopyRun $script:BaseRun[$Reference] $run
         Set-ReferenceViolationEdit -RunFolder $run -Fixture $fixture -Name "$Reference/$(Split-Path -Leaf $File)" -Confirm:$false
         $status = & $script:Evaluate $run $Reference $Checks
         $notFailing = @($Checks | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'fail' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']) $($status[$_]['reason'])".Trim() } else { 'not in the baseline' })" })
@@ -509,7 +620,7 @@ Describe 'A covered reference item fails its checks when it fails' {
         # such rule names. A fixture that leaves a type in a rule that only reports breaks PV-014's bar, not
         # ScubaGear's, so it would not show that PV-014 fails where the item fails.
         $run = Join-Path $TestDrive 'cisa-scuba-ss31-scubagear'
-        Copy-Item -LiteralPath $script:BaseRun['cisa-scuba'] -Destination $run -Recurse
+        & $script:CopyRun $script:BaseRun['cisa-scuba'] $run
         Set-ReferenceViolationEdit -RunFolder $run -Fixture (Read-ReferenceViolationFixture -Path (Join-Path $script:FixtureRoot 'cisa-scuba' 'MS.SECURITYSUITE.3.1v1.json')) -Name 'cisa-scuba/MS.SECURITYSUITE.3.1v1.json' -Confirm:$false
         $policies = @(Get-Content -Raw (Join-Path $run 'evidence' 'pv-02-dlp-policies.json') | ConvertFrom-Json -AsHashtable)
         $enforced = @($policies | Where-Object { $_['Enabled'] -eq $true -and $_['Mode'] -eq 'Enable' } | ForEach-Object { [string]$_['Name'] })
@@ -527,7 +638,7 @@ Describe 'A covered reference item fails its checks when it fails' {
     }
 
     It 'keeps the Maester tests with a fixture at or above the floor' {
-        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 19 -Because 'the number only rises: MT.1002, MT.1009, MT.1010, MT.1020, MT.1021, MT.1036, MT.1044, MT.1074 (two readings), MT.1083, MT.1095 (two readings), MT.1101, MT.1102, MT.1105, ORCA.104, ORCA.107, ORCA.110 and ORCA.124 have theirs, the rest follow over the next releases'
+        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 73 -Because 'the number only rises while a test stays covered (MT.1036 left when it was refiled): AD-DC-02, AD-DC-04, AD-DCOMP-06 (two readings), AD-KRBTGT-03, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1009, MT.1010, MT.1014 (five readings), MT.1020, MT.1021, MT.1027, MT.1030, MT.1035 (two readings), MT.1041, MT.1044, MT.1050 (two readings), MT.1051 (two readings), MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074 (two readings), MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1095 (two readings), MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107 (three readings), MT.1109 (seven readings), MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.124, ORCA.239 and ORCA.242 have theirs, the rest follow over the next releases'
     }
 }
 

@@ -1,0 +1,16 @@
+{
+  "item": "51018",
+  "breaks": "The App Control for Business policy is assigned to nobody, so no Windows device gets it.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-appctl"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

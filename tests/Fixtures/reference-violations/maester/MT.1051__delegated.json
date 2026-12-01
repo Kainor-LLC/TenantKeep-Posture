@@ -1,0 +1,16 @@
+{
+  "item": "MT.1051",
+  "breaks": "One user granted an application Directory.ReadWrite.All on their behalf.",
+  "edits": [
+    {
+      "file": "evidence/10-oauth2-delegated-grants.json",
+      "append": {
+        "ClientId": "d4000000-0000-4000-8000-000000000020",
+        "ConsentType": "Principal",
+        "PrincipalId": "a0000000-0000-4000-8000-000000000003",
+        "ResourceId": "d4000000-0000-4000-8000-000000000030",
+        "Scope": "User.Read Directory.ReadWrite.All"
+      }
+    }
+  ]
+}

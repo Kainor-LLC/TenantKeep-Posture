@@ -1,0 +1,14 @@
+{
+  "item": "ORCA.239",
+  "breaks": "The built-in protection rule leaves a group out, so its members get Safe Links and Safe Attachments only if another policy reaches them.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-builtin-protection-rule.json",
+      "path": [
+        0,
+        "ExceptIfSentToMemberOf"
+      ],
+      "append": "Executives"
+    }
+  ]
+}

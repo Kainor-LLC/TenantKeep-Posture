@@ -1,0 +1,26 @@
+{
+  "item": "21858",
+  "breaks": "A guest who has never signed in successfully, made long ago, with a recent failed attempt.",
+  "edits": [
+    {
+      "file": "evidence/06-users-guests.json",
+      "path": [
+        {
+          "Id": "c2000000-0001-4001-8007-00009e3779b1"
+        },
+        "LastSuccessfulSignIn"
+      ],
+      "set": null
+    },
+    {
+      "file": "evidence/06-users-guests.json",
+      "path": [
+        {
+          "Id": "c2000000-0001-4001-8007-00009e3779b1"
+        },
+        "CreatedDateTime"
+      ],
+      "set": "2025-01-01T00:00:00Z"
+    }
+  ]
+}

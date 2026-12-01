@@ -10,6 +10,9 @@ $script:PostureAdminTools = [ordered]@{
     '9bc3ab49-b65d-410a-85ad-de819febfddc' = 'SharePoint Online Management Shell'
     '12128f48-ec9e-42f0-b203-ea49fb6af367' = 'Microsoft Teams PowerShell'
 }
+# The legacy Azure AD PowerShell module (AzureAD and AzureADPreview), which Microsoft has retired. ID-064 judges it on
+# its own, closed on the app only, as Microsoft's Zero Trust Assessment (21844) does; ID-023 does not list it.
+$script:PostureAzureAdPowerShellAppId = '1b730954-1685-4b74-9bfd-dac224a7b894'
 
 function Get-PostureAdminToolRestriction {
     <#

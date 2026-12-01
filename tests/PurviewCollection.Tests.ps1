@@ -147,7 +147,7 @@ Describe 'The label policy settings and container labels Microsoft''s Zero Trust
     # what a collection already saves.
     BeforeAll {
         $script:Pv = {
-            param([object[]] $Policies, [object[]] $Labels, $Spo = @{ EnableAIPIntegration = $true })
+            param([object[]] $Policies, [object[]] $Labels, $Spo = @{ EnableAIPIntegration = $true; EnableSensitivityLabelforPDF = $true; DisableDocumentLibraryDefaultLabeling = $false }, $Irm = @{ AzureRMSLicensingEnabled = $true; InternalLicensingEnabled = $true }, $Auto)
             $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $dir | Out-Null
             if (-not $Labels) { $Labels = @(@{ DisplayName = 'General'; Name = 'l1'; Guid = 'g1'; Priority = 0; ContentType = 'File, Email, Site, UnifiedGroup'; ParentId = $null; Disabled = $false; EncryptionEnabled = $false; SiteAndGroupProtectionEnabled = $true; Settings = @() }) }
@@ -159,6 +159,8 @@ Describe 'The label policy settings and container labels Microsoft''s Zero Trust
                     $row
                 })
             ConvertTo-Json -InputObject $saved -Depth 5 | Set-Content (Join-Path $dir 'pv-01-label-policies.json')
+            if ($null -ne $Irm) { ConvertTo-Json -InputObject $Irm | Set-Content (Join-Path $dir 'exo-15-irm-configuration.json') }
+            if ($null -ne $Auto) { ConvertTo-Json -InputObject @($Auto) -Depth 5 | Set-Content (Join-Path $dir 'pv-01-autolabel-policies.json') }
             if ($null -ne $Spo) { ConvertTo-Json -InputObject $Spo | Set-Content (Join-Path $dir 'spo-tenant-settings.json') }
             '{ "Total": 10, "Labeled": 3 }' | Set-Content (Join-Path $dir 'spo-sites-summary.json')
             '{ "version": 1, "licenses": ["E5"] }' | Set-Content (Join-Path $dir 'profile.json')
@@ -229,5 +231,41 @@ Describe 'The label policy settings and container labels Microsoft''s Zero Trust
         $r = (& $script:Pv @($script:Everyone) -Spo $null)['PV-019']
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'spo-tenant-settings'
+    }
+
+    It 'PV-003 asks for an auto-labeling policy in enforcement on SharePoint or OneDrive (35019, 35020, 35021)' {
+        $p = { param([hashtable] $Set = @{}) $row = @{ Name = 'Cards'; Enabled = $true; Mode = 'Enable'; Workload = 'Exchange, SharePoint, OneDriveForBusiness' }; foreach ($k in @($Set.get_Keys())) { if ($null -eq $Set[$k]) { $row.Remove($k) } else { $row[$k] = $Set[$k] } }; $row }
+        $status = { param($Policies) $x = (& $script:Pv @($script:Everyone) -Auto $Policies)['PV-003']; "$($x.status)" }
+        & $status @(& $p) | Should -Be 'pass'
+        & $status @(& $p @{ Workload = 'OneDriveForBusiness' }) | Should -Be 'pass'
+        & $status @(& $p @{ Workload = @('Exchange', 'SharePoint') }) | Should -Be 'pass' -Because 'a workload saved as a list reads the same'
+        & $status @(& $p @{ Workload = 'Exchange' }) | Should -Be 'fail' -Because 'a policy for mail alone labels no file'
+        & $status @(& $p @{ Mode = 'TestWithNotifications' }) | Should -Be 'fail'
+        & $status @(& $p @{ Enabled = $false }) | Should -Be 'fail'
+        & $status @((& $p @{ Workload = 'Exchange' }), (& $p @{ Workload = 'SharePoint'; Mode = 'TestWithoutNotifications' })) | Should -Be 'fail' -Because 'the one in enforcement and the one on files must be the same policy'
+        foreach ($k in 'Workload', 'Mode', 'Enabled') { & $status @(& $p @{ $k = $null }) | Should -Be 'notEvaluated' -Because "a policy that does not say its $k has no answer" }
+    }
+
+    It 'PV-021 asks for Azure Rights Management and internal licensing (35024, 35025)' {
+        $status = { param($Irm) $x = (& $script:Pv @($script:Everyone) -Irm $Irm)['PV-021']; "$($x.status)" }
+        & $status @{ AzureRMSLicensingEnabled = $true; InternalLicensingEnabled = $true } | Should -Be 'pass'
+        & $status @{ AzureRMSLicensingEnabled = $false; InternalLicensingEnabled = $true } | Should -Be 'fail'
+        & $status @{ AzureRMSLicensingEnabled = $true; InternalLicensingEnabled = $false } | Should -Be 'fail'
+        & $status @{ InternalLicensingEnabled = $false } | Should -Be 'fail' -Because 'one known to be off is a finding whatever the other says'
+        & $status @{ AzureRMSLicensingEnabled = $true } | Should -Be 'notEvaluated'
+        & $status @{ InternalLicensingEnabled = $true } | Should -Be 'notEvaluated'
+        (& $script:Pv @($script:Everyone) -Irm $null)['PV-021'].reason | Should -Match 'exo-15-irm-configuration'
+    }
+
+    It 'PV-022 asks for labels on PDF files (35006), and PV-023 for the library default labels left available (35008)' {
+        $run = { param($Spo) & $script:Pv @($script:Everyone) -Spo $Spo }
+        $good = & $run @{ EnableAIPIntegration = $true; EnableSensitivityLabelforPDF = $true; DisableDocumentLibraryDefaultLabeling = $false }
+        foreach ($id in 'PV-022', 'PV-023') { $good[$id].status | Should -Be 'pass' -Because $good[$id].reason }
+        $bad = & $run @{ EnableAIPIntegration = $true; EnableSensitivityLabelforPDF = $false; DisableDocumentLibraryDefaultLabeling = $true }
+        foreach ($id in 'PV-022', 'PV-023') { $bad[$id].status | Should -Be 'fail' -Because $id }
+        $old = & $run @{ EnableAIPIntegration = $true }
+        foreach ($id in 'PV-022', 'PV-023') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect SharePoint again' }
+        $none = & $run $null
+        foreach ($id in 'PV-022', 'PV-023') { $none[$id].status | Should -Be 'notEvaluated'; $none[$id].reason | Should -Match 'spo-tenant-settings' }
     }
 }

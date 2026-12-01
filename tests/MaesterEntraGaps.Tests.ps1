@@ -287,6 +287,20 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         (& $script:Facts $partial @{} @('E5')).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known: the profile lists E5, '
     }
 
+    It 'has no answer when the subscription that would bring Entra ID P1 does not say its state, whatever the profile lists' {
+        $silent = $script:Premium.Clone(); $silent.Remove('capabilityStatus')
+        $f = & $script:Facts (& $script:Defaults 'sd-unstated' @{ isEnabled = $false } @($script:Standard, $silent)) @{} @('P1')
+        $f.notApplicable.Contains('ID-060') | Should -BeFalse -Because 'a suspended subscription does not count, and this one does not say whether it is'
+        $f.notEvaluated['ID-060'] | Should -Match '01-subscribed-skus\.json does not say the state \(capabilityStatus\) of SPB, '
+        $empty = $script:Premium.Clone(); $empty.capabilityStatus = ''
+        (& $script:Facts (& $script:Defaults 'sd-unstated-empty' @{ isEnabled = $false } @($empty))).notEvaluated['ID-060'] | Should -Match 'SPB'
+        # Entra ID P1 held by a subscription that says its state, or brought by none of them: known either way.
+        $other = $script:Standard.Clone(); $other.Remove('capabilityStatus')
+        (& $script:Facts (& $script:Defaults 'sd-unstated-other' @{ isEnabled = $false } @($script:Premium, $silent, $other))).notApplicable['ID-060'] | Should -Match 'Entra ID P1'
+        $f = & $script:Facts (& $script:Defaults 'sd-unstated-none' @{ isEnabled = $false } @($other))
+        $f.notApplicable.Contains('ID-060') -or $f.notEvaluated.Contains('ID-060') | Should -BeFalse -Because 'on or suspended, it brings no Entra ID P1'
+    }
+
     It 'has no answer when whether the tenant has Entra ID P1 is not known, or the policy does not say whether it is on' {
         (& $script:Facts (& $script:Defaults 'sd-nolic' @{ isEnabled = $false })).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'
         (& $script:Facts (& $script:Defaults 'sd-noskus' @{ isEnabled = $true } @())).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'

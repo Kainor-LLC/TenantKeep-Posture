@@ -3,7 +3,7 @@ function Get-PostureGovernanceFact {
     <#
     .SYNOPSIS
         Fact provider for the governance domain (spec 4.8): inactive members, access reviews on roles and guests,
-        access packages, lifecycle workflows, PIM for Groups, the SSO protocol mix, SAML certificate expiry,
+        access packages and their policies, lifecycle workflows, PIM for Groups, the SSO protocol mix, SAML certificate expiry,
         administrative units, application owners and an HR-driven provisioning connector.
     .DESCRIPTION
         Reads 06-users-summary, 07-groups, 10-service-principals and the gov-* files. Thresholds read:
@@ -35,6 +35,8 @@ function Get-PostureGovernanceFact {
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $pct = { param($n, $d) if ($null -eq $n -or $null -eq $d) { $null } elseif ($d -le 0) { 0 } else { [Math]::Round(100.0 * $n / $d, 1) } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
+    $partial = @{}
     $missing = { param([string[]] $Ids, [string] $File, [string] $Scope) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Entra collector; needs $Scope; check errors.txt)." } }
 
     $users = & $load '06-users-summary'
@@ -65,6 +67,151 @@ function Get-PostureGovernanceFact {
     if ($null -eq $ap) { & $missing @('GV-004') 'gov-02-access-packages-summary' 'EntitlementManagement.Read.All' }
     else { $facts.accessPackages = Get-PostureNumber $ap 'Packages'; $facts.accessPackageCatalogs = Get-PostureNumber $ap 'Catalogs'; $facts.connectedOrganizations = Get-PostureNumber $ap 'ConnectedOrganizations' }
 
+    # GV-013 (Zero Trust 21929): every policy that lets guests ask for an access package ends their access, by a date or
+    # by a repeating review. The policies that reach guests are those for connected organisations and for everyone
+    # outside, and for all directory users, guests included, which Microsoft's test may leave out (verify). As in
+    # Microsoft's test a policy nobody can ask through is not judged. Stricter than it on the expiration: only a date or
+    # a number of days counts, not a kind Microsoft has not documented. A policy that lacks a part the answer turns on
+    # leaves the check with no answer, unless another policy already fails it.
+    $reach = 'specificConnectedOrganizationUsers', 'allConfiguredConnectedOrganizationUsers', 'allExternalUsers', 'allDirectoryUsers'
+    $inside = 'notSpecified', 'specificDirectoryUsers', 'specificDirectoryServicePrincipals', 'allMemberUsers', 'allDirectoryServicePrincipals', 'allDirectoryAgentIdentities'
+    $packageState = @{ external = 0; unknown = 0 }; $open = [System.Collections.Generic.List[object]]::new()
+    $havePolicies = Read-PostureEvidenceJsonRow -Folder $Evidence -Name 'gov-02-assignment-policies' -OnRow {
+        param($p)
+        $target = [string](Get-PostureValue $p 'AllowedTargetScope'); $asks = Get-PostureValue $p 'RequestsAllowed'
+        if ($target -in $inside -or ($asks -is [bool] -and -not $asks)) { return }
+        # There and null is Microsoft's null: no expiration, no reviews, no repeat. Not there is not known.
+        $expires = $(if (-not (Test-PostureValuePresent $p 'ExpirationType')) { $null } else { [string](Get-PostureValue $p 'ExpirationType') -in 'afterDateTime', 'afterDuration' })
+        $reviewed = $(
+            if (-not (Test-PostureValuePresent $p 'ReviewEnabled')) { $null }
+            elseif ((Get-PostureValue $p 'ReviewEnabled') -ne $true) { $false }
+            elseif (-not (Test-PostureValuePresent $p 'ReviewRecurrence')) { $null }
+            else { [bool](Get-PostureValue $p 'ReviewRecurrence') })
+        $judged = $target -in $reach -and $asks -is [bool]
+        if ($judged) { $packageState.external++ }
+        if ($expires -eq $true -or $reviewed -eq $true) { return }
+        if (-not $judged -or $null -eq $expires -or $null -eq $reviewed) { $packageState.unknown++; return }
+        $package = [string](Get-PostureValue $p 'AccessPackageName')
+        $open.Add([ordered]@{ name = "$(if ($package) { "$package`: " })$([string](Get-PostureValue $p 'DisplayName'))"; detail = 'guests can ask for access through this policy, which has no expiration and no repeating review' })
+    }
+    if (-not $havePolicies) { & $missing @('GV-013') 'gov-02-assignment-policies' 'EntitlementManagement.Read.All' }
+    else {
+        $facts.guestPackagePolicies = $packageState.external
+        $facts.guestPackagePoliciesOpenEnded = $(if ($open.Count -gt 0 -or $packageState.unknown -eq 0) { $open.Count } else { $null })
+        $affected.guestPackagePoliciesOpenEnded = @($open | Sort-Object { $_.name })
+        if ($open.Count -eq 0 -and $packageState.unknown -gt 0) { $notEvaluated['GV-013'] = "$($packageState.unknown) access package polic$(if ($packageState.unknown -eq 1) { 'y does' } else { 'ies do' }) not say who can ask, whether access expires or whether it is reviewed (gov-02-assignment-policies.json)." }
+    }
+
+    # Access package upkeep (Maester's MT.1107, MT.1109 and MT.1110): no package, catalog or policy names a group that is
+    # gone (GV-015), the approvers a policy names can answer (GV-016), and no catalog holds a resource that none of its
+    # packages hands out (GV-017). The approvers are a row per policy, with counts; the resources are one document with
+    # the packages and the catalogs. A part that was not read leaves the answer open unless another part already fails.
+    $again = "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+    $gonePlaces = [System.Collections.Generic.List[object]]::new(); $goneUnknown = 0
+    $broken = [System.Collections.Generic.List[object]]::new(); $brokenState = @{ unknown = 0; required = 0; goneUnknown = 0 }
+    $haveApprovers = Read-PostureEvidenceJsonRow -Folder $Evidence -Name 'gov-02-package-approvers' -OnRow {
+        param($p)
+        $package = [string](Get-PostureValue $p 'AccessPackageName'); $name = "$(if ($package) { "$package`: " })$([string](Get-PostureValue $p 'PolicyName'))"
+        $n = @{
+            bare = Get-PostureNumber $p 'StagesWithoutApprover'; noId = Get-PostureNumber $p 'WithoutId'; gone = Get-PostureNumber $p 'PeopleGone'; off = Get-PostureNumber $p 'PeopleOff'
+            lostGroups = Get-PostureNumber $p 'GroupsGone'; hollow = Get-PostureNumber $p 'GroupsEmpty'; unread = Get-PostureNumber $p 'NotRead'; steps = Get-PostureNumber $p 'Stages'
+        }
+        if ($n.lostGroups -gt 0) { $gonePlaces.Add([ordered]@{ name = $name; detail = "$($n.lostGroups) approver group(s) no longer exist" }) }
+        elseif ($null -eq $n.lostGroups -or $null -eq $n.unread -or $n.unread -gt 0) { $brokenState.goneUnknown++ }
+        # Only a policy that asks for approval is held up by its approvers.
+        $required = Get-PostureValue $p 'ApprovalRequired'
+        if ($required -is [bool] -and -not $required) { return }
+        if ($required -is [bool]) { $brokenState.required++ }
+        $why = @(
+            $(if ($n.steps -eq 0 -and $null -ne $n.steps) { 'approval is required and no stage is set' })
+            $(if ($n.bare -gt 0) { "$($n.bare) stage(s) with no approver" })
+            $(if ($n.noId -gt 0) { "$($n.noId) approver(s) with no id" })
+            $(if ($n.gone -gt 0) { "$($n.gone) approver(s) no longer exist" })
+            $(if ($n.off -gt 0) { "$($n.off) approver(s) with a disabled account" })
+            $(if ($n.lostGroups -gt 0) { "$($n.lostGroups) approver group(s) no longer exist" })
+            $(if ($n.hollow -gt 0) { "$($n.hollow) approver group(s) with no members" })
+        ) | Where-Object { $_ }
+        if (@($why).Count -gt 0 -and $required -is [bool]) { $broken.Add([ordered]@{ name = $name; detail = (@($why) -join ', ') }); return }
+        if ($required -isnot [bool] -or @($n.get_Values() | Where-Object { $null -eq $_ }).Count -gt 0 -or $n.unread -gt 0) { $brokenState.unknown++ }
+    }
+    if (-not $haveApprovers) { & $missing @('GV-015', 'GV-016') 'gov-02-package-approvers' 'EntitlementManagement.Read.All' }
+    else {
+        $facts.packagePoliciesWithApproval = $brokenState.required
+        $facts.packagePoliciesWithBrokenApproval = $broken.Count
+        $affected.packagePoliciesWithBrokenApproval = @($broken | Sort-Object { $_.name })
+        if ($brokenState.unknown -gt 0) {
+            $said = "$($brokenState.unknown) access package polic$(if ($brokenState.unknown -eq 1) { 'y does' } else { 'ies do' }) not say whether approval is required, or name an approver that could not be read (gov-02-package-approvers.json)"
+            $partial['GV-016'] = @{ note = "Judged on the others; $said."; noAnswer = "$said. $again" }
+        }
+    }
+    $held = & $load 'gov-02-catalog-resources'
+    if ($null -eq $held) { & $missing @('GV-015', 'GV-017') 'gov-02-catalog-resources' 'EntitlementManagement.Read.All' }
+    elseif (-not (Test-PostureValuePresent $held 'Packages') -or -not (Test-PostureValuePresent $held 'Catalogs')) { foreach ($id in 'GV-015', 'GV-017') { $notEvaluated[$id] = "gov-02-catalog-resources.json does not say what the access packages or the catalogs hold. $again" } }
+    else {
+        $packageRows = @(& $rows (Get-PostureValue $held 'Packages')); $catalogRows = @(& $rows (Get-PostureValue $held 'Catalogs'))
+        $readWhole = { param($o) (Get-PostureValue $o 'Read') -eq $true -and (Test-PostureValuePresent $o 'Resources') }
+        foreach ($set in @(@{ rows = $packageRows; kind = 'access package' }, @{ rows = $catalogRows; kind = 'catalog' })) {
+            foreach ($o in $set.rows) {
+                if (-not (& $readWhole $o)) { $goneUnknown++; continue }
+                $gone = 0; $open = $false
+                foreach ($r in @(& $rows (Get-PostureValue $o 'Resources'))) {
+                    $system = [string](Get-PostureValue $r 'OriginSystem')
+                    # There and empty is a resource Microsoft gave no origin id, which is no group to look for.
+                    if (-not $system -or -not (Test-PostureValuePresent $r 'OriginId')) { $open = $true; continue }
+                    if ($system -ne 'AadGroup' -or -not [string](Get-PostureValue $r 'OriginId')) { continue }
+                    $there = Get-PostureValue $r 'GroupExists'
+                    if ($there -eq $false) { $gone++ } elseif ($there -ne $true) { $open = $true }
+                }
+                if ($gone -gt 0) { $gonePlaces.Add([ordered]@{ name = [string](Get-PostureValue $o 'Name'); detail = "the $($set.kind) names $gone group(s) that no longer exist" }) }
+                elseif ($open) { $goneUnknown++ }
+            }
+        }
+        # GV-017. A catalog with no package is left out, as Maester leaves it out. A resource is handed out when a package
+        # of its catalog has a scope with the resource's own origin id, which is how Maester compares them. A package that
+        # was not read, or does not say its catalog, could hand out any resource.
+        $unplaced = @($packageRows | Where-Object { -not (& $readWhole $_) -or -not [string](Get-PostureValue $_ 'CatalogId') }).Count
+        $unused = [System.Collections.Generic.List[object]]::new(); $unusedUnknown = [System.Collections.Generic.List[string]]::new()
+        foreach ($c in $catalogRows) {
+            $cid = [string](Get-PostureValue $c 'Id')
+            $own = @($packageRows | Where-Object { $cid -and [string](Get-PostureValue $_ 'CatalogId') -eq $cid })
+            if (-not $cid -or -not (& $readWhole $c)) { $unusedUnknown.Add([string](Get-PostureValue $c 'Name')); continue }
+            if ($own.Count -eq 0) { continue }
+            $used = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); $vague = $unplaced -gt 0
+            foreach ($p in $own) { foreach ($r in @(& $rows (Get-PostureValue $p 'Resources'))) { if (-not (Test-PostureValuePresent $r 'OriginId')) { $vague = $true } else { $null = $used.Add([string](Get-PostureValue $r 'OriginId')) } } }
+            foreach ($r in @(& $rows (Get-PostureValue $c 'Resources'))) {
+                # There and empty is a resource with no origin id, which Maester does not judge either.
+                if (-not (Test-PostureValuePresent $r 'OriginId')) { $vague = $true; continue }
+                $origin = [string](Get-PostureValue $r 'OriginId')
+                if (-not $origin -or $used.Contains($origin)) { continue }
+                if ($vague) { $unusedUnknown.Add([string](Get-PostureValue $c 'Name')) }
+                else { $unused.Add([ordered]@{ name = "$([string](Get-PostureValue $c 'Name')): $([string](Get-PostureValue $r 'DisplayName'))"; detail = "in the catalog, in none of its $($own.Count) access package(s)" }) }
+            }
+            if ($vague) { $unusedUnknown.Add([string](Get-PostureValue $c 'Name')) }
+        }
+        # Whether a package that says no catalog is a catalog's only one is not known either.
+        if ($unplaced -gt 0 -and $catalogRows.Count -gt 0) { $unusedUnknown.Add('') }
+        $facts.catalogResourcesUnused = $unused.Count
+        $affected.catalogResourcesUnused = @($unused | Sort-Object { $_.name })
+        # Graph lists a catalog's SharePoint sites only to a signed-in person, so a run by an application has not seen them.
+        if ($unusedUnknown.Count -gt 0) {
+            $said = 'what some access packages or catalogs hold could not be read whole (gov-02-catalog-resources.json)'
+            $partial['GV-017'] = @{ note = "Judged on the others; $said."; noAnswer = "No unused resource among those that could be judged, but $said. $again" }
+        }
+        elseif ($catalogRows.Count -gt 0 -and (Get-PostureValue $held 'SharePointSitesListed') -ne $true) {
+            $said = 'Microsoft lists the SharePoint sites of a catalog only to a signed-in administrator, and this run signed in as an application or does not say'
+            $partial['GV-017'] = @{ note = "Judged without SharePoint sites: $said."; noAnswer = "No unused resource among the groups and applications, but $said, so there is no answer for the sites. Collect Entra as an administrator for one." }
+        }
+        if ($haveApprovers) {
+            $facts.accessPackageGroupsGone = $gonePlaces.Count
+            $affected.accessPackageGroupsGone = @($gonePlaces | Sort-Object { $_.name })
+            $open = $goneUnknown + $brokenState.goneUnknown
+            if ($open -gt 0) {
+                $said = "$open access package(s), catalog(s) or polic$(if ($open -eq 1) { 'y' } else { 'ies' }) could not be read whole (gov-02-catalog-resources.json and gov-02-package-approvers.json)"
+                $partial['GV-015'] = @{ note = "Judged on the others; $said."; noAnswer = "$said. $again" }
+            }
+        }
+    }
+
     # Lifecycle workflows (GV-005)
     $wf = & $load 'gov-03-lifecycle-workflows'
     if ($null -eq $wf) { & $missing @('GV-005') 'gov-03-lifecycle-workflows' 'LifecycleWorkflows.Read.All' }
@@ -74,6 +221,26 @@ function Get-PostureGovernanceFact {
         $facts.lifecycleWorkflowsEnabled = $(if ($wfKnown) { $enabled.Count } else { $null })
         $facts.joinerWorkflow = $(if ($wfKnown) { @($enabled | Where-Object { [string](Get-PostureValue $_ 'Category') -match '(?i)joiner' }).Count -gt 0 } else { $null })
         $facts.leaverWorkflow = $(if ($wfKnown) { @($enabled | Where-Object { [string](Get-PostureValue $_ 'Category') -match '(?i)leaver' }).Count -gt 0 } else { $null })
+    }
+
+    # Dynamic groups on the ended memberOf preview (GV-014). Microsoft ended it on November 3, 2026: a group with a
+    # user.memberOf or device.memberOf rule stopped updating, unless it was moved to MemberOf Next, which keeps the
+    # rule and sets the group's priority to Standard. Microsoft says High is the default, but documents on no beta group
+    # page the property or the permission that reads it (verify), so a priority that came back null is not taken for the
+    # default until that is seen live: it is as unknown as one that is not there.
+    $memberOf = & $load '07-groups-memberof'
+    if ($null -eq $memberOf) { & $missing @('GV-014') '07-groups-memberof' 'Directory.Read.All' }
+    else {
+        $memberOfRows = @(& $rows $memberOf)
+        $unsaid = @($memberOfRows | Where-Object { -not [string](Get-PostureValue $_ 'DynamicMembershipPriority') })
+        $ended = @($memberOfRows | Where-Object { [string](Get-PostureValue $_ 'DynamicMembershipPriority') -notin '', 'Standard' })
+        $facts.memberOfGroups = $memberOfRows.Count
+        $facts.memberOfGroupsNotMoved = $ended.Count
+        $affected.memberOfGroupsNotMoved = @($ended | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "uses a memberOf rule, priority $([string](Get-PostureValue $_ 'DynamicMembershipPriority'))" } } | Sort-Object { $_.name })
+        if ($unsaid.Count -gt 0) {
+            $said = "$($unsaid.Count) of the $($memberOfRows.Count) groups with a memberOf rule came back without a priority, or with an empty one (07-groups-memberof.json). The property is not documented in Microsoft's reference for a group, so an empty one is not read as the default"
+            $partial['GV-014'] = @{ note = "Judged on the groups that have one. $said."; noAnswer = "$said, and whether those groups still update is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        }
     }
 
     # PIM for Groups (GV-006)
@@ -90,7 +257,7 @@ function Get-PostureGovernanceFact {
         # How many groups the eligibility read covered: the collector's count, or 100 for evidence from before it
         # read them all. Groups it never asked about are not groups without PIM.
         $groupsRead = $(if ($null -ne (& $v $pim 'GroupsRead')) { [int](& $v $pim 'GroupsRead') } else { [Math]::Min(100, $assignable.n) })
-        if ($groupsRead -lt $assignable.n -and $facts.pimManagedGroups -eq 0) { $notEvaluated['GV-006'] = "No PIM for Groups among the $groupsRead role-assignable groups that were read; the other $($assignable.n - $groupsRead) were not read. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        if ($groupsRead -lt $assignable.n -and $facts.pimManagedGroups -eq 0) { $notEvaluated['GV-006'] = "No PIM for Groups among the $groupsRead role-assignable groups that were read; the other $($assignable.n - $groupsRead) were not read. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
 
     # Service principals: SSO mix (GV-007), SAML certificates (GV-008), owners (GV-010), HR connector (GV-011)
@@ -126,8 +293,8 @@ function Get-PostureGovernanceFact {
         $facts.samlCertsExpiringSoon = $(if ($ssoKnown -and (Test-PostureRowPresent @($apps | Where-Object { [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' }) 'SamlCertExpiry')) { $expiring.Count } else { $null })
         $affected.samlCertsExpiringSoon = @($expiring | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "SAML signing certificate expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'SamlCertExpiry')).ToString('yyyy-MM-dd'))" } })
 
-        if (@($apps | Where-Object { $_.Contains('OwnerCount') }).Count -eq 0 -and $apps.Count -gt 0) { $notEvaluated['GV-010'] = '10-service-principals.json predates the owner count; collect again.' }
-        elseif (-not $listed -or -not (Test-PostureRowValue $apps 'OwnerCount')) { $notEvaluated['GV-010'] = 'A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        if (@($apps | Where-Object { $_.Contains('OwnerCount') }).Count -eq 0 -and $apps.Count -gt 0) { $notEvaluated['GV-010'] = "10-service-principals.json does not say how many owners any application has: it predates the owner count, or Graph sent the service principals without their owners. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (-not $listed -or -not (Test-PostureRowValue $apps 'OwnerCount')) { $notEvaluated['GV-010'] = "A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has (Graph may have sent it without its owners). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
             $ownerless = @($apps | Where-Object { [int](Get-PostureValue $_ 'OwnerCount') -eq 0 })
             $facts.enterpriseAppsWithoutOwner = $ownerless.Count
@@ -143,5 +310,5 @@ function Get-PostureGovernanceFact {
     if ($null -eq $aus) { & $missing @('GV-009') 'gov-05-administrative-units' 'AdministrativeUnit.Read.All' }
     else { $facts.administrativeUnits = @(& $rows $aus).Count }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; evidence = @('06-users-summary.json', '10-service-principals.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; partial = $partial; evidence = @('06-users-summary.json', '10-service-principals.json') }
 }

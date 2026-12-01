@@ -215,7 +215,7 @@ Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
 
 Describe 'The Company Portal carries the organisation''s name or privacy statement (UX-025)' {
     # Maester's MT.1101: the default Intune branding profile has an organisation name or a privacy statement link, or
-    # there is more than one branding profile.
+    # there is more than one branding profile. The check also asks that one of them is not blank.
     BeforeAll {
         $script:Branding = {
             param($Profiles)
@@ -229,13 +229,16 @@ Describe 'The Company Portal carries the organisation''s name or privacy stateme
     }
 
     It 'gives <Status> when <What>' -ForEach @(
-        @{ What = 'the default profile has the organisation name'; Status = 'pass'; Name = $true; Url = $false; Extra = $false }
-        @{ What = 'the default profile has the privacy statement link'; Status = 'pass'; Name = $false; Url = $true; Extra = $false }
-        @{ What = 'the default profile has neither, but another profile exists'; Status = 'pass'; Name = $false; Url = $false; Extra = $true }
-        @{ What = 'the default profile has neither and is the only one'; Status = 'fail'; Name = $false; Url = $false; Extra = $false }
+        @{ What = 'the default profile has the organisation name'; Status = 'pass'; Name = $true; Url = $false; Extra = $null }
+        @{ What = 'the default profile has the privacy statement link'; Status = 'pass'; Name = $false; Url = $true; Extra = $null }
+        @{ What = 'the default profile is blank and another has the organisation name'; Status = 'pass'; Name = $false; Url = $false; Extra = @{ HasDisplayName = $true } }
+        @{ What = 'the default profile is blank and another has the privacy statement link'; Status = 'pass'; Name = $false; Url = $false; Extra = @{ HasPrivacyUrl = $true } }
+        @{ What = 'the default profile has the name and the other is blank'; Status = 'pass'; Name = $true; Url = $false; Extra = @{} }
+        @{ What = 'two profiles exist and both are blank'; Status = 'fail'; Name = $false; Url = $false; Extra = @{} }
+        @{ What = 'the default profile has neither and is the only one'; Status = 'fail'; Name = $false; Url = $false; Extra = $null }
     ) {
         $p = $script:Default.Clone(); $p.HasDisplayName = $Name; $p.HasPrivacyUrl = $Url
-        $list = @($p); if ($Extra) { $list += @{ Id = 'b1'; ProfileName = 'Sales'; IsDefault = $false; HasDisplayName = $false; HasPrivacyUrl = $false } }
+        $list = @($p); if ($null -ne $Extra) { $other = @{ Id = 'b1'; ProfileName = 'Sales'; IsDefault = $false; HasDisplayName = $false; HasPrivacyUrl = $false }; foreach ($k in $Extra.get_Keys()) { $other[$k] = $Extra[$k] }; $list += $other }
         $r = & $script:Branding $list
         $r.status | Should -Be $Status -Because $r.reason
     }
@@ -244,6 +247,18 @@ Describe 'The Company Portal carries the organisation''s name or privacy stateme
         (& $script:Branding @()).status | Should -Be 'fail'
         $p = $script:Default.Clone(); $p.IsDefault = $false; $p.HasDisplayName = $true
         (& $script:Branding @($p)).status | Should -Be 'fail' -Because 'Maester reads the default profile, and with one profile there is no other'
+    }
+
+    It 'takes a property that was not sent on one of several profiles as unknown, not blank' {
+        $other = @{ Id = 'b1'; ProfileName = 'Sales'; IsDefault = $false; HasDisplayName = $false; HasPrivacyUrl = $false }
+        foreach ($gone in 'HasDisplayName', 'HasPrivacyUrl') {
+            $p = $other.Clone(); $p.Remove($gone)
+            (& $script:Branding @($script:Default, $p)).status | Should -Be 'notEvaluated' -Because "$gone was not sent"
+        }
+        $named = $other.Clone(); $named.HasDisplayName = $true; $named.Remove('HasPrivacyUrl')
+        (& $script:Branding @($script:Default, $named)).status | Should -Be 'pass' -Because 'one profile that is not blank is enough'
+        $noKind = $other.Clone(); $noKind.Remove('IsDefault'); $noKind.HasDisplayName = $true
+        (& $script:Branding @($script:Default, $noKind)).status | Should -Be 'pass' -Because 'with two profiles Maester passes whichever is the default'
     }
 
     It 'has no answer when the file was not collected, or the one profile does not say what Maester reads' {

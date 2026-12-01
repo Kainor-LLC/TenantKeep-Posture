@@ -6,7 +6,7 @@ function Get-PostureHybridFact {
         federation, Connect Health) and the Active Directory side from the ad-* files the Windows collector wrote.
     .DESCRIPTION
         Thresholds read: maxDomainAdmins, maxKrbtgtAgeDays, maxAdminPasswordAgeDays, minLapsPct, minPasswordLength,
-        maxSsoKeyAgeDays. The AD files come from collectors/windows/Get-ADBaseline.ps1, brought into the evidence
+        maxSsoKeyAgeDays, maxComputerInactiveDays. The AD files come from collectors/windows/Get-ADBaseline.ps1, brought into the evidence
         folder; without them the AD checks are not evaluated and say so.
     #>
     [CmdletBinding()]
@@ -18,7 +18,7 @@ function Get-PostureHybridFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxDomainAdmins = 5; maxKrbtgtAgeDays = 180; maxAdminPasswordAgeDays = 365; minLapsPct = 95; minPasswordLength = 14; maxSsoKeyAgeDays = 30; minCloudManagedGroupPct = 50 }
+    $t = @{ maxDomainAdmins = 5; maxKrbtgtAgeDays = 180; maxAdminPasswordAgeDays = 365; minLapsPct = 95; minPasswordLength = 14; maxSsoKeyAgeDays = 30; maxComputerInactiveDays = 180; minCloudManagedGroupPct = 50 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -49,13 +49,17 @@ function Get-PostureHybridFact {
     if ($null -eq $sync -and $null -eq $forest) { return @{ available = $false; reason = 'No hybrid evidence: neither the Entra sync features nor the ad-* files from the Windows collector are in the folder.' } }
 
     # Entra side (HY-001 to HY-004)
-    if ($null -eq $sync -or @(& $rows $sync).Count -eq 0) { foreach ($id in 'HY-001', 'HY-002') { $notEvaluated[$id] = '01-onprem-sync-features.json is empty or missing (OnPremDirectorySynchronization.Read.All); the tenant may not be synced.' } }
+    if ($null -eq $sync -or @(& $rows $sync).Count -eq 0) { foreach ($id in 'HY-001', 'HY-002', 'HY-039') { $notEvaluated[$id] = '01-onprem-sync-features.json is empty or missing (OnPremDirectorySynchronization.Read.All); the tenant may not be synced.' } }
     else {
         $s1 = @(& $rows $sync)[0]
         $facts.passwordHashSync = & $flag $s1 'features.passwordSyncEnabled'
         $facts.blockSoftMatch = & $flag $s1 'features.blockSoftMatchEnabled'
         $facts.blockHardMatchTakeover = & $flag $s1 'features.blockCloudObjectTakeoverThroughHardMatchEnabled'
         $facts.passwordWriteback = & $flag $s1 'features.passwordWritebackEnabled'
+        # HY-039 (Maester MT.1183): the bypass that lets a sync write over an onPremisesObjectIdentifier already set.
+        # Maester reads it at beta and Microsoft lists it at v1.0 too, which is what the collector reads (verify that a
+        # live v1.0 answer carries it: without it there is no answer).
+        $facts.objectIdentifierUpdatesAllowed = & $flag $s1 'features.allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled'
     }
     if ($null -eq $domains) { $notEvaluated['HY-003'] = '01-domains.json was not collected (Entra collector).' }
     else { $facts.federatedDomains = & $count (& $rows $domains) 'AuthenticationType' { [string](Get-PostureValue $_ 'AuthenticationType') -eq 'Federated' } }
@@ -64,6 +68,50 @@ function Get-PostureHybridFact {
         # The collector writes ActiveAlerts empty for a service with none found; not there is no answer.
         $h = @(& $rows $health); $facts.connectHealthServices = $h.Count
         $facts.connectHealthActiveAlerts = $(if (Test-PostureRowPresent $h 'ActiveAlerts') { [int](@($h | ForEach-Object { [int]$(if ($null -ne (Get-PostureValue $_ 'ActiveAlerts')) { (Get-PostureValue $_ 'ActiveAlerts') } else { 0 }) }) | Measure-Object -Sum).Sum } else { $null })
+    }
+
+    # HY-038 (Maester MT.1147): a synced user that is krbtgt_AzureAD by any of five names, among the synced users whose
+    # name starts with krbtgt. Graph sends a name the user does not have as null, which is no match; a name that is not
+    # in the row could be the one.
+    $krb = & $load '01-krbtgt-azuread-synced'
+    if ($null -eq $krb) { $notEvaluated['HY-038'] = "01-krbtgt-azuread-synced.json was not collected: the Entra collector reads it on tenants that sync from a domain ($(Get-PostureResumeCommand -Collector Entra))." }
+    else {
+        $krbRows = @(& $rows $krb)
+        $named = @($krbRows | Where-Object {
+                @((Get-PostureText $_ 'DisplayName'), (Get-PostureText $_ 'MailNickname'), (Get-PostureText $_ 'OnPremisesSamAccountName')) -contains 'krbtgt_AzureAD' -or
+                ([string](Get-PostureText $_ 'UserPrincipalName') -split '@')[0] -eq 'krbtgt_AzureAD' -or [string](Get-PostureText $_ 'OnPremisesDistinguishedName') -match '(?i)(^|,)CN=krbtgt_AzureAD,'
+            })
+        $facts.syncedKrbtgtAzureAd = $(if ($named.Count -gt 0) { $named.Count } elseif (Test-PostureRowPresent $krbRows 'DisplayName', 'MailNickname', 'OnPremisesSamAccountName', 'UserPrincipalName', 'OnPremisesDistinguishedName') { 0 } else { $null })
+        $affected.syncedKrbtgtAzureAd = @($named | ForEach-Object { [ordered]@{ name = [string]@(@((Get-PostureValue $_ 'UserPrincipalName'), (Get-PostureValue $_ 'DisplayName'), (Get-PostureValue $_ 'Id')) | Where-Object { $_ })[0]; detail = "synced from $([string](Get-PostureValue $_ 'OnPremisesDistinguishedName'))" } })
+    }
+
+    # HY-035 (Zero Trust 24570): an enabled user account that holds a directory synchronization role now is what an older
+    # Entra Connect signs in as. By role id: built-in roles keep their template id. Microsoft's test reads the first of
+    # the two; the second is the role Microsoft made beside it (verify who holds it), as CA-033 reads both. Whether an
+    # account is on is in the user list, looked up a row at a time; a disabled account does not count.
+    $syncRoleIds = @('d29b2b05-8046-44ba-8758-1e26182fcf32', 'a92aed5d-d78a-4d16-b381-09adb37eb3b0')
+    $assignments = & $load '04-role-assignments-active'
+    if ($null -ne $assignments) {
+        $facts.enabledSyncUsers = $null
+        $assigned = @(& $rows $assignments)
+        $inRole = @($assigned | Where-Object { [string](Get-PostureValue $_ 'RoleDefinitionId') -in $syncRoleIds })
+        $unclear = @($assigned | Where-Object { -not (Test-PostureRowValue $_ 'RoleDefinitionId') }).Count + @($inRole | Where-Object { -not (Test-PostureRowValue $_ 'PrincipalType', 'PrincipalId') }).Count
+        $syncUsers = [ordered]@{}
+        foreach ($x in @($inRole | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'user' -and (Get-PostureValue $_ 'PrincipalId') })) { $syncUsers[[string](Get-PostureValue $x 'PrincipalId')] = $x }
+        $accounts = $(if ($syncUsers.get_Count() -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value @($syncUsers.get_Keys()) })
+        $on = [System.Collections.Generic.List[object]]::new(); $unknown = [System.Collections.Generic.List[string]]::new()
+        foreach ($id in @($syncUsers.get_Keys())) {
+            $shown = [string]@(@((Get-PostureValue $syncUsers[$id] 'PrincipalUpn'), (Get-PostureValue $syncUsers[$id] 'PrincipalName'), $id) | Where-Object { $_ })[0]
+            $enabled = $(if ($null -ne $accounts -and $accounts.ContainsKey($id)) { Get-PostureFlag $accounts[$id] 'AccountEnabled' })
+            if ($enabled -eq $true) { $on.Add([ordered]@{ name = $shown; detail = "enabled user account, $([string](Get-PostureValue $syncUsers[$id] 'Role'))" }) }
+            elseif ($null -eq $enabled) { $unknown.Add($shown) }
+        }
+        $affected.enabledSyncUsers = $on.ToArray()
+        if ($on.Count -gt 0) { $facts.enabledSyncUsers = $on.Count }
+        elseif ($assigned.Count -eq 0) { $notEvaluated['HY-035'] = "04-role-assignments-active.json is empty, and every tenant has a role assignment, so it was not read whole. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($unclear -gt 0) { $notEvaluated['HY-035'] = "$unclear row(s) of the role assignments do not say which role they assign or what holds it, so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($unknown.Count -gt 0) { $notEvaluated['HY-035'] = "Whether $($unknown -join ', ') is turned on is not known: 06-users.json does not say. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        else { $facts.enabledSyncUsers = 0 }
     }
 
     # HY-032 and HY-033: groups managed in AD or in Entra. A group synced from AD is changed in AD, so whoever can edit it
@@ -94,19 +142,19 @@ function Get-PostureHybridFact {
         elseif ($source -eq 'EntraFromAD') { $gs.fromAd++ }
     }
     if (-not $haveGroups) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = '07-groups was not collected (the Entra collector).' } }
-    elseif ($gs.vague -gt 0) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = "$($gs.vague) row(s) of 07-groups do not say whether the group is synced from AD. Collect Entra again (Resume-PostureRun -Collector Entra)." } }
+    elseif ($gs.vague -gt 0) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = "$($gs.vague) row(s) of 07-groups do not say whether the group is synced from AD. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         if ($null -eq $pol) { $notEvaluated['HY-032'] = 'policies.json (the Conditional Access snapshot) is not in the folder, so the groups the policies use are unknown.' }
         else { $facts.syncedAccessGroups = $gs.access; $affected.syncedAccessGroups = @($accessGroups); $affectedCounts.syncedAccessGroups = $gs.access }
         $facts.syncedGroups = $gs.synced
-        if (-not $gs.withSource -and $gs.synced -gt 0) { $notEvaluated['HY-033'] = '07-groups was collected before TenantKeep read where groups are managed. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        if (-not $gs.withSource -and $gs.synced -gt 0) { $notEvaluated['HY-033'] = "07-groups was collected before TenantKeep read where groups are managed. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else { $facts.groupsManagedInEntraFromAd = $gs.fromAd; $facts.cloudManagedGroupPct = $(if (($gs.synced + $gs.fromAd) -gt 0) { & $pct $gs.fromAd ($gs.synced + $gs.fromAd) } else { 100 }) }
     }
     $usersSummary = & $load '06-users-summary'
     if ($usersSummary) { $facts.syncedUsers = [int](& $v $usersSummary 'Synced'); $facts.usersManagedInEntraFromAd = [int](& $v $usersSummary 'EntraManagedFromAd'); $facts.cloudOnlyMembers = [int](& $v $usersSummary 'CloudOnlyMembers') }
 
     # AD side
-    $adIds = @('HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-023', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-029')
+    $adIds = @('HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-023', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-029', 'HY-037', 'HY-040', 'HY-041', 'HY-042', 'HY-043')
     # HY-034: the health issues Defender for Identity has open (a sensor that stopped, a domain controller with
     # no sensor, a service account that cannot read). Read through Graph on tenants that sync from a domain.
     $mdi = & $load '13-mdi-health-issues'
@@ -119,6 +167,46 @@ function Get-PostureHybridFact {
                 $where = @(([string](& $v $_ 'Sensors')) -split ';' | Where-Object { $_ })
                 [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "$([string](& $v $_ 'Severity')) severity$(if ($since) { ", open since $($since.ToString('yyyy-MM-dd'))" })$(if ($where.Count -gt 0) { "; $(@($where | Select-Object -First 3) -join ', ')$(if ($where.Count -gt 3) { " and $($where.Count - 3) more" })" })" }
             })
+    }
+
+    # HY-036: every Defender for Identity sensor running, current and healthy, with one on a domain controller (Zero
+    # Trust 41002 for domain controllers, 41003 for AD FS, AD CS and Entra Connect servers). Each of the four things a
+    # sensor says about itself is well, at fault, or neither (a state that passes, or one Graph does not name yet). A
+    # server is named only as the name of an affected row, which a share copy hides: never in a detail or a reason.
+    $sensorFile = & $load '13-mdi-sensors'
+    if ($null -eq $sensorFile) { $notEvaluated['HY-036'] = "13-mdi-sensors.json was not collected: the Entra collector reads it on tenants that sync from a domain (needs SecurityIdentitiesSensors.Read.All, Security Reader, and Defender for Identity in the tenant). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+    else {
+        $sensors = @(& $rows $sensorFile)
+        $says = { param($s, [string] $p) if (Test-PostureRowValue $s $p) { [string](& $v $s $p) } else { '' } }
+        $judge = { param([string] $Value, [string[]] $Well, [string[]] $Passing) if ($Value -in $Well) { $true } elseif (-not $Value -or $Value -eq 'unknownFutureValue' -or $Value -in $Passing) { $null } else { $false } }
+        $atFault = [System.Collections.Generic.List[object]]::new(); $unsettled = 0
+        $onDc = 0; $kindUnknown = 0
+        foreach ($s in $sensors) {
+            $name = & $says $s 'DisplayName'; $kind = & $says $s 'SensorType'
+            if ($kind -in 'domainControllerIntegrated', 'domainControllerStandalone') { $onDc++ } elseif (-not $kind -or $kind -eq 'unknownFutureValue') { $kindUnknown++ }
+            $open = Get-PostureNumber $s 'OpenHealthIssuesCount'
+            $answers = [ordered]@{
+                deploymentState = (& $judge (& $says $s 'DeploymentStatus') @('upToDate') @('updating', 'syncing'))
+                serviceState    = (& $judge (& $says $s 'ServiceStatus') @('running') @('starting', 'onboarding', 'unknown'))
+                healthState     = (& $judge (& $says $s 'HealthStatus') @('healthy') @())
+                issuesClear     = $(if ($null -eq $open) { $null } else { $open -eq 0 })
+            }
+            $bad = @(if ($answers.deploymentState -eq $false) { "deployment $(& $says $s 'DeploymentStatus')" }
+                if ($answers.serviceState -eq $false) { "service $(& $says $s 'ServiceStatus')" }
+                if ($answers.healthState -eq $false) { "health $(& $says $s 'HealthStatus')" }
+                if ($answers.issuesClear -eq $false) { "$open open health issue(s)" })
+            if ($bad.Count -gt 0) { $atFault.Add([ordered]@{ name = $name; detail = "$($kind): $($bad -join ', ')" }) }
+            elseif (@($answers.get_Values() | Where-Object { $null -eq $_ }).Count -gt 0) { $unsettled++ }
+        }
+        $onDcKnown = $onDc -gt 0 -or $kindUnknown -eq 0
+        $facts.mdiDomainControllerSensors = $(if ($sensors.Count -gt 0 -and $onDcKnown) { $onDc } else { $null })
+        $facts.mdiSensorsAtFault = $(if ($atFault.Count -gt 0) { $atFault.Count } elseif ($sensors.Count -eq 0 -or $unsettled -gt 0) { $null } else { 0 })
+        $affected.mdiSensorsAtFault = @(@($atFault | Sort-Object { [string]$_.name }) + @(if ($facts.mdiDomainControllerSensors -eq 0) { [ordered]@{ name = 'Domain controllers'; detail = 'no sensor is registered on a domain controller' } }))
+        if ($sensors.Count -eq 0) { $notEvaluated['HY-036'] = 'Defender for Identity lists no sensor. Either it is not set up in this tenant, or the sensors were installed within the last day and are not listed yet.' }
+        elseif ($atFault.Count -eq 0 -and $facts.mdiDomainControllerSensors -ne 0) {
+            if ($unsettled -gt 0) { $notEvaluated['HY-036'] = "$unsettled sensor(s) are updating, starting or do not say how they are. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            elseif (-not $onDcKnown) { $notEvaluated['HY-036'] = "$kindUnknown sensor(s) do not say what kind of server they are on, so whether one is on a domain controller is not known." }
+        }
     }
 
     if ($null -eq $forest) { & $adMissing $adIds 'ad-01-forest-domain'; return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; evidence = @('01-onprem-sync-features.json') } }
@@ -139,6 +227,28 @@ function Get-PostureHybridFact {
     $dcs = & $load 'ad-02-domain-controllers'
     if ($null -eq $dcs) { & $adMissing @('HY-022') 'ad-02-domain-controllers' }
     else { $d = @(& $rows $dcs); $facts.domainControllers = $d.Count; $unsupported = @($d | Where-Object { (Get-PostureValue $_ 'Supported') -ne $true }); $facts.domainControllersUnsupported = $(if (Test-PostureRowValue $d 'Supported') { $unsupported.Count } else { $null }); $affected.domainControllersUnsupported = @($unsupported | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = [string](Get-PostureValue $_ 'OperatingSystem') } }) }
+
+    # HY-040 and HY-041 (Maester AD-DC-02, AD-DC-04): the SMB server settings of each domain controller. The collector
+    # writes a row for every one; Read is false, and the settings empty, for one that could not be read over WinRM. A
+    # setting seen wrong on one is a finding; nothing wrong with one not read is no answer.
+    $smb = & $load 'ad-02-dc-smb'
+    if ($null -eq $smb) { & $adMissing @('HY-040', 'HY-041') 'ad-02-dc-smb' }
+    else {
+        $smbRows = @(& $rows $smb)
+        $smbDetail = { param($o) @($(if ((& $flag $o 'EnableSecuritySignature') -eq $false) { 'signing is not enabled' }), $(if ((& $flag $o 'RequireSecuritySignature') -eq $false) { 'signing is not required' }) | Where-Object { $_ }) -join ', ' }
+        $smb1 = @($smbRows | Where-Object { (& $flag $_ 'EnableSMB1Protocol') -eq $true })
+        $unsigned = @($smbRows | Where-Object { (& $flag $_ 'EnableSecuritySignature') -eq $false -or (& $flag $_ 'RequireSecuritySignature') -eq $false })
+        $facts.domainControllersWithSmb1 = $(if ($smb1.Count -gt 0) { $smb1.Count } elseif ($smbRows.Count -gt 0 -and @($smbRows | Where-Object { $null -eq (& $flag $_ 'EnableSMB1Protocol') }).Count -eq 0) { 0 } else { $null })
+        $facts.domainControllersWithoutSigning = $(if ($unsigned.Count -gt 0) { $unsigned.Count } elseif ($smbRows.Count -gt 0 -and @($smbRows | Where-Object { $null -eq (& $flag $_ 'EnableSecuritySignature') -or $null -eq (& $flag $_ 'RequireSecuritySignature') }).Count -eq 0) { 0 } else { $null })
+        $affected.domainControllersWithSmb1 = @($smb1 | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'SMB 1 is on' } })
+        $affected.domainControllersWithoutSigning = @($unsigned | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = (& $smbDetail $_) } })
+        $unread = @($smbRows | Where-Object { (& $flag $_ 'Read') -eq $false } | ForEach-Object { [string](Get-PostureValue $_ 'Name') })
+        $why = $(if ($smbRows.Count -eq 0) { 'ad-02-dc-smb.json lists no domain controller, and every domain has one.' }
+            elseif ($unread.Count -gt 0) { "The SMB settings of $($unread -join ', ') could not be read when Active Directory was collected (errors.txt says why). Reading them takes an account that is an administrator of the domain controllers, over WinRM. Run Get-ADBaseline.ps1 again with one and bring the result in with Import-PostureEvidence." }
+            else { 'ad-02-dc-smb.json does not say how every domain controller is set.' })
+        if ($null -eq $facts.domainControllersWithSmb1) { $notEvaluated['HY-040'] = $why }
+        if ($null -eq $facts.domainControllersWithoutSigning) { $notEvaluated['HY-041'] = $why }
+    }
 
     $groups = & $load 'ad-03-privileged-groups'
     if ($null -eq $groups) { & $adMissing @('HY-010', 'HY-011', 'HY-012') 'ad-03-privileged-groups' }
@@ -179,11 +289,15 @@ function Get-PostureHybridFact {
     }
 
     $builtin = & $load 'ad-04-builtin-accounts'
-    if ($null -eq $builtin) { & $adMissing @('HY-014', 'HY-015') 'ad-04-builtin-accounts' }
+    if ($null -eq $builtin) { & $adMissing @('HY-014', 'HY-015', 'HY-043') 'ad-04-builtin-accounts' }
     else {
         $facts.krbtgtPasswordAgeDays = & $num $builtin 'KrbtgtPasswordAgeDays'
         $facts.builtinAdministratorEnabled = & $flag $builtin 'BuiltinAdministratorEnabled'
         $facts.guestEnabled = & $flag $builtin 'GuestEnabled'
+        # HY-043 (Maester AD-KRBTGT-03): the flags on the krbtgt account, 514 as Windows makes it. Evidence from a
+        # collector before 0.4.1 does not carry them.
+        $facts.krbtgtUserAccountControl = & $num $builtin 'KrbtgtUserAccountControl'
+        if ($null -eq $facts.krbtgtUserAccountControl) { $notEvaluated['HY-043'] = 'ad-04-builtin-accounts.json does not say which flags the krbtgt account has; a Get-ADBaseline.ps1 before 0.4.1 did not read them. Run the one this version writes (Export-PostureCollector -Kind ActiveDirectory) and bring the result in with Import-PostureEvidence.' }
     }
 
     $deleg = & $load 'ad-05-delegation'
@@ -205,6 +319,34 @@ function Get-PostureHybridFact {
         $facts.lapsSchemaPresent = ((& $v $comp 'WindowsLapsSchema') -eq $true) -or ((& $v $comp 'LegacyLapsSchema') -eq $true)
     }
 
+    # HY-042 (Maester AD-DCOMP-06): enabled computers with no sign-in in the window before the day the domain was read.
+    # The list holds the enabled computers and is read a row at a time. LastLogon is empty for a computer that never
+    # signed in (Active Directory keeps no lastLogonTimestamp for it), which counts, as Maester counts it.
+    $collectedUtc = ConvertTo-PostureUtcDateTime (& $v $forest 'CollectedUtc')
+    $inactive = @{ seen = 0; count = 0; vague = 0 }; $inactiveList = [System.Collections.Generic.List[object]]::new()
+    $inactiveBefore = $(if ($collectedUtc) { $collectedUtc.AddDays(-[int]$t.maxComputerInactiveDays) })
+    $haveComputers = Read-PostureEvidenceRow -Folder $Evidence -Name 'ad-06-computers' -OnRow {
+        param($_row)
+        $inactive.seen++
+        if (-not (Test-PostureValuePresent $_row 'LastLogon')) { $inactive.vague++; return }
+        $said = [string](& $v $_row 'LastLogon')
+        $last = $(if ($said) { ConvertTo-PostureUtcDateTime (& $v $_row 'LastLogon') })
+        if ($said -and -not $last) { $inactive.vague++; return }
+        if ($last -and ($null -eq $inactiveBefore -or $last -ge $inactiveBefore)) { return }
+        $inactive.count++
+        if ($inactiveList.Count -lt 500) { $inactiveList.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = $(if ($last) { "last sign-in $($last.ToString('yyyy-MM-dd'))" } else { 'never signed in' }) }) }
+    }
+    if (-not $haveComputers) { & $adMissing @('HY-042') 'ad-06-computers' }
+    else {
+        $facts.inactiveComputers = $(if ($inactive.count -gt 0) { $inactive.count } elseif ($inactive.vague -gt 0 -or $inactive.seen -eq 0 -or $null -eq $inactiveBefore) { $null } else { 0 })
+        $affected.inactiveComputers = $inactiveList.ToArray(); $affectedCounts.inactiveComputers = $inactive.count
+        if ($null -eq $facts.inactiveComputers) {
+            $notEvaluated['HY-042'] = $(if ($null -eq $inactiveBefore) { 'ad-01-forest-domain.json does not say when the domain was read (CollectedUtc), so how long ago a computer signed in is not known.' }
+                elseif ($inactive.seen -eq 0) { 'ad-06-computers lists no computer, and every domain has one.' }
+                else { "$($inactive.vague) row(s) of ad-06-computers do not say when the computer last signed in. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." })
+        }
+    }
+
     $users = & $load 'ad-07-users-summary'
     if ($null -eq $users) { & $adMissing @('HY-024', 'HY-026') 'ad-07-users-summary' }
     else {
@@ -219,8 +361,21 @@ function Get-PostureHybridFact {
     else { $tr = @(& $rows $trusts | Where-Object { (Get-PostureValue $_ 'IntraForest') -ne $true }); $facts.externalTrusts = $(if (Test-PostureRowValue @(& $rows $trusts) 'IntraForest') { $tr.Count } else { $null }); $weak = @($tr | Where-Object { (Get-PostureValue $_ 'SidFilteringQuarantined') -ne $true -and (Get-PostureValue $_ 'SidFilteringForestAware') -ne $true }); $facts.trustsWithoutSidFiltering = $(if ((Test-PostureRowValue @(& $rows $trusts) 'IntraForest') -and (Test-PostureRowValue $tr 'SidFilteringQuarantined', 'SidFilteringForestAware')) { $weak.Count } else { $null }); $affected.trustsWithoutSidFiltering = @($weak | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$((Get-PostureValue $_ 'TrustType')) $((Get-PostureValue $_ 'Direction')), SID filtering off" } }) }
 
     $entra = & $load 'ad-10-entra-accounts'
-    if ($null -eq $entra) { & $adMissing @('HY-028') 'ad-10-entra-accounts' }
-    else { $facts.seamlessSsoPresent = & $flag $entra 'SeamlessSsoPresent'; $facts.seamlessSsoKeyAgeDays = & $num $entra 'SeamlessSsoKeyAgeDays'; $facts.cloudKerberosTrustPresent = & $flag $entra 'CloudKerberosTrustPresent'; if ($facts.seamlessSsoPresent -eq $false) { $notEvaluated['HY-028'] = 'Seamless SSO is not deployed (no AZUREADSSOACC account).' } elseif ($null -eq $facts.seamlessSsoPresent) { $notEvaluated['HY-028'] = 'ad-10-entra-accounts.json does not say whether Seamless SSO is deployed.' } }
+    if ($null -eq $entra) { & $adMissing @('HY-028', 'HY-037') 'ad-10-entra-accounts' }
+    else {
+        $facts.seamlessSsoPresent = & $flag $entra 'SeamlessSsoPresent'
+        $facts.seamlessSsoKeyAgeDays = & $num $entra 'SeamlessSsoKeyAgeDays'
+        $facts.cloudKerberosTrustPresent = & $flag $entra 'CloudKerberosTrustPresent'
+        # HY-037 (Maester MT.1084): the account there is the account there, whoever looked. Not there counts only where the
+        # collector looked by filter (LookedUpBy): before 0.4.1 it asked by name, and wrote false for a read that failed.
+        $byFilter = (Get-PostureText $entra 'LookedUpBy') -eq 'filter'
+        $facts.seamlessSsoDeployed = $(if ($facts.seamlessSsoPresent -eq $true) { $true } elseif ($facts.seamlessSsoPresent -eq $false -and $byFilter) { $false } else { $null })
+        $rerun = 'Run the Get-ADBaseline.ps1 this version writes (Export-PostureCollector -Kind ActiveDirectory) and bring the result in with Import-PostureEvidence.'
+        if ($null -eq $facts.seamlessSsoDeployed) { $notEvaluated['HY-037'] = $(if ($facts.seamlessSsoPresent -eq $false) { "A collector before 0.4.1 found no AZUREADSSOACC account, or could not read it: it wrote the two alike. $rerun" } else { "ad-10-entra-accounts.json does not say whether Seamless SSO is deployed. $rerun" }) }
+        if ($facts.seamlessSsoDeployed -eq $false) { $notEvaluated['HY-028'] = 'Seamless SSO is not deployed (no AZUREADSSOACC account).' }
+        elseif ($facts.seamlessSsoPresent -eq $false) { $notEvaluated['HY-028'] = "A collector before 0.4.1 found no AZUREADSSOACC account, or could not read it. $rerun" }
+        elseif ($null -eq $facts.seamlessSsoPresent) { $notEvaluated['HY-028'] = 'ad-10-entra-accounts.json does not say whether Seamless SSO is deployed.' }
+    }
 
     $adcs = & $load 'ad-09-adcs'; $tpl = & $load 'ad-09-adcs-templates'
     if ($null -eq $adcs) { & $adMissing @('HY-029') 'ad-09-adcs' }
@@ -255,7 +410,7 @@ function Get-PostureHybridFact {
     $readDomains = [Math]::Max(1, @(& $v $forest 'DomainsCollected' | Where-Object { $_ }).Count)
     if ($inForest -gt $readDomains) {
         $domainName = [string](& $v $forest 'DomainName'); $where = $(if ($domainName) { "the domain $domainName" } else { 'one domain' })
-        foreach ($id in 'HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-030', 'HY-031') {
+        foreach ($id in 'HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-030', 'HY-031', 'HY-037', 'HY-040', 'HY-041', 'HY-042', 'HY-043') {
             $partial[$id] = @{
                 note     = "Judged on $where, one of $inForest in the forest; the other $($inForest - $readDomains) were not read."
                 noAnswer = "Nothing wrong was found in $where, but the forest has $inForest domains and the other $($inForest - $readDomains) were not read: the collector reads one domain for each run, so there is no answer for the forest."

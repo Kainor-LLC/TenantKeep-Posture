@@ -29,7 +29,7 @@ Describe 'New-PostureCaDocument' {
 
         It 'renders the Coverage findings page from the engine with statuses and remediation' {
             $cov = $script:Result.Document.coverage
-            $cov.run.results.Count | Should -Be 35
+            $cov.run.results.Count | Should -Be 39
             ($cov.run.results | Where-Object id -eq 'CA-007').status | Should -Be 'fail'
             $script:Md | Should -Match '\| CA-007 \| Exclusion groups under the size threshold \| Fail \| High \| CA-Exclude-MFA-Legacy \|'
             $script:Md | Should -Match '\| CA-001 \| Legacy authentication blocked \| Pass \| Critical \|'
@@ -214,6 +214,53 @@ Describe 'New-PostureCaDocument' {
             $page = Get-Content -Raw -LiteralPath $r.Files[0]
             $page | Should -Not -Match ([regex]::Escape($script:FakeHome))
             $page | Should -Match ('<th>Snapshot folder</th><td>' + [regex]::Escape([System.Net.WebUtility]::HtmlEncode("~$($sep)snapshots$($sep)hostile")) + '</td>')
+        }
+    }
+
+    Context 'a check''s reason that gives a command with the snapshot''s folder' {
+        # CA-036 and others say how to collect again what is missing, with the folder in the command: in a
+        # document that is handed on the home folder is ~, also with a quote in it, which the command doubles.
+        It 'shows the home folder as ~ in the HTML and the Markdown when it is called <Name>' -ForEach @(
+            @{ Name = 'operator' }, @{ Name = "o'operator" }, @{ Name = "o$([char]0x2019)operator" }
+        ) {
+            $homeFolder = Join-Path $script:Out "home-$([guid]::NewGuid().ToString('n'))" $Name
+            $snap = Join-Path $homeFolder 'snapshots' 'plain'
+            New-Item -ItemType Directory -Path $snap -Force | Out-Null
+            Copy-Item -Path (Join-Path $script:Sample '*') -Destination $snap -Recurse
+            # A run's folder: a snapshot alone has no command to collect again (the context below).
+            '{ "tenantId": "00000000-0000-0000-0000-000000000000" }' | Set-Content -LiteralPath (Join-Path $snap 'collection.json')
+            Mock Get-PostureHomeRoot -ModuleName TenantKeep.Posture { $homeFolder }
+            $r = New-PostureCaDocument -Snapshot $snap -OutputPath (Join-Path $script:Out "home-out-$([guid]::NewGuid().ToString('n'))") -Format Markdown, Html -PassThru
+            @($r.Document.coverage.run.results | Where-Object { [string]$_.reason -match 'Resume-PostureRun -Path ' -and $_.affectedCount -eq 0 }).Count | Should -BeGreaterThan 0 -Because 'the sample lacks files the command collects'
+            foreach ($f in $r.Files) {
+                # As it is, as the command doubles it, and both as the page writes a quote.
+                $text = Get-Content -Raw -LiteralPath $f
+                foreach ($page in $text, [System.Net.WebUtility]::HtmlDecode($text)) {
+                    $page.Contains($homeFolder) | Should -BeFalse -Because $f
+                    $page.Contains($homeFolder.Replace("'", "''").Replace([string][char]0x2019, "$([char]0x2019)$([char]0x2019)")) | Should -BeFalse -Because $f
+                }
+                # Some command is there, with ~ in it (the Markdown writes it \~).
+                [System.Net.WebUtility]::HtmlDecode($text) | Should -Match ("Resume-PostureRun -Path '\\?~" + [regex]::Escape([System.IO.Path]::DirectorySeparatorChar) + 'snapshots') -Because $f
+            }
+        }
+    }
+
+    Context 'a check whose file a collection writes' {
+        # A snapshot alone is not a run: Resume-PostureRun refuses its folder, so it is not what the document advises.
+        It 'says that <_> needs a collection run when the folder is a snapshot alone, and how to collect again in a run' -ForEach 'CA-036', 'CA-039' {
+            $id = $_
+            $snap = Join-Path $script:Out "alone-$([guid]::NewGuid().ToString('n'))"
+            New-Item -ItemType Directory -Path $snap -Force | Out-Null
+            Copy-Item -Path (Join-Path $script:Sample '*') -Destination $snap -Recurse
+            $judge = { @((New-PostureCaDocument -Snapshot $snap -OutputPath (Join-Path $snap 'out') -PassThru).Document.coverage.run.results | Where-Object { $_.id -eq $id })[0] }
+            $r = & $judge
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -Match '\.json was not collected'
+            $r.reason | Should -Match 'snapshot alone.*Start-PostureRun'
+            $r.reason | Should -Not -Match 'Resume-PostureRun|Run Health'
+            '{ "tenantId": "00000000-0000-0000-0000-000000000000" }' | Set-Content -LiteralPath (Join-Path $snap 'collection.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            (& $judge).reason | Should -Match 'Resume-PostureRun -Path '
         }
     }
 

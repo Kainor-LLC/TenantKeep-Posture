@@ -1,0 +1,19 @@
+{
+  "item": "41040",
+  "breaks": "An administrator allowed a sender with no end date and no note.",
+  "edits": [
+    {
+      "file": "evidence/exo-14-allow-block-list.json",
+      "path": [],
+      "append": {
+        "ListType": "Sender",
+        "Value": "old-supplier.example",
+        "Action": "Allow",
+        "ListSubType": "Tenant",
+        "ExpirationDate": null,
+        "HasNotes": false,
+        "LastModifiedDateTime": "2025-01-02T03:04:05Z"
+      }
+    }
+  ]
+}

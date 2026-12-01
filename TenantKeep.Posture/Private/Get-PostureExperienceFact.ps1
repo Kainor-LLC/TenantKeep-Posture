@@ -39,7 +39,7 @@ function Get-PostureExperienceFact {
     $notes = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
     $affectedCounts = @{}
-    $before = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was collected before TenantKeep read what this check needs. Collect $Collector again (Resume-PostureRun -Collector $Collector)." } }
+    $before = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was collected before TenantKeep read what this check needs. Collect $Collector again ($(Get-PostureResumeCommand -Collector $Collector))." } }
     $missing = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (the $Collector collector; check errors.txt)." } }
 
     # OneDrive and Edge from the settings catalog: a setting counts when its policy is assigned and its choice is on.
@@ -147,7 +147,7 @@ function Get-PostureExperienceFact {
     }
     if (-not $read) { & $missing @('UX-009', 'UX-010') '06-users' 'Entra' }
     elseif ($state.hasMail -eq $false) { & $before @('UX-009', 'UX-010', 'UX-020') '06-users' 'Entra' }
-    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$($state.vague) row(s) of 06-users.json do not say who the account is, what kind it is, or its email address. Collect Entra again (Resume-PostureRun -Collector Entra)." } }
+    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$($state.vague) row(s) of 06-users.json do not say who the account is, what kind it is, or its email address. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         $facts.upnEmailMismatches = $state.upnCount; $affected.upnEmailMismatches = @($upn); $affectedCounts.upnEmailMismatches = $state.upnCount
         $facts.lastFirstDisplayNames = $state.nameCount; $affected.lastFirstDisplayNames = @($lastFirst); $affectedCounts.lastFirstDisplayNames = $state.nameCount
@@ -215,7 +215,7 @@ function Get-PostureExperienceFact {
         $unsure = @($policiesRead | Where-Object { -not (Test-PostureRowValue @($_) 'Type') }).Count + @($phones | Where-Object { -not (Test-PostureRowValue @($_) 'IsAssigned') }).Count
         $unsureSay = "$unsure app protection policy(ies) in 09-intune-app-protection-policies.json do not say what kind they are or whether they are assigned"
         if ($mobile.Count -eq 0 -and $unsure -eq 0) { $notApplicable['UX-018'] = 'No app protection policy for iOS or Android is assigned, so there is no app PIN to unlock with Face ID or a fingerprint. EP-018 judges whether phones need one.' }
-        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. Collect Intune again (Resume-PostureRun -Collector Intune)." }
+        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
         elseif (-not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
         else {
             $typed = @($mobile | Where-Object { (& $v $_ 'PinRequired') -eq $true -and ((& $v $_ 'FingerprintBlocked') -eq $true -or (& $v $_ 'FaceIdBlocked') -eq $true) })
@@ -224,7 +224,7 @@ function Get-PostureExperienceFact {
             $facts.appProtectionWithoutBiometrics = $(if ($said -or $typed.Count -gt 0) { $typed.Count } else { $null })
             $affected.appProtectionWithoutBiometrics = @($typed | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'PIN required, Face ID or fingerprint blocked' } })
             if ($unsure -gt 0 -and $typed.Count -gt 0) { $notes['UX-018'] = "Judged on the policies known to be assigned to phones; $unsureSay." }
-            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. Collect Intune again (Resume-PostureRun -Collector Intune)." }
+            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
         }
     }
 
@@ -253,20 +253,21 @@ function Get-PostureExperienceFact {
         $facts.reportButtonOn = $(if ($on.Count -gt 0) { $true } elseif (Test-PostureRowValue @(& $rows $rsp) 'EnableReportToMicrosoft', 'ReportPhishToCustomizedAddress', 'ReportJunkToCustomizedAddress') { $false } else { $null })
     }
 
-    # UX-025: the Company Portal's branding, as Maester's MT.1101 reads it. The default profile has the organisation
-    # name or the privacy statement link, or there is more than one profile. One profile that is not the default, or
-    # none at all, leaves the default unbranded.
+    # UX-025: the Company Portal's branding. Maester's MT.1101 fails one profile that is not the default, none at all, and
+    # a default that is the only profile and has neither the organisation name nor the privacy statement link; it passes
+    # more than one profile whatever they hold. This check fails wherever it does, and also where every one of several
+    # profiles is blank. Blank is neither the organisation name (HasDisplayName) nor the privacy statement link
+    # (HasPrivacyUrl), the two the collector saves; a profile that did not send one of them is unknown, not blank.
     $branding = & $load '09-intune-branding'
     if ($null -eq $branding) { & $missing @('UX-025') '09-intune-branding' 'Intune' }
     else {
         $brandAll = @($branding)
         $facts.intuneBrandingProfiles = $brandAll.Count
         $facts.intuneBrandingCustomised = $(
-            if ($brandAll.Count -gt 1) { $true }
-            elseif ($brandAll.Count -eq 0) { $false }
-            elseif (-not (Test-PostureRowValue $brandAll 'IsDefault')) { $null }
-            elseif ((& $v $brandAll[0] 'IsDefault') -ne $true) { $false }
-            elseif ((& $v $brandAll[0] 'HasDisplayName') -eq $true -or (& $v $brandAll[0] 'HasPrivacyUrl') -eq $true) { $true }
+            if ($brandAll.Count -eq 0) { $false }
+            elseif ($brandAll.Count -eq 1 -and -not (Test-PostureRowValue $brandAll 'IsDefault')) { $null }
+            elseif ($brandAll.Count -eq 1 -and (& $v $brandAll[0] 'IsDefault') -ne $true) { $false }
+            elseif (@($brandAll | Where-Object { (& $v $_ 'HasDisplayName') -eq $true -or (& $v $_ 'HasPrivacyUrl') -eq $true }).Count -gt 0) { $true }
             elseif (Test-PostureRowValue $brandAll 'HasDisplayName', 'HasPrivacyUrl') { $false }
             else { $null }
         )

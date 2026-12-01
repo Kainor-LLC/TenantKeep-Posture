@@ -1,0 +1,16 @@
+{
+  "item": "AD-DCOMP-06",
+  "breaks": "An enabled file server has not signed in since 2020.",
+  "edits": [
+    {
+      "file": "evidence/ad-06-computers.json",
+      "path": [
+        {
+          "Name": "FS01"
+        },
+        "LastLogon"
+      ],
+      "set": "2020-01-01T00:00:00Z"
+    }
+  ]
+}

@@ -16,7 +16,7 @@ AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -
 Describe 'Output for tools and AI' {
     It 'writes findings.json: explained, summarised, every failing check ranked by severity then reach' {
         $script:Doc.about | Should -Match 'most important first'
-        $script:Doc.schemaVersion | Should -Be 1
+        $script:Doc.schemaVersion | Should -Be 2
         $f = @($script:Doc.findings)
         $f.Count | Should -Be @($script:R.Run.results | Where-Object { $_.status -eq 'fail' }).Count
         @($f | ForEach-Object { $_.rank }) | Should -Be @(1..$f.Count)
@@ -52,6 +52,55 @@ Describe 'Output for tools and AI' {
             $f[2].steps | Should -Be @('Buy it.', 'Roll it out.')
             $f[2].thresholds.minPct | Should -Be 90
         }
+    }
+
+    It 'lists the passes that carry a reason, and nothing else' {
+        InModuleScope TenantKeep.Posture {
+            $row = { param($Id, $Status, $Reason) [ordered]@{ id = $Id; title = "Title $Id"; domain = 'x'; severity = 'High'; status = $Status; reason = $Reason; affected = @(); affectedCount = 0 } }
+            $report = @{
+                results     = @((& $row 'XX-001' 'pass' 'Heads-up: one account.'), (& $row 'XX-002' 'pass' $null), (& $row 'XX-003' 'pass' ''), (& $row 'XX-004' 'fail' 'A fail.'), (& $row 'XX-005' 'notEvaluated' 'Not read.'), (& $row 'XX-006' 'acceptedRisk' 'Accepted.'))
+                catalogText = @{}; domains = @(); domainsNotCollected = @(); score = @{ value = 50; grade = 'C'; method = 'm' }; appendix = @{ moduleVersion = '0'; baseline = 'standard' }; counts = @{ pass = 3 }; runHealth = $null; tenantId = 't'; tenantName = 'T'; generatedUtc = ''; collectedUtc = ''
+            }
+            $doc = ConvertTo-PostureFindingsDocument -Report $report
+            @($doc.passedWithReason).Count | Should -Be 1
+            @($doc.passedWithReason[0].get_Keys()) | Should -Be @('id', 'title', 'reason')
+            $doc.passedWithReason[0].id | Should -Be 'XX-001'
+            $doc.passedWithReason[0].title | Should -Be 'Title XX-001'
+            $doc.passedWithReason[0].reason | Should -Be 'Heads-up: one account.'
+            $doc.about | Should -Match '"passedWithReason"'
+            @($doc.findings.id) | Should -Be @('XX-004')
+            @($doc.notEvaluated.id) | Should -Be @('XX-005')
+            @($doc.acceptedRisks.id) | Should -Be @('XX-006')
+            $doc.summary.counts.pass | Should -Be 3
+            $report.results = @(& $row 'XX-002' 'pass' $null)
+            ConvertTo-Json -InputObject (ConvertTo-PostureFindingsDocument -Report $report) -Depth 20 -Compress | Should -Match '"passedWithReason":\[\]' -Because 'none is an empty list, not a key left out'
+        }
+    }
+
+    It 'carries those passes in findings.json and the share copy, names replaced and the home folder as ~' {
+        $homeFolder = Join-Path $script:Root 'operator'
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $homeFolder }
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'reasons')
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureCheckEvaluation {
+            [ordered]@{
+                catalogVersion = $Catalog.version; baseline = 'standard'; profile = 'none'; evidence = $Evidence; evaluatedUtc = '2026-11-30T00:00:00Z'
+                counts = [ordered]@{ pass = 2; fail = 0; notEvaluated = 0; notApplicable = 0; acceptedRisk = 0; coveredBy = 0 }; domains = [ordered]@{}
+                results = @('ID-002', 'ID-001' | ForEach-Object {
+                        [ordered]@{ id = $_; domain = 'identity'; title = "Title $_"; status = 'pass'; severity = 'High'; reason = $(if ($_ -eq 'ID-002') { "Heads-up: reader@contoso.example, read from $(Join-Path $homeFolder 'run')." } else { $null }); judgedOnPart = $null; coveredBy = $null; thresholds = @{}; observed = $null; affected = @(); affectedCount = 0; affectedListed = 0; evidence = @(); exception = $null }
+                    })
+            }
+        }.GetNewClosure()
+        $out = Join-Path $script:Root 'reasons-out'
+        $null = New-PostureReport -Evidence $ev -Redact -OutputPath $out 6>$null
+        $own = Get-Content -Raw (Join-Path $out 'findings.json') | ConvertFrom-Json -AsHashtable
+        $share = Get-Content -Raw (Join-Path $out 'share' 'findings.json') | ConvertFrom-Json -AsHashtable
+        foreach ($d in $own, $share) {
+            @($d.passedWithReason | ForEach-Object { $_.id }) | Should -Be @('ID-002')
+            $d.passedWithReason[0].reason | Should -BeLike "*read from $(Join-Path '~' 'run')*"
+        }
+        $own.passedWithReason[0].reason | Should -Match 'reader@contoso\.example'
+        $share.passedWithReason[0].reason | Should -Match 'user-\d{3}'
+        $share.passedWithReason[0].reason | Should -Not -Match 'contoso'
     }
 
     It 'embeds the same findings in report.html and leads report.md with the ranked list' {

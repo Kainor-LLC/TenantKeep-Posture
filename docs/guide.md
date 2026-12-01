@@ -426,14 +426,18 @@ key goes in. Read summary.txt before sending; the redaction is by pattern and by
 
 findings.json at the top of the run is the assessment as one document: a summary, then every failing check ranked
 (severity, then how many objects it affects) with what was found, why it matters, how to fix it, the portal and Learn
-links, the licence it needs and up to 25 affected objects, plus accepted risks and what could not be evaluated. Its
-"about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
+links, the licence it needs and up to 25 affected objects, plus accepted risks, what could not be evaluated, and the
+passing checks that carry a reason (`passedWithReason`: id, title and reason, empty when there are none, such as
+ID-002's heads-up on permanent readers). `schemaVersion` is 2 since that list was added; nothing in version 1 changed.
+Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 
 Before handing a report to an AI service or anyone outside, run with `-Redact` (on Start-PostureRun or
-New-PostureReport): share/ gets copies with email addresses, sign-in names, SharePoint addresses, IP addresses and the
-names of affected accounts, devices and sites replaced by placeholders (user-003, site-014), the same placeholder for
-the same value throughout. logs/redaction-key.csv maps them back; keep it. Replacement is by pattern and by the names
+New-PostureReport): share/ gets copies with email addresses, sign-in names, SharePoint addresses, IP addresses, the partner
+domains of the profile and the names of affected accounts, devices and sites replaced by placeholders (user-003,
+site-014), the same placeholder for the same value throughout. share/ holds the report and findings.json only: the CSV
+of each check's affected objects (affected/<id>.csv, which findings.json names) is not redacted, so keep it.
+logs/redaction-key.csv maps the placeholders back; keep that too. Replacement is by pattern and by the names
 the report lists, so read the copy before sending it.
 
 ## 8e. The licence recommendation
@@ -554,8 +558,8 @@ Resume-PostureRun -Path <run folder> -Collector PowerBI, PowerPlatform
 deploy/automation deploys an Automation account with a managed identity that runs the Conditional Access cycle nightly
 and, with -IncludePosture, the whole posture report monthly: every collector, the trend, the findings list, with no
 sign-in by anyone. docs/scheduling.md walks through it. Set the execution policy to AllSigned on anything that runs the module
-unattended: releases are Authenticode-signed, so an edited file refuses to run. The full posture collection on a schedule and the Marketplace listing
-follow.
+unattended: releases are Authenticode-signed, so an edited file refuses to run. The Marketplace listing
+follows.
 
 ## 11. Without the Kainor app: a sign-in per service
 

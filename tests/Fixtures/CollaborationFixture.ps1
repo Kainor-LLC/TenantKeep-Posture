@@ -16,7 +16,7 @@ function Get-CollaborationFixtureObject {
                 SharingAllowedDomainList = ''; SharingBlockedDomainList = ''; ExternalUserExpirationRequired = $true; ExternalUserExpireInDays = 60; ShowEveryoneClaim = $false
                 ShowEveryoneExceptExternalUsersClaim = $true; ShowAllUsersClaim = $false; LegacyAuthProtocolsEnabled = $false; ConditionalAccessPolicy = 'AllowFullAccess'
                 EnableRestrictedAccessControl = $false; EnableAzureADB2BIntegration = $true; PreventExternalUsersFromResharing = $true; NotifyOwnersWhenItemsReshared = $true
-                RequireAcceptingAccountMatchInvitedAccount = $true; DisallowInfectedFileDownload = $true; Identity = 'https://contoso-admin.sharepoint.example'
+                RequireAcceptingAccountMatchInvitedAccount = $true; DisallowInfectedFileDownload = $true; EnableSensitivityLabelForPDF = $true; DisableDocumentLibraryDefaultLabeling = $false; Identity = 'https://contoso-admin.sharepoint.example'
             }
         }
         'Get-PnPTenantSite' {

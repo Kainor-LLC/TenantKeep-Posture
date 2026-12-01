@@ -110,6 +110,20 @@ Describe 'Why a step failed' {
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
     }
 
+    It 'tells a scheduled run that only a signed-in person can make a read Microsoft offers no application' {
+        InModuleScope TenantKeep.Posture {
+            $failure = [ordered]@{ collector = 'Entra'; step = 'Automatic enrolment'; cause = 'permission'; roles = @('Global Reader', 'Intune Administrator'); scopes = @('Policy.Read.All'); licence = ''; message = 'Forbidden'; signIn = 'application'; scopesMissing = @() }
+            $advice = Get-PostureFailureAdvice -Failure $failure
+            $advice | Should -Match 'only to a signed-in person'
+            $advice | Should -Match 'DEV-046'
+            $advice | Should -Not -Match 'Give the' -Because 'no role or permission lets an application make this read'
+            $failure.signIn = 'app'
+            Get-PostureFailureAdvice -Failure $failure | Should -Match 'Global Reader, Intune Administrator' -Because 'a person refused needs the role'
+            $failure.step = 'Authentication flows policy'; $failure.signIn = 'application'
+            Get-PostureFailureAdvice -Failure $failure | Should -Not -Match 'signed-in person'
+        }
+    }
+
     Context 'A refusal that does not say whether a permission or a role was missing' {
         # Microsoft answers 403 for both. The run records which of the step's permissions the sign-in did not carry.
         BeforeAll {
@@ -224,7 +238,7 @@ Describe 'Why a step failed' {
         It 'words the fix for <Kind>' -ForEach @(
             @{ Kind = 'application'; Expect = '^The identity the run signs in as has not been granted the permission AttackSimulation\.Read\.All, and Microsoft refuses this read without it, whatever role the identity holds\. Grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run reads this step\.$' }
             @{ Kind = 'graph'; Expect = '^The Graph session does not carry the permission AttackSimulation\.Read\.All, which this read can need\. Connect again with it in -Scopes, then collect this step again\. If the step is refused again after that, give the account one of: Security Reader\.$' }
-            @{ Kind = 'app'; Expect = 'and Microsoft refuses this read without it, whatever role the account holds\. A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step\.$' }
+            @{ Kind = 'app'; Expect = 'and Microsoft refuses this read without it, whatever role the account holds\. A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun -Path \{run} -Collector Exchange collects this step\.$' }
         ) {
             InModuleScope TenantKeep.Posture -Parameters @{ Kind = $Kind } {
                 param($Kind)
@@ -290,7 +304,7 @@ Describe 'Why a step failed' {
             $r = New-PostureReport -Evidence $ev -PassThru
             $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
             $html | Should -Match '<span class="status fail">Needs a permission</span>'
-            $html | Should -Match 'approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step\. If the step is refused again after that, give the account one of: [^<]+\. <a href="https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/v2\.0/adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All[^"]*" target="_blank" rel="noopener">Approve the app again</a>'
+            $html | Should -Match 'approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun -Path &#39;[^&]+&#39;( -Collector \w+)? collects this step\. If the step is refused again after that, give the account one of: [^<]+\. <a href="https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/v2\.0/adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All[^"]*" target="_blank" rel="noopener">Approve the app again</a>'
             $html | Should -Not -Match 'Give the account that runs the assessment one of: Global Reader, Security Reader, Cloud Device Administrator'
             Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'A Global Administrator approves the TenantKeep app again here: https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/'
             InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
@@ -307,7 +321,7 @@ Describe 'Why a step failed' {
                 param($NotAsked)
                 $offer = @{ cause = 'notReadable'; roles = @(); scopes = @(); licence = ''; message = $NotAsked }
                 Test-PostureTeamsSignInOffer -Failure $offer | Should -BeTrue
-                Get-PostureFailureAdvice -Failure $offer | Should -Match "^Read only through the Teams module's own sign-in, which this run was not asked to make\. To read it, collect Teams again with: Resume-PostureRun -Collector Teams -TeamsAppSignIn\."
+                Get-PostureFailureAdvice -Failure $offer | Should -Match "^Read only through the Teams module's own sign-in, which this run was not asked to make\. To read it, collect Teams again with: Resume-PostureRun -Path \{run} -Collector Teams -TeamsAppSignIn\."
                 # A run that asked and was refused by the tenant's own policy, and a read Microsoft keeps for other applications.
                 foreach ($message in @(
                         "Not readable with this sign-in: Conditional Access in this tenant refused the Teams module's own sign-in, which outside Windows can only be made with a device code. That is the tenant's policy working, and nothing in the run changes it. On Windows the Teams module signs in through the browser instead, so these two reads can be collected there with -TeamsAppSignIn."
@@ -333,7 +347,7 @@ Describe 'Why a step failed' {
             $r = New-PostureReport -Evidence $ev -PassThru
             $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
             $html | Should -Match '<span class="status fail">Needs the Teams sign-in</span>'
-            $html | Should -Match 'collect Teams again with: Resume-PostureRun -Collector Teams -TeamsAppSignIn\.'
+            $html | Should -Match 'collect Teams again with: Resume-PostureRun -Path &#39;[^&]+&#39; -Collector Teams -TeamsAppSignIn\.'
             $html | Should -Match 'None of them is fixed by collecting again the same way: .* A row that can be read another way says how\.'
             $html | Should -Match 'none of them is fixed by collecting again the same way, and a row that can be read another way says how'
             $html | Should -Not -Match 'None of them is fixed by collecting again: '

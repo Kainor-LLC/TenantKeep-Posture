@@ -13,7 +13,7 @@ function Invoke-PostureIntuneCollection {
         the code are endpoints confirmed only against documentation until the first real run.
     .PARAMETER TenantId
         The tenant the collection signed in to. The MDM authority is read from that tenant's organization object;
-        without it the MDM authority step fails and says why, and DEV-039 has no answer.
+        when it is empty the MDM authority step fails and says why, and DEV-039 has no answer.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -21,7 +21,8 @@ function Invoke-PostureIntuneCollection {
         [Parameter(Mandatory)] [string] $Folder,
         [int] $StaleDays = 90,
         [datetime] $AsOf = [datetime]::UtcNow,
-        [string] $TenantId = ''
+        # Asked of every caller; empty when the collection knows no tenant, and then that one step says so.
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $TenantId
     )
 
     $ErrorActionPreference = 'Stop'
@@ -187,25 +188,40 @@ function Invoke-PostureIntuneCollection {
             & $save @($rows | ForEach-Object { [ordered]@{ TokenName = (& $given $_ 'tokenName'); AppleIdentifier = (& $given $_ 'appleIdentifier'); TokenType = (& $given $_ 'tokenType'); TokenExpirationDateTime = (& $given $_ 'tokenExpirationDateTime'); LastSuccessfulSyncDateTime = (& $given $_ 'lastSuccessfulSyncDateTime'); LastSyncErrorCode = (& $given $_ 'lastSyncErrorCode') } }) '09-apple-ade-tokens' $true
             $rows
         })
-    Invoke-PostureStep -Label 'Apple ADE profiles' -Folder $Folder -DependsOn @{ 'Apple ADE tokens' = 'the Automated Device Enrollment tokens were not read' } -Script {
-        # Each token's enrollment profiles (beta only), for macOS LAPS (DEV-040): whether a Mac profile provisions a
-        # local administrator, and whether Intune rotates its password. A Mac profile carries the administrator's
-        # name and password (adminAccountUserName, adminAccountPassword); only flags are written, never either value,
-        # nor the primary account's name. A tenant with no token writes an empty list. Not yet seen from a live tenant
-        # (verify). A profile whose @odata.type Graph did not send has no Type in its row, never an empty one.
-        $flat = [System.Collections.Generic.List[object]]::new()
-        foreach ($token in @($adeTokens | Where-Object { $_ -and (& $v $_ 'id') })) {
-            foreach ($p in @(& $get "deviceManagement/depOnboardingSettings/$(& $v $token 'id')/enrollmentProfiles" 'beta' | Where-Object { $_ })) {
-                $flat.Add([ordered]@{
-                        TokenName = (& $given $token 'tokenName'); Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Type = (& $odataTypeGiven $p); IsDefault = (& $given $p 'isDefault')
-                        HasAdminAccount = (& $given $p 'adminAccountUserName' { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) })
-                        HasPasswordRotation = (& $given $p 'depProfileAdminAccountPasswordRotationSetting' { param($x) $null -ne $x })
-                        AutoRotationPeriodInDays = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.autoRotationPeriodInDays')
-                        RotateOnRetrieval = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.depProfileDelayAutoRotationSetting.onRetrievalAutoRotatePasswordEnabled')
-                    })
+    $adeAdminProfiles = @(Invoke-PostureStep -Label 'Apple ADE profiles' -Folder $Folder -DependsOn @{ 'Apple ADE tokens' = 'the Automated Device Enrollment tokens were not read' } -Script {
+            # Each token's enrollment profiles (beta only), for macOS LAPS (DEV-040): whether a Mac profile provisions a
+            # local administrator, and whether Intune rotates its password. A Mac profile carries the administrator's
+            # name and password (adminAccountUserName, adminAccountPassword); only flags are written, never either value,
+            # nor the primary account's name. A tenant with no token writes an empty list. Not yet seen from a live tenant
+            # (verify). A profile whose @odata.type Graph did not send has no Type in its row, never an empty one.
+            # The profiles that create an administrator go on to the next step.
+            $flat = [System.Collections.Generic.List[object]]::new(); $withAdmin = [System.Collections.Generic.List[object]]::new()
+            foreach ($token in @($adeTokens | Where-Object { $_ -and (& $v $_ 'id') })) {
+                foreach ($p in @(& $get "deviceManagement/depOnboardingSettings/$(& $v $token 'id')/enrollmentProfiles" 'beta' | Where-Object { $_ })) {
+                    $flat.Add([ordered]@{
+                            TokenName = (& $given $token 'tokenName'); Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Type = (& $odataTypeGiven $p); IsDefault = (& $given $p 'isDefault')
+                            HasAdminAccount = (& $given $p 'adminAccountUserName' { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) })
+                            HasPasswordRotation = (& $given $p 'depProfileAdminAccountPasswordRotationSetting' { param($x) $null -ne $x })
+                            AutoRotationPeriodInDays = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.autoRotationPeriodInDays')
+                            RotateOnRetrieval = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.depProfileDelayAutoRotationSetting.onRetrievalAutoRotatePasswordEnabled')
+                        })
+                    if (-not [string]::IsNullOrWhiteSpace([string](& $v $p 'adminAccountUserName')) -and (& $v $p 'id')) { $withAdmin.Add(@{ tokenId = [string](& $v $token 'id'); tokenName = (& $given $token 'tokenName'); id = [string](& $v $p 'id'); displayName = (& $given $p 'displayName') }) }
+                }
             }
+            & $save @($flat) '09-apple-ade-profiles' $true
+            $withAdmin.ToArray()
+        })
+    Invoke-PostureStep -Label 'Apple ADE profile devices' -Folder $Folder -DependsOn @{ 'Apple ADE profiles' = 'the Automated Device Enrollment profiles were not read' } -Script {
+        # Whether any device is assigned to each profile that creates a local administrator (beta only), for DEV-040: one
+        # device is asked for and only whether there is one is written, never its serial number. The query is the one
+        # Microsoft's Zero Trust Assessment 24561 makes: a profile's own id is the part after the token's id and the
+        # underscore. Not yet seen from a live tenant (verify).
+        $flat = [System.Collections.Generic.List[object]]::new()
+        foreach ($p in @($adeAdminProfiles | Where-Object { $_ })) {
+            $answer = & $one "deviceManagement/depOnboardingSettings/$($p.tokenId)/importedAppleDeviceIdentities?`$top=1&`$filter=discoverySource eq 'deviceEnrollmentProgram' and requestedEnrollmentProfileId eq '$(@($p.id -split '_')[-1])'" 'beta'
+            $flat.Add([ordered]@{ TokenName = $p.tokenName; ProfileId = $p.id; DisplayName = $p.displayName; HasDevices = (& $given $answer 'value' { param($x) @($x | Where-Object { $_ }).Count -gt 0 }) })
         }
-        & $save @($flat) '09-apple-ade-profiles' $true
+        & $save @($flat) '09-apple-ade-profile-devices' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Certificate connectors' -Folder $Folder -Script {
         # The on-premises connectors that issue certificates to devices (SCEP through NDES, PKCS). One that has stopped
@@ -385,6 +401,18 @@ function Invoke-PostureIntuneCollection {
         & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); IsAssigned = (& $given $_ 'isAssigned'); DeployedAppCount = (& $given $_ 'deployedAppCount'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); PinRequired = (& $given $_ 'pinRequired'); FingerprintBlocked = (& $given $_ 'fingerprintBlocked'); FaceIdBlocked = (& $given $_ 'faceIdBlocked') } }) '09-intune-app-protection-policies' $true
     } | Out-Null
 
+    Invoke-PostureStep -Label 'App protection access settings' -Folder $Folder -Script {
+        # What an iOS or Android policy does when the person can no longer sign in (EP-039) and how soon it checks access
+        # again (EP-040). appActionIfUnableToAuthenticateUser is on beta only. A policy without the setting has it null;
+        # not yet seen from a live tenant (verify).
+        $flat = foreach ($platform in 'ios', 'android') {
+            foreach ($p in @(& $get "deviceAppManagement/$($platform)ManagedAppProtections?`$select=id,displayName,isAssigned,pinRequired,organizationalCredentialsRequired,periodOnlineBeforeAccessCheck,appActionIfUnableToAuthenticateUser" 'beta' | Where-Object { $_ })) {
+                [ordered]@{ Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Platform = $platform; IsAssigned = (& $given $p 'isAssigned'); PinRequired = (& $given $p 'pinRequired'); OrganizationalCredentialsRequired = (& $given $p 'organizationalCredentialsRequired'); PeriodOnlineBeforeAccessCheck = (& $given $p 'periodOnlineBeforeAccessCheck'); AppActionIfUnableToAuthenticateUser = (& $given $p 'appActionIfUnableToAuthenticateUser') }
+            }
+        }
+        & $save @($flat) '09-intune-app-protection-access' $true
+    } | Out-Null
+
     Invoke-PostureStep -Label 'Feature update profiles' -Folder $Folder -Script {
         $rows = & $get 'deviceManagement/windowsFeatureUpdateProfiles?$expand=assignments' 'beta'
         & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); FeatureUpdateVersion = (& $given $_ 'featureUpdateVersion'); EndOfSupportDate = (& $given $_ 'endOfSupportDate'); Assignments = @(& $v $_ 'assignments').Count } }) '09-intune-feature-update-profiles' $true
@@ -398,8 +426,17 @@ function Invoke-PostureIntuneCollection {
 
     # Who can do what in Intune itself, beside the Entra roles: role assignments with their scope, the scope tags,
     # and the multi-admin approval policies. DeviceManagementRBAC.Read.All; beta for the scope type and the policies.
+    $roleMembers = @{ groups = [ordered]@{}; unsaid = 0 }
     Invoke-PostureStep -Label 'Intune roles' -Folder $Folder -Script {
         $assignments = & $get 'deviceManagement/roleAssignments?$expand=roleDefinition' 'beta'
+        foreach ($a in @($assignments | Where-Object { $_ })) {
+            # An assignment that came back without its member groups could be to any group.
+            if (-not (Test-PostureValuePresent $a 'members')) { $roleMembers.unsaid++; continue }
+            foreach ($id in @(& $v $a 'members' | Where-Object { $_ })) {
+                if (-not $roleMembers.groups.Contains([string]$id)) { $roleMembers.groups[[string]$id] = [System.Collections.Generic.SortedSet[string]]::new() }
+                $null = $roleMembers.groups[[string]$id].Add($(if ([string](& $v $a 'roleDefinition.displayName')) { [string](& $v $a 'roleDefinition.displayName') } else { [string](& $v $a 'displayName') }))
+            }
+        }
         & $save @($assignments | ForEach-Object {
                 [ordered]@{
                     Id = $_.id; DisplayName = (& $given $_ 'displayName'); RoleName = (& $given $_ 'roleDefinition.displayName'); RoleBuiltIn = (& $given $_ 'roleDefinition.isBuiltIn')
@@ -407,6 +444,16 @@ function Invoke-PostureIntuneCollection {
                     ScopeGroups = @(@(& $v $_ 'scopeMembers') + @(& $v $_ 'resourceScopes') | Where-Object { $_ } | Sort-Object -Unique).Count
                 }
             }) '09-intune-role-assignments' $true
+    } | Out-Null
+    # Whether each group that holds an Intune role is protected (DEV-047), a group once however many roles it holds. The
+    # groups are those of the assignments above. Directory.Read.All.
+    Invoke-PostureStep -Label 'Intune role groups' -Folder $Folder -DependsOn @{ 'Intune roles' = 'the Intune role assignments were not read' } -Script {
+        $groupIds = @($roleMembers.groups.get_Keys())
+        $read = Read-PostureGroupProtection -Id $groupIds -Label 'Intune role groups'
+        foreach ($row in $read.rows) { $row['Roles'] = @($roleMembers.groups[[string]$row['Id']]) -join '; ' }
+        & $save $read.rows '09-intune-role-groups' $true
+        if ($read.refused.Count -gt 0) { throw "Whether a group is protected could not be read for $($read.refused.Count) of the $($groupIds.Count) groups that hold an Intune role: $($read.refused[0].status) $($read.refused[0].error)" }
+        if ($roleMembers.unsaid -gt 0) { throw "$($roleMembers.unsaid) Intune role assignment(s) came back without their member groups." }
     } | Out-Null
     Invoke-PostureStep -Label 'Intune scope tags' -Folder $Folder -Script {
         $tags = & $get 'deviceManagement/roleScopeTags' 'beta'

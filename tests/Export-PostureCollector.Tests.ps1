@@ -30,6 +30,14 @@ Describe 'Export-PostureCollector' {
         $text | Should -Not -Match 'ExecutionPolicy Bypass' -Because 'the instructions never tell anyone to switch a protection off'
     }
 
+    It 'quotes a run folder with a typographic quote in it so that the command can be pasted' {
+        $run = Join-Path $script:Root "o$([char]0x2019)brien"
+        New-Item -ItemType Directory -Path (Join-Path $run 'evidence') -Force | Out-Null
+        $text = Get-Content -Raw (Export-PostureCollector -Kind ActiveDirectory -Run $run -PassThru).Instructions
+        $line = [regex]::Match($text, 'Import-PostureEvidence -Path <[^>]*> -Run ([^\r\n]+)').Groups[1].Value.Trim()
+        [scriptblock]::Create($line).Invoke()[0] | Should -Be $run
+    }
+
     It 'fills the SharePoint command in with the run''s tenant name and id' {
         $r = Export-PostureCollector -Kind SharePoint -Run $script:Run -PassThru
         $r.Folder | Should -Be (Join-Path $script:Run 'collectors' 'sharepoint')

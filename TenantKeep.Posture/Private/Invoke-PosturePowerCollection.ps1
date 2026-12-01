@@ -30,7 +30,7 @@ function Invoke-PosturePowerBICollection {
                 # Power BI says the same thing for an account with no licence and for one whose licence it has not
                 # taken up yet. The account's own licences in Entra say which, and what to do differs.
                 $advice = Get-PosturePowerBILicenceAdvice
-                if (-not $advice) { $advice = 'Power BI refused the account that signed in because it has no Power BI or Fabric licence. Give that account a Microsoft Fabric (Free) licence, open app.powerbi.com with it once, and collect again (Resume-PostureRun -Collector PowerBI).' }
+                if (-not $advice) { $advice = "Power BI refused the account that signed in because it has no Power BI or Fabric licence. Give that account a Microsoft Fabric (Free) licence, open app.powerbi.com with it once, and run $(Get-PostureResumeCommand -Collector PowerBI)." }
                 throw "$advice $said"
             }
             throw

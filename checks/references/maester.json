@@ -3,7 +3,7 @@
   "title": "Maester tests",
   "source": "https://github.com/maester365/maester/tree/2.3.0/tests",
   "version": "2.3.0",
-  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Seventeen so far (MT.1002, MT.1009, MT.1010, MT.1020, MT.1021, MT.1036, MT.1044, MT.1074, MT.1083, MT.1095, MT.1101, MT.1102, MT.1105, ORCA.104, ORCA.107, ORCA.110 and ORCA.124) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases.",
+  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Fifty-five so far (AD-DC-02, AD-DC-04, AD-DCOMP-06, AD-KRBTGT-03, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1009, MT.1010, MT.1014, MT.1020, MT.1021, MT.1027, MT.1030, MT.1035, MT.1041, MT.1044, MT.1050, MT.1051, MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074, MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1095, MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107, MT.1109, MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.124, ORCA.239 and ORCA.242) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases. A covered test's check can show Covered by <vendor> when the profile names another product for the same job, and gives no answer or is not applicable where the profile or the licences say it does not apply; neither is a pass. By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217). Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent. On a root management group whose hierarchy settings answer 404, Maester fails MT.1064 and AZ-054 gives no answer, since Microsoft does not say what that answer means (verify).",
   "families": [
     "eidsca",
     "orca",
@@ -652,11 +652,11 @@
     },
     "ORCA.226": {
       "reason": "planned",
-      "note": "Maester fails an accepted domain that no enabled Safe Links rule, custom (Get-SafeLinksRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester, so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
+      "note": "Maester fails an accepted domain that no enabled Safe Links rule, custom (Get-SafeLinksRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
     },
     "ORCA.227": {
       "reason": "planned",
-      "note": "Maester fails an accepted domain that no enabled Safe Attachments rule, custom (Get-SafeAttachmentRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester, so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
+      "note": "Maester fails an accepted domain that no enabled Safe Attachments rule, custom (Get-SafeAttachmentRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
     },
     "ORCA.230": {
       "reason": "outOfScope",
@@ -669,14 +669,6 @@
     "ORCA.232": {
       "reason": "outOfScope",
       "note": "Maester's test is broken: it judges nothing a check could hold. It passes a domain that one enabled rule names, or none (the default policy), and fails any domain that two or more rules name, whatever the policies say: that branch scores at the ORCAConfigLevel Informational, which the enum does not have, so the call throws, and Pester records the test as failed. A built-in or default policy first among several takes the same branch."
-    },
-    "ORCA.239": {
-      "reason": "planned",
-      "note": "Maester fails any recipient, group or domain excepted from the built-in protection rule (Get-ATPBuiltInProtectionRule), which the Exchange collector does not run."
-    },
-    "ORCA.242": {
-      "reason": "planned",
-      "note": "Alert policies."
     },
     "AZDO.1000": {
       "reason": "outOfScope",
@@ -864,67 +856,35 @@
     },
     "MT.1022": {
       "reason": "planned",
-      "note": "People who use a P1 or P2 feature without the licence."
+      "note": "Maester compares how many people use a P1 feature with how many licences there are, from a usage report (verify). Reading it needs Reports.Read.All, which nothing in Posture reads with and the app does not ask for (retired 2026-11-30), so it is not collected."
     },
     "MT.1023": {
       "reason": "planned",
-      "note": "People who use a P1 or P2 feature without the licence."
+      "note": "Maester compares how many people use a P2 feature with how many licences there are, from a usage report (verify). Reading it needs Reports.Read.All, which nothing in Posture reads with and the app does not ask for (retired 2026-11-30), so it is not collected."
     },
     "MT.1024": {
       "reason": "planned",
-      "note": "One test for each of Entra's own recommendations, with the resources each one names. Posture does not collect the recommendations; reading them needs DirectoryRecommendations.Read.All, which the app does not hold (verify)."
+      "note": "One test for each of Entra's own recommendations, with the resources each one names. No collector reads the recommendations yet; the read needs DirectoryRecommendations.Read.All, which the app holds."
     },
     "MT.1029": {
       "reason": "planned",
       "note": "Maester reads PIM's alert on stale accounts in privileged roles, whose window the tenant sets anywhere from 1 to 365 days (verify), while ID-059 counts a holder as stale after 90 days without a sign-in. A tenant that set a shorter window can fail this test and pass ID-059. The role holders and their last sign-in are collected (04-role-holders.json, 06-users-admins.json); the alert's window is not."
     },
-    "MT.1030": {
-      "reason": "planned",
-      "note": "Maester reads PIM's alert on administrators who do not use their privileged roles (identityGovernance/roleManagementAlerts), which needs RoleManagementAlert.Read.Directory, a permission the app does not hold. When an eligible role was last activated is not collected either."
-    },
     "MT.1033": {
       "reason": "planned",
-      "note": "Maester asks Conditional Access What If whether each of five members it picks is blocked from legacy authentication. CA-001 judges the policies themselves (MT.1009, MT.1010), so a member left out of them by an exclusion under its limit passes CA-001 and fails this test. The policies and each excluded group's member count are collected (policies.json, group-scope.json); the members themselves only when the run asks for them (IncludeMembers)."
+      "note": "Maester asks Conditional Access What If whether each of five members it picks is reached over Exchange ActiveSync, leaving out the emergency accounts it works out from which two users or groups the policies exclude most. CA-038 asks from the policies that each legacy client type is blocked for everyone but the break-glass accounts. Maester works out none in a tenant with a single account or group excluded, and can miss one excluded from fewer policies than another, so an emergency account left out of the block, as CA-012 asks, can be one of the five and fail the test: a sound tenant that CA-038 passes. The policies and each excluded group's member count are collected (policies.json, group-scope.json)."
     },
     "MT.1034": {
       "reason": "planned",
       "note": "Maester asks Conditional Access What If whether any policy applies to each emergency account it finds, signing in to Exchange through ActiveSync. CA-012 judges only the policies that block, so a policy that asks an emergency account for MFA passes it and fails this test. The policies are collected (policies.json), and the emergency accounts are the profile's breakGlass list."
     },
-    "MT.1035": {
-      "reason": "planned",
-      "note": "Maester fails a group a Conditional Access policy includes or excludes that is neither role-assignable nor management-restricted. 07-groups keeps isAssignableToRole, and gov-05-administrative-units says of each administrative unit whether it is a restricted management unit (isMemberManagementRestricted). So in a tenant with no such unit every group's answer is known, a group being management-restricted only as a member of one (verify). In a tenant that has one, a referenced group that is not role-assignable is not known: the request behind 07-groups does not select isManagementRestricted, and who is in each unit is not read."
-    },
     "MT.1037": {
       "reason": "planned",
-      "note": "One Teams meeting policy setting."
-    },
-    "MT.1041": {
-      "reason": "planned",
-      "note": "An Exchange Online organisation setting or mail flow report."
+      "note": "Maester fails a tenant whose global meeting policy lets participants give or request control of a shared screen (AllowParticipantGiveRequestControl), which is Microsoft's default and lets colleagues hand control to each other; despite its title, the setting does not decide who may present. CL-023 judges the same control for outside participants and leaves colleagues free, so a check holding Maester's bar would fail a setup the catalog counts as sound. Planned until the publisher decides. The global meeting policy, this setting included, is collected (teams-meeting-policy-global.json)."
     },
     "MT.1058": {
       "reason": "planned",
       "note": "Maester fails a service principal granted a Microsoft Graph mail, mailbox settings, calendar or contacts application permission whose app has no Exchange application access policy (Get-ApplicationAccessPolicy). The check planned for it accepts either way of scoping such an app: an application access policy, or RBAC for Applications, which Microsoft now recommends in their place (verify). A tenant scoped only by RBAC for Applications passes that check and fails Maester, so the test stays planned. The grants are collected (10-graph-app-permissions.json, 10-service-principals.json); no collector reads Get-ApplicationAccessPolicy or the RBAC for Applications assignments yet."
-    },
-    "MT.1061": {
-      "reason": "planned",
-      "note": "Maester fails a tenant whose device registration policy requires MFA (policies/deviceRegistrationPolicy, multiFactorAuthConfiguration) while an enabled Conditional Access policy also controls registering a device. The policies are in the snapshot, but no collector reads the device registration policy."
-    },
-    "MT.1063": {
-      "reason": "planned",
-      "note": "Maester reads the owners of each app registration and their MFA registration. The MFA registration is collected (05-auth-registration.json), but the app registrations are read without their owners: the collector reads the owners of service principals only, which are the enterprise applications' owners."
-    },
-    "MT.1064": {
-      "reason": "planned",
-      "note": "Who may create management groups."
-    },
-    "MT.1067": {
-      "reason": "planned",
-      "note": "Groups named in the authentication methods policy."
-    },
-    "MT.1070": {
-      "reason": "planned",
-      "note": "Maester reads azureADJoin.allowedToJoin from policies/deviceRegistrationPolicy (beta), which no collector requests. Microsoft lists Policy.Read.DeviceConfiguration for that read (verify whether Policy.Read.All, already granted, is accepted)."
     },
     "MT.1071": {
       "reason": "outOfScope",
@@ -932,49 +892,21 @@
     },
     "MT.1076": {
       "reason": "planned",
-      "note": "An Exchange Online organisation setting or mail flow report."
-    },
-    "MT.1084": {
-      "reason": "planned",
-      "note": "A hybrid identity setting."
-    },
-    "MT.1090": {
-      "reason": "planned",
-      "note": "Maester reads azureADJoin.localAdmins.enableGlobalAdmins from policies/deviceRegistrationPolicy (beta), which no collector requests. Microsoft lists Policy.Read.DeviceConfiguration for that read (verify whether Policy.Read.All, already granted, is accepted)."
+      "note": "Maester looks for mail sent from the tenant's onmicrosoft.com address in the email activity report (verify). Reading it needs Reports.Read.All, and ReportSettings.Read.All to know whether the report hides names; nothing in Posture reads with them and the app does not ask for them (retired 2026-11-30), so it is not collected."
     },
     "MT.1091": {
       "reason": "planned",
-      "note": "Maester reads azureADJoin.localAdmins.registeringUsers from policies/deviceRegistrationPolicy (beta), which no collector requests. Microsoft lists Policy.Read.DeviceConfiguration for that read (verify whether Policy.Read.All, already granted, is accepted)."
+      "note": "Maester reads azureADJoin.localAdmins.registeringUsers from the device registration policy, which the Entra collector now saves (02-device-registration-policy), and passes only None. DEV-043 also passes Selected, where only the people chosen become local administrators of the computers they join, which is a sound setup for the few people who set up computers for others; failing it would point them at the Microsoft Entra Joined Device Local Administrator role, which makes them administrators of every joined computer. So a tenant on Selected fails Maester and passes DEV-043. Waiting on the owner."
     },
     "MT.1099": {
       "reason": "planned",
       "note": "Maester reads deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding (beta), which the Intune collector does not request, and fails the tenant unless both its switches are on. One of them, hasValidWindowsLicense, is the admin's statement that the tenant owns Windows Enterprise E3 or E5, Microsoft 365 F3, E3 or E5, an Education A3 or A5 licence, or Windows Virtual Desktop Access E3 or E5. A tenant without one of those, Microsoft 365 Business Premium included, cannot truthfully turn it on, so a check that fails every tenant the test fails would ask for a false statement. Waiting on the owner."
     },
-    "MT.1100": {
-      "reason": "planned",
-      "note": "An Intune tenant or policy setting."
-    },
-    "MT.1103": {
-      "reason": "planned",
-      "note": "An Intune tenant or policy setting."
-    },
     "MT.1106": {
       "reason": "planned",
       "note": "Upkeep of access packages and catalogs."
     },
-    "MT.1107": {
-      "reason": "planned",
-      "note": "Upkeep of access packages and catalogs."
-    },
     "MT.1108": {
-      "reason": "planned",
-      "note": "Upkeep of access packages and catalogs."
-    },
-    "MT.1109": {
-      "reason": "planned",
-      "note": "Upkeep of access packages and catalogs."
-    },
-    "MT.1110": {
       "reason": "planned",
       "note": "Upkeep of access packages and catalogs."
     },
@@ -1018,10 +950,6 @@
       "reason": "planned",
       "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
-    "MT.1147": {
-      "reason": "planned",
-      "note": "A hybrid identity setting."
-    },
     "MT.1155": {
       "reason": "outOfScope",
       "note": "Whether a full scan covers mapped network drives is a performance and scheduling choice of the organisation's own. Neither value makes a device safer."
@@ -1050,25 +978,9 @@
       "reason": "outOfScope",
       "note": "Maester fails a tenant with no App Control for Business policy that trusts apps from a managed installer, whether or not it has Windows devices. A check for this would be not applicable, by design, on a tenant without Windows devices, where Maester still fails the test, so no check can fail every tenant the test fails."
     },
-    "MT.1183": {
-      "reason": "planned",
-      "note": "A hybrid identity setting."
-    },
-    "MT.1185": {
-      "reason": "planned",
-      "note": "Blocking the legacy MSOnline PowerShell module."
-    },
-    "MT.1189": {
-      "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
-    },
     "MT.1190": {
       "reason": "noReadApi",
       "note": "Maester reads the connector group of each Private Access application (beta applications/{id}/connectorGroup). Microsoft lists only Directory.ReadWrite.All, delegated, for reading a connector group, and no application permission, so a read-only sign-in cannot read it."
-    },
-    "MT.1192": {
-      "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
     },
     "MT.1193": {
       "reason": "planned",
@@ -1084,7 +996,7 @@
     },
     "MT.1197": {
       "reason": "planned",
-      "note": "Dynamic group rules."
+      "note": "Maester fails every dynamic group whose rule uses user.memberOf or device.memberOf. Microsoft ended the earlier memberOf preview on November 3, 2026, but its replacement, MemberOf Next, keeps the same name and rule syntax. GV-014 reads each such group's priority (dynamicMembershipPriority, Graph beta) and passes a group that was moved to MemberOf Next (priority Standard), which is sound and still fails Maester's test, so the item is not covered."
     },
     "MT.1206": {
       "reason": "planned",
@@ -1098,39 +1010,19 @@
       "reason": "planned",
       "note": "Maester reads Defender XDR's identity tables through advanced hunting for the app registrations with privileged API permissions and their owners. The permissions are collected (10-graph-app-permissions.json); the owners of an app registration are not, as the collector reads the owners of service principals only."
     },
-    "MT.1078": {
-      "reason": "planned",
-      "note": "Maester reads Defender XDR's identity tables through advanced hunting for the app registrations that hold a privileged directory role and their owners. The role assignments are collected (04-role-assignments-active.json); the owners of an app registration are not, as the collector reads the owners of service principals only."
-    },
     "MT.1080": {
       "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges, through the exposed authentication artifact query), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
-    },
-    "MT.1085": {
-      "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
+      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges, through the exposed authentication artifact query). The Defender collector queries those tables for other tests and does not make this query. ThreatHunting.Read.All is already granted; the query is a new request."
     },
     "MT.1086": {
       "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
-    },
-    "MT.1087": {
-      "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges, with the vulnerabilities on each device), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
+      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges). The Defender collector queries those tables for other tests and does not make this query. ThreatHunting.Read.All is already granted; the query is a new request."
     },
     "MT.1088": {
       "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
-    },
-    "MT.1089": {
-      "reason": "planned",
-      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges), which the Defender collector does not query. ThreatHunting.Read.All is already granted; the query is a new request."
+      "note": "Advanced hunting on the Exposure Management tables (ExposureGraphNodes and ExposureGraphEdges). The Defender collector queries those tables for other tests and does not make this query. ThreatHunting.Read.All is already granted; the query is a new request."
     },
     "MT.1111": {
-      "reason": "planned",
-      "note": "Ownership and linked identities of privileged apps and accounts."
-    },
-    "MT.1112": {
       "reason": "planned",
       "note": "Ownership and linked identities of privileged apps and accounts."
     },
@@ -1346,17 +1238,9 @@
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
     },
-    "AD-DC-02": {
-      "reason": "planned",
-      "note": "SMB version 1 on domain controllers, which the Windows collector would have to read."
-    },
     "AD-DC-03": {
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
-    },
-    "AD-DC-04": {
-      "reason": "planned",
-      "note": "SMB signing on domain controllers, which the Windows collector would have to read."
     },
     "AD-DC-05": {
       "reason": "outOfScope",
@@ -1405,10 +1289,6 @@
     "AD-DCOMP-05": {
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
-    },
-    "AD-DCOMP-06": {
-      "reason": "planned",
-      "note": "Stale computer accounts; the collector already lists computers."
     },
     "AD-DCOMP-07": {
       "reason": "outOfScope",
@@ -1830,10 +1710,6 @@
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
     },
-    "AD-KRBTGT-03": {
-      "reason": "planned",
-      "note": "The krbtgt account's flags; its password age is already judged."
-    },
     "AD-MSA-01": {
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
@@ -2178,53 +2054,25 @@
       "reason": "planned",
       "note": "CA-012 judges the policies that block. Maester asks for one emergency account or group left out of every policy, a block or not. The policies are collected (policies.json)."
     },
-    "MT.1014": {
-      "reason": "planned",
-      "note": "CA-005 asks for a compliant device for all users on Office 365. Maester asks for an enabled policy that holds 14 administrator roles to a compliant or hybrid joined device on every app. The policies are collected (policies.json)."
-    },
     "MT.1025": {
       "reason": "planned",
-      "note": "ID-002 judges a permanent holder of a role Entra marks privileged or of one of the catalog's sixteen. Maester fails a guest with a permanent assignment to a role in its own Control Plane classification, 67 roles, about thirty of which are in neither set (Groups Administrator, License Administrator, Authentication Policy Administrator among them), so a tenant can pass ID-002 and fail this test. The role assignments are collected (04-role-assignments-active.json, 04-role-holders.json)."
+      "note": "ID-002 judges a permanent holder of a role Entra marks privileged, Global Reader and Security Reader aside, or of one of the catalog's sixteen. Maester fails a guest with a permanent assignment to a role in its own Control Plane classification, 67 roles, about thirty of which are in neither set (Groups Administrator, License Administrator, Authentication Policy Administrator among them), so a tenant can pass ID-002 and fail this test. The role assignments are collected (04-role-assignments-active.json, 04-role-holders.json)."
     },
     "MT.1031": {
       "reason": "planned",
-      "note": "ID-002 judges a permanent holder of a role Entra marks privileged or of one of the catalog's sixteen. Maester reads PIM's alert on roles assigned outside PIM, kept to the roles in its own Control Plane classification, 67 roles, about thirty of which are in neither set (Groups Administrator, License Administrator, Authentication Policy Administrator among them), so a tenant whose only standing assignment outside PIM is a Groups Administrator passes ID-002 and fails this test. The role assignments are collected (04-role-assignments-active.json, 04-role-holders.json)."
-    },
-    "MT.1027": {
-      "reason": "planned",
-      "note": "ID-007 judges Global Administrator alone. Maester judges a client secret on the app registration of a home-tenant application that holds a standing Control Plane role, by its own list of roles (verify). Its branch for a secret on the service principal itself compares the wrong property and finds none. The role assignments, the service principals and the app registrations' secret counts are collected (04-role-assignments-active.json, 10-service-principals.json, 10-app-registrations.json)."
+      "note": "ID-002 judges a permanent holder of a role Entra marks privileged, Global Reader and Security Reader aside, or of one of the catalog's sixteen. Maester reads PIM's alert on roles assigned outside PIM, kept to the roles in its own Control Plane classification, 67 roles, about thirty of which are in neither set (Groups Administrator, License Administrator, Authentication Policy Administrator among them), so a tenant whose only standing assignment outside PIM is a Groups Administrator passes ID-002 and fails this test. The role assignments are collected (04-role-assignments-active.json, 04-role-holders.json)."
     },
     "MT.1028": {
       "reason": "planned",
       "note": "Maester fails an account with a standing Control Plane role, by its own list of roles, and an enabled Exchange service plan, which needs a licence; it leaves no account out. ID-004 fails any licence on a standing administrator but leaves out the emergency accounts, so a licensed emergency account with Exchange passes ID-004 and fails this test. Maester may also count a role activated through PIM, which ID-004 does not (verify). The role assignments and each administrator's licence count are collected (04-role-assignments-active.json, 06-users-admins.json); which service plans a user's licences enable is not, so a check would fail any licence, which is stricter than Maester."
     },
-    "MT.1050": {
-      "reason": "planned",
-      "note": "ID-011's list of high-privilege permissions lacks five of the eight that Maester lists with a direct path to Global Administrator: PrivilegedAccess.ReadWrite.AzureADGroup, PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup, RoleAssignmentSchedule.ReadWrite.Directory, User.DeleteRestore.All and User.EnableDisableAccount.All. Maester counts delegated grants as well as application permissions. Both are collected (10-graph-app-permissions.json, 10-oauth2-delegated-grants.json)."
-    },
-    "MT.1051": {
-      "reason": "planned",
-      "note": "ID-011's list of high-privilege permissions lacks 12 of the 20 that Maester lists with an indirect path to Global Administrator, among them RoleEligibilitySchedule.ReadWrite.Directory, RoleManagementPolicy.ReadWrite.Directory, Policy.ReadWrite.PermissionGrant, Application.ReadWrite.OwnedBy and Domain.ReadWrite.All. Maester counts delegated grants as well as application permissions. Both are collected (10-graph-app-permissions.json, 10-oauth2-delegated-grants.json)."
-    },
-    "EIDSCA.AP04": {
-      "reason": "planned",
-      "note": "ID-020 under the standard baseline fails only guests inviting guests. EIDSCA asks for administrators and the Guest Inviter role only, which ID-020 holds under the CISA SCuBA baseline."
-    },
-    "EIDSCA.AP07": {
-      "reason": "planned",
-      "note": "ID-021 fails guests with the access of members. EIDSCA asks for the most restrictive level, and Microsoft's default, limited access, passes ID-021. The setting, guestUserRoleId, is collected (02-authorization-policy.json)."
-    },
-    "EIDSCA.AS04": {
-      "reason": "planned",
-      "note": "AU-001 passes SMS scoped to a migration group. EIDSCA asks that no group may use SMS to sign in (isUsableForSignIn on each SMS target). The authentication methods policy is collected (02-authentication-methods-policy.json, every property); that the v1.0 answer carries isUsableForSignIn is not yet seen on a tenant (verify)."
-    },
-    "EIDSCA.AV01": {
-      "reason": "planned",
-      "note": "AU-001 passes voice call scoped to a migration group. EIDSCA asks for voice call off. The authentication methods policy, with the voice call state, is collected (02-authentication-methods-policy.json, every property)."
-    },
     "MT.1176": {
       "reason": "outOfScope",
       "note": "Maester fails a tenant with no enabled retention policy for Microsoft 365 Copilot, whether or not it has Copilot. A check for this would be not applicable, by design, on a tenant without a Copilot licence, where Maester still fails the test, so no check can fail every tenant the test fails."
+    },
+    "MT.1036": {
+      "reason": "planned",
+      "note": "CA-034 asks for a policy that includes each excluded object, and leaves out the directory synchronization roles, because CA-033 asks for them to be excluded. Maester's Test-MtCaGap (2.3.0) means to leave out Directory Synchronization Accounts too, but compares the policy object, not the role, with that role's id, so the role counts: a tenant that excludes it and includes it in no other policy passes CA-034 and fails the test."
     }
   }
 }

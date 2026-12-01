@@ -4,7 +4,7 @@ function ConvertTo-PostureFindingsDocument {
     .SYNOPSIS
         findings.json: the assessment as one document a tool or an AI model reads without parsing the report. A
         summary first, then every failing check ranked, each with why it matters, how to fix it, where, what it
-        needs and a sample of what it affects; then accepted risks and what could not be evaluated.
+        needs and a sample of what it affects; then accepted risks, what could not be evaluated and the passes that carry a reason.
     .DESCRIPTION
         The shape is stable (schemaVersion) and explained in the document itself (about), so a model given only this
         file knows how to read it. Ranking: severity (Critical, High, Medium, Low), then effort (quick fixes
@@ -74,8 +74,9 @@ function ConvertTo-PostureFindingsDocument {
         }
     }
     return [ordered]@{
-        about          = 'TenantKeep Posture findings. "findings" lists every failing check, most important first (rank 1 first): severity, then effort (S quick, M planned, L a project), then how many objects it affects. category is fix (a gap) or improve (hardening beyond the baseline). userImpact says what users notice when the fix lands (level none, low, medium, high); summary.doToday lists the quick fixes users will barely notice. Each has what was found (observed: the values judged, beside the thresholds), why it matters, how to fix it as steps with the admin portal and Microsoft Learn links, the licence it needs, the MITRE ATT&CK techniques it helps stop or detect (attack), and up to 25 affected objects; affectedFile names the CSV with all of them. "licensing" says what the licences held cover and the smallest addition for the chosen goals. It names licences and what they cover. "chains" are controls that protect only together: status pass, broken (brokenAt names the first failing link, the one to fix first) or notEvaluated. "acceptedRisks" were failures the organisation accepted with a reason and an expiry; "notEvaluated" could not be judged from what was collected, with why; "summary.runHealth" lists what could not be read and what to grant. Nothing in this file was written to the tenant.'
-        schemaVersion  = 1
+        about          = 'TenantKeep Posture findings. "findings" lists every failing check, most important first (rank 1 first): severity, then effort (S quick, M planned, L a project), then how many objects it affects. category is fix (a gap) or improve (hardening beyond the baseline). userImpact says what users notice when the fix lands (level none, low, medium, high); summary.doToday lists the quick fixes users will barely notice. Each has what was found (observed: the values judged, beside the thresholds), why it matters, how to fix it as steps with the admin portal and Microsoft Learn links, the licence it needs, the MITRE ATT&CK techniques it helps stop or detect (attack), and up to 25 affected objects; affectedFile names the CSV with all of them. "licensing" says what the licences held cover and the smallest addition for the chosen goals. It names licences and what they cover. "chains" are controls that protect only together: status pass, broken (brokenAt names the first failing link, the one to fix first) or notEvaluated. "acceptedRisks" were failures the organisation accepted with a reason and an expiry; "notEvaluated" could not be judged from what was collected, with why; "passedWithReason" are the passing checks that say something about how they were judged (a heads-up, a setting left out, part of the data), with the reason to read before relying on the pass; "summary.runHealth" lists what could not be read and what to grant. Nothing in this file was written to the tenant.'
+        # 2: passedWithReason was added. Nothing that was in 1 changed.
+        schemaVersion  = 2
         tenant         = [ordered]@{ id = $Report.tenantId; name = $Report.tenantName }
         generatedUtc   = [string]$Report.generatedUtc
         collectedUtc   = [string]$Report.collectedUtc
@@ -97,5 +98,6 @@ function ConvertTo-PostureFindingsDocument {
         plan           = $plan
         acceptedRisks  = @($Report.results | Where-Object { $_.status -eq 'acceptedRisk' } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; severity = $_.severity; reason = $_.reason } })
         notEvaluated   = @($Report.results | Where-Object { $_.status -eq 'notEvaluated' } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; reason = $_.reason } })
+        passedWithReason = @($Report.results | Where-Object { $_.status -eq 'pass' -and $_.reason } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; reason = $_.reason } })
     }
 }

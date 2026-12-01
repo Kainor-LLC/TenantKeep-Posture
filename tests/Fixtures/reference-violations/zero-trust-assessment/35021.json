@@ -1,0 +1,14 @@
+{
+  "item": "35021",
+  "breaks": "The auto-labeling policy in enforcement is for mail alone.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-autolabel-policies.json",
+      "path": [
+        0,
+        "Workload"
+      ],
+      "set": "Exchange"
+    }
+  ]
+}

@@ -60,3 +60,21 @@ Describe 'PIM for Groups (GV-006) when some role-assignable groups were not read
         $r.reason | Should -Match 'the other 30 were not read'
     }
 }
+
+Describe 'Enterprise applications without an owner (GV-010) when Graph sent no owners' {
+    It 'has no answer for a service principal whose owner count was not written, and says Graph may not have sent it' {
+        $d = Join-Path $script:Root 'gv010-unsent'
+        & $script:Write $d '06-users-summary' @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+        $sp = { param([string] $Id, [object] $Owners) $r = [ordered]@{ Id = $Id; AppId = "app-$Id"; DisplayName = "App $Id"; AccountEnabled = $true; ServicePrincipalType = 'Application'; HomeTenantApp = $true; IsEnterpriseAppListed = $true }; if ($null -ne $Owners) { $r.OwnerCount = $Owners }; $r }
+        & $script:Write $d '10-service-principals' @((& $sp 'a' 1), (& $sp 'b' $null))
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = @((Invoke-PostureChecks -Evidence $d -Domain governance -PassThru).results | Where-Object { $_.id -eq 'GV-010' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because 'a service principal sent without its owners is not one without owners'
+        $r.reason | Should -Match 'without its owners'
+        & $script:Write $d '10-service-principals' @((& $sp 'a' $null), (& $sp 'b' $null))
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = @((Invoke-PostureChecks -Evidence $d -Domain governance -PassThru).results | Where-Object { $_.id -eq 'GV-010' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'without their owners'
+    }
+}

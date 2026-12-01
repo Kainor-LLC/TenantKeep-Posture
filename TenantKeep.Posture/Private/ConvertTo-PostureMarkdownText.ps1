@@ -49,6 +49,12 @@ function ConvertTo-PostureMarkdownText {
         Code writes the value as inline code, where nothing is read as Markdown, with the home folder as ~. A value
         that code would show wrongly (a backtick, <, >, &, | or a line break in it) is written as a Cell instead.
 
+        Command writes a command or a pattern from the check catalog as inline code too, and is not put off by what those
+        hold: <, >, & and | stay as they are typed, where each < belongs to a placeholder such as <domain>. Anything else
+        with a < in it, a backtick or a line break is written as a Cell. TableCommand is the same inside a table: no |,
+        which would end the cell, and only placeholders such as <the client folder>, since a command there can hold a
+        path.
+
         Url writes an address the module itself puts in a link or on a line of its own (a Learn page, a portal link,
         the consent link) with its & as it is, so it works copied from the file, and white space, <, >, | and the
         backtick percent-encoded. Never for an address that came from the tenant: that is Text.
@@ -58,13 +64,13 @@ function ConvertTo-PostureMarkdownText {
     .PARAMETER Text
         The value. Null and empty come back empty.
     .PARAMETER As
-        Text (default), Cell, Code or Url, as above.
+        Text (default), Cell, Code, Command, TableCommand or Url, as above.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory, Position = 0)] [AllowNull()] [AllowEmptyString()] [object] $Text,
-        [ValidateSet('Text', 'Cell', 'Code', 'Url')] [string] $As = 'Text'
+        [ValidateSet('Text', 'Cell', 'Code', 'Command', 'TableCommand', 'Url')] [string] $As = 'Text'
     )
 
     $ErrorActionPreference = 'Stop'
@@ -75,6 +81,12 @@ function ConvertTo-PostureMarkdownText {
     }
     if ($As -eq 'Code') {
         if ($t -notmatch '[`<>&|\r\n]') { return "``$(ConvertTo-PostureTildePath -Text $t)``" }
+        $As = 'Cell'
+    }
+    if ($As -in 'Command', 'TableCommand') {
+        $refused = $(if ($As -eq 'Command') { '[`\r\n]' } else { '[`\r\n|]' })
+        $placeholder = $(if ($As -eq 'Command') { '<[a-z][a-z ]*>' } else { '<the [A-Za-z ]+>' })
+        if ($t -notmatch $refused -and ($t -creplace $placeholder, '') -notmatch '<') { return "``$(ConvertTo-PostureTildePath -Text $t)``" }
         $As = 'Cell'
     }
     $t = ConvertTo-PostureTildePath -Text $t
@@ -92,4 +104,29 @@ function ConvertTo-PostureMarkdownText {
             $mark = $m.Groups[2].Value
             $m.Groups[1].Value + $(if ($mark.Length -gt 1) { $mark.Substring(0, $mark.Length - 1) + '\' + $mark[-1] } else { '\' + $mark })
         })
+}
+
+function ConvertTo-PostureMarkdownStep {
+    <#
+    .SYNOPSIS
+        A remediation step or narrative of the check catalog for report.md: the commands and patterns the check lists
+        as code are written as code, as they are typed, and the text around them as a Cell.
+    .PARAMETER Text
+        The step.
+    .PARAMETER Code
+        The check's code list (Import-PostureCheckCatalog). One that is not in the step does nothing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowNull()] [AllowEmptyString()] [string] $Text,
+        [AllowNull()] [AllowEmptyCollection()] [string[]] $Code = @()
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $known = @($Code | Where-Object { $_ } | Sort-Object -Property { - $_.Length })
+    if (-not $Text -or $known.Count -eq 0) { return ConvertTo-PostureMarkdownText $Text -As Cell }
+    # Split with the matches kept: every second part is one of them.
+    $parts = [regex]::Split($Text, '(' + (@($known | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')')
+    return -join @(for ($i = 0; $i -lt $parts.Count; $i++) { ConvertTo-PostureMarkdownText $parts[$i] -As $(if ($i % 2) { 'Command' } else { 'Cell' }) })
 }

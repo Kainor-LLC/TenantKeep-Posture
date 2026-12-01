@@ -1,0 +1,32 @@
+{
+  "item": "21790",
+  "breaks": "The outbound default for B2B direct connect allows all users and all applications, while B2B collaboration stays blocked.",
+  "edits": [
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "b2bDirectConnectOutbound"
+      ],
+      "set": {
+        "usersAndGroups": {
+          "accessType": "allowed",
+          "targets": [
+            {
+              "target": "AllUsers",
+              "targetType": "user"
+            }
+          ]
+        },
+        "applications": {
+          "accessType": "allowed",
+          "targets": [
+            {
+              "target": "AllApplications",
+              "targetType": "application"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

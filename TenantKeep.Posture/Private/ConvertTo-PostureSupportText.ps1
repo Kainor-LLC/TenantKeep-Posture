@@ -6,6 +6,9 @@ function ConvertTo-PostureSupportText {
         caller knows (tenant, client, account) first, then email addresses, onmicrosoft.com names, SharePoint
         addresses, ids, IP addresses and the home folder.
     .DESCRIPTION
+        A command that collects a run again is written with <run folder> for its folder, whether that is in the text
+        or still {run}: whoever supports the module has no use for the path, and it can name the client.
+
         Best effort, by pattern: read the text before sending it. Microsoft's own app ids stay, so a message about
         Graph or the Exchange app still says which one. Every occurrence of the home folder is taken out
         (ConvertTo-PostureTildePath -Anywhere), the first letters of a folder beside it with the same start included:
@@ -20,7 +23,8 @@ function ConvertTo-PostureSupportText {
     )
 
     if (-not $Text) { return '' }
-    $t = $Text
+    # Before the names, which would change a folder that holds one.
+    $t = ConvertTo-PostureUnresolvedCommand -Text $Text -As '<run folder>'
     # Unique first, then longest first: -Unique on a length key would drop a different name of the same length.
     foreach ($n in @($Name | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique | Sort-Object { - $_.Length })) { $t = [regex]::Replace($t, [regex]::Escape($n), '{name}', 'IgnoreCase') }
     $t = ConvertTo-PostureTildePath -Text $t -Anywhere

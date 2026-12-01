@@ -1,0 +1,16 @@
+{
+  "item": "51013",
+  "breaks": "The iOS policy only warns when the person can no longer sign in.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-access.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "AppActionIfUnableToAuthenticateUser"
+      ],
+      "set": "warn"
+    }
+  ]
+}

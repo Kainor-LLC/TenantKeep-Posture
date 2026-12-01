@@ -73,8 +73,7 @@ function Export-PostureCollector {
     }
     $folder = $(if ($OutputPath) { & $resolve $OutputPath } else { Join-Path $runRoot 'collectors' (@{ ActiveDirectory = 'active-directory'; SharePoint = 'sharepoint' }[$Kind]) })
 
-    $quote = { param([string] $Text) "'" + $Text.Replace("'", "''") + "'" }
-    $bringBack = "Import-PostureEvidence -Path <the folder the script wrote, or a zip of it> -Run $(if ($runRoot) { & $quote $runRoot } else { '<the run folder>' })"
+    $bringBack = "Import-PostureEvidence -Path <the folder the script wrote, or a zip of it> -Run $(if ($runRoot) { ConvertTo-PostureQuotedText -Text $runRoot } else { '<the run folder>' })"
     if ($Kind -eq 'ActiveDirectory') {
         $command = '.\Get-ADBaseline.ps1'
         $text = @(
@@ -84,7 +83,11 @@ function Export-PostureCollector {
             'domain controllers, privileged groups, admin accounts, delegation, LAPS, stale accounts, Group Policy, AD CS).'
             'It only reads. It installs nothing, changes nothing and schedules nothing.'
             ''
-            'Who runs it: someone with an account in the domain. A domain user reads almost everything.'
+            'Who runs it: someone with an account in the domain. A domain user reads almost everything. The SMB settings of'
+            'the domain controllers are read from each one over WinRM, and that takes an account that is an administrator of'
+            'the domain controllers, such as a Domain Admin (verify). Without that right the script goes on and reads the'
+            'rest: the two checks on those settings have no answer, and errors.txt names each domain controller not read.'
+            'They are read one at a time, and one that does not answer can take up to a minute.'
             'Where: a domain-joined Windows machine with the Active Directory and Group Policy tools (RSAT). A domain'
             'controller has both. Windows PowerShell 5.1 is enough.'
             ''

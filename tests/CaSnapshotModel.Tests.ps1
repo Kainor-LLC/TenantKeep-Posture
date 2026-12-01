@@ -226,6 +226,24 @@ Describe 'Get-PostureCaHealthFlag' {
         }
     }
 
+    It 'counts the age from the creation date when the change date is sent empty, and not at all when it is not there' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Sample = $script:Sample } {
+            param($Sample)
+            $aged = {
+                param([scriptblock] $Change)
+                Clear-PostureEvidenceCache
+                $snap = Import-PostureCaSnapshot -Path $Sample
+                foreach ($p in $snap.Policies) { & $Change $p }
+                $models = ConvertTo-PostureCaPolicyModel -Snapshot $snap
+                Clear-PostureEvidenceCache
+                @($models | Where-Object { $_.healthFlags | Where-Object { $_.code -in 'reportOnlyAge', 'disabledAge' } } | ForEach-Object { $_.id } | Sort-Object) -join ' '
+            }
+            & $aged { param($p) $p['modifiedDateTime'] = $null } | Should -Be 'p-004 p-006 p-008'
+            & $aged { param($p) $p.Remove('modifiedDateTime') } | Should -BeNullOrEmpty -Because 'when it was last changed is not known'
+            & $aged { param($p) $p['modifiedDateTime'] = $null; $p.Remove('createdDateTime') } | Should -BeNullOrEmpty
+        }
+    }
+
     It 'flags an empty assignment' {
         InModuleScope TenantKeep.Posture {
             $p = [ordered]@{

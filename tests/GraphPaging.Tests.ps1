@@ -593,16 +593,19 @@ Describe 'Per-user MFA on a large tenant' {
         # The user list is handed to the step a row at a time, once with 6,000 members and once with 60,000, and what
         # the process holds when the first batch goes out is measured each time. A step that kept an id and a name
         # for each member would hold tens of megabytes more for the larger list; one that keeps the sample's
-        # positions and one batch holds the same for both.
+        # positions and one batch holds the same for both. Each measure follows a full collection, and the best of
+        # three counts: what else the process does at that moment moves one difference, while a list that is held is
+        # in all three. One under the limit is enough, so the rest are then not measured.
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             param($root)
             Mock Write-Host { }
             Mock Assert-PostureGraphScope { @{ Scopes = @('Directory.Read.All') } }
+            $script:HeldNow = { [GC]::Collect(); [GC]::WaitForPendingFinalizers(); [GC]::Collect(); [GC]::GetTotalMemory($true) }
             $script:Held = @{ size = 0; before = 0; atFirst = $null; asked = [System.Collections.Generic.HashSet[string]]::new() }
             Mock Invoke-PostureGraphRequest {
                 if ($Uri -like 'users?*') { $null = & $OnPage @(@{ id = 'u0'; userPrincipalName = 'user0@contoso.example'; userType = 'Member' }) @{ number = 1; count = 1; nextLink = $null }; return 1 }
                 if ($Uri -eq '$batch') {
-                    if ($null -eq $script:Held.atFirst) { $script:Held.atFirst = [GC]::GetTotalMemory($true) }
+                    if ($null -eq $script:Held.atFirst) { $script:Held.atFirst = & $script:HeldNow }
                     foreach ($r in $Body.requests) { $null = $script:Held.asked.Add([string]$r.url) }
                     return @{ responses = @($Body.requests | ForEach-Object { @{ id = $_.id; status = 200; body = @{ perUserMfaState = 'disabled' } } }) }
                 }
@@ -614,10 +617,10 @@ Describe 'Per-user MFA on a large tenant' {
                 $true
             }
             $measure = {
-                param([int] $Size)
+                param([int] $Size, [int] $Round)
                 $script:Held.size = $Size; $script:Held.atFirst = $null; $script:Held.asked.Clear()
-                $f = Join-Path $root "mfa-sample-memory-$Size"; New-Item -ItemType Directory -Path $f | Out-Null
-                $script:Held.before = [GC]::GetTotalMemory($true)
+                $f = Join-Path $root "mfa-sample-memory-$Size-$Round"; New-Item -ItemType Directory -Path $f | Out-Null
+                $script:Held.before = & $script:HeldNow
                 $null = Invoke-PostureEntraCollection -Folder $f -WarningAction SilentlyContinue
                 $sum = Get-Content -Raw (Join-Path $f '05-per-user-mfa-summary.json') | ConvertFrom-Json
                 $sum.Mode | Should -Be 'sample'
@@ -627,9 +630,13 @@ Describe 'Per-user MFA on a large tenant' {
                 $script:Held.asked.Count | Should -Be 1000 -Because 'each member of the sample is asked about once'
                 $script:Held.atFirst - $script:Held.before
             }
-            $small = & $measure 6000
-            $large = & $measure 60000
-            ($large - $small) / 1MB | Should -BeLessThan 8 -Because 'the step holds the sample positions and one batch, not the members'
+            $best = [double]::MaxValue
+            for ($round = 1; $round -le 3 -and $best -ge 8; $round++) {
+                $small = & $measure 6000 $round
+                $large = & $measure 60000 $round
+                $best = [Math]::Min($best, ($large - $small) / 1MB)
+            }
+            $best | Should -BeLessThan 8 -Because 'the step holds the sample positions and one batch, not the members'
         }
     }
 

@@ -1,0 +1,16 @@
+{
+  "item": "MT.1014",
+  "breaks": "The policy that holds the administrator roles to a managed device is only in report-only.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-920"
+        },
+        "state"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

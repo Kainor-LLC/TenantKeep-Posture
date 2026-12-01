@@ -1,0 +1,16 @@
+{
+  "item": "21858",
+  "breaks": "A guest whose last successful sign-in is 100 days old, with a failed attempt since.",
+  "edits": [
+    {
+      "file": "evidence/06-users-guests.json",
+      "path": [
+        {
+          "Id": "c2000000-0001-4001-8007-00009e3779b1"
+        },
+        "LastSuccessfulSignIn"
+      ],
+      "set": "2026-08-08T08:00:00Z"
+    }
+  ]
+}

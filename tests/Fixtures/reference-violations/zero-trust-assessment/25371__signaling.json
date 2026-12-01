@@ -1,0 +1,13 @@
+{
+  "item": "25371",
+  "breaks": "Conditional Access signaling is off in Global Secure Access.",
+  "edits": [
+    {
+      "file": "evidence/gsa-03-settings.json",
+      "path": [
+        "SignalingStatus"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

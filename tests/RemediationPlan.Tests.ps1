@@ -109,7 +109,7 @@ Describe 'The remediation plan for one run' {
     It 'draws the chart, the same plan in words, and nothing when there is nothing to plan' {
         InModuleScope TenantKeep.Posture -Parameters @{ Catalog = $script:Catalog; Results = $script:Results } {
             $html = ConvertTo-PosturePlanHtml -Plan (Get-PosturePlan -Catalog $Catalog -Result $Results)
-            foreach ($t in 'Already in place', 'Start now', 'These 6 can run side by side', 'Then', 'After that') { $html | Should -Match ([regex]::Escape($t)) }
+            foreach ($t in 'Already done or covered', 'Start now', 'These 6 can run side by side', 'Then', 'After that') { $html | Should -Match ([regex]::Escape($t)) }
             [regex]::Matches($html, '<path class="plan-edge needs"').Count | Should -Be 3
             $html | Should -Match '<a class="plan-node start r-critical" href="#plan-PJ-002">'
             $html | Should -Match '<g class="plan-node done">' -Because 'a finished project is not a link: it has nothing to fix'
@@ -122,6 +122,14 @@ Describe 'The remediation plan for one run' {
             $html | Should -Match 'data-check="AA-006"'
             $html | Should -Match '8 projects have something to fix and 1 has nothing to fix\. Not judged in this run: Dark\.'
             $html | Should -Match 'data-plan-risk'
+            $html | Should -Not -Match '(?i)in place' -Because 'a project whose only answer is another product is not in place'
+            $html | Should -Match '>Done or covered<'
+            # A project that is done with one check, or several, that had no answer says they are checks.
+            foreach ($n in 1, 3) {
+                $plan = Get-PosturePlan -Catalog $Catalog -Result $Results
+                foreach ($p in @($plan.columns | ForEach-Object { $_.projects } | Where-Object { $_.state -eq 'done' })) { $p.notJudged = $n }
+                ConvertTo-PosturePlanHtml -Plan $plan | Should -Match ">Done or covered, $(@{ 1 = '1 check'; 3 = '3 checks' }[$n]) not judged<"
+            }
             $allGood = @($Results | ForEach-Object { $x = [ordered]@{}; foreach ($k in $_.Keys) { $x[$k] = $_[$k] }; if ($x.status -eq 'fail') { $x.status = 'pass' }; $x })
             ConvertTo-PosturePlanHtml -Plan (Get-PosturePlan -Catalog $Catalog -Result $allGood) | Should -Be ''
             ConvertTo-PosturePlanHtml -Plan $null | Should -Be ''

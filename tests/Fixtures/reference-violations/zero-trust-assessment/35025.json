@@ -1,0 +1,13 @@
+{
+  "item": "35025",
+  "breaks": "Internal rights management licensing is off.",
+  "edits": [
+    {
+      "file": "evidence/exo-15-irm-configuration.json",
+      "path": [
+        "InternalLicensingEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

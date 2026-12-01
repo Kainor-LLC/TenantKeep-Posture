@@ -97,10 +97,14 @@ BeforeAll {
         @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = '$top'; Text = '$top=999'; Why = "a page size: Graph's largest page for the directory lists, and Invoke-PostureGraphRequest and Invoke-PostureListRead follow @odata.nextLink to the last page" }
         @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = '$top'; Text = '$top=500'; Why = "a page size: Identity Protection's largest page (verify), read to the last page" }
         @{ File = 'Invoke-PostureIntuneCollection.ps1'; Kind = '$top'; Text = '$top=999'; Why = 'a page size, read to the last page' }
+        @{ File = 'Invoke-PostureIntuneCollection.ps1'; Kind = '$top'; Text = '$top=1'; Why = 'whether any device at all is assigned to an enrollment profile: one answers it, and none is saved' }
         @{ File = 'Invoke-PostureSignInCollection.ps1'; Kind = '$top'; Text = '$top=1000'; Why = 'a page size of the sign-in log, read to the last page through the checkpoint' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = '$top'; Text = '$top=50'; Why = 'a page size of the incident lists, read to the last page' }
+        @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = '$top'; Text = '$top=100'; Why = 'a page size of the alert list, read to the last page' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = '$top'; Text = '$top=90'; Why = 'ninety daily Secure Scores, which is what Microsoft keeps (verify): the request asks for all of them' }
-        @{ File = 'Invoke-PostureNetworkAccessCollection.ps1'; Kind = '$top'; Text = '$top=1'; Why = 'whether anyone at all is assigned: one assignment answers it, and none is saved' }
+        @{ File = 'Invoke-PostureNetworkAccessCollection.ps1'; Kind = '$top'; Text = '$top=999'; Why = 'a page size: the assignments are read a page at a time to the last page, and Invoke-PostureGraphBatch follows a next link' }
+        @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'window'; Text = 'ago(7d)'; Why = 'how recent an inbound connection makes a device one that is reached from the internet (EP-041), as Maester asks; def-09-exposed-devices says it (WindowDays)' }
+        @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'window'; Text = 'ago(14d)'; Why = 'the window in which Defender writes each account to IdentityInfo again (verify), as Maester asks (ID-082): every account is in it, so it shortens no list. The links themselves are read over the 30 days def-11-linked-accounts says (WindowDays)' }
         @{ File = 'Invoke-PostureAzureCollection.ps1'; Kind = 'query'; Text = 'top 50'; Why = 'the fifty Defender for Cloud recommendations on most resources (az-02-assessments-top), for the chart; no check reads the list' }
         @{ File = 'Invoke-PostureAzureCollection.ps1'; Kind = 'query'; Text = 'take 50'; Why = 'the fifty policy assignments most resources break (az-03-policy-noncompliant-assignments) name the worst; AZ-029 judges the percentage in az-03-policy-compliance, which is whole' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'query'; Text = 'top 50'; Why = 'the fifty critical vulnerabilities on most devices name the worst; EP-024 judges the counts in def-04-vulnerabilities-summary, which are whole' }
@@ -160,7 +164,7 @@ BeforeAll {
         param([int] $n)
         [ordered]@{
             Workspace = "law-$n"; SubscriptionId = 'sub-1'; RulesEnabled = 4; RuleKinds = 'Fusion, Scheduled'; AutomationActive = 1; PlaybookRules = 1; PlaybooksOff = 0
-            Watchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 1; ThreatIndicators = 400; HealthLogs = 'on'; RetentionDays = 90
+            Watchlists = 1; ActiveWatchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 1; ThreatIndicators = 400; HealthLogs = 'on'; RetentionDays = 90
             TableRetention = 'SigninLogs=730; AuditLogs=730'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics'; HuntingQueries = 2; Bookmarks = 1; Workbooks = 1; CollectionRules = 1; Solutions = 'Microsoft Entra ID'; NotRead = ''
         }
     }
@@ -316,7 +320,7 @@ Describe 'The collectors record what they covered' {
             $script:Lookups = 0
             Mock Invoke-PostureGraphRequest {
                 if ($Uri -match "^servicePrincipals\?\`$filter=tags/any") { return @(1..501 | ForEach-Object { @{ id = "pa-$_"; appId = "appid-$_"; displayName = "app-$_"; accountEnabled = $true; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient') } }) }
-                if ($Uri -match '^servicePrincipals/pa-\d+/appRoleAssignedTo') { $script:Lookups++; return @{ value = @(@{ id = 'assignment' }) } }
+                if ($Uri -match '^servicePrincipals/pa-\d+/appRoleAssignedTo') { $script:Lookups++; & $OnPage @(@{ id = 'assignment'; principalId = 'u1'; principalType = 'User' }); return }
                 if ($Single) { return @{} }
                 @()
             }
@@ -442,7 +446,7 @@ Describe 'Sentinel checks at the cap of 50 workspaces' {
         BeforeAll {
             $script:By = & $script:Sentinel 50 51 {
                 param($files)
-                foreach ($w in $files['az-22-sentinel-settings']) { $w.Watchlists = 0; $w.ThreatIndicators = 0 }
+                foreach ($w in $files['az-22-sentinel-settings']) { $w.Watchlists = 0; $w.ActiveWatchlists = 0; $w.ThreatIndicators = 0 }
                 foreach ($w in $files['az-15-sentinel']) { $w.Connectors = 'Office365' }
             }
         }

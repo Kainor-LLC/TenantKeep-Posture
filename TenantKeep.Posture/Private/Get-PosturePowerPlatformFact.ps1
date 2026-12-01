@@ -34,15 +34,15 @@ function Get-PosturePowerPlatformFact {
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
     $biChecks = 'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008'
-    $how = 'the tenant approves the optional Power BI and Power Platform reads once, then Resume-PostureRun -Collector'
+    $how = { param([string[]] $Collector) "the tenant approves the optional Power BI and Power Platform reads once, then $(Get-PostureResumeCommand -Collector $Collector)" }
 
     if (@(Get-ChildItem -LiteralPath $Evidence -Filter 'pbi-*.json' -ErrorAction SilentlyContinue).Count -eq 0 -and @(Get-ChildItem -LiteralPath $Evidence -Filter 'pp-*.json' -ErrorAction SilentlyContinue).Count -eq 0) {
-        return @{ available = $false; reason = "No Power BI or Power Platform evidence in the folder ($how PowerBI, PowerPlatform)." }
+        return @{ available = $false; reason = "No Power BI or Power Platform evidence in the folder ($(& $how PowerBI, PowerPlatform))." }
     }
 
     # ---------- Power BI ----------
     $settings = & $load 'pbi-01-tenant-settings'
-    if ($null -eq $settings) { foreach ($id in $biChecks) { $notEvaluated[$id] = "pbi-01-tenant-settings.json was not collected ($how PowerBI; check errors.txt)." } }
+    if ($null -eq $settings) { foreach ($id in $biChecks) { $notEvaluated[$id] = "pbi-01-tenant-settings.json was not collected ($(& $how PowerBI); check errors.txt)." } }
     elseif (@(& $rows $settings).Count -eq 0) { foreach ($id in $biChecks) { $notEvaluated[$id] = 'The Power BI tenant settings came back empty. Every tenant has them, so the sign-in was not allowed to see them.' } }
     else {
         $byName = @{}
@@ -83,7 +83,7 @@ function Get-PosturePowerPlatformFact {
     }
 
     # ---------- Power Platform ----------
-    $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected ($how PowerPlatform; check errors.txt)." } }
+    $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected ($(& $how PowerPlatform); check errors.txt)." } }
     $tenant = & $load 'pp-01-tenant-settings'
     if ($null -eq $tenant) { & $missing @('PP-001', 'PP-002', 'PP-006', 'PP-007') 'pp-01-tenant-settings' }
     else {

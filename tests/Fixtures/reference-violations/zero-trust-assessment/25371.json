@@ -1,0 +1,16 @@
+{
+  "item": "25371",
+  "breaks": "An enabled Conditional Access policy turns continuous access evaluation off.",
+  "edits": [
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "ContinuousAccessEvaluation"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

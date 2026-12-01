@@ -1,0 +1,14 @@
+{
+  "item": "41029",
+  "breaks": "The default anti-malware policy has the common attachment filter off.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-malware.json",
+      "path": [
+        0,
+        "EnableFileFilter"
+      ],
+      "set": false
+    }
+  ]
+}

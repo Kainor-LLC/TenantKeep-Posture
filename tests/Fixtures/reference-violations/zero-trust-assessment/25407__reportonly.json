@@ -1,0 +1,16 @@
+{
+  "item": "25407",
+  "breaks": "The one policy that hands out a security profile is report-only.",
+  "edits": [
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "State"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

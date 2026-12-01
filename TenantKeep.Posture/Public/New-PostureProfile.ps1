@@ -35,6 +35,9 @@ function New-PostureProfile {
         Who reads the Microsoft 365 Message Center and turns changes into tickets (operations answer; OP-004).
     .PARAMETER SharePointClientId
         Application (client) id of the Entra app the SharePoint and Teams collector signs in with; deploy/setup/New-PostureSharePointApp.ps1 writes it.
+    .PARAMETER PartnerDomains
+        Domains of the suppliers and partners whose mail people act on (a supplier that sends invoices). EM-048 is judged
+        on them, and has no answer while none is named.
     .PARAMETER OutputRoot
         Where this client's run folders go (Start-PostureRun, and the exception cmdlets looking for the newest run).
         Default ~/tenantkeep/evidence. A -OutRoot given to a command wins over it.
@@ -86,6 +89,7 @@ function New-PostureProfile {
         [string] $MessageCenterOwner,
         [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $SharePointClientId,
         [string] $OutputRoot,
+        [ValidatePattern('^\s*@?[^@\s]+\.[^@\s.]+\s*$')] [string[]] $PartnerDomains,
         [switch] $Force,
         [switch] $PassThru
     )
@@ -103,13 +107,14 @@ function New-PostureProfile {
         externalCollaboration = 'governed'
         copilot               = 'none'
         azure                 = 'none'
-        thirdParty            = [ordered]@{ email = 'none'; edr = 'none'; mfa = 'none'; mdm = 'none'; macMdm = 'none'; siem = 'none'; backup = 'none'; swg = 'none'; ztna = 'none'; training = 'none' }
+        thirdParty            = [ordered]@{ email = 'none'; edr = 'none'; mfa = 'none'; mdm = 'none'; macMdm = 'none'; siem = 'none'; backup = 'none'; swg = 'none'; ztna = 'none'; cspm = 'none'; training = 'none' }
         frameworks            = @()
         goals                 = @()
         thresholds            = [ordered]@{ maxPermanentGlobalAdmins = 2; staleDeviceDays = 90; maxExclusionGroupMembers = 25; inactiveGuestDays = 90; reportOnlyMaxDays = 90; disabledMaxDays = 90; criticalCveMaxAgeDays = 14; namePattern = $null }
         audience              = 'technical'
         cadence               = 'quarterly'
         breakGlass            = @()
+        partnerDomains        = @()
         operations            = [ordered]@{ breakGlassTestedUtc = $null; messageCenterOwner = $null }
         sharePointClientId    = $null
         outputRoot            = $null
@@ -151,6 +156,7 @@ function New-PostureProfile {
     if ($PSBoundParameters.ContainsKey('Frameworks')) { $defaults.frameworks = @($Frameworks | Where-Object { $_ -ne 'none' }) }
     if ($Thresholds) { foreach ($k in $Thresholds.Keys) { $defaults.thresholds[[string]$k] = $Thresholds[$k] } }
     if ($PSBoundParameters.ContainsKey('BreakGlass')) { $defaults.breakGlass = @($BreakGlass) }
+    if ($PSBoundParameters.ContainsKey('PartnerDomains')) { $defaults.partnerDomains = @($PartnerDomains) }
     if ($PSBoundParameters.ContainsKey('BreakGlassTestedUtc')) { $defaults.operations.breakGlassTestedUtc = $BreakGlassTestedUtc.ToUniversalTime().ToString('o') }
     if ($PSBoundParameters.ContainsKey('MessageCenterOwner')) { $defaults.operations.messageCenterOwner = $MessageCenterOwner }
     if ($SharePointClientId) { $defaults.sharePointClientId = $SharePointClientId }
@@ -209,9 +215,12 @@ function New-PostureProfile {
             email = 'email security in front of Microsoft 365 (Proofpoint, Mimecast)'; edr = 'endpoint detection and response (CrowdStrike, SentinelOne)'
             mfa = 'MFA other than Microsoft (Duo, Okta)'; mdm = 'device management for every platform (Workspace ONE)'; macMdm = 'device management for Macs only (Jamf, Kandji, Mosyle)'
             siem = 'SIEM (Splunk, Sentinel in another tenant)'; backup = 'Microsoft 365 backup (Veeam, AvePoint)'; swg = 'secure web gateway (Zscaler, Netskope)'; ztna = 'private access or VPN replacement (Zscaler, Cloudflare)'
+            cspm = 'cloud security posture (Wiz, Prisma Cloud, CrowdStrike Falcon Cloud Security, SentinelOne Singularity Cloud)'
             training = 'phishing awareness training and simulation (KnowBe4, Proofpoint Security Awareness)'
         }
         foreach ($cat in @($answers.thirdParty.Keys)) {
+            # Only Azure checks read it, so without Azure it is not asked and the value stays as it is.
+            if ($cat -eq 'cspm' -and $answers.azure -eq 'none') { continue }
             $label = $(if ($vendorLabel.ContainsKey($cat)) { $vendorLabel[$cat] } else { "$cat control" })
             $answers.thirdParty[$cat] = & $ask "Third-party $($label)? (vendor name, or none)" 'Checks it covers render as "Covered by <vendor>" instead of failing.' @() $answers.thirdParty[$cat] $false
         }
@@ -223,6 +232,11 @@ function New-PostureProfile {
             $answers.thresholds[$t] = $(if ($t -eq 'namePattern') { $(if ($v) { [string]$v } else { $null }) } else { [int]$v })
         }
         $answers.breakGlass = @(& $ask 'Break-glass account UPNs?' 'Exclusion checks then know which accounts are supposed to be excluded.' @() $answers.breakGlass $true)
+        $named = @(& $ask 'Partner domains to protect from impersonation (or blank)?' 'The suppliers and partners whose mail people act on, for example a supplier that sends invoices. EM-048 asks that Defender for Office 365 watches for lookalikes of them.' @() $answers.partnerDomains $true | Where-Object { $_ })
+        # What -PartnerDomains takes: a domain, with or without the @ in front of it.
+        $notDomain = @($named | Where-Object { [string]$_ -notmatch '^\s*@?[^@\s]+\.[^@\s.]+\s*$' })
+        if ($notDomain.Count) { Write-Warning "Not a domain: $($notDomain -join ', '); left out." }
+        $answers.partnerDomains = @($named | Where-Object { $_ -notin $notDomain })
         $testedAnswer = & $ask 'When were the break-glass accounts last tested (date, or blank)?' 'Sign in with each, confirm the exclusions and the alert; OP-003 wants it within six months.' @() $answers.operations.breakGlassTestedUtc $false
         $parsed = [datetime]::MinValue
         $answers.operations.breakGlassTestedUtc = $(if ($testedAnswer -and [datetime]::TryParse([string]$testedAnswer, [ref]$parsed)) { $parsed.ToUniversalTime().ToString('o') } else { if ($testedAnswer) { Write-Warning "Not a date: $testedAnswer; left blank." }; $null })
@@ -233,6 +247,7 @@ function New-PostureProfile {
         $answers.outputRoot = $(if ($root -and $root -ne (Join-Path '~' 'tenantkeep' 'evidence')) { [string]$root } else { $null })
     }
 
+    $answers.partnerDomains = @($answers.partnerDomains | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().TrimStart('@').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique)
     $written = [ordered]@{ version = 1 }
     foreach ($k in $answers.Keys) { $written[$k] = $answers[$k] }
     $written.licensesSource = $licenseSource

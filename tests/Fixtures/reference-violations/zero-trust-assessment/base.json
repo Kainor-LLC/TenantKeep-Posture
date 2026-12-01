@@ -1,13 +1,22 @@
 {
-  "meets": "The demo tenant brought up to every Zero Trust Assessment test that has a fixture beside this file, so that each fixture fails its checks by its own change. The profile says the tenant syncs from Active Directory, so that ID-019 and HY-003 are judged; the evidence they read is the demo's own.",
+  "meets": "The demo tenant brought up to every Zero Trust Assessment test that has a fixture beside this file, so that each fixture fails its checks by its own change. The profile says the tenant syncs from Active Directory, with Entra Connect, so that ID-019 and HY-035 are judged; the evidence they read is the demo's own. It names no SIEM, so that EP-038 is judged here. It holds Internet Access, set up as every Global Secure Access test asks.",
   "edits": [
     {
       "file": "client/profile.json",
       "path": [
         "identityModel"
       ],
-      "set": "hybrid-cloud-sync",
-      "for": "21829, 21847"
+      "set": "hybrid-connect",
+      "for": "21847, 24570"
+    },
+    {
+      "file": "client/profile.json",
+      "path": [
+        "thirdParty",
+        "siem"
+      ],
+      "set": "none",
+      "for": "41121"
     },
     {
       "file": "evidence/02-authorization-policy.json",
@@ -622,6 +631,442 @@
         "sessionControls": null
       },
       "for": "21892"
+    },
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "guestUserRoleId"
+      ],
+      "set": "2af84b1e-32c8-42b7-82bc-daa82404023b",
+      "for": "21792"
+    },
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "b2bCollaborationOutbound"
+      ],
+      "set": {
+        "usersAndGroups": {
+          "accessType": "blocked",
+          "targets": [
+            {
+              "target": "AllUsers",
+              "targetType": "user"
+            }
+          ]
+        },
+        "applications": {
+          "accessType": "blocked",
+          "targets": [
+            {
+              "target": "AllApplications",
+              "targetType": "application"
+            }
+          ]
+        }
+      },
+      "for": "21790"
+    },
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "b2bDirectConnectOutbound"
+      ],
+      "set": {
+        "usersAndGroups": {
+          "accessType": "blocked",
+          "targets": [
+            {
+              "target": "AllUsers",
+              "targetType": "user"
+            }
+          ]
+        },
+        "applications": {
+          "accessType": "blocked",
+          "targets": [
+            {
+              "target": "AllApplications",
+              "targetType": "application"
+            }
+          ]
+        }
+      },
+      "add": true,
+      "for": "21790"
+    },
+    {
+      "file": "evidence/10-service-principals.json",
+      "path": [],
+      "append": {
+        "Id": "5d1e7a3c-0000-4000-8000-0000000a2d01",
+        "AppId": "1b730954-1685-4b74-9bfd-dac224a7b894",
+        "DisplayName": "Azure Active Directory PowerShell",
+        "AccountEnabled": false,
+        "ServicePrincipalType": "Application",
+        "AppOwnerOrganizationId": "f8cdef31-a31e-4b4a-93e4-5f571e91255a",
+        "PreferredSingleSignOnMode": null,
+        "SignInAudience": "AzureADMultipleOrgs",
+        "AppRoleAssignmentRequired": false,
+        "CreatedDateTime": "2024-09-01T00:00:00Z",
+        "HomeTenantApp": false,
+        "IsEnterpriseAppListed": true,
+        "SamlCertExpiry": null,
+        "HasExpiredCreds": false,
+        "Secrets": 0,
+        "Certs": 0,
+        "SigningCredentials": 0,
+        "OwnerCount": 0,
+        "OwnerIds": "",
+        "OwnerIdsComplete": true
+      },
+      "for": "21844"
+    },
+    {
+      "file": "evidence/06-users-guests.json",
+      "path": [
+        "*",
+        "LastInteractiveSignIn"
+      ],
+      "set": "2026-11-10T08:00:00Z",
+      "for": "21858"
+    },
+    {
+      "file": "evidence/06-users-guests.json",
+      "path": [
+        "*",
+        "LastSuccessfulSignIn"
+      ],
+      "set": "2026-11-10T08:00:00Z",
+      "for": "21858"
+    },
+    {
+      "file": "client/profile.json",
+      "path": [
+        "licenses"
+      ],
+      "append": "InternetAccess",
+      "for": "25371, 25377, 25379, 25406, 25407, 25408, 25409, 25411, 25413, 25415, 25416, 27000, 27028"
+    },
+    {
+      "file": "evidence/gsa-01-forwarding-profiles.json",
+      "write": [
+        {
+          "Name": "Microsoft traffic forwarding profile",
+          "TrafficForwardingType": "m365",
+          "State": "enabled",
+          "AssignmentRequired": false,
+          "Assigned": false
+        },
+        {
+          "Name": "Internet access traffic forwarding profile",
+          "TrafficForwardingType": "internet",
+          "State": "enabled",
+          "AssignmentRequired": true,
+          "Assigned": true
+        }
+      ],
+      "for": "25371, 25377, 25379, 25406, 25407, 25408, 25409, 25411, 25413, 25415, 25416, 27000, 27028"
+    },
+    {
+      "file": "evidence/gsa-03-settings.json",
+      "write": {
+        "RemoteNetworks": 1,
+        "SignalingStatus": "enabled",
+        "Licensed": [
+          "internetAccess"
+        ],
+        "TenantRestrictionsTagging": "enabled",
+        "PrivateNetworks": 0,
+        "DeploymentsRecent": 1,
+        "DeploymentsFailed": 0,
+        "DevicesSeen": 40,
+        "CompliantNetworkLocations": [
+          "loc-compliant-network"
+        ]
+      },
+      "for": "25371, 25377, 25379, 25416"
+    },
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "write": [
+        {
+          "Id": "prof-base",
+          "Name": "Baseline Profile",
+          "State": "enabled",
+          "Priority": 65000,
+          "Baseline": true,
+          "ConditionalAccessPolicies": 0,
+          "Links": [
+            {
+              "Kind": "webFiltering",
+              "State": "enabled",
+              "Priority": 65000,
+              "PolicyId": "wf-all",
+              "Policy": "All websites",
+              "Action": "allow"
+            },
+            {
+              "Kind": "webFiltering",
+              "State": "enabled",
+              "Priority": 100,
+              "PolicyId": "wf-1",
+              "Policy": "Block high-risk sites",
+              "Action": "block"
+            },
+            {
+              "Kind": "cloudFirewall",
+              "State": "enabled",
+              "Priority": 100,
+              "PolicyId": "fw-1",
+              "Policy": "Branch offices"
+            }
+          ]
+        },
+        {
+          "Id": "prof-staff",
+          "Name": "Staff",
+          "State": "enabled",
+          "Priority": 100,
+          "Baseline": false,
+          "ConditionalAccessPolicies": 1,
+          "Links": [
+            {
+              "Kind": "tlsInspection",
+              "State": "enabled",
+              "Priority": 100,
+              "PolicyId": "tls-1",
+              "Policy": "Inspect"
+            },
+            {
+              "Kind": "file",
+              "State": "enabled",
+              "Priority": 100,
+              "PolicyId": "file-1",
+              "Policy": "Uploads"
+            },
+            {
+              "Kind": "prompt",
+              "State": "enabled",
+              "Priority": 100,
+              "PolicyId": "prompt-1",
+              "Policy": "Prompt shield"
+            }
+          ]
+        }
+      ],
+      "for": "25407, 25408, 25409, 25411, 25413, 25415, 25416, 27000, 27028"
+    },
+    {
+      "file": "evidence/gsa-05-filtering-policies.json",
+      "write": [
+        {
+          "Id": "wf-all",
+          "Name": "All websites",
+          "Action": "allow",
+          "RuleTypes": [
+            "fqdn"
+          ],
+          "WebCategories": [],
+          "HostRules": 1
+        },
+        {
+          "Id": "wf-1",
+          "Name": "Block high-risk sites",
+          "Action": "block",
+          "RuleTypes": [
+            "webCategory"
+          ],
+          "WebCategories": [
+            "CriminalActivity",
+            "Hacking",
+            "IllegalSoftware"
+          ],
+          "HostRules": 0
+        }
+      ],
+      "for": "25409, 27000"
+    },
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "write": [
+        {
+          "Id": "p-301",
+          "Name": "CA-301-Staff-Security profile",
+          "State": "enabled",
+          "HasSecurityProfile": true,
+          "SecurityProfileId": "prof-staff",
+          "SecurityProfileOn": true,
+          "ContinuousAccessEvaluation": null
+        }
+      ],
+      "for": "25371, 25407, 25411, 25413, 25415"
+    },
+    {
+      "file": "evidence/gsa-09-cloud-firewall.json",
+      "write": [
+        {
+          "Id": "fw-1",
+          "Name": "Branch offices",
+          "Rules": 2,
+          "RulesOn": 1
+        }
+      ],
+      "for": "25416"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-302",
+        "displayName": "CA-302-Users-Block ledger outside the compliant network",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "00000000-0000-4000-8000-00000000ab01"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": {
+            "includeLocations": [
+              "All"
+            ],
+            "excludeLocations": [
+              "loc-compliant-network"
+            ]
+          },
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "block"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "25379"
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [],
+      "append": {
+        "id": "p-205",
+        "displayName": "CA-205-Users-Require MFA on risky sign-ins",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [
+            "high",
+            "medium"
+          ],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21799"
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [],
+      "append": {
+        "id": "p-206",
+        "displayName": "CA-206-Users-Require a password change at high user risk",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": [
+            "high"
+          ]
+        },
+        "grantControls": {
+          "operator": "AND",
+          "builtInControls": [
+            "mfa",
+            "passwordChange"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21799"
     }
   ]
 }

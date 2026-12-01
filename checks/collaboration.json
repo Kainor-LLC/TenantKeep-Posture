@@ -768,6 +768,9 @@
         "SharePoint admin center, Settings, OneDrive, Sync: allow syncing only on computers joined to specific domains, and enter the GUIDs.",
         "Leave Macs allowed or blocked as the organisation needs; the setting has its own switch for them."
       ],
+      "code": [
+        "(Get-ADDomain).ObjectGUID"
+      ],
       "effort": "S",
       "category": "improve",
       "userImpact": {

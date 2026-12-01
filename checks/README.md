@@ -101,6 +101,40 @@ The catalog test fails when `attack.json` is not the pinned release or does not 
 name, so a new mapping always goes through the task. MITRE ships in April and October: move the pin, run the task,
 fix what it names. Nothing is fetched at run time.
 
+## Points still to verify
+
+Catalog text carries no `(verify)`: a customer reads it. What was not confirmed on a tenant, or in Microsoft's
+documentation, is listed here.
+
+- AZ-034: the property of an HTTP DDoS rule override that says whether the rule is on (verify). AZ-036, AZ-053: that the
+  HTTP DDoS rule set and bot protection are Premium's on Front Door (verify). AZ-046: that Sentinel lists a deleted
+  watchlist (verify).
+- CA-010: that Microsoft's Apple deployment guide sets Apple devices up in a policy of their own (verify).
+- CP-008: the site property PnP gives for restricted content discovery (verify).
+- DEV-006: FileVault escrow in Intune's encryption report, for a collector of Intune reports (verify).
+- DEV-011: the template display name the fact matches for Local admin password solution (verify).
+- DEV-035: that WPA Enterprise in the Intune macOS profile covers WPA2 and WPA3 Enterprise (verify).
+- DEV-036: the unfiltered beta enrollment configuration list, on a live tenant (verify).
+- EM-008, EM-022: whether Secure Score counts a policy no enabled rule applies (verify). ORCA.103 does not: Maester
+  2.3.0 makes it Informational (orcaClass.psm1:176), which the test passes.
+- EM-041: that Exchange Online accepts -EnableInternalSenderNotifications and -MakeDefault, and then lets the old
+  default policy be removed; and that a policy with the notice on carries it from an older configuration (verify).
+- EP-037, EP-038: that Graph honours `$select` on security/alerts_v2, sends assignedTo and classification as null rather
+  than leaving them out, and answers a tenant without Defender for Endpoint (verify on a live run).
+- GV-011: the connector names (verify).
+- HY-035: that an account named ADToAADSyncServiceAccount is Entra cloud sync's, and who holds the second of the two
+  directory synchronization roles (verify).
+- HY-036: that Global Reader reads the sensors, and what Graph lists for a sensor of version 3 (verify on a tenant with
+  Defender for Identity).
+- ID-003: that PIM needs Entra ID P2 or Entra ID Governance (verify). ID-059: that the window of PIM's stale account
+  alert is 1 to 365 days (verify).
+- ID-071: whether a service principal that holds a role only through a group should count (verify).
+- ID-073: that a log category for AD FS sends nothing in a tenant without it (verify).
+- NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
+  Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
+  (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).
+- Secure Score chart: that Microsoft's averages are percentages (verify). hipaa.json: the crosswalk rows (verify).
+
 ## Control chains
 
 `chains.json` lists controls that protect only together, for example Defender reporting device risk, compliance

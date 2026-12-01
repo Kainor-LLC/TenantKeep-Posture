@@ -74,7 +74,7 @@ function Get-PostureCopilotFact {
         $facts.overSharingBaselineRunUtc = $newest.ToString('o'); $facts.overSharingBaselineAgeDays = [int]([datetime]::UtcNow - $newest).TotalDays
         $facts.overSharingBaselineRecent = $facts.overSharingBaselineAgeDays -le $baselineMax
     }
-    $notEvaluated['CP-008'] = 'Restricted content discovery per site is not collected yet (verify the PnP site property).'
+    $notEvaluated['CP-008'] = 'Restricted content discovery per site is not collected yet.'   # (verify) the PnP site property
     $facts.pendingSitesWithoutRcd = 0
     $att = $(if ($OrgProfile.Contains('attestations') -and $OrgProfile['attestations']) { $OrgProfile['attestations'] } else { @{} })
     $attested = { param([string] $key) $d = ConvertTo-PostureUtcDateTime $(if ($att.Contains($key)) { $att[$key] } else { $null }); if ($d) { ([datetime]::UtcNow - $d).TotalDays -le $maxAge } else { $null } }

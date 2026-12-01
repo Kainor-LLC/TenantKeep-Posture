@@ -1,0 +1,15 @@
+{
+  "item": "24546",
+  "breaks": "The tenant lists no Microsoft Intune policy for automatic enrolment.",
+  "edits": [
+    {
+      "file": "evidence/02-mdm-policies.json",
+      "path": [
+        {
+          "DisplayName": "Microsoft Intune"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

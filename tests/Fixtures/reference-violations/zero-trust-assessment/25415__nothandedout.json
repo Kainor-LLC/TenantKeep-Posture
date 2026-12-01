@@ -1,0 +1,16 @@
+{
+  "item": "25415",
+  "breaks": "The prompt policy is on a profile whose only Conditional Access policy is report-only.",
+  "edits": [
+    {
+      "file": "evidence/gsa-08-conditional-access.json",
+      "path": [
+        {
+          "Id": "p-301"
+        },
+        "State"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

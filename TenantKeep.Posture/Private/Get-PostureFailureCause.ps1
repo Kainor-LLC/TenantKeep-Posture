@@ -32,9 +32,10 @@ function Resolve-PostureStepRequirement {
     $base = $(if ($Collector -and $map['collectors'].Contains($Collector)) { $map['collectors'][$Collector] } else { @{} })
     $step = @($map['steps'] | Where-Object { (-not $Collector -or $_['collector'] -eq $Collector) -and $Label -match $_['match'] } | Select-Object -First 1)
     $pick = { param([string] $k) if ($step.Count -gt 0 -and $step[0].Contains($k)) { $step[0][$k] } elseif ($base.Contains($k)) { $base[$k] } else { $null } }
-    # Two keys belong to the step alone, never to its collector: the permissions an application reads it with when
-    # they differ from a person's (applicationScopes), and why no broader permission makes the read
-    # (noBroaderPermission, the short list Get-PostureFailureAdvice is certain on).
+    # Three keys belong to the step alone, never to its collector: the permissions an application reads it with when
+    # they differ from a person's (applicationScopes), why no broader permission makes the read
+    # (noBroaderPermission, the short list Get-PostureFailureAdvice is certain on), and why an application cannot make
+    # it whatever it is granted (personOnly).
     $own = { param([string] $k) if ($step.Count -gt 0 -and $step[0].Contains($k)) { $step[0][$k] } else { $null } }
     return @{
         collector           = $Collector
@@ -43,6 +44,7 @@ function Resolve-PostureStepRequirement {
         scopes              = @(& $pick 'scopes')
         applicationScopes   = @(& $own 'applicationScopes' | Where-Object { $_ })
         noBroaderPermission = [string](& $own 'noBroaderPermission')
+        personOnly          = [string](& $own 'personOnly')
         licence             = [string](& $pick 'licence')
         note                = [string](& $pick 'note')
     }
@@ -137,6 +139,8 @@ function Write-PostureStepFailure {
     )
 
     $ErrorActionPreference = 'Stop'
+    # A command in the message says {run}, not the folder the run has now (Invoke-PostureStep says why).
+    $Message = ConvertTo-PostureUnresolvedCommand -Text $Message -Folder $Folder
     $need = $(try { Resolve-PostureStepRequirement -Collector $Collector -Label $Label } catch { @{ roles = @(); scopes = @(); licence = ''; note = ''; service = $null } })
     $entry = [ordered]@{
         timeUtc = [datetime]::UtcNow.ToString('o'); collector = $Collector; step = $Label; cause = (Get-PostureFailureCause -Message $Message)
@@ -191,13 +195,13 @@ function Read-PostureRunFailure {
             try { $e = $line | ConvertFrom-Json -AsHashtable } catch { continue }
             # The reason is worked out again, so a run recorded by an older version reads with today's wording.
             $e['cause'] = Get-PostureFailureCause -Message ([string]$e['message'])
-            $out.Add($e); $null = $covered.Add("$($e['step']) :: $($e['message'])")
+            $out.Add($e); $null = $covered.Add((ConvertTo-PostureUnresolvedCommand -Text "$($e['step']) :: $($e['message'])"))
         }
     }
     $txt = Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt'
     if (Test-Path -LiteralPath $txt) {
         foreach ($line in Get-Content -LiteralPath $txt) {
-            if (-not $line.Trim() -or $covered.Contains($line.Trim())) { continue }
+            if (-not $line.Trim() -or $covered.Contains((ConvertTo-PostureUnresolvedCommand -Text $line.Trim()))) { continue }
             $label, $message = $line -split ' :: ', 2
             $collector = $(if ($label -match '^(\w+) collector$') { $Matches[1] } else { $null })
             $need = Resolve-PostureStepRequirement -Collector $collector -Label $label
@@ -229,14 +233,25 @@ function Get-PostureFailureAdvice {
     <#
     .SYNOPSIS
         One plain sentence on what to do about a failure, the same in the report and at the console.
+    .DESCRIPTION
+        Where it says to collect again, the command names the run: -Folder is the run's folder, or its evidence
+        folder. Without it the command says {run}, for Resolve-PostureResumeCommand to fill in.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [System.Collections.IDictionary] $Failure)
+    param(
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $Failure,
+        [AllowEmptyString()] [AllowNull()] [string] $Folder
+    )
 
     $roles = @($Failure['roles'] | Where-Object { $_ })
     $scopes = @($Failure['scopes'] | Where-Object { $_ })
     $licence = [string]$Failure['licence']
+    # The command that collects this step's domain again, in this run (Get-PostureResumeCommand).
+    $again = Get-PostureResumeCommand -Collector @([string]$Failure['collector'] | Where-Object { $_ }) -Folder $Folder
+    # For a failure any second attempt can fix, no collector: one command collects all that is not whole, where one
+    # named per row would take a command, and after a sign-in that ended a sign-in, for each.
+    $againAll = Get-PostureResumeCommand -Folder $Folder
     switch ([string]$Failure['cause']) {
         'permission' {
             # Power BI answers no account without a licence, whatever its role. Say only that: on a live run
@@ -246,8 +261,14 @@ function Get-PostureFailureAdvice {
             # what Power BI answered, which follows them in the message, is left off.
             if ([string]$Failure['message'] -match 'UserNotLicensed') {
                 $own = ([string]$Failure['message'] -replace '\s*Power BI answered \d{3} to .*$', '').Trim()
-                if ($own -match '^Power BI refused') { return $own }
+                # Its command says {run} (Get-PosturePowerBILicenceAdvice), filled in here when the run is known.
+                if ($own -match '^Power BI refused') { return $(if ($Folder) { Resolve-PostureResumeCommand -Text $own -Folder $Folder -Stored } else { $own }) }
                 return 'The account that signed in has no Power BI or Fabric licence, and Power BI answers no account without one, whatever its role. Give it a Microsoft Fabric (Free) licence and open app.powerbi.com with it once.'
+            }
+            # A read Microsoft gives to a person only: no role or permission helps an application's own sign-in.
+            if ([string]$Failure['signIn'] -eq 'application' -and $Failure['step']) {
+                $personOnly = $(try { (Resolve-PostureStepRequirement -Collector ([string]$Failure['collector']) -Label ([string]$Failure['step'])).personOnly } catch { '' })
+                if ($personOnly) { return "$personOnly Nothing to grant. $again collects it when a person signs in for it." }
             }
             $role = $(if ($roles.Count) { "Give the account that runs the assessment one of: $($roles -join ', ')." } else { 'The account was refused; the message says by what.' })
             # Microsoft says "forbidden" for a missing permission and for a missing role alike. When the run
@@ -287,7 +308,7 @@ function Get-PostureFailureAdvice {
                 switch ($kind) {
                     'application' { return "The identity the run signs in as has not been granted $what, $refused Grant $it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and $next.$after" }
                     'graph' { return "The Graph session does not carry $what, $refused Connect again with $it in -Scopes, then collect this step again.$after" }
-                    default { return "The tenant's approval of the TenantKeep app does not include $what, $refused A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step.$after" }
+                    default { return "The tenant's approval of the TenantKeep app does not include $what, $refused A Global Administrator approves the app again, from the link the run prints when collecting starts, then $again collects this step.$after" }
                 }
             }
             $t = $role
@@ -299,7 +320,7 @@ function Get-PostureFailureAdvice {
             $t = 'Not available to this account or this tenant: '
             $t += $(if ($licence) { "it needs $licence" } else { 'the tenant may not be licensed for it' })
             $t += $(if ($roles.Count) { ", and one of these roles: $($roles -join ', ')." } else { '.' })
-            return "$t After granting either, Resume-PostureRun -Collector names it to collect it again."
+            return "$t After granting either, $again collects it again."
         }
         'licence' { return $(if ($licence) { "Needs $licence. Without it the checks that read this stay not applicable; nothing to grant." } else { 'The tenant is not licensed for this; nothing to grant.' }) }
         'notProvisioned' { return 'Not set up in this tenant, so there was nothing to read. Nothing to grant.' }
@@ -307,13 +328,13 @@ function Get-PostureFailureAdvice {
             # The two Teams app reads have a way in, and this is where "what to do" is read. On a live run
             # (2026-11-23) the row said there was nothing to do, with the switch named only in the folded message.
             if (Test-PostureTeamsSignInOffer -Failure $Failure) {
-                return "Read only through the Teams module's own sign-in, which this run was not asked to make. To read it, collect Teams again with: Resume-PostureRun -Collector Teams -TeamsAppSignIn. Teams then asks for a sign-in of its own: a browser window on Windows, a code to enter elsewhere, which a tenant that blocks device code sign-in refuses. Until then the check that needs it has no answer."
+                return "Read only through the Teams module's own sign-in, which this run was not asked to make. To read it, collect Teams again with: $(Get-PostureResumeCommand -Collector Teams -Switch TeamsAppSignIn -Folder $Folder). Teams then asks for a sign-in of its own: a browser window on Windows, a code to enter elsewhere, which a tenant that blocks device code sign-in refuses. Until then the check that needs it has no answer."
             }
             return 'Microsoft does not give this read to the sign-in the run uses; the message says why. Nothing to grant, and collecting again says the same. The check that needs it has no answer from this run.'
         }
-        'throttled' { return 'Microsoft asked the run to slow down. Resume-PostureRun tries again.' }
-        'network' { return 'A network or service error. Resume-PostureRun tries again.' }
-        'token' { return 'The sign-in ran out before this step. Resume-PostureRun signs in again and collects it.' }
+        'throttled' { return "Microsoft asked the run to slow down. $againAll tries again." }
+        'network' { return "A network or service error. $againAll tries again." }
+        'token' { return "The sign-in ran out before this step. $againAll signs in again and collects it." }
         'module' { return 'A PowerShell module is missing; the message says which and how to install it.' }
         default { return "Not a failure the module recognises; Microsoft's message is below.$(if ($roles.Count) { " The step normally needs: $($roles -join ', ')." })" }
     }

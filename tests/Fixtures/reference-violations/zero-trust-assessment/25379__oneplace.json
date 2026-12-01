@@ -1,0 +1,34 @@
+{
+  "item": "25379",
+  "breaks": "The policy that leaves the compliant network out blocks one other location for all resources, not every location.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-302"
+        },
+        "conditions",
+        "locations",
+        "includeLocations"
+      ],
+      "set": [
+        "loc-elsewhere"
+      ]
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-302"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "All"
+      ]
+    }
+  ]
+}

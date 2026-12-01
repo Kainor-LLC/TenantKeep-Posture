@@ -10,7 +10,7 @@ function Get-PostureCaFact {
         maxGuestSessionHours, adminRoleList, riskPolicyControl, compliantDeviceScope, agentRiskPolicyWhen. Profile read:
         breakGlass (UPNs or display names), platforms, thresholds.namePattern. Also read: 01-subscribed-skus, for
         CA-031 under agentRiskPolicyWhen licensed, and 04-role-assignments-active, 04-role-assignments-pim-eligible and
-        04-role-assignments-summary, for CA-033.
+        04-role-assignments-summary, for CA-033, and 02-authentication-methods-policy, for CA-004.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -30,13 +30,13 @@ function Get-PostureCaFact {
         return @{ available = $false; reason = 'No Conditional Access snapshot in the run folder (Start-PostureRun takes one, or Export-PostureCaSnapshot).' }
     }
     if ($absent.Count -gt 0) {
-        return @{ available = $false; reason = "The Conditional Access snapshot is incomplete: $(@($absent | ForEach-Object { "$_.json" }) -join ', ') missing. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot)." }
+        return @{ available = $false; reason = "The Conditional Access snapshot is incomplete: $(@($absent | ForEach-Object { "$_.json" }) -join ', ') missing. Take it again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)." }
     }
     # A snapshot whose files do not say what they are is no snapshot: no answer, never a provider that fails.
     try { $snap = Import-PostureCaSnapshot -Path $Evidence }
     catch {
         Write-Verbose "Import-PostureCaSnapshot: $($_.Exception.Message)"
-        return @{ available = $false; reason = 'The Conditional Access snapshot could not be read as one: its metadata.json does not say it is a Conditional Access snapshot. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
+        return @{ available = $false; reason = "The Conditional Access snapshot could not be read as one: its metadata.json does not say it is a Conditional Access snapshot. Take it again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)." }
     }
     # A policy that does not say its id, name or state, a named location its id or kind (or, for an IP range,
     # whether it is trusted: a country location has no such property), a group its id, or the snapshot when it was
@@ -48,7 +48,7 @@ function Get-PostureCaFact {
     $locationsVague = @($snap.NamedLocations | Where-Object { -not (Test-PostureRowValue $_ 'id', '@odata.type') -or ([string](Get-PostureValue $_ '@odata.type') -match 'ipNamedLocation' -and -not (Test-PostureValuePresent $_ 'isTrusted')) })
     $scopeVague = @($snap.GroupScope.get_Values() | Where-Object { -not (Test-PostureRowValue $_ 'groupId') })
     if ($vague.Count -gt 0 -or $locationsVague.Count -gt 0 -or $scopeVague.Count -gt 0 -or -not (Test-PostureRowValue $snap.Metadata 'timestampUtc')) {
-        return @{ available = $false; reason = 'A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
+        return @{ available = $false; reason = "A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)." }
     }
     $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24; adminRoleList = 'microsoft'; riskPolicyControl = 'any'; compliantDeviceScope = 'office365Desktop'; agentRiskPolicyWhen = 'agents' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
@@ -83,7 +83,7 @@ function Get-PostureCaFact {
     # fail it.
     $unread = { param($g) $g -is [System.Collections.IDictionary] -and $g.Contains('membersUnread') -and $g['membersUnread'] -eq $true }
     $unreadIn = { param($p) @(@($p.assignments.excludeGroups) | Where-Object { & $unread $_ }) }
-    $again = 'Take the snapshot again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).'
+    $again = "Take the snapshot again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)."
     $breakGlassOnly = {
         param($p)
         $users = @($p.assignments.excludeUsers); $groups = @($p.assignments.excludeGroups)
@@ -138,17 +138,29 @@ function Get-PostureCaFact {
     $affected.adminRolesWithoutPhishingResistant = @($adminRoles | Where-Object { -not $coveredRoles.Contains($_) } | ForEach-Object { [ordered]@{ name = $_; detail = 'no enabled policy requires phishing-resistant MFA for this role' } })
 
     # CA-004 risk policies. thresholds.riskPolicyControl 'any' (the default) counts a policy on either risk that asks
-    # for MFA, a password change (user risk) or blocks, at any level. 'blockHigh' (CISA's baseline, MS.AAD.2.1 and
-    # 2.3) counts only a policy that blocks high risk for all users and all apps, with nobody left out but
-    # break-glass, and one risk to a policy: a policy with both conditions applies only when both are met.
+    # for MFA, a password change (user risk) or blocks; on sign-in risk, one for all users that acts on high risk.
+    # 'blockHigh' (CISA's baseline, MS.AAD.2.1 and 2.3) counts only a policy that blocks high risk for all users and
+    # all apps, with nobody left out but break-glass, and one risk to a policy: a policy with both conditions applies
+    # only when both are met.
+    $notes = @{}
     if ([string]$t.riskPolicyControl -eq 'blockHigh') {
         $blocksHigh = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $blocks $p) -and (& $allUsers $p) -and (& $allApps $p) -and (& $breakGlassOnly $p) }
         $facts.signInRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'signInRiskLevels' 'userRiskLevels' }).Count
         $facts.userRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'userRiskLevels' 'signInRiskLevels' }).Count
     }
     else {
-        $facts.signInRiskPolicies = @($enabled | Where-Object { @($_.conditions.signInRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_)) }).Count
+        # Sign-in risk: a policy for all users that acts on high risk, as Microsoft's Zero Trust Assessment (21799) reads
+        # it. With no authentication method on, Microsoft counts only a block, since nobody could answer an MFA prompt.
+        $signInRisk = @($enabled | Where-Object { @($_.conditions.signInRiskLevels) -contains 'high' -and (& $allUsers $_) })
+        $riskBlocks = @($signInRisk | Where-Object { & $blocks $_ })
+        $riskAnswered = @($signInRisk | Where-Object { (& $mfaLevel $_) -ge 1 -or (& $blocks $_) })
+        $methodPolicy = Read-PostureEvidenceFile -Folder $Evidence -Name '02-authentication-methods-policy'
+        $methods = @(Get-PostureValue $methodPolicy 'authenticationMethodConfigurations' | Where-Object { $_ })
+        $methodOn = $(if ($null -eq $methodPolicy -or @($methods | Where-Object { [string](Get-PostureValue $_ 'state') -eq 'enabled' }).Count -gt 0) { $true } elseif ($methods.Count -eq 0 -or -not (Test-PostureRowValue $methods 'state')) { $null } else { $false })
+        $facts.signInRiskPolicies = $(if ($methodOn -eq $true) { $riskAnswered.Count } elseif ($riskBlocks.Count -gt 0 -or $methodOn -eq $false -or $riskAnswered.Count -eq 0) { $riskBlocks.Count } else { $null })
         $facts.userRiskPolicies = @($enabled | Where-Object { @($_.conditions.userRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_) -or @($_.grant.builtInControls) -contains 'passwordChange') }).Count
+        # A pass that rests on an MFA policy, with the methods policy not collected, says so.
+        if ($null -eq $methodPolicy -and $riskAnswered.Count -gt 0 -and $riskBlocks.Count -eq 0 -and $facts.userRiskPolicies -gt 0) { $notes['CA-004'] = "The authentication methods policy was not read (02-authentication-methods-policy.json was not collected), so whether a method is on, without which nobody can answer an MFA prompt, is not known. The sign-in risk policy that asks for MFA is counted. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
 
     # CA-032: phishing-resistant MFA for every user (CISA's MS.AAD.3.1): an enabled policy for all users and all apps
@@ -176,6 +188,21 @@ function Get-PostureCaFact {
     $facts.reportOnlyOverThreshold = $affected.reportOnlyOverThreshold.Count
     $affected.disabledOverThreshold = @($policies | Where-Object { $_.healthFlags | Where-Object { $_.code -eq 'disabledAge' } } | ForEach-Object { & $label $_ (($_.healthFlags | Where-Object { $_.code -eq 'disabledAge' }).message) })
     $facts.disabledOverThreshold = $affected.disabledOverThreshold.Count
+    # How long a policy has been in its state is counted from its last change (Get-PostureCaLastChange: the creation
+    # date when Graph sends modifiedDateTime null). One that does not say when that was is judged only when it was
+    # created within the limit: it cannot have been in its state longer than it exists. Any other is not known to be
+    # under the limit.
+    $partial = @{}
+    $takenAt = ConvertTo-PostureUtcDateTime (Get-PostureValue $snap.Metadata 'timestampUtc')
+    foreach ($pile in @(@{ id = 'CA-006'; state = 'reportOnly'; what = 'policy(ies) in report-only'; days = [int]$t.reportOnlyMaxDays }, @{ id = 'CA-014'; state = 'disabled'; what = 'disabled policy(ies)'; days = [int]$t.disabledMaxDays })) {
+        $undated = @($policies | Where-Object { $_.state -eq $pile.state -and $null -eq (Get-PostureCaLastChange -Policy $_) -and -not ($_.created -and [Math]::Floor(($takenAt - $_.created).TotalDays) -le $pile.days) })
+        if ($undated.Count -eq 0) { continue }
+        $who = "$($undated.Count) $($pile.what) in policies.json do not say when they were last changed (modifiedDateTime): $(@($undated | ForEach-Object { $_.name } | Sort-Object | Select-Object -First 5) -join ', ')$(if ($undated.Count -gt 5) { " and $($undated.Count - 5) more" })"
+        $partial[$pile.id] = @{
+            note     = "Judged on the policies that say when they were last changed; $who."
+            noAnswer = "None of the policies that say when they were last changed is past the $($pile.days) days, but $who. $again"
+        }
+    }
 
     # CA-007 exclusion groups over the threshold, de-duplicated by group
     $big = @{}
@@ -190,7 +217,6 @@ function Get-PostureCaFact {
     $affected.exclusionGroupsOverThreshold = @($big.Values | ForEach-Object { $_.detail = "$($_.memberCount) members, excluded from: $($_.policies -join ', ')"; $_ } | Sort-Object { $_.name })
     $facts.exclusionGroupsOverThreshold = $affected.exclusionGroupsOverThreshold.Count
     $notCounted = @($policies | ForEach-Object { & $unreadIn $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
-    $partial = @{}
     if ($notCounted.Count -gt 0) {
         $partial['CA-007'] = @{
             note     = "Judged on the excluded groups whose members were read; the members of $($notCounted.Count) could not be read: $($notCounted -join ', ')."
@@ -260,6 +286,21 @@ function Get-PostureCaFact {
     $facts.registrationPolicies = $registrationAny.Count
     $facts.registrationPoliciesManagedDevice = $registrationManaged.Count
     $facts.registrationProtected = $(if ([string]$t.registrationControl -eq 'managedDevice') { $registrationManaged.Count -gt 0 } else { $registrationAny.Count -gt 0 })
+
+    # CA-036: MFA for registering or joining a device asked in one place, as Maester's MT.1061 reads it. Microsoft:
+    # with a policy on the user action Register or join devices, the device setting that requires MFA to register or
+    # join must be No, or the policy is not properly enforced. Every enabled policy on the action counts, whoever it is
+    # for; a policy in report-only enforces nothing, so it does not. The setting is read from the device registration
+    # policy (02-device-registration-policy, the Entra collector), which the check names as its evidence: without the
+    # file the engine leaves CA-036 with no answer and names it, and a snapshot taken alone is no reason for more.
+    $deviceRegistration = Read-PostureEvidenceFile -Folder $Evidence -Name '02-device-registration-policy'
+    if ($null -ne $deviceRegistration) {
+        $registerDevice = @($enabled | Where-Object { & $has $_.targets.userActions 'urn:user:registerdevice' })
+        $mfaSetting = Get-PostureValue $deviceRegistration 'multiFactorAuthConfiguration'
+        $facts.deviceRegistrationPolicies = $registerDevice.Count
+        $facts.deviceRegistrationMfaSetting = $(if ($null -ne $mfaSetting -and "$mfaSetting" -ne '') { [string]$mfaSetting } else { $null })
+        $affected.deviceRegistrationMfaConflict = @(if ([string]$facts.deviceRegistrationMfaSetting -eq 'required') { $registerDevice | ForEach-Object { & $label $_ 'targets Register or join devices while the device settings also require MFA to register or join' } })
+    }
 
     # CA-016: device code sign-in blocked for everyone. Read from the snapshot as Graph sent it: the policy model leaves
     # authentication flows out. A snapshot whose API version does not return them at all cannot say (verify v1.0).
@@ -413,6 +454,148 @@ function Get-PostureCaFact {
                 [ordered]@{ name = [string](Get-PostureValue $_ 'displayName'); id = [string](Get-PostureValue $_ 'id'); detail = "$said; still open: $openText" }
             }
         })
+    # What narrows a policy for all users or roles to some of their sign-ins: each condition that is set, in words.
+    # A condition that is not there is not set up (-AbsentIsAnswer, as for the rest of a policy). -AnyPlatform leaves the
+    # platforms to the caller.
+    $narrowing = {
+        param($policy, [switch] $AnyPlatform)
+        $out = [System.Collections.Generic.List[string]]::new()
+        $in = @(& $valuesAt $policy 'conditions.platforms.includePlatforms'); $left = @(& $valuesAt $policy 'conditions.platforms.excludePlatforms')
+        if (-not $AnyPlatform -and (($in.Count -gt 0 -and $in -notcontains 'all') -or $left.Count -gt 0)) { $out.Add('some device platforms only') }
+        $in = @(& $valuesAt $policy 'conditions.locations.includeLocations'); $left = @(& $valuesAt $policy 'conditions.locations.excludeLocations')
+        if (($in.Count -gt 0 -and $in -notcontains 'All') -or $left.Count -gt 0) { $out.Add('some locations only') }
+        if ((& $hasAny $policy 'conditions.signInRiskLevels') -or (& $hasAny $policy 'conditions.userRiskLevels') -or (& $hasAny $policy 'conditions.insiderRiskLevels')) { $out.Add('sign-ins or users at risk only') }
+        if (& $hasAny $policy 'conditions.devices.deviceFilter') { $out.Add('some devices only (a device filter)') }
+        if (& $hasAny $policy 'conditions.authenticationFlows.transferMethods') { $out.Add('some authentication flows only') }
+        $out.ToArray()
+    }
+
+    # CA-037 (Maester's MT.1014): every role in Microsoft's template for administrators held to a compliant or hybrid joined
+    # device, for all apps, on each of Android, iOS, macOS and Windows, by one enabled policy with no platform condition or
+    # several that cover the four between them (as CA-035 counts them). Each policy that counts is read as Maester 2.3.0 reads it (Test-MtCaDeviceComplianceAdminsExists):
+    # all users or each of the fourteen roles included, none of them excluded, all apps, the device required and not
+    # offered beside another control. Two readings are stricter: an authentication strength or terms of use offered
+    # beside the device counts as another control, and a policy narrowed to some sign-ins other than by platform does not
+    # count, nor platforms left open, which Maester does not look at. Neither looks at the
+    # people, groups or apps the policy leaves out.
+    $adminRoleIds = '62e90394-69f5-4237-9190-012177145e10', '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', 'c4e39bd9-1100-46d3-8c65-fb160da0071f', 'b0f54661-2d74-4c50-afa3-1ec803f12efe', '158c047a-c907-4556-b7ef-446551a6b5f7',
+    'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9', '29232cdf-9323-42fd-ade2-1d097af3e4de', '729827e3-9c14-49f7-bb1b-9608f156bbb8', '966707d0-3269-4727-9be2-8c3a10f19b9d', '7be44c8a-adaf-4e2a-84d6-ab2649e08a13',
+    'e8611ab8-c189-46e8-94e1-60213ab1f814', '194ae4cb-b126-40b2-bd5b-6091b380977d', 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c', 'fe930be7-5e62-47db-91af-98c3a49a38b1'
+    $adminDeviceGap = {
+        param($policy)
+        $out = [System.Collections.Generic.List[string]]::new()
+        $roles = @(& $valuesAt $policy 'conditions.users.includeRoles'); $leftRoles = @(& $valuesAt $policy 'conditions.users.excludeRoles')
+        if (@(& $valuesAt $policy 'conditions.users.includeUsers') -notcontains 'All') { $short = @($adminRoleIds | Where-Object { $_ -notin $roles }); if ($short.Count -gt 0) { $out.Add("leaves out $($short.Count) of the 14 administrator roles") } }
+        $leftOut = @($adminRoleIds | Where-Object { $_ -in $leftRoles })
+        if ($leftOut.Count -gt 0) { $out.Add("excludes $($leftOut.Count) of the 14 administrator roles") }
+        if (@(& $valuesAt $policy 'conditions.applications.includeApplications') -notcontains 'All') { $out.Add('is not for all apps') }
+        $narrow = @(& $narrowing $policy -AnyPlatform)
+        $clients = @(& $valuesAt $policy 'conditions.clientAppTypes')
+        if ($clients.Count -gt 0 -and $clients -notcontains 'all' -and ($clients -notcontains 'browser' -or $clients -notcontains 'mobileAppsAndDesktopClients')) { $narrow += 'some client apps only' }
+        if ($narrow.Count -gt 0) { $out.Add("is for $($narrow -join ', ')") }
+        if ((& $deviceRequired $policy) -eq $false) { $out.Add('offers the device beside a control that lets an unmanaged device in') }
+        $out.ToArray()
+    }
+    $asksForDevice = @($rawOn | Where-Object { @(& $valuesAt $_ 'grantControls.builtInControls' | Where-Object { $_ -in $deviceControls }).Count -gt 0 })
+    $adminDevice = @($asksForDevice | Where-Object { @(& $adminDeviceGap $_).Count -eq 0 })
+    $adminDeviceKnown = @($adminDevice | Where-Object { (& $deviceRequired $_) -eq $true })
+    $adminDeviceUnsaid = @($adminDevice | Where-Object { $null -eq (& $deviceRequired $_) })
+    $adminOpen = @($devicePlatforms | Where-Object { -not (& $holds $adminDeviceKnown $_) })
+    $adminOpenText = ($adminOpen | ForEach-Object { $platformName[$_] }) -join ', '
+    $facts.adminDevicePlatformsRequired = $devicePlatforms.Count
+    $facts.adminDevicePlatformsCovered = $devicePlatforms.Count - $adminOpen.Count
+    if ($adminOpen.Count -gt 0 -and @($adminOpen | Where-Object { -not (& $holds $adminDeviceUnsaid $_) }).Count -eq 0) {
+        $facts.adminDevicePlatformsCovered = $null
+        $notEvaluated['CA-037'] = "$($adminDeviceUnsaid.Count) enabled policy(ies) for the administrator roles ask for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+    }
+    $affected.adminDevicePoliciesShort = @(if ($adminOpen.Count -gt 0) {
+            $asksForDevice | ForEach-Object {
+                $short = @(& $adminDeviceGap $_)
+                $said = $(if ($short.Count -gt 0) { "asks for a managed device but $($short -join '; ')" }
+                    elseif ($null -eq (& $deviceRequired $_)) { 'asks for a managed device beside another control, and the snapshot does not say whether one of them is enough' }
+                    else { 'requires a managed device on some device platforms' })
+                [ordered]@{ name = [string](Get-PostureValue $_ 'displayName'); id = [string](Get-PostureValue $_ 'id'); detail = "$said; still open: $adminOpenText" }
+            }
+        })
+
+    # CA-038: legacy authentication blocked for every member but the break-glass accounts. CA-001 counts a block that
+    # leaves out people by name, a role, or a group under its limit; here each of the two legacy client types needs a
+    # block that leaves out nobody but break-glass accounts, break-glass groups under that limit, and groups with no
+    # members. Guests may be left out (Maester's MT.1033 asks about members), but not guests from other organisations
+    # who are members here (b2bCollaborationMember). Local reading of MT.1033, which is not covered: see its note.
+    $legacyShort = {
+        param($p)
+        $out = [System.Collections.Generic.List[string]]::new()
+        foreach ($n in @(& $narrowing $p.raw)) { $out.Add("is for $n") }
+        if (& $hasAny $p.raw 'conditions.applications.excludeApplications') { $out.Add('leaves out an app') }
+        $people = @(@($p.assignments.excludeUsers) | Where-Object { $_ -and -not $_.deleted -and $_.id -ne 'GuestsOrExternalUsers' -and -not (& $isBreakGlass $_) } | ForEach-Object { [string]$_.name })
+        $roles = @(@($p.assignments.excludeRoles) | Where-Object { $_ } | ForEach-Object { [string]$_.name })
+        $wide = @(@($p.assignments.excludeGroups) | Where-Object { $_ -and -not $_.deleted -and $null -ne $_.memberCount -and $_.memberCount -gt 0 -and (-not (& $isBreakGlass $_) -or $_.memberCount -gt [int]$t.maxExclusionGroupMembers) } | ForEach-Object { "$($_.name) ($($_.memberCount) members)" })
+        $names = @($people) + @($roles) + @($wide)
+        if ($names.Count -gt 0) { $out.Add("leaves out $($names -join ', ')") }
+        if ([string](Get-PostureValue $p.raw 'conditions.users.excludeGuestsOrExternalUsers.guestOrExternalUserTypes' -AbsentIsAnswer) -match '(?i)b2bCollaborationMember') { $out.Add('leaves out members from other organisations') }
+        $out.ToArray()
+    }
+    # An excluded group that is not deleted and has no count is as unread as one whose read failed.
+    $uncounted = { param($p) @(@($p.assignments.excludeGroups) | Where-Object { $_ -and -not $_.deleted -and $null -eq $_.memberCount }) }
+    $legacyWhole = @($legacyBlock | Where-Object { @(& $legacyShort $_).Count -eq 0 })
+    $legacyKnown = @($legacyWhole | Where-Object { @(& $uncounted $_).Count -eq 0 })
+    $legacyUnread = @($legacyWhole | Where-Object { @(& $uncounted $_).Count -gt 0 })
+    $legacyLeft = @($legacyTypes.get_Keys() | Where-Object { $type = $_; @($legacyKnown | Where-Object { @($_.conditions.clientAppTypes) -contains $type }).Count -eq 0 } | Sort-Object)
+    $facts.legacyAuthTypesNotBlockedForAll = $legacyLeft.Count
+    $legacyMaybe = @($legacyUnread | ForEach-Object { @($_.conditions.clientAppTypes) })
+    if ($legacyLeft.Count -gt 0 -and @($legacyLeft | Where-Object { $_ -notin $legacyMaybe }).Count -eq 0) {
+        $facts.legacyAuthTypesNotBlockedForAll = $null
+        $names = @($legacyUnread | ForEach-Object { & $uncounted $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
+        $notEvaluated['CA-038'] = "Legacy authentication is blocked by a policy that excludes a group whose members could not be read ($($names -join ', ')), so whether it leaves anyone out but break-glass is not known. $again"
+    }
+    # Where CA-001 fails there is no block to judge the exclusions of: one fault is one finding, CA-001's.
+    if (-not $notEvaluated.Contains('CA-001') -and ($facts.legacyAuthBlockPolicies -eq 0 -or $legacyOpen.Count -gt 0)) {
+        $notEvaluated.Remove('CA-038')
+        $notApplicable['CA-038'] = 'Legacy authentication is not blocked for both legacy client types, which CA-001 fails. Once CA-001 passes, this check judges whom the block leaves out.'
+    }
+    $affected.legacyAuthNotBlockedForAll = @(if ($legacyLeft.Count -gt 0) {
+            $legacyLeft | ForEach-Object { [ordered]@{ name = $legacyTypes[$_]; detail = 'no enabled policy blocks this legacy client type for everyone but the break-glass accounts' } }
+            $legacyBlock | Where-Object { @(& $legacyShort $_).Count -gt 0 } | ForEach-Object { & $label $_ "blocks legacy authentication, but: $(@(& $legacyShort $_) -join '; ')" }
+        })
+
+    # CA-039 (Maester's MT.1035): each group a policy that is on or in report-only includes or excludes is protected: it
+    # can hold a role, or it is in a restricted management administrative unit. Otherwise whoever owns the group, or
+    # any of the roles that manage groups, changes whom the policy reaches. Read as Maester 2.3.0 reads it
+    # (Test-MtCaGroupsRestricted), which passes over a group that is gone. Maester reads each group from beta without
+    # $select (verify that such an answer carries isManagementRestricted: if it does not, Maester fails a group that a
+    # restricted management administrative unit protects, which passes here). The answer for a group is yes, no or not
+    # known (Get-PostureGroupProtection): a group that is not in the file has none.
+    $caGroups = Read-PostureEvidenceFile -Folder $Evidence -Name '07-ca-groups'
+    if ($null -ne $caGroups) {
+        $groupRow = @{}
+        foreach ($g in @($caGroups | Where-Object { $_ })) { $id = [string](Get-PostureValue $g 'Id'); if ($id) { $groupRow[$id] = $g } }
+        $usedIn = [ordered]@{}
+        foreach ($p in @($rawItems | Where-Object { [string](Get-PostureValue $_ 'state') -in 'enabled', 'enabledForReportingButNotEnforced' })) {
+            foreach ($side in 'include', 'exclude') {
+                foreach ($id in @(& $valuesAt $p "conditions.users.$($side)Groups")) {
+                    if (-not $usedIn.Contains($id)) { $usedIn[$id] = [System.Collections.Generic.List[string]]::new() }
+                    $usedIn[$id].Add("$($side)d in $([string](Get-PostureValue $p 'displayName'))")
+                }
+            }
+        }
+        $openGroups = [System.Collections.Generic.List[object]]::new(); $groupsUnknown = 0
+        foreach ($id in @($usedIn.get_Keys())) {
+            $state = Get-PostureGroupProtection -Row $(if ($groupRow.ContainsKey($id)) { $groupRow[$id] })
+            if ($state -eq 'unknown') { $groupsUnknown++ }
+            elseif ($state -eq 'open') { $name = [string](Get-PostureValue $groupRow[$id] 'DisplayName'); $openGroups.Add([ordered]@{ name = $(if ($name) { $name } else { $id }); id = $id; detail = "neither role-assignable nor management-restricted; $(@($usedIn[$id] | Select-Object -Unique) -join ', ')" }) }
+        }
+        $facts.caGroupsUnprotected = $openGroups.Count
+        $affected.caGroupsUnprotected = @($openGroups | Sort-Object { $_.name })
+        if ($groupsUnknown -gt 0) {
+            $collectAgain = "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+            $partial['CA-039'] = @{
+                note     = "Judged on the groups that were read; whether $groupsUnknown more are protected is not known. $collectAgain"
+                noAnswer = "Whether $groupsUnknown of the $($usedIn.get_Count()) groups Conditional Access policies name are protected is not known: 07-ca-groups.json does not have them, or does not say. $collectAgain"
+            }
+        }
+    }
+
     # CA-025: guests sign in again within a day. A policy counts when it names guests, or names all users without
     # leaving guests out, and sets a sign-in frequency of at most the threshold.
     $reachesGuests = {
@@ -495,8 +678,8 @@ function Get-PostureCaFact {
         $roleUnsaid = @($assigned | Where-Object { -not (Test-PostureRowValue $_ 'RoleDefinitionId') })
         $syncRows = @($assigned | Where-Object { [string](Get-PostureValue $_ 'RoleDefinitionId') -in $syncRoleIds })
         $holderUnsaid = @($syncRows | Where-Object { -not (Test-PostureRowValue $_ 'PrincipalType', 'PrincipalId') })
-        if ($roleUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($roleUnsaid.Count) row(s) of the role assignments do not say which role they assign, so who holds the directory synchronization roles is not known. Collect Entra again (Resume-PostureRun -Collector Entra)." }
-        elseif ($holderUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($holderUnsaid.Count) assignment(s) of a directory synchronization role do not say what holds it. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        if ($roleUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($roleUnsaid.Count) row(s) of the role assignments do not say which role they assign, so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($holderUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($holderUnsaid.Count) assignment(s) of a directory synchronization role do not say what holds it. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
             $syncUsers = @($syncRows | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -ne 'servicePrincipal' } | ForEach-Object { [string](Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
             # The policy as Graph sends it: a part that is not there is not set up (-AbsentIsAnswer).
@@ -504,7 +687,7 @@ function Get-PostureCaFact {
             # No user holds either role: Connect signs in as an application, or the tenant does not sync. There is no
             # account to leave out, which Maester reports as not applicable; so does this check, once the eligible
             # assignments were read too.
-            if ($syncUsers.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "No user holds a directory synchronization role among the assignments read, and $eligibleGap. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+            if ($syncUsers.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "No user holds a directory synchronization role among the assignments read, and $eligibleGap. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
             elseif ($syncUsers.Count -eq 0) { $notApplicable['CA-033'] = 'No user holds Directory Synchronization Accounts or On Premises Directory Sync Account: Microsoft Entra Connect signs in as an application, or the tenant does not sync, so no policy has a sync account to leave out.' }
             $leftIn = @(if ($syncUsers.Count -gt 0) {
                     foreach ($p in $rawOn) {
@@ -522,7 +705,7 @@ function Get-PostureCaFact {
                     }
                 })
             $affected.syncAccountPoliciesNotExcluding = @($leftIn | Sort-Object { $_.name })
-            if ($syncUsers.Count -gt 0 -and $leftIn.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "Every enabled policy for all cloud apps leaves out the directory synchronization accounts read, but $eligibleGap, and an account eligible for the role may be left in. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+            if ($syncUsers.Count -gt 0 -and $leftIn.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "Every enabled policy for all cloud apps leaves out the directory synchronization accounts read, but $eligibleGap, and an account eligible for the role may be left in. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
             else { $facts.syncAccountPoliciesNotExcluding = $leftIn.Count }
         }
     }
@@ -604,9 +787,9 @@ function Get-PostureCaFact {
     if ([string]$t.agentRiskPolicyWhen -eq 'licensed' -and -not ($facts.Contains('agentRiskPolicies') -and $facts['agentRiskPolicies'] -ge 1)) {
         $skus = Read-PostureEvidenceFile -Folder $Evidence -Name '01-subscribed-skus'
         $skuRows = @($skus | Where-Object { $_ })
-        if ($null -eq $skus) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was not collected (Resume-PostureRun -Collector Entra).' }
-        elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read in part (Run Health says why; Resume-PostureRun -Collector Entra).' }
-        elseif ($skuRows.Count -eq 0) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        if ($null -eq $skus) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was not collected ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read in part (Run Health says why; $(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($skuRows.Count -eq 0) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif ('agent365' -notin @(Get-PostureOwnedFeature -Sku $skuRows)) { $notApplicable['CA-031'] = 'The tenant holds neither Agent 365 nor Microsoft 365 E7, which CISA''s baseline asks for before a risk policy for agents (MS.AAD.9.1).' }
     }
 
@@ -619,7 +802,8 @@ function Get-PostureCaFact {
         affected      = $affected
         notEvaluated  = $notEvaluated
         notApplicable = $notApplicable
+        notes         = $notes
         partial       = $partial
-        evidence      = @('policies.json', 'named-locations.json', 'auth-strengths.json', 'resolved-names.json', 'group-scope.json', '10-agent-ca-policies.json', '10-agent-summary.json')
+        evidence      = @('policies.json', 'named-locations.json', 'auth-strengths.json', 'resolved-names.json', 'group-scope.json', '07-ca-groups.json', '10-agent-ca-policies.json', '10-agent-summary.json')
     }
 }

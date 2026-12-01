@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.2.3v1",
+  "breaks": "The one policy that covers everyone does not protect a partner domain the organisation named.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-antiphish.json",
+      "path": [
+        0,
+        "TargetedDomainsToProtect"
+      ],
+      "set": [
+        "harrowgate-steel.example"
+      ]
+    }
+  ]
+}

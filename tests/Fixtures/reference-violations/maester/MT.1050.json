@@ -1,0 +1,16 @@
+{
+  "item": "MT.1050",
+  "breaks": "Plotter Gateway holds RoleManagement.ReadWrite.Directory as an application permission.",
+  "edits": [
+    {
+      "file": "evidence/10-graph-app-permissions.json",
+      "append": {
+        "PrincipalDisplayName": "Plotter Gateway",
+        "PrincipalId": "f8000000-0000-4000-8000-000000000004",
+        "PrincipalType": "ServicePrincipal",
+        "Permission": "RoleManagement.ReadWrite.Directory",
+        "CreatedDateTime": "2026-02-01T09:00:00Z"
+      }
+    }
+  ]
+}

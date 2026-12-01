@@ -1,0 +1,13 @@
+{
+  "item": "AD-KRBTGT-03",
+  "breaks": "krbtgt is enabled.",
+  "edits": [
+    {
+      "file": "evidence/ad-04-builtin-accounts.json",
+      "path": [
+        "KrbtgtUserAccountControl"
+      ],
+      "set": 512
+    }
+  ]
+}

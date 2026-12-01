@@ -130,7 +130,9 @@ Describe 'Get-PostureAuthFact' {
     It 'lists admins without a phishing-resistant method, joining roles and the report' {
         InModuleScope TenantKeep.Posture {
             $script:Au.affected.adminsWithoutPhishingResistant.name | Should -Be @('admin1@contoso.example', 'admin3@contoso.example', 'auditor@contoso.example')
-            $script:Au.notEvaluated.Keys | Should -BeNullOrEmpty
+            # AU-017 alone: the fixture holds the v1.0 policy and not the beta one, which lists every method.
+            @($script:Au.notEvaluated.Keys | Where-Object { $_ -ne 'AU-017' }) | Should -BeNullOrEmpty
+            $script:Au.notEvaluated['AU-017'] | Should -Match 'only the beta policy lists'
             $script:Au.affected.perUserMfaEnforced.name | Should -Be @('admin2@contoso.example')
         }
     }
@@ -481,6 +483,27 @@ Describe 'The authentication methods read as Microsoft''s Zero Trust Assessment 
         $f.facts.fido2Targeted | Should -BeTrue -Because 'Microsoft asks that the method names someone, not everyone'
     }
 
+    It 'AU-003 and AU-016 have no answer when the list of targets is null or holds a null and no other target settles it: <Case>' -ForEach @(
+        @{ Case = 'the list itself null'; Targets = $null; Someone = 'unknown'; Passwordless = 'unknown' }
+        @{ Case = 'null alone'; Targets = @($null); Someone = 'unknown'; Passwordless = 'unknown' }
+        @{ Case = 'null beside a target that allows passwordless'; Targets = @(@{ targetType = 'group'; id = 'all_users'; authenticationMode = 'any' }, $null); Someone = 'true'; Passwordless = 'true' }
+        @{ Case = 'null beside a target on push alone'; Targets = @($null, @{ targetType = 'group'; id = 'all_users'; authenticationMode = 'push' }); Someone = 'true'; Passwordless = 'unknown' }
+        @{ Case = 'an empty list'; Targets = @(); Someone = 'false'; Passwordless = 'false' }
+    ) {
+        $say = { param($x) $(if ($null -eq $x) { 'unknown' } else { ([string]$x).ToLowerInvariant() }) }
+        $name = "null-target-$($Case -replace '\W', '')"
+        $auth = & $script:Authenticator
+        $auth['includeTargets'] = $Targets
+        $dir = & $script:ZtDir $name (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = $Targets }; MicrosoftAuthenticator = $auth }) $script:RsaOn
+        $f = & $script:ZtFacts $dir
+        & $say $f.facts.fido2Targeted | Should -Be $Someone
+        & $say $f.facts.authenticatorPasswordlessOffered | Should -Be $Passwordless
+        $by = & $script:ZtJudge $dir
+        $status = @{ true = 'pass'; false = 'fail'; unknown = 'notEvaluated' }
+        $by['AU-003'].status | Should -Be $status[$Someone]
+        $by['AU-016'].status | Should -Be $status[$Passwordless]
+    }
+
     It 'AU-010 fails Report suspicious activity on with no target, and has no answer when the file does not carry the target (21841)' {
         $dir = { param([string] $Name, [hashtable] $Beta) & $script:ZtDir $Name (& $script:Sound) $Beta }
         (& $script:ZtFacts (& $dir 'au010-empty' @{ State = 'enabled'; ReportSuspiciousActivityState = 'enabled'; ReportSuspiciousActivityTarget = $null })).facts.reportSuspiciousActivityOn | Should -BeFalse -Because 'Microsoft asks the setting to target all users'
@@ -521,5 +544,160 @@ Describe 'The authentication methods read as Microsoft''s Zero Trust Assessment 
         $by['AU-016'].status | Should -Be 'fail'
         $by = & $script:ZtJudge (& $script:ZtDir 'au016-nofido-run' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = @() } }) $script:RsaOn)
         $by['AU-016'].status | Should -Be 'fail'
+    }
+}
+
+Describe 'AU-017 reads the groups the authentication methods name as Maester reads them (MT.1067)' {
+    # Maester 2.3.0 takes every include target of every method in the beta policy whose id is a GUID and fails on any
+    # group it cannot read. Here a group missing from a whole 07-groups is one that does not exist.
+    BeforeAll {
+        $script:Kept = '6f1c3a52-0000-4000-8000-000000000001'
+        $script:Gone = '6f1c3a52-0000-4000-8000-0000000000ff'
+        $script:GroupsDir = {
+            param([string] $Name, [object[]] $V1Targets, $BetaTargets, [object[]] $Groups = @(@{ Id = $script:Kept; DisplayName = 'Passkey pilot' }))
+            $dir = Join-Path $script:Root "au017-$Name"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $configs = @(@{ id = 'Sms'; state = 'disabled'; includeTargets = @() }, @{ id = 'Fido2'; state = 'enabled'; includeTargets = $V1Targets })
+            ConvertTo-Json -Depth 10 -InputObject @{ policyMigrationState = 'migrationComplete'; authenticationMethodConfigurations = $configs } | Set-Content -LiteralPath (Join-Path $dir '02-authentication-methods-policy.json')
+            $beta = [ordered]@{ State = 'enabled'; ReportSuspiciousActivityState = 'enabled'; ReportSuspiciousActivityTarget = 'all_users' }
+            if ($null -ne $BetaTargets) { $beta['MethodTargets'] = @($BetaTargets) }
+            ConvertTo-Json -Depth 10 -InputObject $beta | Set-Content -LiteralPath (Join-Path $dir '02-auth-system-preferred.json')
+            if ($null -ne $Groups) { ConvertTo-Json -Depth 5 -InputObject @($Groups) | Set-Content -LiteralPath (Join-Path $dir '07-groups.json') }
+            $dir
+        }
+        $script:Au017 = {
+            param([string] $Dir)
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $Dir -Domain auth -OutputPath (Join-Path $Dir 'out') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'AU-017' })[0]
+        }
+        $script:Target = { param([string] $Method, [string] $Id) [ordered]@{ Method = $Method; Id = $Id; TargetType = 'group' } }
+    }
+
+    It 'passes when every group a method names exists, or no method names a group' {
+        (& $script:Au017 (& $script:GroupsDir 'kept' @(@{ targetType = 'group'; id = $script:Kept }) @(& $script:Target 'Fido2' $script:Kept))).status | Should -Be 'pass'
+        (& $script:Au017 (& $script:GroupsDir 'everyone' @(@{ targetType = 'group'; id = 'all_users' }) @(& $script:Target 'Fido2' 'all_users'))).status | Should -Be 'pass' -Because 'all_users is not a group'
+        (& $script:Au017 (& $script:GroupsDir 'none' @() @())).status | Should -Be 'pass' -Because 'the beta policy names no group at all'
+    }
+
+    It 'fails a group that no longer exists, in a method only the beta policy lists' {
+        $r = & $script:Au017 (& $script:GroupsDir 'gone-beta' @(@{ targetType = 'group'; id = $script:Kept }) @((& $script:Target 'Fido2' $script:Kept), (& $script:Target 'QRCodePin' $script:Gone)))
+        $r.status | Should -Be 'fail' -Because 'Maester reads the beta policy, which carries methods the v1.0 one does not'
+        @($r.affected.name) | Should -Contain $script:Gone
+        @($r.affected.detail) -join ' ' | Should -Match 'QRCodePin'
+    }
+
+    It 'fails on the v1.0 policy alone when it names a missing group, and has no answer when it does not' {
+        (& $script:Au017 (& $script:GroupsDir 'gone-v1' @(@{ targetType = 'group'; id = $script:Gone }) $null)).status | Should -Be 'fail'
+        $r = & $script:Au017 (& $script:GroupsDir 'old-run' @(@{ targetType = 'group'; id = $script:Kept }) $null)
+        $r.status | Should -Be 'notEvaluated' -Because 'a method only the beta policy lists could name a deleted group'
+        $r.reason | Should -Match 'Collect Entra again'
+    }
+
+    It 'has no answer when the targets are there and null, or a target does not say which group it names' {
+        $dir = & $script:GroupsDir 'null-targets' @() $null
+        $beta = Get-Content -Raw -LiteralPath (Join-Path $dir '02-auth-system-preferred.json') | ConvertFrom-Json -AsHashtable
+        $beta['MethodTargets'] = $null
+        ConvertTo-Json -Depth 10 -InputObject $beta | Set-Content -LiteralPath (Join-Path $dir '02-auth-system-preferred.json')
+        $r = & $script:Au017 $dir
+        $r.status | Should -Be 'notEvaluated' -Because 'targets Graph sent as null are not a policy that names no group'
+        $r.reason | Should -Match 'null'
+        $r = & $script:Au017 (& $script:GroupsDir 'no-id' @() @((& $script:Target 'Fido2' $script:Kept), [ordered]@{ Method = 'QRCodePin'; TargetType = 'group' }))
+        $r.status | Should -Be 'notEvaluated' -Because 'a target without an id could name a deleted group'
+        $r = & $script:Au017 (& $script:GroupsDir 'empty-id' @() @((& $script:Target 'Fido2' $script:Kept), (& $script:Target 'QRCodePin' '')))
+        $r.status | Should -Be 'notEvaluated' -Because 'an empty id says no more than one that is not there'
+        $r.reason | Should -Match 'does not say which group'
+        # The v1.0 policy, on a run made before the beta targets were saved.
+        $r = & $script:Au017 (& $script:GroupsDir 'no-id-v1' @(@{ targetType = 'group'; id = $script:Kept }, @{ targetType = 'group' }) $null)
+        $r.status | Should -Be 'notEvaluated' -Because 'a v1.0 target without an id is the same gap'
+        $r.reason | Should -Match 'does not say which group'
+    }
+
+    It 'has no answer on a v1.0 method whose targets are <_>, and says so' -ForEach @('not there', 'null') {
+        $dir = & $script:GroupsDir "v1-targets-$($_ -replace ' ')" @(@{ targetType = 'group'; id = $script:Kept }) $null
+        $file = Join-Path $dir '02-authentication-methods-policy.json'
+        $v1 = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+        if ($_ -eq 'null') { $v1.authenticationMethodConfigurations[0]['includeTargets'] = $null }
+        else { $v1.authenticationMethodConfigurations[0].Remove('includeTargets') }
+        ConvertTo-Json -Depth 10 -InputObject $v1 | Set-Content -LiteralPath $file
+        $r = & $script:Au017 $dir
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'A method in the authentication methods policy, or one of its targets, does not say which group it names'
+    }
+
+    It 'fails on a group known to be gone, and says what was not read, when <Name>' -ForEach @(
+        @{ Name = 'a beta target came without an id' }, @{ Name = 'a beta row is null' }, @{ Name = 'a v1.0 target came without an id' }, @{ Name = 'a v1.0 method came without targets' }
+    ) {
+        $slug = $Name -replace '[ .]'
+        $dir = switch ($Name) {
+            'a beta target came without an id' { & $script:GroupsDir $slug @() @((& $script:Target 'Fido2' $script:Gone), [ordered]@{ Method = 'QRCodePin' }) }
+            'a beta row is null' { & $script:GroupsDir $slug @() @((& $script:Target 'Fido2' $script:Gone), $null) }
+            'a v1.0 target came without an id' { & $script:GroupsDir $slug @(@{ targetType = 'group'; id = $script:Gone }, @{ targetType = 'group' }) $null }
+            default {
+                $d = & $script:GroupsDir $slug @(@{ targetType = 'group'; id = $script:Gone }) $null
+                $file = Join-Path $d '02-authentication-methods-policy.json'
+                $v1 = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+                $v1.authenticationMethodConfigurations[0].Remove('includeTargets')
+                ConvertTo-Json -Depth 10 -InputObject $v1 | Set-Content -LiteralPath $file
+                $d
+            }
+        }
+        $r = & $script:Au017 $dir
+        $r.status | Should -Be 'fail' -Because 'a group that is gone is a finding whatever the other methods name'
+        @($r.affected.name) | Should -Be @($script:Gone)
+        $r.reason | Should -Match 'does not say which group it names'
+        $r.judgedOnPart | Should -Not -BeNullOrEmpty
+    }
+
+    # The group it names is there, so a null that vanished would leave another reason than this one.
+    It 'has no answer on a v1.0 policy with a null <_>, and says so' -ForEach @('target alone', 'target beside a real one', 'method beside real ones') {
+        $dir = & $script:GroupsDir "v1-$($_ -replace ' ')" @(@{ targetType = 'group'; id = $script:Kept }) $null
+        $file = Join-Path $dir '02-authentication-methods-policy.json'
+        $v1 = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+        switch ($_) {
+            'target alone' { $v1.authenticationMethodConfigurations[0]['includeTargets'] = @($null) }
+            'target beside a real one' { $v1.authenticationMethodConfigurations[0]['includeTargets'] = @(@{ targetType = 'group'; id = 'all_users' }, $null) }
+            default { $v1.authenticationMethodConfigurations = @($v1.authenticationMethodConfigurations) + @($null) }
+        }
+        ConvertTo-Json -Depth 10 -InputObject $v1 | Set-Content -LiteralPath $file
+        Get-Content -Raw -LiteralPath $file | Should -Match '(?m)^\s*null\s*$' -Because 'the evidence must hold the null this test is about'
+        $r = & $script:Au017 $dir
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'A method in the authentication methods policy, or one of its targets, does not say which group it names'
+    }
+
+    It 'has no answer on a null among the saved beta targets' {
+        $r = & $script:Au017 (& $script:GroupsDir 'null-row' @() @((& $script:Target 'Fido2' $script:Kept), $null))
+        $r.status | Should -Be 'notEvaluated' -Because 'a row that is null could be a deleted group'
+        $r.reason | Should -Match 'does not say which group'
+    }
+
+    It 'still fails a missing group a v1.0 policy names when it lists methods and none is null' {
+        (& $script:Au017 (& $script:GroupsDir 'v1-whole' @(@{ targetType = 'group'; id = $script:Gone }, @{ targetType = 'group'; id = 'all_users' }) $null)).status | Should -Be 'fail'
+    }
+
+    It 'has no answer on a v1.0 policy whose methods are <_>' -ForEach @('not there', 'null', 'a list of one null') {
+        $dir = & $script:GroupsDir "v1-methods-$($_ -replace ' ')" @() $null
+        $file = Join-Path $dir '02-authentication-methods-policy.json'
+        $v1 = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+        switch ($_) {
+            'not there' { $v1.Remove('authenticationMethodConfigurations') }
+            'null' { $v1.authenticationMethodConfigurations = $null }
+            default { $v1.authenticationMethodConfigurations = @($null) }
+        }
+        ConvertTo-Json -Depth 10 -InputObject $v1 | Set-Content -LiteralPath $file
+        (& $script:Au017 $dir).status | Should -Be 'notEvaluated'
+    }
+
+    It 'looks up a target that is not a group as well, as Maester does, and says it may be a user' {
+        $user = [ordered]@{ Method = 'Fido2'; Id = $script:Gone; TargetType = 'user' }
+        $r = & $script:Au017 (& $script:GroupsDir 'user-target' @() @($user))
+        $r.status | Should -Be 'fail' -Because 'Maester looks every GUID up as a group, whatever its type'
+        @($r.affected.detail) -join ' ' | Should -Match 'no such group or user'
+        @($r.affected.detail) -join ' ' | Should -Match 'created after the groups were read'
+    }
+
+    It 'has no answer without the group list' {
+        (& $script:Au017 (& $script:GroupsDir 'no-groups' @() @(& $script:Target 'Fido2' $script:Gone) -Groups $null)).status | Should -Be 'notEvaluated'
     }
 }

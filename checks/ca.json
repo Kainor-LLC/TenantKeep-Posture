@@ -179,7 +179,11 @@
         "riskPolicyControl": "any"
       },
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "02-authentication-methods-policy.json"
+      ],
+      "evidenceOptional": [
+        "02-authentication-methods-policy.json"
       ],
       "pass": "facts.signInRiskPolicies >= 1 && facts.userRiskPolicies >= 1",
       "remediation": [
@@ -197,7 +201,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-risk-based-sign-in",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response.",
+      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response. For sign-in risk, the check counts an enabled policy for all users that asks for MFA or blocks and has the high level ticked, as Microsoft's Zero Trust Assessment does: one on medium risk alone lets the riskiest sign-ins through.",
       "frameworks": {
         "nist-csf-2": "DE.CM-03",
         "iso27001": "A.8.16",
@@ -207,6 +211,9 @@
       "references": {
         "scuba": [
           "MS.AAD.2.3v1"
+        ],
+        "zeroTrust": [
+          "21799"
         ],
         "secureScore": [
           "SigninRiskPolicy",
@@ -463,7 +470,7 @@
       "remediation": [
         "Create a policy for all users, excluding only the break-glass accounts, with the Windows device platform alone, the client apps Mobile apps and desktop clients alone, and the resources Office 365 Exchange Online, Office 365 SharePoint Online and Microsoft Teams Services. Under Session, select Require token protection for sign-in sessions, and start it in report-only.",
         "Review the sign-in log for unsupported clients and devices, and exclude the device kinds Microsoft lists as unsupported with a device filter.",
-        "Enable the policy, recording a target date as an exception until then. Set up iPhones, iPads and Macs in a policy of their own, as Microsoft's Apple deployment guide does (verify)."
+        "Enable the policy, recording a target date as an exception until then. Set up iPhones, iPads and Macs in a policy of their own."
       ],
       "effort": "M",
       "category": "improve",
@@ -678,6 +685,9 @@
         "Adopt a convention such as CA-<number>-<persona>-<control>; the Conditional Access document's naming report proposes a name for each policy.",
         "Rename the policies listed.",
         "Record the pattern in the profile (thresholds.namePattern) so the check enforces that exact pattern from then on."
+      ],
+      "code": [
+        "CA-<number>-<persona>-<control>"
       ],
       "effort": "S",
       "category": "improve",
@@ -1534,11 +1544,6 @@
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
       },
-      "references": {
-        "maester": [
-          "MT.1036"
-        ]
-      },
       "attack": [
         "T1556.009"
       ]
@@ -1586,6 +1591,188 @@
       },
       "attack": [
         "T1078.004"
+      ]
+    },
+    {
+      "id": "CA-036",
+      "domain": "ca",
+      "title": "MFA to register or join a device is asked in one place",
+      "severityDefault": "Low",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json",
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.deviceRegistrationPolicies == 0 || facts.deviceRegistrationMfaSetting != 'required'",
+      "affected": "facts.deviceRegistrationMfaConflict",
+      "remediation": [
+        "Check that the Conditional Access policy on the user action Register or join devices is on, for all users except the break-glass accounts, and asks for MFA or an authentication strength.",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Require multifactor authentication to register or join devices with Microsoft Entra to No."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "People are still asked for MFA when they register or join a device, by the Conditional Access policy."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-registration",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "Entra can ask for MFA when someone registers or joins a device in two ways: a device setting for the whole tenant, and a Conditional Access policy on the user action Register or join devices, which can ask for an authentication strength and leave out the break-glass accounts. Microsoft recommends the policy, and says that with such a policy the device setting must be No, or the policy is not properly enforced. The device setting requires MFA to register or join, and an enabled policy also targets Register or join devices.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1061"
+        ]
+      },
+      "attack": [
+        "T1098.005"
+      ]
+    },
+    {
+      "id": "CA-037",
+      "domain": "ca",
+      "title": "Administrators need a compliant or hybrid joined device for every app",
+      "severityDefault": "Medium",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json"
+      ],
+      "pass": "facts.adminDevicePlatformsCovered >= facts.adminDevicePlatformsRequired",
+      "affected": "facts.adminDevicePoliciesShort",
+      "remediation": [
+        "Enrol the devices administrators work from in Intune with a compliance policy, or hybrid join them, and check that each of them shows as compliant or joined.",
+        "Create a Conditional Access policy for the roles in Microsoft's template for administrators (Global, Application, Authentication, Billing, Cloud Application, Conditional Access, Exchange, Helpdesk, Password, Privileged Authentication, Privileged Role, Security, SharePoint and User Administrator), all resources, excluding only the break-glass accounts. Grant access only from a compliant or hybrid joined device, with no other control beside them unless every control is required.",
+        "Leave the location, risk, device filter and client app conditions unset. Leave the device platforms unset too, or cover Android, iOS, macOS and Windows between policies that each name every role. Run it in report-only first, then turn it on."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators can use their admin accounts only from a managed device. Nobody else notices."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-alt-admin-device-compliand-hybrid",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "An administrator who signs in from a personal computer types the most valuable password in the tenant into a machine nobody looks after, and a session stolen there works from anywhere. With this policy an administrator account works from managed devices only. It counts an enabled policy that covers all users or all fourteen roles in Microsoft's template, leaves none of those roles out, covers every app and every sign-in, and requires the device. Android, iOS, macOS and Windows must each be held to it, in one policy or several. Offered as one choice beside MFA, the device is not required. People, groups and apps the policy leaves out by name are not judged here.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1014"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "CA-038",
+      "domain": "ca",
+      "title": "Legacy authentication blocked for every member but the break-glass accounts",
+      "severityDefault": "High",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxExclusionGroupMembers": 25
+      },
+      "evidence": [
+        "policies.json",
+        "resolved-names.json",
+        "group-scope.json"
+      ],
+      "pass": "facts.legacyAuthTypesNotBlockedForAll == 0",
+      "affected": "facts.legacyAuthNotBlockedForAll",
+      "remediation": [
+        "Check the sign-in logs for legacy protocol use by the people and groups listed (ID-016 lists the accounts), and move what they use to modern authentication.",
+        "Take every exclusion but the break-glass accounts off the policy that blocks Exchange ActiveSync clients and Other clients for all users and all resources, and take off any platform, location, risk or device condition.",
+        "Name the break-glass accounts in the profile (breakGlass), so that they are told apart from other exclusions."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "The people who were left out can no longer use old mail apps, or IMAP, POP and SMTP with a password alone."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-legacy-authentication",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "CA-001 asks for a block on legacy authentication and allows small exclusion groups. Everyone left out of it can still be signed in to with a password alone, and an attacker who sprays passwords needs one of them. Here the block on each legacy client type may leave out nobody but the break-glass accounts. A group with no members, and guests, do not count as left out. A break-glass group counts as one up to the limit on its size. Where CA-001 fails, this check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1110.003"
+      ]
+    },
+    {
+      "id": "CA-039",
+      "domain": "ca",
+      "title": "Groups used in Conditional Access policies are protected",
+      "severityDefault": "Medium",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json",
+        "07-ca-groups.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.caGroupsUnprotected == 0",
+      "affected": "facts.caGroupsUnprotected",
+      "remediation": [
+        "For each group listed, see who owns it and which administrators can change its members.",
+        "Create a restricted management administrative unit in Entra, Roles and admins, Admin units, add the groups to it, and give the few administrators who manage them a role scoped to that unit.",
+        "Where a group can be made again, a role-assignable group is protected the same way. A group that is synced from Active Directory is changed there, so protect it there and prefer a cloud group for exclusions."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people. Only the administrators of the unit can change these groups."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/admin-units-restricted-management",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups",
+      "narrative": "A Conditional Access policy is only as strong as the groups it names. Whoever can add a member to an excluded group, its owner or any administrator of groups or users, can take an account out of MFA without touching the policy. A role-assignable group, or one in a restricted management administrative unit, can be changed only by the few administrators meant to. The groups listed are included or excluded by a policy that is on or in report-only and are neither.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1035"
+        ]
+      },
+      "attack": [
+        "T1556.009",
+        "T1098.007"
       ]
     }
   ]

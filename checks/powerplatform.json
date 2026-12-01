@@ -496,6 +496,10 @@
         "Sign in with Add-PowerAppsAccount -Endpoint prod",
         "Then run: Set-TenantSettings -RequestBody @{ \"disablePortalsCreationByNonAdminUsers\" = $true }"
       ],
+      "code": [
+        "Add-PowerAppsAccount -Endpoint prod",
+        "Set-TenantSettings -RequestBody @{ \"disablePortalsCreationByNonAdminUsers\" = $true }"
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -533,6 +537,10 @@
         "Sign in with Add-PowerAppsAccount -Endpoint prod",
         "Then run these three lines: $tenantSettings = Get-TenantSettings; $tenantSettings.powerPlatform.powerApps.disableShareWithEveryone = $true; Set-TenantSettings $tenantSettings",
         "Makers then share an app with the people or groups who need it."
+      ],
+      "code": [
+        "Add-PowerAppsAccount -Endpoint prod",
+        "$tenantSettings = Get-TenantSettings; $tenantSettings.powerPlatform.powerApps.disableShareWithEveryone = $true; Set-TenantSettings $tenantSettings"
       ],
       "effort": "S",
       "category": "fix",

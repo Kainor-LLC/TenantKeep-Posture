@@ -1,0 +1,28 @@
+{
+  "item": "MT.1035",
+  "breaks": "A group that only a policy in report-only includes is open.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-004"
+        },
+        "conditions",
+        "users",
+        "includeGroups"
+      ],
+      "append": "e5000000-0000-4000-8000-000000000001"
+    },
+    {
+      "file": "evidence/07-ca-groups.json",
+      "append": {
+        "Id": "e5000000-0000-4000-8000-000000000001",
+        "Exists": true,
+        "DisplayName": "Partners",
+        "IsAssignableToRole": false,
+        "IsManagementRestricted": false
+      }
+    }
+  ]
+}

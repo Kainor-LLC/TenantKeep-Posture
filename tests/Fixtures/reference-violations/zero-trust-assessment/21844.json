@@ -1,0 +1,16 @@
+{
+  "item": "21844",
+  "breaks": "The Azure AD PowerShell enterprise app is on and open to everyone.",
+  "edits": [
+    {
+      "file": "evidence/10-service-principals.json",
+      "path": [
+        {
+          "AppId": "1b730954-1685-4b74-9bfd-dac224a7b894"
+        },
+        "AccountEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

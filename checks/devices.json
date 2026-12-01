@@ -236,7 +236,7 @@
       "affected": "facts.macsNotEncrypted",
       "remediation": [
         "Deploy an Intune FileVault disk encryption policy with personal recovery key escrow and rotation after reveal.",
-        "Require encryption in the macOS compliance policy. Escrow state per Mac is not in the device record; (verify) the encryption report once the Intune reports collector exists."
+        "Require encryption in the macOS compliance policy. Escrow state per Mac is not in the device record, so look it up in Intune's device encryption report."
       ],
       "effort": "S",
       "category": "fix",
@@ -419,7 +419,7 @@
       ],
       "pass": "facts.endpointSecurityFamiliesAssigned >= facts.endpointSecurityFamiliesRequired",
       "affected": "facts.endpointSecurityFamiliesMissing",
-      "remediation": "Create and assign an Intune endpoint security policy for each missing type: antivirus, disk encryption, firewall, attack surface reduction rules, and endpoint detection and response. Start from Microsoft's recommended settings and assign to all devices by platform.",
+      "remediation": "Create and assign an Intune endpoint security policy for each missing type: antivirus, disk encryption, firewall, attack surface reduction rules, and endpoint detection and response; with another endpoint detection product named in the profile, only disk encryption and firewall are asked for. Start from Microsoft's recommended settings and assign to all devices by platform.",
       "effort": "M",
       "category": "fix",
       "userImpact": {
@@ -428,7 +428,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/overview",
-      "narrative": "The five endpoint security policy types are how Intune tells devices to run Defender properly, encrypt the disk, keep the firewall on, block the common attack techniques and report to Defender for Endpoint. A missing type means that control is whatever the device defaulted to.",
+      "narrative": "The five endpoint security policy types are how Intune tells devices to run Defender properly, encrypt the disk, keep the firewall on, block the common attack techniques and report to Defender for Endpoint. A missing type means that control is whatever the device defaulted to. Where the profile names another endpoint detection product, antivirus, attack surface reduction and endpoint detection and response are not asked for: they configure Defender, and the attack surface reduction rules need it as the active antivirus.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
@@ -457,7 +457,7 @@
       "pass": "facts.lapsPoliciesAssigned >= 1",
       "remediation": [
         "Enable Windows LAPS in Entra device settings.",
-        "Assign an Intune account protection policy for Local admin password solution to all Windows devices: back up to Entra, rotate after use, 30-day maximum age. (verify) the template display name matched by the fact."
+        "Assign an Intune account protection policy for Local admin password solution to all Windows devices: back up to Entra, rotate after use, 30-day maximum age."
       ],
       "effort": "S",
       "category": "fix",
@@ -1684,7 +1684,7 @@
       },
       "learn": "https://learn.microsoft.com/intune/intune-service/configuration/wi-fi-settings-configure",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMacOsMenu/~/configuration",
-      "narrative": "A shared Wi-Fi password ends up on every device and with everyone who ever worked here, and it cannot be taken back from one person. Enterprise Wi-Fi signs each device or person in on their own, so one that leaves or is lost loses access. Microsoft's Zero Trust Assessment asks for an assigned Enterprise Wi-Fi profile for macOS, whether or not the office has Wi-Fi. It fails when no assigned profile of the kind uses WPA Enterprise, which in the Intune profile for macOS covers WPA2 and WPA3 Enterprise too (verify); Microsoft's test does not count a profile saved as WPA2 Enterprise, so neither does this check. A platform the profile leaves out is not judged.",
+      "narrative": "A shared Wi-Fi password ends up on every device and with everyone who ever worked here, and it cannot be taken back from one person. Enterprise Wi-Fi signs each device or person in on their own, so one that leaves or is lost loses access. Microsoft's Zero Trust Assessment asks for an assigned Enterprise Wi-Fi profile for macOS, whether or not the office has Wi-Fi. It fails when no assigned profile of the kind uses WPA Enterprise; Microsoft's test does not count a profile saved as WPA2 Enterprise, so neither does this check. A platform the profile leaves out is not judged.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.20",
@@ -1791,7 +1791,7 @@
     {
       "id": "DEV-040",
       "domain": "devices",
-      "title": "A Mac enrollment profile sets a local administrator password rotation period",
+      "title": "A Mac enrollment profile in use sets a local administrator password rotation period",
       "severityDefault": "Medium",
       "license": [
         "Intune"
@@ -1807,12 +1807,17 @@
       ],
       "thresholds": {},
       "evidence": [
-        "09-apple-ade-profiles.json"
+        "09-apple-ade-profiles.json",
+        "09-apple-ade-profile-devices.json"
       ],
-      "pass": "facts.macAdeLapsProfiles >= 1",
+      "evidenceOptional": [
+        "09-apple-ade-profile-devices.json"
+      ],
+      "pass": "facts.macAdeLapsProfiles >= 1 && facts.macAdeLapsProfilesWithDevices >= 1",
       "remediation": [
         "Connect Apple Business Manager to Intune if it is not, so that new Macs enrol through Automated Device Enrollment.",
         "In Intune, Devices, macOS, Enrollment, Enrollment program tokens, open the macOS enrollment profile new Macs use and, under Account settings, create a local administrator account and set its password rotation period.",
+        "Assign the Macs of the token to that profile, or make it the default, so that new ones use it.",
         "Macs already enrolled get the account only when they enrol again through the profile after a reset, so plan it for new and reset Macs.",
         "Retrieve a Mac's administrator password from the device's Passwords and keys page in Intune when it is needed."
       ],
@@ -1824,15 +1829,369 @@
       },
       "learn": "https://learn.microsoft.com/intune/device-security/laps/setup-macos",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMacOsMenu/~/enrollment",
-      "narrative": "Intune can create a local administrator account on each Mac as it enrols through Automated Device Enrollment, with a password unique to the Mac that Intune keeps and rotates on the period the profile sets. Without it, a Mac's administrator password is whatever the person who set it up chose, often the same on every Mac, and one stolen password opens all of them. No macOS enrollment profile creates a local administrator with a password rotation period.",
+      "narrative": "Intune can create a local administrator account on each Mac as it enrols through Automated Device Enrollment, with a password unique to the Mac that Intune keeps and rotates on the period the profile sets. Without it, a Mac's administrator password is whatever the person who set it up chose, often the same on every Mac, and one stolen password opens all of them. A profile no Mac is assigned to protects none. No macOS enrollment profile with a Mac assigned to it creates a local administrator with a password rotation period.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.17",
         "cmmc": "IA.L2-3.5.7",
         "cisa-scuba": ""
       },
+      "references": {
+        "zeroTrust": [
+          "24561"
+        ]
+      },
       "attack": [
         "T1078.003"
+      ]
+    },
+    {
+      "id": "DEV-041",
+      "domain": "devices",
+      "title": "Only selected people can join devices to Entra",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.deviceJoinAllowed == 'selected' || facts.deviceJoinAllowed == 'none'",
+      "remediation": [
+        "Check who joins computers to Entra today: with user-driven Windows Autopilot, the person who signs in during setup joins the computer.",
+        "Create a group of the people who join computers, the IT team and anyone who sets up their own computer through Autopilot.",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Users may join devices to Microsoft Entra to Selected and choose that group, or to None if computers join only through Autopilot self-deploying mode."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People outside the group can no longer join a computer to Entra themselves. Hybrid join and Autopilot self-deploying mode are not affected."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/devices/manage-device-identities#configure-device-settings",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "By default anyone in the organisation can join a computer to Entra. A joined computer becomes one of the organisation's devices: it gets a device identity, receives the person's sign-in tokens for every app, and is listed beside the computers IT set up. With a stolen password, an attacker can join a machine of their own the same way and keep a foothold that outlasts a password reset. Limiting joining to the people who set up computers, or to nobody when computers join without a user, closes that path. Anyone may join a computer to Entra, or the setting is of a kind this check does not know.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.8.1",
+        "cmmc": "IA.L2-3.5.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1070"
+        ]
+      },
+      "attack": [
+        "T1098.005"
+      ]
+    },
+    {
+      "id": "DEV-042",
+      "domain": "devices",
+      "title": "Global Administrators are not made local administrators of joined devices",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.deviceJoinGlobalAdminsLocalAdmin == false",
+      "remediation": [
+        "Give the people who support computers another way in first: the Microsoft Entra Joined Device Local Administrator role, through PIM where you have it, or the local administrator password Windows LAPS manages (EP-004).",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Global administrator role is added as local administrator on the device during Microsoft Entra join to No.",
+        "The setting applies as a computer joins. On computers already joined, set the local Administrators group with an Intune account protection policy for local user group membership."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Global Administrators no longer have administrator rights on newly joined computers. Whoever supports computers uses the device administrator role or Windows LAPS instead."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/devices/assign-local-admin",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "By default, every Global Administrator is a local administrator of every computer joined to Entra. The most powerful account in the tenant is then also a way into every computer, and a computer an attacker already controls is a place to catch a Global Administrator's sign-in when they log on to help someone. Computer support and directory administration belong with different accounts. Global Administrators are added to the local Administrators group of each computer that joins.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1090"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "DEV-043",
+      "domain": "devices",
+      "title": "Joining a device does not make everyone its local administrator",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.deviceJoinRegisteringUserLocalAdmin == 'none' || facts.deviceJoinRegisteringUserLocalAdmin == 'selected'",
+      "remediation": [
+        "Decide how people get administrator rights when they need them, such as Intune Endpoint Privilege Management, or IT signing in with the password Windows LAPS manages.",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Registering user is added as local administrator on the device during Microsoft Entra join to None, or to Selected for the few people who set up computers for others.",
+        "With Windows Autopilot, set the user account type to Standard in each deployment profile as well."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People who join a computer no longer have administrator rights on it, so installing software outside Company Portal or changing system settings goes through IT or an elevation tool."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/devices/assign-local-admin",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "By default, whoever joins a computer to Entra becomes an administrator of it. Anything that person runs, a malicious attachment included, can then turn off protection, install software that survives a restart and read the credentials of other accounts that sign in to the computer. Everyday work with a standard account, and administrator rights given separately where they are needed, take that away. Choosing Selected, for the few people who set up computers for others, passes this check. Everyone who joins a computer is added to its local Administrators group, or the setting is of a kind this check does not know.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.6",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1078.003"
+      ]
+    },
+    {
+      "id": "DEV-044",
+      "domain": "devices",
+      "title": "The number of devices each person can add to Entra is limited",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxDevicesPerUser": 20
+      },
+      "evidence": [
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.deviceLimitPerUser <= thresholds.maxDevicesPerUser",
+      "remediation": [
+        "Check in Entra, Devices, All devices, how many devices people hold today, and delete the stale ones first.",
+        "In Entra ID, Devices, Device settings, set Maximum number of devices per user to 10, or to 20 at most if people need more.",
+        "People who set up devices for others hit the limit first. Move that work to Windows Autopilot self-deploying mode, or to a device enrolment manager account. The limit does not count hybrid joined devices."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone at the limit cannot add another device until one of theirs is removed."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/devices/manage-device-identities#configure-device-settings",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "By default each person can register or join up to 50 devices to Entra, and the limit can be lifted altogether. Someone who steals a password can then add machines of their own, which keep working after the password is changed, and nobody notices one more among fifty. Microsoft recommends 10; its assessment fails a limit above 20, and so does this check.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.8.1",
+        "cmmc": "IA.L2-3.5.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21837"
+        ]
+      },
+      "attack": [
+        "T1098.005"
+      ]
+    },
+    {
+      "id": "DEV-045",
+      "domain": "devices",
+      "title": "Windows LAPS is turned on in Entra",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-device-registration-policy.json"
+      ],
+      "pass": "facts.entraLapsEnabled == true",
+      "remediation": [
+        "In Entra ID, Devices, Device settings, set Enable Microsoft Entra Local Administrator Password Solution (LAPS) to Yes. Nothing changes on a device until a policy tells it to use LAPS.",
+        "Assign a Windows LAPS policy whose backup directory is Entra ID (EP-004).",
+        "If every Windows device is joined to Active Directory and keeps its password there, record that as an exception."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/devices/howto-manage-local-admin-passwords",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
+      "narrative": "Windows LAPS gives each computer its own local administrator password and changes it on a schedule. Computers joined to Entra keep that password in Entra, which accepts it only while this setting is on. It is off by default, and while it is off a LAPS policy cannot store a password there. EP-004 judges the policy; this check judges the setting it depends on. It is off.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21953"
+        ]
+      },
+      "attack": [
+        "T1078.003"
+      ]
+    },
+    {
+      "id": "DEV-046",
+      "domain": "devices",
+      "title": "Windows automatic enrolment in Intune is on",
+      "severityDefault": "High",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "02-mdm-policies.json"
+      ],
+      "pass": "facts.automaticEnrolmentScope == 'all' || facts.automaticEnrolmentScope == 'selected'",
+      "remediation": [
+        "Check that the people it will reach hold an Intune licence, and that the enrolment restrictions say which devices may enrol (DEV-009).",
+        "In the Intune admin center, Devices, Device onboarding, Enrollment, Windows, Automatic Enrollment, as a Global Administrator, set MDM user scope to Some, with a group to start with, and then to All.",
+        "Devices that joined Entra earlier do not enrol by themselves: enrol them with a group policy, or from Settings on the device."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "A computer that joins Entra is enrolled in Intune as it joins and gets its policies. Someone who adds a work account to their own computer may be offered enrolment as well, unless the restrictions stop it."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-enrollment/windows/enable-automatic-mdm",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_AAD_IAM/MdmConfiguration.ReactView/appId/0000000a-0000-0000-c000-000000000000/appName/Microsoft%20Intune",
+      "narrative": "With automatic enrolment on, a Windows computer that joins Entra is put under Intune in the same step. With it off, a computer can be joined, and hold sign-ins to every app, with no policy, no encryption, no update rules and no compliance state, and nobody finds out until someone looks. A scope of some people passes; one that names nobody does not.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24546"
+        ]
+      },
+      "attack": [
+        "T1098.005"
+      ]
+    },
+    {
+      "id": "DEV-047",
+      "domain": "devices",
+      "title": "Groups that hold an Intune role are protected",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-role-groups.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.intuneRoleGroupsUnprotected == 0",
+      "affected": "facts.intuneRoleGroupsUnprotected",
+      "remediation": [
+        "For each group listed, see who owns it and which administrators can change its members.",
+        "Add the group to a restricted management administrative unit in Entra, Roles and admins, Admin units, and give the few administrators who manage it a role scoped to that unit. Or assign the Intune role to a role-assignable group instead."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people. Only the administrators of the unit can change these groups."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/admin-units-restricted-management",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/RolesLandingMenuBlade/~/myPermissions",
+      "narrative": "An Intune role is given to a group, so whoever can change the group decides who holds the role: wiping devices, reading recovery keys, or deploying a script to every computer. The owner of an ordinary group, or any administrator of groups, can add a member, and no one is asked. A role-assignable group, or one in a restricted management administrative unit, can be changed only by the few administrators meant to. The groups listed are neither.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1103"
+        ]
+      },
+      "attack": [
+        "T1098.007"
+      ]
+    },
+    {
+      "id": "DEV-048",
+      "domain": "devices",
+      "title": "Intune audit logs are sent somewhere that keeps them",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-24-intune-diagnostic-settings.json"
+      ],
+      "pass": "facts.intuneAuditLogExported",
+      "remediation": [
+        "In the Intune admin center, Reports, Diagnostic settings, add a setting.",
+        "Select AuditLogs, and send it to a Log Analytics workspace, a storage account or an event hub your SIEM reads. It needs an Azure subscription."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "An admin setting users never see."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/fundamentals/review-logs-using-azure-monitor",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/ReportsMenu/~/diagnosticSettings",
+      "narrative": "Intune can wipe a device or run a script on every computer, and its audit log says who told it to. The log is kept in Intune for a limited time. A diagnostic setting keeps a copy where an attacker with an Intune role cannot reach it. A SIEM that reads the log through Microsoft Graph does the same job and is not seen here: record it as an accepted exception.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.15",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1100"
+        ]
+      },
+      "attack": [
+        "T1685.002"
       ]
     }
   ]

@@ -1,0 +1,14 @@
+{
+  "item": "MT.1109",
+  "breaks": "A policy that requires approval names a group with no members.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-package-approvers.json",
+      "path": [
+        0,
+        "GroupsEmpty"
+      ],
+      "set": 1
+    }
+  ]
+}

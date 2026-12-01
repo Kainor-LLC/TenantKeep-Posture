@@ -1,0 +1,16 @@
+{
+  "item": "AD-DCOMP-06",
+  "breaks": "An enabled computer account has never signed in.",
+  "edits": [
+    {
+      "file": "evidence/ad-06-computers.json",
+      "path": [
+        {
+          "Name": "FS01"
+        },
+        "LastLogon"
+      ],
+      "set": null
+    }
+  ]
+}

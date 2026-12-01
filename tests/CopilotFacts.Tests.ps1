@@ -111,6 +111,25 @@ Describe 'Copilot readiness page' {
         $html | Should -Match 'banner blocked'
         $html | Should -Not -Match 'na-panel">The 18 gates'
     }
+
+    It 'counts an accepted gate apart from the ones that pass, with the readiness it always had' {
+        $file = Join-Path $script:Root 'cp-exceptions.json'
+        $plain = New-PostureReport -Evidence $script:Ev -ProfilePath $script:ProfilePath -Format Markdown -OutputPath (Join-Path $script:Root 'cp-plain') -PassThru
+        $failing = @($plain.Report.copilot.gates | Where-Object { $_.status -eq 'fail' -and -not $_.hard })[0].id
+        @(@{ check = $failing; justification = 'Decided'; owner = 'CISO'; approver = 'CISO'; expires = '2027-12-31' }) | ConvertTo-Json -AsArray | Set-Content $file
+        $r = New-PostureReport -Evidence $script:Ev -ProfilePath $script:ProfilePath -Exceptions $file -Format Markdown -OutputPath (Join-Path $script:Root 'cp-accepted') -PassThru
+        "$($r.Report.copilot.passed) $($r.Report.copilot.accepted) $($r.Report.copilot.covered) of $($r.Report.copilot.evaluated)" | Should -Be '6 1 0 of 12'
+        $r.Report.copilot.readinessPct | Should -Be 58 -Because 'an accepted gate counts as ready, as before'
+    }
+
+    It 'says what passes and what is accepted or covered, in both formats, and nothing of it where there is none' {
+        InModuleScope TenantKeep.Posture {
+            $gate = { param([string] $Status, [bool] $Hard) [ordered]@{ id = 'CP-001'; code = 'C1'; hard = $Hard; title = 't'; status = $Status; reason = ''; affectedCount = 0 } }
+            $say = { param($Gates) Get-PostureCopilotStanding -Gate @($Gates) }
+            & $say @((& $gate 'pass' $true), (& $gate 'pass' $false), (& $gate 'fail' $false)) | Should -Be 'Every hard gate passes; 2 of 3 evaluated gates pass.'
+            & $say @((& $gate 'acceptedRisk' $true), (& $gate 'coveredBy' $false), (& $gate 'pass' $false), (& $gate 'fail' $false), (& $gate 'notEvaluated' $false)) | Should -Be 'Every hard gate passes, is an accepted risk or is covered by another product; 1 of 4 evaluated gates pass, 1 covered by another product, 1 accepted. Covered and accepted gates count as ready.'
+        }
+    }
 }
 
 Describe 'Reports and reviews the admin provides' {

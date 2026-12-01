@@ -155,7 +155,29 @@ function Invoke-PostureCheckEvaluation {
         @{ required = @($required); absent = @($names | Where-Object { -not $present.Contains($_) }); partial = @($inPart | Select-Object -Unique) }
     }
     # What a file read in part lacks, in the step's own words.
-    $partialSay = { param([string[]] $Names) @(foreach ($n in $Names) { $p = $partialFiles[$n]; "$n was written by the step '$($p.step)', which then failed: $(([string]$p.why).TrimEnd('.', ' '))" }) -join '; ' }
+    # The step's message is text the module stored, and is filled in before it goes into a sentence of its own: once
+    # its closing dots are off, a folder it was cut inside could not be told from what follows.
+    $partialSay = { param([string[]] $Names) @(foreach ($n in $Names) { $p = $partialFiles[$n]; "$n was written by the step '$($p.step)', which then failed: $((Resolve-PostureResumeCommand -Text ([string]$p.why) -Folder $Evidence -Stored).TrimEnd('.', ' '))" }) -join '; ' }
+
+    # The command that collects again into this run (Get-PostureResumeCommand). With no collector named it retries
+    # what failed; for a check whose files are all there it names the collectors that write them (the catalog's
+    # completion block), since nothing failed for it to retry.
+    $resumeAll = Get-PostureResumeCommand -Folder $Evidence
+    # A snapshot alone (Export-PostureCaSnapshot) is not a run: Resume-PostureRun refuses a folder with neither run.json
+    # nor collection.json, so a file that only a collection writes is not collected "again" into it.
+    $snapshotAlone = $present.Contains('policies') -and $present.Contains('metadata') -and -not $present.Contains('collection') -and -not (Test-Path -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $Evidence).logs 'run.json'))
+    $completionCollectors = @($(if ($Catalog.Contains('completion')) { $Catalog['completion'] }) | Where-Object { $_ -and $_.Contains('collector') -and $_['collector'] })
+    $resumeFor = {
+        param($Check)
+        $names = @($Check['evidence'] | ForEach-Object { & $evidenceName $_ } | Where-Object { $_ })
+        $by = @(foreach ($e in $completionCollectors) {
+                foreach ($pattern in @($e['evidence'])) {
+                    $pt = [string]$pattern
+                    if (@($names | Where-Object { ($pt.EndsWith('-') -and $_.StartsWith($pt, [System.StringComparison]::OrdinalIgnoreCase)) -or $_ -eq $pt }).Count -gt 0) { [string]$e['collector']; break }
+                }
+            })
+        Get-PostureResumeCommand -Collector @($by | Select-Object -Unique) -Folder $Evidence
+    }
 
     # 4. Evaluate.
     $results = foreach ($c in $selected) {
@@ -210,14 +232,15 @@ function Invoke-PostureCheckEvaluation {
         $gap = & $evidenceGap $c
         if ($gap.required.Count -gt 0) {
             # File names stay as they are written, first letter included.
-            $result.status = 'notEvaluated'; $result.reason = "Not enough evidence: $($gap.required -join '; '). Run Health says which step failed; Resume-PostureRun collects it again."; $result; continue
+            $next = $(if ($snapshotAlone) { 'This folder holds a Conditional Access snapshot alone. The check needs a collection run, which takes a snapshot too: Start-PostureRun.' } else { "Run Health says which step failed; $resumeAll collects it again." })
+            $result.status = 'notEvaluated'; $result.reason = "Not enough evidence: $($gap.required -join '; '). $next"; $result; continue
         }
         # A file it needs was read in part. Only a check whose findings stand on part of the data goes on.
         $onPart = $null
         if ($gap.partial.Count -gt 0) {
             $onPart = & $partialSay $gap.partial
             if ([string]$(if ($c.Contains('evidencePartial')) { $c['evidencePartial'] }) -ne 'findingsStand') {
-                $result.status = 'notEvaluated'; $result.reason = "Read in part: $onPart. Run Health says why; Resume-PostureRun collects it again."; $result; continue
+                $result.status = 'notEvaluated'; $result.reason = "Read in part: $onPart. Run Health says why; $resumeAll collects it again."; $result; continue
             }
         }
         # A provider may find nothing for a check to judge: not applicable, with its reason. Only on files that are
@@ -242,7 +265,7 @@ function Invoke-PostureCheckEvaluation {
             # A fact with no value, or not there at all: say which of the check's files are absent, when any is. With
             # every file there the cause is not known here (a property not in a file, a lookup that failed, a run from
             # an older version), so the sentence names none.
-            $why = $(if ($gap.absent.Count -gt 0) { " Not collected: $(@($gap.absent | ForEach-Object { "$_.json" }) -join ', ')." } else { ' The files this check reads are there, and the value is not known from them. A run collected by an older version of TenantKeep may lack it; Resume-PostureRun collects again.' })
+            $why = $(if ($gap.absent.Count -gt 0) { " Not collected: $(@($gap.absent | ForEach-Object { "$_.json" }) -join ', ')." } else { " The files this check reads are there, and the value is not known from them. A run collected by an older version of TenantKeep may lack it; $(& $resumeFor $c) collects again." })
             $result.status = 'notEvaluated'; $result.reason = "Data missing: $($_.Exception.Message)$why"; $result; continue
         }
 
@@ -275,7 +298,7 @@ function Invoke-PostureCheckEvaluation {
             else { if (-not $part) { $part = [string]$partDeclared['note'] }; $result.reason = & $joined $plain, $part; $result.judgedOnPart = & $joined $part }
         }
         # Judged on a file read in part, by a check whose findings stand on part of the data: the same rule.
-        if ($onPart -and $result.status -eq 'pass') { $result.status = 'notEvaluated'; $result.reason = "No answer yet: nothing failed in what was read, and $onPart. Resume-PostureRun collects it again."; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
+        if ($onPart -and $result.status -eq 'pass') { $result.status = 'notEvaluated'; $result.reason = "No answer yet: nothing failed in what was read, and $onPart. $resumeAll collects it again."; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
         elseif ($onPart -and $result.status -eq 'fail') { $part = & $joined $part, "Judged on part of the data: $onPart."; $result.reason = & $joined $plain, $part; $result.judgedOnPart = $part }
         # The values the pass expression judged, so the report says what was found in this tenant: scalars as they
         # are, a list as its count.
@@ -325,6 +348,12 @@ function Invoke-PostureCheckEvaluation {
         $result
     }
 
+    # A provider's sentences say Resume-PostureRun -Path {run}: it is this run, and the folder is filled in here. Only
+    # the literal {run}: the rest of a reason can be a name from the tenant.
+    foreach ($x in @($results)) {
+        foreach ($k in 'reason', 'judgedOnPart') { if ($x.Contains($k) -and $x[$k] -is [string]) { $x[$k] = Resolve-PostureResumeCommand -Text $x[$k] -Folder $Evidence } }
+    }
+
     $counts = [ordered]@{}
     foreach ($s in 'pass', 'fail', 'notEvaluated', 'notApplicable', 'acceptedRisk', 'coveredBy') { $counts[$s] = @($results | Where-Object { $_.status -eq $s }).Count }
 
@@ -334,7 +363,7 @@ function Invoke-PostureCheckEvaluation {
         $df = $domainFacts[$d]
         $domains[$d] = [ordered]@{
             available = [bool]$df['available']
-            reason    = $(if ($df.Contains('reason')) { [string]$df['reason'] } else { $null })
+            reason    = $(if ($df.Contains('reason')) { Resolve-PostureResumeCommand -Text ([string]$df['reason']) -Folder $Evidence } else { $null })
             facts     = $(if ($df['available']) { $df['facts'] } else { @{} })
             evidence  = @($(if ($df.Contains('evidence')) { $df['evidence'] } else { @() }))
         }

@@ -1,0 +1,13 @@
+{
+  "item": "EIDSCA.AP04",
+  "breaks": "Members can invite guests as well as administrators and Guest Inviters, which ID-020 passes under the standard baseline.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "allowInvitesFrom"
+      ],
+      "set": "adminsGuestInvitersAndAllMembers"
+    }
+  ]
+}

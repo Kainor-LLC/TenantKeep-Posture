@@ -55,11 +55,10 @@ function Get-PostureCompletion {
         }
     }
 
-    $quote = { param([string] $Text) "'" + $Text.Replace("'", "''") + "'" }
     $client = [string]$(if ($Plan -and $Plan.Contains('client') -and $Plan['client']) { $Plan['client'] })
     $fill = {
         param([string] $Text)
-        $Text.Replace('{run}', (& $quote ([string]$layout.root))).Replace('{client}', $(if ($client) { & $quote $client } else { '<the client folder>' })).Replace('{imports}', $(if ($client) { Join-Path $client 'imports' } else { 'the client folder''s imports folder' }))
+        $Text.Replace('{run}', (ConvertTo-PostureQuotedText -Text ([string]$layout.root))).Replace('{client}', $(if ($client) { ConvertTo-PostureQuotedText -Text $client } else { '<the client folder>' })).Replace('{imports}', $(if ($client) { Join-Path $client 'imports' } else { 'the client folder''s imports folder' }))
     }
     $skipped = $(if ($Plan -and $Plan.Contains('skipped') -and $Plan['skipped'] -is [System.Collections.IDictionary]) { $Plan['skipped'] } else { @{} })
     $finished = @($(try { Get-PostureFinishedCollector -Folder $Evidence -Manifest @($(if ($Collection -and $Collection.Contains('collectors')) { $Collection['collectors'] })) } catch { @() }))
@@ -77,7 +76,7 @@ function Get-PostureCompletion {
             $wasSkipped = $skipped.Contains($collector)
             $anyFile = @($present | Where-Object { & $provides $e $_ }).Count -gt 0
             if (-not $wasSkipped -and ($collector -in $finished -or $anyFile)) { continue }
-            if ($wasSkipped) { $note = "Skipped when the run started: $([string]$skipped[$collector])" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
+            if ($wasSkipped) { $note = "Skipped when the run started: $(Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored)" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
         }
         elseif ($count -eq 0) { continue }
         $rows.Add([ordered]@{ id = $id; title = [string]$e['title']; checks = $count; who = [string]$e['who']; where = [string]$e['where']; get = (& $fill ([string]$e['get'])); bring = (& $fill ([string]$(if ($e.Contains('bring')) { $e['bring'] }))); note = $note; order = $order })
@@ -90,7 +89,7 @@ function Get-PostureCompletion {
         $granted = @($(if ($Collection -and $Collection.Contains('scopes')) { $Collection['scopes'] }) | ForEach-Object { [string]$_ })
         $missing = @($failed | Where-Object { [string]$_['cause'] -eq 'permission' } | ForEach-Object { @($_['scopes']) } | Where-Object { $_ -and [string]$_ -notin $granted } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $appOnly = $Collection -and $Collection.Contains('authType') -and (Test-PostureAppOnlySignIn -AuthType ([string]$Collection['authType']))
-        $resume = "Resume-PostureRun -Path $(& $quote ([string]$layout.root))"
+        $resume = Get-PostureResumeCommand -Folder $layout.root
         $rows.Add([ordered]@{
                 id = 'failed-steps'; title = "$($failed.Count) step$(if ($failed.Count -ne 1) { 's' }) that could not be read"; checks = $null
                 who = $(if ($missing.Count -gt 0) { 'A Global Administrator, for the permissions; then the admin who ran the assessment' } else { 'The admin who ran the assessment, once Run Health''s advice is followed' })

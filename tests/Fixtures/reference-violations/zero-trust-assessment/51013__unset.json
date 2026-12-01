@@ -1,0 +1,16 @@
+{
+  "item": "51013",
+  "breaks": "The Android policy does not have the setting.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-access.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "AppActionIfUnableToAuthenticateUser"
+      ],
+      "set": null
+    }
+  ]
+}

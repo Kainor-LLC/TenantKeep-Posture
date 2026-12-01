@@ -1,0 +1,16 @@
+{
+  "item": "MT.1041",
+  "breaks": "The Default Role Assignment Policy lets people add add-ins from the store.",
+  "edits": [
+    {
+      "file": "evidence/exo-08-role-assignment-policies.json",
+      "path": [
+        {
+          "Name": "Default Role Assignment Policy"
+        },
+        "Roles"
+      ],
+      "append": "My Marketplace Apps"
+    }
+  ]
+}

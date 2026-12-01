@@ -1,0 +1,40 @@
+{
+  "item": "27000",
+  "breaks": "On the baseline profile a policy that allows Hacking comes before the one that blocks it.",
+  "edits": [
+    {
+      "file": "evidence/gsa-05-filtering-policies.json",
+      "path": [
+        {
+          "Id": "wf-all"
+        }
+      ],
+      "set": {
+        "Id": "wf-all",
+        "Name": "Open up",
+        "Action": "allow",
+        "RuleTypes": [
+          "webCategory"
+        ],
+        "WebCategories": [
+          "Hacking"
+        ],
+        "HostRules": 0
+      }
+    },
+    {
+      "file": "evidence/gsa-04-security-profiles.json",
+      "path": [
+        {
+          "Id": "prof-base"
+        },
+        "Links",
+        {
+          "PolicyId": "wf-all"
+        },
+        "Priority"
+      ],
+      "set": 50
+    }
+  ]
+}

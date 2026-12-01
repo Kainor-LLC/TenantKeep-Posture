@@ -4,7 +4,7 @@
     {
       "id": "EP-001",
       "domain": "endpoint",
-      "title": "Security baselines deployed: Windows, Defender for Endpoint, Edge",
+      "title": "Security baselines deployed for Windows, Edge and, unless another product is named, Defender for Endpoint",
       "severityDefault": "Medium",
       "license": [
         "Intune"
@@ -23,7 +23,7 @@
       ],
       "pass": "facts.baselineWindows && facts.baselineDefender && facts.baselineEdge",
       "affected": "facts.baselinesMissing",
-      "remediation": "Create and assign the three security baselines from Endpoint security, on the current baseline version, and re-run after each baseline refresh.",
+      "remediation": "Create and assign the missing security baselines (Windows, Defender for Endpoint, Edge) from Endpoint security, on the current baseline version, and re-run after each baseline refresh.",
       "effort": "M",
       "category": "fix",
       "userImpact": {
@@ -32,7 +32,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/security-baselines",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/securityBaselines",
-      "narrative": "The baselines carry several hundred hardening settings Microsoft maintains. Without them a tenant depends on whatever a custom profile happened to include. Version currency is not checked here yet.",
+      "narrative": "The baselines carry several hundred hardening settings Microsoft maintains. Without them a tenant depends on whatever a custom profile happened to include. Where the profile names another endpoint detection product, the Defender for Endpoint baseline is not asked for. Version currency is not checked here yet.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.9",
@@ -1487,9 +1487,10 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.avLocalAdminMergeOff",
+      "affected": "facts.avLocalAdminMergeOn",
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
-        "Set Disable Local Admin Merge to Enable.",
+        "Set Disable Local Admin Merge to Enable, and set it to Enable in any other assigned policy that turns it back on.",
         "Move any exclusion that is really needed into the policy, where it is reviewed.",
         "Assign the policy to all Windows devices."
       ],
@@ -1744,7 +1745,8 @@
       },
       "coveredBy": [
         "mdm:*",
-        "macMdm:*"
+        "macMdm:*",
+        "edr:*"
       ],
       "thresholds": {},
       "evidence": [
@@ -1775,6 +1777,392 @@
       "attack": [
         "T1204.002"
       ]
+    },
+    {
+      "id": "EP-036",
+      "domain": "endpoint",
+      "title": "App Control for Business enforced on Windows by an assigned policy",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json"
+      ],
+      "pass": "facts.appControlEnforced",
+      "affected": "facts.appControlNotEnforced",
+      "remediation": [
+        "In Intune, Endpoint security, App Control for Business, add the Intune Management Extension as a managed installer on the Managed installer tab, so the apps you deploy through Intune are trusted.",
+        "Create an App Control for Business policy with the built-in controls: trust Windows components and Store apps, and trust apps from managed installers.",
+        "Set trust of Windows components to Audit only first, assign the policy to a pilot group, and review what it would have blocked before you go further.",
+        "Allow what the pilot needs, in a supplemental policy if the built-in controls are not enough, then set the policy to Enabled and assign it to all Windows devices."
+      ],
+      "effort": "L",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "Apps that IT did not deploy or approve no longer run. Someone who needs a new app asks for it."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-configuration/endpoint-security/manage-app-control",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/appControl",
+      "narrative": "Without application control, any program a person downloads or opens from an email runs with that person's rights, before antivirus has a chance to judge it. App Control for Business lets Windows run only what is trusted: Windows itself, Store apps, apps your organisation deploys through Intune, and anything else you allow. A policy in audit only mode logs what it would block and blocks nothing, so it is a step on the way, not the goal. No assigned App Control for Business policy for Windows enforces its rules.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-05",
+        "iso27001": "A.8.19",
+        "cmmc": "CM.L2-3.4.8",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41052",
+          "51018"
+        ]
+      },
+      "attack": [
+        "T1204.002"
+      ]
+    },
+    {
+      "id": "EP-037",
+      "domain": "endpoint",
+      "title": "No Defender for Endpoint investigation stuck for over a day",
+      "severityDefault": "Medium",
+      "license": [
+        "MDE2",
+        "MDEBusiness"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-08-alerts-summary.json"
+      ],
+      "pass": "facts.defenderEndpointActionsStuck == 0",
+      "affected": "facts.defenderEndpointActionsStuck",
+      "remediation": [
+        "In the Defender portal, Investigation & response, Action center, Pending, approve or reject each action that waits.",
+        "For an investigation that failed or stopped part way, open its alert, finish the work on the device by hand, and resolve the alert.",
+        "Give the device groups full automation where you can, so that remediation does not wait for a person (Settings, Endpoints, Device groups)."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A file or program Defender found malicious is removed from the person's device."
+      },
+      "learn": "https://learn.microsoft.com/defender-xdr/m365d-autoir-actions",
+      "deepLink": "https://security.microsoft.com/action-center",
+      "narrative": "When Defender for Endpoint raises an alert it can investigate the device by itself and remove what it finds. Where a device group asks for approval, the removal waits, and what was found stays on the device until somebody answers. An investigation that failed or stopped part way leaves the same gap. This check counts open Defender for Endpoint alerts whose investigation has waited for approval with no change for over 24 hours, and medium and high ones over 24 hours old whose investigation failed, or was only partly done. Microsoft's Zero Trust Assessment asks for the same 24 hours, weekends included, so a run on a Monday can list alerts from the weekend. An alert somebody is working on counts until it is resolved.",
+      "frameworks": {
+        "nist-csf-2": "RS.MA-01",
+        "iso27001": "A.5.26",
+        "cmmc": "IR.L2-3.6.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41062"
+        ]
+      }
+    },
+    {
+      "id": "EP-038",
+      "domain": "endpoint",
+      "title": "No high-severity Defender alert left untriaged for over a day",
+      "severityDefault": "High",
+      "license": [
+        "MDE1",
+        "MDE2",
+        "MDEBusiness",
+        "MDO1",
+        "MDO2",
+        "MDI",
+        "MDCA"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "siem:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "def-08-alerts-summary.json"
+      ],
+      "pass": "facts.defenderHighAlertsNotTriaged == 0",
+      "affected": "facts.defenderHighAlertsNotTriaged",
+      "remediation": [
+        "In the Defender portal, Incidents & alerts, Alerts, filter on high severity and the statuses New and In progress.",
+        "Assign each alert to a person and set it to In progress, or classify and resolve it.",
+        "Send an email notification on high-severity alerts to whoever watches them (Settings, Microsoft Defender XDR, Email notifications), and decide who answers outside office hours.",
+        "Tune the rule behind a false positive that keeps coming back."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Security team work users never see."
+      },
+      "learn": "https://learn.microsoft.com/defender-xdr/investigate-alerts",
+      "deepLink": "https://security.microsoft.com/alerts",
+      "narrative": "A high-severity alert is the product saying an attack is probably under way. Each hour nobody looks is an hour the attacker has to reach another account or device. EP-025 looks at incidents open for a week with no owner. This check reads the open alerts of every Defender service and counts the high-severity ones raised over 24 hours ago that are still new, or that nobody is assigned to. One that somebody has classified as a false positive or as expected activity is left out. Microsoft's Zero Trust Assessment asks for the same 24 hours, weekends included, so a run on a Monday can list alerts from the weekend.",
+      "frameworks": {
+        "nist-csf-2": "RS.MA-01",
+        "iso27001": "A.5.26",
+        "cmmc": "IR.L2-3.6.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41121"
+        ]
+      }
+    },
+    {
+      "id": "EP-039",
+      "domain": "endpoint",
+      "title": "Work apps on phones block or wipe when the person can no longer sign in",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS",
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-access.json"
+      ],
+      "pass": "facts.appProtectionSignInFailure",
+      "affected": "facts.appProtectionSignInFailureLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS and the Android policy that people are assigned.",
+        "Under Conditional launch, App conditions, add Disabled account with the action Block access, or Wipe data for the people whose data must go at once."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A person whose account is disabled loses the work apps on their phone at the next check. Everyone else notices nothing."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "Disabling an account stops new sign-ins, and a work app on a phone can keep showing the mail and files it already holds. The Disabled account condition tells the app to block access, or wipe the work data, when it cannot sign the person in again. Without it, someone who has left, or who took over an account that has since been blocked, goes on reading what the phone has.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "51013"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "EP-040",
+      "domain": "endpoint",
+      "title": "Work apps on phones check access again within 30 minutes",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS",
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-access.json"
+      ],
+      "pass": "facts.appProtectionRecheck",
+      "affected": "facts.appProtectionRecheckLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS and the Android policy that people are assigned.",
+        "Under Access requirements, require a PIN for access or work or school account credentials, and set Recheck the access requirements after to 30 minutes of inactivity or less. 30 minutes is the value Microsoft gives for basic protection."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People enter the app PIN, or use Face ID or a fingerprint where that is allowed, after 30 minutes away from the app."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "A PIN on the work apps protects a phone that is lost, lent or left unlocked only if the app asks for it again. With a long recheck period, or with neither a PIN nor work credentials required, whoever picks the phone up reads the mail and files in apps that are already open.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.10",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "51019"
+        ]
+      }
+    },
+    {
+      "id": "EP-041",
+      "domain": "endpoint",
+      "title": "No device reached from the internet has a vulnerability that is likely to be exploited",
+      "severityDefault": "High",
+      "license": [
+        "MDE2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "def-09-exposed-devices.json"
+      ],
+      "pass": "facts.devicesExposedAndExploitable == 0",
+      "affected": "facts.devicesExposedAndExploitable",
+      "remediation": [
+        "For each device listed, close the port in the host firewall or in front of it unless something has to reach it from the internet. Put remote access behind a VPN or Private Access.",
+        "Patch the CVEs named, or remove the software. Defender, Vulnerability management, Recommendations, gives the update for each.",
+        "Until it is patched, isolate a device that cannot be closed off."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Updates and restarts on the devices listed; anything that relied on the open port has to be given another way in."
+      },
+      "learn": "https://learn.microsoft.com/defender-vulnerability-management/tvm-weaknesses",
+      "deepLink": "https://security.microsoft.com/vulnerabilities",
+      "narrative": "This is the short list an attacker works from: a device Defender gives a high exposure score, that took connections from public addresses in the last seven days, with a high or critical vulnerability that can be used over the network, needs nothing from the user, has a published exploit, and has at least a one in ten chance of being exploited in the next 30 days (EPSS). Each device listed meets all of these.",
+      "frameworks": {
+        "nist-csf-2": "ID.RA-01",
+        "iso27001": "A.8.8",
+        "cmmc": "SI.L1-3.14.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1087"
+        ]
+      },
+      "attack": [
+        "T1190",
+        "T1210"
+      ]
+    },
+    {
+      "id": "EP-042",
+      "domain": "endpoint",
+      "title": "Devices with critical credentials are protected by Credential Guard",
+      "severityDefault": "Medium",
+      "license": [
+        "MDE2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "def-10-critical-credentials.json"
+      ],
+      "pass": "facts.criticalCredentialsUnguarded == 0",
+      "affected": "facts.criticalCredentialsUnguarded",
+      "remediation": [
+        "For each device listed, see why Credential Guard is not fully on: Defender, Vulnerability management, Recommendations, Turn on Microsoft Defender Credential Guard.",
+        "Turn it on with an Intune Account protection policy, and replace hardware that cannot run virtualization-based security.",
+        "Keep the most privileged accounts off ordinary devices: sign in with them only from a privileged access workstation."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A few old single sign-on protocols, such as NTLMv1 and unconstrained Kerberos delegation, stop working on these devices."
+      },
+      "learn": "https://learn.microsoft.com/windows/security/identity-protection/credential-guard/",
+      "deepLink": "https://security.microsoft.com/security-recommendations",
+      "narrative": "Once an attacker is on a device, the credentials in its memory are the way to the next one. Credential Guard keeps them where even an administrator of the device cannot read them. The devices listed are ones Defender reports as not having it fully on, and from which an account of the highest criticality can be reached in three steps or fewer.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.10",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1089"
+        ]
+      },
+      "attack": [
+        "T1003.001",
+        "T1550.002"
+      ]
+    },
+    {
+      "id": "EP-043",
+      "domain": "endpoint",
+      "title": "No critical asset classification waits for a decision",
+      "severityDefault": "Low",
+      "license": [
+        "MDE2",
+        "MDI"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-08-critical-asset-approvals.json"
+      ],
+      "pass": "facts.criticalAssetApprovalsPending == 0",
+      "affected": "facts.criticalAssetApprovalsPending",
+      "remediation": [
+        "In Defender, Settings, Microsoft Defender XDR, Critical asset management, open each classification with assets to review.",
+        "Confirm the assets that are critical and reject the others.",
+        "Look again after each change to servers or administrators, a monthly habit is enough."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "None for users. Defender ranks alerts and attack paths by what you confirm."
+      },
+      "learn": "https://learn.microsoft.com/security-exposure-management/classify-critical-assets",
+      "deepLink": "https://security.microsoft.com/securitysettings/defender/critical_asset_management",
+      "narrative": "Defender ranks alerts, attack paths and recommendations by how critical the asset is, and works that out itself where it is sure. Where it is not, it asks. Until someone answers, a domain controller or an identity server it was unsure about is treated like any other device. The classifications listed have assets waiting for a decision.",
+      "frameworks": {
+        "nist-csf-2": "ID.AM-05",
+        "iso27001": "A.5.9",
+        "cmmc": "",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1085"
+        ]
+      }
     }
   ]
 }

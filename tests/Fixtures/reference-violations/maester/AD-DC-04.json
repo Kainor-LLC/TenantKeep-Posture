@@ -1,0 +1,16 @@
+{
+  "item": "AD-DC-04",
+  "breaks": "One domain controller does not have SMB signing enabled, though it requires it.",
+  "edits": [
+    {
+      "file": "evidence/ad-02-dc-smb.json",
+      "path": [
+        {
+          "Name": "DC02"
+        },
+        "EnableSecuritySignature"
+      ],
+      "set": false
+    }
+  ]
+}

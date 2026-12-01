@@ -303,6 +303,26 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         $missing['ID-047'].reason | Should -Match '10-agent-blueprint-principals'
     }
 
+    It 'ID-047 leaves a disabled agent that has its owner to ID-049' {
+        $files = & $script:Tidy
+        $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1'), (& $script:Agent 'ag2' 'Trial agent' 'bp-app-1' 1 1 $false))
+        $by = & $script:Judge 'identity' $files
+        $by['ID-047'].status | Should -Be 'pass' -Because 'ID-047 judges the owners'
+        $by['ID-049'].status | Should -Be 'fail'
+    }
+
+    It '<Id> has no answer when one object does not say its <What>, unless another has none' -ForEach @(
+        @{ Id = 'ID-047'; What = 'owners'; Unread = @($null, 1); Without = @(0, 1) }, @{ Id = 'ID-048'; What = 'sponsors'; Unread = @(1, $null); Without = @(1, 0) }
+    ) {
+        $files = & $script:Tidy
+        $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1'), (& $script:Agent 'ag2' 'Second agent' 'bp-app-1' @Unread))
+        (& $script:Judge 'identity' $files)[$Id].status | Should -Be 'notEvaluated' -Because "$What that were not read for one agent are not $What it has"
+        $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1' @Without), (& $script:Agent 'ag2' 'Second agent' 'bp-app-1' @Unread))
+        $r = (& $script:Judge 'identity' $files)[$Id]
+        $r.status | Should -Be 'fail'
+        @($r.affected.name) | Should -Be @('Invoice agent')
+    }
+
     It 'ID-049 lists a disabled agent and a disabled blueprint service principal' {
         $files = & $script:Tidy
         $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1'), (& $script:Agent 'ag2' 'Trial agent' 'bp-app-1' 1 1 $false))

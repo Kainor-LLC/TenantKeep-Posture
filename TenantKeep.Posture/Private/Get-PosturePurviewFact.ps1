@@ -114,7 +114,7 @@ function Get-PosturePurviewFact {
         $isTrue = { param($m, [string] $Key) $m.ContainsKey($Key) -and ([string]$m[$Key]).Trim() -ieq 'true' }
         $isLabelId = { param($m, [string] $Key) $g = [guid]::Empty; $m.ContainsKey($Key) -and [guid]::TryParse(([string]$m[$Key]).Trim(), [ref]$g) }
         $settingIds = @('PV-016', 'PV-017', 'PV-018')
-        if (-not $enabledKnown) { foreach ($id in $settingIds) { $notEvaluated[$id] = 'A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' } }
+        if (-not $enabledKnown) { foreach ($id in $settingIds) { $notEvaluated[$id] = "A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." } }
         elseif ($enabled.Count -gt 0 -and @($enabled | Where-Object { & $savedSettings $_ }).Count -eq 0) {
             foreach ($id in $settingIds) { $notEvaluated[$id] = 'pv-01-label-policies.json was collected before label policy settings were saved; collect Purview again.' }
         }
@@ -138,7 +138,7 @@ function Get-PosturePurviewFact {
         # already over the limit.
         $maxGlobal = 0
         if (-not [int]::TryParse([string]$t.maxGlobalLabels, [ref]$maxGlobal)) { $notEvaluated['PV-015'] = "The threshold maxGlobalLabels is set to '$($t.maxGlobalLabels)', which is not a whole number. Correct it in the baseline or the profile." }
-        elseif (-not $enabledKnown) { $notEvaluated['PV-015'] = 'A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+        elseif (-not $enabledKnown) { $notEvaluated['PV-015'] = "A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
         else {
             $isGlobal = { param($x) @(foreach ($loc in 'ExchangeLocation', 'ModernGroupLocation', 'SharePointLocation', 'OneDriveLocation') { & $list (Get-PostureValue $x $loc) }) -contains 'All' }
             $global = @($enabled | Where-Object { & $isGlobal $_ })
@@ -148,7 +148,7 @@ function Get-PosturePurviewFact {
             foreach ($g in $global) { foreach ($name in @(& $list (Get-PostureValue $g 'Labels'))) { $null = $unique.Add($name) } }
             $labelsSaid = Test-PostureRowPresent $global 'Labels'
             if ($labelsSaid -and $unique.Count -gt $maxGlobal) { $facts.globalLabelsPublished = $unique.Count }
-            elseif (-not $labelsSaid) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = 'A label policy published to everyone does not say which labels it publishes. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+            elseif (-not $labelsSaid) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "A label policy published to everyone does not say which labels it publishes. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
             elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$($unsure.Count) enabled label policy(ies) do not say where they are published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
             else { $facts.globalLabelsPublished = $unique.Count }
             $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(@(& $list (Get-PostureValue $_ 'Labels')).Count) label(s)" } })
@@ -169,10 +169,35 @@ function Get-PosturePurviewFact {
         if ($null -eq $aip) { $notEvaluated['PV-019'] = 'spo-tenant-settings.json does not say whether sensitivity labels are on for files (EnableAIPIntegration). Collect SharePoint again.' }
     }
 
-    # Auto-labeling (PV-003)
+    # PV-022 (Zero Trust 35006): labels on PDF files. PV-023 (35008): document libraries may have a default label. Both
+    # are SharePoint tenant settings only the SharePoint admin read carries, in a collection made since each was added.
+    foreach ($x in @(@('PV-022', 'EnableSensitivityLabelforPDF', 'spoPdfLabelsEnabled', 'whether PDF files can be labelled'), @('PV-023', 'DisableDocumentLibraryDefaultLabeling', 'spoLibraryDefaultLabelDisabled', 'whether a document library may have a default label'))) {
+        $id, $name, $fact, $what = $x
+        if ($null -eq $spoRead) { $notEvaluated[$id] = 'spo-tenant-settings.json was not collected (the SharePoint admin read: the TenantKeep SharePoint app, or Get-SpoBaseline.ps1 brought in with Import-PostureEvidence).'; continue }
+        if ($spoRead.source -ne 'admin') { $notEvaluated[$id] = "Graph's SharePoint settings do not say $what. It needs the SharePoint admin read: the TenantKeep SharePoint app, or Get-SpoBaseline.ps1 brought in with Import-PostureEvidence."; continue }
+        $set = Get-PostureValue $spoRead.settings $name
+        $facts[$fact] = $(if ($null -eq $set) { $null } else { $set -eq $true -or [string]$set -ieq 'true' })
+        if ($null -eq $set) { $notEvaluated[$id] = "spo-tenant-settings.json does not say $what ($name). Collect SharePoint again." }
+    }
+
+    # PV-021 (Zero Trust 35024 and 35025): Azure Rights Management on, and internal licensing with it, from the IRM
+    # configuration of Exchange Online.
+    $irm = & $load 'exo-15-irm-configuration'
+    if ($null -eq $irm) { $notEvaluated['PV-021'] = "exo-15-irm-configuration.json was not collected ($(Get-PostureResumeCommand -Collector Exchange); check errors.txt)." }
+    else {
+        $facts.azureRmsEnabled = Get-PostureFlag $irm 'AzureRMSLicensingEnabled'
+        $facts.internalRmsLicensingEnabled = Get-PostureFlag $irm 'InternalLicensingEnabled'
+    }
+
+    # Auto-labeling (PV-003): one policy that is on, in enforcement, and reaches files in SharePoint or OneDrive (Zero
+    # Trust 35021; a policy for mail alone labels no file). Workload is a list in text, and some sessions return a list.
     $auto = & $load 'pv-01-autolabel-policies'
     if ($null -eq $auto) { & $missing @('PV-003') 'pv-01-autolabel-policies' }
-    else { $facts.autoLabelPoliciesEnforced = $(if (Test-PostureRowValue @(& $rows $auto) 'Enabled', 'Mode') { @(& $rows $auto | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' }).Count } else { $null }) }
+    else {
+        $autoRows = @(& $rows $auto)
+        $onFiles = @($autoRows | Where-Object { (Get-PostureValue $_ 'Enabled') -eq $true -and [string](Get-PostureValue $_ 'Mode') -eq 'Enable' -and @(@(Get-PostureValue $_ 'Workload') | ForEach-Object { ([string]$_) -split '[,;\s]+' } | Where-Object { $_ -in 'SharePoint', 'OneDriveForBusiness' }).Count -gt 0 })
+        $facts.autoLabelPoliciesEnforcedOnFiles = $(if ($onFiles.Count -gt 0) { $onFiles.Count } elseif (Test-PostureRowValue $autoRows 'Enabled', 'Mode', 'Workload') { 0 } else { $null })
+    }
 
     # DLP by workload (PV-005)
     $dlp = & $load 'pv-02-dlp-policies'
@@ -205,12 +230,12 @@ function Get-PosturePurviewFact {
         $enforcedPolicies = @(& $rows $dlp | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' })
         $liveRules = @(& $rows $dlpRules | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true })
         $rulesOf = { param([string] $Policy) @($liveRules | Where-Object { [string](Get-PostureValue $_ 'ParentPolicyName') -eq $Policy }) }
-        $before = 'pv-02-dlp-rules.json was collected before TenantKeep read what a rule does. Collect Purview again (Resume-PostureRun -Collector Purview).'
+        $before = "pv-02-dlp-rules.json was collected before TenantKeep read what a rule does. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))."
         $blocking = @()
         if ($liveRules.Count -gt 0 -and @($liveRules | Where-Object { & $saved $_ 'BlockAccess' }).Count -eq 0) { $notEvaluated['PV-010'] = $before; $notEvaluated['PV-011'] = $before }
         # A policy that does not say its name, whether it is on or enforced, or a rule its policy or whether it is off,
         # leaves which rules belong to which enforced policy unknown.
-        elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'ParentPolicyName', 'Disabled')) { foreach ($id in 'PV-010', 'PV-011') { $notEvaluated[$id] = 'A DLP policy or rule does not say its name, its policy, or whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' } }
+        elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'ParentPolicyName', 'Disabled')) { foreach ($id in 'PV-010', 'PV-011') { $notEvaluated[$id] = "A DLP policy or rule does not say its name, its policy, or whether it is on. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." } }
         else {
             $blocking = @($enforcedPolicies | Where-Object { @(& $rulesOf ([string](Get-PostureValue $_ 'Name')) | Where-Object { (Get-PostureValue $_ 'BlockAccess') -eq $true }).Count -gt 0 })
             $facts.dlpPoliciesBlocking = $blocking.Count
@@ -245,7 +270,7 @@ function Get-PosturePurviewFact {
     elseif ($null -eq $dlpRules) { & $missing @('PV-014') 'pv-02-dlp-rules' }
     # BlockAccess there and null is a rule that does not block, as PV-010 reads it; not there is not known.
     elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'Name', 'ParentPolicyName', 'Disabled') -or -not (Test-PostureRowPresent @(& $rows $dlpRules) 'BlockAccess')) {
-        $notEvaluated['PV-014'] = 'A DLP policy or rule does not say its name, its policy, whether it is on, or whether it blocks. Collect Purview again (Resume-PostureRun -Collector Purview).'
+        $notEvaluated['PV-014'] = "A DLP policy or rule does not say its name, its policy, whether it is on, or whether it blocks. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))."
     }
     else {
         $enforcedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -261,8 +286,8 @@ function Get-PosturePurviewFact {
         # A rule that does not say its types could block any of those not found; with none missing it changes nothing.
         if ($unblocked.Count -gt 0 -and $unsaid.Count -gt 0) {
             $facts.dlpSensitiveTypesUnblocked = $null
-            if (@(& $rows $dlpRules | Where-Object { Test-PostureValuePresent $_ 'SensitiveInformationTypes' }).Count -eq 0) { $notEvaluated['PV-014'] = 'pv-02-dlp-rules.json was collected before TenantKeep read which sensitive information types a rule looks for. Collect Purview again (Resume-PostureRun -Collector Purview).' }
-            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types are not blocked by a rule that says what it looks for, but $($unsaid.Count) blocking rule(s) of an enforced DLP policy do not say which types they look for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again (Resume-PostureRun -Collector Purview)." }
+            if (@(& $rows $dlpRules | Where-Object { Test-PostureValuePresent $_ 'SensitiveInformationTypes' }).Count -eq 0) { $notEvaluated['PV-014'] = "pv-02-dlp-rules.json was collected before TenantKeep read which sensitive information types a rule looks for. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types are not blocked by a rule that says what it looks for, but $($unsaid.Count) blocking rule(s) of an enforced DLP policy do not say which types they look for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
         }
     }
 
@@ -271,9 +296,9 @@ function Get-PosturePurviewFact {
     # A policy counts when it is in the list and not turned off. A tenant always has built-in policies, so an empty
     # list is a list that could not be read, not a tenant with none.
     $alerts = & $load 'pv-07-alert-policies'
-    if ($null -eq $alerts) { & $missing @('PV-012', 'PV-013') 'pv-07-alert-policies' }
+    if ($null -eq $alerts) { & $missing @('PV-012', 'PV-013', 'PV-020') 'pv-07-alert-policies' }
     elseif (@(& $rows $alerts).Count -eq 0) {
-        foreach ($id in 'PV-012', 'PV-013') { $notEvaluated[$id] = 'The alert policy list came back empty. A tenant always has built-in alert policies, so the account that collected could not read them (Purview collector; check errors.txt).' }
+        foreach ($id in 'PV-012', 'PV-013', 'PV-020') { $notEvaluated[$id] = 'The alert policy list came back empty. A tenant always has built-in alert policies, so the account that collected could not read them (Purview collector; check errors.txt).' }
     }
     else {
         # thresholds.alertPolicyList 'hijack' (the default) is those six; 'cisa' adds the alert on a click on a
@@ -299,12 +324,30 @@ function Get-PosturePurviewFact {
         # an alert has a recipient, not that anybody reads the mailbox.
         if (-not $alertsSaid) { $notEvaluated['PV-013'] = 'An alert policy does not say its name or whether it is turned off, so which of the alert policies asked for are on is not known.' }
         elseif ($on.Count -eq 0) { $notEvaluated['PV-013'] = 'None of the alert policies asked for is on, so there is no recipient to judge. PV-012 comes first.' }
-        elseif (@($on | Where-Object { & $saved $_ 'NotifyUser' }).Count -eq 0) { $notEvaluated['PV-013'] = 'pv-07-alert-policies.json was collected before TenantKeep read who an alert is sent to. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+        elseif (@($on | Where-Object { & $saved $_ 'NotifyUser' }).Count -eq 0) { $notEvaluated['PV-013'] = "pv-07-alert-policies.json was collected before TenantKeep read who an alert is sent to. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
         else {
             $quiet = @($on | Where-Object { @(& $list (Get-PostureValue $_ 'NotifyUser')).Count -eq 0 -or (Get-PostureValue $_ 'NotificationEnabled') -eq $false })
             $facts.alertPoliciesWithoutRecipient = $(if ((Test-PostureRowPresent $on 'NotifyUser') -and (Test-PostureRowValue $on 'NotificationEnabled')) { $quiet.Count } else { $null })
             $affected.alertPoliciesWithoutRecipient = @($quiet | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = $(if ((Get-PostureValue $_ 'NotificationEnabled') -eq $false) { 'email notification is off' } else { 'no recipient' }) } })
         }
+        # PV-020: the fourteen built-in alerts Maester's ORCA.242 names. Microsoft's alert policy table lists ten of them
+        # as starting an automated investigation in Defender for Office 365 Plan 2; the other four (ZAP disabled, an
+        # ETR override, forwarding, a Teams message reported) start none and still warn. On a tenant without Plan 2
+        # none of the fourteen starts an investigation: Microsoft's AIR page, read 2026-11-30, says AIR needs Plan 2
+        # licences. As there, only the built-in policies are judged (a
+        # custom one that shares a name is not the built-in one), and an alert the tenant does not have is not judged:
+        # it comes with a plan the tenant may not hold. A policy that does not say whether it is built in is judged,
+        # as it may be.
+        $airWanted = 'A potentially malicious URL click was detected', 'Teams message reported by user as security risk', 'Email messages containing phish URLs removed after delivery',
+        'Suspicious Email Forwarding Activity', 'Malware not zapped because ZAP is disabled', 'Phish delivered due to an ETR override', 'Email messages containing malicious file removed after delivery',
+        'Email reported by user as malware or phish', 'Email messages containing malicious URL removed after delivery', 'Email messages containing malware removed after delivery',
+        'A user clicked through to a potentially malicious URL', 'Email messages from a campaign removed after delivery', 'Email messages removed after delivery', 'Suspicious email sending patterns detected'
+        $airFound = @(& $rows $alerts | Where-Object { (Get-PostureValue $_ 'IsSystemRule') -ne $false -and ([string](Get-PostureValue $_ 'Name')).Trim() -in $airWanted })
+        $airOff = @($airFound | Where-Object { (Get-PostureValue $_ 'Disabled') -eq $true })
+        if (-not $alertsNamed) { $notEvaluated['PV-020'] = 'An alert policy does not say its name, so it could be one of the built-in alerts Maester''s ORCA.242 names.' }
+        elseif (-not (Test-PostureRowValue $airFound 'Disabled')) { $notEvaluated['PV-020'] = 'One of the built-in alerts Maester''s ORCA.242 names does not say whether it is turned off.' }
+        else { $facts.airAlertPoliciesOff = $airOff.Count }
+        $affected.airAlertPoliciesOff = @($airOff | ForEach-Object { [ordered]@{ name = ([string](Get-PostureValue $_ 'Name')).Trim(); detail = 'turned off' } })
     }
 
     # Retention (PV-006)

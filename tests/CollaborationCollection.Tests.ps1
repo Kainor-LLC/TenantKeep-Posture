@@ -60,6 +60,9 @@ Describe 'Invoke-PostureCollection -Collector SharePoint, Teams' {
             $t = & $script:Read 'spo-tenant-settings'
             $t.SharingCapability | Should -Be 'ExternalUserAndGuestSharing'
             $t.ContainsKey('Identity') | Should -BeFalse
+            $t.EnableSensitivityLabelforPDF | Should -BeTrue -Because 'PV-022 reads it; PnP.PowerShell 3.2.0 spells it EnableSensitivityLabelForPDF'
+            $t.DisableDocumentLibraryDefaultLabeling | Should -BeFalse -Because 'PV-023 reads it'
+            $t.ContainsKey('EnableAIPIntegration') | Should -BeFalse -Because 'a setting SharePoint did not return is left out'
         }
 
         It 'lists the sites and not the OneDrives, with ownerless and anonymous sharing counted' {
@@ -167,7 +170,7 @@ Describe 'Invoke-PostureCollection -Collector SharePoint, Teams' {
                 $failure = @(Read-PostureRunFailure -Folder $folder | Where-Object { [string]$_['step'] -eq 'Teams org-wide app settings' })[0]
                 $failure['cause'] | Should -Be 'notReadable'
                 $advice = Get-PostureFailureAdvice -Failure $failure
-                $advice | Should -Match 'collect Teams again with: Resume-PostureRun -Collector Teams -TeamsAppSignIn\.'
+                $advice | Should -Match 'collect Teams again with: Resume-PostureRun -Path \{run} -Collector Teams -TeamsAppSignIn\.'
                 $advice | Should -Not -Match 'Nothing to grant' -Because 'the run was not asked for this read, and asking for it is something to do'
             }
         }

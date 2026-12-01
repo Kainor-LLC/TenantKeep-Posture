@@ -11,9 +11,10 @@ function ConvertTo-PostureTildePath {
         the report still runs.
     .DESCRIPTION
         Finds the home folder at the start of a path in plain text, in HTML-encoded text (an apostrophe as &#39;) and
-        in the page's JSON blocks (a backslash doubled, an apostrophe as \u0027, a line break as \n). A Windows home
-        folder, one with a drive or a backslash in it, is found in any case and with either slash; any other is found
-        as it is spelled.
+        in JSON, the page's blocks and findings.json (a backslash doubled, an apostrophe as \u0027 or as it is, a line
+        break as \n), and in each of them as a command's quotes hold it, with a quote in the folder's name doubled
+        (C:\Users\O''Brien). A Windows home folder, one with a drive or a backslash in it, is found in any case and
+        with either slash; any other is found as it is spelled.
 
         Only the folder itself is replaced, where a path starts with it and goes on from it or ends. A path goes on
         from it after a slash or a backslash; it ends at the end of the text or a line, at a tag, and at a quote, a
@@ -51,13 +52,17 @@ function ConvertTo-PostureTildePath {
     if (-not $script:PostureTildePattern.ContainsKey($key)) {
         $windows = $folder -match '^[A-Za-z]:|\\'
         $segments = @($folder -split $(if ($windows) { '[\\/]' } else { '/' }))
-        $spell = { param([scriptblock] $Encode, [string] $Separator) @($segments | ForEach-Object { [regex]::Escape((& $Encode $_)) }) -join $Separator }
-        $asJson = { param([string] $s) $j = ConvertTo-Json -InputObject $s -Compress -EscapeHandling EscapeHtml; $j.Substring(1, $j.Length - 2) }
-        $spellings = @(
-            (& $spell { param([string] $s) $s } $(if ($windows) { '[\\/]' } else { '/' }))
-            (& $spell { param([string] $s) [System.Net.WebUtility]::HtmlEncode($s) } $(if ($windows) { '[\\/]' } else { '/' }))
-            (& $spell $asJson $(if ($windows) { '(?:\\\\|/)' } else { '/' }))
-        ) | Select-Object -Unique
+        $spell = { param([string[]] $Segment, [scriptblock] $Encode, [string] $Separator) @($Segment | ForEach-Object { [regex]::Escape((& $Encode $_)) }) -join $Separator }
+        $asPageJson = { param([string] $s) $j = ConvertTo-Json -InputObject $s -Compress -EscapeHandling EscapeHtml; $j.Substring(1, $j.Length - 2) }
+        $asJson = { param([string] $s) $j = ConvertTo-Json -InputObject $s -Compress; $j.Substring(1, $j.Length - 2) }
+        # With the quotes doubled first: a folder that ends in a quote would otherwise be found in half of it.
+        $doubled = @($segments | ForEach-Object { [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) })
+        $spellings = @(foreach ($form in $doubled, $segments) {
+                (& $spell $form { param([string] $s) $s } $(if ($windows) { '[\\/]' } else { '/' }))
+                (& $spell $form { param([string] $s) [System.Net.WebUtility]::HtmlEncode($s) } $(if ($windows) { '[\\/]' } else { '/' }))
+                (& $spell $form $asPageJson $(if ($windows) { '(?:\\\\|/)' } else { '/' }))
+                (& $spell $form $asJson $(if ($windows) { '(?:\\\\|/)' } else { '/' }))
+            }) | Select-Object -Unique
         $pattern = '(?:' + ($spellings -join '|') + ')'
         if (-not $Anywhere) {
             # Before it, nothing that would make it part of a longer name or path, unless that is the end of a JSON

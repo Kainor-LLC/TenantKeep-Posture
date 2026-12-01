@@ -1,0 +1,16 @@
+{
+  "item": "MT.1027",
+  "breaks": "Drawing Vault Sync, which holds the Application Administrator role, has a client secret on its app registration.",
+  "edits": [
+    {
+      "file": "evidence/10-app-registrations.json",
+      "path": [
+        {
+          "DisplayName": "Drawing Vault Sync"
+        },
+        "Secrets"
+      ],
+      "set": 1
+    }
+  ]
+}
