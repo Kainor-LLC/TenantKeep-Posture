@@ -1401,11 +1401,11 @@ work landed on main.
   at all, fails, where it passed. CA-029 says why it still fails app protection offered beside the approved client app
   grant: Microsoft's page (2026-05-29) says policies with that grant are still enforced. CA-019 says the same and no
   longer asks for an edit Microsoft does not allow: since June 30, 2026 such a policy can be turned off or deleted,
-  and not changed, so it asks for a new policy with the app protection grant before the old one goes. What it judges
-  is unchanged. New: CA-040 (Low), for tenants that hold Defender for Cloud Apps, asks for a session control that does
-  more than watch. The catalog goes from 555 to 556 checks and Zero Trust Assessment coverage from 180 to 182 of 364
-  (21872, 41080). Eleven more of its tests and two of Maester's were read again and stay planned, with the reason in
-  the notes. No new permission and no new read.
+  and not changed, so it asks for a new policy with the app protection grant before the old one goes. New: CA-040 (Low),
+  for tenants that hold Defender for Cloud Apps, asks for a session control that does more than watch. The catalog goes
+  from 555 to 556 checks and Zero Trust Assessment coverage from 180 to 182 of 364 (21872, 41080). Eleven more of its
+  tests and two of Maester's were read again and stay planned, with the reason in the notes. No new permission and no
+  new read.
 - Roles, PIM and accounts, held to a stricter bar (2026-12-01). ID-001 counts everyone eligible for Global
   Administrator or in a group that holds it, service principals included, and passes at most four, as Microsoft asks
   for fewer than five, with two people holding it for good; it fails tenants it passed, and the CISA SCuBA baseline
@@ -1458,6 +1458,14 @@ work landed on main.
   tenant (verify). 21861, 21862, 21863, 21866, 21878, 21879, 22124, 22659, MT.1024 and MT.1108 stay planned, each note
   saying why. Zero Trust Assessment coverage goes from 188 to 190 of 364, Maester from 219 to 220 of 617, and the
   catalog from 561 to 566.
+- CA-019 passes the step Microsoft documents away from the approved client app grant (2026-12-01). Microsoft's page
+  (Migrate approved client app, 2026-05-29) moves policies that use only that grant to "Require approved client app or
+  Require app protection policy". A policy that offers app protection as one of its choices no longer counts; one that
+  needs the old grant, alone, together with another control, or as a choice without app protection, still fails. With
+  both controls and no grant operator in the snapshot there is no answer, unless another policy fails. CA-029 is
+  unchanged and still fails app protection that is one choice beside the old grant, so one policy is no longer the
+  same finding twice. Maester fails the step, so MT.1072 is planned, with a note that names CA-029: coverage goes from
+  220 to 219 of 617.
 - Who is eligible for a role when PIM was refused is settled by the run's subscriptions in a tenant with more than one
   (2026-12-01). The list was read as one object, so a tenant with several subscriptions and no licences in the profile
   had no answer to ID-003 and the other checks that ask, or one that did not name the licence. The other places that
@@ -1496,11 +1504,15 @@ work landed on main.
   registration as one with no certificate and could pass on it: it has no answer, or a finding that says what was not
   read. ID-010, ID-043, ID-045 and ID-046 have no answer on such a list.
 - Every check names the MITRE ATT&CK techniques it helps stop or detect, or says why it names none (2026-12-01). 157
-  checks did neither: 25 now name techniques and 132 carry the reason (`noAttack`, a sentence in the catalog; a check
-  has one of the two, never both, and the catalog test fails on a shipped one with neither). The techniques are ones
-  `attack.json` already held, so the pinned release did not move, and where it holds none, the reason says so. The
+  checks did neither: 28 now name techniques and 129 carry the reason (`noAttack`, a sentence in the catalog; a check
+  has one of the two, never both, and the catalog test fails on a shipped one with neither). Techniques come
+  from the whole of release 20.1, which stays the pin, and a reason that says no technique fits is about the whole
+  release too. Six are new to `attack.json`: T1052.001 and T1091 (EP-048), T1219.002 (CL-023 and CL-030), T1498
+  (AZ-038), T1499.002 (AZ-034 and AZ-036) and T1666 (AZ-054). Five existing mappings are corrected: AZ-038 named T1190
+  for floods, CL-023 named T1213.005 for control of a shared screen, and AZ-034, AZ-036 and AZ-053 named password
+  spraying (T1110.003) for password stuffing, which is T1110.004; the first two now name the flood too. The
   ATT&CK Coverage view lists every check under its technique. It listed the first eight and gave the rest as a count,
-  so a check under a technique with many was not there by name; the rest are now in a fold. The 25 count toward their
+  so a check under a technique with many was not there by name; the rest are now in a fold. The 28 count toward their
   techniques, so a tenant where one fails can see a technique turn into a gap. No check's answer, severity or score
   changes.
 - The remediation plan says what else a project waits on, and holds it back only for the checks that wait (2026-12-01).
@@ -1526,6 +1538,10 @@ work landed on main.
   operations check; it now leaves GV-008 or GV-010 with no answer, and the expiry calendar (OP-006) says what it lacks.
   And EM-043 and EM-044 have no answer where a subscription lists a service plan without its id, which read as a plan
   that is neither Exchange nor Defender for Office 365 Plan 2.
+- The commit guards no longer take four of Microsoft's JSON annotations for a mail domain (2026-12-01): `nextLink`,
+  `deltaLink`, `count` and `bind`, each written after `@odata.` in exactly that case and with nothing more to the name.
+  Every other domain is judged as before, an address beside one of the four included; `odata.id` stays refused, since
+  it could be a real domain. Nothing in the module changes.
 
 ## 0.4.0-alpha (2026-11-24)
 

@@ -207,7 +207,7 @@
         "cmmc": "SC.L2-3.13.16",
         "cisa-scuba": ""
       },
-      "noAttack": "The risk is a disk nobody can recover, or a lost device read by whoever holds it. None of the techniques in checks/attack.json is about a stolen disk."
+      "noAttack": "The risk is a disk nobody can recover, or a lost device read by whoever holds it. No technique in the pinned ATT&CK release is about reading a disk somebody found or stole."
     },
     {
       "id": "DEV-006",
@@ -258,7 +258,7 @@
           "scid_5011"
         ]
       },
-      "noAttack": "The risk is a lost Mac read by whoever holds it. None of the techniques in checks/attack.json is about a stolen disk."
+      "noAttack": "The risk is a lost Mac read by whoever holds it. No technique in the pinned ATT&CK release is about reading a disk somebody found or stole."
     },
     {
       "id": "DEV-007",

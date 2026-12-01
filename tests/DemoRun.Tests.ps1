@@ -241,7 +241,7 @@ Describe 'The page a reader opens' {
             foreach ($t in @($c.attack)) { $listed[$t] | Should -Contain $c.id -Because "$($c.id) names $t" }
         }
         # Of the checks mapped on 2026-12-01, the ones the demo judges.
-        foreach ($pair in @(@('T1078.004', 'DEV-017'), @('T1098.005', 'DEV-036'), @('T1078.004', 'GV-021'), @('T1556.009', 'CA-013'), @('T1567', 'PV-019'))) { $listed[$pair[0]] | Should -Contain $pair[1] }
+        foreach ($pair in @(@('T1078.004', 'DEV-017'), @('T1098.005', 'DEV-036'), @('T1078.004', 'GV-021'), @('T1556.009', 'CA-013'), @('T1567', 'PV-019'), @('T1219.002', 'CL-030'))) { $listed[$pair[0]] | Should -Contain $pair[1] }
         foreach ($c in @($catalog.checks | Where-Object { $_.Contains('noAttack') })) { $attack | Should -Not -Match ('data-check="' + $c.id + '"') -Because "$($c.id) names no technique" }
     }
 }

@@ -850,7 +850,7 @@
           "spo_idle_session_timeout"
         ]
       },
-      "noAttack": "What it stops is someone sitting down at a browser left signed in. None of the techniques in checks/attack.json is about that. Stolen sessions are judged by CA-022."
+      "noAttack": "The risk is someone sitting down at a browser left signed in. No technique in the pinned ATT&CK release is about that."
     },
     {
       "id": "CL-020",
@@ -1019,7 +1019,7 @@
         ]
       },
       "attack": [
-        "T1213.005"
+        "T1219.002"
       ]
     },
     {
@@ -1319,7 +1319,9 @@
           "MT.1037"
         ]
       },
-      "noAttack": "What it stops is someone working on a computer through a shared screen. None of the techniques in checks/attack.json is about remote access software."
+      "attack": [
+        "T1219.002"
+      ]
     }
   ]
 }

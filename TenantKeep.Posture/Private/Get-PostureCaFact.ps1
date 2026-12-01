@@ -729,10 +729,17 @@ function Get-PostureCaFact {
     # CA-019: the approved client app grant, which Microsoft has retired in favour of app protection policy. On June 30,
     # 2026 every policy with it moved to a read-only state: it can be turned off or deleted, not created or edited, and it
     # is "enforced for end users" as long as it is on (Migrate approved client app, 2026-05-29). The grant asks for an app
-    # from a list and not for a protection policy on it, so the check asks for the newer one.
+    # from a list and not for a protection policy on it, so the check asks for the newer one. The same page moves policies
+    # that use "only" that grant to "Require approved client app or Require app protection policy", one of the selected
+    # controls: a policy with app protection among its choices no longer needs the old grant and does not count (CA-029
+    # judges what it leaves open). With both controls and an operator that is not AND or OR, it could be either.
     $retiredGrant = @($enabled | Where-Object { @($_.grant.builtInControls) -contains 'approvedApplication' })
-    $facts.retiredGrantPolicies = $retiredGrant.Count
-    $affected.retiredGrantPolicies = @($retiredGrant | ForEach-Object { & $label $_ 'asks for the retired approved client app grant: still enforced, and it can no longer be edited' })
+    $retiredBeside = @($retiredGrant | Where-Object { @($_.grant.builtInControls) -contains 'compliantApplication' })
+    $retiredUnsaid = @($retiredBeside | Where-Object { [string]$_.grant.operator -notin 'AND', 'OR' })
+    $retiredNeeded = @($retiredGrant | Where-Object { $_ -notin $retiredBeside -or [string]$_.grant.operator -eq 'AND' })
+    $facts.retiredGrantPolicies = $(if ($retiredNeeded.Count -eq 0 -and $retiredUnsaid.Count -gt 0) { $null } else { $retiredNeeded.Count })
+    if ($null -eq $facts.retiredGrantPolicies) { $notEvaluated['CA-019'] = "$($retiredUnsaid.Count) enabled policy(ies) ask for the retired approved client app grant beside app protection, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
+    $affected.retiredGrantPolicies = @($retiredNeeded | ForEach-Object { & $label $_ 'needs the retired approved client app grant: still enforced, and it can no longer be edited' })
 
     # CA-020: user risk and sign-in risk in one policy. A policy applies only when every condition is met, so this
     # one acts only on a risky sign-in by a user who is already at risk, and misses each of the two on its own.

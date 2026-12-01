@@ -429,6 +429,64 @@ Describe 'CA-016 to CA-029' {
     }
 }
 
+Describe 'CA-019: the retired approved client app grant, and the step Microsoft documents away from it' {
+    # Migrate approved client app (2026-05-29): policies that use "only" the retired grant move to "Require approved
+    # client app or Require app protection policy". A policy on that step no longer needs the retired grant.
+    BeforeAll {
+        $script:Grant = { param([string] $Name, [hashtable] $GrantControls) & $script:NewPolicy $Name { param($p) $p.grantControls = $GrantControls }.GetNewClosure() }
+        $script:RetiredCheck = { param([object[]] $Policies) (& $script:Judge (& $script:NewSnapshot $Policies))['CA-019'] }
+    }
+
+    It 'fails <Case>' -ForEach @(
+        @{ Case = 'the retired grant alone'; Controls = @{ operator = 'OR'; builtInControls = @('approvedApplication') } }
+        @{ Case = 'the retired grant alone, with no operator, which decides nothing'; Controls = @{ builtInControls = @('approvedApplication') } }
+        @{ Case = 'the retired grant and app protection, both needed'; Controls = @{ operator = 'AND'; builtInControls = @('approvedApplication', 'compliantApplication') } }
+        @{ Case = 'the retired grant and MFA, both needed'; Controls = @{ operator = 'AND'; builtInControls = @('mfa', 'approvedApplication') } }
+        @{ Case = 'the retired grant or a compliant device, with no app protection to choose'; Controls = @{ operator = 'OR'; builtInControls = @('compliantDevice', 'approvedApplication') } }
+        @{ Case = 'the retired grant beside a compliant device with no operator, which fails either way'; Controls = @{ builtInControls = @('compliantDevice', 'approvedApplication') } }
+    ) {
+        $r = & $script:RetiredCheck @(& $script:Grant 'phones' $Controls)
+        $r.status | Should -Be 'fail'
+        @($r.affected.id) | Should -Be @('t-phones')
+    }
+
+    It 'passes <Case>' -ForEach @(
+        @{ Case = 'the retired grant or app protection, the step Microsoft documents'; Controls = @{ operator = 'OR'; builtInControls = @('approvedApplication', 'compliantApplication') }; State = 'enabled' }
+        @{ Case = 'the retired grant, app protection or a compliant device'; Controls = @{ operator = 'OR'; builtInControls = @('compliantDevice', 'approvedApplication', 'compliantApplication') }; State = 'enabled' }
+        @{ Case = 'the retired grant alone in a policy that is off'; Controls = @{ operator = 'OR'; builtInControls = @('approvedApplication') }; State = 'disabled' }
+        @{ Case = 'the retired grant alone in a policy in report-only'; Controls = @{ operator = 'OR'; builtInControls = @('approvedApplication') }; State = 'enabledForReportingButNotEnforced' }
+        @{ Case = 'app protection alone'; Controls = @{ operator = 'OR'; builtInControls = @('compliantApplication') }; State = 'enabled' }
+    ) {
+        $policy = & $script:Grant 'phones' $Controls
+        $policy.state = $State
+        $r = & $script:RetiredCheck @($policy)
+        $r.status | Should -Be 'pass'
+        @($r.affected).Count | Should -Be 0
+    }
+
+    It 'has no answer where the operator is <Case>, unless another policy fails' -ForEach @(
+        @{ Case = 'not in the snapshot'; Controls = @{ builtInControls = @('approvedApplication', 'compliantApplication') } }
+        @{ Case = 'null'; Controls = @{ operator = $null; builtInControls = @('approvedApplication', 'compliantApplication') } }
+        @{ Case = 'neither AND nor OR'; Controls = @{ operator = 'unknownFutureValue'; builtInControls = @('approvedApplication', 'compliantApplication') } }
+    ) {
+        $unsaid = & $script:Grant 'unsaid' $Controls
+        $r = & $script:RetiredCheck @($unsaid)
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match "1 enabled policy.*the grant's operator"
+        $with = & $script:RetiredCheck @($unsaid, (& $script:Grant 'alone' @{ operator = 'OR'; builtInControls = @('approvedApplication') }))
+        $with.status | Should -Be 'fail'
+        @($with.affected.id) | Should -Be @('t-alone') -Because 'only the policy known to need the grant is named'
+        (& $script:RetiredCheck @($unsaid, (& $script:Grant 'step' @{ operator = 'OR'; builtInControls = @('approvedApplication', 'compliantApplication') }))).status | Should -Be 'notEvaluated' -Because 'a policy on the step does not answer for the other'
+    }
+
+    It 'leaves the documented step to CA-029, which fails it' {
+        $policy = & $script:NewPolicy 'phones' { param($p) $p.conditions.platforms = @{ includePlatforms = @('iOS', 'android'); excludePlatforms = @() }; $p.grantControls = @{ operator = 'OR'; builtInControls = @('approvedApplication', 'compliantApplication') } }
+        $by = & $script:Judge (& $script:NewSnapshot @($policy))
+        $by['CA-019'].status | Should -Be 'pass'
+        $by['CA-029'].status | Should -Be 'fail'
+    }
+}
+
 Describe 'Emergency accounts left out of every policy (CA-012, CA-034)' {
     BeforeAll {
         $script:Upns = 'breakglass01@contoso.example', 'breakglass02@contoso.example'

@@ -2078,6 +2078,10 @@
       "reason": "planned",
       "note": "CA-022 counts a sign-in frequency for all users and all resources on devices that are not compliant. Maester asks for a filter that names the hybrid join (trustType ServerAD) as well, and for a frequency in hours or days, so it fails a filter on compliance alone in a tenant with no hybrid joined device, and a sign-in every time, which is stricter. Covering it means failing those tenants, which is the publisher's decision."
     },
+    "MT.1072": {
+      "reason": "planned",
+      "note": "Maester fails every enabled policy that names the approved client app grant, one that offers it as a choice beside app protection included. Microsoft's page (Migrate approved client app, 2026-05-29) gives that choice as the step for policies that used the old grant only, so CA-019 fails a policy that needs the old grant and passes one on the step. CA-029 counts only a policy that requires app protection: where a tenant has such a policy for phones beside one on the step, it passes both checks and fails the test. The policies are collected (policies.json)."
+    },
     "MT.1186": {
       "reason": "planned",
       "note": "ID-023 accepts a tool closed by requiring assignment, by being turned off or by a Conditional Access block for everyone at every sign-in, and judges seven tools. Maester accepts only required assignment, and also judges Power Platform CLI and the retired Azure AD PowerShell (which ID-064 judges). Covering it means failing a tenant that blocks the tools by policy, which is the publisher's decision. The service principals are collected (10-service-principals.json)."

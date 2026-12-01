@@ -124,6 +124,14 @@
       "url": "https://attack.mitre.org/techniques/T1021/007/"
     },
     {
+      "id": "T1052.001",
+      "name": "Exfiltration Over Physical Medium: Exfiltration over USB",
+      "tactics": [
+        "exfiltration"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1052/001/"
+    },
+    {
       "id": "T1059.001",
       "name": "Command and Scripting Interpreter: PowerShell",
       "tactics": [
@@ -222,6 +230,15 @@
         "discovery"
       ],
       "url": "https://attack.mitre.org/techniques/T1087/004/"
+    },
+    {
+      "id": "T1091",
+      "name": "Replication Through Removable Media",
+      "tactics": [
+        "initial-access",
+        "lateral-movement"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1091/"
     },
     {
       "id": "T1098",
@@ -431,6 +448,14 @@
       "url": "https://attack.mitre.org/techniques/T1213/005/"
     },
     {
+      "id": "T1219.002",
+      "name": "Remote Access Tools: Remote Desktop Software",
+      "tactics": [
+        "command-and-control"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1219/002/"
+    },
+    {
       "id": "T1484.002",
       "name": "Domain or Tenant Policy Modification: Trust Modification",
       "tactics": [
@@ -470,6 +495,22 @@
         "impact"
       ],
       "url": "https://attack.mitre.org/techniques/T1496/001/"
+    },
+    {
+      "id": "T1498",
+      "name": "Network Denial of Service",
+      "tactics": [
+        "impact"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1498/"
+    },
+    {
+      "id": "T1499.002",
+      "name": "Endpoint Denial of Service: Service Exhaustion Flood",
+      "tactics": [
+        "impact"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1499/002/"
     },
     {
       "id": "T1528",
@@ -734,6 +775,14 @@
         "impact"
       ],
       "url": "https://attack.mitre.org/techniques/T1657/"
+    },
+    {
+      "id": "T1666",
+      "name": "Modify Cloud Resource Hierarchy",
+      "tactics": [
+        "defense-impairment"
+      ],
+      "url": "https://attack.mitre.org/techniques/T1666/"
     },
     {
       "id": "T1671",

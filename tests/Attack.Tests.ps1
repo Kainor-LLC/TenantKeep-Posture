@@ -179,3 +179,52 @@ Describe 'Checks that no one technique follows from' {
         $check.noAttack | Should -Match 'by itself'
     }
 }
+
+Describe 'Mappings from the whole pinned release' {
+    BeforeAll { $script:Catalog = InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog } }
+
+    It '<Id> names <Technique> (<Name>) and nothing else' -ForEach @(
+        @{ Id = 'AZ-038'; Technique = 'T1498'; Name = 'Network Denial of Service' }
+        @{ Id = 'AZ-054'; Technique = 'T1666'; Name = 'Modify Cloud Resource Hierarchy' }
+        @{ Id = 'CL-023'; Technique = 'T1219.002'; Name = 'Remote Access Tools: Remote Desktop Software' }
+        @{ Id = 'CL-030'; Technique = 'T1219.002'; Name = 'Remote Access Tools: Remote Desktop Software' }
+    ) {
+        @((@($script:Catalog.checks | Where-Object { $_.id -eq $Id })[0]).attack) | Should -Be @($Technique)
+        $script:Catalog.attack.techniques[$Technique].name | Should -Be $Name
+    }
+
+    It 'EP-048 names the two techniques of a removable drive, files leaving on it and malware arriving' {
+        @((@($script:Catalog.checks | Where-Object { $_.id -eq 'EP-048' })[0]).attack) | Should -Be @('T1052.001', 'T1091')
+        $script:Catalog.attack.techniques['T1052.001'].name | Should -Be 'Exfiltration Over Physical Medium: Exfiltration over USB'
+        $script:Catalog.attack.techniques['T1091'].name | Should -Be 'Replication Through Removable Media'
+    }
+
+    It '<Id> names what its narrative describes: <Techniques>' -ForEach @(
+        # A web application firewall that is off leaves T1190 open; password stuffing is T1110.004, floods T1499.002.
+        @{ Id = 'AZ-034'; Techniques = 'T1190', 'T1110.004', 'T1499.002' }
+        @{ Id = 'AZ-036'; Techniques = 'T1190', 'T1110.004', 'T1499.002' }
+        @{ Id = 'AZ-053'; Techniques = 'T1190', 'T1110.004' }
+    ) {
+        $check = @($script:Catalog.checks | Where-Object { $_.id -eq $Id })[0]
+        @($check.attack) | Should -Be $Techniques
+        $check.narrative | Should -Match '(?i)password.stuffing'
+        ($check.narrative -match '(?i)\bflood') | Should -Be ($Techniques -contains 'T1499.002')
+        $script:Catalog.attack.techniques['T1110.004'].name | Should -Be 'Brute Force: Credential Stuffing'
+        $script:Catalog.attack.techniques['T1499.002'].name | Should -Be 'Endpoint Denial of Service: Service Exhaustion Flood'
+    }
+
+    It '<_> still names none, and the reason speaks of the pinned release' -ForEach 'BI-007', 'CL-019', 'DEV-005', 'DEV-006', 'EP-002', 'EP-015', 'EP-040' {
+        $id = $_
+        $check = @($script:Catalog.checks | Where-Object { $_.id -eq $id })[0]
+        $check.Contains('attack') | Should -BeFalse
+        $check.noAttack | Should -Match 'pinned ATT&CK release'
+    }
+
+    It 'has no reason that rests on attack.json, which holds only the techniques in use' {
+        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') -and $_.noAttack -match 'attack\.json' } | ForEach-Object { $_.id }) | Should -BeNullOrEmpty
+    }
+
+    It 'leaves 129 checks with a reason' {
+        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') }).Count | Should -Be 129
+    }
+}

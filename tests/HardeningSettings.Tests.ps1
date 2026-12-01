@@ -791,6 +791,9 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
         $check | Should -Not -BeNullOrEmpty
         "$($check.narrative)" | Should -Match 'still enforced' -Because 'existing policies are enforced as long as they are enabled (Migrate approved client app, 2026-05-29)'
         "$($check.narrative)" | Should -Not -Match 'no longer enforces'
+        "$($check.narrative)" | Should -Match 'Require approved client app or Require app protection policy' -Because 'the step Microsoft documents is quoted, with the date of the page'
+        "$($check.narrative)" | Should -Match '2026-05-29'
+        "$($check.narrative)" | Should -Match 'CA-029' -Because 'that check judges a policy on the step'
         $advice = "$($check.remediation)"
         $advice | Should -Match 'new policy' -Because 'a policy with the grant can be turned off or deleted, and not edited'
         $advice | Should -Not -Match 'tick both|Replace Require approved'

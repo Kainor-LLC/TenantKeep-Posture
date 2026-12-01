@@ -922,7 +922,7 @@
     {
       "id": "CA-019",
       "domain": "ca",
-      "title": "No policy asks for the retired approved client app grant",
+      "title": "No policy depends on the retired approved client app grant",
       "severityDefault": "Medium",
       "license": [
         "P1"
@@ -948,17 +948,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/migrate-approved-client-app",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Microsoft retired the approved client app grant in favour of the app protection policy grant. A policy that asks for it is still enforced as long as it is on, but since June 30, 2026 it is read-only: it can be turned off or deleted, and not changed, so it cannot follow a change in who or what it should cover. The old grant asks that the app is on Microsoft's list, and does not ask for a protection policy that keeps the data in it. Microsoft's page (2026-05-29) asks for the app protection policy grant alone on any new policy.",
+      "narrative": "Microsoft retired the approved client app grant in favour of the app protection policy grant. A policy that asks for it is still enforced as long as it is on, but since June 30, 2026 it is read-only: it can be turned off or deleted, and not changed, so it cannot follow a change in who or what it should cover. The old grant asks that the app is on Microsoft's list, and does not ask for a protection policy that keeps the data in it. Microsoft's page (Migrate approved client app, 2026-05-29) asks for the app protection policy grant alone on any new policy, and moves policies that use only the old grant to \"Require approved client app or Require app protection policy\". A policy that offers app protection as one of its choices is on that step and does not count here. CA-029 says whether such a policy leaves phones open to apps without protection. One that needs the old grant, alone, together with another control, or as a choice without app protection, fails.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1072"
-        ]
       },
       "attack": [
         "T1078.004"

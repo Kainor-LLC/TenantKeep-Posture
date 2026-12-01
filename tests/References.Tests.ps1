@@ -99,7 +99,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '2.3.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 617 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests, the four whose ids are built at run time included'
-            $maester.counts.covered | Should -Be 220 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 219 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -126,6 +126,19 @@ Describe 'Public references the catalog is measured against' {
             $item['MT.1024'].reason | Should -Be 'planned'
             $item['MT.1088'].reason | Should -Be 'planned' -Because 'EP-057 passes a Mac Maester fails'
             $item['MT.1111'].reason | Should -Be 'planned' -Because 'Maester fails the only account of its owner, which has nothing to be linked to'
+        }
+    }
+
+    It 'leaves MT.1072 planned: Maester fails the migration step CA-019 passes, and the note names CA-029' {
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @($maester.items | Where-Object { $_.id -eq 'MT.1072' })[0]
+            @($item.checks).Count | Should -Be 0
+            $item.reason | Should -Be 'planned'
+            $item.note | Should -Match 'CA-019'
+            $item.note | Should -Match 'CA-029'
+            $item.note | Should -Match '2026-05-29'
+            $item.note | Should -Match 'collected \(policies\.json\)'
         }
     }
 

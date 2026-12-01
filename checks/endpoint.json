@@ -91,7 +91,7 @@
           "24550"
         ]
       },
-      "noAttack": "The risk is a lost laptop read by whoever holds it, or a disk nobody can recover. None of the techniques in checks/attack.json is about a stolen disk."
+      "noAttack": "The risk is a lost laptop read by whoever holds it, or a disk nobody can recover. No technique in the pinned ATT&CK release is about reading a disk somebody found or stole."
     },
     {
       "id": "EP-003",
@@ -743,7 +743,7 @@
           "24569"
         ]
       },
-      "noAttack": "The risk is a lost Mac read by whoever holds it, or a disk nobody can recover. None of the techniques in checks/attack.json is about a stolen disk."
+      "noAttack": "The risk is a lost Mac read by whoever holds it, or a disk nobody can recover. No technique in the pinned ATT&CK release is about reading a disk somebody found or stole."
     },
     {
       "id": "EP-016",
@@ -1994,7 +1994,7 @@
           "51019"
         ]
       },
-      "noAttack": "What it stops is someone holding an unlocked phone. None of the techniques in checks/attack.json is about that."
+      "noAttack": "What it stops is someone holding an unlocked phone. No technique in the pinned ATT&CK release, which is Enterprise and leaves phones to the Mobile matrix, is about that."
     },
     {
       "id": "EP-041",
@@ -2285,7 +2285,10 @@
           "41051"
         ]
       },
-      "noAttack": "What it stops is files leaving on, and malware arriving on, a removable drive. None of the techniques in checks/attack.json is about removable media."
+      "attack": [
+        "T1052.001",
+        "T1091"
+      ]
     },
     {
       "id": "EP-049",

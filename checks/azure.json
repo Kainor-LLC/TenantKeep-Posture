@@ -1467,7 +1467,8 @@
       },
       "attack": [
         "T1190",
-        "T1110.003"
+        "T1110.004",
+        "T1499.002"
       ],
       "references": {
         "zeroTrust": [
@@ -1570,7 +1571,8 @@
       },
       "attack": [
         "T1190",
-        "T1110.003"
+        "T1110.004",
+        "T1499.002"
       ],
       "references": {
         "zeroTrust": [
@@ -1684,7 +1686,7 @@
         "cisa-scuba": ""
       },
       "attack": [
-        "T1190"
+        "T1498"
       ]
     },
     {
@@ -2426,7 +2428,7 @@
       },
       "attack": [
         "T1190",
-        "T1110.003"
+        "T1110.004"
       ],
       "references": {
         "zeroTrust": [
@@ -2476,7 +2478,9 @@
           "MT.1064"
         ]
       },
-      "noAttack": "A subscription moved under another group leaves its policies behind. None of the techniques in checks/attack.json is about getting out from under Azure policy."
+      "attack": [
+        "T1666"
+      ]
     },
     {
       "id": "AZ-055",

@@ -254,7 +254,7 @@
         "cmmc": "CM.L2-3.4.8",
         "cisa-scuba": "MS.POWERBI.6.1v1"
       },
-      "noAttack": "The scripts run in Microsoft's sandbox, away from the computers of the people who view the report. None of the techniques in checks/attack.json is about that."
+      "noAttack": "The scripts run in Microsoft's sandbox, away from the computers of the people who view the report. The pinned ATT&CK release has techniques for scripts on a computer and for code run in cloud services, and none of them describes a script that stays in that sandbox."
     },
     {
       "id": "BI-008",
