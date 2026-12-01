@@ -22,7 +22,9 @@ function New-PostureReport {
         Executive opens the page in Executive Mode: the Overview, Recommendations and the domain scorecards, without
         the technical detail. The button on the page switches either way. Full is the default.
     .PARAMETER Format
-        One or more of Html, Markdown, Pdf. Default: Html and Markdown. Pdf always writes the HTML too.
+        One or more of Html, Markdown, Brief, Pdf. Default: Html, Markdown and Brief. Brief is ai-brief.md, one file
+        to give an AI that asks for what is not known and plans the path (docs/guide.md, section 8d). Pdf always
+        writes the HTML too.
     .PARAMETER LicensePath
         TenantKeep licence file. Default: TENANTKEEP_LICENSE, <Client>/tenantkeep.lic, then ~/tenantkeep/tenantkeep.lic. Without a valid Full licence only the Conditional Access domain is evaluated and the report says so (docs/licensing.md).
     .PARAMETER PriceFile
@@ -39,7 +41,7 @@ function New-PostureReport {
         at the top of the run folder, checks.json in logs/ and affected/ beside the reports; for a one-folder run,
         that folder.
     .PARAMETER Redact
-        Also write share/report.html, share/report.md and share/findings.json with the names of the tenant, its people,
+        Also write share/report.html, share/report.md, share/ai-brief.md and share/findings.json with the names of the tenant, its people,
         groups, devices, applications, policies, sites, domains, subscriptions and labels replaced by placeholders
         (user-001, policy-014, domain-001), in their own fields and in what the checks, the charts and the inventory
         say, for a report that goes to an AI service or a third party. Those files are the only redacted ones: the CSV
@@ -68,7 +70,7 @@ function New-PostureReport {
         [string] $Baseline = 'standard',
         [string[]] $CustomChecks = @(),
         [ValidateSet('Executive', 'Full')] [string] $Template = 'Full',
-        [ValidateSet('Html', 'Markdown', 'Pdf')] [string[]] $Format = @('Html', 'Markdown'),
+        [ValidateSet('Html', 'Markdown', 'Brief', 'Pdf')] [string[]] $Format = @('Html', 'Markdown', 'Brief'),
         [string] $Previous,
         [string] $OutputPath,
         [string] $LicensePath,
@@ -123,6 +125,15 @@ function New-PostureReport {
     if ($report.Contains('collectedUtc') -and $report.collectedUtc) { $run.collectedUtc = (ConvertTo-PostureUtcDateTime -Value $report.collectedUtc).ToString('yyyy-MM-ddTHH:mm:ssZ') }
     # The ranked findings for tools and AI: findings.json, embedded in the HTML, and the top of the Markdown.
     $report.findings = ConvertTo-PostureFindingsDocument -Report $report
+    # What the AI brief says beyond the report. Only where every domain is assessed: it is drawn from the evidence.
+    if ($Format -contains 'Brief') {
+        $domainsHeld = (Confirm-PostureEntitlement -Entitlement $entitlement)['domains']
+        if ($domainsHeld -is [string] -and $domainsHeld -eq '*') {
+            $brief = Get-PostureBriefFact -Evidence $evidencePath -Catalog $catalog -OrgProfile $profileModel -Report $report
+            $report.briefFacts = $brief.facts
+            $report.briefAnswers = $brief.answers
+        }
+    }
 
     if ($OutputPath) { $outFolder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath); $checksFolder = $outFolder; $affectedFolder = Join-Path $outFolder 'affected' }   # expands ~ too
     else { $outFolder = $layout.root; $checksFolder = $layout.logs; $affectedFolder = $layout.affected }
@@ -175,14 +186,15 @@ function New-PostureReport {
     $render = {
         param([System.Collections.IDictionary] $Model, [string] $Folder)
         $paths = @{}
-        foreach ($f in @('Html', 'Markdown')) {
+        foreach ($f in @('Html', 'Markdown', 'Brief')) {
             if ($formats -notcontains $f) { continue }
-            $ext, $content = switch ($f) {
-                'Html' { 'html', (ConvertTo-PostureReportHtml -Report $Model) }
-                'Markdown' { 'md', (ConvertTo-PostureReportMarkdown -Report $Model) }
+            $leaf, $content = switch ($f) {
+                'Html' { 'report.html', (ConvertTo-PostureReportHtml -Report $Model) }
+                'Markdown' { 'report.md', (ConvertTo-PostureReportMarkdown -Report $Model) }
+                'Brief' { 'ai-brief.md', (ConvertTo-PostureAiBrief -Report $Model) }
             }
-            $path = Join-Path $Folder "report.$ext"
-            if ($PSCmdlet.ShouldProcess($path, "Write $f report")) { [System.IO.File]::WriteAllText($path, $content, $utf8); $written.Add($path); $paths[$f] = $path }
+            $path = Join-Path $Folder $leaf
+            if ($PSCmdlet.ShouldProcess($path, $(if ($f -eq 'Brief') { 'Write the AI brief' } else { "Write $f report" }))) { [System.IO.File]::WriteAllText($path, $content, $utf8); $written.Add($path); $paths[$f] = $path }
         }
         # As the page and the Markdown: a path under the operator's home folder, such as the run's in a command, has
         # the folder as ~, in the share copy and in the private one.

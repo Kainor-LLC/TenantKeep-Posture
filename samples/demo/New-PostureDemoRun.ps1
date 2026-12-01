@@ -90,10 +90,14 @@ $sku = { param([string] $Part, [int] $Enabled, [int] $Used, [int] $N, [object[]]
 # licensing service plan reference, verify), and Endpoint Privilege Management, by its name (EP-050; its id is verify).
 $plan = { param([string] $Id, [string] $Name) @{ servicePlanId = $Id; servicePlanName = $Name; provisioningStatus = 'Success'; appliesTo = 'User' } }
 $e5Plans = @((& $plan 'efb87545-963c-4e0d-99df-69c6916d9eb0' 'EXCHANGE_S_ENTERPRISE'), (& $plan '8e0c0a52-6a6c-4d40-8370-dd62790dcd70' 'THREAT_INTELLIGENCE'), (& $plan 'eec0eb4f-6444-4f95-aba0-50c24d67f998' 'AAD_PREMIUM_P2'), (& $plan 'bb73f429-78ef-4ff2-83c8-722b04c3e7d1' 'Intune-EPM'))
+# The plans behind the other features E5 brings, by name alone: nothing reads their ids, which are made up. Entra ID
+# P1 is not among them: P2 includes it, and the reference fixtures take the demo's P2 away to make a tenant without.
+$made = 0
+$e5Plans += @(foreach ($n in 'INTUNE_A', 'MDE_LITE', 'WINDEFATP', 'ATP_ENTERPRISE', 'ATA', 'ADALLOM_S_STANDALONE', 'MIP_S_CLP1', 'MIP_S_CLP2', 'MICROSOFTENDPOINTDLP', 'COMMUNICATIONS_DLP', 'M365_ADVANCED_AUDITING', 'INSIDER_RISK', 'EQUIVIO_ANALYTICS', 'MICROSOFT_COMMUNICATION_COMPLIANCE', 'INFORMATION_BARRIERS') { $made++; & $plan (Get-DemoId '7e2f0000' $made) $n })
 Write-Demo '01-subscribed-skus' @(
     (& $sku 'SPE_E5' 400 384 1 $e5Plans)
-    (& $sku 'Microsoft_365_Copilot' 40 31 2)
-    (& $sku 'POWER_BI_STANDARD' 1000000 22 3)
+    (& $sku 'Microsoft_365_Copilot' 40 31 2 @((& $plan (Get-DemoId '7e2f0000' 90) 'M365_COPILOT_APPS')))
+    (& $sku 'POWER_BI_STANDARD' 1000000 22 3 @((& $plan (Get-DemoId '7e2f0000' 91) 'BI_AZURE_P0')))
 )
 # What was bought, with its state. The Copilot add-on trial ends in twelve days and is on the expiry calendar; the
 # old Visio plan was not renewed and is in its grace period (OP-010).

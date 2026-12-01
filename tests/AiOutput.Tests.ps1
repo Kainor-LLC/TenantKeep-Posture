@@ -114,11 +114,11 @@ Describe 'Output for tools and AI' {
 
     It 'with -Redact, writes share/ copies with no address, sign-in name or affected name left, and a key to map them back' {
         $share = Join-Path $script:Ev 'share'
-        foreach ($f in 'report.html', 'report.md', 'findings.json') { Join-Path $share $f | Should -Exist }
+        foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json') { Join-Path $share $f | Should -Exist }
         $key = @(Import-Csv (Join-Path $script:Ev 'redaction-key.csv'))
         $key.Count | Should -BeGreaterThan 3
         @($key | Where-Object Kind -eq 'user').Count | Should -BeGreaterThan 0
-        $all = (Get-Content -Raw (Join-Path $share 'report.md')) + (Get-Content -Raw (Join-Path $share 'findings.json')) + (Get-Content -Raw (Join-Path $share 'report.html'))
+        $all = (Get-Content -Raw (Join-Path $share 'report.md')) + (Get-Content -Raw (Join-Path $share 'findings.json')) + (Get-Content -Raw (Join-Path $share 'report.html')) + (Get-Content -Raw (Join-Path $share 'ai-brief.md'))
         $all | Should -Not -Match '@contoso\.example' -Because 'every sign-in name is replaced'
         foreach ($k in $key | Where-Object { $_.Kind -in 'user', 'object' }) { $all.Contains($k.Value) | Should -BeFalse -Because "$($k.Value) is in the key" }
         $all | Should -Match 'user-001'

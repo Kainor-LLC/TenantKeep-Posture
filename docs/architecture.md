@@ -99,7 +99,7 @@ decisions; `(verify)` marks what has not been proven live yet.
 
 ```
 <storage account>/ca-snapshots/<stamp>-ca/...        nightly Conditional Access runs
-<storage account>/posture-runs/<stamp>/...           monthly posture runs: evidence, checks.json, report.html, report.md, findings.csv
+<storage account>/posture-runs/<stamp>/...           monthly posture runs: evidence, checks.json, report.html, report.md, ai-brief.md, findings.csv
 <storage account>/client/                            profile.json, brand.json, exceptions.json, tenantkeep.lic, hybrid/ad-*
 <storage account>/modules/                           module zips imported into the runtime environment
 ```

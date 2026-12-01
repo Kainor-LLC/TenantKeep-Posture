@@ -19,7 +19,8 @@ function ConvertTo-PostureRedactedReport {
     .SYNOPSIS
         A copy of the report model with the tenant's people and places replaced by stable placeholders, for a report
         that goes to an AI service or a third party: the tenant's name and id, and every person, group, device,
-        application, policy, site, domain, subscription, label and other object the report names.
+        application, policy, site, domain, subscription, label and other object the report names, and the part number
+        of a licence it does not know (Get-PostureKnownSku).
         Returns the redacted model and the key (value, placeholder, kind) to keep private. The affected CSVs beside
         the report are not made from it.
     .DESCRIPTION
@@ -58,7 +59,7 @@ function ConvertTo-PostureRedactedReport {
     $ErrorActionPreference = 'Stop'
 
     # The parts whose text is the module's own, left as they are.
-    $own = [System.Collections.Generic.HashSet[string]]::new([string[]]@('catalogText', 'labels', 'score', 'headline', 'counts', 'topRisks', 'build', 'collectors', 'template', 'layers', 'journeys', 'plan', 'attack', 'chains', 'alreadyGood', 'doToday', 'crosswalk', 'licensing', 'licenseAdvice', 'story', 'generatedUtc', 'collectedUtc'))
+    $own = [System.Collections.Generic.HashSet[string]]::new([string[]]@('catalogText', 'labels', 'score', 'headline', 'counts', 'topRisks', 'build', 'collectors', 'template', 'layers', 'journeys', 'plan', 'attack', 'chains', 'alreadyGood', 'doToday', 'crosswalk', 'licensing', 'licenseAdvice', 'story', 'briefFacts', 'generatedUtc', 'collectedUtc'))
     # Inside the other parts, the properties that are: names of checks, steps and files, states, links, the catalog's text.
     $ownKey = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id', 'code', 'title', 'status', 'severity', 'severityDefault', 'domain', 'effort', 'category', 'cause', 'causeLabel', 'kind', 'state', 'stateLabel', 'key', 'collector', 'steps', 'evidence', 'evidenceFiles', 'license', 'frameworks', 'attack', 'learn', 'deepLink', 'narrative', 'remediation', 'why', 'userImpact', 'source', 'columns', 'check', 'checked', 'checkedUtc', 'collectedUtc', 'importedUtc', 'timeUtc', 'expires', 'type', 'strongestMethod', 'lastSignIn', 'catalogVersion', 'moduleVersion', 'graphApiVersions', 'scopes', 'licenses', 'platforms', 'tone', 'byCause', 'serviceHealth', 'secureScoreActions', 'secureScoreCategories', 'colors', 'font', 'domains', 'label', 'who', 'catalogBefore', 'catalogAfter', 'catalogNotes', 'logicChanged'))
     # In a chart, an affected object or what a check observed, only these are.
@@ -255,6 +256,14 @@ function ConvertTo-PostureRedactedReport {
     }
     foreach ($x in $chartHeld) { $k = $x.name.Trim(); if ($k -and -not $names.ContainsKey($k)) { $names[$k] = $x.kind } }
     foreach ($kind in 'subscription', 'label') { foreach ($n in $chartNames[$kind]) { if ($n -and -not $names.ContainsKey($n)) { $names[$n] = $kind } } }
+    # The part numbers the report holds: those it does not know are names, whether or not the evidence is here to say so.
+    $partNumbers = @(@(
+            if ($Report.Contains('licensing')) { foreach ($x in @($Report['licensing']) | Where-Object { $_ }) { [string](Get-PostureValue $x 'sku') } }
+            if ($Report.Contains('licenseAdvice')) { foreach ($x in @(Get-PostureValue $Report 'licenseAdvice.page.ownedSkus')) { [string]$x } }
+            if ($charts['lapses'] -is [System.Collections.IDictionary]) { foreach ($list in 'items', 'undated') { foreach ($x in @($charts['lapses'][$list]) | Where-Object { $_ -is [System.Collections.IDictionary] -and [string]$_['kind'] -eq 'Subscription' }) { [string]$x['label'] } } }
+        ) | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $skuNames = @($partNumbers | Where-Object { (Get-PosturePartNumberKind -PartNumber $_) -eq 'licence' })
+    foreach ($n in $skuNames) { if (-not $names.ContainsKey($n)) { $names[$n] = 'licence' } }
     $null = & $pass
     if ($Evidence) {
         # The tenant's own domains name it by their first part too, in a folder or a sentence.
@@ -264,8 +273,9 @@ function ConvertTo-PostureRedactedReport {
         }
         $run = Get-PostureRunName -Evidence $Evidence -Word $word -Ordinary $ordinary
         foreach ($n in $run.keep) { $null = $keep.Add($n) }
-        foreach ($e in $run.names.GetEnumerator()) { if (-not $names.ContainsKey($e.Key) -or $names[$e.Key] -ne 'tenant') { $names[$e.Key] = $e.Value } }
+        foreach ($e in $run.names.GetEnumerator()) { if (-not $names.ContainsKey($e.Key) -or ($names[$e.Key] -ne 'tenant' -and $e.Value -notin 'keep', 'licence')) { $names[$e.Key] = $e.Value } }
     }
+    foreach ($n in $partNumbers) { if (-not $names.ContainsKey($n)) { $names[$n] = Get-PosturePartNumberKind -PartNumber $n } }
     foreach ($n in @($names.get_Keys())) { if ($keep.Contains($n) -and $names[$n] -ne 'tenant') { $null = $names.Remove($n) } }
     $inText = { New-PostureNameIndex -Name $names -Ordinary $ordinary }
     # An affected object's name is replaced whole, with two exceptions, which keep what the catalog itself says: a row
@@ -288,6 +298,19 @@ function ConvertTo-PostureRedactedReport {
     $memo.Clear(); $collecting = $false
     foreach ($n in @($fieldText.get_Keys())) { if ($null -eq $fieldText[$n] -or $fieldText[$n] -eq '') { $fieldText[$n] = Hide-PostureName -Text $n -Index $index -Replace $placeholder -Pattern $script:PostureShapePattern -Spare $spare } }
     $copy = & $pass
+    # The Licensing view's rows, which are otherwise the module's own words.
+    if ($copy.Contains('licensing') -and $copy['licensing']) {
+        $copy['licensing'] = @(foreach ($row in @($Report['licensing']) | Where-Object { $_ }) {
+                $hidden = [ordered]@{}; foreach ($k in $row.get_Keys()) { $hidden[$k] = $(if ($k -eq 'sku' -and ([string]$row[$k]).Trim() -in $skuNames) { & $placeholder ([string]$row[$k]).Trim() 'licence' } else { $row[$k] }) }
+                $hidden
+            })
+    }
+    # And the list of part numbers the page's licence advisor is given, which compares them with the bundles.
+    if ($skuNames.Count -and $copy['licenseAdvice'] -is [System.Collections.IDictionary] -and $copy['licenseAdvice']['page'] -is [System.Collections.IDictionary]) {
+        $hidden = { param($Table, [string] $Key, $Value) $made = [ordered]@{}; foreach ($k in (& $keysOf $Table)) { $made[$k] = $(if ($k -eq $Key) { , $Value } else { , $Table[$k] }) }; $made }
+        $held = @(foreach ($n in @($Report['licenseAdvice']['page']['ownedSkus'])) { if (([string]$n).Trim() -in $skuNames) { & $placeholder ([string]$n).Trim() 'licence' } else { $n } })
+        $copy['licenseAdvice'] = & $hidden $copy['licenseAdvice'] 'page' (& $hidden $copy['licenseAdvice']['page'] 'ownedSkus' $held)
+    }
     # There each is replaced whole, by its own kind: a label and a subscription can both be called Keys, and a chart's
     # cell is found by the label of its row, whatever characters that holds. A name the text pass gave another kind gets a
     # placeholder of this one too.
@@ -331,6 +354,7 @@ function ConvertTo-PostureRedactedReport {
         if ($Report['brand']['preparedBy'] -is [System.Collections.IDictionary]) { foreach ($k in 'logo', 'icon') { if ($Report['brand']['preparedBy'].Contains($k)) { $copy['brand']['preparedBy'][$k] = $Report['brand']['preparedBy'][$k] } } }
     }
     if ($Report.Contains('findings') -and $Report['findings']) { $copy['findings'] = ConvertTo-PostureFindingsDocument -Report $copy }
+    $copy['briefShared'] = $true
     # The page writes Tenant before the name and the id: the name would be the word again.
     if ($copy.Contains('tenantName') -and $copy['tenantName']) { $copy['tenantName'] = $null }
     if (-not $Report.Contains('title')) { $copy.Remove('title') }

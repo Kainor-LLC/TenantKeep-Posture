@@ -671,6 +671,7 @@ function ConvertTo-PostureReportHtml {
             $goalNames = @{}; foreach ($g in $la.goals) { $goalNames[[string]$g.id] = $g.name }
             $forWhat = $(if ($ad.goalSource -eq 'profile') { 'the goals in your profile' } else { 'the core goals (set your own with New-PostureProfile -Goal)' })
             & $w ('<div class="advisor"><h3>What To Add</h3><p class="hint" id="advice-for">For ' + (& $h $forWhat) + ': ' + (& $h (@($ad.goals | ForEach-Object { $goalNames[[string]$_] }) -join '; ')) + '.</p>')
+            if ($ad.Contains('goalsNotKnown') -and $ad.goalsNotKnown) { & $w "<p class=`"hint`">$(if ($ad.goalsNotKnown -eq 1) { 'One goal in the profile is not one this report knows' } else { "$($ad.goalsNotKnown) goals in the profile are not ones this report knows" }), and nothing is said of it here.</p>" }
             # Controls: change the goals or say another product covers a category; the page recomputes, nothing is saved.
             $catLabel = [ordered]@{ edr = 'Endpoint detection and response (instead of Defender for Endpoint)'; email = 'Email security (instead of Defender for Office 365)'; swg = 'Secure web gateway (instead of Entra Internet Access)'; ztna = 'Zero trust network access (instead of Entra Private Access)'; mdm = 'Device management (instead of Intune)' }
             $tp = $(if ($la.Contains('page')) { $la.page.thirdParty } else { @{} })

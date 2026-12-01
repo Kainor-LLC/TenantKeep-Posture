@@ -83,12 +83,16 @@ function Get-PostureServicePrincipalSummary {
         samlWithExpiry = @('Id', 'DisplayName', 'SamlCertExpiry')
         hrConnectors = @('Id')
     }
+    $isDate = { param($Value) try { $null -ne (ConvertTo-PostureUtcDateTime $Value) } catch { $false } }
     $keep = {
         param([string] $List, $Row)
         $slim = @{}
         foreach ($name in $kept[$List]) {
             $at = Resolve-PostureValuePath -Object $Row -Path $name
-            if ($at.found) { $slim[$name] = $at.value }
+            if (-not $at.found) { continue }
+            # A date that is not one says no more than one that is not there.
+            if ($name -eq 'SamlCertExpiry' -and $at.value -and -not (& $isDate $at.value)) { continue }
+            $slim[$name] = $at.value
         }
         $s[$List].Add($slim)
     }
@@ -120,9 +124,11 @@ function Get-PostureServicePrincipalSummary {
         $ownerIds = Get-PostureValue $row 'OwnerIds'; $allOwners = Get-PostureValue $row 'OwnerIdsComplete'
         if ($null -eq $ownerIds -or $allOwners -isnot [bool]) { $s.ownersKnown = $false }
         elseif ([string]$ownerIds -or -not $allOwners) { $s.owned.Add(@{ name = [string](Get-PostureValue $row 'DisplayName'); ids = @(([string]$ownerIds).Split(';') | Where-Object { $_ }); notAll = -not $allOwners }) }
-        # There and null is an application with no signing certificate; not there is one whose keys Graph did not send.
-        if (-not (Test-PostureValuePresent $row 'SamlCertExpiry') -and (-not $modeSaid -or [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml')) { $s.samlExpiryUnknown++ }
-        if ((Get-PostureValue $row 'SamlCertExpiry') -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { & $keep 'samlWithExpiry' $row }
+        # There and null is an application with no signing certificate; not there is one whose keys Graph did not send,
+        # and a value that is not a date is not known either.
+        $ends = Get-PostureValue $row 'SamlCertExpiry'; $dated = $ends -and (& $isDate $ends)
+        if ((-not (Test-PostureValuePresent $row 'SamlCertExpiry') -or ($ends -and -not $dated)) -and (-not $modeSaid -or [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml')) { $s.samlExpiryUnknown++ }
+        if ($dated -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { & $keep 'samlWithExpiry' $row }
         if ([string](Get-PostureValue $row 'DisplayName') -match $hrName) { & $keep 'hrConnectors' $row }
     }
     $summary = $null

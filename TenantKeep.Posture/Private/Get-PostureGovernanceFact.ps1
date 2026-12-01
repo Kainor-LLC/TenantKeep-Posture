@@ -420,11 +420,11 @@ function Get-PostureGovernanceFact {
         $affected.samlCertsExpiringSoon = @($expiring | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "SAML signing certificate expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'SamlCertExpiry')).ToString('yyyy-MM-dd'))" } })
 
         if (@($apps | Where-Object { $_.Contains('OwnerCount') }).Count -eq 0 -and $apps.Count -gt 0) { $notEvaluated['GV-010'] = "10-service-principals.json does not say how many owners any application has: it predates the owner count, or Graph sent the service principals without their owners. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
-        elseif (-not $listed -or -not (Test-PostureRowValue $apps 'OwnerCount')) { $notEvaluated['GV-010'] = "A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has (Graph may have sent it without its owners). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (-not $listed -or @($apps | Where-Object { $null -eq (Get-PostureNumber $_ 'OwnerCount') }).Count -gt 0) { $notEvaluated['GV-010'] = "A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has, as a number (Graph may have sent it without its owners). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
-            $ownerless = @($apps | Where-Object { [int](Get-PostureValue $_ 'OwnerCount') -lt [int]$t.minimumApplicationOwners } | Sort-Object { [int](Get-PostureValue $_ 'OwnerCount') })
+            $ownerless = @($apps | Where-Object { (Get-PostureNumber $_ 'OwnerCount') -lt [int]$t.minimumApplicationOwners } | Sort-Object { Get-PostureNumber $_ 'OwnerCount' })
             $facts.enterpriseAppsWithFewerThanTwoOwners = $ownerless.Count
-            $affected.enterpriseAppsWithFewerThanTwoOwners = @($ownerless | ForEach-Object { $n = [int](Get-PostureValue $_ 'OwnerCount'); [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "enterprise application with $(if ($n -eq 0) { 'no owner' } elseif ($n -eq 1) { 'one owner' } else { "$n owners" })" } })
+            $affected.enterpriseAppsWithFewerThanTwoOwners = @($ownerless | ForEach-Object { $n = Get-PostureNumber $_ 'OwnerCount'; [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "enterprise application with $(if ($n -eq 0) { 'no owner' } elseif ($n -eq 1) { 'one owner' } else { "$n owners" })" } })
         }
 
         # (verify) HR connector detection by name (the pattern is in Get-PostureServicePrincipalSummary)

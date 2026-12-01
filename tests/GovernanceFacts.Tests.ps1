@@ -153,3 +153,41 @@ Describe 'Two owners for every enterprise application (GV-010)' {
         (& $judge 'owners-one' @((& $sp 'a' 1)) 1).status | Should -Be 'pass'
     }
 }
+
+Describe 'A service principal row whose values are not what they should be' {
+    BeforeAll {
+        # Two enterprise applications with SAML; the second with one value that cannot be read.
+        $script:Odd = {
+            param([string] $Name, [string] $Property, $Value)
+            $d = Join-Path $script:Root $Name
+            & $script:Write $d '06-users-summary' @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+            $sp = { param([string] $Id) [ordered]@{ Id = $Id; AppId = "app-$Id"; DisplayName = "App $Id"; AccountEnabled = $true; IsEnterpriseAppListed = $true; HomeTenantApp = $true; AppOwnerOrganizationId = 'x'; AppRoleAssignmentRequired = $true; PreferredSingleSignOnMode = 'saml'; SamlCertExpiry = '2099-01-01T00:00:00Z'; OwnerCount = 2 } }
+            $bad = & $sp 'b'; $bad[$Property] = $Value
+            & $script:Write $d '10-service-principals' @((& $sp 'a'), $bad)
+            $pf = Join-Path $d 'profile.json'; @{ version = 1; licenses = @('P2') } | ConvertTo-Json | Set-Content -LiteralPath $pf
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $by = @{}; foreach ($r in (Invoke-PostureChecks -Evidence $d -Domain governance -ProfilePath $pf -PassThru).results) { $by[[string]$r.id] = $r }
+            $by
+        }
+    }
+
+    It 'has no answer on a SAML certificate date that is not a date (<Value>), and judges the rest of the domain' -ForEach @(@{ Value = 'not a date' }, @{ Value = '2099-13-45T00:00:00Z' }, @{ Value = $true }) {
+        $by = & $script:Odd "odd-date-$([guid]::NewGuid().ToString('n'))" 'SamlCertExpiry' $Value
+        $by['GV-008'].status | Should -Be 'notEvaluated'
+        $by['GV-008'].reason | Should -Match 'samlCertsExpiringSoon'
+        $by['GV-010'].status | Should -Be 'pass'
+    }
+
+    It 'has no answer on an owner count that is not a number (<Value>), and judges the rest of the domain' -ForEach @(@{ Value = 'many' }, @{ Value = '' }, @{ Value = $true }, @{ Value = '99999999999999999999 owners' }) {
+        $by = & $script:Odd "odd-owner-$([guid]::NewGuid().ToString('n'))" 'OwnerCount' $Value
+        $by['GV-010'].status | Should -Be 'notEvaluated'
+        $by['GV-010'].reason | Should -Match 'how many owners it has'
+        $by['GV-008'].status | Should -Be 'pass'
+    }
+
+    It 'judges the same rows when both values can be read' {
+        $by = & $script:Odd 'odd-none' 'OwnerCount' 1
+        $by['GV-010'].status | Should -Be 'fail'
+        $by['GV-008'].status | Should -Be 'pass'
+    }
+}

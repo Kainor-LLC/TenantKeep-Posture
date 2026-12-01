@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 # A run folder made by Start-PostureRun since 2026-11-20:
-#   <name>/report.html, report.md, findings.csv, findings.json, README.txt   what people open
+#   <name>/report.html, report.md, ai-brief.md, findings.csv, findings.json, README.txt   what people open
 #   <name>/evidence/   every collector file      <name>/affected/   every affected object per check
 #   <name>/errors/     what failed and why        <name>/logs/       transcript, run plan, checks.json, progress
 # Older runs, and the folders Invoke-PostureCollection and the Automation runbook make, keep everything in one
@@ -110,6 +110,8 @@ TenantKeep Posture run
 
   report.html     Open this. The assessment: score, what to fix first, every check, charts.
   report.md       The same report as plain text, for documents, tickets and AI tools.
+  ai-brief.md     One file to give an AI that asks what it needs to know and plans the path. It holds the tenant's
+                  names: outside the organisation use share/ai-brief.md.
   findings.csv    What to fix, most important first, for a spreadsheet or a ticketing system.
   findings.json   The same list with every detail, in a shape tools and AI read directly.
 
@@ -118,8 +120,8 @@ TenantKeep Posture run
                   teams- Teams, def- Defender, az- Azure, ad- on-premises AD, policies.json and its neighbours
                   the Conditional Access snapshot, 06-signins- the sign-in log.
   affected/       Every affected account, device, site or app per check, one CSV per check id.
-  share/          Only with -Redact: report.html, report.md and findings.json with the names of the tenant and its
-                  objects replaced by placeholders, for an AI service or a third party. The key is
+  share/          Only with -Redact: report.html, report.md, ai-brief.md and findings.json with the names of the tenant
+                  and its objects replaced by placeholders, for an AI service or a third party. The key is
                   logs/redaction-key.csv: keep it private. Read a redacted report before sending it: a name that is in
                   no evidence file, such as one in a service's error message, can survive.
   errors/         What could not be read and why. The report's Run Health page explains it in plain words.

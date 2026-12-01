@@ -125,7 +125,7 @@ Describe 'The home folder in every file a report is handed on as' {
             $out = Join-Path $script:Root "out-home-$([guid]::NewGuid().ToString('n'))"
             $null = New-PostureReport -Evidence $ev -Redact -OutputPath $out
             $script:Out = @{}
-            foreach ($f in 'report.html', 'report.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
+            foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
             # Every way the folder is written: as it is, in a command's quotes, and each of them in HTML and in JSON.
             $quoted = [regex]::Replace($script:OwnHome, "['$([char]0x2019)]", '$0$0')
             $script:Spelled = @(foreach ($s in $script:OwnHome, $quoted) {
@@ -135,8 +135,8 @@ Describe 'The home folder in every file a report is handed on as' {
         }
 
         It 'is ~ in <File>, with the command that collects again in it' -ForEach @(
-            @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'findings.json' }
-            @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/findings.json' }
+            @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'ai-brief.md' }, @{ File = 'findings.json' }
+            @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/ai-brief.md' }, @{ File = 'share/findings.json' }
         ) {
             foreach ($s in $script:Spelled) { $script:Out[$File].Contains($s) | Should -BeFalse -Because "$s in $File names the operator's account" }
             ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~'
@@ -213,12 +213,12 @@ Describe 'A run collected under another home folder' {
         $out = Join-Path $script:Root "out-moved-$([guid]::NewGuid().ToString('n'))"
         $null = New-PostureReport -Evidence (Join-Path $script:New 'evidence') -Redact -OutputPath $out
         $script:Out = @{}
-        foreach ($f in 'report.html', 'report.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
+        foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json') { $script:Out[$f] = Get-Content -Raw -LiteralPath (Join-Path $out $f); $script:Out["share/$f"] = Get-Content -Raw -LiteralPath (Join-Path $out 'share' $f) }
     }
 
     It 'names neither the other home folder nor the folder the run had in <File>' -ForEach @(
-        @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'findings.json' }
-        @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/findings.json' }
+        @{ File = 'report.html' }, @{ File = 'report.md' }, @{ File = 'ai-brief.md' }, @{ File = 'findings.json' }
+        @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/ai-brief.md' }, @{ File = 'share/findings.json' }
     ) {
         # alice, in any spelling of her folder, whole or cut short; and the old run folder's parent.
         [regex]::Match($script:Out[$File], '.{0,80}elsewhere[\\/]+alice.{0,80}').Value | Should -BeNullOrEmpty

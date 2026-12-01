@@ -44,6 +44,7 @@ function Import-PostureProfile {
         clientName            = $null
         licenses              = @()
         platforms             = @()
+        goals                 = @()
         identityModel         = $null
         byod                  = $null
         externalCollaboration = $null

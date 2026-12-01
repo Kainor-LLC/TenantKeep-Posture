@@ -79,7 +79,9 @@ function Get-PostureRunName {
         Read from every evidence file by the properties that hold a name (Get-PostureNameProperty.ps1), a file of any
         size without holding its rows: a small one through the evidence cache, a large one a line at a time as text.
         What Microsoft names alike in every tenant is left out: built-in roles, its own applications, the default
-        policies.
+        policies. A licence's part number, in any file, is a name of the kind Get-PosturePartNumberKind gives it: licence, or
+        keep for one the report knows, which stays whole though a word of it is a name. An object of the tenant's that is
+        called the same is that object.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -98,6 +100,7 @@ function Get-PostureRunName {
     $rank = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if (-not (Test-Path -LiteralPath $Evidence -PathType Container)) { return @{ names = $names; keep = $keep } }
     $row = @{ kind = '' }
+    $parts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $isName = [System.Collections.Generic.Dictionary[string, bool]]::new([System.StringComparer]::Ordinal)
     # The kind of object a name is, and how sure that is: the list of the objects themselves over a property that says
     # what it points at, and that over the file it stands in.
@@ -181,6 +184,7 @@ function Get-PostureRunName {
     $walk = {
         param($Node, [string] $Key, [string] $File)
         if ($Node -is [string]) {
+            if ($Key -eq 'skuPartNumber') { $null = $parts.Add($Node.Trim()) }
             if ($Node.Length -and (& $holdsName $Key)) { & $take $Node $File $Key }
             # A path in Azure names its resource group, its management group and the resource at its end.
             if ($Node.Length -gt 14 -and $Node[0] -eq '/' -and $Node -match '(?i)^/(subscriptions|providers)/') {
@@ -238,6 +242,7 @@ function Get-PostureRunName {
                 }
                 foreach ($m in $pair.Matches($line)) {
                     $key = $m.Groups[1].Value
+                    if ($key -eq 'skuPartNumber' -and $m.Groups[2].Success) { $null = $parts.Add((& $plain $m.Groups[2].Value).Trim()) }
                     if (-not (& $holdsName $key)) { continue }
                     if ($m.Groups[2].Success) { & $take (& $plain $m.Groups[2].Value) $base $key }
                     else { foreach ($x in $item.Matches($m.Groups[3].Value)) { & $take (& $plain $x.Groups[1].Value) $base $key } }
@@ -246,6 +251,12 @@ function Get-PostureRunName {
         }
         finally { $reader.Dispose() }
     }
+    # The files that hold part numbers and no other name of the tenant's.
+    foreach ($base in '01-subscribed-skus', '01-subscriptions') {
+        $doc = $(try { Read-PostureEvidenceFile -Folder $Evidence -Name $base } catch { Write-Verbose "$base.json could not be read for its part numbers: $($_.Exception.Message)"; $null })
+        foreach ($r in @($doc | Where-Object { $_ })) { foreach ($k in 'skuPartNumber', 'SkuPartNumber') { $null = $parts.Add(([string](Get-PostureValue $r $k)).Trim()) } }
+    }
+    foreach ($n in $parts) { if ($n -and -not $names.ContainsKey($n) -and -not $keep.Contains($n)) { $names[$n] = Get-PosturePartNumberKind -PartNumber $n } }
     return @{ names = $names; keep = $keep }
 }
 

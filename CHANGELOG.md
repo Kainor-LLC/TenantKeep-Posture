@@ -1511,6 +1511,21 @@ work landed on main.
   Endpoint and waited there for devices to be enrolled, and ID-082 (accounts left when somebody leaves) is with joiners,
   movers and leavers. The descriptions name what the checks added since 0.4.0-alpha ask for. A test fails when a check
   needs a licence its project does not name.
+- A brief an AI can plan from (2026-12-01). Every report now writes ai-brief.md, and share/ai-brief.md with `-Redact`
+  (`-Format Brief`, part of the default): one Markdown file with instructions to the AI, the questions to confirm
+  (every prerequisite the run could not settle, profile answers left empty or at odds with the evidence, reads that
+  failed, assumptions the plan makes), the environment as known, the target by domain, the remediation plan with
+  everything each project needs, and the ids as a small JSON block. The module sends it nowhere (docs/guide.md, section
+  8d). A role counts as held only when an enabled account has it, and a subscription whose list of plans is empty
+  brings nothing; both are questions otherwise, with the reason. Fixed with it: the goals in profile.json were not
+  read, so the licence recommendation always used the core goals; a goal the report does not know is left out, and the
+  report says so. A copy made with `-Redact` hides the part number of a licence the report does not know, which a
+  check's reason, the Licensing view and the expiry calendar named, and keeps one it knows whole. The demo's subscriptions list the plans they bring.
+- One bad value in the list of service principals no longer stops a whole domain (2026-12-01). A SAML certificate date
+  that is not a date, or an owner count that is not a number, stopped every governance check, and the date every
+  operations check; it now leaves GV-008 or GV-010 with no answer, and the expiry calendar (OP-006) says what it lacks.
+  And EM-043 and EM-044 have no answer where a subscription lists a service plan without its id, which read as a plan
+  that is neither Exchange nor Defender for Office 365 Plan 2.
 
 ## 0.4.0-alpha (2026-11-24)
 

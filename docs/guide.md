@@ -111,7 +111,7 @@ produces the Conditional Access domain and says what the full tier adds.
   (default: the date and time, 2026-11-20-0957). What people open sits at the top, the rest in folders:
 
   ```
-  report.html  report.md  findings.csv  findings.json  README.txt
+  report.html  report.md  ai-brief.md  findings.csv  findings.json  README.txt
   evidence/    everything collected, one file per area (prefixes: exo- Exchange, pv- Purview, spo- SharePoint, ...)
   affected/    every affected object per check, one CSV each
   errors/      what could not be read and why
@@ -201,7 +201,7 @@ explained in docs/profile.md.
 New-PostureReport -Evidence $folder -Client ~/tenantkeep/clients/contoso
 ```
 
-Writes report.html (self-contained, interactive), report.md and checks.json into the folder. Pick a baseline with
+Writes report.html (self-contained, interactive), report.md, ai-brief.md (section 8d) and checks.json into the folder. Pick a baseline with
 `-Baseline nist-csf-2` (or iso-27001-2022, nist-800-171, cmmc-2, cisa-scuba, hipaa, copilot-readiness) to narrow the
 checks and add the crosswalk appendix. Add `-Format Pdf` for a PDF through a headless Edge or Chrome. Both reports
 write your home folder as `~` in the paths they show, so a report you hand on does not carry your account name; the
@@ -433,9 +433,24 @@ ID-002's heads-up on permanent readers). `schemaVersion` is 2 since that list an
 Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 
+ai-brief.md is the file to give an AI that should plan the work. It is one Markdown file, written for that from the
+same findings: instructions to the AI (ask first, mark assumptions, change nothing); the questions to confirm, which
+the run generates from every prerequisite it could not settle (a licence, a role, a permission, a service, hardware, an
+earlier project), every profile answer that is empty or that the evidence contradicts, every read that failed and every
+assumption the plan makes; the environment as known, each fact with its basis; the target by domain; the path, with
+each project's prerequisites and findings (what was found, fix steps, effort, user impact, licence, guidance); and a
+small JSON block of the ids. Long lists are counts with the file that holds them, so a large tenant's brief stays a
+file an AI can read. Where it would pass 400 KB, the fix steps of the lowest severities are left to findings.json and
+the brief says so; one that is still larger says that too. It is written for every report (`-Format` without `Brief` leaves it out); the module sends it
+nowhere. It is not in the diagnostics zip. Give an AI service outside the organisation share/ai-brief.md, not this one. The product
+names in it are the customer's own words from the profile, as in report.md, and so is a profile answer typed in place
+of one the profile offers (a platform or a framework edited into profile.json as free text); both stay in the copy to
+share unless they are a name in the evidence, and may be edited out. A goal or a subscription the report does not know
+is not named.
+
 Before handing a report to an AI service or anyone outside, run with `-Redact` (on Start-PostureRun or
 New-PostureReport): share/ gets copies in which the names of the tenant, its people, groups, devices, applications,
-policies, sites, domains, subscriptions, labels and other objects are placeholders (user-003, policy-014), the same
+policies, sites, domains, subscriptions, labels and other objects (and a licence part number the report does not know) are placeholders (user-003, policy-014), the same
 placeholder for the same value throughout. It covers the fields that hold a name and everything the checks, the
 charts, the inventory and Run Health say, which is searched for every name in the run's evidence, however short; email
 addresses, SharePoint addresses, IP addresses, ids and Azure paths are found by their shape. Who accepted a risk, and
@@ -450,7 +465,7 @@ unless Azure says it is Microsoft's own. A name with no letter in it is a number
 something longer (a version, an id, 113 in PRJ-113), a real date or time, or a count (before a unit or a word such as
 members, or after one such as limit), so "42 members" stays even where a group is called 42, and "on 2026-11-16" where
 a device is called that. After a word such as group or device it is hidden even where
-it reads as a date or a count; only being part of something longer keeps it. Read the copy before sending it. share/ holds the report and findings.json only: the CSV of each check's affected objects
+it reads as a date or a count; only being part of something longer keeps it. Read the copy before sending it. share/ holds the report, ai-brief.md and findings.json only: the CSV of each check's affected objects
 (affected/<id>.csv, which findings.json names) is not redacted, so keep it private. logs/redaction-key.csv maps the
 placeholders back; keep that too.
 

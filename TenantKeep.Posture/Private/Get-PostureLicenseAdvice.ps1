@@ -54,6 +54,9 @@ function Get-PostureLicenseAdvice {
     $ErrorActionPreference = 'Stop'
     $data = Get-PostureLicensingData
     $owned = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Owned))
+    # A goal the licensing data does not have is left out: nothing can be said of it, least of all that it is covered.
+    $split = Split-PostureGoal -Goal $Goal
+    $Goal = @($split.known)
     $vendorOf = @{}
     foreach ($f in $data.features.Values) {
         if ($f.Contains('coveredBy') -and $ThirdParty.Contains([string]$f.coveredBy)) { $vn = [string]$ThirdParty[[string]$f.coveredBy]; if ($vn -and $vn -ne 'none') { $vendorOf[[string]$f.id] = $vn } }
@@ -371,6 +374,7 @@ function Get-PostureLicenseAdvice {
         advice   = [ordered]@{
             goals        = @($chosen | ForEach-Object { $_.id })
             goalSource   = $(if ($Goal.Count) { 'profile' } else { 'core' })
+            goalsNotKnown = @($split.unknown).Count
             met          = ($groups.Count -eq 0)
             # Each gap once, in the order met: two goals that lack the same feature are one thing to buy.
             missing      = $missingOnce.ToArray()
@@ -386,6 +390,21 @@ function Get-PostureLicenseAdvice {
         }
         reviewed = $data.reviewed
     }
+}
+
+function Split-PostureGoal {
+    <#
+    .SYNOPSIS
+        The goals of a profile, parted into those the licensing data has (by its ids) and those it does not.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([AllowEmptyCollection()] [AllowNull()] [string[]] $Goal = @())
+
+    $ErrorActionPreference = 'Stop'
+    $ids = @((Get-PostureLicensingData).goals | ForEach-Object { [string]$_.id })
+    $said = @($Goal | Where-Object { $_ } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    return @{ known = @($ids | Where-Object { $_ -in $said }); unknown = @($said | Where-Object { $_ -notin $ids } | Select-Object -Unique) }
 }
 
 function Get-PostureLicensePageData {
@@ -415,7 +434,7 @@ function Get-PostureLicensePageData {
         owned        = @($Owned)
         thirdParty   = $ThirdParty
         seats        = $Seats
-        goalIds      = @($Goal)
+        goalIds      = @((Split-PostureGoal -Goal $Goal).known)
         ownedSkus    = @($OwnedSku)
         functionOnly = [string]$Record['mode'] -eq 'priced'
     }

@@ -627,6 +627,20 @@ Describe 'Get-PostureEmailFact' {
             $r.notEvaluated['EM-043'] | Should -Match ([regex]::Escape($(if ($Drop -eq 'prepaidUnits') { 'prepaidUnits.enabled' } else { $Drop })))
         }
 
+        It 'has no answer when a plan that could be Exchange has no id, and one is enough where another plan has Exchange''s (EM-043, EM-044)' {
+            $d = Join-Path $script:Root 'em043-no-plan-id'
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @() }
+            $row = & $script:Exo 6000 'Enabled' 'other-plan'; $row.servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE' })
+            & $script:Write $d '01-subscribed-skus' @($row)
+            $r = & $script:Facts $d
+            $r.notApplicable.Contains('EM-043') | Should -BeFalse -Because 'a plan without an id is not a plan other than Exchange'
+            foreach ($id in 'EM-043', 'EM-044') { $r.notEvaluated[$id] | Should -Match 'servicePlanId' -Because $id }
+            $known = & $script:Exo 6000; $known.servicePlans = @($known.servicePlans) + @{ servicePlanName = 'SOMETHING' }
+            & $script:Write $d '01-subscribed-skus' @($known)
+            (& $script:Facts $d).facts.delicensingResiliencyEnabled | Should -BeFalse -Because 'the subscription has an Exchange plan whatever the other is'
+        }
+
         It 'has no answer without the subscriptions' {
             $d = Join-Path $script:Root 'em043-noskus'
             & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }

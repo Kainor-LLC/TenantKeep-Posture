@@ -45,7 +45,7 @@ function Start-PostureRun {
         tenant comes from that sign-in.
     .PARAMETER Name
         What to call this run's folder, for example "Contoso Q4 2026". Default: the date and time (2026-11-20-0957).
-        Inside it, report.html, report.md, findings.csv and findings.json sit at the top and evidence/, affected/,
+        Inside it, report.html, report.md, ai-brief.md, findings.csv and findings.json sit at the top and evidence/, affected/,
         errors/ and logs/ hold the rest.
     .PARAMETER Client
         The client folder (profile.json, exceptions.json, tenantkeep.lic, imports/, hybrid/), or the name of one
@@ -80,7 +80,7 @@ function Start-PostureRun {
         Access blocks device code sign-in refuses the code, and the run says so once. Without the switch those two
         steps say "Not readable with this sign-in" and that check has no answer.
     .PARAMETER Redact
-        Also write share/ with the report, report.md and findings.json with the tenant's people and places replaced
+        Also write share/ with the report, report.md, ai-brief.md and findings.json with the tenant's people and places replaced
         by placeholders, for a report that goes to an AI service or a third party (New-PostureReport -Redact).
     .PARAMETER AllowSleep
         Let the machine sleep during the run. Default: it is kept awake until the run ends.

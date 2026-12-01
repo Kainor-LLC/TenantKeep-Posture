@@ -89,7 +89,7 @@ Describe 'A copy made to share' {
         foreach ($d in 'azure', 'network') { @($script:R.Run.results | Where-Object { $_.domain -eq $d -and $_.status -eq 'fail' }).Count | Should -BeGreaterThan 0 -Because "$d is judged" }
     }
 
-    It 'holds no name of the tenant''s in <_>' -ForEach 'report.html', 'report.md', 'findings.json', 'summary.txt', 'errors.jsonl', 'errors.txt', 'run.json', 'imports.json', 'collection.json', 'support blocks' {
+    It 'holds no name of the tenant''s in <_>' -ForEach 'report.html', 'report.md', 'ai-brief.md', 'findings.json', 'summary.txt', 'errors.jsonl', 'errors.txt', 'run.json', 'imports.json', 'collection.json', 'support blocks' {
         $file = $_
         @($script:Left | Where-Object { $_.File -eq $file } | ForEach-Object { "$($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
     }
@@ -114,7 +114,7 @@ Describe 'A copy made to share' {
         $private = @(Find-ShareCopyMarker -Text ($made.Private + "`n" + [System.IO.File]::ReadAllText((Join-Path $made.Run.Path 'findings.json'))) -Marker $made.Run.Markers)
         if ($Form -eq 'Three') { @($private | Where-Object Kind -EQ 'three digits').Count | Should -BeGreaterThan 100 -Because 'the private findings say them' }
         else { @($private | ForEach-Object { $_.Kind } | Sort-Object -Unique).Count | Should -BeGreaterThan 8 -Because 'the private report prints them' }
-        foreach ($f in 'report.html', 'report.md', 'findings.json', 'run.json', 'imports.json', 'errors.jsonl') { $made.Files | Should -Contain $f }
+        foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json', 'run.json', 'imports.json', 'errors.jsonl') { $made.Files | Should -Contain $f }
         @($made.Left | ForEach-Object { "$($_.File) $($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
     }
 
@@ -123,7 +123,7 @@ Describe 'A copy made to share' {
         $copy = Get-Content -Raw -LiteralPath (Join-Path $script:Share 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
         [string]@($own['acceptedRisks'])[0]['reason'] | Should -Match 'Wren Ode of zqkmade.*zqkowner.*zqkapprover'
         [string]@($copy['acceptedRisks'])[0]['reason'] | Should -Be 'Accepted risk. Who accepted it, and why, is left out of the copy made to share.'
-        foreach ($f in 'report.html', 'report.md', 'findings.json') { [System.IO.File]::ReadAllText((Join-Path $script:Share $f)) | Should -Not -Match 'Wren Ode|zqkmade|zqkowner|zqkapprover' -Because $f }
+        foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json') { [System.IO.File]::ReadAllText((Join-Path $script:Share $f)) | Should -Not -Match 'Wren Ode|zqkmade|zqkowner|zqkapprover' -Because $f }
         # One accepted for an object, and a justification quoted in another sentence.
         $made = InModuleScope TenantKeep.Posture {
             ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
@@ -556,6 +556,97 @@ Describe 'A copy made to share' {
             try { $script:PostureEvidenceCacheLimit = 0; @((Get-PostureRunName -Evidence $Ev -Word $word).names.get_Keys() | Sort-Object) } finally { $script:PostureEvidenceCacheLimit = $limit }
         }
         $names | Should -Be @('adm-wren', 'Ode Crew', 'Pit One', 'Pit Two', 'Quarry "A" \ crew', 'wren')
+    }
+
+    It 'hides the part number of a subscription the report does not know, where its row <Case>, in every file of the copy' -ForEach @(
+        @{ Case = 'lists a plan without its id'; Says = 'lists a service plan without its id'; Edit = { param($s) $s['servicePlans'] = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) } }
+        @{ Case = 'does not say its state'; Says = 'does not say its state'; Edit = { param($s) $s.Remove('capabilityStatus') } }
+        @{ Case = 'lists no plans'; Says = 'does not list its service plans'; Edit = { param($s) $s.Remove('servicePlans') } }
+        @{ Case = 'does not say how many it holds'; Says = 'does not say how many licences'; Edit = { param($s) $s['prepaidUnits'].Remove('enabled') } }
+    ) {
+        $run = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root "sku-$([guid]::NewGuid().ToString('n'))")
+        $f = Join-Path $run.Evidence '01-subscribed-skus.json'
+        $row = @{ skuPartNumber = 'ZQ_UNHEARD_OF'; skuId = 'x'; capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = @{ enabled = 5 }; servicePlans = @(@{ servicePlanId = 'efb87545-963c-4e0d-99df-69c6916d9eb0'; servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }
+        & $Edit $row
+        $rows = @(Get-Content -Raw -LiteralPath $f | ConvertFrom-Json -AsHashtable -Depth 10) + $row
+        ConvertTo-Json -InputObject $rows -Depth 10 | Set-Content -LiteralPath $f
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $null = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Redact 6>$null 3>$null
+        $reason = { param([string] $At) $doc = Get-Content -Raw -LiteralPath (Join-Path $At 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30; [string]@($doc['notEvaluated'] | Where-Object { $_['id'] -eq 'EM-043' })[0]['reason'] }
+        & $reason $run.Path | Should -Match "ZQ_UNHEARD_OF $Says"
+        [System.IO.File]::ReadAllText((Join-Path $run.Path 'report.md')) | Should -Match 'ZQ.{1,2}UNHEARD'
+        # The demo's own licences the report does not know have a placeholder each too.
+        $hidden = [string]@(Import-Csv -LiteralPath (Join-Path $run.Path 'logs' 'redaction-key.csv') | Where-Object { $_.Value -eq 'ZQ_UNHEARD_OF' }).Placeholder
+        $hidden | Should -Match '^licence-\d{3}$'
+        & $reason (Join-Path $run.Path 'share') | Should -Match "$hidden $Says"
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $run.Path 'share') -File)
+        foreach ($name in 'report.html', 'report.md', 'findings.json', 'ai-brief.md') { $files.Name | Should -Contain $name }
+        @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match 'UNHEARD' } | ForEach-Object Name) | Should -BeNullOrEmpty
+        # The page's licence advisor still has its data, as it was but for that name.
+        $page = { param([string] $At) $x = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $At 'report.html')), '(?s)<script type="application/json" id="data-licensing">(.*?)</script>').Groups[1].Value; $x | Should -Not -BeNullOrEmpty; $x }
+        (& $page (Join-Path $run.Path 'share')).Replace($hidden, 'ZQ_UNHEARD_OF') | Should -BeExactly (& $page $run.Path)
+        # A subscription the report knows is Microsoft's word, and stays.
+        [System.IO.File]::ReadAllText((Join-Path $run.Path 'share' 'report.html')) | Should -Match 'SPE_E5'
+    }
+
+    Context 'a part number in the subscriptions'' list (01-subscriptions.json)' {
+        BeforeAll {
+            # A run with a trial that ends soon and one past its term, of part numbers the report does not know, and a
+            # known one whose name holds the name of a group. -Held: in 01-subscribed-skus.json too, or that file is gone.
+            $script:SkuRun = {
+                param([string] $Held)
+                $run = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root "cal-$([guid]::NewGuid().ToString('n'))")
+                $read = { param([string] $Name) @(Get-Content -Raw -LiteralPath (Join-Path $run.Evidence "$Name.json") | ConvertFrom-Json -AsHashtable -Depth 10) }
+                $write = { param([string] $Name, $Rows) ConvertTo-Json -InputObject @($Rows) -Depth 10 | Set-Content -LiteralPath (Join-Path $run.Evidence "$Name.json") }
+                $soon = [datetime]::UtcNow.AddDays(9).ToString('yyyy-MM-ddTHH:mm:ssZ')
+                $bought = { param([string] $Part, [string] $Status, [bool] $Trial) @{ SkuPartNumber = $Part; SkuId = 'x'; Status = $Status; IsTrial = $Trial; TotalLicenses = 5; CreatedDateTime = '2026-01-01T00:00:00Z'; NextLifecycleDateTime = $soon } }
+                & $write '01-subscriptions' (@(& $read '01-subscriptions') + (& $bought 'ZQG_CALENDAR_ONLY' 'Enabled' $true) + (& $bought 'ZQG_LAPSED' 'Suspended' $false) + (& $bought 'TEAMS_EXPLORATORY' 'Enabled' $true))
+                $groups = @(& $read '07-groups'); $groups[0]['DisplayName'] = 'EXPLORATORY'; & $write '07-groups' $groups
+                if ($Held -eq 'gone') { Remove-Item -LiteralPath (Join-Path $run.Evidence '01-subscribed-skus.json') }
+                if ($Held -eq 'both') { & $write '01-subscribed-skus' (@(& $read '01-subscribed-skus') + @{ skuPartNumber = 'ZQG_CALENDAR_ONLY'; skuId = 'x'; capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = @{ enabled = 5 }; servicePlans = @(@{ servicePlanId = 'y'; servicePlanName = 'Z' }) }) }
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                $null = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Redact 6>$null 3>$null
+                $run
+            }
+        }
+
+        It 'is hidden in every file of the copy where it is <Case>, and a known one is whole' -ForEach @(
+            @{ Case = 'in that list only'; Held = 'list' }, @{ Case = 'in that list and 01-subscribed-skus.json is not there'; Held = 'gone' }, @{ Case = 'in both'; Held = 'both' }
+        ) {
+            $run = & $script:SkuRun $Held
+            $private = [System.IO.File]::ReadAllText((Join-Path $run.Path 'report.html'))
+            foreach ($part in 'ZQG_CALENDAR_ONLY', 'ZQG_LAPSED', 'TEAMS_EXPLORATORY', 'Microsoft_Teams_Premium') { $private | Should -Match $part -Because 'the private page names it' }
+            $files = @(Get-ChildItem -LiteralPath (Join-Path $run.Path 'share') -File)
+            foreach ($name in 'report.html', 'report.md', 'findings.json', 'ai-brief.md') { $files.Name | Should -Contain $name }
+            @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match 'ZQG|CALENDAR.{1,2}ONLY|Microsoft.{1,2}Teams.{1,2}Premium|Microsoft_\w+-\d{3}_Premium' } | ForEach-Object Name) | Should -BeNullOrEmpty
+            $key = @(Import-Csv -LiteralPath (Join-Path $run.Path 'logs' 'redaction-key.csv'))
+            foreach ($part in 'ZQG_CALENDAR_ONLY', 'ZQG_LAPSED', 'Microsoft_Teams_Premium') { @($key | Where-Object Value -EQ $part).Placeholder | Should -Match '^licence-\d{3}$' -Because $part }
+            $share = [System.IO.File]::ReadAllText((Join-Path $run.Path 'share' 'report.html'))
+            $share | Should -Match 'TEAMS_EXPLORATORY'
+            $share | Should -Not -Match 'TEAMS_(group|object)-\d'
+            @($key | Where-Object Value -EQ 'TEAMS_EXPLORATORY') | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'hides a group called as a licence the report knows is, though the licence keeps its name elsewhere' {
+        $ev = Join-Path $TestDrive 'sku-group'; New-Item -ItemType Directory -Path $ev | Out-Null
+        '[{"SkuPartNumber":"STREAM"},{"SkuPartNumber":"TEAMS_EXPLORATORY"},{"SkuPartNumber":"ZQG_ONE"}]' | Set-Content (Join-Path $ev '01-subscriptions.json')
+        '[{"DisplayName":"STREAM"},{"DisplayName":"EXPLORATORY"}]' | Set-Content (Join-Path $ev '07-groups.json')
+        $report = [ordered]@{
+            charts      = [ordered]@{ lapses = [ordered]@{ items = @([ordered]@{ kind = 'Subscription'; label = 'ZQG_TWO'; own = $false }) } }
+            catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+            results     = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = 'STREAM, EXPLORATORY, TEAMS_EXPLORATORY, ZQG_ONE.' })
+        }
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ R = $report; Ev = $ev } { param($R, $Ev) Clear-PostureEvidenceCache -Confirm:$false; ConvertTo-PostureRedactedReport -Report $R -Evidence $Ev }
+        $made.report['results'][0]['reason'] | Should -Match '^group-\d{3}, group-\d{3}, TEAMS_EXPLORATORY, licence-\d{3}\.$'
+        $made.report['charts']['lapses']['items'][0]['label'] | Should -Match '^licence-\d{3}$' -Because 'the chart names it, whether or not the evidence does'
+        # The support text has the same names.
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); Add-PostureWord -Text 'ZQG_ONE ended beside TEAMS_EXPLORATORY' -Word $word
+            $index = New-PostureNameIndex -Name (Get-PostureRunName -Evidence $Ev -Word $word).names
+            ConvertTo-PostureSupportText -Text 'ZQG_ONE ended beside TEAMS_EXPLORATORY' -Index $index
+        } | Should -Be '{name} ended beside TEAMS_EXPLORATORY'
     }
 
     It 'takes the customer out of the paths and the commands, and an accepted risk''s people and reason with it' {

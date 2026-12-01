@@ -294,6 +294,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line
         & $line "For the $(if ($ad.goalSource -eq 'profile') { 'goals in the profile' } else { 'core goals' }): $(if ($ad.met) { 'covered by the licences held.' } else { "missing $(& $esc (@($ad.missing | ForEach-Object { @($_) -join ' or ' }) -join '; '))." })"
         & $line
+        if ($ad.Contains('goalsNotKnown') -and $ad.goalsNotKnown) { & $line "$(if ($ad.goalsNotKnown -eq 1) { 'One goal in the profile is not one this report knows, and nothing is' } else { "$($ad.goalsNotKnown) goals in the profile are not ones this report knows, and nothing is" }) said of it here."; & $line }
         if (-not $ad.met) {
             $rec = $ad.recommended
             if (-not $rec) { & $line 'No combination of the licences this report knows covers these goals together.' }

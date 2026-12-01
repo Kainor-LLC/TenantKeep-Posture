@@ -20,7 +20,7 @@ Two lines. Every sign-in is delegated, and the module only reads. Azure, Teams a
 
 ```powershell
 Install-PSResource TenantKeep.Posture -Prerelease   # or Install-Module TenantKeep.Posture -AllowPrerelease; from a clone: Import-Module ./TenantKeep.Posture
-Start-PostureRun                                    # sign in, collect everything the account can read, open report.html
+Start-PostureRun                                    # sign in, collect everything the account can read, open report.html (ai-brief.md beside it is for an AI)
 ```
 
 With a licence, or a folder of your own choosing, one more line first:

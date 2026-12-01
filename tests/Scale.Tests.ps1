@@ -22,6 +22,19 @@
 # the summary kept only the properties its readers use, identity grew by 6.4 MB. The smallest list the fixture grows,
 # 1,333 sites, takes several megabytes when it is kept as parsed rows. The ceiling is for what the two sizes share:
 # a list kept whole at both, or code that costs far more than any provider does today.
+#
+# Which test guards which regression:
+#   a large list loaded whole while the report is made      'peaks within the budget of the demo's peak'
+#   a list with a row per user, device, group, mailbox or   'leaves no large list in memory after a provider returns'
+#     site left in memory by a provider, or kept as rows    (growth from 400 users to 20,000)
+#   a provider's own code or fixed evidence grown far past  'leaves no more than a provider's own code and small files
+#     any today, or a list kept whole at both sizes         need' (the ceiling)
+#   a check that loses its answer on a large tenant         'judges every check it judges on the demo, and stops no
+#                                                           provider'
+#   a page that carries a list                              'keeps the page a size a browser opens at once'
+# The service principal summary keeping whole rows again is guarded by tests/LargeLists.Tests.ps1 ('keeps of a row only
+# the properties its list is read for'), not here: the memory it costs shows in the growth only when the collection still
+# finds the summary (above). That file also guards the source against whole reads ('loads no large list whole').
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     . (Join-Path $PSScriptRoot 'Fixtures' 'New-PostureScaleEvidence.ps1')

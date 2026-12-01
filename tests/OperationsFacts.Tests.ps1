@@ -50,6 +50,17 @@ Describe 'Get-PostureOperationsFact' {
         }
     }
 
+    It 'says a SAML application whose certificate date is not a date does not say when it ends, and keeps the rest of the calendar (OP-006)' {
+        $d = Join-Path $script:Root 'odd-saml'
+        New-Item -ItemType Directory -Path $d | Out-Null
+        ConvertTo-Json -InputObject @(@{ Id = 'a'; DisplayName = 'Odd SAML'; PreferredSingleSignOnMode = 'saml'; SamlCertExpiry = 'not a date' }, @{ Id = 'b'; DisplayName = 'Payroll SAML'; PreferredSingleSignOnMode = 'saml'; SamlCertExpiry = '2026-10-24T00:00:00Z' }) | Set-Content -LiteralPath (Join-Path $d '10-service-principals.json')
+        InModuleScope TenantKeep.Posture -Parameters @{ E = $d; P = $script:ProfilePath; AsOf = $script:AsOf } {
+            $r = Get-PostureOperationsFact -Evidence $E -OrgProfile (Import-PostureProfile -Path $P) -Thresholds @{} -AsOf $AsOf
+            @($r.facts.expiryCalendar | ForEach-Object { $_.name }) | Should -Be @('Payroll SAML')
+            $r.partial['OP-006'].note | Should -Match '1 SAML application\(s\) do not say when their signing certificate ends'
+        }
+    }
+
     It 'has no answer on a break-glass test dated in the future (OP-003)' {
         InModuleScope TenantKeep.Posture -Parameters @{ E = $script:Ev; P = $script:ProfilePath } {
             $at = { param([datetime] $When) Get-PostureOperationsFact -Evidence $E -OrgProfile (Import-PostureProfile -Path $P) -Thresholds @{} -AsOf ([datetime]::SpecifyKind($When, 'Utc')) }

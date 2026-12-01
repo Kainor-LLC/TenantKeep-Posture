@@ -60,7 +60,7 @@ Contributor on the snapshots. Dev deployments upload an unsigned zip of the stag
 ## The monthly posture cycle (Automation, full report)
 
 `deploy.ps1 -IncludePosture` adds a second runbook, `Invoke-PostureCycle`, on a monthly schedule, with two more
-containers: `posture-runs` (one folder per run: evidence, report.html, report.md, checks.json, findings.csv) and
+containers: `posture-runs` (one folder per run: evidence, report.html, report.md, ai-brief.md, checks.json, findings.csv) and
 `client` (what the customer maintains: profile.json, brand.json, exceptions.json, tenantkeep.lic; hybrid tenants also drop the Windows collector's ad-*
 files under `hybrid/`). The job signs in everywhere as the managed identity, runs every collector whose sign-in
 succeeded, builds the report against the previous run for the trend, exports the findings list and uploads the lot. A

@@ -27,6 +27,34 @@ function Get-PostureLicensingData {
     return $script:PostureLicensingData
 }
 
+function Get-PostureKnownSku {
+    <#
+    .SYNOPSIS
+        The part numbers the report knows: the bundles and the free licences. Any other is hidden in a copy made to share.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.HashSet[string]])]
+    param()
+
+    $ErrorActionPreference = 'Stop'
+    $data = Get-PostureLicensingData
+    return , [System.Collections.Generic.HashSet[string]]::new([string[]]@(@(@($data.bundles) + @($data.free)) | ForEach-Object { [string](Get-PostureValue $_ 'sku') } | Where-Object { $_ }), [System.StringComparer]::OrdinalIgnoreCase)
+}
+
+function Get-PosturePartNumberKind {
+    <#
+    .SYNOPSIS
+        The kind of name a licence's part number is in a copy made to share: keep for one the report knows
+        (Get-PostureKnownSku), which stays whole, and licence for any other, which is hidden.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [string] $PartNumber)
+
+    $ErrorActionPreference = 'Stop'
+    if ((Get-PostureKnownSku).Contains($PartNumber.Trim())) { 'keep' } else { 'licence' }
+}
+
 function Get-PostureOwnedFeature {
     <#
     .SYNOPSIS
@@ -163,7 +191,8 @@ function Get-PostureMaesterLicence {
         plan, each SKU counted once; Maester counts trials too, so this does as well, though Microsoft speaks of
         non-trial licences for delicensing resiliency.
         A row that does not say what an answer needs makes that answer unknown ($null), never "no" or zero: a row
-        without capabilityStatus or servicePlans leaves both unknown (unless Plan 2 is already seen on another row),
+        without capabilityStatus or servicePlans leaves both unknown (unless Plan 2 is already seen on another row), as
+        does a service plan without its id (the count only when no other plan of the row is Exchange's),
         and an enabled Exchange row without prepaidUnits.enabled leaves the count unknown. unknown says why.
     .PARAMETER Sku
         The rows of 01-subscribed-skus.json, as Graph returned them (skuId, capabilityStatus, prepaidUnits,
@@ -189,7 +218,14 @@ function Get-PostureMaesterLicence {
         }
         $plans = @(@(Get-PostureValue $s 'servicePlans') | Where-Object { $_ } | ForEach-Object { ([string](Get-PostureValue $_ 'servicePlanId')).ToLowerInvariant() })
         if (@($plans | Where-Object { $_ -in $mdoPlan2 }).Count -gt 0) { $plan2 = $true }
-        if (@($plans | Where-Object { $_ -in $exchange }).Count -gt 0) {
+        $hasExchange = @($plans | Where-Object { $_ -in $exchange }).Count -gt 0
+        # A plan without an id could be either.
+        if (@($plans | Where-Object { -not $_ }).Count -gt 0) {
+            $why = "$name lists a service plan without its id (servicePlanId)"
+            if (-not $plan2Unknown) { $plan2Unknown = $why }
+            if (-not $hasExchange -and -not $countUnknown) { $countUnknown = $why }
+        }
+        if ($hasExchange) {
             $enabled = Get-PostureValue $s 'prepaidUnits.enabled'
             if ($null -eq $enabled -or "$enabled" -eq '') { if (-not $countUnknown) { $countUnknown = "$name does not say how many licences it holds (prepaidUnits.enabled)" } }
             elseif ([long]$enabled -gt 0) { $count += [long]$enabled }
