@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.1.6v1",
+  "breaks": "Everyone may record a meeting.",
+  "edits": [
+    {
+      "file": "evidence/teams-meeting-policy-global.json",
+      "path": [
+        "AllowCloudRecording"
+      ],
+      "set": true
+    }
+  ]
+}

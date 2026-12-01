@@ -128,6 +128,34 @@ function Get-AzureFixtureRequest {
 
     # A subscription that refuses one read: TKP_AZ_REFUSE names the subscription, and its security contacts are denied.
     if ($env:TKP_AZ_REFUSE -and $Path -match "/subscriptions/$([regex]::Escape($env:TKP_AZ_REFUSE))/providers/Microsoft\.Security/securityContacts") { throw "GET $Path returned 403: AuthorizationFailed: the client does not have authorization to perform action Microsoft.Security/securityContacts/read" }
+    # An answer of 400 or more as Invoke-PostureAzureRequest throws it: the message names the request, and the exception
+    # carries the status and Azure's error code (tests/AzureRequests.Tests.ps1 holds the wrapper to that shape). The
+    # message holds an object id with the digits 404 in it, as a real refusal can.
+    $refuse = {
+        param([int] $Status, [string] $Code)
+        $e = [System.Exception]::new("GET $Path returned $($Status): {`"error`":{`"code`":`"$Code`",`"message`":`"The client 'reader@contoso.example' with object id '40440404-0000-4000-8000-000000000404' was refused.`"}}")
+        $e.Data['StatusCode'] = $Status; $e.Data['ErrorCode'] = $Code
+        throw $e
+    }
+    # TKP_AZ_CLASSIC 'refuse': sub-1 refuses classic administrators with a 403; 'retired': every subscription answers
+    # 404 InvalidResourceType, the answer once the resource type is gone.
+    if ($env:TKP_AZ_CLASSIC -and $Path -match '/providers/Microsoft\.Authorization/classicAdministrators') {
+        if ($env:TKP_AZ_CLASSIC -eq 'retired') { & $refuse 404 'InvalidResourceType' }
+        if ($Path -match '/subscriptions/sub-1/') { & $refuse 403 'AuthorizationFailed' }
+    }
+    # TKP_AZ_SENTINEL_HEALTH, how Sentinel's health and audit logging is set up: 'workspace', a setting on the workspace
+    # and none on Sentinel's own resource; 'some', Sentinel's resource sends only automation events; 'categories', it
+    # sends all three categories named one by one; 'refused', Sentinel's resource refuses the read.
+    if ($env:TKP_AZ_SENTINEL_HEALTH -and $Path -match '/diagnosticSettings' -and $Path -match '/workspaces/law-sec') {
+        $toLaw = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec'
+        $onSentinel = $Path -match '/settings/SentinelHealth/'
+        switch ($env:TKP_AZ_SENTINEL_HEALTH) {
+            'workspace' { if ($onSentinel) { & $refuse 404 'NotFound' } else { return @{ name = 'workspace-audit'; properties = @{ workspaceId = $toLaw; logs = @(@{ categoryGroup = 'allLogs'; enabled = $true }) } } } }
+            'some' { if ($onSentinel) { return @{ name = 'health'; properties = @{ workspaceId = $toLaw; logs = @(@{ category = 'Automation'; enabled = $true }, @{ category = 'Analytics'; enabled = $false }) } } } else { return @() } }
+            'categories' { if ($onSentinel) { return @{ name = 'health'; properties = @{ workspaceId = $toLaw; logs = @(@{ category = 'DataConnectors'; enabled = $true }, @{ category = 'Analytics'; enabled = $true }, @{ category = 'Automation'; enabled = $true }) } } } else { return @() } }
+            'refused' { if ($onSentinel) { & $refuse 403 'AuthorizationFailed' } else { return @() } }
+        }
+    }
     switch -Regex ($Path) {
         # Diagnostic settings of the network resources: the firewall sends logs to a workspace, the gateway has no
         # setting, Front Door has one with every category off, one protected address sends to storage and the other refuses.
@@ -160,6 +188,8 @@ function Get-AzureFixtureRequest {
         '/providers/Microsoft\.Authorization/classicAdministrators' { if ($Path -match 'sub-2') { @{ properties = @{ emailAddress = 'old@contoso.example'; role = 'CoAdministrator' } } } else { @() }; break }
         '/providers/Microsoft\.ADHybridHealthService/services' { @{ serviceName = 'AadSyncService-contoso'; type = 'AadSyncService'; health = 'Healthy'; activeAlerts = 0 }; break }
         '/providers/microsoft\.aadiam/diagnosticSettings' { @{ name = 'entra-to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'AuditLogs'; enabled = $true }, @{ category = 'SignInLogs'; enabled = $true }, @{ category = 'ProvisioningLogs'; enabled = $false }) } }; break }
+        # sub-1 has a budget that emails someone at 80 percent and one with no alert at all.
+        '/subscriptions/sub-1/providers/Microsoft\.Consumption/budgets' { @{ name = 'monthly'; properties = @{ amount = 500; notifications = @{ Actual_GreaterThan_80_Percent = @{ enabled = $true; operator = 'GreaterThan'; threshold = 80; contactEmails = @('finance@contoso.example'); contactRoles = @(); contactGroups = @() } } } }, @{ name = 'silent'; properties = @{ amount = 100; notifications = @{} } }; break }
         '/providers/Microsoft\.Consumption/budgets' { @(); break }
         '/providers/Microsoft\.SecurityInsights/dataConnectors' { @{ kind = 'AzureActiveDirectory' }, @{ kind = 'Office365' }, @{ kind = 'MicrosoftThreatProtection' }; break }
         default { throw "Fixture has no Resource Manager answer for: $Path" }

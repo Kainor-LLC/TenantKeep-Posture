@@ -7,7 +7,9 @@ function Get-PostureDevicesFact {
         BitLocker key presence.
     .DESCRIPTION
         Thresholds read: minCompliancePct, maxHybridJoinedPct, minAutopilotPct, minBitLockerEscrowedPct,
-        minMacEncryptedPct, minAppleCertDays, minLinuxDevices. Profile read: platforms, byod.
+        minMacEncryptedPct, minAppleCertDays, minLinuxDevices. Profile read: platforms, byod. minCompliancePct,
+        maxHybridJoinedPct, minAutopilotPct and minLinuxDevices have no value until the profile or a baseline sets
+        them: they are targets the organisation chooses, and the checks that compare with them have no answer before.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -19,7 +21,7 @@ function Get-PostureDevicesFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ minCompliancePct = 0; maxHybridJoinedPct = 100; minAutopilotPct = 0; minBitLockerEscrowedPct = 100; minMacEncryptedPct = 100; minAppleCertDays = 60; minLinuxDevices = 0; maxAdOnlyWindowsPct = 5; maxPartnerHeartbeatDays = 7; minPartnerMacCompliantPct = 90; maxConnectorSilentDays = 3 }
+    $t = @{ minCompliancePct = $null; maxHybridJoinedPct = $null; minAutopilotPct = $null; minBitLockerEscrowedPct = 100; minMacEncryptedPct = 100; minAppleCertDays = 60; minLinuxDevices = $null; maxAdOnlyWindowsPct = 5; maxPartnerHeartbeatDays = 7; minPartnerMacCompliantPct = 90; maxConnectorSilentDays = 3 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.

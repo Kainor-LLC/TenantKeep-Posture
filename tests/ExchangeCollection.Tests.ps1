@@ -52,6 +52,12 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             @($conn[0].SenderIPAddresses) | Should -Be @('203.0.113.10')
         }
 
+        It 'reads the trusted ARC sealers from Get-ArcConfig, where Microsoft keeps them' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-ArcConfig' } -Scope Context
+            $arc = & $script:Read 'exo-01-arc-config'
+            $arc.ArcTrustedSealers | Should -Be 'gateway.example,relay.example'
+        }
+
         It 'summarises mailboxes by type, forwarding and CAS protocols' {
             @(& $script:Read 'exo-09-mailboxes-by-type' | Where-Object { $_.Name -eq 'SharedMailbox' })[0].Count | Should -Be 2
             @(& $script:Read 'exo-09-mailboxes-with-forwarding').Count | Should -Be 3
@@ -106,9 +112,11 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             $by['EM-002'].status | Should -Be 'fail' -Because 'the MDO preset rule is scoped to a group'
             $by['EM-008'].status | Should -Be 'fail'
             $by['EM-016'].status | Should -Be 'fail'
-            $by['EM-016'].affectedCount | Should -Be 2 -Because 'one external SMTP forward and one recipient forward; the internal one is fine'
+            $by['EM-016'].affectedCount | Should -Be 1 -Because 'one external SMTP forward; the internal one is fine, and the recipient forward names no mailbox, so where it goes is not known'
+            $by['EM-016'].reason | Should -Match 'Vendor Contact'
             $by['EM-019'].status | Should -Be 'pass'
             $by['EM-020'].status | Should -Be 'notEvaluated'
+            $by['EM-021'].status | Should -Be 'pass' -Because 'the partner connector has trusted sealers in the ARC config, though the organisation config lists none'
         }
     }
 

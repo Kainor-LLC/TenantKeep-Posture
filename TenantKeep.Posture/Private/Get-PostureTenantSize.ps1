@@ -30,8 +30,8 @@ function Get-PostureRunPreview {
         many requests the long lists are, what is read as a sample, and what is left out unless asked for.
     .DESCRIPTION
         Requests, not minutes: how long a request takes is Microsoft's to decide on the day, and the progress line
-        gives the time once the run has measured it. The page sizes are the ones the collectors ask for: 999 a
-        page, and 120 for the user list when sign-in activity is read (verify the cap on a large tenant).
+        gives the time once the run has measured it. The page sizes are the ones Microsoft returns: 999 a page, and
+        500 for the user list, which asks for 999 but reads sign-in activity, and with it Graph pages at 500.
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
@@ -47,7 +47,7 @@ function Get-PostureRunPreview {
     $lines.Add("Tenant size:   $(& $n $Size['users']) users, $(& $n $Size['devices']) devices, $(& $n $Size['groups']) groups.")
     $users = $(if ($null -ne $Size['users']) { [long]$Size['users'] } else { 0 })
     if ('Entra' -in $Collector -and $users -gt 5000) {
-        $lines.Add("  The user list is about $('{0:N0}' -f [Math]::Ceiling($users / 120)) requests and the registration report about $('{0:N0}' -f [Math]::Ceiling($users / 999)). Each is written as it arrives; one that stops carries on from where it stopped.")
+        $lines.Add("  The user list is about $('{0:N0}' -f [Math]::Ceiling($users / 500)) requests and the registration report about $('{0:N0}' -f [Math]::Ceiling($users / 999)). Each is written as it arrives; one that stops carries on from where it stopped.")
         if ($FullPerUserMfa) { $lines.Add("  Per-user MFA is read for every member, a request for each twenty: about $('{0:N0}' -f [Math]::Ceiling($users / 20)) requests.") }
         else { $lines.Add('  Per-user MFA is read for a sample: every administrator and 1,000 other members. -FullPerUserMfa reads everyone.') }
     }

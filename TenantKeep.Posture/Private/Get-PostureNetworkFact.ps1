@@ -55,9 +55,8 @@ function Get-PostureNetworkFact {
         if ($null -eq $facts.forwardingProfilesUnassigned) { $notEvaluated['NET-016'] = "Who the forwarding profiles are assigned to could not be read. $again" }
     }
 
-    $fprof = & $load 'gsa-02-filtering-profiles'
-    if ($null -eq $fprof) { $notEvaluated['NET-002'] = 'gsa-02-filtering-profiles.json was not collected (check errors.txt).' }
-    else { $facts.webFilteringPolicies = [int](@($fprof | Where-Object { $_ -and [string](& $v $_ 'State') -eq 'enabled' } | ForEach-Object { [int](& $v $_ 'Policies') }) + 0 | Measure-Object -Sum).Sum }
+    # NET-002's count of web filtering policies is taken from the security profiles below: gsa-02-filtering-profiles
+    # counts every kind of link, on profiles that may reach nobody.
 
     # ---- Tenant settings: signaling (NET-004), tenant restrictions (NET-017), private networks (NET-022), deployments (NET-023) ----
     $st = & $load 'gsa-03-settings'
@@ -84,7 +83,7 @@ function Get-PostureNetworkFact {
     $linked = 'NET-005', 'NET-006', 'NET-007', 'NET-008', 'NET-009', 'NET-012', 'NET-013', 'NET-014', 'NET-015'
     $profiles = & $load 'gsa-04-security-profiles'
     $appliedTls = $false
-    if ($null -eq $profiles) { & $missing $linked 'gsa-04-security-profiles' }
+    if ($null -eq $profiles) { & $missing (@('NET-002') + $linked) 'gsa-04-security-profiles' }
     else {
         $pr = @($profiles | Where-Object { $_ })
         $baseline = @($pr | Where-Object { (& $enabled $_) -and (& $v $_ 'Baseline') -eq $true })
@@ -93,6 +92,8 @@ function Get-PostureNetworkFact {
         $links = { param($Set, [string] $Kind) @($Set | ForEach-Object { @(& $v $_ 'Links') } | Where-Object { $_ -and [string](& $v $_ 'Kind') -eq $Kind -and [string](& $v $_ 'State') -eq 'enabled' }) }
         $facts.securityProfiles = $pr.Count
         $facts.webFilteringApplied = @(& $links $applied 'webFiltering').Count -gt 0
+        # NET-002: the web filtering policies that reach someone, each counted once however many profiles link it.
+        $facts.webFilteringPolicies = @(& $links $applied 'webFiltering' | ForEach-Object { $id = [string](& $v $_ 'PolicyId'); $(if ($id) { $id } else { [guid]::NewGuid().ToString() }) } | Sort-Object -Unique).Count
         $facts.profilesByConditionalAccess = $byPolicy.Count
         $facts.baselineWebFiltering = @(& $links $baseline 'webFiltering').Count -gt 0
         $facts.tlsInspectionApplied = @(& $links $applied 'tlsInspection').Count -gt 0

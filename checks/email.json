@@ -207,6 +207,7 @@
         "exo-05-mdo-global.json"
       ],
       "pass": "facts.safeLinksComplete && facts.safeAttachmentsEnabled && facts.safeAttachmentsSpoEnabled && (facts.safeDocumentsEnabled || !facts.safeDocumentsExpected)",
+      "affected": "facts.mdoProtectionGaps",
       "remediation": [
         "Enable Safe Links for email, Teams and Office apps in at least one policy.",
         "Enable Safe Attachments with Block or Dynamic Delivery.",
@@ -322,7 +323,7 @@
       ],
       "pass": "facts.highConfidencePhishAdminOnly && facts.quarantineNotificationsEnabled",
       "affected": "facts.highConfidencePhishReleasable",
-      "remediation": "Set the high-confidence phish quarantine tag to AdminOnlyAccessPolicy in every anti-spam policy and enable end-user quarantine notifications in a quarantine policy.",
+      "remediation": "In every anti-spam policy, set the action for high-confidence phish to Quarantine with the quarantine tag AdminOnlyAccessPolicy, and enable end-user quarantine notifications in a quarantine policy.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -355,7 +356,7 @@
     {
       "id": "EM-008",
       "domain": "email",
-      "title": "Automatic external forwarding blocked",
+      "title": "Automatic external forwarding set to Off",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
@@ -367,8 +368,8 @@
       "pass": "facts.outboundPoliciesAllowingAutoForward == 0",
       "affected": "facts.outboundPoliciesAllowingAutoForward",
       "remediation": [
-        "Set automatic forwarding to Off in the default outbound spam policy and every custom one.",
-        "Allow it per user only through a scoped custom policy with a documented reason."
+        "Set automatic forwarding to Off in the default outbound spam policy and every custom one. Automatic is not enough: Microsoft says it can still allow forwarding in an organisation that used it before 2021, and advises On or Off instead.",
+        "Allow it per user only through a scoped custom policy set to On, with a documented reason."
       ],
       "effort": "S",
       "category": "fix",
@@ -378,12 +379,11 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/outbound-spam-policies-external-email-forwarding",
       "deepLink": "https://security.microsoft.com/antispam",
-      "narrative": "Attackers who get a mailbox set a forward and read quietly for months. Blocking it at the tenant level stops both inbox rules and mailbox forwarding from leaving the tenant.",
+      "narrative": "Attackers who get a mailbox set a forward and read quietly for months. Setting automatic forwarding to Off in the outbound spam policies stops both inbox rules and mailbox forwarding from leaving the tenant. A policy set to Automatic counts as forwarding here, because Microsoft says Automatic can still mean On in an organisation that used it before 2021.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SC.L2-3.13.8",
-        "cisa-scuba": "MS.EXO.1.1v2"
+        "cmmc": "SC.L2-3.13.8"
       },
       "references": {
         "secureScore": [
@@ -723,7 +723,7 @@
       },
       "learn": "https://learn.microsoft.com/exchange/recipients-in-exchange-online/manage-user-mailboxes/configure-email-forwarding",
       "deepLink": "https://admin.exchange.microsoft.com/#/mailboxes",
-      "narrative": "Mailbox-level forwarding is the second place an attacker persists after inbox rules. Forwarding to a recipient object is listed for verification because the target can be an external contact.",
+      "narrative": "Mailbox-level forwarding is the second place an attacker persists after inbox rules. A forward to an address outside the accepted domains is external. A forward to a recipient that is one of the organisation's mailboxes is internal; one to any other recipient, which may be a contact outside, is named in the result and counted neither way until you check it.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.7",
@@ -797,7 +797,7 @@
       },
       "learn": "https://learn.microsoft.com/microsoft-365/admin/email/create-a-shared-mailbox#block-sign-in-for-the-shared-mailbox-account",
       "deepLink": "https://admin.exchange.microsoft.com/#/mailboxes",
-      "narrative": "The account behind a shared mailbox is created enabled with a random password. Enabled, it is a licence-free, usually MFA-free account anyone who resets the password can use.",
+      "narrative": "The account behind a shared mailbox is created enabled with a random password. Enabled, it is an account with no licence, and usually no MFA, that anyone who resets the password can use.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.16",
@@ -907,8 +907,15 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
+        "exo-01-arc-config.json",
         "exo-01-orgconfig.json",
         "exo-03-inbound-connectors.json"
+      ],
+      "evidenceAnyOf": [
+        [
+          "exo-01-arc-config.json",
+          "exo-01-orgconfig.json"
+        ]
       ],
       "pass": "facts.partnerInboundConnectors == 0 || facts.arcTrustedSealers > 0",
       "remediation": "Add the gateway's ARC sealing domain to the trusted ARC sealers list so authentication results survive the hop through it.",
@@ -993,14 +1000,17 @@
       "coveredBy": [
         "email:*"
       ],
-      "thresholds": {},
+      "thresholds": {
+        "fileFilterTypes": "any"
+      },
       "evidence": [
         "exo-04-eop-malware.json"
       ],
       "pass": "facts.malwarePoliciesWithoutFileFilter == 0",
       "affected": "facts.malwarePoliciesWithoutFileFilter",
       "remediation": [
-        "In each anti-malware policy listed, turn on Enable the common attachments filter and keep Microsoft's default list of file types, adding any your business never receives."
+        "In each anti-malware policy listed, turn on Enable the common attachments filter and keep Microsoft's default list of file types, adding any your business never receives.",
+        "CISA's baseline asks that the list holds at least .exe, .cmd and .vbe."
       ],
       "effort": "S",
       "category": "fix",
@@ -1434,7 +1444,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/anti-phishing-policies-about#first-contact-safety-tip",
       "deepLink": "https://security.microsoft.com/antiphishing",
-      "narrative": "A safety tip is the one warning that appears at the moment someone is about to trust a message: this person has not written to you before, this name resembles a colleague's. It costs nothing and catches the impersonation that filtering let through.",
+      "narrative": "A safety tip is the one warning that appears at the moment someone is about to trust a message: this person has not written to you before, this name resembles a colleague's. It takes four tips turned on in each anti-phishing policy and catches the impersonation that filtering let through.",
       "frameworks": {
         "nist-csf-2": "PR.AT-01",
         "iso27001": "A.6.3",
@@ -1819,6 +1829,44 @@
       "attack": [
         "T1566.001",
         "T1566.002"
+      ]
+    },
+    {
+      "id": "EM-040",
+      "domain": "email",
+      "title": "Remote domains do not allow automatic forwarding",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-06-remote-domains.json"
+      ],
+      "pass": "facts.remoteDomainsAllowingAutoForward == 0",
+      "affected": "facts.remoteDomainsAllowingAutoForward",
+      "remediation": [
+        "In the Exchange admin center, under Mail flow, Remote domains, open the Default remote domain and clear Allow automatic forwarding.",
+        "Do the same for every other remote domain that allows it, unless forwarding to that one domain is meant, and write down why.",
+        "Keep automatic forwarding Off in the outbound spam policies as well (EM-008): each setting blocks forwarding on its own."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Rules that forward mail automatically to outside addresses stop delivering it there."
+      },
+      "learn": "https://learn.microsoft.com/exchange/mail-flow-best-practices/remote-domains/remote-domains",
+      "deepLink": "https://admin.exchange.microsoft.com/#/remotedomains",
+      "narrative": "Attackers who get a mailbox set a forward and read quietly for months. A remote domain that allows automatic forwarding lets inbox rules and forwarding send mail to that domain; the default remote domain speaks for every outside domain that has none of its own. CISA's baseline asks for it to be off on every remote domain. The outbound spam policy can block forwarding too (EM-008), and either one blocks it.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.7",
+        "cmmc": "SC.L2-3.13.8",
+        "cisa-scuba": "MS.EXO.1.1v2"
+      },
+      "attack": [
+        "T1114.003"
       ]
     }
   ]

@@ -214,6 +214,33 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
     }
 
+    It 'carries a provider''s plain reason on a pass or a fail without listing it as judged on part of the data' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            # reasons[<id>] says why a result is what it is; notes[<id>] says how much of the data it was judged on.
+            # TS-001 fails (count 3 over the limit of 2) and TS-002 passes.
+            $said = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; reasons = @{ 'TS-001' = 'One policy says Automatic.'; 'TS-002' = 'Passed on the setting alone.' }; notes = @{ 'TS-001' = 'Judged on 2 of 3 policies.' }; evidence = @('provider.json') } } }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $said).results) { $by[$r.id] = $r }
+            $by['TS-002'].status | Should -Be 'pass'
+            $by['TS-002'].reason | Should -Be 'Passed on the setting alone.'
+            $by['TS-002'].judgedOnPart | Should -BeNullOrEmpty -Because 'a plain reason is not an answer on part of the data'
+            $by['TS-001'].status | Should -Be 'fail'
+            $by['TS-001'].reason | Should -Be 'One policy says Automatic. Judged on 2 of 3 policies.'
+            $by['TS-001'].judgedOnPart | Should -Be 'Judged on 2 of 3 policies.' -Because 'Run Health lists the note, and only the note'
+        }
+    }
+
+    It 'keeps a plain reason beside the note of a check declared partial, and drops it when the pass becomes no answer' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            $part = @{ note = 'Judged on one domain of three.'; noAnswer = 'Nothing wrong in one domain; the other two were not read.' }
+            $both = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; reasons = @{ 'TS-001' = 'Said plainly.'; 'TS-002' = 'Said plainly.' }; partial = @{ 'TS-001' = $part; 'TS-002' = $part }; evidence = @('provider.json') } }.GetNewClosure() }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $both).results) { $by[$r.id] = $r }
+            $by['TS-001'].reason | Should -Be 'Said plainly. Judged on one domain of three.'
+            $by['TS-001'].judgedOnPart | Should -Be 'Judged on one domain of three.'
+            $by['TS-002'].status | Should -Be 'notEvaluated'
+            $by['TS-002'].reason | Should -Be 'Nothing wrong in one domain; the other two were not read.'
+        }
+    }
+
     It 'turns a pass on part of the data into no answer, and keeps a fail with what it was judged on' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $part = @{ note = 'Judged on one domain of three.'; noAnswer = 'Nothing wrong in one domain; the other two were not read.' }
@@ -316,3 +343,66 @@ Describe 'The evidence contract' {
     }
 }
 
+
+Describe 'Targets the organisation chooses, and checks with nothing to judge' {
+    BeforeAll {
+        # TG-001 compares with a target the catalog leaves unset: a default of 0 or 100 would pass every tenant.
+        # TG-002 is judged on something the tenant may not have at all.
+        $script:Targets = Join-Path $script:Root 'targets'
+        $checks = Join-Path $script:Targets 'checks'
+        New-Item -ItemType Directory -Path $checks -Force | Out-Null
+        '{ "version": "test.1" }' | Set-Content (Join-Path $checks 'catalog.json')
+        '{ "thresholds": { "minSharePct": "Minimum share (%)" } }' | Set-Content (Join-Path $checks 'facts.json')
+        $base = @{ domain = 'test'; severityDefault = 'Low'; license = @(); applicableWhen = @{}; coveredBy = @(); evidence = @(); remediation = 'r'; learn = 'https://learn.microsoft.com/'; deepLink = $null; narrative = 'n'; frameworks = @{} }
+        $make = { param([hashtable] $Own) $c = @{}; foreach ($k in $base.Keys) { $c[$k] = $base[$k] }; foreach ($k in $Own.Keys) { $c[$k] = $Own[$k] }; $c }
+        @{ domain = 'test'; checks = @(
+                (& $make @{ id = 'TG-001'; title = 'Share at target'; thresholds = @{ minSharePct = $null }; pass = 'facts.sharePct >= thresholds.minSharePct' })
+                (& $make @{ id = 'TG-002'; title = 'Every ring has grace'; thresholds = @{}; pass = 'facts.ringsWithoutGrace == 0' })
+            )
+        } | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $checks 'test.json')
+        $script:TargetsEvaluate = {
+            param([hashtable] $ProfileThresholds, [hashtable] $BaselineThresholds, [hashtable] $Facts, [hashtable] $NotApplicable)
+            $dir = Join-Path $script:Targets "run-$([guid]::NewGuid().ToString('n'))"
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $baseline = Join-Path $dir 'baseline.json'
+            @{ name = 'b'; checks = @('*'); thresholds = $(if ($BaselineThresholds) { @{ 'TG-001' = $BaselineThresholds } } else { @{} }) } | ConvertTo-Json -Depth 5 | Set-Content $baseline
+            $profilePath = Join-Path $dir 'profile.json'
+            @{ version = 1; thresholds = $(if ($ProfileThresholds) { $ProfileThresholds } else { @{} }) } | ConvertTo-Json -Depth 5 | Set-Content $profilePath
+            $provider = { param($Evidence, $OrgProfile, $Thresholds) $r = @{ facts = $Facts }; if ($NotApplicable) { $r['notApplicable'] = $NotApplicable }; $r }.GetNewClosure()
+            InModuleScope TenantKeep.Posture -Parameters @{ P = (Join-Path $script:Targets 'checks'); B = $baseline; Pr = $profilePath; Ev = $dir; Provider = $provider } {
+                $run = Invoke-PostureCheckEvaluation -Catalog (Import-PostureCheckCatalog -Path $P) -Baseline (Import-PostureBaseline -Baseline $B) -OrgProfile (Import-PostureProfile -Path $Pr) -Evidence $Ev -FactProvider @{ test = $Provider }
+                $by = @{}; foreach ($r in $run.results) { $by[[string]$r.id] = $r }; $by
+            }
+        }
+    }
+
+    It 'gives no answer while no target is set, and says what to set and where' {
+        $r = (& $script:TargetsEvaluate $null $null @{ sharePct = 40; ringsWithoutGrace = 0 } $null)['TG-001']
+        $r.status | Should -Be 'notEvaluated' -Because 'a target nobody chose cannot be met or missed'
+        $r.reason | Should -Match '^No target set'
+        $r.reason | Should -Match 'Minimum share \(%\)'
+        $r.reason | Should -Match '"minSharePct"'
+        $r.reason | Should -Match 'profile\.json'
+        $r.reason | Should -Match 'TG-001'
+        $r.reason | Should -Not -Match 'Data missing|in the evidence' -Because 'nothing is missing from the evidence'
+    }
+
+    It 'judges against a target the profile or the baseline sets' {
+        (& $script:TargetsEvaluate @{ minSharePct = 50 } $null @{ sharePct = 40; ringsWithoutGrace = 0 } $null)['TG-001'].status | Should -Be 'fail'
+        (& $script:TargetsEvaluate @{ minSharePct = 30 } $null @{ sharePct = 40; ringsWithoutGrace = 0 } $null)['TG-001'].status | Should -Be 'pass'
+        (& $script:TargetsEvaluate $null @{ minSharePct = 50 } @{ sharePct = 40; ringsWithoutGrace = 0 } $null)['TG-001'].status | Should -Be 'fail'
+    }
+
+    It 'says the data is missing, not the target, when the fact has no value and a target is set' {
+        $r = (& $script:TargetsEvaluate @{ minSharePct = 50 } $null @{ sharePct = $null; ringsWithoutGrace = 0 } $null)['TG-001']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '^Data missing: facts\.sharePct'
+    }
+
+    It 'marks a check the provider finds nothing to judge as not applicable, with its reason' {
+        $by = & $script:TargetsEvaluate $null $null @{ sharePct = 40; ringsWithoutGrace = 0 } @{ 'TG-002' = 'No update ring, so there is no grace period to judge.' }
+        $by['TG-002'].status | Should -Be 'notApplicable' -Because 'none of something is not a pass'
+        $by['TG-002'].reason | Should -Be 'No update ring, so there is no grace period to judge.'
+        (& $script:TargetsEvaluate $null $null @{ sharePct = 40; ringsWithoutGrace = 0 } $null)['TG-002'].status | Should -Be 'pass'
+    }
+}

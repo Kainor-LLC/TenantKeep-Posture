@@ -1,6 +1,20 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
+BeforeDiscovery {
+    # Every item a violation fixture is owed or has: each covered CISA SCuBA policy, and each Maester test with a
+    # fixture (Maester's are added over the next releases; tests/Fixtures/ReferenceViolationFixture.ps1 says how).
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    $fixtures = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
+    $coverage = & (Get-Module TenantKeep.Posture) { Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) }
+    $script:ViolationCases = foreach ($reference in @($coverage | Where-Object { $_.name -in 'cisa-scuba', 'maester' })) {
+        foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) {
+            $file = Join-Path $fixtures $reference.name "$($item.id).json"
+            if ($reference.name -eq 'cisa-scuba' -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', ') } }
+        }
+    }
+}
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
 }
@@ -22,8 +36,10 @@ Describe 'Public references the catalog is measured against' {
             $scuba = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'cisa-scuba' })[0]
             $scuba.version | Should -Be 'v2.0.0'
             $scuba.counts.total | Should -Be 109
-            $scuba.counts.covered | Should -BeGreaterOrEqual 55 -Because 'coverage only goes up; lower this number and the changelog says why'
-            @($scuba.items | Where-Object { $_.id -eq 'MS.AAD.1.1v1' })[0].checks | Should -Be @('CA-001', 'ID-016')
+            $scuba.counts.covered | Should -Be 97 -Because 'a covered policy is one whose checks fail when it fails (the violation fixtures below); change this number and the changelog says why'
+            @($scuba.items | Where-Object { $_.id -eq 'MS.AAD.1.1v1' })[0].checks | Should -Be @('CA-001') -Because 'ID-016 (no legacy sign-ins in the log) passes a tenant that does not block legacy authentication'
+            @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.5.1v1' })[0].checks | Should -Be @('EM-019', 'PV-001')
+            @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.3.1v1' })[0].reason | Should -Be 'planned' -Because 'the sensitive information types in a DLP rule are not collected yet'
             @($scuba.items | Where-Object { $_.id -eq 'MS.EXO.4.3v1' })[0].reason | Should -Be 'outOfScope'
         }
     }
@@ -34,15 +50,72 @@ Describe 'Public references the catalog is measured against' {
             $maester = @(Get-PostureReferenceCoverage -Catalog $catalog | Where-Object { $_.name -eq 'maester' })[0]
             $maester.version | Should -Be '2.3.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
-            $maester.counts.total | Should -Be 613 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests'
-            $maester.counts.covered | Should -BeGreaterOrEqual 116
+            $maester.counts.total | Should -Be 617 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests, the four whose ids are built at run time included'
+            $maester.counts.covered | Should -Be 210 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
-            @($maester.items | Where-Object { $_.id -eq 'MT.1005' })[0].checks | Should -Be @('CA-012')
+            @($maester.items | Where-Object { $_.id -eq 'MT.1005' })[0].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester asks for an emergency account left out of every policy'
             @($maester.items | Where-Object { $_.id -eq 'EIDSCA.AT01' })[0].checks | Should -Be @('AU-005')
             @($maester.items | Where-Object { $_.id -eq 'ORCA.120.1' })[0].checks | Should -Be @('EM-006')
             @($maester.items | Where-Object { $_.id -like 'CIS.*' }).Count | Should -Be 0 -Because 'CIS benchmark content is licensed and is not reproduced'
+        }
+    }
+
+    It 'lists the four Maester tests whose ids are built at run time, and judges the one a check holds' {
+        # MT.1024, MT.1033, MT.1034 and MT.1059 name one test for each recommendation, user or health issue Maester finds,
+        # so -Task MaesterData adds them from a hand list in build.ps1 instead of reading them from the tests.
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @{}
+            foreach ($i in @($maester.items)) { $item[$i.id] = $i }
+            foreach ($id in 'MT.1024', 'MT.1033', 'MT.1034', 'MT.1059') { $item.ContainsKey($id) | Should -BeTrue -Because "$id is a Maester 2.3.0 test" }
+            $item['MT.1059'].checks | Should -Be @('HY-034') -Because 'Maester fails a Defender for Identity health issue that is open, and so does HY-034'
+            $item['MT.1033'].reason | Should -Be 'planned' -Because 'CA-001 judges the policies, and an excluded member under its limit still passes it'
+            $item['MT.1034'].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester fails any policy that applies to an emergency account'
+            $item['MT.1024'].reason | Should -Be 'planned'
+        }
+    }
+
+    It 'names, for an Active Directory figure Maester only shows, the check that judges it, and does not call a test that fails a figure' {
+        # A Maester Active Directory test that reads a figure passes whenever the figure can be read, so no check fails
+        # with it and it cannot be covered. Where a hybrid check judges that figure, the note says which.
+        InModuleScope TenantKeep.Posture {
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @{}
+            foreach ($i in @($maester.items)) { $item[$i.id] = $i }
+            $judged = @{ 'AD-DOM-02' = 'HY-016'; 'AD-DOM-01' = 'HY-021'; 'AD-FOR-01' = 'HY-021'; 'AD-DOM-03' = 'HY-022'; 'AD-DC-07' = 'HY-022'; 'AD-DC-08' = 'HY-022'; 'AD-FOR-04' = 'HY-023'; 'AD-CFG-05' = 'HY-023'; 'AD-PWDPOL-02' = 'HY-031'; 'AD-PWDPOL-03' = 'HY-025'; 'AD-PWDPOL-05' = 'HY-025'; 'AD-PWDPOL-07' = 'HY-025'; 'AD-USER-02' = 'HY-024'; 'AD-USER-03' = 'HY-026'; 'AD-USER-07' = 'HY-019'; 'AD-USER-14' = 'HY-018'; 'AD-USER-23' = 'HY-015' }
+            foreach ($id in @($judged.get_Keys())) {
+                $item[$id].reason | Should -Be 'outOfScope' -Because "Maester's $id passes whenever its figure can be read"
+                $item[$id].note | Should -Match "passes whenever the figure can be read.*\b$($judged[$id]) judges the figure" -Because "the note on $id says which check judges the figure"
+            }
+            # These Group Policy tests fail on a count above zero, whatever their titles say, so they are not figures.
+            foreach ($id in 'AD-GPOREP-03', 'AD-GPOREP-04', 'AD-GPOREP-05', 'AD-GPOREP-06', 'AD-GPOREP-07', 'AD-GPOREP-08', 'AD-GPOREP-09') {
+                $item[$id].reason | Should -Be 'planned' -Because "the permissions on Group Policy objects are not collected ($id)"
+                $item[$id].note | Should -Match '^Maester fails the test on '
+            }
+            $item['AD-GPOL-04'].reason | Should -Be 'outOfScope'
+            $item['AD-GPOL-04'].note | Should -Match '^Maester fails the test on any enforced Group Policy link'
+            foreach ($n in 1113..1122) { $item["MT.$n"].note | Should -Match 'Dataverse' -Because "MT.$n, a Copilot Studio test, waits on the agents' records in each environment, not on a permission" }
+        }
+    }
+
+    It 'holds each Maester test found weak in the second review to a check that fails with it, or marks it planned' {
+        # The second pre-release review (F4, B4) found these filed under a check with a lower bar than the test. Each
+        # is now either covered with a violation fixture below, so its checks are shown to fail with it, or planned
+        # with a note saying what the check does not judge.
+        $fixtures = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations' 'maester'
+        InModuleScope TenantKeep.Posture -Parameters @{ Fixtures = $fixtures } {
+            param($Fixtures)
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $weak = 'MT.1011', 'MT.1005', 'MT.1009', 'MT.1010', 'MT.1014', 'MT.1002', 'MT.1027', 'MT.1028', 'MT.1050', 'MT.1051', 'EIDSCA.AP04', 'EIDSCA.AP07', 'EIDSCA.AS04', 'EIDSCA.AV01', 'ORCA.104', 'ORCA.107', 'ORCA.124', 'MT.1176'
+            foreach ($id in $weak) {
+                $item = @($maester.items | Where-Object { $_.id -eq $id })[0]
+                $fixture = Test-Path -LiteralPath (Join-Path $Fixtures "$id.json")
+                ($item.reason -eq 'planned' -or ($item.checks.Count -gt 0 -and $fixture)) | Should -BeTrue -Because "$id is covered only with a violation fixture, and otherwise planned with a note"
+            }
+            @($maester.items | Where-Object { $_.id -eq 'MT.1176' })[0].reason | Should -Be 'planned' -Because 'CP-001 judges the audit log, not retention for the Copilot location'
+            @($maester.items | Where-Object { $_.id -eq 'ORCA.124' })[0].checks | Should -Be @('EM-037') -Because 'ORCA passes Dynamic Delivery as EM-037 does, and fails an action such as Allow'
         }
     }
 
@@ -125,5 +198,122 @@ Describe 'Public references the catalog is measured against' {
             '{ "name": "x", "items": [] }' | Set-Content (Join-Path $dir 'references' 'x.json')
             { Import-PostureCheckCatalog -Path $dir } | Should -Throw '*needs name, items and checkKeys*'
         }
+    }
+}
+
+Describe 'A covered reference item fails its checks when it fails' {
+    # "Covered" means more than a check naming the item: break the item on purpose in the demo tenant's evidence and
+    # every check that names it fails. Each covered CISA SCuBA policy has a violation fixture, and so does each
+    # Maester test that has one so far. A fixture is the smallest change that breaks the item, made to a base that
+    # first brings the demo tenant up to every item (tests/Fixtures/ReferenceViolationFixture.ps1).
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationFixture.ps1')
+        $script:FixtureRoot = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
+        $script:FixtureBaseline = @{ 'cisa-scuba' = 'cisa-scuba'; maester = 'standard' }
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+        $catalog = InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog }
+        $script:CheckDomain = @{}
+        foreach ($c in @($catalog.checks)) { $script:CheckDomain[[string]$c['id']] = [string]$c['domain'] }
+        $script:Coverage = InModuleScope TenantKeep.Posture -Parameters @{ Catalog = $catalog } { param($Catalog) Get-PostureReferenceCoverage -Catalog $Catalog }
+
+        # One base run folder per reference: the demo tenant, then the reference's base.json.
+        $script:BaseRun = @{}
+        foreach ($name in @($script:FixtureBaseline.get_Keys())) {
+            $basePath = Join-Path $script:FixtureRoot $name 'base.json'
+            if (-not (Test-Path -LiteralPath $basePath)) { continue }
+            $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive "base-$name")
+            Set-ReferenceViolationEdit -RunFolder $made.Path -Fixture (Read-ReferenceViolationFixture -Path $basePath) -Name "$name/base.json" -Confirm:$false
+            $script:BaseRun[$name] = $made.Path
+        }
+        $script:Evaluate = {
+            param([string] $Run, [string] $Reference, [string[]] $Checks)
+            $domains = @($Checks | ForEach-Object { $script:CheckDomain[$_] } | Sort-Object -Unique)
+            $out = Invoke-PostureChecks -Evidence (Join-Path $Run 'evidence') -ProfilePath (Join-Path $Run 'client' 'profile.json') -Baseline $script:FixtureBaseline[$Reference] -Domain $domains -OutputPath (Join-Path $Run 'logs') -PassThru
+            $status = @{}
+            foreach ($r in @($out.results)) { $status[[string]$r['id']] = $r }
+            $status
+        }
+    }
+
+    AfterAll {
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+    }
+
+    It 'has a fixture only for an item a check covers' {
+        $known = @{}
+        foreach ($reference in @($script:Coverage)) { foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) { $known["$($reference.name)/$($item.id)"] = $true } }
+        $stray = @(Get-ChildItem -LiteralPath $script:FixtureRoot -Recurse -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object { "$($_.Directory.Name)/$($_.BaseName)" } | Where-Object { -not $known.ContainsKey($_) })
+        $stray | Should -BeNullOrEmpty -Because 'a fixture for an item no check names any more, or for a reference this test does not run, tests nothing'
+    }
+
+    It 'starts from a base where every check a fixture judges passes' {
+        foreach ($name in @($script:BaseRun.get_Keys())) {
+            $judged = @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot $name) -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object {
+                    $id = $_.BaseName
+                    @(@($script:Coverage | Where-Object { $_.name -eq $name })[0].items | Where-Object { $_.id -eq $id })[0].checks
+                } | Sort-Object -Unique)
+            $status = & $script:Evaluate $script:BaseRun[$name] $name $judged
+            $notPassing = @($judged | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'pass' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']): $($status[$_]['reason'])" } else { 'not in the baseline' })" })
+            $notPassing | Should -BeNullOrEmpty -Because "$name/base.json brings the demo tenant up to every item, so that a fixture's fail is its own doing"
+        }
+    }
+
+    It 'fails <CheckList> when <Reference> <Id> is broken' -ForEach $script:ViolationCases {
+        Test-Path -LiteralPath $File | Should -BeTrue -Because "a covered item has a violation fixture: tests/Fixtures/reference-violations/$Reference/$Id.json"
+        $script:BaseRun.ContainsKey($Reference) | Should -BeTrue -Because "the fixtures of $Reference start from tests/Fixtures/reference-violations/$Reference/base.json"
+        $fixture = Read-ReferenceViolationFixture -Path $File
+        [string]$fixture['item'] | Should -Be $Id
+        $run = Join-Path $TestDrive "$Reference-$Id"
+        Copy-Item -LiteralPath $script:BaseRun[$Reference] -Destination $run -Recurse
+        Set-ReferenceViolationEdit -RunFolder $run -Fixture $fixture -Name "$Reference/$Id.json" -Confirm:$false
+        $status = & $script:Evaluate $run $Reference $Checks
+        $notFailing = @($Checks | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'fail' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']) $($status[$_]['reason'])".Trim() } else { 'not in the baseline' })" })
+        $notFailing | Should -BeNullOrEmpty -Because "$($fixture['breaks']) A check that names $Id and still passes holds a lower bar than the item"
+    }
+
+    It 'keeps the Maester tests with a fixture at or above the floor' {
+        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 6 -Because 'the number only rises: MT.1002, MT.1009, MT.1010, ORCA.104, ORCA.107 and ORCA.124 have theirs, the rest follow over the next releases'
+    }
+}
+
+Describe 'The violation fixture helper' {
+    # An edit that changes nothing would let a fixture pass without breaking what it says it breaks, so the helper
+    # refuses every edit that does not find what it changes.
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationFixture.ps1')
+        $script:Run = Join-Path $TestDrive 'helper'
+        $script:Reset = {
+            New-Item -ItemType Directory -Path (Join-Path $script:Run 'evidence') -Force | Out-Null
+            '{ "policy": { "state": "on" }, "rows": [ { "name": "a", "on": true }, { "name": "b", "on": false } ] }' | Set-Content (Join-Path $script:Run 'evidence' 'x.json')
+        }
+        $script:Edit = { param([hashtable] $Edit) Set-ReferenceViolationEdit -RunFolder $script:Run -Fixture @{ edits = @($Edit) } -Name 'test' -Confirm:$false }
+        $script:Read = { Get-Content -Raw (Join-Path $script:Run 'evidence' 'x.json') | ConvertFrom-Json -AsHashtable }
+    }
+
+    It 'refuses to set a key that is not there unless the edit says add, and to remove one that is not there' {
+        & $script:Reset
+        { & $script:Edit @{ file = 'evidence/x.json'; path = @('policy', 'stat'); set = 'off' } } | Should -Throw "*'stat' is not there to set*"
+        { & $script:Edit @{ file = 'evidence/x.json'; path = @('policy', 'gone'); remove = $true } } | Should -Throw "*'gone' is not there to change*"
+        { & $script:Edit @{ file = 'evidence/x.json'; path = @('policy', 'stat'); append = 1 } } | Should -Throw "*'stat' is not there*"
+        (& $script:Read).policy.Contains('stat') | Should -BeFalse
+        & $script:Edit @{ file = 'evidence/x.json'; path = @('policy', 'mode'); set = 'strict'; add = $true }
+        (& $script:Read).policy.mode | Should -Be 'strict'
+    }
+
+    It 'refuses a path that matches nothing, and a file the run does not have' {
+        & $script:Reset
+        { & $script:Edit @{ file = 'evidence/x.json'; path = @('rows', @{ name = 'c' }, 'on'); set = $true } } | Should -Throw '*nothing matches*'
+        { & $script:Edit @{ file = 'evidence/x.json'; path = @('rows', 5, 'on'); set = $true } } | Should -Throw '*no element 5*'
+        { & $script:Edit @{ file = 'evidence/y.json'; path = @('a'); set = 1 } } | Should -Throw '*not in the run folder*'
+    }
+
+    It 'sets, appends and removes what it finds' {
+        & $script:Reset
+        & $script:Edit @{ file = 'evidence/x.json'; path = @('rows', '*', 'on'); set = $false }
+        & $script:Edit @{ file = 'evidence/x.json'; path = @('rows'); append = @{ name = 'c'; on = $true } }
+        & $script:Edit @{ file = 'evidence/x.json'; path = @('rows', @{ name = 'a' }); remove = $true }
+        $x = & $script:Read
+        @($x.rows | ForEach-Object { $_.name }) | Should -Be @('b', 'c')
+        @($x.rows | ForEach-Object { $_.on }) | Should -Be @($false, $true)
     }
 }

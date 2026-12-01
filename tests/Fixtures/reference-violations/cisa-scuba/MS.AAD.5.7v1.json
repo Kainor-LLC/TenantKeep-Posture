@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.5.7v1",
+  "breaks": "Application certificates may live two years.",
+  "edits": [
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "applicationRestrictions",
+        "keyCredentials",
+        0,
+        "maxLifetime"
+      ],
+      "set": "P730D"
+    }
+  ]
+}

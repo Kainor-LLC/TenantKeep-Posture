@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.7.7v1",
+  "breaks": "Making someone eligible for Global Administrator alerts only the default recipients.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "EligibleAlertOtherRecipients"
+      ],
+      "set": 0
+    }
+  ]
+}

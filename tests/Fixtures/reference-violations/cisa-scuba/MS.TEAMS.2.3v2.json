@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.2.3v2",
+  "breaks": "People here may start a chat with personal Teams accounts.",
+  "edits": [
+    {
+      "file": "evidence/teams-federation.json",
+      "path": [
+        "AllowTeamsConsumer"
+      ],
+      "set": true
+    }
+  ]
+}

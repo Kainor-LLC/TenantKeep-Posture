@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.4.2v1",
+  "breaks": "The DMARC policy quarantines and does not reject.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        {
+          "Domain": "fernquill.example"
+        },
+        "DMARC"
+      ],
+      "set": "v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc@fernquill.example; ruf=mailto:dmarc@fernquill.example"
+    }
+  ]
+}

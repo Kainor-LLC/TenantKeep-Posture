@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.3.4v1",
+  "breaks": "The DLP rule that blocks tells nobody why.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-rules.json",
+      "path": [
+        {
+          "Name": "High volume of financial data"
+        },
+        "NotifyUser"
+      ],
+      "set": []
+    }
+  ]
+}

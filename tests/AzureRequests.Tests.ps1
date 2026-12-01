@@ -41,6 +41,27 @@ Describe 'Azure requests under load' {
         $script:AzCalls | Should -Be 1
     }
 
+    It 'carries the status and Azure''s error code on a refusal, apart from the text that names the request' {
+        # A subscription id holding the digits 404 must not make a refusal read as "not found".
+        $script:AzCalls = 0
+        $script:AzAnswer = { param($n) [pscustomobject]@{ StatusCode = 403; Content = '{"error":{"code":"AuthorizationFailed","message":"The client 4040aaaa does not have authorization"}}' } }
+        $e = $null
+        try { InModuleScope TenantKeep.Posture { Invoke-PostureAzureRequest -Path '/subscriptions/1404a5e0-0000-4000-8000-000000000404/providers/Microsoft.Authorization/classicAdministrators?api-version=2015-06-01' } } catch { $e = $_.Exception }
+        $e | Should -Not -BeNullOrEmpty
+        $e.Message | Should -BeLike 'GET /subscriptions/1404a5e0-*/classicAdministrators?api-version=2015-06-01 returned 403: *AuthorizationFailed*'
+        $e.Data['StatusCode'] | Should -Be 403
+        $e.Data['ErrorCode'] | Should -Be 'AuthorizationFailed'
+    }
+
+    It 'leaves the error code unknown when the answer is not Azure''s error shape' {
+        $script:AzCalls = 0
+        $script:AzAnswer = { param($n) [pscustomobject]@{ StatusCode = 404; Content = 'Not Found' } }
+        $e = $null
+        try { InModuleScope TenantKeep.Posture { Invoke-PostureAzureRequest -Path '/subscriptions/s/x?api-version=1' } } catch { $e = $_.Exception }
+        $e.Data['StatusCode'] | Should -Be 404
+        $e.Data['ErrorCode'] | Should -BeNullOrEmpty
+    }
+
     It 'pages Resource Graph by position when a full page comes with no token' {
         $script:GraphAsked = [System.Collections.Generic.List[object]]::new()
         $script:GraphAnswer = { param($skip) if (-not $skip) { @{ id = 1 }, @{ id = 2 } } elseif ($skip -eq 2) { @{ id = 3 }, @{ id = 4 } } else { , @(@{ id = 5 }) } }

@@ -22,6 +22,10 @@ function Invoke-PostureCheckEvaluation {
         keeps a fail, saying it was judged on part of the data, and has no answer where it would pass. "Needs" is the
         evidence contract's: a file in evidence that is not optional, or the only files of an any-of group there.
 
+        A provider that has a plain reason for a pass or a fail, on data it read whole (a setting whose meaning
+        Microsoft says can differ by organisation, a count that is a floor), gives it in reasons[<check id>]. It
+        becomes the reason of the result, before any note on part of the data, and Run Health does not list it.
+
         Coverage: a provider that judged a check on part of the data (the collector read 200 of 1,500 subscriptions)
         says so in notes[<check id>], which becomes the reason of a pass or fail; when nothing failed in the part it
         saw, it names the check in notEvaluated instead. A provider that cannot tell which of the two it is (it
@@ -31,6 +35,13 @@ function Invoke-PostureCheckEvaluation {
         list gives the true number in affectedCounts[<affected key>]: affectedCount is that number, and
         affectedListed how many rows the result carries.
         Threshold precedence: catalog default, then profile.thresholds by key, then baseline.thresholds[check id].
+        A target the organisation chooses (a share of devices, a count of Linux machines) has no value in the catalog:
+        any default would pass every tenant. Until the profile or a baseline sets it, a pass expression that needs
+        it has no answer, and the reason says that no target was set and how to set one. A missing target is not
+        missing evidence, so the reason never says the data is missing.
+
+        A provider that finds nothing for a check to judge (no update ring, no app protection policy for phones)
+        names it in notApplicable[<check id>] with the reason: none of something is not a pass.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -202,10 +213,25 @@ function Invoke-PostureCheckEvaluation {
                 $result.status = 'notEvaluated'; $result.reason = "Read in part: $onPart. Run Health says why; Resume-PostureRun collects it again."; $result; continue
             }
         }
+        # A provider may find nothing for a check to judge: not applicable, with its reason. Only on files that are
+        # there and whole: "none" in a file that is missing or was read in part is not known to be none.
+        if ($gap.partial.Count -eq 0 -and $df.Contains('notApplicable') -and $df['notApplicable'] -and $df['notApplicable'].Contains($id)) {
+            $result.status = 'notApplicable'; $result.reason = [string]$df['notApplicable'][$id]; $result; continue
+        }
         try {
             $passed = Invoke-PostureExpression -Expression ([string]$c['pass']) -Context @{ facts = $df['facts']; thresholds = $thresholds }
         }
         catch {
+            # A target nobody set: the expression met a threshold with no value. That is a choice still to make, not
+            # data that is missing.
+            if ($_.Exception.Message -match '^thresholds\.([A-Za-z0-9_]+) has no value') {
+                $key = $Matches[1]
+                $labels = $(if ($Catalog.Contains('labels') -and $Catalog['labels'] -and $Catalog['labels']['thresholds']) { $Catalog['labels']['thresholds'] } else { @{} })
+                $named = $(if ($labels.Contains($key)) { "the target ($([string]$labels[$key]))" } else { "the target $key" })
+                $result.status = 'notEvaluated'
+                $result.reason = "No target set: this check compares with $named, which is for the organisation to choose, and neither the profile nor the baseline sets it. Add ""$key"": <your target> under thresholds in profile.json, or under $id in the thresholds of a baseline."
+                $result; continue
+            }
             # A fact with no value, or not there at all: say which of the check's files are absent, when any is. With
             # every file there the cause is not known here (a property not in a file, a lookup that failed, a run from
             # an older version), so the sentence names none.
@@ -224,19 +250,26 @@ function Invoke-PostureCheckEvaluation {
         # Affected objects the provider counted and did not list: no exception can be matched against them.
         $unlisted = [Math]::Max(0, $declared - $listedBefore)
         $result.status = if ($passed) { 'pass' } else { 'fail' }
-        # Judged on part of the data: the provider says how much.
-        if ($df.Contains('notes') -and $df['notes'] -and $df['notes'].Contains($id)) { $result.reason = [string]$df['notes'][$id]; $result.judgedOnPart = $result.reason }
+        # A plain reason for the answer (reasons[<id>]): why it is what it is, on data that was read whole. It is
+        # the result's reason, first, and Run Health does not list it as judged on part (a pass that carries one is
+        # listed under its own heading, since the static page shows a pass by its title only).
+        $plain = $(if ($df.Contains('reasons') -and $df['reasons'] -and $df['reasons'].Contains($id)) { [string]$df['reasons'][$id] } else { '' })
+        $joined = { param([string[]] $Text) $t = (@($Text | Where-Object { $_ }) -join ' '); $(if ($t) { $t } else { $null }) }
+        # Judged on part of the data: the provider says how much (notes[<id>]), and Run Health lists it.
+        $part = $(if ($df.Contains('notes') -and $df['notes'] -and $df['notes'].Contains($id)) { [string]$df['notes'][$id] } else { '' })
+        $result.reason = & $joined $plain, $part
+        $result.judgedOnPart = & $joined $part
         # Judged on part of the data, as the provider declares for this check (partial[<id>] with a note and a
         # noAnswer sentence). What was read and failed is a finding, and says how much was read. What was read and
         # passed is no answer: the part that was not read could hold the gap.
         if ($df.Contains('partial') -and $df['partial'] -and $df['partial'].Contains($id)) {
-            $part = $df['partial'][$id]
-            if ($passed) { $result.status = 'notEvaluated'; $result.reason = [string]$part['noAnswer']; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
-            else { if (-not $result.reason) { $result.reason = [string]$part['note'] }; $result.judgedOnPart = $result.reason }
+            $partDeclared = $df['partial'][$id]
+            if ($passed) { $result.status = 'notEvaluated'; $result.reason = [string]$partDeclared['noAnswer']; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
+            else { if (-not $part) { $part = [string]$partDeclared['note'] }; $result.reason = & $joined $plain, $part; $result.judgedOnPart = & $joined $part }
         }
         # Judged on a file read in part, by a check whose findings stand on part of the data: the same rule.
         if ($onPart -and $result.status -eq 'pass') { $result.status = 'notEvaluated'; $result.reason = "No answer yet: nothing failed in what was read, and $onPart. Resume-PostureRun collects it again."; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
-        elseif ($onPart -and $result.status -eq 'fail') { $result.reason = (@($result.reason, "Judged on part of the data: $onPart.") | Where-Object { $_ }) -join ' '; $result.judgedOnPart = $result.reason }
+        elseif ($onPart -and $result.status -eq 'fail') { $part = & $joined $part, "Judged on part of the data: $onPart."; $result.reason = & $joined $plain, $part; $result.judgedOnPart = $part }
         # The values the pass expression judged, so the report says what was found in this tenant: scalars as they
         # are, a list as its count.
         $observed = [ordered]@{}

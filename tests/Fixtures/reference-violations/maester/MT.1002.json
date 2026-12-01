@@ -1,0 +1,13 @@
+{
+  "item": "MT.1002",
+  "breaks": "The app management policy is off.",
+  "edits": [
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

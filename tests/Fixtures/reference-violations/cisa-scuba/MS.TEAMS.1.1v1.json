@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.1.1v1",
+  "breaks": "Outside participants may take control of a shared screen.",
+  "edits": [
+    {
+      "file": "evidence/teams-meeting-policy-global.json",
+      "path": [
+        "AllowExternalParticipantGiveRequestControl"
+      ],
+      "set": true
+    }
+  ]
+}

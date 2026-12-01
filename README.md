@@ -16,7 +16,7 @@ runs. Next: the Marketplace listing, the trial licence on first run.
 
 ## Use
 
-Two lines. The sign-in is delegated and read-only. Azure, Teams and Power Platform are read through a second app with a sign-in of its own, because Microsoft offers no read-only permission for them, and Purview opens one more window.
+Two lines. Every sign-in is delegated, and the module only reads. Azure, Teams and Power Platform are read through a second app with a sign-in of its own, because Microsoft offers no read-only permission for them. Exchange and Purview sign in through Microsoft's Exchange module, which may open one more window, and two Teams app settings need the Teams module's own sign-in, made only when asked for (docs/guide.md).
 
 ```powershell
 Install-PSResource TenantKeep.Posture -Prerelease   # or Install-Module TenantKeep.Posture -AllowPrerelease; from a clone: Import-Module ./TenantKeep.Posture

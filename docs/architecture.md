@@ -62,10 +62,10 @@ decisions; `(verify)` marks what has not been proven live yet.
 
 ## Identities and permissions
 
-- **Local runs** use the signed-in admin's delegated permissions through the TenantKeep app: every token is
-  that admin's and goes no further than their roles. Global Reader covers most reads; Exchange needs View-Only
-  Organization Management, SharePoint the SharePoint Administrator role, Purview a compliance read role, Azure Reader
-  and Security Reader. The app itself has no credentials, so there is nothing in it to steal; what Kainor controls is
+- **Local runs** use the signed-in admin's delegated permissions through the TenantKeep app, and through the other
+  sign-ins docs/security-review.md lists: every token is that admin's and goes no further than their roles. Global
+  Reader covers most reads, Exchange included (View-Only Organization Management also works there); SharePoint needs
+  the SharePoint Administrator role, a few Purview reads a Purview role group, Azure Reader and Security Reader. The app itself has no credentials, so there is nothing in it to steal; what Kainor controls is
   its redirect addresses and scope list, published in `app.json` and shown on the consent screen, and the app is
   publisher verified. A customer who wants no third-party app registers their own with the same manifest and passes
   its id to `Connect-PostureSession -ClientId`, or opens each session by hand.

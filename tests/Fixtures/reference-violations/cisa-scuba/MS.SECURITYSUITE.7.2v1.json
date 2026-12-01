@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.7.2v1",
+  "breaks": "Safe Links does not check a link before the message is delivered.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-safelinks.json",
+      "path": [
+        {
+          "Name": "Standard Preset Security Policy"
+        },
+        "ScanUrls"
+      ],
+      "set": false
+    }
+  ]
+}

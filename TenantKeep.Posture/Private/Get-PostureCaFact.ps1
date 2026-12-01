@@ -6,7 +6,8 @@ function Get-PostureCaFact {
     .DESCRIPTION
         Called once per run by the check engine. Returns facts (numbers, booleans, lists) that the checks/ca.json pass
         expressions compare against thresholds, plus the affected-object lists behind them. Thresholds read:
-        maxExclusionGroupMembers, reportOnlyMaxDays, disabledMaxDays, namePattern. Profile read: breakGlass (UPNs or
+        maxExclusionGroupMembers, reportOnlyMaxDays, disabledMaxDays, namePattern, registrationControl,
+        maxGuestSessionHours, adminRoleList, riskPolicyControl, compliantDeviceScope. Profile read: breakGlass (UPNs or
         display names), platforms, thresholds.namePattern.
     #>
     [CmdletBinding()]
@@ -47,7 +48,7 @@ function Get-PostureCaFact {
     if ($vague.Count -gt 0 -or $locationsVague.Count -gt 0 -or $scopeVague.Count -gt 0 -or -not (Test-PostureRowValue $snap.Metadata 'timestampUtc')) {
         return @{ available = $false; reason = 'A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
     }
-    $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24 }
+    $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24; adminRoleList = 'microsoft'; riskPolicyControl = 'any'; compliantDeviceScope = 'office365Desktop' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     $namePattern = $t.namePattern
     if (-not $namePattern -and $OrgProfile.Contains('thresholds') -and $OrgProfile.thresholds -and $OrgProfile.thresholds.Contains('namePattern')) { $namePattern = $OrgProfile.thresholds.namePattern }
@@ -94,12 +95,21 @@ function Get-PostureCaFact {
     $affected = [ordered]@{}
     $notEvaluated = @{}
 
-    # CA-001 legacy auth
-    $legacyBlock = @($enabled | Where-Object { (& $blocks $_) -and (& $legacyOnly $_) -and (& $allUsers $_) })
-    $facts.legacyAuthBlockPolicies = @($legacyBlock | Where-Object { (& $groupsNarrow $_) -and @(& $unreadIn $_).Count -eq 0 }).Count
-    $affected.legacyAuthBroadExclusions = @($legacyBlock | Where-Object { -not (& $groupsNarrow $_) } | ForEach-Object { & $label $_ 'blocks legacy auth but excludes a group over the threshold' })
+    # CA-001 legacy auth: both legacy client types, Exchange ActiveSync and Other clients, blocked for all users and
+    # all cloud apps, by one policy or two. A block on one type leaves the other signing in with a password alone,
+    # which is what Maester's MT.1009 (other clients) and MT.1010 (Exchange ActiveSync) each fail (verify that both
+    # also ask for all cloud apps, as the remediation does).
+    $legacyTypes = @{ exchangeActiveSync = 'Exchange ActiveSync clients'; other = 'Other clients' }
+    $legacyBlock = @($enabled | Where-Object { (& $blocks $_) -and (& $legacyOnly $_) -and (& $allUsers $_) -and (& $allApps $_) })
+    $legacyCounted = @($legacyBlock | Where-Object { (& $groupsNarrow $_) -and @(& $unreadIn $_).Count -eq 0 })
+    $facts.legacyAuthBlockPolicies = $legacyCounted.Count
+    $legacyOpen = @($legacyTypes.get_Keys() | Where-Object { $type = $_; @($legacyCounted | Where-Object { @($_.conditions.clientAppTypes) -contains $type }).Count -eq 0 } | Sort-Object)
+    $facts.legacyAuthClientTypesOpen = $legacyOpen.Count
+    $affected.legacyAuthGaps = @(@($legacyOpen | ForEach-Object { [ordered]@{ name = $legacyTypes[$_]; detail = 'no enabled policy blocks this legacy client type for all users and all cloud apps' } }) +
+        @($legacyBlock | Where-Object { -not (& $groupsNarrow $_) } | ForEach-Object { & $label $_ 'blocks legacy auth but excludes a group over the threshold' }))
     $legacyUnknown = @($legacyBlock | Where-Object { (& $groupsNarrow $_) -and @(& $unreadIn $_).Count -gt 0 })
-    if ($facts.legacyAuthBlockPolicies -eq 0 -and $legacyUnknown.Count -gt 0) {
+    $unknownTypes = @($legacyUnknown | ForEach-Object { @($_.conditions.clientAppTypes) })
+    if ($legacyOpen.Count -gt 0 -and @($legacyOpen | Where-Object { $_ -notin $unknownTypes }).Count -eq 0) {
         $names = @($legacyUnknown | ForEach-Object { & $unreadIn $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
         $notEvaluated['CA-001'] = "Legacy authentication is blocked by $($legacyUnknown.Count) policy(ies) that exclude a group whose members could not be read ($($names -join ', ')), so whether the exclusions stay under the threshold is not known. $again"
     }
@@ -109,10 +119,12 @@ function Get-PostureCaFact {
     $facts.mfaAllUsersPolicies = @($mfaAll | Where-Object { & $breakGlassOnly $_ }).Count
     $affected.mfaAllUsersWithExtraExclusions = @($mfaAll | Where-Object { -not (& $breakGlassOnly $_) } | ForEach-Object { & $label $_ "excludes more than break-glass: $(@(@($_.assignments.excludeUsers) + @($_.assignments.excludeGroups) + @($_.assignments.excludeRoles) | Where-Object { -not (& $isBreakGlass $_) } | ForEach-Object { $_.name }) -join ', ')" })
 
-    # CA-003 phishing-resistant for admin roles (verify: Microsoft's recommended 14 roles)
-    $adminRoles = @('Global Administrator', 'Application Administrator', 'Authentication Administrator', 'Billing Administrator', 'Cloud Application Administrator',
-        'Conditional Access Administrator', 'Exchange Administrator', 'Helpdesk Administrator', 'Password Administrator', 'Privileged Authentication Administrator',
-        'Privileged Role Administrator', 'Security Administrator', 'SharePoint Administrator', 'User Administrator')
+    # CA-003 phishing-resistant for admin roles (verify: Microsoft's recommended 14 roles). thresholds.adminRoleList
+    # 'microsoft' (the default) is those fourteen; 'microsoftAndCisa' adds Hybrid Identity Administrator, which CISA's
+    # baseline names among its eight highly privileged roles (MS.AAD.3.6). The other seven are in Microsoft's list.
+    $adminRoles = @(@('Global Administrator', 'Application Administrator', 'Authentication Administrator', 'Billing Administrator', 'Cloud Application Administrator',
+            'Conditional Access Administrator', 'Exchange Administrator', 'Helpdesk Administrator', 'Password Administrator', 'Privileged Authentication Administrator',
+            'Privileged Role Administrator', 'Security Administrator', 'SharePoint Administrator', 'User Administrator') + @($(if ([string]$t.adminRoleList -eq 'microsoftAndCisa') { 'Hybrid Identity Administrator' })))
     $phish = @($enabled | Where-Object { (& $mfaLevel $_) -ge 3 -and (& $allApps $_) })
     $coveredRoles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($p in $phish) {
@@ -123,18 +135,39 @@ function Get-PostureCaFact {
     $facts.adminRolesPhishingResistant = @($adminRoles | Where-Object { $coveredRoles.Contains($_) }).Count
     $affected.adminRolesWithoutPhishingResistant = @($adminRoles | Where-Object { -not $coveredRoles.Contains($_) } | ForEach-Object { [ordered]@{ name = $_; detail = 'no enabled policy requires phishing-resistant MFA for this role' } })
 
-    # CA-004 risk policies
-    $facts.signInRiskPolicies = @($enabled | Where-Object { @($_.conditions.signInRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_)) }).Count
-    $facts.userRiskPolicies = @($enabled | Where-Object { @($_.conditions.userRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_) -or @($_.grant.builtInControls) -contains 'passwordChange') }).Count
+    # CA-004 risk policies. thresholds.riskPolicyControl 'any' (the default) counts a policy on either risk that asks
+    # for MFA, a password change (user risk) or blocks, at any level. 'blockHigh' (CISA's baseline, MS.AAD.2.1 and
+    # 2.3) counts only a policy that blocks high risk for all users and all apps, with nobody left out but
+    # break-glass, and one risk to a policy: a policy with both conditions applies only when both are met.
+    if ([string]$t.riskPolicyControl -eq 'blockHigh') {
+        $blocksHigh = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $blocks $p) -and (& $allUsers $p) -and (& $allApps $p) -and (& $breakGlassOnly $p) }
+        $facts.signInRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'signInRiskLevels' 'userRiskLevels' }).Count
+        $facts.userRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'userRiskLevels' 'signInRiskLevels' }).Count
+    }
+    else {
+        $facts.signInRiskPolicies = @($enabled | Where-Object { @($_.conditions.signInRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_)) }).Count
+        $facts.userRiskPolicies = @($enabled | Where-Object { @($_.conditions.userRiskLevels).Count -gt 0 -and ((& $mfaLevel $_) -ge 1 -or (& $blocks $_) -or @($_.grant.builtInControls) -contains 'passwordChange') }).Count
+    }
 
-    # CA-005 device compliance for Office 365 on the desktop platforms in scope
-    $platformsInScope = @($OrgProfile['platforms'] | Where-Object { $_ -in @('windows', 'macOS') })
+    # CA-032: phishing-resistant MFA for every user (CISA's MS.AAD.3.1): an enabled policy for all users and all apps
+    # that asks for the Phishing-resistant MFA strength, or one as strong, with nobody left out but break-glass.
+    $phishAll = @($enabled | Where-Object { (& $allUsers $_) -and (& $allApps $_) -and (& $mfaLevel $_) -ge 3 })
+    $facts.phishingResistantAllUsersPolicies = @($phishAll | Where-Object { & $breakGlassOnly $_ }).Count
+    $affected.phishingResistantAllUsersWithExclusions = @($phishAll | Where-Object { -not (& $breakGlassOnly $_) } | ForEach-Object { & $label $_ "excludes more than break-glass: $(@(@($_.assignments.excludeUsers) + @($_.assignments.excludeGroups) + @($_.assignments.excludeRoles) | Where-Object { -not (& $isBreakGlass $_) } | ForEach-Object { $_.name }) -join ', ')" })
+
+    # CA-005 device compliance for Office 365 on the desktop platforms in scope. thresholds.compliantDeviceScope
+    # 'office365Desktop' (the default) asks for Office 365 on Windows and macOS; 'allAppsAllPlatforms' (CISA's
+    # baseline, MS.AAD.3.7: managed devices required for authentication) for every cloud app on every platform, one
+    # requirement named 'all platforms', which a policy that leaves a platform out does not meet.
+    $everywhere = [string]$t.compliantDeviceScope -eq 'allAppsAllPlatforms'
+    if ($everywhere) { $platformsInScope = @('all platforms') }
+    else { $platformsInScope = @($OrgProfile['platforms'] | Where-Object { $_ -in @('windows', 'macOS') }) }
     if ($platformsInScope.Count -eq 0) { $platformsInScope = @('windows', 'macOS') }
-    $compliance = @($enabled | Where-Object { @($_.grant.builtInControls | Where-Object { $_ -in @('compliantDevice', 'domainJoinedDevice') }).Count -gt 0 -and (& $office365OrAll $_) -and (& $allUsers $_) })
-    $coveredPlatforms = @($platformsInScope | Where-Object { $plat = $_; @($compliance | Where-Object { @($_.conditions.includePlatforms).Count -eq 0 -or @($_.conditions.includePlatforms) -contains 'all' -or @($_.conditions.includePlatforms) -contains $plat }).Count -gt 0 })
+    $compliance = @($enabled | Where-Object { @($_.grant.builtInControls | Where-Object { $_ -in @('compliantDevice', 'domainJoinedDevice') }).Count -gt 0 -and $(if ($everywhere) { & $allApps $_ } else { & $office365OrAll $_ }) -and (& $allUsers $_) })
+    $coveredPlatforms = @($platformsInScope | Where-Object { $plat = $_; @($compliance | Where-Object { @($_.conditions.includePlatforms).Count -eq 0 -or @($_.conditions.includePlatforms) -contains 'all' -or (-not $everywhere -and @($_.conditions.includePlatforms) -contains $plat) } | Where-Object { -not $everywhere -or @($_.conditions.excludePlatforms | Where-Object { $_ }).Count -eq 0 }).Count -gt 0 })
     $facts.devicePlatformsRequired = $platformsInScope.Count
     $facts.devicePlatformsWithCompliance = $coveredPlatforms.Count
-    $affected.devicePlatformsWithoutCompliance = @($platformsInScope | Where-Object { $_ -notin $coveredPlatforms } | ForEach-Object { [ordered]@{ name = $_; detail = 'no enabled policy requires a compliant device for Office 365 on this platform' } })
+    $affected.devicePlatformsWithoutCompliance = @($platformsInScope | Where-Object { $_ -notin $coveredPlatforms } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($everywhere) { 'no enabled policy requires a compliant or hybrid joined device for every cloud app on every platform' } else { 'no enabled policy requires a compliant device for Office 365 on this platform' }) } })
 
     # CA-006, CA-014 pileups from the model's health flags
     $affected.reportOnlyOverThreshold = @($policies | Where-Object { $_.healthFlags | Where-Object { $_.code -eq 'reportOnlyAge' } } | ForEach-Object { & $label $_ (($_.healthFlags | Where-Object { $_.code -eq 'reportOnlyAge' }).message) })
@@ -177,8 +210,8 @@ function Get-PostureCaFact {
             $_.session.persistentBrowser -and (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -and (Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never'
         }).Count
 
-    # CA-010 token protection
-    $facts.tokenProtectionPolicies = @($policies | Where-Object { $_.state -in @('enabled', 'reportOnly') -and $_.session.secureSignInSession -and (Get-PostureValue $_.session.secureSignInSession 'isEnabled' -AbsentIsAnswer) }).Count
+    # CA-010 token protection, in a policy that is enforced: one in report-only binds no token.
+    $facts.tokenProtectionPolicies = @($enabled | Where-Object { $_.session.secureSignInSession -and (Get-PostureValue $_.session.secureSignInSession 'isEnabled' -AbsentIsAnswer) }).Count
 
     # CA-011 Microsoft-managed policies
     $managed = @($policies | Where-Object { $_.name -like 'Microsoft-managed:*' })
@@ -317,15 +350,38 @@ function Get-PostureCaFact {
     # risky; another holds them to the networks they are known to call from.
     $forWorkloads = @($rawOn | Where-Object { (& $hasAny $_ 'conditions.clientApplications.includeServicePrincipals') -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' })
     $facts.workloadRiskPolicies = @($forWorkloads | Where-Object { & $hasAny $_ 'conditions.servicePrincipalRiskLevels' }).Count
-    $facts.workloadLocationPolicies = @($forWorkloads | Where-Object { (& $hasAny $_ 'conditions.locations.includeLocations') -or (& $hasAny $_ 'conditions.locations.excludeLocations') }).Count
+    # CA-027 counts a policy that holds them to named networks: it blocks every location and leaves out the named
+    # ones (or the trusted ones). A block on a named place, a country say, leaves every other network open.
+    $facts.workloadLocationPolicies = @($forWorkloads | Where-Object { @(Get-PostureValue $_ 'conditions.locations.includeLocations' -AbsentIsAnswer) -contains 'All' -and (& $hasAny $_ 'conditions.locations.excludeLocations') }).Count
     # CA-029: phones and tablets reach the organisation's data only through apps under an app protection policy. One
     # policy with no platform condition covers both; otherwise iOS and Android each need to be named by a policy.
-    $protectedApps = @($rawOn | Where-Object { @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'compliantApplication' })
+    # The control has to be required: offered with OR beside a control that lets any app in (MFA, an authentication
+    # strength, terms of use, the retired approved client app grant) it is a choice the person can skip. Beside a
+    # compliant device it is not: that phone is managed by the organisation. Nor beside a hybrid joined device,
+    # which a phone cannot be. With one control the operator decides
+    # nothing; with more and no operator in the snapshot the policy could be either, and has no answer.
+    $asking = @($rawOn | Where-Object { @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'compliantApplication' })
+    $required = {
+        param($policy)
+        $controls = @(Get-PostureValue $policy 'grantControls.builtInControls' -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        # Not there is not asked for (as for the built-in controls above).
+        $weaker = @($controls | Where-Object { $_ -notin 'compliantApplication', 'compliantDevice', 'domainJoinedDevice' }) + @('authenticationStrength', 'termsOfUse', 'customAuthenticationFactors' | Where-Object { @(Get-PostureValue $policy "grantControls.$_" -AbsentIsAnswer | Where-Object { $_ }).Count -gt 0 })
+        if ($weaker.Count -eq 0) { return $true }
+        $operator = [string](Get-PostureValue $policy 'grantControls.operator')
+        if (-not $operator) { return $null }
+        return $operator -eq 'AND'
+    }
+    $protectedApps = @($asking | Where-Object { (& $required $_) -eq $true })
+    $undecided = @($asking | Where-Object { $null -eq (& $required $_) })
     $names = { param($policy) @(Get-PostureValue $policy 'conditions.platforms.includePlatforms' -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
-    $covers = { param([string] $platform) @($protectedApps | Where-Object { $n = @(& $names $_); $n.Count -eq 0 -or $n -contains 'all' -or $n -contains $platform }).Count -gt 0 }
+    $coversIn = { param([object[]] $set, [string] $platform) @($set | Where-Object { $n = @(& $names $_); $n.Count -eq 0 -or $n -contains 'all' -or $n -contains $platform }).Count -gt 0 }
     $facts.appProtectionPolicies = $protectedApps.Count
-    $facts.appProtectionForIos = & $covers 'iOS'
-    $facts.appProtectionForAndroid = & $covers 'android'
+    # A platform no policy is known to cover, where one whose operator is not in the snapshot would: unknown.
+    $facts.appProtectionForIos = $(if (& $coversIn $protectedApps 'iOS') { $true } elseif (& $coversIn $undecided 'iOS') { $null } else { $false })
+    $facts.appProtectionForAndroid = $(if (& $coversIn $protectedApps 'android') { $true } elseif (& $coversIn $undecided 'android') { $null } else { $false })
+    if ($facts.appProtectionForIos -ne $false -and $facts.appProtectionForAndroid -ne $false -and ($null -eq $facts.appProtectionForIos -or $null -eq $facts.appProtectionForAndroid)) {
+        $notEvaluated['CA-029'] = "$($undecided.Count) enabled policy(ies) ask for an app protection policy beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+    }
 
     # CA-030 and CA-031: agents under Conditional Access. The conditions that name agents are in the beta form of a
     # policy, which the snapshot above does not carry, so the Entra collector saves the policies that name agents
@@ -338,11 +394,26 @@ function Get-PostureCaFact {
     $agentPolicies = Read-PostureEvidenceFile -Folder $Evidence -Name '10-agent-ca-policies'
     if ($null -ne $agentPolicies) {
         $blocking = @(@($agentPolicies) | Where-Object { $_ -and [string](Get-PostureValue $_ 'State') -eq 'enabled' -and (Get-PostureValue $_ 'Blocks') -eq $true })
-        $facts.agentIdentityBlockPolicies = @($blocking | Where-Object { (Get-PostureValue $_ 'AgentIdentities') -eq $true }).Count
+        # A policy counts for agent identities only when it covers all of them, the approved ones left out at most: one
+        # that names a single agent leaves every other one untouched. A row collected before CoversAllAgentIdentities
+        # was written still counts when AllAgentIdentities says every agent with none left out; otherwise it cannot
+        # say, and when no row is known to count the answer is unknown.
+        $covers = { param($p) $c = Get-PostureValue $p 'CoversAllAgentIdentities'; if ($null -ne $c) { $c -eq $true } elseif ((Get-PostureValue $p 'AllAgentIdentities') -eq $true) { $true } elseif ((Get-PostureValue $p 'AgentIdentities') -eq $true) { $null } else { $false } }
+        $agentCount = {
+            param([string] $Id, $Rows)
+            $known = @($Rows | Where-Object { (& $covers $_) -eq $true }).Count
+            if ($known -gt 0 -or @($Rows | Where-Object { $null -eq (& $covers $_) }).Count -eq 0) { return $known }
+            if ($facts.agentIdentities -ne 0) { $notEvaluated[$Id] = 'A policy that names agent identities was collected before TenantKeep read whether it covers all of them or only some; collect again (Invoke-PostureCollection -Collector Entra).' }
+            return $null
+        }
+        $facts.agentIdentityBlockPolicies = & $agentCount 'CA-030' $blocking
         $facts.agentUserBlockPolicies = @($blocking | Where-Object { (Get-PostureValue $_ 'AgentUsers') -eq $true }).Count
-        $facts.agentRiskPolicies = @($blocking | Where-Object { (Get-PostureValue $_ 'AgentIdentities') -eq $true -and (([string](Get-PostureValue $_ 'RiskLevels')) -split ',') -contains 'high' }).Count
+        $facts.agentRiskPolicies = & $agentCount 'CA-031' @($blocking | Where-Object { (([string](Get-PostureValue $_ 'RiskLevels')) -split ',') -contains 'high' })
     }
 
+    # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'CA-003' = @{ name = 'adminRoleList'; values = 'microsoft', 'microsoftAndCisa' }; 'CA-004' = @{ name = 'riskPolicyControl'; values = 'any', 'blockHigh' }; 'CA-005' = @{ name = 'compliantDeviceScope'; values = 'office365Desktop', 'allAppsAllPlatforms' } }
+    foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
     return @{
         available    = $true
         facts        = $facts

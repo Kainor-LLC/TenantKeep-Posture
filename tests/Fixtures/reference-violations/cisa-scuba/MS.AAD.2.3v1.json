@@ -1,0 +1,19 @@
+{
+  "item": "MS.AAD.2.3v1",
+  "breaks": "A high-risk sign-in is asked for MFA, not blocked.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-103"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "mfa"
+      ]
+    }
+  ]
+}

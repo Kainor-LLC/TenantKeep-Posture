@@ -136,10 +136,6 @@
       "reason": "planned",
       "note": "The allow list of domains for guest invitations."
     },
-    "MS.AAD.9.1v1": {
-      "reason": "planned",
-      "note": "Risk policies for agent identities."
-    },
     "MS.EXO.4.3v1": {
       "reason": "outOfScope",
       "note": "Names a mailbox of the US federal government; it applies to federal agencies only."
@@ -155,6 +151,10 @@
     "MS.SECURITYSUITE.2.3v1": {
       "reason": "planned",
       "note": "Impersonation protection for partner domains, which needs the organisation to name them."
+    },
+    "MS.SECURITYSUITE.3.1v1": {
+      "reason": "planned",
+      "note": "Which sensitive information types a DLP rule looks for (credit card numbers, ITIN, SSN) is not collected yet, so no check can tell whether a policy blocks those three. PV-005 judges where the policies apply, which is MS.SECURITYSUITE.3.2."
     },
     "MS.SECURITYSUITE.3.5v1": {
       "reason": "planned",

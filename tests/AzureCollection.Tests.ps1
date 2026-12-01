@@ -82,6 +82,13 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $payg = @(& $script:Read 'az-10-m365-payg')
             $payg.SubscriptionId | Should -Be @('sub-1') -Because 'only Microsoft 365 services count, and only subscriptions that pay for them'
             $payg[0].Services.Name | Should -Be @('Microsoft 365 Backup')
+            # A budget alerts when one of its notifications is on and goes to someone (an address, a role or an
+            # action group).
+            $payg[0].Budgets | Should -Be 2
+            $payg[0].BudgetsWithAlert | Should -Be 1 -Because 'the second budget has no notification'
+            $budgets = @(& $script:Read 'az-13-budgets')
+            @($budgets | ForEach-Object { "$($_.SubscriptionId) $($_.Budgets) $($_.BudgetsWithAlert)" }) | Should -Contain 'sub-1 2 1'
+            @($budgets | Where-Object { $_.SubscriptionId -ne 'sub-1' } | ForEach-Object { $_.BudgetsWithAlert }) | Should -Not -Contain $null
             (& $script:Read 'az-11-m365-backup').ExchangePolicies | Should -Be 0
         }
 
@@ -382,6 +389,61 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $script:Refused -Domain azure -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }
             $by['AZ-005'].status | Should -Be 'notEvaluated' -Because 'the one subscription that was read has a contact, and the other is unknown, not a gap'
             $by['AZ-005'].reason | Should -Match 'among the 1 subscriptions that were read; the other 1 were not read \(errors\.txt says why\)'
+        }
+    }
+
+    Context 'classic administrators when a subscription refuses the read' {
+        BeforeAll {
+            $env:TKP_AZ_CONNECTED = '1'
+            $script:Classic = @{}
+            foreach ($case in 'refuse', 'retired') {
+                $env:TKP_AZ_CLASSIC = $case
+                $folder = Join-Path $script:Root "classic-$case"
+                try { $result = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue }
+                finally { Remove-Item Env:TKP_AZ_CLASSIC -ErrorAction SilentlyContinue }
+                $script:Classic[$case] = @{ Folder = $folder; Result = $result }
+            }
+        }
+
+        It 'records a 403 as a refusal, though the words of the refusal hold the digits 404' {
+            $refused = $script:Classic['refuse']
+            @($refused.Result.Errors | Where-Object { $_ -like 'Classic administrators :: Classic administrators could not be read for 1 of 2 subscriptions. The first: sub-1: GET * returned 403*' }).Count | Should -Be 1
+            $one = @(Get-Content -Raw (Join-Path $refused.Folder 'az-01-subscriptions.json') | ConvertFrom-Json -AsHashtable | Where-Object { $_.SubscriptionId -eq 'sub-1' })[0]
+            $one.DetailRead | Should -BeFalse -Because 'a refusal is not "no classic administrators"'
+        }
+
+        It 'takes 404 InvalidResourceType for "none left", with no error' {
+            $retired = $script:Classic['retired']
+            @($retired.Result.Errors | Where-Object { $_ -like 'Classic administrators*' }).Count | Should -Be 0
+            @(Get-Content -Raw (Join-Path $retired.Folder 'az-05-classic-administrators.json') | ConvertFrom-Json -AsHashtable).Count | Should -Be 0
+        }
+    }
+
+    Context 'Microsoft Sentinel health and audit logging' {
+        BeforeAll {
+            $env:TKP_AZ_CONNECTED = '1'
+            $script:Health = @{}
+            foreach ($case in 'workspace', 'some', 'categories', 'refused') {
+                $env:TKP_AZ_SENTINEL_HEALTH = $case
+                $folder = Join-Path $script:Root "sentinel-health-$case"
+                try { Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue | Out-Null }
+                finally { Remove-Item Env:TKP_AZ_SENTINEL_HEALTH -ErrorAction SilentlyContinue }
+                $script:Health[$case] = Get-Content -Raw (Join-Path $folder 'az-22-sentinel-settings.json') | ConvertFrom-Json -AsHashtable
+            }
+        }
+
+        It 'reads the setting on Sentinel''s own resource, not one on the workspace' {
+            $script:Health['workspace'].HealthLogs | Should -Be 'off' -Because 'a diagnostic setting of the workspace sends the workspace''s logs, not Sentinel''s health and audit events'
+        }
+
+        It 'asks for every category, all logs or the three by name' {
+            $script:Health['some'].HealthLogs | Should -Be 'off' -Because 'automation events alone leave out connectors and analytics rules'
+            $script:Health['categories'].HealthLogs | Should -Be 'on'
+        }
+
+        It 'leaves the answer empty when the read is refused, and says so' {
+            $script:Health['refused'].HealthLogs | Should -BeNullOrEmpty
+            $script:Health['refused'].NotRead | Should -Match 'health and audit logging'
         }
     }
 

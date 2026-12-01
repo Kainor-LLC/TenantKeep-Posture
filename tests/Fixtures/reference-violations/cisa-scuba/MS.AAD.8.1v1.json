@@ -1,0 +1,13 @@
+{
+  "item": "MS.AAD.8.1v1",
+  "breaks": "Guests have the same access to the directory as members.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "guestUserRoleId"
+      ],
+      "set": "a0b1b346-4d3e-4e8b-98f8-753987be4970"
+    }
+  ]
+}

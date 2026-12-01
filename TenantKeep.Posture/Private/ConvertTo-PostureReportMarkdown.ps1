@@ -198,7 +198,7 @@ function ConvertTo-PostureReportMarkdown {
             & $line "$(& $esc $x.severity)$(if ($x.effort) { ", $($effortWord[[string]$x.effort])" })$(if ($x.category -eq 'improve') { ', improvement' }), $(& $esc $x.domain)$(if ($x.license.Count -gt 0) { ", needs $(& $esc ($x.license -join ' or '))" })$(if ($x.affectedCount -gt 0) { ", $($x.affectedCount) affected" })."
             & $line
             $lf = $(if ($r.Contains('labels') -and $r.labels) { $r.labels } else { @{ facts = @{}; thresholds = @{} } })
-            $found = @(@($x.observed.Keys | ForEach-Object { "$(if ($lf.facts.Contains($_)) { $lf.facts[$_] } else { $_ }): $(if ($x.observed[$_] -is [bool]) { if ($x.observed[$_]) { 'yes' } else { 'no' } } else { $x.observed[$_] })" }) + @($(if ($x.thresholds) { $x.thresholds.Keys | ForEach-Object { "$(if ($lf.thresholds.Contains($_)) { $lf.thresholds[$_] } else { "threshold $_" }): $($x.thresholds[$_])" } })))
+            $found = @(@($x.observed.Keys | ForEach-Object { "$(if ($lf.facts.Contains($_)) { $lf.facts[$_] } else { $_ }): $(if ($x.observed[$_] -is [bool]) { if ($x.observed[$_]) { 'yes' } else { 'no' } } else { $x.observed[$_] })" }) + @($(if ($x.thresholds) { $x.thresholds.Keys | ForEach-Object { "$(if ($lf.thresholds.Contains($_)) { $lf.thresholds[$_] } else { "threshold $_" }): $(if ($null -eq $x.thresholds[$_]) { 'not set' } else { $x.thresholds[$_] })" } })))
             if ($x.reason) { & $line "Found: $(& $esc $x.reason)"; & $line }
             if ($found.Count) { & $line "Values: $(& $esc ($found -join '; '))"; & $line }
             & $line "Why it matters: $(& $esc $x.why)"
@@ -356,6 +356,13 @@ function ConvertTo-PostureReportMarkdown {
         & $line '### Judged on part of the data'
         & $line
         & $table @('Check', 'Title', 'Status', 'How much was read') @(foreach ($x in $rh.judgedOnPart) { , @($x.id, $x.title, $statusLabel[$x.status], $x.note) })
+    }
+    if ($rh -and $rh.Contains('passReasons') -and @($rh.passReasons).Count) {
+        & $line '### Passed, with a reason'
+        & $line
+        & $line "$(@($rh.passReasons).Count) check(s) pass and say something about how they were judged. Read it before relying on the pass."
+        & $line
+        & $table @('Check', 'Title', 'Why') @(foreach ($x in $rh.passReasons) { , @($x.id, $x.title, $x.reason) })
     }
     if (@($a.errors).Count -gt 0) { & $line '### Collection errors'; & $line; foreach ($e in $a.errors) { & $line "- $(& $esc $e)" }; & $line }
     if ($b.footer) { & $line '---'; & $line; & $line (& $enc $b.footer) }

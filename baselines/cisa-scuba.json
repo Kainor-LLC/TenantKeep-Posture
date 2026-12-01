@@ -1,6 +1,6 @@
 {
   "name": "cisa-scuba",
-  "description": "CISA Secure Cloud Business Applications baselines for Microsoft 365, as ScubaGear v2.0.0 states them: every check filed under an MS.AAD, MS.EXO, MS.SECURITYSUITE, MS.SHAREPOINT, MS.TEAMS, MS.POWERBI or MS.POWERPLATFORM policy id. It is a crosswalk, not a ScubaGear result: some of these checks hold a lighter bar than the policy they map to, and the catalog severities are kept as they are. checks/references/cisa-scuba.json lists every policy with the checks that cover it, or the reason none does yet. Three checks are held to the baseline's stricter reading through thresholds: a managed device to register a sign-in method (CA-017), and an address beyond the default recipients for the role alerts (ID-026, ID-027).",
+  "description": "CISA Secure Cloud Business Applications baselines for Microsoft 365, as ScubaGear v2.0.0 states them: every check filed under an MS.AAD, MS.EXO, MS.SECURITYSUITE, MS.SHAREPOINT, MS.TEAMS, MS.POWERBI or MS.POWERPLATFORM policy id. It is a crosswalk, not a ScubaGear result, and the catalog severities are kept as they are. checks/references/cisa-scuba.json lists every policy with the checks that cover it, or the reason none does yet. A policy counts as covered only when every check filed under it fails once the policy is broken (tests/Fixtures/reference-violations/cisa-scuba holds one break for each). Where a check's own reading is lighter than the policy, the baseline holds it to the policy through thresholds: SMS, voice and email one-time passcodes off for everyone and every group (AU-001); Hybrid Identity Administrator among the roles held to phishing-resistant MFA (CA-003); a block at high risk for all users, one policy for user risk and one for sign-in risk (CA-004); a compliant or hybrid joined device for every cloud app on every platform (CA-005); a managed device to register a sign-in method (CA-017); existing guests at most for SharePoint (CL-001) and OneDrive (CL-016); a list of the domains allowed, not of those refused (CL-004); callers by phone held to the lobby with anonymous users (CL-013); the attachment filter's list holding .exe, .cmd and .vbe (EM-023); eligible and activated administrators judged as well as standing ones for accounts synced from AD (ID-003); no user consent to applications (ID-008); only administrators and Guest Inviters inviting guests (ID-020); an address beyond the default recipients for the role alerts (ID-026, ID-027); an audit retention policy of 12 months or more, whatever the licence (PV-001); and the alert on a click on a potentially malicious link beside the six others (PV-012). One is held to the baseline's own limit where the catalog is stricter: application certificates may live 365 days (ID-029, entered as 366 as CISA's instructions do), where the catalog asks for 180.",
   "checks": [
     "framework:cisa-scuba"
   ],
@@ -12,8 +12,53 @@
     "ID-026": {
       "alertRecipients": "named"
     },
+    "ID-029": {
+      "maxAppCertificateDays": 366
+    },
     "ID-027": {
       "alertRecipients": "named"
+    },
+    "AU-001": {
+      "weakMethodsScope": "any"
+    },
+    "CA-003": {
+      "adminRoleList": "microsoftAndCisa"
+    },
+    "CA-004": {
+      "riskPolicyControl": "blockHigh"
+    },
+    "CA-005": {
+      "compliantDeviceScope": "allAppsAllPlatforms"
+    },
+    "CL-001": {
+      "maxSharingLevel": "existingGuests"
+    },
+    "CL-004": {
+      "sharingDomainRestriction": "allowList"
+    },
+    "CL-013": {
+      "lobbyCountsDialIn": true
+    },
+    "CL-016": {
+      "maxOneDriveSharingLevel": "existingGuests"
+    },
+    "EM-023": {
+      "fileFilterTypes": "cisa"
+    },
+    "ID-003": {
+      "syncedAdminScope": "all"
+    },
+    "ID-008": {
+      "userConsentAllowed": "none"
+    },
+    "ID-020": {
+      "guestInviters": "guestInviters"
+    },
+    "PV-001": {
+      "minAuditRetentionMonths": 12
+    },
+    "PV-012": {
+      "alertPolicyList": "cisa"
     }
   },
   "severity": {},

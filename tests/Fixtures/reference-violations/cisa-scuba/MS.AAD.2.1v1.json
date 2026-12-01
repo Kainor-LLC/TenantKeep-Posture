@@ -1,0 +1,31 @@
+{
+  "item": "MS.AAD.2.1v1",
+  "breaks": "A user at high risk is asked to change the password with MFA, not blocked.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-102"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "mfa",
+        "passwordChange"
+      ]
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-102"
+        },
+        "grantControls",
+        "operator"
+      ],
+      "set": "AND"
+    }
+  ]
+}

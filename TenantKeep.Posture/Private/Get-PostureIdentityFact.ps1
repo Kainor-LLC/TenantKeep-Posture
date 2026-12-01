@@ -8,7 +8,8 @@ function Get-PostureIdentityFact {
         02-authorization-policy, 02-admin-consent-request-policy, 02-cross-tenant-access-defaults,
         10-app-registrations, 10-graph-app-permissions, 11-risky-users. A check whose file is missing is marked
         not evaluated with the file named. Thresholds read: minGlobalAdmins, maxGlobalAdmins,
-        credentialExpiryWarningDays, riskyUserMaxAgeDays, inactiveGuestDays. Profile read: breakGlass.
+        credentialExpiryWarningDays, riskyUserMaxAgeDays, inactiveGuestDays, syncedAdminScope, userConsentAllowed,
+        guestInviters. Profile read: breakGlass.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -20,7 +21,7 @@ function Get-PostureIdentityFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ minGlobalAdmins = 2; maxGlobalAdmins = 5; credentialExpiryWarningDays = 30; riskyUserMaxAgeDays = 7; inactiveGuestDays = 90; maxActivationHours = 8; unusedAppDays = 90 }
+    $t = @{ minGlobalAdmins = 2; maxGlobalAdmins = 5; credentialExpiryWarningDays = 30; riskyUserMaxAgeDays = 7; inactiveGuestDays = 90; maxActivationHours = 8; unusedAppDays = 90; syncedAdminScope = 'standing'; userConsentAllowed = 'lowImpact'; guestInviters = 'members' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
 
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
@@ -33,7 +34,7 @@ function Get-PostureIdentityFact {
         return $parsed
     }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are.
     $affectedCounts = @{}
     $missing = { param([string] $Id, [string] $File) $notEvaluated[$Id] = "$File.json was not collected (run Invoke-PostureCollection, check errors.txt and the scopes)." }
@@ -116,13 +117,44 @@ function Get-PostureIdentityFact {
         # There and null is an account that never synced (Get-PostureRoleHolder reads it so). A service principal has
         # no onPremisesSyncEnabled in Graph's schema and is never synced from AD, so its row lacking it says nothing
         # unknown.
-        $syncUnknown = @(@($standing | Where-Object { $null -eq $_.person.synced }) + @($permanent | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'group' -and -not (Test-PostureValuePresent $_ 'PrincipalSynced') }))
-        $syncedPeople = @($standing | Where-Object { $_.person.synced -eq $true })
+        # thresholds.syncedAdminScope 'standing' (the default) judges the people who hold a role today; 'all' (CISA's
+        # baseline, MS.AAD.7.3) every holder, eligible and activated through PIM as well: a synced account that can
+        # take up a role is as open to a takeover from AD as one that holds it.
+        $syncScope = $(if ([string]$t.syncedAdminScope -eq 'all') { @(foreach ($person in $holders.people.get_Values()) { foreach ($r in @($person.roles | Select-Object -First 1)) { @{ person = $person; role = $r.role; group = $r.groupName; assignmentType = $r.assignmentType } } }) } else { $standing })
+        $syncUnknown = @(@($syncScope | Where-Object { $null -eq $_.person.synced }) + @($permanent | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'group' -and -not (Test-PostureValuePresent $_ 'PrincipalSynced') }))
+        $syncedPeople = @($syncScope | Where-Object { $_.person.synced -eq $true })
         $syncedOthers = @($permanent | Where-Object { (Get-PostureValue $_ 'PrincipalType') -ne 'user' -and (Get-PostureValue $_ 'PrincipalSynced') -eq $true })
         $facts.adminsSyncedFromOnPrem = $syncedPeople.Count + $syncedOthers.Count
         $affected.adminsSyncedFromOnPrem = @(@($syncedPeople | ForEach-Object { [ordered]@{ name = "$($_.person.name): $($_.role)"; detail = "synced from on-premises AD$(if ($_.group) { ", holds the role through the group $($_.group)" })" } }) +
             @($syncedOthers | ForEach-Object { [ordered]@{ name = "$((Get-PostureValue $_ 'PrincipalName')): $((Get-PostureValue $_ 'Role'))"; detail = 'synced from on-premises AD' } }))
-        & $partial 'ID-003' $facts.adminsSyncedFromOnPrem 'administrator synced from on-premises AD'
+        if ([string]$t.syncedAdminScope -eq 'all') {
+            # Every holder, so a group whose eligible members were not read leaves people out too.
+            $syncGap = Get-PostureRoleHolderGap -Holder $holders
+            # The eligible holders are the point of this reading, so a run that did not read them cannot pass it. The
+            # file not there is that. So is an empty eligible list the run does not say it read from PIM: the
+            # collection falls back to plain role assignments when PIM is refused (summary source roleAssignments)
+            # and writes the list empty, and a summary that is missing or does not say its source cannot tell. Such
+            # a list is the whole answer only when the tenant is known to have no PIM, which needs Entra ID P2 or
+            # Entra ID Governance (Microsoft's PIM licensing page, read 2026-11-28; verify that Entra Suite carries
+            # Governance). PIM is there when the profile's licences or the run's subscribed SKUs say so; it is known
+            # absent only when one of them lists licences without it and the other does not say it is there.
+            $summarySource = [string](& $v (& $load '04-role-assignments-summary') 'source')
+            if ($null -eq $eligible) { $syncGap = @(@($syncGap) + @('04-role-assignments-pim-eligible.json was not collected, so who is eligible for a role is not known') | Where-Object { $_ }) -join '; ' }
+            elseif (@($eligible | Where-Object { $_ }).Count -eq 0 -and $summarySource -ne 'pim') {
+                $lic = @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+                $skus = @(& $load '01-subscribed-skus' | Where-Object { $_ })
+                $plans = @($skus | ForEach-Object { @(& $v $_ 'servicePlans') } | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'servicePlanName') })
+                $licSays = $(if (@($lic | Where-Object { $_ -in 'P2', 'E5', 'Governance', 'EntraSuite' }).Count -gt 0) { $true } elseif ($lic.Count -gt 0) { $false } else { $null })
+                $plansSay = $(if (@($plans | Where-Object { $_ -in 'AAD_PREMIUM_P2', 'Entra_Identity_Governance' }).Count -gt 0) { $true } elseif ($plans.Count -gt 0) { $false } else { $null })
+                $pim = $(if ($licSays -eq $true -or $plansSay -eq $true) { $true } elseif ($licSays -eq $false -or $plansSay -eq $false) { $false } else { $null })
+                $why = $(if ($summarySource -eq 'roleAssignments') { 'the collection read plain role assignments because PIM was refused, so nobody eligible for a role was read' } else { 'the eligible list is empty and 04-role-assignments-summary.json does not say it was read from PIM' })
+                if ($pim -eq $true) { $syncGap = @(@($syncGap) + @("$why, and the tenant has Entra ID P2 or Entra ID Governance") | Where-Object { $_ }) -join '; ' }
+                elseif ($null -eq $pim) { $syncGap = @(@($syncGap) + @("$why, and neither the profile's licences nor the run's subscriptions say whether the tenant has Entra ID P2 or Entra ID Governance, without which nobody is eligible") | Where-Object { $_ }) -join '; ' }
+            }
+            if ($syncGap -and $facts.adminsSyncedFromOnPrem -gt 0) { $notes['ID-003'] = "Judged on the role holders that were read; $syncGap." }
+            elseif ($syncGap) { $notEvaluated['ID-003'] = "No administrator synced from on-premises AD among the role holders that were read, but $syncGap. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        }
+        else { & $partial 'ID-003' $facts.adminsSyncedFromOnPrem 'administrator synced from on-premises AD' }
         if ($syncUnknown.Count -gt 0 -and -not $notEvaluated.Contains('ID-003')) {
             if ($facts.adminsSyncedFromOnPrem -gt 0) { $notes['ID-003'] = "Judged on the administrators whose rows say whether they are synced; $($syncUnknown.Count) do not." }
             else { $notEvaluated['ID-003'] = "No administrator synced from on-premises AD among those whose rows say so, but $($syncUnknown.Count) row(s) do not say. Collect Entra again (Resume-PostureRun -Collector Entra)." }
@@ -234,8 +266,10 @@ function Get-PostureIdentityFact {
     }
     # ID-028 and ID-029: the tenant's app management policy, which can refuse a new client secret on any application
     # and cap how long a secret or a certificate lives. A restriction counts when the policy is on and the restriction
-    # is. CISA's baseline says 180 and 365 days and its instructions say to enter 181 and 366; the default thresholds
-    # follow the instructions, so a tenant set up from them passes (verify what the portal stores).
+    # is. CISA's baseline says 180 days for secrets and its instructions say to enter 181; the secret default follows
+    # the instructions (verify what the portal stores). Certificates are held to 180 days, the limit ID-044 holds
+    # each application certificate to, which is stricter than CISA's 365: a policy that allows a year lets a
+    # certificate be issued that ID-044 then fails.
     $appPolicy = & $load '02-app-management-policy'
     if ($null -eq $appPolicy) { & $missing 'ID-028' '02-app-management-policy'; & $missing 'ID-029' '02-app-management-policy' }
     elseif ($null -eq (& $v $appPolicy 'isEnabled')) { foreach ($id in 'ID-028', 'ID-029') { $notEvaluated[$id] = 'The app management policy did not say whether it is on.' } }
@@ -252,10 +286,17 @@ function Get-PostureIdentityFact {
         # A restriction dated in the future, or dated at all, leaves the applications created before that day free of it.
         # The evidence reader hands a date back as a date; year 1 is how Graph writes "no date".
         $from = & $v $noNewSecrets 'restrictForAppsCreatedAfterDateTime'
-        if ($from -is [datetime]) { if ($from.Year -gt 1) { $facts.appSecretAdditionAppliesFrom = $from.ToUniversalTime().ToString('yyyy-MM-dd') } }
-        elseif ([string]$from -and [string]$from -notmatch '^0001-') { $facts.appSecretAdditionAppliesFrom = [string]$from }
+        $dated = $false
+        if ($from -is [datetime]) { if ($from.Year -gt 1) { $dated = $true; $facts.appSecretAdditionAppliesFrom = $from.ToUniversalTime().ToString('yyyy-MM-dd') } }
+        elseif ([string]$from -and [string]$from -notmatch '^0001-') { $dated = $true; $facts.appSecretAdditionAppliesFrom = [string]$from }
+        # ID-028 asks that the refusal cover the applications that already exist: no date. A date leaves every
+        # application made before it free to take a new secret. Graph writes no date as null or as year 1 (the
+        # applicationRestrictions page; verify on a tenant). A restriction that does not carry the property at all
+        # does not say whom it covers.
+        $facts.appSecretAdditionCoversExisting = $(if (-not $facts.appSecretAdditionBlocked) { $false } elseif ($dated) { $false } elseif (Test-PostureValuePresent $noNewSecrets 'restrictForAppsCreatedAfterDateTime') { $true } else { $null })
+        if ($facts.appSecretAdditionBlocked -and $null -eq $facts.appSecretAdditionCoversExisting) { $notEvaluated['ID-028'] = 'The app management policy refuses new client secrets, but the restriction does not say which applications it covers (its date), so it may leave the older ones out. Collect Entra again (Resume-PostureRun -Collector Entra), or check the date in Enterprise apps, Security, Application policies.' }
         $maxSecret = [double]$(if ($t.ContainsKey('maxAppSecretDays')) { $t.maxAppSecretDays } else { 181 })
-        $maxCertificate = [double]$(if ($t.ContainsKey('maxAppCertificateDays')) { $t.maxAppCertificateDays } else { 366 })
+        $maxCertificate = [double]$(if ($t.ContainsKey('maxAppCertificateDays')) { $t.maxAppCertificateDays } else { 180 })
         $secretLife = $(if ($policyOn) { & $restriction 'passwordCredentials' 'passwordLifetime' }); $certificateLife = $(if ($policyOn) { & $restriction 'keyCredentials' 'asymmetricKeyLifetime' })
         $secretDays = $(if ($secretLife) { & $days $secretLife }); $certificateDays = $(if ($certificateLife) { & $days $certificateLife })
         $facts.appSecretMaxDays = $secretDays; $facts.appCertificateMaxDays = $certificateDays
@@ -291,6 +332,10 @@ function Get-PostureIdentityFact {
         # An empty list is no user consent at all; a policy that does not carry the list has no answer.
         $facts.userConsentMode = if (-not (Test-PostureRowValue $authz 'defaultUserRolePermissions.permissionGrantPoliciesAssigned')) { $null } elseif ($grants.Count -eq 0) { 'none' } elseif ($grants -match 'microsoft-user-default-low') { 'low' } else { 'all' }
         $facts.userConsentPolicies = ($grants -join ', ')
+        # ID-008: thresholds.userConsentAllowed 'lowImpact' (the default) passes consent to verified publishers for
+        # low-impact permissions; 'none' (CISA's baseline, MS.AAD.5.2, which says to choose Do not allow user consent;
+        # verify how ScubaGear treats the low-impact setting) passes no user consent only.
+        $facts.userConsentWithinLimit = $(if ($null -eq $facts.userConsentMode) { $null } elseif ([string]$t.userConsentAllowed -eq 'none') { $facts.userConsentMode -eq 'none' } else { $facts.userConsentMode -ne 'all' })
     }
     # ID-025: whether an ordinary user may register an application, which is how a consent-phishing app or a
     # forgotten test app with a secret comes to exist.
@@ -334,6 +379,10 @@ function Get-PostureIdentityFact {
         $invites = & $v $authz 'allowInvitesFrom'
         $facts.guestInviteSetting = $(if ($null -eq $invites) { $null } else { [string]$invites })
         $facts.guestsCanInviteGuests = $(if ($null -eq $invites) { $null } else { [string]$invites -eq 'everyone' })
+        # ID-020: thresholds.guestInviters 'members' (the default) fails only guests inviting guests; 'guestInviters'
+        # (CISA's baseline, MS.AAD.8.2) fails every member inviting as well, so that only administrators and the Guest
+        # Inviter role can (adminsAndGuestInviters, or none).
+        $facts.guestInvitesTooOpen = $(if ($null -eq $invites) { $null } elseif ([string]$t.guestInviters -eq 'guestInviters') { [string]$invites -notin 'adminsAndGuestInviters', 'none' } else { [string]$invites -eq 'everyone' })
         $roleOf = @{ '2af84b1e-32c8-42b7-82bc-daa82404023b' = 'restricted'; '10dae51f-b6af-4016-8d66-8c2a99b929b3' = 'limited'; 'a0b1b346-4d3e-4e8b-98f8-753987be4970' = 'same as members' }
         $gr = [string](& $v $authz 'guestUserRoleId')
         # A role id that is none of Microsoft's three is not known to be safe either.
@@ -559,14 +608,27 @@ function Get-PostureIdentityFact {
         elseif (-not (Test-PostureRowValue $allSps 'Secrets', 'Certs') -or @($allSps | Where-Object { -not (Test-PostureValuePresent $_ 'AppOwnerOrganizationId') }).Count) { foreach ($id in 'ID-045', 'ID-046') { $notEvaluated[$id] = 'A service principal in 10-service-principals.json does not say how many credentials it holds, or whose application it is. Collect Entra again (Resume-PostureRun -Collector Entra).' } }
         else {
             $microsoftTenant = 'f8cdef31-a31e-4b4a-93e4-5f571e91255a'
+            # A row with SigningCredentials was counted with a SAML application's token signing set left out of
+            # Secrets and Certs (the collector). One from before it was counted with that set in, so the credentials
+            # of a SAML application there may be its signing certificate: not a finding, and no proof of none.
             $holding = @($allSps | Where-Object { [int](Get-PostureValue $_ 'Secrets') + [int](Get-PostureValue $_ 'Certs') -gt 0 })
+            $older = { param($row) -not (Test-PostureValuePresent $row 'SigningCredentials') }
+            $samlBefore = @($holding | Where-Object { (& $older $_) -and [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' })
+            $judged = @($holding | Where-Object { $_ -notin $samlBefore })
+            # An older row also left out every certificate marked Verify, which is how a credential an application
+            # signs in with is marked: with no finding among them there is no answer either.
+            $anyOlder = @($allSps | Where-Object { & $older $_ }).Count -gt 0
             $describe = { param($row) [ordered]@{ name = [string](Get-PostureValue $row 'DisplayName'); detail = "$([int](Get-PostureValue $row 'Secrets')) secret(s), $([int](Get-PostureValue $row 'Certs')) certificate(s) on the service principal" } }
-            $own = @($holding | Where-Object { [string](Get-PostureValue $_ 'AppOwnerOrganizationId') -ne $microsoftTenant })
-            $microsoft = @($holding | Where-Object { [string](Get-PostureValue $_ 'AppOwnerOrganizationId') -eq $microsoftTenant })
-            $facts.servicePrincipalsWithCredentials = $own.Count
-            $affected.servicePrincipalsWithCredentials = @($own | ForEach-Object { & $describe $_ })
-            $facts.microsoftAppsWithCredentials = $microsoft.Count
-            $affected.microsoftAppsWithCredentials = @($microsoft | ForEach-Object { & $describe $_ })
+            $isMicrosoft = { param($row) [string](Get-PostureValue $row 'AppOwnerOrganizationId') -eq $microsoftTenant }
+            $again = '10-service-principals.json was collected before the token signing certificate of a SAML application was told apart from a credential added to it. Collect Entra again (Resume-PostureRun -Collector Entra).'
+            foreach ($pair in @(@('ID-045', 'servicePrincipalsWithCredentials', $false), @('ID-046', 'microsoftAppsWithCredentials', $true))) {
+                $found = @($judged | Where-Object { (& $isMicrosoft $_) -eq $pair[2] })
+                $facts[$pair[1]] = $found.Count
+                $affected[$pair[1]] = @($found | ForEach-Object { & $describe $_ })
+                $unjudged = @($samlBefore | Where-Object { (& $isMicrosoft $_) -eq $pair[2] }).Count
+                if ($anyOlder -and $found.Count -eq 0) { $notEvaluated[$pair[0]] = $again }
+                elseif ($anyOlder) { $notes[$pair[0]] = "Judged on a collection from before the token signing certificate of a SAML application was told apart$(if ($unjudged -gt 0) { "; $unjudged SAML application(s) holding credentials were not judged" }). Collect Entra again (Resume-PostureRun -Collector Entra)." }
+            }
         }
     }
 
@@ -633,6 +695,15 @@ function Get-PostureIdentityFact {
         # The collector lists the most active legacy users (500 by default) and counts them all: the count is the
         # number affected, however many are listed.
         if ($null -ne $facts.legacySignInUsers) { $affectedCounts.legacySignInUsers = [int]$facts.legacySignInUsers }
+        # The sign-ins are counted in full, which is what ID-016 judges; the accounts stop being counted at a ceiling
+        # (Coverage.LegacyAccountsCounted, or LegacyUsersCapped alone in an older summary). Then the number of
+        # accounts is a floor, and the result's reason says so. A summary that says neither adds nothing.
+        $cut = Get-PostureValue $signIns 'Coverage.LegacyAccountsCounted.Truncated'
+        if ($null -eq $cut) { $cut = Get-PostureValue $signIns 'LegacyUsersCapped' }
+        if ($cut -eq $true -and $null -ne $facts.legacySignInUsers) {
+            $ceiling = Get-PostureNumber $signIns 'Coverage.LegacyAccountsCounted.Limit'
+            $reasons['ID-016'] = "At least $('{0:N0}' -f [long]$facts.legacySignInUsers) accounts signed in over a legacy protocol: the sign-in collector $(if ($null -ne $ceiling) { "stops counting accounts at $('{0:N0}' -f [long]$ceiling)" } else { 'stopped counting accounts at its ceiling' })."
+        }
     }
 
     # ID-023: Microsoft's admin command-line tools open only to the people who need them (Get-PostureAdminToolRestriction).
@@ -664,5 +735,8 @@ function Get-PostureIdentityFact {
         $affected[$k] = $list
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notes = $notes; evidence = @('04-role-assignments-active.json', '06-users.json', '06-signins-summary.json', '02-authorization-policy.json', '10-app-registrations.json', '10-graph-app-permissions.json', '10-agent-identities.json', '10-agent-blueprints.json', '10-agent-blueprint-principals.json', '10-agent-users.json') }
+    # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'ID-003' = @{ name = 'syncedAdminScope'; values = 'standing', 'all' }; 'ID-008' = @{ name = 'userConsentAllowed'; values = 'lowImpact', 'none' }; 'ID-020' = @{ name = 'guestInviters'; values = 'members', 'guestInviters' } }
+    foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notes = $notes; reasons = $reasons; evidence = @('04-role-assignments-active.json', '06-users.json', '06-signins-summary.json', '02-authorization-policy.json', '10-app-registrations.json', '10-graph-app-permissions.json', '10-agent-identities.json', '10-agent-blueprints.json', '10-agent-blueprint-principals.json', '10-agent-users.json') }
 }

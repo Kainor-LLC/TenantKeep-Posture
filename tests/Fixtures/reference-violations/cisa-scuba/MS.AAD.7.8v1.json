@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.7.8v1",
+  "breaks": "Activating Global Administrator alerts only the default recipients.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "ActivationAlertOtherRecipients"
+      ],
+      "set": 0
+    }
+  ]
+}

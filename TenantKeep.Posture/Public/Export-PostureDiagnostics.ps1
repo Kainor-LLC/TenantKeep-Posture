@@ -3,7 +3,7 @@ function Export-PostureDiagnostics {
     <#
     .SYNOPSIS
         Puts a run's logs in one zip to send to whoever supports the module, with the tenant's names, addresses and ids
-        taken out, and none of the evidence.
+        taken out by pattern, and none of the evidence. Read summary.txt before sending.
     .DESCRIPTION
         When a run goes wrong somewhere you cannot hand the run folder over, this is what to send instead. The zip in
         the run's share/ folder holds:

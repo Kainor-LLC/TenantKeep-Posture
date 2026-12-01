@@ -416,10 +416,11 @@ function Invoke-PostureEntraCollection {
                 }
                 Add-PostureEvidenceRow -Stream $stream -Row $row
                 Add-PostureRegistrationTally -Tally $tally -Row $row -AdminUpns $adminUpns
-                # Counted from what Graph sent, as before: a flag it did not return counts as not set.
+                # Counted from what Graph sent, as before: a flag it did not return counts as not set. The admin rows
+                # are the role holders' only: Graph's flag misses an administrator who is eligible or holds the role
+                # through a group, so a list built on it would claim to know who the administrators are.
                 $upn = [string](& $v $row 'UserPrincipalName'); $isAdminFlag = [bool](& $v $row 'IsAdmin')
-                $isAdmin = $isAdminFlag -or $adminUpns.Contains($upn)
-                if ($isAdmin) { $adminRows.Add($row) }
+                if ($adminUpns.Contains($upn)) { $adminRows.Add($row) }
                 if ((& $v $row 'UserType') -ne 'member') { continue }
                 $c.members++
                 $mfa = [bool](& $v $row 'IsMfaRegistered'); $passwordless = [bool](& $v $row 'IsPasswordlessCapable')
@@ -440,7 +441,9 @@ function Invoke-PostureEntraCollection {
             }
         }
         foreach ($f in $read.files) { $files.Add($f) }
-        & $save @($adminRows) '05-auth-registration-admins'
+        # Without the role files there is no admin set: no admin file (the readers then take the rows Graph flags from
+        # the full report, and AU-008 says who it could not see), and the count of phishable admins is unknown.
+        if ($adminsKnown) { & $save @($adminRows) '05-auth-registration-admins' }
         $n = [Math]::Max(1, $c.members)
         & $saveOne ([ordered]@{
                 TotalMembers = $c.members
@@ -454,7 +457,7 @@ function Invoke-PostureEntraCollection {
                 UsersWithPasskeyOrFido = $c.fido
                 UsersWithWhfb = $c.whfb
                 StrongestMethod = $strength
-                Tally = [ordered]@{ Users = $tally.Users; SsprEnabled = $tally.SsprEnabled; Phishable = $tally.Phishable; PhishableAdmins = $tally.PhishableAdmins }
+                Tally = [ordered]@{ Users = $tally.Users; SsprEnabled = $tally.SsprEnabled; Phishable = $tally.Phishable; PhishableAdmins = $(if ($adminsKnown) { $tally.PhishableAdmins } else { $null }) }
             }) '05-auth-registration-summary'
     } | Out-Null
 
@@ -738,15 +741,26 @@ function Invoke-PostureEntraCollection {
         $null = & $streamed 'servicePrincipals?$select=id,appId,displayName,accountEnabled,servicePrincipalType,appOwnerOrganizationId,preferredSingleSignOnMode,signInAudience,tags,keyCredentials,passwordCredentials,createdDateTime,appRoleAssignmentRequired&$expand=owners($select=id)&$top=999' '10-service-principals' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             $saml = @(@(& $v $_ 'keyCredentials') | Where-Object { (& $v $_ 'usage') -eq 'Verify' } | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
+            # The token signing certificate of a SAML application is a set Entra makes on the service principal: a
+            # key with usage Sign, the matching key with usage Verify and the password of the private key, all three
+            # carrying the certificate's thumbprint as customKeyIdentifier (Graph's addTokenSigningCertificate; verify
+            # on a tenant with SAML applications). Only a Sign key marks the set: a Verify key alone is how a
+            # certificate an application signs in with is held, and is a credential of its own.
+            $keys = @(@(& $v $_ 'keyCredentials') | Where-Object { $_ }); $passwords = @(@(& $v $_ 'passwordCredentials') | Where-Object { $_ })
+            $signing = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            foreach ($k in $keys) { $id = [string](& $v $k 'customKeyIdentifier'); if ((& $v $k 'usage') -eq 'Sign' -and $id) { $null = $signing.Add($id) } }
+            $isSigning = { param($c) $id = [string](& $v $c 'customKeyIdentifier'); [bool]($id -and $signing.Contains($id)) }
+            $ownKeys = @($keys | Where-Object { (& $v $_ 'usage') -ne 'Sign' -and -not (& $isSigning $_) })
+            $ownPasswords = @($passwords | Where-Object { -not (& $isSigning $_) })
             [ordered]@{
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); AccountEnabled = (& $given $_ 'accountEnabled'); ServicePrincipalType = (& $given $_ 'servicePrincipalType')
                 AppOwnerOrganizationId = (& $given $_ 'appOwnerOrganizationId'); PreferredSingleSignOnMode = (& $given $_ 'preferredSingleSignOnMode'); SignInAudience = (& $given $_ 'signInAudience')
                 AppRoleAssignmentRequired = (& $given $_ 'appRoleAssignmentRequired'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 HomeTenantApp = ([string](& $v $_ 'appOwnerOrganizationId') -eq $tenantId); IsEnterpriseAppListed = (@(& $v $_ 'tags') -contains 'WindowsAzureActiveDirectoryIntegratedApp')
                 SamlCertExpiry = $(if ($saml.Count -gt 0) { $saml[0].ToString('o') } else { $null }); HasExpiredCreds = (@($ends | Where-Object { $_ -lt $AsOf }).Count -gt 0)
-                # Credentials added to the service principal itself: secrets, and certificates other than the ones a SAML
-                # application signs its tokens with (usage Verify), which belong there.
-                Secrets = @(@(& $v $_ 'passwordCredentials') | Where-Object { $_ }).Count; Certs = @(@(& $v $_ 'keyCredentials') | Where-Object { $_ -and (& $v $_ 'usage') -ne 'Verify' }).Count
+                # Credentials added to the service principal itself: secrets and certificates other than the token
+                # signing set of a SAML application, which belongs there and is counted apart (SigningCredentials).
+                Secrets = $ownPasswords.Count; Certs = $ownKeys.Count; SigningCredentials = $keys.Count + $passwords.Count - $ownKeys.Count - $ownPasswords.Count
                 OwnerCount = @(@(& $v $_ 'owners') | Where-Object { $_ }).Count   # owners expanded with ids only (Graph caps it at 20); an absent property is zero, not a one-element array of null
             }
         }

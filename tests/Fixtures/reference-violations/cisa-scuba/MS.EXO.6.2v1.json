@@ -1,0 +1,19 @@
+{
+  "item": "MS.EXO.6.2v1",
+  "breaks": "The default sharing policy shares calendar details with every outside domain.",
+  "edits": [
+    {
+      "file": "evidence/exo-06-sharing-policies.json",
+      "path": [
+        {
+          "Name": "Default Sharing Policy"
+        },
+        "Domains"
+      ],
+      "set": [
+        "Anonymous:CalendarSharingFreeBusySimple",
+        "*:CalendarSharingFreeBusyDetail"
+      ]
+    }
+  ]
+}

@@ -32,13 +32,19 @@ function Resolve-PostureStepRequirement {
     $base = $(if ($Collector -and $map['collectors'].Contains($Collector)) { $map['collectors'][$Collector] } else { @{} })
     $step = @($map['steps'] | Where-Object { (-not $Collector -or $_['collector'] -eq $Collector) -and $Label -match $_['match'] } | Select-Object -First 1)
     $pick = { param([string] $k) if ($step.Count -gt 0 -and $step[0].Contains($k)) { $step[0][$k] } elseif ($base.Contains($k)) { $base[$k] } else { $null } }
+    # Two keys belong to the step alone, never to its collector: the permissions an application reads it with when
+    # they differ from a person's (applicationScopes), and why no broader permission makes the read
+    # (noBroaderPermission, the short list Get-PostureFailureAdvice is certain on).
+    $own = { param([string] $k) if ($step.Count -gt 0 -and $step[0].Contains($k)) { $step[0][$k] } else { $null } }
     return @{
-        collector = $Collector
-        service   = $(if ($base.Contains('service')) { [string]$base['service'] } else { $null })
-        roles     = @(& $pick 'roles')
-        scopes    = @(& $pick 'scopes')
-        licence   = [string](& $pick 'licence')
-        note      = [string](& $pick 'note')
+        collector           = $Collector
+        service             = $(if ($base.Contains('service')) { [string]$base['service'] } else { $null })
+        roles               = @(& $pick 'roles')
+        scopes              = @(& $pick 'scopes')
+        applicationScopes   = @(& $own 'applicationScopes' | Where-Object { $_ })
+        noBroaderPermission = [string](& $own 'noBroaderPermission')
+        licence             = [string](& $pick 'licence')
+        note                = [string](& $pick 'note')
     }
 }
 
@@ -61,8 +67,8 @@ function Get-PostureFailureCause {
     # What the module itself says when a read cannot be made with the sign-in it has. First, because the sentence
     # names a token and would otherwise read as a sign-in that ran out.
     if ($m -match '(?i)^Not readable with this sign-in') { return 'notReadable' }
-    # Power BI refusing an account that holds no Power BI or Fabric licence. The account is what to fix (a free licence
-    # does it), not the tenant, so this is not the "tenant is not licensed" cause the next line gives.
+    # Power BI refusing an account that holds no Power BI or Fabric licence. The account is what to fix (Microsoft
+    # Fabric (Free) does it), not the tenant, so this is not the "tenant is not licensed" cause the next line gives.
     if ($m -match 'UserNotLicensed') { return 'permission' }
     if ($m -match '(?i)(not licensed|licen[cs]e (is )?required|required licen[cs]e|requires? (a |an )?(premium|P1|P2|E5)|AadPremiumLicenseRequired|tenant does not have a (valid )?licen[cs]e|LicenseRequired|SubscriptionNotFound|InvalidLicense|feature is not (enabled|available)|not enabled for (this|the) tenant|Tenant is not onboarded|RequestFromNonPremiumTenantOrB2CTenant|premium licen[cs]e)') { return 'licence' }
     # A consent that is missing comes back as invalid_grant, like an ended sign-in, and is a grant to make.
@@ -141,12 +147,23 @@ function Write-PostureStepFailure {
     # A refusal does not say what was missing, the permission or the role. The sign-in does, so which of the step's
     # permissions it did not carry is recorded beside the message, and the advice is written from that. Left out
     # when the sign-in's own list is not known, which must not read as "nothing was missing".
+    # An application reads some steps with a permission of its own (company branding: OrganizationalBranding.Read.All
+    # where a person needs User.Read), so for an app-only sign-in those are the permissions recorded and compared.
     $needed = @($need.scopes | Where-Object { $_ })
-    if ($entry.cause -eq 'permission' -and $needed.Count -gt 0) {
+    $forApps = @($need.applicationScopes | Where-Object { $_ })
+    if ($entry.cause -eq 'permission' -and ($needed.Count -gt 0 -or $forApps.Count -gt 0)) {
         $signIn = $(try { Get-PostureSignInScope } catch { $null })
         if ($signIn) {
+            if ([string]$signIn.kind -eq 'application' -and $forApps.Count -gt 0) { $needed = $forApps; $entry['scopes'] = @($forApps) }
             $entry['signIn'] = [string]$signIn.kind
-            $entry['scopesMissing'] = @($needed | Where-Object { $_ -notin $signIn.scopes })
+            if ($needed.Count -gt 0) {
+                $entry['scopesMissing'] = @($needed | Where-Object { $_ -notin $signIn.scopes })
+                # The ReadWrite form of a missing permission, when the sign-in carries it: an application's own
+                # sign-in (a customer's app, or their own Graph session) can hold AttackSimulation.ReadWrite.All,
+                # which makes the read AttackSimulation.Read.All makes. Recorded even when empty, so that "none"
+                # and "not recorded" stay apart.
+                $entry['scopesReadWrite'] = @($entry['scopesMissing'] | ForEach-Object { [string]$_ -replace '\.Read(?=\.|$)', '.ReadWrite' } | Where-Object { $_ -notin $entry['scopesMissing'] -and $_ -in $signIn.scopes })
+            }
         }
     }
     if (-not $PSCmdlet.ShouldProcess((Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.jsonl'), "Record the $Label failure")) { return }
@@ -230,7 +247,7 @@ function Get-PostureFailureAdvice {
             if ([string]$Failure['message'] -match 'UserNotLicensed') {
                 $own = ([string]$Failure['message'] -replace '\s*Power BI answered \d{3} to .*$', '').Trim()
                 if ($own -match '^Power BI refused') { return $own }
-                return 'The account that signed in has no Power BI or Fabric licence, and Power BI answers no account without one, whatever its role. Give it the free Microsoft Fabric licence and open app.powerbi.com with it once.'
+                return 'The account that signed in has no Power BI or Fabric licence, and Power BI answers no account without one, whatever its role. Give it a Microsoft Fabric (Free) licence and open app.powerbi.com with it once.'
             }
             $role = $(if ($roles.Count) { "Give the account that runs the assessment one of: $($roles -join ', ')." } else { 'The account was refused; the message says by what.' })
             # Microsoft says "forbidden" for a missing permission and for a missing role alike. When the run
@@ -240,19 +257,35 @@ function Get-PostureFailureAdvice {
             if ($Failure.Contains('scopesMissing') -and $null -ne $Failure['scopesMissing']) {
                 $lacking = @($Failure['scopesMissing'] | Where-Object { $_ })
                 if ($lacking.Count -eq 0) {
-                    $t = "The sign-in carries the $(if ($scopes.Count -eq 1) { 'permission' } else { 'permissions' }) this step reads with ($($scopes -join ', ')), so a permission is not what is missing. $role"
+                    # What the list names is all the run knows. The read may need a permission the list does not
+                    # name, so this does not say a permission is not what is missing.
+                    $t = "The sign-in carries what this step's list names ($($scopes -join ', ')). $role"
                     if ($licence) { $t += " It also needs $licence." }
                     return $t
                 }
                 $what = "the $(if ($lacking.Count -eq 1) { 'permission' } else { 'permissions' }) $($lacking -join ', ')"
                 $it = $(if ($lacking.Count -eq 1) { 'it' } else { 'them' })
-                # Every permission the step names is missing: nothing else needs to be. Some of them: a step's list
-                # can name a permission only part of it reads with, so the role is still said, second.
-                $certain = ($lacking.Count -ge $scopes.Count)
-                $refused = $(if ($certain) { "and Microsoft refuses this read without $it, whatever role the account holds." } else { 'which this step can need.' })
-                $after = $(if (-not $certain -and $roles.Count) { " If the step is refused again after that, give the account one of: $($roles -join ', ')." } else { '' })
-                switch ([string]$Failure['signIn']) {
-                    'application' { return "The identity the run signs in as has not been granted $what, $refused Grant $it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run reads this step.$after" }
+                # Certain only when every permission the step names is missing, the step is on the short list of
+                # reads no broader permission makes (noBroaderPermission in requirements.json, with the reason), and
+                # the sign-in is the TenantKeep app or an application's own sign-in, and carries no ReadWrite form of
+                # what it lacks (scopesReadWrite). Otherwise a broader permission the sign-in does carry
+                # (Directory.Read.All for User.Read.All, AttackSimulation.ReadWrite.All for AttackSimulation.Read.All)
+                # may make the read, and the refusal came from a role or a licence: the role is said, second. The
+                # TenantKeep app asks for read permissions only; an application's own sign-in may be the customer's
+                # app, so a failure recorded before scopesReadWrite was is not certain for it. A failure that names no
+                # step is not on the list. An old run's failure is read against today's list, like its cause.
+                $listed = $(if ($Failure['step']) { try { [bool](Resolve-PostureStepRequirement -Collector ([string]$Failure['collector']) -Label ([string]$Failure['step'])).noBroaderPermission } catch { $false } } else { $false })
+                $kind = [string]$Failure['signIn']
+                $rwRecorded = $Failure.Contains('scopesReadWrite') -and $null -ne $Failure['scopesReadWrite']
+                $rwCarried = $rwRecorded -and @($Failure['scopesReadWrite'] | Where-Object { $_ }).Count -gt 0
+                $certain = ($lacking.Count -ge $scopes.Count) -and $listed -and -not $rwCarried -and ($kind -eq 'app' -or ($kind -eq 'application' -and $rwRecorded))
+                # For an application's own sign-in "the account" is the identity, and so it is called.
+                $holder = $(if ($kind -eq 'application') { 'identity' } else { 'account' })
+                $refused = $(if ($certain) { "and Microsoft refuses this read without $it, whatever role the $holder holds." } else { 'which this read can need.' })
+                $after = $(if (-not $certain -and $roles.Count) { " If the step is refused again after that, give the $holder one of: $($roles -join ', ')." } else { '' })
+                $next = $(if ($certain) { 'the next run reads this step' } else { 'the next run tries this step again' })
+                switch ($kind) {
+                    'application' { return "The identity the run signs in as has not been granted $what, $refused Grant $it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and $next.$after" }
                     'graph' { return "The Graph session does not carry $what, $refused Connect again with $it in -Scopes, then collect this step again.$after" }
                     default { return "The tenant's approval of the TenantKeep app does not include $what, $refused A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step.$after" }
                 }

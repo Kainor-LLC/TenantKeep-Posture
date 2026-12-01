@@ -30,8 +30,9 @@ per group or control, the checks that map there with their statuses. Framework t
 
 ## Shipped
 
-standard, copilot-readiness, nist-csf-2, iso-27001-2022, nist-800-171, cmmc-2, cisa-scuba (87 checks mapped to
-ScubaGear v2.0.0's policy ids; a crosswalk, not a ScubaGear result, and some of those checks hold a lighter bar than
-the policy they map to), hipaa (through the HHS crosswalk, verify). CIS benchmarks are not mapped: their content is licensed through
+standard, copilot-readiness, nist-csf-2, iso-27001-2022, nist-800-171, cmmc-2, cisa-scuba (84 checks mapped to
+ScubaGear v2.0.0's policy ids; a crosswalk, not a ScubaGear result. A policy counts as covered only when every check
+mapped to it fails once the policy is broken, which `tests/Fixtures/reference-violations/cisa-scuba/` shows for each,
+and the baseline's thresholds hold a check whose own reading is lighter to the policy's bar), hipaa (through the HHS crosswalk, verify). CIS benchmarks are not mapped: their content is licensed through
 the CIS SecureSuite vendor programme, which Kainor has not joined (decided 2026-10-15).
 

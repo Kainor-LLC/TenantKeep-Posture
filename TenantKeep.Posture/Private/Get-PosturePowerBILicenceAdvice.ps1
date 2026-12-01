@@ -56,14 +56,14 @@ function Get-PosturePowerBILicenceAdvice {
     if (-not $best) {
         $count = $held.Count
         $has = $(if ($count -eq 0) { 'Entra shows no licence on it' } elseif ($count -eq 1) { 'Entra shows one licence on it, without Power BI' } else { "Entra shows $count licences on it, none with Power BI" })
-        return "Power BI refused $who because it has no Power BI or Fabric licence: $has. Give that account the free Microsoft Fabric licence, open app.powerbi.com with it once, and $again."
+        return "Power BI refused $who because it has no Power BI or Fabric licence: $has. Give that account a Microsoft Fabric (Free) licence, open app.powerbi.com with it once, and $again."
     }
 
     $known = @{ POWER_BI_STANDARD = 'Microsoft Fabric (Free)'; POWER_BI_PRO = 'Power BI Pro'; PBI_PREMIUM_PER_USER = 'Power BI Premium Per User' }
     $sku = $(if ($known.ContainsKey($best.sku)) { $known[$best.sku] } elseif ($best.sku) { $best.sku } else { 'a licence' })
     switch ($best.score) {
         3 { return "Power BI refused $who, although Entra shows a licence with Power BI on it ($sku). The licence is in place and Power BI has not taken it up yet. Sign in at app.powerbi.com with that account once, in a private window so no other account is used, wait a few minutes, and $again. Microsoft gives no time for this: if it is refused again, try later." }
-        1 { return "Power BI refused $who. Its licence ($sku) includes Power BI, and Power BI is switched off in it. Switch Power BI on among that licence's apps, or give the account the free Microsoft Fabric licence, then open app.powerbi.com with it once and $again." }
+        1 { return "Power BI refused $who. Its licence ($sku) includes Power BI, and Power BI is switched off in it. Switch Power BI on among that licence's apps, or give the account a Microsoft Fabric (Free) licence, then open app.powerbi.com with it once and $again." }
         default { return "Power BI refused $who. Its licence ($sku) includes Power BI, and Entra says that part is not ready yet ($($best.status)). Wait a few minutes, open app.powerbi.com with the account once, and $again." }
     }
 }

@@ -68,7 +68,8 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-01-forwarding-profiles.json"
+        "gsa-01-forwarding-profiles.json",
+        "gsa-04-security-profiles.json"
       ],
       "pass": "facts.internetProfileEnabled && facts.webFilteringPolicies > 0",
       "remediation": [
@@ -84,7 +85,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-web-content-filtering",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_Network_Access/WebFilteringPolicy.ReactView",
-      "narrative": "With the Internet Access profile on but no filtering policy linked, traffic flows through the service without being checked. A web content filtering policy is what blocks known malware and phishing sites for people wherever they work.",
+      "narrative": "With the Internet Access profile on but no filtering policy linked to a security profile that applies, traffic flows through the service without being checked. A web content filtering policy is what blocks known malware and phishing sites for people wherever they work.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.23",

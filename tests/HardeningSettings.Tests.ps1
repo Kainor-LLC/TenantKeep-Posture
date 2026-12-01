@@ -249,14 +249,43 @@ Describe 'Role alerts and the app management policy (catalog 2026.11.3)' {
         (& $script:Judge 'identity' (& $script:AppPolicy $true))['ID-028'].status | Should -Be 'fail'
     }
 
+    It 'ID-028 counts the refusal only when it covers the applications that already exist' {
+        $dated = & $script:Restriction 'passwordAddition'; $dated.restrictForAppsCreatedAfterDateTime = '2025-06-01T00:00:00Z'
+        $r = (& $script:Judge 'identity' (& $script:AppPolicy $true @($dated)))['ID-028']
+        $r.status | Should -Be 'fail' -Because 'applications created before the date can still be given a new secret'
+        $r.observed.appSecretAdditionCoversExisting | Should -BeFalse
+        $undated = & $script:Restriction 'passwordAddition'; $undated.restrictForAppsCreatedAfterDateTime = $null
+        (& $script:Judge 'identity' (& $script:AppPolicy $true @($undated)))['ID-028'].status | Should -Be 'pass' -Because 'no date is every application'
+        $silent = & $script:Restriction 'passwordAddition'; $silent.Remove('restrictForAppsCreatedAfterDateTime')
+        $r = (& $script:Judge 'identity' (& $script:AppPolicy $true @($silent)))['ID-028']
+        $r.status | Should -Be 'notEvaluated' -Because 'a restriction that does not say whom it covers may leave the older applications out'
+        $r.reason | Should -Match 'does not say which applications it covers'
+        $r.reason | Should -Match 'Collect Entra again'
+    }
+
     It 'ID-029 wants a lifetime on secrets and on certificates, within the limits' {
-        $good = & $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P181D')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P365D'))
+        $good = & $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P181D')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P180D'))
         (& $script:Judge 'identity' $good)['ID-029'].status | Should -Be 'pass'
         $r = (& $script:Judge 'identity' (& $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P730D'))))['ID-029']
         $r.status | Should -Be 'fail'
         @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Client secrets: may live 730 days (limit 181)', 'Certificates: no maximum lifetime')
-        $noSecrets = & $script:AppPolicy $true @((& $script:Restriction 'passwordAddition')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P366D'))
+        $noSecrets = & $script:AppPolicy $true @((& $script:Restriction 'passwordAddition')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P180D'))
         (& $script:Judge 'identity' $noSecrets)['ID-029'].status | Should -Be 'pass' -Because 'a tenant that refuses new secrets has no secret lifetime left to cap'
+    }
+
+    It 'ID-029 holds certificates to the 180 days ID-044 holds each application certificate to' {
+        $year = & $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P181D')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P365D'))
+        $r = (& $script:Judge 'identity' $year)['ID-029']
+        $r.status | Should -Be 'fail' -Because 'a policy that allows a year lets a certificate be issued that ID-044 then fails'
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Certificates: may live 365 days (limit 180)')
+    }
+
+    It 'ID-029 under the CISA SCuBA baseline holds certificates to CISA''s 365 days' {
+        # MS.AAD.5.7 asks for 365 days or less; the baseline enters 366, as CISA's instructions do for its limits.
+        $year = & $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P181D')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P365D'))
+        (& $script:Judge 'identity' $year 'cisa-scuba')['ID-029'].status | Should -Be 'pass'
+        $longer = & $script:AppPolicy $true @((& $script:Restriction 'passwordLifetime' 'P181D')) @((& $script:Restriction 'asymmetricKeyLifetime' 'P730D'))
+        (& $script:Judge 'identity' $longer 'cisa-scuba')['ID-029'].status | Should -Be 'fail'
     }
 
     It 'ID-028 and ID-029 have no answer when the policy was not read or does not say whether it is on' {
@@ -426,8 +455,8 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
             foreach ($k in $Set.Keys) { $p[$k] = $Set[$k] }
             $p
         }
-        # The preset's rule: for everyone, or for one pilot group.
-        $script:PresetRule = { param([bool] $Everyone) @(@{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 0; SentTo = @(); SentToMemberOf = @($(if (-not $Everyone) { 'pilot@contoso.example' })); RecipientDomainIs = @() }) }
+        # The preset's rule, with the six lists the collector writes: for everyone, or for one pilot group.
+        $script:PresetRule = { param([bool] $Everyone) @(@{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 0; SentTo = @(); SentToMemberOf = @($(if (-not $Everyone) { 'pilot@contoso.example' })); RecipientDomainIs = @(); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() }) }
         $script:SpamFiles = { param($Policies, [bool] $PresetForAll = $false) @{ 'exo-04-eop-content-filter' = @($Policies); 'exo-04-preset-rules-eop' = (& $script:PresetRule $PresetForAll) } }
         $script:PhishFiles = { param($Policies, [bool] $PresetForAll = $false) @{ 'exo-04-antiphish' = @($Policies); 'exo-04-preset-rules-eop' = (& $script:PresetRule $PresetForAll); 'exo-04-preset-rules-mdo' = (& $script:PresetRule $PresetForAll) } }
     }
@@ -653,7 +682,7 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
                 Workspace = 'law-soc'; SubscriptionId = 'sub-1'; RulesEnabled = 14; RuleKinds = 'Fusion, MicrosoftSecurityIncidentCreation, Scheduled'; AutomationActive = 2; PlaybookRules = 1; PlaybooksOff = 0
                 Watchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 'MicrosoftThreatIntelligence'; ThreatIndicators = 5200; HealthLogs = 'on'
                 RetentionDays = 90; TableRetention = 'SigninLogs=365; AuditLogs=730; SecurityAlert=365'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics; SecurityAlert=Analytics'
-                HuntingQueries = 3; Bookmarks = 0; Workbooks = 2; CollectionRules = 1; Solutions = 'Microsoft Entra ID; Microsoft Defender XDR'; NotRead = ''
+                HuntingQueries = 3; Bookmarks = 2; Workbooks = 2; CollectionRules = 1; Solutions = 'Microsoft Entra ID; Microsoft Defender XDR'; NotRead = ''
             }
             foreach ($key in $Change.Keys) { $row[$key] = $Change[$key] }
             $row
@@ -692,7 +721,12 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         (& $script:Sentinel @(& $script:Workspace @{ HealthLogs = 'off' }))['AZ-044'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ Watchlists = 0 }))['AZ-046'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 0; Bookmarks = 0 }))['AZ-047'].status | Should -Be 'fail'
-        (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 0; Bookmarks = 4 }))['AZ-047'].status | Should -Be 'pass' -Because 'bookmarks are hunting too'
+        (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 0; Bookmarks = 4 }))['AZ-047'].status | Should -Be 'pass' -Because 'a bookmark is what a hunt leaves'
+        # Saved hunting queries alone could be the ones the installed solutions brought, which the evidence cannot
+        # tell from the team's own: no answer, never a pass, and not a fail either.
+        $queries = (& $script:Sentinel @(& $script:Workspace @{ HuntingQueries = 12; Bookmarks = 0 }))['AZ-047']
+        $queries.status | Should -Be 'notEvaluated'
+        $queries.reason | Should -Match 'solutions'
         (& $script:Sentinel @(& $script:Workspace @{ Workbooks = 0 }))['AZ-048'].status | Should -Be 'fail'
         (& $script:Sentinel @(& $script:Workspace @{ CollectionRules = 0 }))['AZ-049'].status | Should -Be 'fail'
         $plan = & $script:Sentinel @(& $script:Workspace @{ TablePlans = 'SigninLogs=Basic; AuditLogs=Analytics' })
@@ -709,7 +743,7 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
     }
 
     It 'asks "one workspace" of some checks and "every workspace" of others' {
-        $two = & $script:Sentinel @((& $script:Workspace), (& $script:Workspace @{ Workspace = 'law-dev'; RulesEnabled = 0; RuleKinds = ''; AutomationActive = 0; PlaybookRules = 0; Watchlists = 0; ThreatIndicators = 0; HealthLogs = 'off'; HuntingQueries = 0; Ueba = 'off'; UebaSources = ''; Workbooks = 0; CollectionRules = 0; RetentionDays = 30 }))
+        $two = & $script:Sentinel @((& $script:Workspace), (& $script:Workspace @{ Workspace = 'law-dev'; RulesEnabled = 0; RuleKinds = ''; AutomationActive = 0; PlaybookRules = 0; Watchlists = 0; ThreatIndicators = 0; HealthLogs = 'off'; HuntingQueries = 0; Bookmarks = 0; Ueba = 'off'; UebaSources = ''; Workbooks = 0; CollectionRules = 0; RetentionDays = 30 }))
         foreach ($id in 'AZ-039', 'AZ-040', 'AZ-041', 'AZ-043', 'AZ-044', 'AZ-046', 'AZ-047') { $two[$id].status | Should -Be 'pass' -Because "${id}: one workspace that does it is enough" }
         foreach ($id in 'AZ-042', 'AZ-045', 'AZ-048', 'AZ-049') {
             $two[$id].status | Should -Be 'fail' -Because "${id}: every workspace is asked"
@@ -764,6 +798,11 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
         $bad['AU-012'].status | Should -Be 'fail'
         $bad['AU-013'].status | Should -Be 'fail' -Because 'restrictions that name no key restrict nothing'
         (& $script:Methods @{ state = 'enabled'; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $false; aaGuids = @('90a3ccdf-635c-4729-a248-9b709135078f') } })['AU-013'].status | Should -Be 'fail'
+        $blockList = (& $script:Methods @{ state = 'enabled'; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $true; enforcementType = 'block'; aaGuids = @('90a3ccdf-635c-4729-a248-9b709135078f') } })['AU-013']
+        $blockList.status | Should -Be 'fail' -Because 'a list of keys refused lets every other key in'
+        $unsaid = (& $script:Methods @{ state = 'enabled'; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $true; aaGuids = @('90a3ccdf-635c-4729-a248-9b709135078f') } })['AU-013']
+        $unsaid.status | Should -Be 'notEvaluated' -Because 'restrictions that do not say whether the list allows or refuses could be either'
+        $unsaid.reason | Should -Match 'does not say whether the keys named are allowed or refused'
         $off = & $script:Methods @{ state = 'disabled' }
         foreach ($id in 'AU-012', 'AU-013') { $off[$id].reason | Should -Match 'AU-003 comes first' -Because $id }
         $silent = & $script:Methods @{ state = 'enabled' }
@@ -807,6 +846,25 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
         # A policy for users that happens to look at risk is not a policy for workload identities.
         $users = & $script:Policy 'Users: risky' @{ users = @{ includeUsers = @('All') }; servicePrincipalRiskLevels = @('high'); applications = @{ includeApplications = @('All') } } @{ builtInControls = @('block') } $null
         (& $script:Raw @($users))['CA-026'].status | Should -Be 'fail'
+    }
+
+    It 'CA-027 counts only a policy that blocks every location but the named ones' {
+        $workloads = @{ includeServicePrincipals = @('ServicePrincipalsInMyTenant') }
+        $country = & $script:Policy 'Workloads: block one country' @{ clientApplications = $workloads; locations = @{ includeLocations = @('22222222-2222-2222-2222-222222222222') }; applications = @{ includeApplications = @('All') } } @{ builtInControls = @('block') } $null
+        (& $script:Raw @($country))['CA-027'].status | Should -Be 'fail' -Because 'blocking one place leaves every other network open'
+        $trusted = & $script:Policy 'Workloads: trusted only' @{ clientApplications = $workloads; locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') }; applications = @{ includeApplications = @('All') } } @{ builtInControls = @('block') } $null
+        (& $script:Raw @($trusted))['CA-027'].status | Should -Be 'pass'
+        $everywhere = & $script:Policy 'Workloads: block everywhere' @{ clientApplications = $workloads; locations = @{ includeLocations = @('All') }; applications = @{ includeApplications = @('All') } } @{ builtInControls = @('block') } $null
+        (& $script:Raw @($everywhere))['CA-027'].status | Should -Be 'fail' -Because 'a block with no named location left out is not holding them to their networks'
+    }
+
+    It 'CA-010 counts a token protection policy that is enforced, not one in report-only' {
+        $session = @{ secureSignInSession = @{ isEnabled = $true } }
+        $scope = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('00000002-0000-0ff1-ce00-000000000000') }; platforms = @{ includePlatforms = @('windows') } }
+        $on = & $script:Policy 'Token protection' $scope $null $session
+        (& $script:Raw @($on))['CA-010'].status | Should -Be 'pass'
+        $trial = & $script:Policy 'Token protection: trial' $scope $null $session; $trial.state = 'enabledForReportingButNotEnforced'
+        (& $script:Raw @($trial))['CA-010'].status | Should -Be 'fail' -Because 'a policy in report-only protects no token'
     }
 
     It 'CA-026 and CA-027 need the Workload Identities licence, and say so without it' {
@@ -918,7 +976,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
             param([string] $Name, [string] $Owner = 'own', [int] $Secrets = 0, [int] $Certs = 0, [bool] $AssignmentRequired = $false)
             $tenant = @{ own = '33333333-3333-3333-3333-333333333333'; microsoft = 'f8cdef31-a31e-4b4a-93e4-5f571e91255a'; vendor = '44444444-4444-4444-4444-444444444444' }[$Owner]
             $row = @{ Id = "sp-$Name"; AppId = "app-$Name"; DisplayName = $Name; AccountEnabled = $true; ServicePrincipalType = 'Application'; AppOwnerOrganizationId = $tenant; PreferredSingleSignOnMode = $null; SignInAudience = 'AzureADMultipleOrgs' }
-            $row += @{ AppRoleAssignmentRequired = $AssignmentRequired; HomeTenantApp = ($Owner -eq 'own'); IsEnterpriseAppListed = $true; SamlCertExpiry = $null; HasExpiredCreds = $false; Secrets = $Secrets; Certs = $Certs; OwnerCount = 1 }
+            $row += @{ AppRoleAssignmentRequired = $AssignmentRequired; HomeTenantApp = ($Owner -eq 'own'); IsEnterpriseAppListed = $true; SamlCertExpiry = $null; HasExpiredCreds = $false; Secrets = $Secrets; Certs = $Certs; SigningCredentials = 0; OwnerCount = 1 }
             $row
         }
     }
@@ -950,6 +1008,25 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $row = & $script:Sp 'Intranet' 'own'; $row.Remove('Secrets'); $row.Remove('Certs')
         $old = & $script:Judge 'identity' @{ '10-service-principals' = @($row) }
         foreach ($id in 'ID-045', 'ID-046') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect Entra again' -Because $id }
+    }
+
+    It 'ID-045 and ID-046 leave out the token signing certificate of a SAML application' {
+        # The collector leaves the SAML signing set (a Sign key, its Verify key and the key's password) out of Secrets
+        # and Certs, and counts it in SigningCredentials.
+        $saml = & $script:Sp 'Payroll SAML' 'own'; $saml.PreferredSingleSignOnMode = 'saml'; $saml.SigningCredentials = 3
+        foreach ($id in 'ID-045', 'ID-046') { (& $script:Judge 'identity' @{ '10-service-principals' = @($saml) })[$id].status | Should -Be 'pass' -Because $id }
+        # Rows from before the signing set was told apart: a SAML application's credentials may be its signing
+        # certificate, so they are not a finding, and with nothing else found there is no answer.
+        $oldSaml = & $script:Sp 'Payroll SAML' 'own' 1 2; $oldSaml.PreferredSingleSignOnMode = 'saml'; $oldSaml.Remove('SigningCredentials')
+        $r = (& $script:Judge 'identity' @{ '10-service-principals' = @($oldSaml) })['ID-045']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'Collect Entra again'
+        # A credential on an application that does not use SAML is a finding on old rows too.
+        $oldVendor = & $script:Sp 'Vendor CRM' 'vendor' 1 0; $oldVendor.Remove('SigningCredentials')
+        $r = (& $script:Judge 'identity' @{ '10-service-principals' = @($oldSaml, $oldVendor) })['ID-045']
+        $r.status | Should -Be 'fail'
+        @($r.affected).name | Should -Be @('Vendor CRM')
+        $r.reason | Should -Match 'SAML'
     }
 
     It 'GV-012 lists applications from other organisations that ask for no assignment, and leaves your own and Microsoft''s alone' {
@@ -1047,5 +1124,33 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
         (& $judge @(& $script:Policy 'iPhones only' @{ applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null)).status | Should -Be 'fail' -Because 'Android is left out'
         $two = @((& $script:Policy 'iPhones' @{ applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null), (& $script:Policy 'Android' @{ applications = $apps; platforms = @{ includePlatforms = @('android') } } $grant $null))
         (& $judge $two).status | Should -Be 'pass'
+    }
+
+    It 'CA-029 does not count app protection offered as one choice beside a weaker control' {
+        $profileJson = '{ "version": 1, "licenses": ["E5", "P1", "P2"], "platforms": ["windows", "iOS", "android"] }'
+        $judge = {
+            param([object[]] $Add)
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $dir -Recurse
+            $path = Join-Path $dir 'policies.json'
+            $policies = @(Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 30 | Where-Object { @($_.grantControls.builtInControls) -notcontains 'compliantApplication' }) + @($Add | Where-Object { $_ })
+            ConvertTo-Json -InputObject @($policies) -Depth 30 | Set-Content -LiteralPath $path
+            $profileJson | Set-Content (Join-Path $dir 'profile.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain ca -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'CA-029' })[0]
+        }
+        $apps = @{ includeApplications = @('Office365') }
+        $phones = @{ applications = $apps; platforms = @{ includePlatforms = @('iOS', 'android') } }
+        (& $judge @(& $script:Policy 'Phones: protected apps or MFA' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication', 'mfa') } $null)).status | Should -Be 'fail' -Because 'MFA alone lets any app in'
+        (& $judge @(& $script:Policy 'Phones: protected or approved apps' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication', 'approvedApplication') } $null)).status | Should -Be 'fail' -Because 'the retired approved client app grant is weaker'
+        (& $judge @(& $script:Policy 'Phones: protected apps or a strength' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication'); authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000002' } } $null)).status | Should -Be 'fail' -Because 'an authentication strength alone lets any app in'
+        (& $judge @(& $script:Policy 'Phones: protected apps and MFA' $phones @{ operator = 'AND'; builtInControls = @('compliantApplication', 'mfa') } $null)).status | Should -Be 'pass'
+        (& $judge @(& $script:Policy 'Phones: protected apps or a managed phone' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication', 'compliantDevice') } $null)).status | Should -Be 'pass' -Because 'a compliant phone is managed by the organisation'
+        $everywhere = @{ applications = $apps; users = @{ includeUsers = @('All') } }
+        (& $judge @(& $script:Policy 'All: compliant, joined or protected apps' $everywhere @{ operator = 'OR'; builtInControls = @('compliantDevice', 'domainJoinedDevice', 'compliantApplication') } $null)).status | Should -Be 'pass' -Because 'a phone cannot be hybrid joined, so on a phone the choice is a managed phone or a protected app'
+        (& $judge @(& $script:Policy 'Phones: protected apps, one control' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication') } $null)).status | Should -Be 'pass' -Because 'with one control the operator decides nothing'
+        $unsaid = (& $judge @(& $script:Policy 'Phones: two controls, no operator' $phones @{ builtInControls = @('compliantApplication', 'mfa') } $null))
+        $unsaid.status | Should -Be 'notEvaluated' -Because 'without the operator two controls may be either'
     }
 }

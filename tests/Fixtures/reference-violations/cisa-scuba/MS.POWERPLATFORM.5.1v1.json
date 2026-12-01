@@ -1,0 +1,13 @@
+{
+  "item": "MS.POWERPLATFORM.5.1v1",
+  "breaks": "Anyone may create Power Pages sites.",
+  "edits": [
+    {
+      "file": "evidence/pp-01-tenant-settings.json",
+      "path": [
+        "disablePortalsCreationByNonAdminUsers"
+      ],
+      "set": false
+    }
+  ]
+}

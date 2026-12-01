@@ -1,0 +1,13 @@
+{
+  "item": "MS.SHAREPOINT.2.1v1",
+  "breaks": "The default sharing link is for people in the organisation, not specific people.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "DefaultSharingLinkType"
+      ],
+      "set": "Internal"
+    }
+  ]
+}

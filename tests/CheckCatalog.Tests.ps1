@@ -106,7 +106,10 @@ Describe 'Shipped check catalog' {
                 foreach ($c in $Doc.checks) {
                     $ids = [regex]::Matches($c.pass, 'facts\.[A-Za-z0-9_.]+') | ForEach-Object { $_.Value.Substring(6) } | Select-Object -Unique
                     $facts = @{}; foreach ($i in $ids) { $facts[$i.Split('.')[0]] = 0 }
-                    { Invoke-PostureExpression -Expression $c.pass -Context @{ facts = $facts; thresholds = $c.thresholds } } | Should -Not -Throw -Because "$($c.id) pass expression must parse"
+                    # A target the organisation chooses has no value in the catalog (the check has no answer until it
+                    # is set); a number stands in for it here, where only the parse is tested.
+                    $thresholds = @{}; foreach ($k in @($c.thresholds.Keys)) { $thresholds[$k] = $(if ($null -eq $c.thresholds[$k]) { 0 } else { $c.thresholds[$k] }) }
+                    { Invoke-PostureExpression -Expression $c.pass -Context @{ facts = $facts; thresholds = $thresholds } } | Should -Not -Throw -Because "$($c.id) pass expression must parse"
                 }
             }
         }

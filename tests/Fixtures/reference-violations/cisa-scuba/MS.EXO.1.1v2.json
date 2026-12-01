@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.1.1v2",
+  "breaks": "The default remote domain allows automatic forwarding to every outside domain.",
+  "edits": [
+    {
+      "file": "evidence/exo-06-remote-domains.json",
+      "path": [
+        {
+          "DomainName": "*"
+        },
+        "AutoForwardEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

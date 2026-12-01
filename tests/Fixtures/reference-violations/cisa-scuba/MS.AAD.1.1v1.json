@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.1.1v1",
+  "breaks": "Legacy authentication is not blocked: the policy that blocks it is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-003"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

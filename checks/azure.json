@@ -266,7 +266,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-resource-manager/management/lock-resources",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.KeyVault%2Fvaults",
-      "narrative": "A Key Vault or backup vault deleted by mistake, or by an attacker with Contributor, is the outage and the ransomware scenario in one. The lock is cheap.",
+      "narrative": "A Key Vault or backup vault deleted by mistake, or by an attacker with Contributor, is the outage and the ransomware scenario in one. The lock is one setting on the vault.",
       "frameworks": {
         "nist-csf-2": "PR.DS-11",
         "iso27001": "A.8.13",
@@ -382,7 +382,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/advisor/advisor-cost-recommendations",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Expert/AdvisorMenuBlade/~/Cost",
-      "narrative": "Orphans cost money and carry data: an unattached disk still holds the VM's contents. The counts are the clean-up list.",
+      "narrative": "Orphans sit unwatched and carry data: an unattached disk still holds the VM's contents. The counts are the clean-up list.",
       "frameworks": {
         "nist-csf-2": "ID.AM-01",
         "iso27001": "A.5.9",
@@ -934,7 +934,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu/~/budgets",
-      "narrative": "Microsoft 365 pay-as-you-go services (Backup, Archive, SharePoint Premium, Copilot messages) bill to an Azure subscription with no cap; a budget only alerts, but without one the first sign of runaway usage is the invoice.",
+      "narrative": "Microsoft 365 pay-as-you-go services (Backup, Archive, SharePoint Premium, Copilot messages) bill to an Azure subscription with no cap; a budget only alerts, but without one the first sign of runaway usage is the invoice. A budget counts when one of its alerts is on and goes to someone: an address, a role or an action group.",
       "frameworks": {
         "nist-csf-2": "GV.RM-01",
         "iso27001": "A.5.37",
@@ -1018,7 +1018,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/cost-management-billing/costs/tutorial-acm-create-budgets",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu/~/budgets",
-      "narrative": "A sudden jump in Azure spend is often the first visible sign of a compromised subscription: crypto-mining, mass virtual machine creation or abused AI services. A budget alert turns that into a message the same day rather than a surprise on next month's invoice.",
+      "narrative": "A sudden jump in Azure spend is often the first visible sign of a compromised subscription: crypto-mining, mass virtual machine creation or abused AI services. A budget alert turns that into a message the same day rather than a surprise on next month's invoice. A budget counts when one of its alerts is on and goes to someone: an address, a role or an action group.",
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.5.37",
@@ -1113,7 +1113,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/connect-data-sources",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A Sentinel workspace without the Microsoft 365 sources sees little of what attackers do in a Microsoft 365 tenant: no sign-ins, no mailbox activity, no Defender alerts. These three connectors are free to ingest for the most part and carry the evidence most investigations start from.",
+      "narrative": "A Sentinel workspace without the Microsoft 365 sources sees little of what attackers do in a Microsoft 365 tenant: no sign-ins, no mailbox activity, no Defender alerts. These three connectors carry the evidence most investigations start from.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
@@ -1343,7 +1343,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/firewall/premium-features#tls-inspection",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FfirewallPolicies",
-      "narrative": "Nearly all traffic is encrypted, so without TLS inspection the Premium features that read content, intrusion detection and URL filtering, see an address and nothing else. This is the costly one to set up, which is why it is the one most often left out.",
+      "narrative": "Nearly all traffic is encrypted, so without TLS inspection the Premium features that read content, intrusion detection and URL filtering, see an address and nothing else. This is the hardest one to set up, which is why it is the one most often left out.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -1483,7 +1483,7 @@
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
         "Under Policy settings, set the policy to Enabled and the mode to Prevention, with request body inspection on.",
-        "Under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions."
+        "On the Premium tier, under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions. The Standard tier offers no managed rule sets; a site that needs them needs Premium."
       ],
       "effort": "M",
       "category": "fix",
@@ -1532,8 +1532,8 @@
       "affected": "facts.frontDoorWafFloodGaps",
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
-        "Under Managed rules, add the HTTP DDoS rule set, and on the Premium tier the bot protection rule set.",
-        "Under Custom rules, add a rate limit rule for the paths that matter, and a JavaScript challenge or CAPTCHA for traffic that looks automated."
+        "On the Premium tier, under Managed rules, add the bot protection rule set.",
+        "Under Custom rules, add a rate limit rule for the paths that matter, a JavaScript challenge rule and a CAPTCHA rule for traffic that looks automated. This check looks for all three, turned on."
       ],
       "effort": "M",
       "category": "improve",
@@ -1801,7 +1801,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/automate-responses-with-playbooks",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A playbook is a Logic App that acts on an incident: it can contain an account or a device in the minutes before an analyst is free. This check looks for an active automation rule that runs one, and fails when a playbook a rule runs is turned off, because the rule then runs nothing and says so nowhere obvious.",
+      "narrative": "A playbook is a Logic App that acts on an incident: it can contain an account or a device in the minutes before an analyst can look at it. This check looks for an active automation rule that runs one, and fails when a playbook a rule runs is turned off, because the rule then runs nothing and says so nowhere obvious.",
       "frameworks": {
         "nist-csf-2": "RS.MI-01",
         "iso27001": "A.5.26",
@@ -1887,7 +1887,7 @@
       "pass": "facts.sentinelThreatIntel",
       "remediation": [
         "In Content hub, install the Threat Intelligence solution.",
-        "Connect the Microsoft Defender Threat Intelligence data connector, which is free, and any TAXII or platform feed you subscribe to.",
+        "Connect the Microsoft Defender Threat Intelligence data connector, and any TAXII or platform feed you subscribe to.",
         "Turn on the TI map analytics rules that match your log sources, so an indicator seen in your logs raises an incident."
       ],
       "effort": "S",
@@ -1936,6 +1936,7 @@
       "remediation": [
         "In the Sentinel workspace, open Settings, then Settings again, and Auditing and health monitoring.",
         "Select Enable. Sentinel adds the diagnostic setting that fills the SentinelHealth and SentinelAudit tables.",
+        "Keep every category in that setting, sent to a workspace: all logs, or Data connectors, Analytics and Automation each by name. A setting that sends only some of them does not count.",
         "Add an analytics rule on SentinelHealth for a data connector that stopped and a rule that keeps failing."
       ],
       "effort": "S",
@@ -1986,8 +1987,8 @@
       "pass": "facts.sentinelShortRetention == 0",
       "affected": "facts.sentinelShortRetention",
       "remediation": [
-        "In the Log Analytics workspace, Usage and estimated costs, Data retention: set the workspace default to at least 90 days. For a Sentinel workspace the first 90 days cost nothing extra.",
-        "Under Tables, set total retention on the security tables listed to at least a year. Days beyond the interactive period are kept as long-term retention at a much lower price.",
+        "In the Log Analytics workspace, Usage and estimated costs, Data retention: set the workspace default to at least 90 days.",
+        "Under Tables, set total retention on the security tables listed to at least a year. Days beyond the interactive period are kept as long-term retention.",
         "If a regulation names a longer period, set that and record it in the profile's thresholds."
       ],
       "effort": "S",
@@ -2094,7 +2095,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/hunting",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Rules find what someone anticipated. Hunting is how a team looks for the rest, and saved hunting queries and bookmarks are the trace it leaves. A workspace with neither has only ever been asked the questions its rules ask.",
+      "narrative": "Rules find what someone anticipated. Hunting is how a team looks for the rest, and saved hunting queries and bookmarks are the trace it leaves. A workspace with neither has only ever been asked the questions its rules ask. The check looks for bookmarks: saved hunting queries alone do not count, since the solutions you install add their own and the evidence cannot tell them from your team's.",
       "frameworks": {
         "nist-csf-2": "DE.AE-06",
         "iso27001": "A.8.16",
@@ -2192,7 +2193,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/essentials/data-collection-rule-overview",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A data collection rule is where you say which events are sent and in what shape. Without one a workspace takes whatever its connectors send by default, which costs more and still misses events that have to be asked for by name.",
+      "narrative": "A data collection rule is where you say which events are sent and in what shape. Without one a workspace takes whatever its connectors send by default: more than the rules need, and still not the events that have to be asked for by name.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
@@ -2231,7 +2232,7 @@
       "remediation": [
         "In the Log Analytics workspace, open Tables and find each table listed.",
         "Choose Manage table and set the plan to Analytics.",
-        "Keep the cheaper plans for verbose tables no rule reads, such as raw firewall and network logs."
+        "Keep the Basic and Auxiliary plans for verbose tables no rule reads, such as raw firewall and network logs."
       ],
       "effort": "S",
       "category": "fix",
@@ -2241,7 +2242,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/logs/logs-table-plans",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Scheduled rules and behaviour analytics run only against tables on the Analytics plan. A sign-in, audit, mail or alert table moved to Basic or Auxiliary to save money still fills, and the rules that read it quietly stop finding anything.",
+      "narrative": "Scheduled rules and behaviour analytics run only against tables on the Analytics plan. A sign-in, audit, mail or alert table moved to Basic or Auxiliary still fills, and the rules that read it quietly stop finding anything.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",

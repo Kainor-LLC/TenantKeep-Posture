@@ -151,6 +151,48 @@ Describe 'Administrators who hold a role as eligible only, or through a group' {
     }
 }
 
+Describe 'Administrators when the role files are missing or read in part (AU-008)' {
+    BeforeAll {
+        # The registration report alone: Graph's own flag names one administrator. Who else holds a role, eligible or
+        # through a group, is not in the folder.
+        $script:FlagOnly = {
+            param([string] $Name, [string] $Methods)
+            $dir = Join-Path $script:Root $Name
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            & $script:Write $dir '05-auth-registration' @(
+                [ordered]@{ UserPrincipalName = 'flagged.admin@contoso.example'; UserDisplayName = 'Flagged Admin'; UserType = 'member'; IsAdmin = $true; IsMfaRegistered = $true; MethodsRegistered = $Methods }
+                [ordered]@{ UserPrincipalName = 'someone@contoso.example'; UserDisplayName = 'Someone'; UserType = 'member'; IsAdmin = $false; IsMfaRegistered = $true; MethodsRegistered = 'mobilePhone' })
+            $dir
+        }
+    }
+
+    It 'has no answer without the role files when everyone Graph flags is fine' {
+        $t = & $script:Checks (& $script:FlagOnly 'flag-fine' 'fido2')
+        $t.by['AU-008'].status | Should -Be 'notEvaluated' -Because 'an eligible administrator or one in a group carries no flag, and nobody looked for them'
+        $t.by['AU-008'].reason | Should -Match '^No administrator without a phishing-resistant method among the 1 that were read, but the role assignments were not collected'
+    }
+
+    It 'still fails on an administrator Graph flags, and says what it could not see' {
+        $t = & $script:Checks (& $script:FlagOnly 'flag-weak' 'mobilePhone')
+        $t.by['AU-008'].status | Should -Be 'fail'
+        @($t.by['AU-008'].affected.name) | Should -Be @('flagged.admin@contoso.example')
+        $t.by['AU-008'].reason | Should -Match '^Judged on the 1 administrators that were read; the role assignments were not collected'
+        # The attack path chart leaves out the administrators' step rather than showing a count it does not have.
+        $rep = New-PostureReport -Evidence (Join-Path $script:Root 'flag-weak') -OutputPath (Join-Path $script:Root 'flag-weak-out') -Format Markdown -PassThru
+        @($rep.Report.story.funnel.steps.label) | Should -Be @('Members', 'Phishable members')
+        $rep.Report.story.funnel.takeaway | Should -Match 'How many of them are administrators is not known'
+    }
+
+    It 'has no answer when a role file was read in part and everyone in it is fine' {
+        $dir = & $script:Tenant 'holders-part' -Methods @{ 'erin.eligible@contoso.example' = 'fido2'; 'tom.tier0@contoso.example' = 'fido2' }
+        (& $script:Checks $dir).by['AU-008'].status | Should -Be 'pass' -Because 'read whole, everyone has a phishing-resistant method'
+        Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '04-role-holders'; collector = 'Entra'; step = 'Role holders'; why = 'Authorization_RequestDenied' }) }
+        $t = & $script:Checks $dir
+        $t.by['AU-008'].status | Should -Be 'notEvaluated'
+        $t.by['AU-008'].reason | Should -Match '04-role-holders\.json was read in part'
+    }
+}
+
 Describe 'A group that holds a role and was not opened' {
     Context 'evidence from before the members were read' {
         BeforeAll { $script:T = & $script:Checks (& $script:Tenant 'old' -NoHolders) }
@@ -205,5 +247,39 @@ Describe 'A group that holds a role and was not opened' {
         $t.by['AU-008'].reason | Should -Match 'who can join 1 group\(s\) that hold a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
         $t.by['ID-001'].status | Should -Be 'pass' -Because 'the members were read: the people who hold the role today are known'
         $t.by['ID-001'].reason | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The phishable administrators the attack path chart counts' {
+    It 'counts a row as an administrator only when it is one of the role holders, as AU-008 does' {
+        InModuleScope TenantKeep.Posture {
+            $row = @{ UserPrincipalName = 'flagged@contoso.example'; UserType = 'member'; IsAdmin = $true; MethodsRegistered = 'mobilePhone' }
+            $holders = [System.Collections.Generic.HashSet[string]]::new([string[]]@('holder@contoso.example'), [System.StringComparer]::OrdinalIgnoreCase)
+            $t = @{ Users = 0; SsprEnabled = 0; Phishable = 0; PhishableAdmins = 0 }
+            Add-PostureRegistrationTally -Tally $t -Row $row -AdminUpns $holders
+            $t.Phishable | Should -Be 1
+            $t.PhishableAdmins | Should -Be 0 -Because "Graph's flag alone is not a role holder, and AU-008 judges the role holders"
+            Add-PostureRegistrationTally -Tally $t -Row @{ UserPrincipalName = 'HOLDER@contoso.example'; UserType = 'member'; IsAdmin = $false; MethodsRegistered = 'mobilePhone' } -AdminUpns $holders
+            $t.PhishableAdmins | Should -Be 1 -Because 'a role holder Graph does not flag is an administrator'
+            $none = @{ Users = 0; SsprEnabled = 0; Phishable = 0; PhishableAdmins = 0 }
+            Add-PostureRegistrationTally -Tally $none -Row $row -AdminUpns $null
+            $none.PhishableAdmins | Should -Be 0 -Because 'with no role holders given nothing is counted; the callers write the count as unknown'
+        }
+    }
+
+    It 'has no count of phishable administrators from an older summary when the role files were not collected' {
+        $summary = @{ Members = 4; Tally = @{ Users = 4; SsprEnabled = 2; Phishable = 3; PhishableAdmins = 2 } }
+        $bare = Join-Path $script:Root 'tally-no-roles'
+        New-Item -ItemType Directory -Path $bare | Out-Null
+        & $script:Write $bare '05-auth-registration-summary' $summary
+        $withRoles = & $script:Tenant 'tally-roles'
+        & $script:Write $withRoles '05-auth-registration-summary' $summary
+        InModuleScope TenantKeep.Posture -Parameters @{ Bare = $bare; Roles = $withRoles } {
+            Clear-PostureEvidenceCache -Confirm:$false
+            $t = Get-PostureRegistrationTally -Folder $Bare
+            $t.Phishable | Should -Be 3
+            $t.PhishableAdmins | Should -BeNullOrEmpty -Because 'a collector that had no role files counted the administrators from Graph''s flag alone'
+            (Get-PostureRegistrationTally -Folder $Roles).PhishableAdmins | Should -Be 2
+        }
     }
 }

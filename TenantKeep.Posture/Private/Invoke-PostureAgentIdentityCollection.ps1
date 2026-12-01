@@ -169,7 +169,8 @@ function Invoke-PostureAgentIdentityCollection {
     } | Out-Null
 
     Invoke-PostureStep -Label 'Agent users' -Folder $Folder -Script {
-        # Microsoft's page writes the type with a capital A and Maester asks for it without; one of the two answers.
+        # An agent user is marked by its type, microsoft.graph.agentUser, which is asked for first. The form with a
+        # capital A is tried only when Graph does not know that one (verify that a tenant ever needs it).
         $select = '$select=id,displayName,userPrincipalName,accountEnabled,identityParentId'
         try { $items = & $get "users/microsoft.graph.agentUser?$select" }
         catch { if (-not (& $unsupported $_)) { throw }; $items = & $get "users/microsoft.graph.AgentUser?$select" }
@@ -183,6 +184,9 @@ function Invoke-PostureAgentIdentityCollection {
                 $include = @(@(& $v $_ 'conditions.clientApplications.includeAgentIdServicePrincipals') | Where-Object { $_ } | ForEach-Object { [string]$_ })
                 $exclude = @(@(& $v $_ 'conditions.clientApplications.excludeAgentIdServicePrincipals') | Where-Object { $_ })
                 $filter = [string](& $v $_ 'conditions.clientApplications.agentIdServicePrincipalFilter.rule')
+                # A filter whose mode is exclude leaves out the agents it matches; one whose mode is include narrows the
+                # policy to them (verify the two modes on a tenant that has agents).
+                $filterMode = [string](& $v $_ 'conditions.clientApplications.agentIdServicePrincipalFilter.mode')
                 $users = @(@(& $v $_ 'conditions.users.includeUsers') | Where-Object { $_ } | ForEach-Object { [string]$_ }) -contains 'AllAgentIdUsers'
                 # One value or several, as a list or as one comma-separated string.
                 $risk = @(@(& $v $_ 'conditions.agentIdRiskLevels') | Where-Object { $_ } | ForEach-Object { ([string]$_) -split '\s*,\s*' } | Where-Object { $_ -and $_ -ne 'none' })
@@ -190,6 +194,9 @@ function Invoke-PostureAgentIdentityCollection {
                 [ordered]@{
                     Name = (& $given $_ 'displayName'); State = (& $given $_ 'state')
                     AgentIdentities = ($include.Count -gt 0 -or [bool]$filter); AllAgentIdentities = ($include -contains 'All' -and $exclude.Count -eq 0 -and -not $filter)
+                    # Every agent identity but the ones left out by name or by an exclude filter: the pattern Microsoft
+                    # gives, block all agents except the approved ones. A policy naming some agents does not cover all.
+                    CoversAllAgentIdentities = ($include -contains 'All' -and (-not $filter -or $filterMode -eq 'exclude'))
                     AgentUsers = $users; RiskLevels = ($risk -join ','); Blocks = (@(& $v $_ 'grantControls.builtInControls') -contains 'block')
                 }
             })

@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.4.1v1",
+  "breaks": "Teams channels accept email.",
+  "edits": [
+    {
+      "file": "evidence/teams-client-config.json",
+      "path": [
+        "AllowEmailIntoChannel"
+      ],
+      "set": true
+    }
+  ]
+}

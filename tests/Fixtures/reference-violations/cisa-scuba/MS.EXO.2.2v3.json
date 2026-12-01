@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.2.2v3",
+  "breaks": "The SPF record soft-fails senders it does not list.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        {
+          "Domain": "fernquill.example"
+        },
+        "SPF"
+      ],
+      "set": "v=spf1 include:spf.protection.outlook.com ~all"
+    }
+  ]
+}

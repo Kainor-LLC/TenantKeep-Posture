@@ -1,0 +1,16 @@
+{
+  "item": "ORCA.124",
+  "breaks": "The Standard preset's Safe Attachments policy lets an attachment through when it finds malware (the action Allow).",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-safeattachments.json",
+      "path": [
+        {
+          "Name": "Standard Preset Security Policy"
+        },
+        "Action"
+      ],
+      "set": "Allow"
+    }
+  ]
+}

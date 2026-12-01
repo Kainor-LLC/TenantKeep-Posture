@@ -1,0 +1,20 @@
+{
+  "item": "MS.SHAREPOINT.3.2v1",
+  "breaks": "Anyone links are allowed and a link to a file lets its holder edit.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingCapability"
+      ],
+      "set": "ExternalUserAndGuestSharing"
+    },
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "FileAnonymousLinkType"
+      ],
+      "set": "Edit"
+    }
+  ]
+}

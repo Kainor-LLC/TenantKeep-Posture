@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.7.1v1",
+  "breaks": "Safe Links does not check links in Teams messages.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-safelinks.json",
+      "path": [
+        "*",
+        "EnableSafeLinksForTeams"
+      ],
+      "set": false
+    }
+  ]
+}

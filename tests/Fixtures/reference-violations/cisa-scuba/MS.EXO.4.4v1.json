@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.4.4v1",
+  "breaks": "The DMARC record names nobody for the aggregate or failure reports.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        {
+          "Domain": "fernquill.example"
+        },
+        "DMARC"
+      ],
+      "set": "v=DMARC1; p=reject; pct=100"
+    }
+  ]
+}

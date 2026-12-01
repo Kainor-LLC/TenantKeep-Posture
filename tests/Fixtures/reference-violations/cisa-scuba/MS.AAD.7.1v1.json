@@ -1,0 +1,251 @@
+{
+  "item": "MS.AAD.7.1v1",
+  "breaks": "Nine accounts hold Global Administrator, one more than CISA's eight.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000101",
+        "UserPrincipalName": "admin01@fernquill.example",
+        "DisplayName": "Admin 01",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 01",
+        "PrincipalUpn": "admin01@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000101"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000102",
+        "UserPrincipalName": "admin02@fernquill.example",
+        "DisplayName": "Admin 02",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 02",
+        "PrincipalUpn": "admin02@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000102"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000103",
+        "UserPrincipalName": "admin03@fernquill.example",
+        "DisplayName": "Admin 03",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 03",
+        "PrincipalUpn": "admin03@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000103"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000104",
+        "UserPrincipalName": "admin04@fernquill.example",
+        "DisplayName": "Admin 04",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 04",
+        "PrincipalUpn": "admin04@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000104"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000105",
+        "UserPrincipalName": "admin05@fernquill.example",
+        "DisplayName": "Admin 05",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 05",
+        "PrincipalUpn": "admin05@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000105"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000106",
+        "UserPrincipalName": "admin06@fernquill.example",
+        "DisplayName": "Admin 06",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 06",
+        "PrincipalUpn": "admin06@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000106"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000107",
+        "UserPrincipalName": "admin07@fernquill.example",
+        "DisplayName": "Admin 07",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Admin 07",
+        "PrincipalUpn": "admin07@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000107"
+      }
+    }
+  ]
+}

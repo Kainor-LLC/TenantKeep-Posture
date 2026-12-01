@@ -1,0 +1,13 @@
+{
+  "item": "MS.EXO.13.1v1",
+  "breaks": "Mailbox auditing is off for the organisation.",
+  "edits": [
+    {
+      "file": "evidence/exo-01-orgconfig.json",
+      "path": [
+        "AuditDisabled"
+      ],
+      "set": true
+    }
+  ]
+}

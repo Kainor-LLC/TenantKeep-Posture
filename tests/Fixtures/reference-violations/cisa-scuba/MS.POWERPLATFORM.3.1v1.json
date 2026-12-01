@@ -1,0 +1,13 @@
+{
+  "item": "MS.POWERPLATFORM.3.1v1",
+  "breaks": "Tenant isolation is off.",
+  "edits": [
+    {
+      "file": "evidence/pp-04-tenant-isolation.json",
+      "path": [
+        "IsDisabled"
+      ],
+      "set": true
+    }
+  ]
+}

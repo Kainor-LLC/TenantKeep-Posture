@@ -35,7 +35,7 @@ function Get-PostureAzureFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $pct = { param([double] $n, [double] $d) if ($d -le 0) { $null } else { [Math]::Round(100.0 * $n / $d, 1) } }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Azure; check errors.txt and the Reader and Security Reader roles)." } }
 
     $subs = & $load 'az-01-subscriptions'
@@ -197,7 +197,9 @@ function Get-PostureAzureFact {
     if ($null -eq $vaults) { & $missing @('AZ-007') 'az-06-vaults' }
     else {
         $lockScopes = @(& $rows $locks | Where-Object { [string](Get-PostureValue $_ 'Level') -eq 'CanNotDelete' } | ForEach-Object { ([string](Get-PostureValue $_ 'LockedScope')).ToLowerInvariant() })
-        $unlocked = @(& $rows $vaults | Where-Object { $id = ([string](Get-PostureValue $_ 'Id')).ToLowerInvariant(); @($lockScopes | Where-Object { $id.StartsWith($_) }).Count -eq 0 })
+        # A lock covers its own scope and what is under it: the scope itself, or the scope and a slash. Without the slash
+        # a lock on resource group "app" would count for a vault in "app2".
+        $unlocked = @(& $rows $vaults | Where-Object { $id = ([string](Get-PostureValue $_ 'Id')).ToLowerInvariant(); @($lockScopes | Where-Object { $scope = $_.TrimEnd('/'); $scope -and ($id -eq $scope -or $id.StartsWith("$scope/")) }).Count -eq 0 })
         $facts.vaults = @(& $rows $vaults).Count
         $facts.vaultsWithoutDeleteLock = $(if ((Test-PostureRowValue @(& $rows $vaults) 'Id') -and (Test-PostureRowValue @(& $rows $locks) 'Level', 'LockedScope')) { $unlocked.Count } else { $null })
         $affected.vaultsWithoutDeleteLock = @($unlocked | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$((Get-PostureValue $_ 'Type')) with no CanNotDelete lock at any scope" } })
@@ -267,9 +269,15 @@ function Get-PostureAzureFact {
         $spPriv = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'ServicePrincipal' -and [string](Get-PostureValue $_ 'RoleName') -in @('Owner', 'Contributor') })
         $facts.servicePrincipalOwnersOrContributors = $spPriv.Count
         $affected.servicePrincipalOwnersOrContributors = @($spPriv | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope'))" } })
-        $known = ($null -ne $users -and $null -ne $groups -and $null -ne $sps)
+        # A principal is orphaned when none of the three lists holds it, which can be said only when all three were
+        # read whole. Without one, an assignment Azure itself calls Unknown still fails the check; finding none is no
+        # answer.
+        $partialLists = @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })
+        $unreadLists = @(foreach ($list in @(@('06-users', $users), @('07-groups', $groups), @('10-service-principals', $sps))) { if ($null -eq $list[1] -or $list[0] -in $partialLists) { $list[0] } })
+        $known = $unreadLists.Count -eq 0
         $orphan = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'Unknown' -or ($known -and -not ($userById.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')) -or $groupIds.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')) -or $spById.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')))) })
-        $facts.orphanedRoleAssignments = $orphan.Count
+        $facts.orphanedRoleAssignments = $(if ($known -or $orphan.Count -gt 0) { $orphan.Count } else { $null })
+        if (-not $known -and $orphan.Count -eq 0 -and -not $notEvaluated.ContainsKey('AZ-015')) { $notEvaluated['AZ-015'] = "Whether the principal of each role assignment still exists cannot be told: $($unreadLists -join ', ') $(if ($unreadLists.Count -eq 1) { 'was' } else { 'were' }) not collected whole (Invoke-PostureCollection -Collector Entra; check errors.txt)." }
         $affected.orphanedRoleAssignments = @($orphan | ForEach-Object { [ordered]@{ name = "$((Get-PostureValue $_ 'PrincipalType')) $((Get-PostureValue $_ 'PrincipalId'))"; detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope')); principal not found$(if (-not $known) { ' (type Unknown)' })" } })
         $facts.userAssignmentsAtResourceScope = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'User' -and [string](Get-PostureValue $_ 'ScopeLevel') -eq 'resource' }).Count
     }
@@ -338,16 +346,37 @@ function Get-PostureAzureFact {
     $scores = & $load 'az-02-secure-scores'
     if ($null -ne $scores) { $facts.azureSecureScores = @(& $rows $scores | ForEach-Object { [ordered]@{ subscription = (& $label (Get-PostureValue $_ 'SubscriptionId')); current = (Get-PostureValue $_ 'Current'); max = (Get-PostureValue $_ 'Max'); percentage = (Get-PostureValue $_ 'Percentage') } }) }
 
-    # Microsoft 365 pay-as-you-go: every paying subscription has a budget (AZ-023).
+    # A budget counts when it alerts someone (BudgetsWithAlert, counted by the collector from each budget's
+    # notifications). A row with no budget has no alert, whenever it was collected. A row with budgets and no count
+    # of alerting ones is from before the collector counted them: whether they alert was not read.
+    $alertGap = { param($row) $n = & $v $row 'Budgets'; $null -ne $n -and ([int]$n -eq 0 -or ($null -ne (& $v $row 'BudgetsWithAlert') -and [int](& $v $row 'BudgetsWithAlert') -eq 0)) }
+    $alertUnknown = { param($row) $n = & $v $row 'Budgets'; $null -eq $n -or ([int]$n -gt 0 -and $null -eq (& $v $row 'BudgetsWithAlert')) }
+    $alertDetail = { param($row) if ([int](& $v $row 'Budgets') -eq 0) { 'no budget' } else { "$([int](& $v $row 'Budgets')) budget(s), none alerts anyone" } }
+    $alertBefore = 'collected before TenantKeep counted which budgets alert someone. Collect Azure again (Resume-PostureRun -Collector Azure).'
+    # Why a set of rows has no answer: rows that do not say how many budgets they have, and rows with budgets whose
+    # alerts were not counted, each said as what it is.
+    $alertWhy = {
+        param([object[]] $Rows, [string] $File)
+        $noCount = @($Rows | Where-Object { $null -eq (& $v $_ 'Budgets') }).Count
+        $notCounted = @($Rows | Where-Object { $null -ne (& $v $_ 'Budgets') -and [int](& $v $_ 'Budgets') -gt 0 -and $null -eq (& $v $_ 'BudgetsWithAlert') }).Count
+        @(
+            $(if ($noCount -gt 0) { "$noCount subscription row(s) of $File.json do not say how many budgets they have" })
+            $(if ($notCounted -gt 0) { "$notCounted subscription(s) have budgets, but $File.json was $($alertBefore.TrimEnd('.'))" })
+        ) -join '; '
+    }
+    # Microsoft 365 pay-as-you-go: every paying subscription has a budget that alerts someone (AZ-023).
     $payg = & $load 'az-10-m365-payg'
     if ($null -eq $payg) { $notEvaluated['AZ-023'] = 'az-10-m365-payg.json was not collected (the Azure collector; Cost Management Reader on the subscriptions).' }
     else {
         $paying = @($payg | Where-Object { $_ })
-        $noBudget = @($paying | Where-Object { [int](& $v $_ 'Budgets') -eq 0 })
+        $noBudget = @($paying | Where-Object { & $alertGap $_ })
+        $unknownPaying = @($paying | Where-Object { & $alertUnknown $_ }).Count
         $facts.m365PaygSubscriptions = $paying.Count
-        $facts.m365PaygWithoutBudget = $(if (Test-PostureRowValue $paying 'Budgets') { $noBudget.Count } else { $null })
-        $affected.m365PaygWithoutBudget = @($noBudget | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'SubscriptionId'); detail = (@(& $v $_ 'Services' | ForEach-Object { "$(& $v $_ 'Name') $(& $v $_ 'Cost') $(& $v $_ 'Currency')" }) -join '; ') } })
-        if ($null -ne $facts.m365PaygWithoutBudget) { & $partial 'AZ-023' $noBudget.Count 'pay-as-you-go spend without a budget' }
+        $facts.m365PaygWithoutBudget = $(if ($noBudget.Count -gt 0 -or $unknownPaying -eq 0) { $noBudget.Count } else { $null })
+        $affected.m365PaygWithoutBudget = @($noBudget | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'SubscriptionId'); detail = "$(& $alertDetail $_); $(@(& $v $_ 'Services' | ForEach-Object { "$(& $v $_ 'Name') $(& $v $_ 'Cost') $(& $v $_ 'Currency')" }) -join '; ')" } })
+        if ($null -ne $facts.m365PaygWithoutBudget) { & $partial 'AZ-023' $noBudget.Count 'pay-as-you-go spend without a budget that alerts' }
+        if ($unknownPaying -gt 0 -and $null -eq $facts.m365PaygWithoutBudget) { $notEvaluated['AZ-023'] = "No paying subscription is known to lack a budget that alerts, but $(& $alertWhy $paying 'az-10-m365-payg')." }
+        elseif ($unknownPaying -gt 0 -and -not $notes.Contains('AZ-023')) { $notes['AZ-023'] = "Judged on the subscriptions whose budgets are known to alert or not; $(& $alertWhy $paying 'az-10-m365-payg')." }
     }
     # AZ-024: management ports (SSH, RDP, WinRM) open to the internet on a network security group in use.
     $ports = & $load 'az-12-open-management-ports'
@@ -358,7 +387,15 @@ function Get-PostureAzureFact {
     $budgets = & $load 'az-13-budgets'
     if ($null -eq $budgets) { & $missing @('AZ-025') 'az-13-budgets' }
     elseif (-not (Test-PostureRowValue @(& $rows $budgets) 'SubscriptionId', 'Budgets')) { $notEvaluated['AZ-025'] = 'A row of az-13-budgets.json does not say its subscription or how many budgets it has.' }
-    else { $none = @(& $rows $budgets | Where-Object { [int](Get-PostureValue $_ 'Budgets') -eq 0 }); $facts.subscriptionsWithoutBudget = $none.Count; $affected.subscriptionsWithoutBudget = @($none | ForEach-Object { [ordered]@{ name = (& $label (Get-PostureValue $_ 'SubscriptionId')); detail = 'no budget' } }); & $partial 'AZ-025' $none.Count 'subscription without a budget' }
+    else {
+        $none = @(& $rows $budgets | Where-Object { & $alertGap $_ })
+        $unknownBudgets = @(& $rows $budgets | Where-Object { & $alertUnknown $_ }).Count
+        $facts.subscriptionsWithoutBudget = $(if ($none.Count -gt 0 -or $unknownBudgets -eq 0) { $none.Count } else { $null })
+        $affected.subscriptionsWithoutBudget = @($none | ForEach-Object { [ordered]@{ name = (& $label (Get-PostureValue $_ 'SubscriptionId')); detail = (& $alertDetail $_) } })
+        if ($null -ne $facts.subscriptionsWithoutBudget) { & $partial 'AZ-025' $none.Count 'subscription without a budget that alerts' }
+        if ($unknownBudgets -gt 0 -and $null -eq $facts.subscriptionsWithoutBudget) { $notEvaluated['AZ-025'] = "No subscription read is known to lack a budget that alerts, but $(& $alertWhy @(& $rows $budgets) 'az-13-budgets')." }
+        elseif ($unknownBudgets -gt 0 -and -not $notes.Contains('AZ-025')) { $notes['AZ-025'] = "Judged on the subscriptions whose budgets are known to alert or not; $(& $alertWhy @(& $rows $budgets) 'az-13-budgets')." }
+    }
 
     # AZ-026: backup vaults keep deleted backups (soft delete) and refuse to shorten or remove them (immutability).
     $bv = & $load 'az-14-backup-vaults'
@@ -405,20 +442,34 @@ function Get-PostureAzureFact {
             # A policy that does not say its kind or what it is attached to could be one in use; one in use that does not
             # say a setting these checks read has no answer on it.
             $wafKnown = Test-PostureRowValue @(& $rows $wafPolicies) 'Kind', 'Attached'
-            $basicsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'State', 'RequestBodyCheck', 'DefaultRuleSet') -and (Test-PostureRowPresent $inUse 'Mode')
-            $floodsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'HttpDdosRuleSet', 'RateLimitRules', 'ChallengeRules') -and (Test-PostureRowPresent $inUse 'Sku', 'BotRuleSet') -and ($kind.name -ne 'FrontDoor' -or (Test-PostureRowValue $inUse 'CaptchaRules'))
+            # What a Front Door policy is held to depends on its tier. Microsoft's pages, read 2026-11-24: the managed
+            # rule sets (the default rule set and bot protection) come with Premium only, and Front Door has no HTTP
+            # DDoS rule set, which is Application Gateway's. So a Standard policy is not asked for a managed rule set,
+            # and no Front Door policy for the HTTP DDoS one (verify both on a tenant with Front Door). The tier is the
+            # policy's Sku; Classic is taken to offer the default rule set as Premium does (verify). A policy that
+            # does not say its tier and lacks a rule set that depends on it has no answer on that rule set. The custom
+            # rules (rate limit, JavaScript challenge, CAPTCHA) are asked of every tier (verify that Standard offers
+            # the two challenge actions).
+            $tier = { param($p) [string](Get-PostureValue $p 'Sku') }
+            $offersDefault = { param($p) $(if ($kind.name -ne 'FrontDoor') { $true } elseif (-not (& $tier $p)) { $null } else { (& $tier $p) -ne 'Standard_AzureFrontDoor' }) }
+            $offersBot = { param($p) $(if ($kind.name -ne 'FrontDoor') { $true } elseif (-not (& $tier $p)) { $null } else { (& $tier $p) -eq 'Premium_AzureFrontDoor' }) }
+            $tierKnown = { param($Rows, [string] $Set, [scriptblock] $Offers) @($Rows | Where-Object { (Get-PostureValue $_ $Set) -ne $true -and $null -eq (& $Offers $_) }).Count -eq 0 }
+            $basicsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'State', 'RequestBodyCheck', 'DefaultRuleSet') -and (Test-PostureRowPresent $inUse 'Mode', 'Sku') -and (& $tierKnown $inUse 'DefaultRuleSet' $offersDefault)
+            $floodsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'RateLimitRules', 'ChallengeRules') -and (Test-PostureRowPresent $inUse 'Sku', 'BotRuleSet') -and (& $tierKnown $inUse 'BotRuleSet' $offersBot) -and $(if ($kind.name -eq 'FrontDoor') { Test-PostureRowValue $inUse 'CaptchaRules' } else { Test-PostureRowValue $inUse 'HttpDdosRuleSet' })
             $facts["$($kind.fact)Policies"] = $inUse.Count
             if ($inUse.Count -eq 0) { foreach ($id in $kind.basics, $kind.floods) { $notEvaluated[$id] = "No $($kind.label) WAF policy in use in the subscriptions." } }
             $weak = foreach ($p in $inUse) {
-                $issues = @($(if ([string](Get-PostureValue $p 'State') -ne 'Enabled') { 'the policy is off' }), $(if ([string](Get-PostureValue $p 'Mode') -ne 'Prevention') { "mode $(if ((Get-PostureValue $p 'Mode')) { (Get-PostureValue $p 'Mode') } else { 'not set' })" }), $(if ((Get-PostureValue $p 'RequestBodyCheck') -ne $true) { 'request bodies are not inspected' }), $(if ((Get-PostureValue $p 'DefaultRuleSet') -ne $true) { 'no default rule set' })) | Where-Object { $_ }
+                $issues = @($(if ([string](Get-PostureValue $p 'State') -ne 'Enabled') { 'the policy is off' }), $(if ([string](Get-PostureValue $p 'Mode') -ne 'Prevention') { "mode $(if ((Get-PostureValue $p 'Mode')) { (Get-PostureValue $p 'Mode') } else { 'not set' })" }), $(if ((Get-PostureValue $p 'RequestBodyCheck') -ne $true) { 'request bodies are not inspected' }), $(if ((& $offersDefault $p) -eq $true -and (Get-PostureValue $p 'DefaultRuleSet') -ne $true) { 'no default rule set' })) | Where-Object { $_ }
                 if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
             $facts["$($kind.fact)BasicGaps"] = $(if ($basicsKnown) { @($weak).Count } else { $null })
             $affected["$($kind.fact)BasicGaps"] = @($weak)
+            $standard = @($inUse | Where-Object { (& $offersDefault $_) -eq $false })
+            # What the tier offers, on policies that were all read: a plain reason, not an answer on part of the data.
+            if ($standard.Count -gt 0) { $reasons[$kind.basics] = "$($standard.Count) $($kind.label) policy(ies) on the Standard tier, which offers no managed rule sets, judged on state, mode and request bodies only. The default rule set needs the Premium tier." }
             $open = foreach ($p in $inUse) {
-                # Front Door's bot rule set comes with the Premium tier only, and its CAPTCHA challenge has no Application Gateway twin.
-                $botApplies = $kind.name -eq 'ApplicationGateway' -or [string](Get-PostureValue $p 'Sku') -eq 'Premium_AzureFrontDoor'
-                $issues = @($(if ($botApplies -and (Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no bot protection rule set' }), $(if ((Get-PostureValue $p 'HttpDdosRuleSet') -ne $true) { 'no HTTP DDoS rule set' }), $(if ([int](Get-PostureValue $p 'RateLimitRules') -eq 0) { 'no rate limit rule' }),
+                # Front Door's CAPTCHA challenge has no Application Gateway twin, and the HTTP DDoS rule set no Front Door one.
+                $issues = @($(if ((& $offersBot $p) -eq $true -and (Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no bot protection rule set' }), $(if ($kind.name -ne 'FrontDoor' -and (Get-PostureValue $p 'HttpDdosRuleSet') -ne $true) { 'no HTTP DDoS rule set' }), $(if ([int](Get-PostureValue $p 'RateLimitRules') -eq 0) { 'no rate limit rule' }),
                     $(if ([int](Get-PostureValue $p 'ChallengeRules') -eq 0) { 'no JavaScript challenge rule' }), $(if ($kind.name -eq 'FrontDoor' -and [int](Get-PostureValue $p 'CaptchaRules') -eq 0) { 'no CAPTCHA rule' })) | Where-Object { $_ }
                 if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
@@ -548,7 +599,15 @@ function Get-PostureAzureFact {
             }
             # AZ-046 and AZ-047: a watchlist, and hunting in use.
             $facts.sentinelWatchlist = & $one @('Watchlists') { [int](Get-PostureValue $_ 'Watchlists') -ge 1 }
-            $facts.sentinelHunting = & $one @('HuntingQueries', 'Bookmarks') { [int](Get-PostureValue $_ 'HuntingQueries') -ge 1 -or [int](Get-PostureValue $_ 'Bookmarks') -ge 1 }
+            # A bookmark is what a hunt leaves. Saved hunting queries are not counted: the solutions installed from
+            # the Content hub add their own, and the saved searches the collector reads do not say who wrote one
+            # (verify; Sentinel's content metadata would, and is not read). Saved queries with no bookmark are
+            # therefore no answer, never a pass and never a fail.
+            $facts.sentinelHunting = & $one @('Bookmarks') { [int](Get-PostureValue $_ 'Bookmarks') -ge 1 }
+            if ($facts.sentinelHunting -eq $false -and @($sw | Where-Object { [int](Get-PostureValue $_ 'HuntingQueries') -ge 1 }).Count -gt 0) {
+                $facts.sentinelHunting = $null
+                $notEvaluated['AZ-047'] = 'No workspace has a hunting bookmark, and the saved hunting queries there may be the ones the installed solutions brought, which the evidence cannot tell from your own. Check Hunting in the Sentinel portal for queries your team runs.'
+            }
             # AZ-048 and AZ-049: every workspace has a workbook, and a data collection rule that sends to it.
             & $every 'sentinelWithoutWorkbook' @('Workbooks') { [int](Get-PostureValue $_ 'Workbooks') -ge 1 } { 'no workbook' }
             & $every 'sentinelWithoutCollectionRule' @('CollectionRules') { [int](Get-PostureValue $_ 'CollectionRules') -ge 1 } { 'no data collection rule sends to it' }
@@ -636,5 +695,5 @@ function Get-PostureAzureFact {
         $affected.lighthouseWriteDelegations = @($toJustify)
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
 }

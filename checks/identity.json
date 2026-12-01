@@ -126,7 +126,9 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "syncedAdminScope": "standing"
+      },
       "evidence": [
         "04-role-assignments-active.json",
         "04-role-holders.json",
@@ -141,7 +143,8 @@
       "remediation": [
         "Create cloud-only accounts for the administrators listed.",
         "Assign the roles to those accounts.",
-        "Remove the roles from the synced accounts. Cloud-only admin accounts do not inherit an on-premises compromise."
+        "Remove the roles from the synced accounts. Cloud-only admin accounts do not inherit an on-premises compromise.",
+        "CISA's baseline also counts accounts that are eligible for a role through PIM, and needs the eligible assignments in the run to pass."
       ],
       "effort": "M",
       "category": "fix",
@@ -225,9 +228,6 @@
       "references": {
         "secureScore": [
           "aad_admin_accounts_separate_unassigned_cloud_only"
-        ],
-        "maester": [
-          "MT.1028"
         ]
       },
       "attack": [
@@ -365,9 +365,6 @@
         "cisa-scuba": ""
       },
       "references": {
-        "maester": [
-          "MT.1027"
-        ],
         "zeroTrust": [
           "21836"
         ]
@@ -385,14 +382,17 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "userConsentAllowed": "lowImpact"
+      },
       "evidence": [
         "02-authorization-policy.json"
       ],
-      "pass": "facts.userConsentMode != 'all'",
+      "pass": "facts.userConsentWithinLimit",
       "remediation": [
         "In Enterprise applications, consent and permissions, set user consent to Do not allow, or to Allow for verified publishers for selected permissions only.",
-        "Enable the admin consent workflow (ID-009) so users have a path to request access."
+        "Enable the admin consent workflow (ID-009) so users have a path to request access.",
+        "CISA's baseline asks for Do not allow user consent; Allow for verified publishers fails there."
       ],
       "effort": "S",
       "category": "fix",
@@ -548,12 +548,6 @@
         "iso27001": "A.8.3",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1050",
-          "MT.1051"
-        ]
       },
       "attack": [
         "T1098.003",
@@ -732,8 +726,7 @@
       "frameworks": {
         "nist-csf-2": "RS.MA-01",
         "iso27001": "A.5.24",
-        "cmmc": "IR.L2-3.6.1",
-        "cisa-scuba": "MS.AAD.2.1v1"
+        "cmmc": "IR.L2-3.6.1"
       },
       "references": {
         "zeroTrust": [
@@ -781,8 +774,7 @@
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
-        "cmmc": "IA.L2-3.5.3",
-        "cisa-scuba": "MS.AAD.1.1v1"
+        "cmmc": "IA.L2-3.5.3"
       },
       "references": {
         "zeroTrust": [
@@ -954,14 +946,17 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "guestInviters": "members"
+      },
       "evidence": [
         "02-authorization-policy.json"
       ],
-      "pass": "!facts.guestsCanInviteGuests",
+      "pass": "!facts.guestInvitesTooOpen",
       "remediation": [
         "In Entra, External Identities, External collaboration settings, set Guest invite settings to Only users assigned to specific admin roles can invite guest users, or Member users and users assigned to specific admin roles.",
-        "Give the Guest Inviter role to the people who bring in partners, if members should not invite freely."
+        "Give the Guest Inviter role to the people who bring in partners, if members should not invite freely.",
+        "CISA's baseline asks for Only users assigned to specific admin roles can invite guest users, with the Guest Inviter role for those who bring in partners; member invitations fail there."
       ],
       "effort": "S",
       "category": "fix",
@@ -979,9 +974,6 @@
         "cisa-scuba": "MS.AAD.8.2v1"
       },
       "references": {
-        "maester": [
-          "EIDSCA.AP04"
-        ],
         "zeroTrust": [
           "21791"
         ]
@@ -1022,9 +1014,6 @@
         "cisa-scuba": "MS.AAD.8.1v1"
       },
       "references": {
-        "maester": [
-          "EIDSCA.AP07"
-        ],
         "zeroTrust": [
           "21792",
           "21821"
@@ -1339,7 +1328,7 @@
       "evidence": [
         "02-app-management-policy.json"
       ],
-      "pass": "facts.appSecretAdditionBlocked",
+      "pass": "facts.appSecretAdditionBlocked && facts.appSecretAdditionCoversExisting",
       "remediation": [
         "In the Entra admin center, open Enterprise apps, Security, Application policies.",
         "Open Block password addition, set it to On for all applications, and leave the date empty so older applications are covered too.",
@@ -1353,7 +1342,7 @@
       },
       "learn": "https://learn.microsoft.com/graph/api/resources/applicationauthenticationmethodpolicy",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "A client secret is a password for an application: it sits in a configuration file, a pipeline variable or a script, and it works from anywhere with no MFA. An attacker with rights over an application adds a secret of their own and keeps the access after the person they phished changes a password. Refusing new secrets closes both.",
+      "narrative": "A client secret is a password for an application: it sits in a configuration file, a pipeline variable or a script, and it works from anywhere with no MFA. An attacker with rights over an application adds a secret of their own and keeps the access after the person they phished changes a password. Refusing new secrets closes both. The refusal counts only when it has no date: one dated to apply to applications created after a day leaves every older application able to take a new secret.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.17",
@@ -1375,7 +1364,7 @@
       "coveredBy": [],
       "thresholds": {
         "maxAppSecretDays": 181,
-        "maxAppCertificateDays": 366
+        "maxAppCertificateDays": 180
       },
       "evidence": [
         "02-app-management-policy.json"
@@ -1384,7 +1373,7 @@
       "affected": "facts.appCredentialLifetimeGaps",
       "remediation": [
         "In the Entra admin center, open Enterprise apps, Security, Application policies.",
-        "Open Restrict max password lifetime and Restrict max certificate lifetime, set each to On for all applications, with about half a year for secrets and a year for certificates.",
+        "Open Restrict max password lifetime and Restrict max certificate lifetime, set each to On for all applications, with about half a year for secrets and 180 days for certificates, the limit ID-044 holds each application certificate to.",
         "Leave the date empty so the limit covers older applications when their credentials are next renewed."
       ],
       "effort": "S",

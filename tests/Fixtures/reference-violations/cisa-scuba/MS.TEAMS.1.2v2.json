@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.1.2v2",
+  "breaks": "Anonymous users may start a meeting.",
+  "edits": [
+    {
+      "file": "evidence/teams-meeting-policy-global.json",
+      "path": [
+        "AllowAnonymousUsersToStartMeeting"
+      ],
+      "set": true
+    }
+  ]
+}

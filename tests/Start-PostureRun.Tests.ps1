@@ -113,7 +113,7 @@ Describe 'Start-PostureRun' {
             $script:NextStamp = '20261124-1200'
             $said = @(Start-PostureRun -Client $client -OutRoot $script:TestOutRoot -Collector Entra -NoBrowser -AllowSleep 6>&1 | ForEach-Object { [string]$_ })
             $said | Should -Contain 'Tenant size:   312,400 users, 48,200 devices, an unknown number of groups.'
-            @($said | Where-Object { $_ -match 'The user list is about 2,604 requests and the registration report about 313' }).Count | Should -Be 1
+            @($said | Where-Object { $_ -match 'The user list is about 625 requests and the registration report about 313' }).Count | Should -Be 1
             @($said | Where-Object { $_ -match 'Per-user MFA is read for a sample' }).Count | Should -Be 1
             @($said | Where-Object { $_ -match 'At this size the run takes hours\. It can be stopped and resumed' }).Count | Should -Be 1
             # Said before the collection starts.

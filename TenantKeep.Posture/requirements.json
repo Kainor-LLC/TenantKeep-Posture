@@ -1,6 +1,6 @@
 {
   "version": "2026.11.0",
-  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes on the TenantKeep app, and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3).",
+  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes on the TenantKeep app, and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3). A step's noBroaderPermission says why no broader permission makes its read: only for those steps does Run Health say Microsoft refuses the read without the missing permission whatever the role, and every other step is told the permission is one the read can need. A step's applicationScopes are what an application reads it with, when that differs from a person's scopes.",
   "collectors": {
     "Entra": {
       "service": "Microsoft Graph",
@@ -25,7 +25,7 @@
         "Directory.Read.All"
       ],
       "licence": "Microsoft Entra ID P1 or P2",
-      "note": "The sign-in log is kept 30 days; a free tenant has none to read."
+      "note": "The sign-in log is kept 30 days; a tenant on Microsoft Entra ID Free has none to read."
     },
     "Intune": {
       "service": "Microsoft Graph (Intune)",
@@ -109,7 +109,7 @@
       "roles": [
         "Fabric Administrator"
       ],
-      "note": "The account also needs a Power BI or Fabric licence (the free one counts) and to have opened the Power BI portal once. The permission is optional and approved from the second consent link. A scheduled run needs no role: its identity is in a security group the Fabric tenant setting for read-only admin APIs names.",
+      "note": "The account also needs a Power BI or Fabric licence (Microsoft Fabric (Free) counts) and to have opened the Power BI portal once. The permission is optional and approved from the second consent link. A scheduled run needs no role: its identity is in a security group the Fabric tenant setting for read-only admin APIs names.",
       "alsoWorks": [
         "Global Administrator"
       ]
@@ -178,6 +178,7 @@
         "IdentityRiskyUser.Read.All",
         "IdentityRiskEvent.Read.All"
       ],
+      "noBroaderPermission": "Microsoft lists IdentityRiskyUser.Read.All for risky users and IdentityRiskEvent.Read.All for risk detections, and beyond them only their ReadWrite forms; Directory.Read.All reads neither (verify). The TenantKeep app and the managed identity's grant carry no ReadWrite form.",
       "licence": "Microsoft Entra ID P2"
     },
     {
@@ -347,7 +348,7 @@
       "scopes": [
         "BitlockerKey.ReadBasic.All"
       ],
-      "note": "Reads key ids only, never the keys (verify the role list)."
+      "note": "Reads key ids only, never the keys."
     },
     {
       "collector": "Intune",
@@ -458,6 +459,7 @@
       "scopes": [
         "AttackSimulation.Read.All"
       ],
+      "noBroaderPermission": "Microsoft lists AttackSimulation.Read.All for the attack simulation reads, and beyond it only AttackSimulation.ReadWrite.All (verify), which neither the TenantKeep app nor the managed identity's grant carries.",
       "licence": "Defender for Office 365 Plan 2"
     },
     {
@@ -623,6 +625,9 @@
       "scopes": [
         "User.Read"
       ],
+      "applicationScopes": [
+        "OrganizationalBranding.Read.All"
+      ],
       "note": "Microsoft lists User.Read for a person reading company branding, with a role such as Global Reader or Organizational Branding Administrator, and OrganizationalBranding.Read.All for an application; Directory.Read.All is not among them (verify). A tenant without branding answers 404, which reads as none, not as a failure."
     },
     {
@@ -762,7 +767,8 @@
       ],
       "scopes": [
         "ServiceHealth.Read.All"
-      ]
+      ],
+      "noBroaderPermission": "Microsoft lists ServiceHealth.Read.All alone for the service health reads; no broader Graph permission makes them (verify)."
     },
     {
       "collector": "Entra",
@@ -773,7 +779,8 @@
       ],
       "scopes": [
         "ServiceMessage.Read.All"
-      ]
+      ],
+      "noBroaderPermission": "Microsoft lists ServiceMessage.Read.All alone for the Message Center reads; no broader Graph permission makes them (verify)."
     },
     {
       "collector": "Entra",
@@ -828,7 +835,7 @@
       "roles": [
         "Fabric Administrator"
       ],
-      "licence": "a Power BI or Fabric licence on the account that signs in (the free Microsoft Fabric licence counts)",
+      "licence": "a Power BI or Fabric licence on the account that signs in (Microsoft Fabric (Free) counts)",
       "note": "GET v1/admin/tenantsettings on the Fabric admin API, with Tenant.Read.All on the Power BI Service. Seen on Kainor 2026-11-23: an account with no licence is answered 401 UserNotLicensed. When that happens the run reads the account's own licences (GET me/licenseDetails) to say whether it has none or has one Power BI has not taken up."
     },
     {

@@ -1,0 +1,15 @@
+{
+  "item": "MS.POWERPLATFORM.6.1v1",
+  "breaks": "Apps may be shared with Everyone.",
+  "edits": [
+    {
+      "file": "evidence/pp-01-tenant-settings.json",
+      "path": [
+        "powerPlatform",
+        "powerApps",
+        "disableShareWithEveryone"
+      ],
+      "set": false
+    }
+  ]
+}

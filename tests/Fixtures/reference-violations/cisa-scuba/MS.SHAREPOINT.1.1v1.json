@@ -1,0 +1,13 @@
+{
+  "item": "MS.SHAREPOINT.1.1v1",
+  "breaks": "SharePoint shares with new and existing guests, past CISA's limit of existing guests.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingCapability"
+      ],
+      "set": "ExternalUserSharingOnly"
+    }
+  ]
+}

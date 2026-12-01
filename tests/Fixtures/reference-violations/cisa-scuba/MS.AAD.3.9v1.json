@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.3.9v1",
+  "breaks": "Device code sign-in is not blocked: the policy that blocks it is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-104"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

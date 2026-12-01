@@ -29,9 +29,10 @@ Describe 'Demo tenant' {
 
     It 'leaves unevaluated only what the demo leaves out on purpose' {
         # Azure and Active Directory are not part of it, Global Secure Access is unlicensed, the organisation holds no
-        # Workload Identities licence (CA-026, CA-027), and a few Copilot gates wait on an attestation or a report
-        # nobody can collect.
-        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'OP-007', 'CA-026', 'CA-027'
+        # Workload Identities licence (CA-026, CA-027), a few Copilot gates wait on an attestation or a report
+        # nobody can collect, and the profile sets none of the targets the organisation chooses (AU-007, DEV-001,
+        # DEV-003, DEV-004).
+        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'OP-007', 'CA-026', 'CA-027', 'AU-007', 'DEV-001', 'DEV-003', 'DEV-004'
         $left = @($script:Results | Where-Object { $r = $_; $r['status'] -eq 'notEvaluated' -and -not @($expected | Where-Object { $r['id'] -like $_ }).Count })
         $left | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
     }

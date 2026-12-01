@@ -450,6 +450,11 @@ Describe 'Invoke-PostureCollection' {
             $sps = & $script:Read '10-service-principals'
             $sps[0].HomeTenantApp | Should -BeTrue
             ([datetime]$sps[0].SamlCertExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2027-05-05'
+            # A certificate an application signs in with is marked Verify too: one with no signing key beside it is a
+            # credential on the service principal. A SAML application's token signing set is not.
+            "$($sps[0].Secrets) $($sps[0].Certs) $($sps[0].SigningCredentials)" | Should -Be '0 1 0'
+            $saml = @($sps | Where-Object { $_.DisplayName -eq 'Payroll SAML' })[0]
+            "$($saml.Secrets) $($saml.Certs) $($saml.SigningCredentials)" | Should -Be '0 0 3' -Because 'the Sign key, its Verify key and the password of the key belong to the token signing certificate'
             (& $script:Read '10-graph-app-permissions')[0].Permission | Should -Be 'Directory.Read.All'
         }
 
@@ -482,7 +487,7 @@ Describe 'Invoke-PostureCollection' {
 
         It 'feeds the CA and devices checks from the same folder' {
             $r = Invoke-PostureChecks -Evidence $script:R.Folder -Domain ca, devices -PassThru
-            $r.results.Count | Should -Be 58
+            $r.results.Count | Should -Be 59
             $d = @{}; foreach ($x in $r.results) { $d[$x.id] = $x }
             $d['DEV-005'].status | Should -Be 'fail' -Because 'OLD-PC has no BitLocker key'
             $d['DEV-007'].status | Should -Be 'fail' -Because 'OLD-PC is Windows 10'
@@ -530,6 +535,15 @@ Describe 'Invoke-PostureCollection' {
                 Join-Path $r.Folder '04-role-assignments-active.json' | Should -Not -Exist
                 Join-Path $r.Folder '04-role-assignments-summary.json' | Should -Not -Exist
                 Join-Path $r.Folder '04-role-holders.json' | Should -Not -Exist -Because 'there are no assignments to open'
+                # Who the administrators are is not known, so nothing claims it: Graph's own flag misses an
+                # administrator who is eligible or holds the role through a group.
+                Join-Path $r.Folder '05-auth-registration-admins.json' | Should -Not -Exist -Because 'a list of administrators from the flag alone would claim to know them'
+                Join-Path $r.Folder '06-users-admins.json' | Should -Not -Exist
+                $summary = Get-Content -Raw (Join-Path $r.Folder '05-auth-registration-summary.json') | ConvertFrom-Json -AsHashtable
+                $summary.Tally.Contains('PhishableAdmins') | Should -BeTrue
+                $summary.Tally.PhishableAdmins | Should -BeNullOrEmpty -Because 'how many administrators are phishable is unknown, not zero'
+                $summary.Tally.Phishable | Should -BeGreaterThan 0
+                InModuleScope TenantKeep.Posture -Parameters @{ F = $r.Folder } { param($F) Clear-PostureEvidenceCache -Confirm:$false; (Get-PostureRegistrationTally -Folder $F).PhishableAdmins } | Should -BeNullOrEmpty
             }
             finally { $env:TKP_TEST_PIM = 'ok' }
         }

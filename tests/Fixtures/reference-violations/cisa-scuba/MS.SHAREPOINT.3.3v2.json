@@ -1,0 +1,20 @@
+{
+  "item": "MS.SHAREPOINT.3.3v2",
+  "breaks": "Sharing with new guests is on and a person who signs in with a code is asked again only after 60 days.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingCapability"
+      ],
+      "set": "ExternalUserSharingOnly"
+    },
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "EmailAttestationReAuthDays"
+      ],
+      "set": 60
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "item": "ORCA.107",
+  "breaks": "No quarantine policy sends end-user spam notifications.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-quarantine-policies.json",
+      "path": [
+        "*",
+        "ESNEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

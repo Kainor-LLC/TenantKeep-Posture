@@ -34,7 +34,7 @@ BeforeAll {
             'az-05-classic-administrators' = @()
             'az-06-resources-by-type'      = @($subs | ForEach-Object { $s = $_.SubscriptionId; 'microsoft.compute/virtualmachines', 'microsoft.storage/storageaccounts' | ForEach-Object { [ordered]@{ SubscriptionId = $s; Type = $_; Count = 3 } } })
             'az-10-m365-payg'              = @()
-            'az-13-budgets'                = @($covered | ForEach-Object { [ordered]@{ SubscriptionId = $_.SubscriptionId; Budgets = 1 } })
+            'az-13-budgets'                = @($covered | ForEach-Object { [ordered]@{ SubscriptionId = $_.SubscriptionId; Budgets = 1; BudgetsWithAlert = 1 } })
         }
         if ($Change) { & $Change $files }
         foreach ($k in $files.get_Keys()) { & $script:Write $dir $k @($files[$k]) }

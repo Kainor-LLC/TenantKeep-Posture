@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.1.3v1",
+  "breaks": "People who dial in skip the lobby; anonymous users still wait in it.",
+  "edits": [
+    {
+      "file": "evidence/teams-meeting-policy-global.json",
+      "path": [
+        "AllowPSTNUsersToBypassLobby"
+      ],
+      "set": true
+    }
+  ]
+}

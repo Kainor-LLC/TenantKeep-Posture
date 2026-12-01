@@ -1,0 +1,13 @@
+{
+  "item": "MS.SHAREPOINT.2.2v1",
+  "breaks": "The default sharing link lets its holder edit.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "DefaultLinkPermission"
+      ],
+      "set": "Edit"
+    }
+  ]
+}

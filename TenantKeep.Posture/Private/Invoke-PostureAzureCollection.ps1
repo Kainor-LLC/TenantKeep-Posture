@@ -168,10 +168,12 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'Classic administrators' -Folder $Folder -DependsOn $needsList -Script {
         # The classic administrators resource type is gone on tenants that completed the 2024 retirement (confirmed 2026-10-15: 404 InvalidResourceType);
-        # that answer means none are left, which is the pass. Any other error is logged.
+        # that answer means none are left, which is the pass. Any other error is logged. The status and code are read
+        # from the exception, never from its message: the message holds the subscription id and Azure's own text, so
+        # a refusal could carry the digits 404 and read as "none".
         $rows = & $eachSub 'Classic administrators' {
             param($s)
-            $answer = $(try { @(& $rest "/subscriptions/$s/providers/Microsoft.Authorization/classicAdministrators?api-version=2015-06-01") } catch { if ($_.Exception.Message -match 'InvalidResourceType|404') { @() } else { throw } })
+            $answer = $(try { @(& $rest "/subscriptions/$s/providers/Microsoft.Authorization/classicAdministrators?api-version=2015-06-01") } catch { if ($_.Exception.Data['StatusCode'] -eq 404 -and $_.Exception.Data['ErrorCode'] -eq 'InvalidResourceType') { @() } else { throw } })
             foreach ($a in $answer) { [ordered]@{ SubscriptionId = $s; EmailAddress = (& $given $a 'properties.emailAddress'); Role = (& $given $a 'properties.role') } }
         }
         & $save @($rows) 'az-05-classic-administrators' $true
@@ -250,12 +252,25 @@ function Invoke-PostureAzureCollection {
         & $save @($hits) 'az-12-open-management-ports' $true
     } | Out-Null
     $budgetCount = @{}
+    # How many budgets a subscription has, and how many of them alert someone: a notification that is on and goes to
+    # an address, a role or an action group (properties.notifications of each budget, in the same answer; verify the
+    # shape on a tenant with budgets). A budget with no alert is a number nobody is told about.
+    $countBudgets = {
+        param([string] $Sub)
+        $list = @(& $rest "/subscriptions/$Sub/providers/Microsoft.Consumption/budgets?api-version=2023-05-01" | Where-Object { $_ })
+        $alerting = @($list | Where-Object {
+                $n = & $v $_ 'properties.notifications'
+                $each = @($(if ($n -is [System.Collections.IDictionary]) { $n.get_Values() } elseif ($n) { $n.PSObject.Properties | ForEach-Object { $_.Value } }))
+                @($each | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true -and @(@(& $v $_ 'contactEmails') + @(& $v $_ 'contactRoles') + @(& $v $_ 'contactGroups') | Where-Object { $_ }).Count -gt 0 }).Count -gt 0
+            })
+        @{ Budgets = $list.Count; BudgetsWithAlert = $alerting.Count }
+    }
     Invoke-PostureStep -Label 'Subscription budgets' -Folder $Folder -DependsOn $needsList -Script {
         # Read once here and kept by subscription: the pay-as-you-go step below asks the same question.
         $rows = & $eachSub 'Subscription budgets' {
             param($s)
-            $budgetCount[$s] = @(& $rest "/subscriptions/$s/providers/Microsoft.Consumption/budgets?api-version=2023-05-01").Count
-            [ordered]@{ SubscriptionId = $s; Budgets = $budgetCount[$s] }
+            $budgetCount[$s] = & $countBudgets $s
+            [ordered]@{ SubscriptionId = $s; Budgets = $budgetCount[$s].Budgets; BudgetsWithAlert = $budgetCount[$s].BudgetsWithAlert }
         }
         & $save @($rows) 'az-13-budgets' $true
         & $refusals 'Subscription budgets'
@@ -332,9 +347,21 @@ function Invoke-PostureAzureCollection {
                     $row.ThreatIndicators = $total
                 }
                 & $part 'health and audit logging' {
-                    # Where the setting is made (verify on a live run): on Sentinel's own health resource, or on the workspace.
-                    $settings = @(foreach ($scope in "$si/settings/SentinelHealth", $id) { try { & $rest "$scope/providers/microsoft.insights/diagnosticSettings?api-version=2021-05-01-preview" } catch { if ([string]$_.Exception.Message -notmatch 'returned 40[04]') { throw } } })
-                    $row.HealthLogs = $(if (@($settings | Where-Object { $_ -and (& $v $_ 'properties.workspaceId') -and @(@(& $v $_ 'properties.logs') | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true }).Count -gt 0 }).Count -gt 0) { 'on' } else { 'off' })
+                    # The setting Sentinel's "Auditing and health monitoring" makes is a diagnostic setting on Sentinel's
+                    # own resource (settings/SentinelHealth), sent to a workspace. A diagnostic setting on the workspace
+                    # sends the workspace's own logs and is not this. It counts when it sends every category: all logs,
+                    # or DataConnectors, Analytics and Automation by name (Microsoft's enable-monitoring page; verify the
+                    # names on a tenant with Sentinel). No setting there answers 404; any other refusal is not read.
+                    $settings = @(try { & $rest "$si/settings/SentinelHealth/providers/microsoft.insights/diagnosticSettings?api-version=2021-05-01-preview" } catch { if ($_.Exception.Data['StatusCode'] -ne 404) { throw } })
+                    $sends = {
+                        param($Setting)
+                        if (-not $Setting -or -not (& $v $Setting 'properties.workspaceId')) { return $false }
+                        $on = @(@(& $v $Setting 'properties.logs') | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true })
+                        if (@($on | Where-Object { [string](& $v $_ 'categoryGroup') -eq 'allLogs' }).Count -gt 0) { return $true }
+                        $named = @($on | ForEach-Object { [string](& $v $_ 'category') })
+                        return @('DataConnectors', 'Analytics', 'Automation' | Where-Object { $_ -notin $named }).Count -eq 0
+                    }
+                    $row.HealthLogs = $(if (@($settings | Where-Object { & $sends $_ }).Count -gt 0) { 'on' } else { 'off' })
                 }
                 & $part 'retention' {
                     $row.RetentionDays = [int](& $v (@(& $rest "$($id)?api-version=2023-09-01")[0]) 'properties.retentionInDays')
@@ -472,8 +499,8 @@ function Invoke-PostureAzureCollection {
             $m365 = @($costs | Where-Object { [string](& $v $_ 'ServiceName') -match 'Microsoft 365|SharePoint|Syntex|Purview|Copilot' -and [double](& $v $_ 'Cost') -gt 0 })
             if ($m365.Count -eq 0) { return }
             # The budgets step already counted them; asked again only when that step did not reach this subscription.
-            $budgets = $(if ($budgetCount.ContainsKey($s)) { $budgetCount[$s] } else { @(& $rest "/subscriptions/$s/providers/Microsoft.Consumption/budgets?api-version=2023-05-01").Count })
-            [ordered]@{ SubscriptionId = $s; Services = @($m365 | ForEach-Object { [ordered]@{ Name = (& $given $_ 'ServiceName' $asText); Cost = [Math]::Round([double](& $v $_ 'Cost'), 2); Currency = (& $given $_ 'Currency' $asText) } }); Budgets = $budgets }
+            $budgets = $(if ($budgetCount.ContainsKey($s)) { $budgetCount[$s] } else { & $countBudgets $s })
+            [ordered]@{ SubscriptionId = $s; Services = @($m365 | ForEach-Object { [ordered]@{ Name = (& $given $_ 'ServiceName' $asText); Cost = [Math]::Round([double](& $v $_ 'Cost'), 2); Currency = (& $given $_ 'Currency' $asText) } }); Budgets = $budgets.Budgets; BudgetsWithAlert = $budgets.BudgetsWithAlert }
         }
         & $save @($rows) 'az-10-m365-payg'
         & $refusals 'Microsoft 365 pay-as-you-go spend'

@@ -1,6 +1,6 @@
 {
-  "description": "The SKUs the advisor compares, hand-kept. build.ps1 -Task LicensingData turns this list and Microsoft's service plan CSV into bundles.json (name and features per SKU). A SKU missing from the CSV carries its plans here and is marked verify. requiresBase: the base SKUs an add-on is sold on top of (any one); the advisor offers it only with one of them, held or in the same option (verify against Microsoft's prerequisites). adds: features Microsoft has said a licence includes that its service plan list does not show on that SKU, with the source in addsNote; a held licence brings them like any other of its features. madeOf: the products a suite is made of, as Microsoft describes it (E7 is E5 with Copilot, Entra Suite and Agent 365); the advisor passes over a suite that would bring one of them when the tenant does not hold it and no chosen goal needs it.",
-  "reviewed": "2026-11-23",
+  "description": "The SKUs the advisor compares, hand-kept. build.ps1 -Task LicensingData turns this list and Microsoft's service plan CSV into bundles.json (name and features per SKU). A SKU missing from the CSV carries its plans here and is marked verify. requiresBase: the bases a licence is sold on, any one of which will do; a base written as a list needs every SKU in it (Office 365 E3 with Enterprise Mobility + Security E3). The advisor offers an add-on only with one of its bases, held or in the same option, and a suite with requiresBase (the suites without Teams) only as a move for a tenant that already holds one of its bases (verify against Microsoft's prerequisites). seatCap: the most users a licence is sold for. Microsoft's 300 is one limit across the Business family of plans together, not 300 on each (Microsoft 365 and Office 365 plan options, read 2026-11-28); the advisor compares it with all the tenant's licensed users, so a cap written on each Business SKU works as the one shared limit. adds: features Microsoft has said a licence includes that its service plan list does not show on that SKU, with the source in addsNote; a held licence brings them like any other of its features. madeOf: the products a suite is made of, as Microsoft describes it (E7 is E5 with Copilot, Entra Suite and Agent 365); the advisor passes over a suite that would bring one of them when the tenant does not hold it and no chosen goal needs it.",
+  "reviewed": "2026-11-28",
   "skus": [
     {
       "sku": "O365_BUSINESS_ESSENTIALS",
@@ -87,14 +87,213 @@
       "companion": true
     },
     {
+      "sku": "Microsoft_365_E3_(no_Teams)",
+      "kind": "suite",
+      "token": "E3",
+      "adds": [
+        "intunePlan2"
+      ],
+      "addsNote": "As Microsoft 365 E3, which this suite is without Teams: From 1 July 2026 Enterprise Mobility + Security E3, and so Microsoft 365 E3, includes Intune Plan 2, Remote Help and Advanced Analytics (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list shows none of these plans on this SKU as of 2026-11-23 (verify on a tenant that holds it).",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "O365_w/o Teams Bundle_M3",
+      "kind": "suite",
+      "token": "E3",
+      "adds": [
+        "intunePlan2"
+      ],
+      "addsNote": "As Microsoft 365 E3, which this suite is without Teams: From 1 July 2026 Enterprise Mobility + Security E3, and so Microsoft 365 E3, includes Intune Plan 2, Remote Help and Advanced Analytics (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list shows none of these plans on this SKU as of 2026-11-23 (verify on a tenant that holds it).",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams. The CSV writes this part number with no-break spaces; a tenant may report it otherwise (verify)."
+    },
+    {
+      "sku": "Microsoft_365_E5_(no_Teams)",
+      "kind": "suite",
+      "token": "E5",
+      "adds": [
+        "intunePlan2",
+        "intuneSuite"
+      ],
+      "addsNote": "As Microsoft 365 E5, which this suite is without Teams: From 1 July 2026 Microsoft 365 E5 includes what E3 gained plus Endpoint Privilege Management, Enterprise App Management and Cloud PKI (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list carries Enterprise App Management and Cloud PKI on a companion SKU, M365_E5_SUITE_COMPONENTS, and none of the others on this SKU as of 2026-11-23 (verify on a tenant that holds it).",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "madeOf": [
+        "Microsoft_365_E3_(no_Teams)",
+        "IDENTITY_THREAT_PROTECTION",
+        "INFORMATION_PROTECTION_COMPLIANCE"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "O365_w/o_Teams_Bundle_M5",
+      "kind": "suite",
+      "token": "E5",
+      "adds": [
+        "intunePlan2",
+        "intuneSuite"
+      ],
+      "addsNote": "As Microsoft 365 E5, which this suite is without Teams: From 1 July 2026 Microsoft 365 E5 includes what E3 gained plus Endpoint Privilege Management, Enterprise App Management and Cloud PKI (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list carries Enterprise App Management and Cloud PKI on a companion SKU, M365_E5_SUITE_COMPONENTS, and none of the others on this SKU as of 2026-11-23 (verify on a tenant that holds it).",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "madeOf": [
+        "O365_w/o Teams Bundle_M3",
+        "IDENTITY_THREAT_PROTECTION",
+        "INFORMATION_PROTECTION_COMPLIANCE"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "Microsoft_365_ Business_ Premium_(no Teams)",
+      "kind": "suite",
+      "token": "BusinessPremium",
+      "seatCap": 300,
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams. The CSV writes this part number with spaces; a tenant may report it otherwise (verify)."
+    },
+    {
+      "sku": "Office_365_w/o_Teams_Bundle_Business_Premium",
+      "kind": "suite",
+      "token": "BusinessPremium",
+      "seatCap": 300,
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "Office_365_E3_(no_Teams)",
+      "kind": "suite",
+      "token": "E3",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "O365_w/o_Teams_Bundle_E3",
+      "kind": "suite",
+      "token": "E3",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
+      "sku": "Office_365_w/o_Teams_Bundle_E5",
+      "kind": "suite",
+      "token": "E5",
+      "requiresBase": [
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        "Office_365_E3_(no_Teams)",
+        "O365_w/o_Teams_Bundle_E3",
+        "Office_365_w/o_Teams_Bundle_E5"
+      ],
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams."
+    },
+    {
       "sku": "IDENTITY_THREAT_PROTECTION",
       "kind": "addon",
       "name": "Microsoft Defender Suite (was Microsoft 365 E5 Security)",
       "requiresBase": [
         "SPE_E3",
-        "ENTERPRISEPACK",
-        "SPB"
-      ]
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        [
+          "ENTERPRISEPACK",
+          "EMS"
+        ],
+        [
+          "Office_365_E3_(no_Teams)",
+          "EMS"
+        ],
+        [
+          "O365_w/o_Teams_Bundle_E3",
+          "EMS"
+        ],
+        "SPB",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium"
+      ],
+      "verify": "Sold on Microsoft 365 E3, or on Office 365 E3 with Enterprise Mobility + Security E3, never on Office 365 E3 alone: Microsoft's Defender service description pairs it with Microsoft 365 E3 only, and the Purview Suite trial page names the same two bases (both read 2026-11-28). Business Premium as a base was written before this review and is not confirmed. The suites without Teams are taken to count as the suites they mirror (verify)."
     },
     {
       "sku": "INFORMATION_PROTECTION_COMPLIANCE",
@@ -102,8 +301,22 @@
       "name": "Microsoft Purview Suite (was Microsoft 365 E5 Compliance)",
       "requiresBase": [
         "SPE_E3",
-        "ENTERPRISEPACK"
-      ]
+        "Microsoft_365_E3_(no_Teams)",
+        "O365_w/o Teams Bundle_M3",
+        [
+          "ENTERPRISEPACK",
+          "EMS"
+        ],
+        [
+          "Office_365_E3_(no_Teams)",
+          "EMS"
+        ],
+        [
+          "O365_w/o_Teams_Bundle_E3",
+          "EMS"
+        ]
+      ],
+      "verify": "Sold on Microsoft 365 E3, or on Office 365 E3 with Enterprise Mobility + Security E3, never on Office 365 E3 alone: \"Have Microsoft 365 E3, or Have Office 365 E3 and Enterprise Mobility and Security E3\" (Free trial of Microsoft Purview Suite solutions, learn.microsoft.com/purview/purview-trial, read 2026-11-28; the page states the trial's eligibility, taken here for the add-on's). The suites without Teams are taken to count as the suites they mirror (verify)."
     },
     {
       "sku": "DEFENDER_SUITE_FOR_BUSINESS_PREMIUM_NEW",
@@ -120,7 +333,9 @@
       ],
       "verify": "Not in Microsoft's CSV as of 2026-11-20; plans read from a live subscription. Sold to Business Premium customers.",
       "requiresBase": [
-        "SPB"
+        "SPB",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium"
       ]
     },
     {
@@ -140,7 +355,9 @@
       ],
       "verify": "SKU id and plans not in Microsoft's CSV as of 2026-11-20; features from Microsoft's product page. Needs Business Premium.",
       "requiresBase": [
-        "SPB"
+        "SPB",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium"
       ]
     },
     {
@@ -168,7 +385,9 @@
       ],
       "verify": "Sold as a bundle of the two business suites; SKU id not in Microsoft's CSV as of 2026-11-20. Needs Business Premium.",
       "requiresBase": [
-        "SPB"
+        "SPB",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium"
       ]
     },
     {
@@ -202,13 +421,15 @@
       "token": "EntraSuite",
       "requiresBase": [
         "SPE_E5",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
         "EMSPREMIUM",
         "IDENTITY_THREAT_PROTECTION",
         "DEFENDER_SUITE_FOR_BUSINESS_PREMIUM_NEW",
         "DEFENDER_PURVIEW_SUITES_FOR_BUSINESS",
         "AAD_PREMIUM_P2"
       ],
-      "verify": "An add-on for tenants that already hold Entra ID P2, as its name says: offered only with a licence that brings P2. The list of those is every licence here whose plans include P2, written 2026-11-23."
+      "verify": "An add-on for tenants that already hold Entra ID P2, as its name says: offered only with a licence that brings P2. The list of those is every licence here whose plans include P2, written 2026-11-23, with the Microsoft 365 E5 suites without Teams added 2026-11-28."
     },
     {
       "sku": "Microsoft_Intune_Suite",
@@ -247,7 +468,20 @@
     },
     {
       "sku": "AGENT_365",
-      "kind": "addon"
+      "kind": "addon",
+      "requiresBase": [
+        "SPE_E5",
+        "Microsoft_365_E5_(no_Teams)",
+        "O365_w/o_Teams_Bundle_M5",
+        "SPB",
+        "Microsoft_365_ Business_ Premium_(no Teams)",
+        "Office_365_w/o_Teams_Bundle_Business_Premium",
+        [
+          "IDENTITY_THREAT_PROTECTION",
+          "INFORMATION_PROTECTION_COMPLIANCE"
+        ]
+      ],
+      "verify": "Prerequisite from Partner Center announcements, July 2026 (learn.microsoft.com/partner-center/announcements/2026-july, read 2026-11-28): \"For new Agent 365 purchases beginning June 1, customers must have one of the following prerequisite licenses: Microsoft 365 E5/A5/Business Premium; Microsoft Defender Suite and Microsoft Purview Suite\". Followed because it is the one page that lists the prerequisites. Two other pages differ: the Agent 365 overview (read 2026-11-28) says it \"works best when using Microsoft E5 as a pre-requisite\", and its service description says only \"eligible Microsoft 365 subscriptions\" (verify). Microsoft 365 E7 includes Agent 365 and needs no base. The suites without Teams are taken to count as the suites they mirror (verify)."
     }
   ]
 }

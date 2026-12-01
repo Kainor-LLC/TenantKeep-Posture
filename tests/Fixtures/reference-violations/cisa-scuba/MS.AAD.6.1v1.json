@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.6.1v1",
+  "breaks": "Passwords in the main domain expire every 90 days.",
+  "edits": [
+    {
+      "file": "evidence/01-domains.json",
+      "path": [
+        {
+          "Id": "fernquill.example"
+        },
+        "PasswordValidityPeriodInDays"
+      ],
+      "set": 90
+    }
+  ]
+}

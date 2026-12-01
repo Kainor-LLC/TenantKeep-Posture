@@ -1,0 +1,16 @@
+{
+  "item": "MS.POWERBI.4.2v1",
+  "breaks": "Every service principal may create and use profiles.",
+  "edits": [
+    {
+      "file": "evidence/pbi-01-tenant-settings.json",
+      "path": [
+        {
+          "SettingName": "AllowServicePrincipalsCreateAndUseProfiles"
+        },
+        "Enabled"
+      ],
+      "set": true
+    }
+  ]
+}

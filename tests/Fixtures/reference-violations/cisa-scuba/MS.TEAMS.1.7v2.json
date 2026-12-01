@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.1.7v2",
+  "breaks": "Every live event is recorded.",
+  "edits": [
+    {
+      "file": "evidence/teams-live-event-policy-global.json",
+      "path": [
+        "BroadcastRecordingMode"
+      ],
+      "set": "AlwaysEnabled"
+    }
+  ]
+}

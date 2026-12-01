@@ -327,13 +327,28 @@ function Invoke-MaesterData {
     $file = Join-Path $Root 'checks' 'references' 'maester.json'
     $doc = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable -Depth 10
     $families = @($doc['families'] | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    # Four tests build their id and title at run time, one test for each user, recommendation or health issue found
+    # (It "MT.1024.$(...)"), so neither layout above can see them. They are listed here by hand, with the fixed part
+    # of Maester's title (MT.1024 has none, MT.1059's is its docs page), and each is written only while the release
+    # still tags a test with its id: one that is gone stops the task instead of staying in the file.
+    $builtAtRunTime = @{
+        maester = [ordered]@{
+            'MT.1024' = 'Entra recommendations, one test for each'
+            'MT.1033' = 'User should be blocked from using legacy authentication'
+            'MT.1034' = 'Emergency access users should not be blocked'
+            'MT.1059' = 'Microsoft Defender for Identity health issues should be resolved'
+        }
+    }
     $found = [ordered]@{}
     foreach ($family in $families) {
         $folder = @(Get-ChildItem -LiteralPath $MaesterTests -Directory | Where-Object { $_.Name.ToLowerInvariant() -eq $family })
         if ($folder.Count -eq 0) { throw "No folder '$family' under $MaesterTests." }
         $ofFamily = @{}
+        $byHand = $(if ($builtAtRunTime.ContainsKey($family)) { $builtAtRunTime[$family] } else { [ordered]@{} })
+        $tagged = @{}
         foreach ($script in Get-ChildItem -LiteralPath $folder[0].FullName -Recurse -Filter '*.ps1' | Sort-Object FullName) {
             $text = [System.IO.File]::ReadAllText($script.FullName)
+            foreach ($id in @($byHand.get_Keys())) { if ($text -match "-Tag\b[^\r\n]*[""']$([regex]::Escape($id))[""']") { $tagged[$id] = $true } }
             foreach ($m in [regex]::Matches($text, '(?s)\[MaesterTest\((.*?)\)\]')) {
                 $id = [regex]::Match($m.Groups[1].Value, "Id\s*=\s*'([^']+)'").Groups[1].Value
                 $title = [regex]::Match($m.Groups[1].Value, "Title\s*=\s*'((?:[^']|'')*)'").Groups[1].Value.Replace("''", "'")
@@ -343,6 +358,10 @@ function Invoke-MaesterData {
                 $named = [regex]::Match($m.Groups[2].Value, '^([A-Z][A-Za-z]*(?:[.\-][A-Za-z0-9]+)+)\s*:\s*(.+)$')
                 if ($named.Success -and -not $ofFamily.ContainsKey($named.Groups[1].Value)) { $ofFamily[$named.Groups[1].Value] = $named.Groups[2].Value }
             }
+        }
+        foreach ($id in @($byHand.get_Keys())) {
+            if (-not $tagged.ContainsKey($id)) { throw "No test in $($folder[0].FullName) is tagged $id any more; take it off the hand list in Invoke-MaesterData." }
+            if (-not $ofFamily.ContainsKey($id)) { $ofFamily[$id] = $byHand[$id] }
         }
         if ($ofFamily.Count -eq 0) { throw "No test ids found in $($folder[0].FullName)." }
         # In the order a reader expects: letters, then the numbers in them as numbers (ORCA.99 before ORCA.100).

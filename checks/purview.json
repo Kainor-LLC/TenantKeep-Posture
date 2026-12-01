@@ -9,7 +9,9 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "minAuditRetentionMonths": 0
+      },
       "evidence": [
         "exo-01-audit-config.json",
         "pv-05-audit-retention-policies.json"
@@ -17,7 +19,8 @@
       "pass": "facts.unifiedAuditLogEnabled && facts.auditRetentionOk",
       "remediation": [
         "Enable unified audit log ingestion.",
-        "With E5 or Purview Audit (Premium), add an audit retention policy of one year or longer for the record types investigations need."
+        "With E5 or Purview Audit (Premium), add an audit retention policy of one year or longer for the record types investigations need.",
+        "CISA's baseline asks for records to be retrievable for 12 months whatever the licence, so it needs an audit retention policy of one year or longer."
       ],
       "effort": "S",
       "category": "fix",
@@ -241,9 +244,6 @@
         "cisa-scuba": "MS.SECURITYSUITE.3.2v1"
       },
       "references": {
-        "scuba": [
-          "MS.SECURITYSUITE.3.1v1"
-        ],
         "secureScore": [
           "dlp_datalossprevention",
           "mip_DLP_policies_Teams"
@@ -525,7 +525,9 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "alertPolicyList": "hijack"
+      },
       "evidence": [
         "pv-07-alert-policies.json"
       ],
@@ -534,7 +536,8 @@
       "remediation": [
         "In the Defender portal, open Email & collaboration, Policies & rules, Alert policy.",
         "Find each listed policy and turn it on. They are built in, so there is nothing to design.",
-        "A policy that is not in the list at all comes with a plan the tenant may not hold; check the plan before treating it as a gap."
+        "A policy that is not in the list at all comes with a plan the tenant may not hold; check the plan before treating it as a gap.",
+        "CISA's baseline also asks for the alert A potentially malicious URL click was detected."
       ],
       "effort": "S",
       "category": "fix",

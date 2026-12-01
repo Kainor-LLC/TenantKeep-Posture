@@ -28,7 +28,8 @@ the Azure Automation option yourself.
 | **TenantKeep Posture for Azure, Teams and Power Platform** (Kainor's second public client, Posture's alone) | Azure subscriptions, Teams policies and, where approved, Power Platform settings | The one delegated permission each of those three APIs offers, listed in `TenantKeep.Posture/app-services.json`. None is read-only by name, which is why they are not on the app above. Approved separately; an organisation that reads none of the three never approves it. |
 | **TenantKeep Posture for SharePoint** (optional, Kainor's second public client) | The SharePoint settings Graph does not return: default links, Anyone link expiry, guest expiry, the site list | Delegated SharePoint `AllSites.FullControl` plus the sign-in scopes, listed in `TenantKeep.Posture/app-sharepoint.json`. See below. |
 | **Exchange Online PowerShell** (Microsoft's own app, through the ExchangeOnlineManagement module) | Exchange Online and Purview configuration | The administrator's own Exchange and Purview roles. The module runs `Get-` commands only. |
-| **Azure** (through Az.Accounts, with a token from the second app above) | Subscriptions, Defender for Cloud, policy, role assignments, Microsoft 365 pay-as-you-go spend | The administrator's own Azure roles (Reader, Security Reader, Cost Management Reader). |
+| **Azure** (through Az.Accounts, with a token from the second app above) | Subscriptions, Defender for Cloud, policy, role assignments, Microsoft 365 pay-as-you-go spend | The administrator's own Azure roles: Reader and Security Reader. Reader also covers the budgets and the pay-as-you-go spend (verify for the spend query); Cost Management Reader is enough for those two reads alone. |
+| **Microsoft Teams PowerShell** (Microsoft's own app, through the MicrosoftTeams module; only with `Start-PostureRun -TeamsAppSignIn`) | The two Teams app settings: the org-wide app defaults and each app's availability | The administrator's own Teams roles. A browser window on Windows, a device code elsewhere. The module runs the two app reads only. |
 
 Delegated means the app can never do more than the administrator signed in to it could do anyway, and only while that
 person is signed in.
@@ -66,6 +67,11 @@ run) and what the record shows afterwards (below).
   the links to further pages included. A Graph batch is sent only when every request in it is a GET to an address relative to
   the batch. The POSTs that are reads are listed once in the module: the request functions refuse every other POST
   by that list, and the count of a run's requests (below) calls a POST a read by the same list.
+- **Read-only by what the module calls, not by what the session could do.** Exchange and Purview through
+  Microsoft's Exchange module, the Teams app settings through the Teams module, and Azure, Teams and Power Platform
+  through the second app each sign in as the administrator, with every right that account holds. The entry points
+  above keep the run to reads; the session itself could do whatever the account may. So give the account a reader
+  role (below): then nothing it signs in to could change the tenant, through the module or outside it.
 - **Tests that fail the build.** The module's test suite fails on a request written with `-Method PATCH`, `PUT` or
   `DELETE`, and on a POST that is not marked in the code as a read. Five POSTs are marked: Graph batches of reads,
   advanced hunting queries, directory lookups by id, the Cost Management cost query, and the listing of the Power
@@ -122,7 +128,7 @@ or anything else it did shows up too.
 - **SharePoint Administrator eligible in PIM**, activated only for the SharePoint read, or held only by the person who
   runs the Windows collector.
 - **Purview role groups** for Insider Risk, Communication Compliance, audit retention and eDiscovery only if you want
-  those checks; Azure Reader, Security Reader and Cost Management Reader only if you want the Azure domain.
+  those checks; Azure Reader and Security Reader on the subscriptions only if you want the Azure domain.
 - **A Conditional Access policy for the account**: phishing-resistant MFA and a compliant device, so the run happens on
   a managed machine or cloud PC and the evidence stays inside your environment.
 - **The SharePoint app turned off between runs** (`Grant-PostureSharePointAccess.ps1 -Disable`) if you use it.

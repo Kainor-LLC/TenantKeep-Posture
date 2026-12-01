@@ -215,7 +215,7 @@ function Invoke-PostureSignInCollection {
         WindowStartUtc = $state.windowStartUtc; WindowEndUtc = $state.windowEndUtc; Days = $Days; SignIns = [long]$state.count; Interactive = [long]$state.interactive
         Failures = [long]$state.failures; MfaRequired = [long]$state.mfaRequired; Risky = [long]$state.risky
         # What these counts are counts of. auditLogs/signIns returns interactive user sign-ins unless asked otherwise:
-        # non-interactive and service principal sign-ins are not in them. (verify) live, plan check 2.
+        # non-interactive and service principal sign-ins are not in them (Microsoft's page for beta/auditLogs/signIns).
         Scope = 'Interactive user sign-ins, as auditLogs/signIns returns them by default. Non-interactive and service principal sign-ins are not counted.'
         LegacySignIns = [long]$state.legacy; LegacyUsers = [Math]::Max($state.legacyKeys.get_Count(), $state.legacyUsers.get_Count()); LegacyUsersCapped = [bool]$state.legacyCapped; Pages = $state.pages
         ByClientApp = (& $sorted $state.byClientApp); ByConditionalAccessStatus = (& $sorted $state.byCaStatus)

@@ -14,7 +14,7 @@
         "mdm:*"
       ],
       "thresholds": {
-        "minCompliancePct": 0
+        "minCompliancePct": null
       },
       "evidence": [
         "09-intune-managed-devices.json",
@@ -26,7 +26,7 @@
       "pass": "facts.intuneCompliancePct >= thresholds.minCompliancePct",
       "affected": "facts.noncompliantDevices",
       "remediation": [
-        "Set the target in the profile.",
+        "Set the target in the profile: \"minCompliancePct\" under thresholds. Until it is set the check has no answer.",
         "Work the noncompliant list: fix the device, retire it, or correct the compliance policy that is wrong. Compliance feeds Conditional Access (CA-005), so every noncompliant device is either blocked or, if the policy is not enforced yet, unprotected."
       ],
       "effort": "M",
@@ -95,7 +95,7 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "maxHybridJoinedPct": 100
+        "maxHybridJoinedPct": null
       },
       "evidence": [
         "08-entra-devices.json",
@@ -106,7 +106,7 @@
       ],
       "pass": "facts.hybridJoinedPct <= thresholds.maxHybridJoinedPct",
       "remediation": [
-        "Set the target in the profile as the Entra-join migration progresses.",
+        "Set the target in the profile as the Entra-join migration progresses: \"maxHybridJoinedPct\" under thresholds. Until it is set the check has no answer.",
         "New and refreshed devices should be Entra joined with Autopilot; hybrid join stays only for devices that need on-premises resources the cloud cannot yet provide."
       ],
       "effort": "L",
@@ -140,7 +140,7 @@
       },
       "coveredBy": [],
       "thresholds": {
-        "minAutopilotPct": 0
+        "minAutopilotPct": null
       },
       "evidence": [
         "09-intune-managed-devices.json",
@@ -150,7 +150,7 @@
       "remediation": [
         "Register new hardware with Autopilot at purchase through the OEM or reseller.",
         "Import the hardware hashes of existing devices due a reset.",
-        "Set the target in the profile for the refresh cycle."
+        "Set the target in the profile for the refresh cycle: \"minAutopilotPct\" under thresholds. Until it is set the check has no answer."
       ],
       "effort": "M",
       "category": "improve",
@@ -584,7 +584,7 @@
         "mdm:*"
       ],
       "thresholds": {
-        "minLinuxDevices": 0
+        "minLinuxDevices": null
       },
       "evidence": [
         "09-intune-managed-devices.json",
@@ -596,7 +596,7 @@
       "pass": "facts.linuxManagedDevices >= thresholds.minLinuxDevices",
       "remediation": [
         "Enroll supported Linux desktops in Intune and deploy Defender for Endpoint on Linux through it.",
-        "Set a target count in the profile.",
+        "Set a target count in the profile: \"minLinuxDevices\" under thresholds. Until it is set the check has no answer.",
         "Where enrollment is not possible, record the alternative management in the profile so the gap is documented rather than invisible."
       ],
       "effort": "M",

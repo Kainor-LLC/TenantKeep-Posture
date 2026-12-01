@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.8.1v1",
+  "breaks": "The connection filter allows a range of addresses past spam filtering.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-connection-filter.json",
+      "path": [
+        0,
+        "IPAllowList"
+      ],
+      "set": [
+        "203.0.113.0/24"
+      ]
+    }
+  ]
+}

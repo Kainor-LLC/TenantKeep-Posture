@@ -86,6 +86,14 @@ function Get-PostureLicenseAdvice {
     foreach ($g in $chosen) { foreach ($grp in (& $unmetOf $g $have)) { $groupList.Add(@($grp)) } }
     $groups = $groupList.ToArray()
     $fits = { param($b) -not ($b.Contains('seatCap') -and $Seats -gt [int]$b.seatCap) }
+    # Is a licence sold on what is held? requiresBase lists its bases, any one of which will do; a base that is itself
+    # a list needs every SKU in it (Office 365 E3 with Enterprise Mobility + Security E3). No requiresBase: no base.
+    $onBase = {
+        param($b, [string[]] $skus)
+        if (-not $b.Contains('requiresBase')) { return $true }
+        foreach ($base in @($b.requiresBase)) { if (@(@($base) | Where-Object { [string]$_ -notin $skus }).Count -eq 0) { return $true } }
+        return $false
+    }
     # Every chosen goal's groups, met or not, and those of every goal the tenant meets today: a suite replaces the
     # current one, so it must cover the chosen goals itself and must not take away a goal that is met now.
     $allList = [System.Collections.Generic.List[object]]::new()
@@ -102,7 +110,8 @@ function Get-PostureLicenseAdvice {
     $heldAddons = @($heldBundles | Where-Object { $_.kind -eq 'addon' })
     $mainSuite = $null
     foreach ($b in $heldSuites) { if ($null -eq $mainSuite -or @($b.features).Count -gt @($mainSuite.features).Count) { $mainSuite = $b } }
-    $candidateSuites = @($data.bundles | Where-Object { $_.kind -eq 'suite' -and -not (& $isCompanion $_) -and (& $fits $_) -and [string]$_.sku -notin $OwnedSku -and @($_.features | Where-Object { -not $owned.Contains([string]$_) -and (& $isSecurity $_) }).Count -gt 0 })
+    # A suite with requiresBase (the suites without Teams) is a move only for a tenant on one of its bases.
+    $candidateSuites = @($data.bundles | Where-Object { $_.kind -eq 'suite' -and -not (& $isCompanion $_) -and (& $fits $_) -and (& $onBase $_ $OwnedSku) -and [string]$_.sku -notin $OwnedSku -and @($_.features | Where-Object { -not $owned.Contains([string]$_) -and (& $isSecurity $_) }).Count -gt 0 })
 
     # Is there a price for every licence the comparison can touch? The add-ons that could close a gap (or supply what
     # such an add-on needs first), the suites that could take the current one's place, and what the tenant holds.
@@ -116,7 +125,7 @@ function Get-PostureLicenseAdvice {
             $before = $wanted.Count
             # An add-on sold only on a base counts when that base is held or is a suite the tenant could move to.
             $bases = @(@($OwnedSku) + @($candidateSuites | ForEach-Object { [string]$_.sku }))
-            $reach = @($data.bundles | Where-Object { $_.kind -eq 'addon' -and (& $fits $_) -and (-not $_.Contains('requiresBase') -or @($_.requiresBase | Where-Object { $_ -in $bases }).Count -gt 0) -and @($_.features | Where-Object { $wanted.Contains([string]$_) }).Count -gt 0 })
+            $reach = @($data.bundles | Where-Object { $_.kind -eq 'addon' -and (& $fits $_) -and (& $onBase $_ $bases) -and @($_.features | Where-Object { $wanted.Contains([string]$_) }).Count -gt 0 })
             foreach ($b in $reach) { foreach ($x in @($b.features)) { $f = $data.features[[string]$x]; if ($f.Contains('requires')) { foreach ($r in @($f.requires)) { $null = $wanted.Add([string]$r) } } } }
         } while ($wanted.Count -gt $before)
         $inPlay = @(@($reach) + @($candidateSuites) + @($heldBundles) | Where-Object { $_ })
@@ -149,7 +158,7 @@ function Get-PostureLicenseAdvice {
         $cands = [System.Collections.Generic.List[object]]::new()
         foreach ($b in $data.bundles) {
             if ($b.kind -ne 'addon' -or -not (& $fits $b)) { continue }
-            if ($b.Contains('requiresBase') -and @($b.requiresBase | Where-Object { $_ -in $skusHeld }).Count -eq 0) { continue }
+            if (-not (& $onBase $b $skusHeld)) { continue }
             if ($noRedundant -and @($b.features | Where-Object { $vendorOf.ContainsKey([string]$_) -and -not $owned.Contains([string]$_) }).Count) { continue }
             $hits = [bool[]]::new($open.Count); $any = $false
             for ($g = 0; $g -lt $open.Count; $g++) { foreach ($x in $open[$g]) { if (@($b.features) -contains [string]$x) { $hits[$g] = $true; $any = $true; break } } }
@@ -248,7 +257,7 @@ function Get-PostureLicenseAdvice {
             $suiteSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($s.features))
             # Held add-ons stay when the new suite still sells them and does not already include all they bring;
             # a held companion suite stays unless the new suite includes all of it.
-            $kept = @($heldAddons | Where-Object { (-not $_.Contains('requiresBase') -or [string]$s.sku -in @($_.requiresBase)) -and @($_.features | Where-Object { -not $suiteSet.Contains([string]$_) }).Count -gt 0 })
+            $kept = @($heldAddons | Where-Object { (& $onBase $_ @([string]$s.sku)) -and @($_.features | Where-Object { -not $suiteSet.Contains([string]$_) }).Count -gt 0 })
             $keptCompanions = @($heldCompanions | Where-Object { @($_.features | Where-Object { -not $suiteSet.Contains([string]$_) }).Count -gt 0 })
             $replaced = @(@($mainSuite) + @($heldCompanions | Where-Object { $_ -notin $keptCompanions }) + @($heldAddons | Where-Object { $_ -notin $kept }) | Where-Object { $_ })
             $base = @(@($s.features) + @($vendorOf.Keys) + @($kept | ForEach-Object { @($_.features) }) + @($keptCompanions | ForEach-Object { @($_.features) }))

@@ -7,7 +7,8 @@ function Get-PostureEmailFact {
         Filtering, DKIM, SPF, DMARC, MTA-STS and TLS-RPT, legacy protocols, shared mailbox sign-in, auditing, attack
         simulation and ARC.
     .DESCRIPTION
-        Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation.
+        Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
+        fileFilterTypes.
         Profile read: licenses (E5 or MDE2 make Safe Documents expected).
     #>
     [CmdletBinding()]
@@ -20,7 +21,7 @@ function Get-PostureEmailFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ minDmarcPolicy = 'reject'; spfRequireHardFail = $true; maxDaysSinceSimulation = 90 }
+    $t = @{ minDmarcPolicy = 'reject'; spfRequireHardFail = $true; maxDaysSinceSimulation = 90; fileFilterTypes = 'any' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -33,7 +34,7 @@ function Get-PostureEmailFact {
     }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
     $affectedCounts = @{}
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Exchange; check errors.txt)." } }
@@ -62,11 +63,12 @@ function Get-PostureEmailFact {
         $r = & $load $file
         if ($null -eq $r) { & $missing @($id) $file; continue }
         $enabled = @(& $rows $r | Where-Object { [string](Get-PostureValue $_ 'State') -eq 'Enabled' -and [string](Get-PostureValue $_ 'Name') -match '(?i)standard|strict' })
-        $all = @($enabled | Where-Object { @((Get-PostureValue $_ 'SentTo') | Where-Object { $_ }).Count -eq 0 -and @((Get-PostureValue $_ 'SentToMemberOf') | Where-Object { $_ }).Count -eq 0 -and @((Get-PostureValue $_ 'RecipientDomainIs') | Where-Object { $_ }).Count -eq 0 })
+        $scope = @('SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')
+        $all = @($enabled | Where-Object { $rule = $_; @($scope | Where-Object { @((Get-PostureValue $rule $_) | Where-Object { $_ }).Count -gt 0 }).Count -eq 0 })
         $facts["preset${kind}Enabled"] = & $either (& $carry (& $rows $r) 'State', 'Name') ($enabled.Count -gt 0)
-        # Who a rule covers: a rule with none of the three lists names everyone. A rule that does not carry them
-        # cannot say.
-        $facts["preset${kind}AllUsers"] = & $either ((& $carry (& $rows $r) 'State', 'Name') -and (& $carry $enabled 'SentTo', 'SentToMemberOf', 'RecipientDomainIs')) ($all.Count -gt 0)
+        # Who a rule covers: a rule with none of the three lists names everyone, unless one of the three ExceptIf lists
+        # leaves someone out. A rule that does not carry all six cannot say.
+        $facts["preset${kind}AllUsers"] = & $either ((& $carry (& $rows $r) 'State', 'Name') -and (& $carry $enabled $scope)) ($all.Count -gt 0)
         $facts["preset${kind}Names"] = @($enabled | ForEach-Object { [string](Get-PostureValue $_ 'Name') })
     }
 
@@ -98,6 +100,21 @@ function Get-PostureEmailFact {
         $facts.safeDocumentsEnabled = $(if ($g1.Count -eq 0) { $false } else { Get-PostureFlag $g1[0] 'EnableSafeDocs' })
         $lic = @($OrgProfile['licenses'] | Where-Object { $_ })
         $facts.safeDocumentsExpected = [bool](@($lic | Where-Object { $_ -in @('E5', 'MDE2') }).Count -gt 0)
+        # EM-005 stands for several Maester tests, so its list names each setting that is off. A setting not known
+        # (null) is not listed: the check has no answer on it. Safe Links is three of those tests (ORCA.236, 237 and
+        # 238), so its line says which of the three no policy turns on.
+        $slRows = @(& $rows $sl)
+        $slParts = [ordered]@{ EnableSafeLinksForEmail = 'email'; EnableSafeLinksForTeams = 'Teams'; EnableSafeLinksForOffice = 'Office apps' }
+        $slOff = @(@($slParts.get_Keys()) | Where-Object { $part = $_; @($slRows | Where-Object { (Get-PostureValue $_ $part) -eq $true }).Count -eq 0 } | ForEach-Object { $slParts[$_] })
+        $slDetail = $(if ($slOff.Count -eq 0) { 'each is on in one policy or another, and no enabled policy turns on all three' }
+            elseif ($slOff.Count -eq 1) { "no enabled policy turns on Safe Links for $($slOff[0])" }
+            else { "no enabled policy turns on Safe Links for $(@($slOff | Select-Object -First ($slOff.Count - 1)) -join ', ') or $($slOff[-1])" })
+        $affected.mdoProtectionGaps = @(
+            @(@('Safe Links for email, Teams and Office apps', $facts.safeLinksComplete, $slDetail),
+                @('Safe Attachments for mail', $facts.safeAttachmentsEnabled, 'no policy is on with the action Block or Dynamic Delivery'),
+                @('Safe Attachments for SharePoint, OneDrive and Teams', $facts.safeAttachmentsSpoEnabled, 'off in the global settings'),
+                @('Safe Documents', $(if ($facts.safeDocumentsExpected) { $facts.safeDocumentsEnabled } else { $true }), 'off in the global settings, and the licence includes it')) |
+                Where-Object { $_[1] -eq $false } | ForEach-Object { [ordered]@{ name = $_[0]; detail = $_[2] } })
     }
 
     # ZAP (EM-006) and quarantine (EM-007) from the content filter and malware policies
@@ -109,8 +126,11 @@ function Get-PostureEmailFact {
             @($(if ($null -ne $mw) { @(& $rows $mw | Where-Object { (Get-PostureValue $_ 'ZapEnabled') -ne $true } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'malware filter: ZAP off' } }) })))
         $facts.zapGaps = & $either ((& $carry $cfRows 'ZapEnabled', 'SpamZapEnabled', 'PhishZapEnabled') -and ($null -eq $mw -or (& $carry (& $rows $mw) 'ZapEnabled'))) $zapGaps.Count
         $affected.zapGaps = $zapGaps
-        $facts.highConfidencePhishAdminOnly = & $either (& $carry $cfRows 'HighConfidencePhishQuarantineTag') (@($cfRows | Where-Object { [string](Get-PostureValue $_ 'HighConfidencePhishQuarantineTag') -ne 'AdminOnlyAccessPolicy' }).Count -eq 0 -and $cfRows.Count -gt 0)
-        $affected.highConfidencePhishReleasable = @($cfRows | Where-Object { [string](Get-PostureValue $_ 'HighConfidencePhishQuarantineTag') -ne 'AdminOnlyAccessPolicy' } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "high-confidence phish quarantine tag $((Get-PostureValue $_ 'HighConfidencePhishQuarantineTag'))" } })
+        # EM-007: high-confidence phish goes to quarantine (the action) and only an admin can release it (the tag). A
+        # message redirected or deleted never reaches the quarantine its tag describes, which is Maester's ORCA.104.
+        $phishLoose = { param($p) [string](Get-PostureValue $p 'HighConfidencePhishAction') -ne 'Quarantine' -or [string](Get-PostureValue $p 'HighConfidencePhishQuarantineTag') -ne 'AdminOnlyAccessPolicy' }
+        $facts.highConfidencePhishAdminOnly = & $either (& $carry $cfRows 'HighConfidencePhishAction', 'HighConfidencePhishQuarantineTag') (@($cfRows | Where-Object { & $phishLoose $_ }).Count -eq 0 -and $cfRows.Count -gt 0)
+        $affected.highConfidencePhishReleasable = @($cfRows | Where-Object { & $phishLoose $_ } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "high-confidence phish action $((Get-PostureValue $_ 'HighConfidencePhishAction')), quarantine tag $((Get-PostureValue $_ 'HighConfidencePhishQuarantineTag'))" } })
         $q = & $load 'exo-05-quarantine-policies'
         $facts.quarantineNotificationsEnabled = $(if ($null -eq $q) { $null } else { & $anyOf @(& $rows $q) @('ESNEnabled') { (Get-PostureValue $_ 'ESNEnabled') -eq $true } })
     }
@@ -119,23 +139,57 @@ function Get-PostureEmailFact {
     $os = & $load 'exo-04-outbound-spam'
     if ($null -eq $os) { & $missing @('EM-008') 'exo-04-outbound-spam' }
     else {
-        # Anything but Off counts, Automatic included (EM-008 on Automatic is decision D7, not changed here). A policy
-        # that does not say its mode has no answer.
-        $open = @(& $rows $os | Where-Object { [string](Get-PostureValue $_ 'AutoForwardingMode') -ne 'Off' })
-        $facts.outboundPoliciesAllowingAutoForward = & $either (& $carry (& $rows $os) 'AutoForwardingMode') $open.Count
-        $affected.outboundPoliciesAllowingAutoForward = @($open | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "AutoForwardingMode $((Get-PostureValue $_ 'AutoForwardingMode'))" } })
+        # Off passes; On and Automatic count as forwarding, every policy alike, the default and each custom one.
+        # Microsoft changed Automatic to mean Off for new organisations in 2021, says it can still mean On in one
+        # that used it before, and advises On or Off instead (outbound spam forwarding page, read 2026-11-24), so
+        # Automatic is not known to block and the policy's row says why. A policy that does not say its mode, or
+        # says one other than these three, has no answer.
+        $modes = 'Off', 'On', 'Automatic'
+        $osRows = @(& $rows $os)
+        # An empty mode is no value, which $said below turns into no answer; it is not a mode outside the three.
+        $odd = @($osRows | Where-Object { (Test-PostureRowValue @($_) 'AutoForwardingMode') -and [string](Get-PostureValue $_ 'AutoForwardingMode') -ne '' -and [string](Get-PostureValue $_ 'AutoForwardingMode') -notin $modes })
+        $open = @($osRows | Where-Object { [string](Get-PostureValue $_ 'AutoForwardingMode') -in 'On', 'Automatic' })
+        # An empty string says no more than null does.
+        $said = (& $carry $osRows 'AutoForwardingMode') -and @($osRows | Where-Object { [string](Get-PostureValue $_ 'AutoForwardingMode') -eq '' }).Count -eq 0
+        $facts.outboundPoliciesAllowingAutoForward = & $either ($said -and $odd.Count -eq 0) $open.Count
+        if ($odd.Count -gt 0) { $notEvaluated['EM-008'] = "Outbound spam policy $(@($odd | ForEach-Object { "$([string](Get-PostureValue $_ 'Name')) says AutoForwardingMode $([string](Get-PostureValue $_ 'AutoForwardingMode'))" }) -join '; '), which is not Off, On or Automatic, so whether it forwards is not known. Check the policy in the Defender portal." }
+        $why = 'Microsoft says Automatic can still allow forwarding in an organisation that used it before 2021. Set it to Off (or On, if forwarding is meant to be allowed).'
+        $affected.outboundPoliciesAllowingAutoForward = @($open | ForEach-Object { $mode = [string](Get-PostureValue $_ 'AutoForwardingMode'); [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = $(if ($mode -eq 'Automatic') { "AutoForwardingMode Automatic. $why" } else { "AutoForwardingMode $mode" }) } })
+        # The result says it too (reasons, not notes: every policy was read), so the result alone says why Automatic fails.
+        $automatic = @($open | Where-Object { [string](Get-PostureValue $_ 'AutoForwardingMode') -eq 'Automatic' })
+        if ($automatic.Count -gt 0) { $reasons['EM-008'] = "$($automatic.Count) outbound spam $(if ($automatic.Count -eq 1) { 'policy says' } else { 'policies say' }) Automatic. $why" }
         # EM-022: a mailbox over its sending limits is stopped, not only reported.
         $alertOnly = @(& $rows $os | Where-Object { $act = [string](Get-PostureValue $_ 'ActionWhenThresholdReached'); $act -and $act -notin 'BlockUser', 'BlockUserForToday' })
         $facts.outboundPoliciesAlertOnly = & $either (& $carry (& $rows $os) 'ActionWhenThresholdReached') $alertOnly.Count
         $affected.outboundPoliciesAlertOnly = @($alertOnly | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "when limits are reached: $(Get-PostureValue $_ 'ActionWhenThresholdReached')" } })
     }
     if ($null -eq $os) { & $missing @('EM-022') 'exo-04-outbound-spam' }
-    # EM-023: the common attachment filter blocks the file types malware arrives in.
+    # EM-023: the common attachment filter blocks the file types malware arrives in. thresholds.fileFilterTypes 'any'
+    # (the default) asks only that the filter is on; 'cisa' (CISA's baseline, MS.SECURITYSUITE.1.1) that its list
+    # holds .exe, .cmd and .vbe as well.
     if ($null -eq $mw) { & $missing @('EM-023') 'exo-04-eop-malware' }
     else {
-        $noFilter = @(& $rows $mw | Where-Object { (Get-PostureValue $_ 'EnableFileFilter') -ne $true })
-        $facts.malwarePoliciesWithoutFileFilter = & $either (& $carry (& $rows $mw) 'EnableFileFilter') $noFilter.Count
-        $affected.malwarePoliciesWithoutFileFilter = @($noFilter | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'common attachment filter off' } })
+        $mwRows = @(& $rows $mw)
+        $needTypes = @($(if ([string]$t.fileFilterTypes -eq 'cisa') { 'exe', 'cmd', 'vbe' }))
+        $typesLeftOut = { param($p) $listed = @(@(Get-PostureValue $p 'FileTypes') | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimStart('.').ToLowerInvariant() }); @($needTypes | Where-Object { $_ -notin $listed }) }
+        $noFilter = @($mwRows | Where-Object { (Get-PostureValue $_ 'EnableFileFilter') -ne $true -or ($needTypes.Count -gt 0 -and @(& $typesLeftOut $_).Count -gt 0) })
+        # The list is read only when types are asked for; a policy with the filter on that does not carry its list cannot say.
+        $known = (& $carry $mwRows 'EnableFileFilter') -and ($needTypes.Count -eq 0 -or (& $carry @($mwRows | Where-Object { (Get-PostureValue $_ 'EnableFileFilter') -eq $true }) 'FileTypes'))
+        $facts.malwarePoliciesWithoutFileFilter = & $either $known $noFilter.Count
+        $affected.malwarePoliciesWithoutFileFilter = @($noFilter | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = $(if ((Get-PostureValue $_ 'EnableFileFilter') -ne $true) { 'common attachment filter off' } else { "common attachment filter on, without $(@(& $typesLeftOut $_) -join ', ')" }) } })
+    }
+
+    # EM-040: automatic forwarding to outside domains, as the remote domains allow it (CISA's MS.EXO.1.1). The default
+    # remote domain (*) speaks for every domain without one of its own; each named one for itself. A tenant always
+    # has the default, so a list with none is not a list that was read; a domain that does not say has no answer.
+    $remote = & $load 'exo-06-remote-domains'
+    if ($null -eq $remote) { & $missing @('EM-040') 'exo-06-remote-domains' }
+    elseif (@(& $rows $remote).Count -eq 0) { $notEvaluated['EM-040'] = 'exo-06-remote-domains.json lists no remote domain. Every tenant has the default one (*), so the list was not read whole. Collect Exchange again (Resume-PostureRun -Collector Exchange).' }
+    else {
+        $remoteRows = @(& $rows $remote)
+        $forwarding = @($remoteRows | Where-Object { (Get-PostureValue $_ 'AutoForwardEnabled') -eq $true })
+        $facts.remoteDomainsAllowingAutoForward = & $either (& $carry $remoteRows 'AutoForwardEnabled', 'DomainName') $forwarding.Count
+        $affected.remoteDomainsAllowingAutoForward = @($forwarding | ForEach-Object { $d = [string](Get-PostureValue $_ 'DomainName'); [ordered]@{ name = $(if ($d -eq '*') { 'Default (*)' } else { $d }); detail = $(if ($d -eq '*') { 'automatic forwarding allowed to every outside domain without a remote domain of its own' } else { 'automatic forwarding allowed to this domain' }) } })
     }
 
     # Connection filter allow list (EM-009)
@@ -245,9 +299,8 @@ function Get-PostureEmailFact {
         $affected.partnerConnectorsWithoutEnhancedFiltering = @($noEf | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "partner connector, Enhanced Filtering off, senders $(@(Get-PostureValue $_ 'SenderIPAddresses') -join ' ')" } })
     }
     $org = & $load 'exo-01-orgconfig'
-    if ($null -eq $org) { & $missing @('EM-019', 'EM-021', 'EM-028') 'exo-01-orgconfig' }
+    if ($null -eq $org) { & $missing @('EM-019', 'EM-028') 'exo-01-orgconfig' }
     else {
-        $facts.arcTrustedSealers = @((& $v $org 'ArcTrustedSealers') | Where-Object { $_ }).Count
         $facts.mailboxAuditDisabledOrgWide = Get-PostureFlag $org 'AuditDisabled'
         # EM-028: Direct Send, mail handed to the tenant's own endpoint with no sign-in, claiming to be from one of
         # its own domains. An organisation config without the setting (read before the collector asked for it, or
@@ -255,6 +308,39 @@ function Get-PostureEmailFact {
         $reject = & $v $org 'RejectDirectSend'
         if ($null -eq $reject -or "$reject" -eq '') { $notEvaluated['EM-028'] = 'The organisation configuration in this run does not say whether Direct Send is rejected: it was read before the collector asked for it, or this Exchange environment does not have the setting. Collect Exchange again (Resume-PostureRun -Collector Exchange).' }
         else { $facts.directSendRejected = ($reject -eq $true -or "$reject" -eq 'True') }
+    }
+
+    # ARC trusted sealers (EM-021). Microsoft documents them on Get-ArcConfig (exo-01-arc-config), as one value with
+    # the domains separated by commas (verify the shape on a tenant that has sealers; a list is read the same way).
+    # A run without that file (collected before that read, or its Get-ArcConfig step failed) has only the
+    # organisation config's ArcTrustedSealers, which
+    # Get-OrganizationConfig may not carry at all (verify): there and with a value, it is judged on and the result
+    # says so; not there, or null (the collector before 0.4.1 wrote a property it did not get as null), it is no
+    # answer. With no partner connector there is nothing to seal for, so the check passes on that alone.
+    $sealerCount = { param($x) @(@($x) | ForEach-Object { ([string]$_).Split(',') } | Where-Object { $_.Trim() }).Count }
+    $again = 'Collect Exchange again (Resume-PostureRun -Collector Exchange), which reads them from Get-ArcConfig.'
+    # No ARC config file has two causes the folder cannot tell apart: a run from before 0.4.1, or a later run whose
+    # Get-ArcConfig step was refused or failed. The sentence names both.
+    $noArc = 'This run has no exo-01-arc-config.json (collected before 0.4.1, or the Get-ArcConfig step failed: see Run Health)'
+    $facts.arcTrustedSealers = $null; $arcUnknown = $null; $arcFromOrg = $false
+    $arc = & $load 'exo-01-arc-config'
+    if ($null -ne $arc) {
+        # Present and empty is Microsoft's answer for an organisation that trusts no sealer (verify): Get-ArcConfig
+        # shows ArcTrustedSealers blank until Set-ArcConfig adds one. Not there is no answer.
+        if (Test-PostureValuePresent $arc 'ArcTrustedSealers') { $facts.arcTrustedSealers = & $sealerCount (& $v $arc 'ArcTrustedSealers') }
+        else { $arcUnknown = "exo-01-arc-config.json in this run does not say which ARC sealers are trusted. $again" }
+    }
+    elseif ($null -ne $org) {
+        # An empty list is a value here (Exchange returned the property with nothing in it); null or not there is not.
+        if (-not (Test-PostureRowValue @($org) 'ArcTrustedSealers')) { $arcUnknown = "$noArc, and its organisation configuration does not say which ARC sealers are trusted. $again" }
+        else { $facts.arcTrustedSealers = & $sealerCount (& $v $org 'ArcTrustedSealers'); $arcFromOrg = $true }
+    }
+    # Only where the sealers decide it: with no partner connector the check passes on that alone. A count of
+    # partner connectors that is not known leaves them deciding.
+    if ($facts.Contains('partnerInboundConnectors') -and $facts.partnerInboundConnectors -ne 0) {
+        if ($arcUnknown) { $notEvaluated['EM-021'] = $arcUnknown }
+        # Another source, read whole, not part of the data: a plain reason, not a note Run Health lists.
+        elseif ($arcFromOrg) { $reasons['EM-021'] = "Judged on the organisation configuration's ArcTrustedSealers. $noArc, and Microsoft keeps the sealers in Get-ArcConfig. $again" }
     }
 
     # DKIM (EM-012)
@@ -327,8 +413,9 @@ function Get-PostureEmailFact {
     $haveMbx = Read-PostureEvidenceRow -Folder $Evidence -Name 'exo-09-mailboxes' -OnRow {
         param($_row)
         $mbxCount.n++
-        # The forwarding addresses are empty on a mailbox that does not forward. A row without them, or without its
-        # kind, cannot say.
+        # The forwarding addresses are empty on a mailbox that does not forward: Exchange holds no value there until
+        # one is set, and clearing forwarding sets it back to $null (Set-Mailbox; verify on a live mailbox list), so an
+        # empty cell is Microsoft's "does not forward". A row without the columns, or without its kind, cannot say.
         if (-not (Test-PostureRowPresent $_row 'ForwardingSmtpAddress', 'ForwardingAddress')) { $mbxCount.noForward++ }
         if (-not (Test-PostureRowValue $_row 'RecipientTypeDetails')) { $mbxCount.noKind++ }
         if ((Get-PostureValue $_row 'ForwardingSmtpAddress') -or (Get-PostureValue $_row 'ForwardingAddress')) { $forwarders.Add($_row) }
@@ -337,16 +424,40 @@ function Get-PostureEmailFact {
     if (-not $haveMbx) { & $missing @('EM-016', 'EM-018') 'exo-09-mailboxes' }
     else {
         $facts.mailboxes = $mbxCount.n
-        $fwd = @($forwarders | ForEach-Object {
-                $smtp = ([string](Get-PostureValue $_ 'ForwardingSmtpAddress')) -replace '^smtp:', ''
-                $dom = $(if ($smtp -match '@(.+)$') { $Matches[1].ToLowerInvariant() } else { '' })
-                $external = $smtp -and ($dom -notin $acceptedNames)
-                if ($external) { [ordered]@{ name = [string](Get-PostureValue $_ 'UserPrincipalName'); detail = "forwards to $smtp (external)" } }
-                elseif (-not $smtp -and (Get-PostureValue $_ 'ForwardingAddress')) { [ordered]@{ name = [string](Get-PostureValue $_ 'UserPrincipalName'); detail = "forwards to recipient $((Get-PostureValue $_ 'ForwardingAddress')) (verify it is internal)" } }
-            })
-        $facts.mailboxesForwardingExternally = $(if ($mbxCount.noForward -eq 0 -or $fwd.Count -gt 0) { $fwd.Count } else { $null })
-        if ($mbxCount.noForward -gt 0 -and $fwd.Count -gt 0) { $notes['EM-016'] = "Judged on the mailboxes whose rows carry the forwarding addresses; $($mbxCount.noForward) do not." }
-        $affected.mailboxesForwardingExternally = $fwd
+        $facts.mailboxesForwardingExternally = $null
+        # Where each forward goes. ForwardingSmtpAddress is an address: outside when its domain is not accepted.
+        # ForwardingAddress names a recipient in the directory, which may be a mailbox of the organisation or a
+        # contact or mail user that delivers outside. Only the mailbox list is collected, so a recipient it holds by
+        # sign-in name or directory id is inside, one written as an address is judged as one, and any other is not
+        # known to be either (verify the form Exchange gives the recipient in, on a tenant). A display name is not
+        # matched: it is not unique, and a contact for someone's own outside address can carry the name of their
+        # mailbox.
+        $outside = { param([string] $Address) $Address -match '@([^@]+)$' -and $Matches[1].ToLowerInvariant() -notin $acceptedNames }
+        $toResolve = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($m in $forwarders) { $to = [string](Get-PostureValue $m 'ForwardingAddress'); if ($to -and $to -notmatch '@') { $null = $toResolve.Add($to) } }
+        $inside = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        if ($toResolve.Count -gt 0) {
+            # A second pass, a row at a time, and only when a forward names a recipient: rare in any tenant.
+            $null = Read-PostureEvidenceRow -Folder $Evidence -Name 'exo-09-mailboxes' -OnRow {
+                param($_row)
+                foreach ($id in 'UserPrincipalName', 'ExternalDirectoryObjectId') { $x = [string](Get-PostureValue $_row $id); if ($x -and $toResolve.Contains($x)) { $null = $inside.Add($x) } }
+            }
+        }
+        $fwd = [System.Collections.Generic.List[object]]::new(); $unresolved = [System.Collections.Generic.List[string]]::new()
+        foreach ($m in $forwarders) {
+            $upn = [string](Get-PostureValue $m 'UserPrincipalName')
+            $smtp = ([string](Get-PostureValue $m 'ForwardingSmtpAddress')) -replace '^smtp:', ''
+            $to = [string](Get-PostureValue $m 'ForwardingAddress')
+            $away = @(@($smtp, $to) | Where-Object { $_ -and (& $outside $_) })
+            if ($away.Count -gt 0) { $fwd.Add([ordered]@{ name = $upn; detail = "forwards to $($away -join ' and ') (external)" }) }
+            elseif ($to -and $to -notmatch '@' -and -not $inside.Contains($to)) { $unresolved.Add("$upn to $to") }
+            elseif ($smtp -and $smtp -notmatch '@') { $unresolved.Add("$upn to $smtp") }
+        }
+        $notSaid = @(@($(if ($mbxCount.noForward -gt 0) { "$($mbxCount.noForward) mailbox row(s) do not carry the forwarding addresses" }), $(if ($unresolved.Count -gt 0) { "$($unresolved.Count) forward(s) name a recipient that is not one of the mailboxes, which may be a contact outside the organisation: $(@($unresolved | Select-Object -First 5) -join ', ')" })) | Where-Object { $_ })
+        if ($fwd.Count -gt 0 -or $notSaid.Count -eq 0) { $facts.mailboxesForwardingExternally = $fwd.Count }
+        if ($notSaid.Count -gt 0 -and $fwd.Count -gt 0) { $notes['EM-016'] = "Judged on the forwards whose destination is known; $($notSaid -join '; ')." }
+        elseif ($notSaid.Count -gt 0) { $notEvaluated['EM-016'] = "No mailbox is known to forward outside the organisation, but $($notSaid -join '; '). Check those recipients in the Exchange admin center." }
+        $affected.mailboxesForwardingExternally = $fwd.ToArray()
 
         $shared = @($sharedRows)
         $facts.sharedMailboxes = $(if ($mbxCount.noKind -eq 0) { $shared.Count } else { $null })
@@ -615,5 +726,8 @@ function Get-PostureEmailFact {
         $affected.safeScanBypassRules = @($skips | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "sets $([string](& $v $_ 'SetHeaderName'))" } })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notes = $notes; evidence = @('exo-01-orgconfig.json', 'dns-01-mail-records.json') }
+    # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'EM-023' = @{ name = 'fileFilterTypes'; values = 'any', 'cisa' } }
+    foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notes = $notes; reasons = $reasons; evidence = @('exo-01-orgconfig.json', 'dns-01-mail-records.json') }
 }

@@ -115,40 +115,97 @@ Describe 'Why a step failed' {
         BeforeAll {
             $script:Refused = 'Response status code does not indicate success: Forbidden (Forbidden). [GET https://graph.microsoft.com/v1.0/informationProtection/bitlocker/recoveryKeys?$select=id,deviceId,createdDateTime,volumeType]'
             $script:Fail = {
-                param([string] $Folder, [string] $Message, $Context, $Session)
-                InModuleScope TenantKeep.Posture -Parameters @{ Folder = $Folder; Message = $Message; Context = $Context; Session = $Session } {
-                    param($Folder, $Message, $Context, $Session)
+                param([string] $Folder, [string] $Message, $Context, $Session, [string] $Collector = 'Intune', [string] $Label = 'BitLocker recovery keys')
+                InModuleScope TenantKeep.Posture -Parameters @{ Folder = $Folder; Message = $Message; Context = $Context; Session = $Session; Collector = $Collector; Label = $Label } {
+                    param($Folder, $Message, $Context, $Session, $Collector, $Label)
                     New-Item -ItemType Directory -Path $Folder -Force | Out-Null
                     Mock Get-MgContext { $Context }
                     $script:PostureSession = $Session
-                    $script:PostureCurrentCollector = 'Intune'
-                    try { $null = Invoke-PostureStep -Label 'BitLocker recovery keys' -Folder $Folder -Script { throw $Message } -WarningAction SilentlyContinue }
+                    $script:PostureCurrentCollector = $Collector
+                    try { $null = Invoke-PostureStep -Label $Label -Folder $Folder -Script { throw $Message } -WarningAction SilentlyContinue }
                     finally { $script:PostureCurrentCollector = $null; $script:PostureSession = $null }
                     @(Read-PostureRunFailure -Folder $Folder)[0]
                 }
             }
         }
 
-        It 'records the permission the sign-in did not carry, and says to approve the app again, not to grant a role' {
+        It 'records the permission the sign-in did not carry, and says to approve the app again, then names the role' {
+            # BitlockerKey.Read.All also reads the keys, and the app shared with TenantKeep On-Call can carry it, so
+            # the missing permission is not known to be the cause: the role is named after it.
             $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'Policy.Read.All'); AuthType = 'UserProvidedAccessToken' }
             $f = & $script:Fail (Join-Path $script:Root 'lacks') $script:Refused $context @{ account = 'admin@contoso.example'; tokens = @{} }
             $f['cause'] | Should -Be 'permission'
             $f['signIn'] | Should -Be 'app'
             @($f['scopesMissing']) | Should -Be @('BitlockerKey.ReadBasic.All')
             $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
-            $advice | Should -Match "^The tenant's approval of the TenantKeep app does not include the permission BitlockerKey\.ReadBasic\.All, and Microsoft refuses this read without it, whatever role the account holds\."
+            $advice | Should -Match "^The tenant's approval of the TenantKeep app does not include the permission BitlockerKey\.ReadBasic\.All, which this read can need\."
             $advice | Should -Match 'A Global Administrator approves the app again'
-            $advice | Should -Not -Match 'Give the account'
+            $advice | Should -Match 'If the step is refused again after that, give the account one of: Global Reader'
+            $advice | Should -Not -Match 'whatever role'
         }
 
-        It 'says a permission is not what is missing when the sign-in carries it, whatever its spelling' {
+        It 'does not say a missing permission is the whole cause when a broader one the sign-in carries can make the read' {
+            # The Users step names User.Read.All and AuditLog.Read.All. A sign-in that carries Directory.Read.All lacks
+            # both by name, and Directory.Read.All reads users too: the refusal then came from a role or a licence.
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'Policy.Read.All'); AuthType = 'UserProvidedAccessToken' }
+            $f = & $script:Fail (Join-Path $script:Root 'broader') 'Response status code does not indicate success: Forbidden (Forbidden).' $context @{ account = 'admin@contoso.example'; tokens = @{} } 'Entra' 'Users'
+            @($f['scopesMissing']) | Should -Be @('User.Read.All', 'AuditLog.Read.All') -Because 'every permission the step names is missing'
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match "^The tenant's approval of the TenantKeep app does not include the permissions User\.Read\.All, AuditLog\.Read\.All, which this read can need\."
+            $advice | Should -Match 'If the step is refused again after that, give the account one of: Global Reader, Reports Reader\.$'
+            $advice | Should -Not -Match 'whatever role'
+        }
+
+        It 'says Microsoft refuses the read whatever the role only for a step on the list of reads no broader permission makes' {
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'Policy.Read.All'); AuthType = 'UserProvidedAccessToken' }
+            $f = & $script:Fail (Join-Path $script:Root 'only') 'Response status code does not indicate success: Forbidden (Forbidden).' $context @{ account = 'admin@contoso.example'; tokens = @{} } 'Entra' 'Risky users'
+            @($f['scopesMissing']) | Should -Be @('IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All')
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match "^The tenant's approval of the TenantKeep app does not include the permissions IdentityRiskyUser\.Read\.All, IdentityRiskEvent\.Read\.All, and Microsoft refuses this read without them, whatever role the account holds\."
+            $advice | Should -Not -Match 'If the step is refused again'
+            # A Graph session the admin opened can carry any permission, the ReadWrite form among them, so there it is
+            # not certain.
+            $graph = $f.Clone(); $graph['signIn'] = 'graph'
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $graph } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Match '^The Graph session does not carry the permissions IdentityRiskyUser\.Read\.All, IdentityRiskEvent\.Read\.All, which this read can need\.'
+        }
+
+        It 'holds every entry on the list to a reason, and to a step that names permissions' {
+            $req = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10
+            $listed = @($req['steps'] | Where-Object { $_.Contains('noBroaderPermission') })
+            $listed.Count | Should -BeGreaterThan 0
+            foreach ($step in $listed) {
+                ([string]$step['noBroaderPermission']).Length | Should -BeGreaterThan 60 -Because "$($step['match']) says why no broader permission makes the read"
+                @($step['scopes'] | Where-Object { $_ }).Count | Should -BeGreaterThan 0 -Because "$($step['match']) is on the list, so it names the permissions it reads with"
+                foreach ($scope in @($step['scopes'])) { [string]$step['noBroaderPermission'] | Should -Match ([regex]::Escape([string]$scope)) -Because 'the reason names each permission it is about' }
+            }
+            @($req['steps'] | Where-Object { [string]$_['match'] -match 'BitLocker|\^Users\$' -and $_.Contains('noBroaderPermission') }).Count | Should -Be 0 -Because 'BitlockerKey.Read.All and Directory.Read.All make those reads'
+        }
+
+        It 'says the sign-in carries what the step''s list names, not that a permission is not missing, whatever its spelling' {
             $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'BitLockerKey.ReadBasic.All'); AuthType = 'Delegated' }
             $f = & $script:Fail (Join-Path $script:Root 'carries') $script:Refused $context $null
             $f['signIn'] | Should -Be 'graph'
             @($f['scopesMissing']).Count | Should -Be 0
             $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
-            $advice | Should -Match '^The sign-in carries the permission this step reads with \(BitlockerKey\.ReadBasic\.All\), so a permission is not what is missing\. Give the account that runs the assessment one of: Global Reader'
+            $advice | Should -Match '^The sign-in carries what this step''s list names \(BitlockerKey\.ReadBasic\.All\)\. Give the account that runs the assessment one of: Global Reader'
+            $advice | Should -Not -Match 'not what is missing' -Because 'the list may not name the permission the read really needs'
             $advice | Should -Match 'It also needs Intune\.$'
+        }
+
+        It 'records and names the application permission an app-only sign-in reads company branding with' {
+            # A person reads branding with User.Read and a role; an application with OrganizationalBranding.Read.All,
+            # which the grant script gives the managed identity. Advice for the identity names that one.
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'Policy.Read.All'); AuthType = 'ManagedIdentity' }
+            $f = & $script:Fail (Join-Path $script:Root 'branding-app') 'Response status code does not indicate success: Forbidden (Forbidden).' $context $null 'Entra' 'Company branding'
+            $f['signIn'] | Should -Be 'application'
+            @($f['scopes']) | Should -Be @('OrganizationalBranding.Read.All')
+            @($f['scopesMissing']) | Should -Be @('OrganizationalBranding.Read.All')
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match '^The identity the run signs in as has not been granted the permission OrganizationalBranding\.Read\.All, which this read can need\.'
+            $advice | Should -Not -Match 'User\.Read\b'
+            # A person's sign-in keeps the delegated list.
+            $person = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'User.Read'); AuthType = 'Delegated' }
+            @((& $script:Fail (Join-Path $script:Root 'branding-person') 'Response status code does not indicate success: Forbidden (Forbidden).' $person $null 'Entra' 'Company branding')['scopes']) | Should -Be @('User.Read')
         }
 
         It 'records nothing about permissions when the sign-in''s own list is not known, or the refusal is about a licence' {
@@ -165,21 +222,60 @@ Describe 'Why a step failed' {
         }
 
         It 'words the fix for <Kind>' -ForEach @(
-            @{ Kind = 'application'; Expect = '^The identity the run signs in as has not been granted the permission X\.Read\.All, and Microsoft refuses this read without it, whatever role the account holds\. Grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run reads this step\.$' }
-            @{ Kind = 'graph'; Expect = '^The Graph session does not carry the permission X\.Read\.All, and Microsoft refuses this read without it, whatever role the account holds\. Connect again with it in -Scopes, then collect this step again\.$' }
-            @{ Kind = 'app'; Expect = 'from the link the run prints when collecting starts, then Resume-PostureRun collects this step\.$' }
+            @{ Kind = 'application'; Expect = '^The identity the run signs in as has not been granted the permission AttackSimulation\.Read\.All, and Microsoft refuses this read without it, whatever role the identity holds\. Grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run reads this step\.$' }
+            @{ Kind = 'graph'; Expect = '^The Graph session does not carry the permission AttackSimulation\.Read\.All, which this read can need\. Connect again with it in -Scopes, then collect this step again\. If the step is refused again after that, give the account one of: Security Reader\.$' }
+            @{ Kind = 'app'; Expect = 'and Microsoft refuses this read without it, whatever role the account holds\. A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step\.$' }
         ) {
             InModuleScope TenantKeep.Posture -Parameters @{ Kind = $Kind } {
                 param($Kind)
-                Get-PostureFailureAdvice -Failure @{ cause = 'permission'; roles = @('Global Reader'); scopes = @('X.Read.All'); licence = ''; message = 'Forbidden'; signIn = $Kind; scopesMissing = @('X.Read.All') }
+                Get-PostureFailureAdvice -Failure @{ collector = 'Exchange'; step = 'Attack simulations'; cause = 'permission'; roles = @('Security Reader'); scopes = @('AttackSimulation.Read.All'); licence = ''; message = 'Forbidden'; signIn = $Kind; scopesMissing = @('AttackSimulation.Read.All'); scopesReadWrite = @() }
             } | Should -Match $Expect
+        }
+
+        It 'is not certain when the sign-in carries the ReadWrite form of the permission it lacks' {
+            # A customer's own app-only session (Connect-PostureSession -ClientId, or their own Graph session) can
+            # hold AttackSimulation.ReadWrite.All. That reads the simulations too, so the refusal came from a role
+            # or a licence, and "whatever role" would be untrue.
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'AttackSimulation.ReadWrite.All'); AuthType = 'AppOnly' }
+            $f = & $script:Fail (Join-Path $script:Root 'readwrite') 'Response status code does not indicate success: Forbidden (Forbidden).' $context $null 'Exchange' 'Attack simulations'
+            $f['signIn'] | Should -Be 'application'
+            @($f['scopesMissing']) | Should -Be @('AttackSimulation.Read.All')
+            @($f['scopesReadWrite']) | Should -Be @('AttackSimulation.ReadWrite.All')
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Not -Match 'whatever role'
+            $advice | Should -Be 'The identity the run signs in as has not been granted the permission AttackSimulation.Read.All, which this read can need. Grant it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again. If the step is refused again after that, give the identity one of: Security Reader, Attack Simulation Administrator.'
+            # The same sign-in without the ReadWrite form records an empty list, and the sentence is certain.
+            $plain = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All'); AuthType = 'AppOnly' }
+            $g = & $script:Fail (Join-Path $script:Root 'readwrite-none') 'Response status code does not indicate success: Forbidden (Forbidden).' $plain $null 'Exchange' 'Attack simulations'
+            $g.Contains('scopesReadWrite') | Should -BeTrue
+            @($g['scopesReadWrite']).Count | Should -Be 0
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $g } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Match 'whatever role the identity holds\.'
+            # The TenantKeep app's sign-in is held to the same rule when its scopes hold the ReadWrite form.
+            $app = $f.Clone(); $app['signIn'] = 'app'
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $app } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Not -Match 'whatever role'
+        }
+
+        It 'is not certain for an app-only sign-in recorded before its ReadWrite permissions were' {
+            # A run made before 0.4.1 did not record them, and the identity may be the customer's own app.
+            $old = @{ collector = 'Exchange'; step = 'Attack simulations'; cause = 'permission'; roles = @('Security Reader'); scopes = @('AttackSimulation.Read.All'); licence = ''; message = 'Forbidden'; signIn = 'application'; scopesMissing = @('AttackSimulation.Read.All') }
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $old } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match 'which this read can need\. Grant it .*, and the next run tries this step again\. If the step is refused again after that, give the identity one of: Security Reader\.$'
+            # The TenantKeep app asks for read permissions only (tests/ClientAppSetup.Tests.ps1), so its old record stays certain.
+            $oldApp = $old.Clone(); $oldApp['signIn'] = 'app'
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $oldApp } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Match 'whatever role the account holds\.'
+        }
+
+        It 'gives a failure that names no step the softer sentence' {
+            InModuleScope TenantKeep.Posture {
+                Get-PostureFailureAdvice -Failure @{ cause = 'permission'; roles = @('Global Reader'); scopes = @('X.Read.All'); licence = ''; message = 'Forbidden'; signIn = 'app'; scopesMissing = @('X.Read.All') }
+            } | Should -Match 'does not include the permission X\.Read\.All, which this read can need\..* If the step is refused again after that, give the account one of: Global Reader\.$'
         }
 
         It 'still names the role when only some of a step''s permissions are missing, since the step may not read with them' {
             $advice = InModuleScope TenantKeep.Posture {
                 Get-PostureFailureAdvice -Failure @{ cause = 'permission'; roles = @('Security Reader', 'Global Reader'); scopes = @('IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All'); licence = ''; message = 'Forbidden'; signIn = 'app'; scopesMissing = @('IdentityRiskEvent.Read.All') }
             }
-            $advice | Should -Match 'does not include the permission IdentityRiskEvent\.Read\.All, which this step can need\.'
+            $advice | Should -Match 'does not include the permission IdentityRiskEvent\.Read\.All, which this read can need\.'
             $advice | Should -Match 'If the step is refused again after that, give the account one of: Security Reader, Global Reader\.$'
             $advice | Should -Not -Match 'whatever role'
         }
@@ -194,7 +290,7 @@ Describe 'Why a step failed' {
             $r = New-PostureReport -Evidence $ev -PassThru
             $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
             $html | Should -Match '<span class="status fail">Needs a permission</span>'
-            $html | Should -Match 'approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step\. <a href="https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/v2\.0/adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All[^"]*" target="_blank" rel="noopener">Approve the app again</a>'
+            $html | Should -Match 'approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun collects this step\. If the step is refused again after that, give the account one of: [^<]+\. <a href="https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/v2\.0/adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All[^"]*" target="_blank" rel="noopener">Approve the app again</a>'
             $html | Should -Not -Match 'Give the account that runs the assessment one of: Global Reader, Security Reader, Cloud Device Administrator'
             Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'A Global Administrator approves the TenantKeep app again here: https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/'
             InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }

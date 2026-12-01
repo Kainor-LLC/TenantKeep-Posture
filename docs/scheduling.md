@@ -110,14 +110,14 @@ registered as a management application, which Microsoft treats like a Power Plat
 limit it. An administrator collects it with `Start-PostureRun` or `Resume-PostureRun -Collector PowerPlatform`.
 
 A job that is stopped carries on. Azure Automation stops a sandbox job after three hours and starts it again from
-the top, up to three times (verify the limit for the PowerShell 7 runtime). The runbook copies the run to the
+the top, up to three times (verify the number of restarts for the PowerShell 7 runtime). The runbook copies the run to the
 `posture-runs` container as it goes: each evidence file when its step closes, with the run's journal and error files.
 A job that starts and finds a run in the container that began less than a day ago, with a journal and no report,
 downloads it and continues in it: the domains that finished are left alone, and a long list that finished (users,
 devices, mailboxes, sites) is kept and not read again. A list that was part way through is read again from its
 start. Three hours for each of four starts is what a run in the sandbox has.
 
-The size line. The sandbox also has about 400 MB of memory and 1 GB of disk (verify both). The report for 300,000
+The size line. The sandbox also has 400 MB of memory and 1 GB of disk. The report for 300,000
 users peaks near 520 MB and its evidence is over 1 GB, so a tenant of that size does not fit whatever the time.
 Until it is measured on a live tenant, take 20,000 users as the line (verify): above it, run the posture runbook on
 a Hybrid Runbook Worker, a machine of the customer's that has neither limit. The nightly Conditional Access cycle
@@ -168,7 +168,7 @@ Learned on the first Kainor runs (2026-10-15), all baked into the runbook:
   search needs SharePoint Advanced Management.
 
 Still (verify): whether a smaller SharePoint application permission than Sites.FullControl.All lets the tenant reads
-work; the sandbox's limits for the PowerShell 7 runtime (three hours, 400 MB, 1 GB); the size line, on a live tenant;
+work; how many times the sandbox restarts a stopped job on the PowerShell 7 runtime; the size line, on a live tenant;
 which identity a runbook signs in as on a Hybrid Runbook Worker.
 
 ## Permissions

@@ -1,0 +1,13 @@
+{
+  "item": "MS.POWERPLATFORM.1.2v1",
+  "breaks": "Anyone may create trial environments.",
+  "edits": [
+    {
+      "file": "evidence/pp-01-tenant-settings.json",
+      "path": [
+        "disableTrialEnvironmentCreationByNonAdminUsers"
+      ],
+      "set": false
+    }
+  ]
+}

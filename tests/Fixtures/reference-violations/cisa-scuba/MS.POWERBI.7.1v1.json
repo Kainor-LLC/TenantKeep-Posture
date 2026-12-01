@@ -1,0 +1,16 @@
+{
+  "item": "MS.POWERBI.7.1v1",
+  "breaks": "Sensitivity labels are off in Power BI.",
+  "edits": [
+    {
+      "file": "evidence/pbi-01-tenant-settings.json",
+      "path": [
+        {
+          "SettingName": "EimInformationProtectionEdit"
+        },
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

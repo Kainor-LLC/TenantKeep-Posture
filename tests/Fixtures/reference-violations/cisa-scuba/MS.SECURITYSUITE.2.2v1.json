@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.2.2v1",
+  "breaks": "Impersonation protection is off for the organisation's own domains.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-antiphish.json",
+      "path": [
+        0,
+        "EnableOrganizationDomainsProtection"
+      ],
+      "set": false
+    }
+  ]
+}

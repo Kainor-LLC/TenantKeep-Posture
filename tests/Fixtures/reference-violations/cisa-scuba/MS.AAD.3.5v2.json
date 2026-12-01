@@ -1,0 +1,33 @@
+{
+  "item": "MS.AAD.3.5v2",
+  "breaks": "Email one-time passcodes are enabled for every user.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Email"
+        },
+        "state"
+      ],
+      "set": "enabled"
+    },
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Email"
+        },
+        "includeTargets"
+      ],
+      "set": [
+        {
+          "id": "all_users",
+          "targetType": "group"
+        }
+      ]
+    }
+  ]
+}

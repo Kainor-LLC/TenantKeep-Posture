@@ -9,7 +9,9 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "maxSharingLevel": "newGuests"
+      },
       "evidence": [
         "spo-tenant-settings.json",
         "spo-tenant-settings-graph.json"
@@ -21,7 +23,10 @@
         ]
       ],
       "pass": "facts.tenantSharingLevelOk",
-      "remediation": "Set the SharePoint and OneDrive external sharing level to Existing guests or New and existing guests. Anyone links are for organisations that have decided to accept unauthenticated access and track it.",
+      "remediation": [
+        "Set the SharePoint and OneDrive external sharing level to Existing guests or New and existing guests. Anyone links are for organisations that have decided to accept unauthenticated access and track it.",
+        "CISA's baseline allows Existing guests at most, so New and existing guests fails there."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -142,7 +147,9 @@
         ]
       },
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "sharingDomainRestriction": "allowOrBlockList"
+      },
       "evidence": [
         "spo-tenant-settings.json",
         "spo-tenant-settings-graph.json"
@@ -154,7 +161,10 @@
         ]
       ],
       "pass": "facts.sharingDomainRestricted",
-      "remediation": "Set an allow list of partner domains, or a block list of the consumer domains, under sharing domain restrictions.",
+      "remediation": [
+        "Set an allow list of partner domains, or a block list of the consumer domains, under sharing domain restrictions.",
+        "CISA's baseline counts only an allow list of the domains people may share with; a block list fails there."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -441,7 +451,7 @@
       },
       "learn": "https://learn.microsoft.com/microsoftteams/trusted-organizations-external-meetings-chat",
       "deepLink": "https://admin.teams.microsoft.com/company-wide-settings/external-communications",
-      "narrative": "Personal accounts have no tenant behind them to hold accountable. Blocking them removes the cheapest impersonation path.",
+      "narrative": "Personal accounts have no tenant behind them to hold accountable. Blocking them removes the easiest impersonation path.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.14",
@@ -502,12 +512,17 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "lobbyCountsDialIn": false
+      },
       "evidence": [
         "teams-meeting-policy-global.json"
       ],
       "pass": "facts.lobbyForExternal && !facts.anonymousCanStartMeeting",
-      "remediation": "In the global meeting policy, admit only people in the organisation automatically and do not let anonymous users start meetings.",
+      "remediation": [
+        "In the global meeting policy, admit only people in the organisation automatically and do not let anonymous users start meetings.",
+        "CISA's baseline also asks that people who dial in wait in the lobby (Let people dialing in by phone bypass the lobby set to Off)."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -648,7 +663,9 @@
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "maxOneDriveSharingLevel": "newGuests"
+      },
       "evidence": [
         "spo-tenant-settings.json",
         "spo-tenant-settings-graph.json"
@@ -659,10 +676,11 @@
           "spo-tenant-settings-graph.json"
         ]
       ],
-      "pass": "!facts.oneDriveAnyoneLinks",
+      "pass": "!facts.oneDriveSharingTooOpen",
       "remediation": [
         "In the SharePoint admin center, Policies, Sharing, set the OneDrive slider to New and existing guests or lower, even where some SharePoint sites keep Anyone links.",
-        "Ask people to share from a team site when a file truly has to go to anyone."
+        "Ask people to share from a team site when a file truly has to go to anyone.",
+        "CISA's baseline allows Existing guests at most for OneDrive, so New and existing guests fails there."
       ],
       "effort": "S",
       "category": "fix",

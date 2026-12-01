@@ -1,0 +1,14 @@
+{
+  "item": "MS.EXO.7.1v1",
+  "breaks": "Outlook does not mark mail from outside the organisation.",
+  "edits": [
+    {
+      "file": "evidence/exo-13-external-in-outlook.json",
+      "path": [
+        0,
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

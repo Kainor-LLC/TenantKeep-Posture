@@ -165,7 +165,7 @@ Describe 'The Power BI and Power Platform collectors' {
             $result = InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder } { Invoke-PosturePowerBICollection -Folder $Folder -WarningAction SilentlyContinue }
             Join-Path $folder 'pbi-01-tenant-settings.json' | Should -Not -Exist
             ($result.errors -join "`n") | Should -Match 'has no Power BI or Fabric licence' -Because 'seen on a live tenant, 2026-11-23'
-            ($result.errors -join "`n") | Should -Match 'free Microsoft Fabric licence'
+            ($result.errors -join "`n") | Should -Match 'a Microsoft Fabric \(Free\) licence'
         }
         finally { $env:TKP_TEST_POWERBI = $null }
     }
@@ -189,7 +189,7 @@ Describe 'The Power BI and Power Platform collectors' {
         $none = & $script:Unlicensed '[]'
         $none | Should -Match 'admin@contoso\.com'
         $none | Should -Match 'has no Power BI or Fabric licence: Entra shows no licence on it'
-        $none | Should -Match 'free Microsoft Fabric licence'
+        $none | Should -Match 'a Microsoft Fabric \(Free\) licence'
         $other = & $script:Unlicensed '[{"skuPartNumber":"SPB","servicePlans":[{"servicePlanName":"EXCHANGE_S_STANDARD","provisioningStatus":"Success"},null]}]'
         $other | Should -Match 'Entra shows one licence on it, without Power BI'
         $two = & $script:Unlicensed '[{"skuPartNumber":"SPB","servicePlans":[]},{"skuPartNumber":"AAD_PREMIUM_P2"}]'
@@ -215,7 +215,7 @@ Describe 'The Power BI and Power Platform collectors' {
 
     It 'falls back to the plain sentence when the licences cannot be read, and never asks without a signed-in person' {
         $refused = & $script:Unlicensed 'refused'
-        $refused | Should -Match 'Power BI refused the account that signed in because it has no Power BI or Fabric licence\. Give that account the free Microsoft Fabric licence'
+        $refused | Should -Match 'Power BI refused the account that signed in because it has no Power BI or Fabric licence\. Give that account a Microsoft Fabric \(Free\) licence'
         $refused | Should -Match 'UserNotLicensed'
         # A scheduled run has no sign-in of the module's: nothing is asked of Graph about "me".
         $env:TKP_TEST_POWERBI = 'unlicensed'; $env:TKP_TEST_LICENCES = '[]'

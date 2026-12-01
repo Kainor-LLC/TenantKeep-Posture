@@ -6,7 +6,7 @@ function Get-PosturePurviewFact {
         auto-labeling, container labels in use, DLP by workload, retention policies, insider risk, Purview role groups.
     .DESCRIPTION
         Reads exo-01-audit-config and the pv-* files, plus spo-sites-summary for labeled sites. Thresholds read:
-        maxComplianceAdmins. Profile read: licenses (E5 makes Endpoint DLP and one-year audit retention expected).
+        maxComplianceAdmins, minAuditRetentionMonths, alertPolicyList. Profile read: licenses (E5 makes Endpoint DLP and one-year audit retention expected).
         Endpoint DLP device onboarding and DSPM for AI have no collector yet.
     #>
     [CmdletBinding()]
@@ -18,7 +18,7 @@ function Get-PosturePurviewFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxComplianceAdmins = 5 }
+    $t = @{ maxComplianceAdmins = 5; minAuditRetentionMonths = 0; alertPolicyList = 'hijack' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -50,7 +50,18 @@ function Get-PosturePurviewFact {
     else {
         $facts.unifiedAuditLogEnabled = Get-PostureFlag $audit 'UnifiedAuditLogIngestionEnabled'
         $facts.auditRetentionPolicies = $(if ($null -ne $ret) { @(& $rows $ret).Count } else { 0 })
-        $facts.auditRetentionOk = (-not $e5) -or $facts.auditRetentionPolicies -gt 0
+        $minMonths = 0
+        if (-not [int]::TryParse([string]$t.minAuditRetentionMonths, [ref]$minMonths)) { $notEvaluated['PV-001'] = "The threshold minAuditRetentionMonths is set to '$($t.minAuditRetentionMonths)', which is not a whole number of months. Correct it in the baseline or the profile." }
+        elseif ($minMonths -le 0) { $facts.auditRetentionOk = (-not $e5) -or $facts.auditRetentionPolicies -gt 0 }
+        else {
+            # thresholds.minAuditRetentionMonths (CISA's baseline, MS.SECURITYSUITE.5.2: retrievable for 12 months)
+            # asks for a retention policy that keeps records that long, whatever the licence: without one, Audit
+            # (Standard) keeps them 180 days. A policy whose duration is not one of Microsoft's names has no answer.
+            $months = @{ SevenDays = 0; OneMonth = 1; ThreeMonths = 3; SixMonths = 6; NineMonths = 9; TwelveMonths = 12; OneYear = 12; ThreeYears = 36; FiveYears = 60; SevenYears = 84; TenYears = 120 }
+            $durations = @(& $rows $ret | ForEach-Object { [string](Get-PostureValue $_ 'RetentionDuration') })
+            $longEnough = @($durations | Where-Object { $months.ContainsKey($_) -and $months[$_] -ge $minMonths })
+            $facts.auditRetentionOk = $(if ($longEnough.Count -gt 0) { $true } elseif (@($durations | Where-Object { -not $months.ContainsKey($_) }).Count -gt 0) { $null } else { $false })
+        }
     }
 
     # Sensitivity labels (PV-002), container labels (PV-004)
@@ -148,7 +159,7 @@ function Get-PosturePurviewFact {
         }
     }
 
-    # Alert policies (PV-012, PV-013): the six built-in policies CISA's baseline names, which tell an administrator
+    # Alert policies (PV-012, PV-013): six of the built-in policies CISA's baseline names, which tell an administrator
     # that the tenant is sending spam, that a connector or a forwarding rule looks hijacked, or that mail is held up.
     # A policy counts when it is in the list and not turned off. A tenant always has built-in policies, so an empty
     # list is a list that could not be read, not a tenant with none.
@@ -158,10 +169,13 @@ function Get-PosturePurviewFact {
         foreach ($id in 'PV-012', 'PV-013') { $notEvaluated[$id] = 'The alert policy list came back empty. A tenant always has built-in alert policies, so the account that collected could not read them (Purview collector; check errors.txt).' }
     }
     else {
-        $wanted = @('Suspicious email sending patterns detected', 'Suspicious connector activity', 'Suspicious email forwarding activity', 'Messages have been delayed', 'Tenant restricted from sending unprovisioned email', 'Tenant restricted from sending email')
+        # thresholds.alertPolicyList 'hijack' (the default) is those six; 'cisa' adds the alert on a click on a
+        # potentially malicious link, which CISA's baseline (MS.SECURITYSUITE.4.1) also asks for (verify the list
+        # against ScubaGear's).
+        $wanted = @(@('Suspicious email sending patterns detected', 'Suspicious connector activity', 'Suspicious email forwarding activity', 'Messages have been delayed', 'Tenant restricted from sending unprovisioned email', 'Tenant restricted from sending email') + @($(if ([string]$t.alertPolicyList -eq 'cisa') { 'A potentially malicious URL click was detected' })))
         $byName = @{}
         foreach ($a in @(& $rows $alerts)) { $n = ([string](Get-PostureValue $a 'Name')).Trim(); if ($n) { $byName[$n.ToLowerInvariant()] = $a } }
-        # A policy that does not say its name could be one of the six; one that does not say whether it is off has no answer.
+        # A policy that does not say its name could be one of those asked for; one that does not say whether it is off has no answer.
         $alertsNamed = Test-PostureRowValue @(& $rows $alerts) 'Name'
         $off = [System.Collections.Generic.List[object]]::new(); $on = [System.Collections.Generic.List[object]]::new()
         foreach ($w in $wanted) {
@@ -176,8 +190,8 @@ function Get-PosturePurviewFact {
         $affected.alertPoliciesOff = $off.ToArray()
         # PV-013: an alert that emails nobody is seen only by someone who opens the portal. The report can see that
         # an alert has a recipient, not that anybody reads the mailbox.
-        if (-not $alertsSaid) { $notEvaluated['PV-013'] = 'An alert policy does not say its name or whether it is turned off, so which of the six are on is not known.' }
-        elseif ($on.Count -eq 0) { $notEvaluated['PV-013'] = 'None of the six alert policies is on, so there is no recipient to judge. PV-012 comes first.' }
+        if (-not $alertsSaid) { $notEvaluated['PV-013'] = 'An alert policy does not say its name or whether it is turned off, so which of the alert policies asked for are on is not known.' }
+        elseif ($on.Count -eq 0) { $notEvaluated['PV-013'] = 'None of the alert policies asked for is on, so there is no recipient to judge. PV-012 comes first.' }
         elseif (@($on | Where-Object { & $saved $_ 'NotifyUser' }).Count -eq 0) { $notEvaluated['PV-013'] = 'pv-07-alert-policies.json was collected before TenantKeep read who an alert is sent to. Collect Purview again (Resume-PostureRun -Collector Purview).' }
         else {
             $quiet = @($on | Where-Object { @(& $list (Get-PostureValue $_ 'NotifyUser')).Count -eq 0 -or (Get-PostureValue $_ 'NotificationEnabled') -eq $false })
@@ -214,5 +228,8 @@ function Get-PosturePurviewFact {
         $affected.complianceAdminMembers = @($members | ForEach-Object { [ordered]@{ name = $_; detail = 'member of Compliance Administrator or Organization Management in Purview' } })
     }
 
+    # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'PV-012' = @{ name = 'alertPolicyList'; values = 'hijack', 'cisa' } }
+    foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
     return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; evidence = @('pv-01-sensitivity-labels.json', 'pv-02-dlp-policies.json') }
 }

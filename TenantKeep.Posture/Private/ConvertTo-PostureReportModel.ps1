@@ -381,7 +381,13 @@ function ConvertTo-PostureReportModel {
     $funnel = $null
     if ($null -ne $regTally) {
         $memberCount = $regTally.Users; $phishable = $regTally.Phishable; $adminPhishable = $regTally.PhishableAdmins
-        $funnel = [ordered]@{ steps = @([ordered]@{ label = 'Members'; value = $memberCount }, [ordered]@{ label = 'Phishable members'; value = $phishable }, [ordered]@{ label = 'Phishable admins'; value = $adminPhishable }); takeaway = "$phishable of $memberCount members have no device-bound phishing-resistant method; $adminPhishable of them $(if ($adminPhishable -eq 1) { 'is an administrator' } else { 'are administrators' }), the shortest path from a stolen password to the tenant." }
+        # Without the role files the administrators are not known, and their step is left out rather than shown as 0.
+        $funnel = $(if ($null -ne $adminPhishable) {
+                [ordered]@{ steps = @([ordered]@{ label = 'Members'; value = $memberCount }, [ordered]@{ label = 'Phishable members'; value = $phishable }, [ordered]@{ label = 'Phishable admins'; value = $adminPhishable }); takeaway = "$phishable of $memberCount members have no device-bound phishing-resistant method; $adminPhishable of them $(if ($adminPhishable -eq 1) { 'is an administrator' } else { 'are administrators' }), the shortest path from a stolen password to the tenant." }
+            }
+            else {
+                [ordered]@{ steps = @([ordered]@{ label = 'Members'; value = $memberCount }, [ordered]@{ label = 'Phishable members'; value = $phishable }); takeaway = "$phishable of $memberCount members have no device-bound phishing-resistant method. How many of them are administrators is not known: the role assignments were not collected." }
+            })
     }
     $now = [datetime]::UtcNow
     $ledger = $null
@@ -491,6 +497,10 @@ function ConvertTo-PostureReportModel {
     # Checks that have an answer from part of the data (a sample, a capped list, some subscriptions): each with the
     # sentence that says how much was read.
     $runHealth.judgedOnPart = @($results | Where-Object { $_.status -in 'pass', 'fail' -and $_.Contains('judgedOnPart') -and $_.judgedOnPart } | ForEach-Object { [ordered]@{ id = [string]$_.id; title = [string]$_.title; status = [string]$_.status; note = [string]$_.judgedOnPart } })
+    # Passes that carry a reason of their own (an older run judged on another file, a tier that leaves less to
+    # judge): the static page and report.md list a pass by its title only, so the reason is listed here, where every
+    # reader sees it. A pass whose reason is only how much was read is in judgedOnPart already.
+    $runHealth.passReasons = @($results | Where-Object { $_.status -eq 'pass' -and $_.reason -and [string]$_.reason -ne [string]$(if ($_.Contains('judgedOnPart')) { $_.judgedOnPart }) } | ForEach-Object { [ordered]@{ id = [string]$_.id; title = [string]$_.title; reason = [string]$_.reason } })
     # Where a collection stopped. From the journal (logs/journal.jsonl; a run made before it has none): the steps
     # the collection started and never finished, and the files left from an earlier attempt, which are not read.
     # From the plan and the manifest: the collectors the run set out to collect that did not finish (the same

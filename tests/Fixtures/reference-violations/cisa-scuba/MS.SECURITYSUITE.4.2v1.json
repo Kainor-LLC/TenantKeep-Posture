@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.4.2v1",
+  "breaks": "The alert for suspicious forwarding emails nobody.",
+  "edits": [
+    {
+      "file": "evidence/pv-07-alert-policies.json",
+      "path": [
+        {
+          "Name": "Suspicious email forwarding activity"
+        },
+        "NotifyUser"
+      ],
+      "set": []
+    }
+  ]
+}

@@ -101,7 +101,7 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
     }
 
     It 'evaluates all 24 CA checks against the shipped catalog version' {
-        $script:Run.results.Count | Should -Be 31
+        $script:Run.results.Count | Should -Be 32
         $script:Run.catalogVersion | Should -Match '^\d{4}\.'
         Join-Path $script:Root 'checks.json' | Should -Exist
     }
@@ -130,6 +130,7 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         @{ Id = 'CA-022'; Status = 'fail' }   # p-005's device filter is about ownership, not compliance
         @{ Id = 'CA-023'; Status = 'fail' }
         @{ Id = 'CA-024'; Status = 'pass' }   # p-007 names a user action, which is a target
+        @{ Id = 'CA-032'; Status = 'fail' }   # p-001 asks phishing-resistant MFA of three admin roles, not of everyone
     ) {
         $script:By[$Id].status | Should -Be $Status
     }
@@ -147,6 +148,110 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         @(@{ check = 'CA-007'; object = 'CA-Exclude-MFA-Legacy'; justification = 'Legacy app, decommission 2027'; owner = 'J. Smith'; approver = 'CISO'; expires = '2027-03-31' }) | ConvertTo-Json | Set-Content $ex
         $r = Invoke-PostureChecks -Evidence $script:Sample -Domain ca -Exceptions $ex -OutputPath (Join-Path $script:Root 'ex') -PassThru
         ($r.results | Where-Object id -eq 'CA-007').status | Should -Be 'acceptedRisk'
+    }
+}
+
+Describe 'The readings CISA''s baseline sets through thresholds' {
+    # The sample snapshot with one more policy, so that each reading has a policy that one setting moves in or out.
+    BeforeAll {
+        $script:Policy = {
+            param([string] $Name, [scriptblock] $Change)
+            $dir = Join-Path $script:Root "cisa-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable -NoEnumerate)
+            $p = [ordered]@{
+                id = "p-$Name"; displayName = "Test $Name"; state = 'enabled'; createdDateTime = '2026-06-01T09:00:00Z'; modifiedDateTime = '2026-06-01T09:00:00Z'
+                conditions = [ordered]@{ users = [ordered]@{ includeUsers = @('All'); excludeUsers = @(); includeGroups = @(); excludeGroups = @(); includeRoles = @(); excludeRoles = @() }; applications = [ordered]@{ includeApplications = @('All'); excludeApplications = @(); includeUserActions = @() }; clientAppTypes = @('all'); platforms = $null; locations = $null; signInRiskLevels = @(); userRiskLevels = @() }
+                grantControls = [ordered]@{ operator = 'OR'; builtInControls = @('block'); customAuthenticationFactors = @(); termsOfUse = @() }
+                sessionControls = $null
+            }
+            & $Change $p
+            ConvertTo-Json -InputObject @($list + @($p)) -Depth 20 | Set-Content -LiteralPath $file
+            $dir
+        }
+        $script:CaFacts = { param([string] $Dir, [hashtable] $Thresholds) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; T = $Thresholds } { Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds $T } }
+    }
+
+    It 'CA-004 counts a high-risk block for everyone under blockHigh, and not a password change, an MFA prompt or a combined policy' {
+        $block = & $script:Policy 'risk-block' { param($p) $p.conditions.userRiskLevels = @('high') }
+        $change = & $script:Policy 'risk-change' { param($p) $p.conditions.userRiskLevels = @('high'); $p.grantControls.builtInControls = @('mfa', 'passwordChange'); $p.grantControls.operator = 'AND' }
+        $both = & $script:Policy 'risk-both' { param($p) $p.conditions.userRiskLevels = @('high'); $p.conditions.signInRiskLevels = @('high') }
+        $medium = & $script:Policy 'risk-medium' { param($p) $p.conditions.signInRiskLevels = @('medium') }
+        (& $script:CaFacts $block @{ riskPolicyControl = 'blockHigh' }).facts.userRiskPolicies | Should -Be 1
+        (& $script:CaFacts $change @{}).facts.userRiskPolicies | Should -Be 1 -Because 'the standard reading counts a password change'
+        (& $script:CaFacts $change @{ riskPolicyControl = 'blockHigh' }).facts.userRiskPolicies | Should -Be 0
+        $f = & $script:CaFacts $both @{ riskPolicyControl = 'blockHigh' }
+        $f.facts.userRiskPolicies | Should -Be 0 -Because 'a policy with both conditions acts only when both are met'
+        $f.facts.signInRiskPolicies | Should -Be 0
+        (& $script:CaFacts $medium @{}).facts.signInRiskPolicies | Should -Be 1
+        (& $script:CaFacts $medium @{ riskPolicyControl = 'blockHigh' }).facts.signInRiskPolicies | Should -Be 0
+    }
+
+    It 'CA-003 adds Hybrid Identity Administrator under microsoftAndCisa' {
+        $dir = & $script:Policy 'roles' { param($p) $p.conditions.users.includeUsers = @(); $p.conditions.users.includeRoles = @('194ae4cb-b126-40b2-bd5b-6091b380977d') }
+        (& $script:CaFacts $dir @{}).facts.adminRolesTotal | Should -Be 14
+        $f = & $script:CaFacts $dir @{ adminRoleList = 'microsoftAndCisa' }
+        $f.facts.adminRolesTotal | Should -Be 15
+        $f.affected.adminRolesWithoutPhishingResistant.name | Should -Contain 'Hybrid Identity Administrator'
+    }
+
+    It 'CA-005 asks for every cloud app on every platform under allAppsAllPlatforms' {
+        $f = & $script:CaFacts $script:Sample @{ compliantDeviceScope = 'allAppsAllPlatforms' }
+        $f.facts.devicePlatformsRequired | Should -Be 1
+        $f.facts.devicePlatformsWithCompliance | Should -Be 0 -Because 'p-005 asks for a compliant device for Office 365 on Windows and macOS'
+        $all = & $script:Policy 'device-all' { param($p) $p.grantControls.builtInControls = @('compliantDevice', 'domainJoinedDevice') }
+        (& $script:CaFacts $all @{ compliantDeviceScope = 'allAppsAllPlatforms' }).facts.devicePlatformsWithCompliance | Should -Be 1
+    }
+
+    It 'CA-032 counts a phishing-resistant policy for everyone with nobody left out but break-glass' {
+        $strength = { param($p) $p.grantControls.builtInControls = @(); $p.grantControls['authenticationStrength'] = [ordered]@{ id = '00000000-0000-0000-0000-000000000004'; displayName = 'Phishing-resistant MFA' } }
+        $dir = & $script:Policy 'phish-all' $strength
+        (& $script:CaFacts $dir @{}).facts.phishingResistantAllUsersPolicies | Should -Be 1
+        $dir = & $script:Policy 'phish-group' { param($p) & $strength $p; $p.conditions.users.excludeGroups = @('22222222-2222-2222-2222-222222222201') }
+        $f = & $script:CaFacts $dir @{}
+        $f.facts.phishingResistantAllUsersPolicies | Should -Be 0
+        $f.affected.phishingResistantAllUsersWithExclusions[0].detail | Should -Match 'excludes more than break-glass: CA-Exclude-ServiceAccounts'
+        $f.facts.adminRolesPhishingResistant | Should -Be 14 -Because 'the administrator roles are all covered, which is CA-003''s question and not CA-032''s'
+    }
+}
+
+Describe 'CA-001: both legacy client types blocked for all users and all cloud apps' {
+    # The sample's p-003 blocks Exchange ActiveSync and Other clients for everyone on every app. Each change below
+    # leaves part of legacy authentication open, which Maester's MT.1009 and MT.1010 fail.
+    BeforeAll {
+        $script:Legacy = {
+            param([string] $Name, [scriptblock] $Change)
+            $dir = Join-Path $script:Root "legacy-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+            & $Change @($list | Where-Object { $_.id -eq 'p-003' })[0]
+            ConvertTo-Json -InputObject $list -Depth 20 | Set-Content -LiteralPath $file
+            InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds @{} }
+        }
+    }
+
+    It 'names the legacy client type that no policy blocks' {
+        $f = & $script:Legacy 'eas-only' { param($p) $p.conditions.clientAppTypes = @('exchangeActiveSync') }
+        $f.facts.legacyAuthBlockPolicies | Should -Be 1
+        $f.facts.legacyAuthClientTypesOpen | Should -Be 1
+        @($f.affected.legacyAuthGaps.name) | Should -Be @('Other clients')
+        $f = & $script:Legacy 'other-only' { param($p) $p.conditions.clientAppTypes = @('other') }
+        @($f.affected.legacyAuthGaps.name) | Should -Be @('Exchange ActiveSync clients')
+    }
+
+    It 'does not count a block on some apps only' {
+        $f = & $script:Legacy 'office-only' { param($p) $p.conditions.applications.includeApplications = @('Office365') }
+        $f.facts.legacyAuthBlockPolicies | Should -Be 0
+        $f.facts.legacyAuthClientTypesOpen | Should -Be 2
+    }
+
+    It 'counts nothing open on the sample, where one policy blocks both' {
+        InModuleScope TenantKeep.Posture {
+            $script:F.facts.legacyAuthClientTypesOpen | Should -Be 0
+            @($script:F.affected.legacyAuthGaps) | Should -BeNullOrEmpty
+        }
     }
 }
 

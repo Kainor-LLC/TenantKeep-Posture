@@ -1,0 +1,15 @@
+{
+  "item": "MS.POWERPLATFORM.2.2v1",
+  "breaks": "The DLP policy for the other environments is gone.",
+  "edits": [
+    {
+      "file": "evidence/pp-03-dlp-policies.json",
+      "path": [
+        {
+          "DisplayName": "Every other environment"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

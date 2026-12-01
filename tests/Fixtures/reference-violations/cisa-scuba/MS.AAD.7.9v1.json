@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.7.9v1",
+  "breaks": "Activating Privileged Role Administrator alerts only the default recipients.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Privileged Role Administrator"
+        },
+        "ActivationAlertOtherRecipients"
+      ],
+      "set": 0
+    }
+  ]
+}

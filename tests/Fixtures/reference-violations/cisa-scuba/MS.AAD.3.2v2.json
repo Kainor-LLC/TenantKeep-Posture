@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.3.2v2",
+  "breaks": "No policy enforces MFA for every user: the all-users policy is in report-only, and the one left excludes two groups.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-101"
+        },
+        "state"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

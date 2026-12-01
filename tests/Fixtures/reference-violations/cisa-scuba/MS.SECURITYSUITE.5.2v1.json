@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.5.2v1",
+  "breaks": "The one audit retention policy keeps records for three months.",
+  "edits": [
+    {
+      "file": "evidence/pv-05-audit-retention-policies.json",
+      "path": [
+        0,
+        "RetentionDuration"
+      ],
+      "set": "ThreeMonths"
+    }
+  ]
+}

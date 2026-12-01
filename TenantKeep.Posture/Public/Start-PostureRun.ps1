@@ -442,7 +442,7 @@ function Start-PostureRun {
     if (Test-Path -LiteralPath $licPath) { $licArgs.Path = $licPath }
     $lic = $(try { Get-PostureLicense @licArgs } catch { $null })
     if (-not ($lic -and $lic.Valid -and $lic.Tier -eq 'full')) {
-        Write-Host "Conditional Access only: no Full licence for this tenant. Every domain free for 30 days: https://tenantkeep.app/trial/?tenant=$($session.tenantId)" -ForegroundColor Cyan
+        Write-Host "Conditional Access only: no Full licence for this tenant. To try every domain for 30 days, request a trial: https://tenantkeep.app/trial/?tenant=$($session.tenantId)" -ForegroundColor Cyan
     }
 
     if ($PassThru) { return [pscustomobject]@{ Folder = $runLayout.root; Evidence = $folder; Client = $Client; Report = $reportFile; Skipped = $skipped; Errors = $errorCount; Duration = $clock.Elapsed } }

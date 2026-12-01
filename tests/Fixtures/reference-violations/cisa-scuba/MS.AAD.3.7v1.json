@@ -1,0 +1,20 @@
+{
+  "item": "MS.AAD.3.7v1",
+  "breaks": "A compliant device is required for Office 365 only, not for every cloud app.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-005"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "Office365"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "item": "MS.EXO.5.1v1",
+  "breaks": "SMTP AUTH is enabled for the organisation.",
+  "edits": [
+    {
+      "file": "evidence/exo-01-transport-config.json",
+      "path": [
+        "SmtpClientAuthenticationDisabled"
+      ],
+      "set": false
+    }
+  ]
+}

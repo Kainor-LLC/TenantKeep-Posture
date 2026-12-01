@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.8.2v1",
+  "breaks": "The connection filter's safe list is on.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-connection-filter.json",
+      "path": [
+        0,
+        "EnableSafeList"
+      ],
+      "set": true
+    }
+  ]
+}

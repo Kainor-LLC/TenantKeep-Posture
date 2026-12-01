@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.4.1v1",
+  "breaks": "The main domain publishes no DMARC record.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        {
+          "Domain": "fernquill.example"
+        },
+        "DMARC"
+      ],
+      "set": ""
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "MS.POWERBI.2.1v1",
+  "breaks": "Guests may open Power BI content, for everyone.",
+  "edits": [
+    {
+      "file": "evidence/pbi-01-tenant-settings.json",
+      "path": [
+        {
+          "SettingName": "AllowGuestUserToAccessSharedContent"
+        },
+        "Enabled"
+      ],
+      "set": true
+    }
+  ]
+}

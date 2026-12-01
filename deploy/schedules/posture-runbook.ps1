@@ -17,7 +17,7 @@
     collected. Nothing here writes to the tenant: sign-ins and reads only, storage in the customer's own subscription.
 
     A job that is stopped carries on. Azure Automation stops a sandbox job after three hours and starts it again from
-    the top of this script, up to three times (verify the limit for the PowerShell 7 runtime). So the run is copied to
+    the top of this script, up to three times (verify the number of restarts for the PowerShell 7 runtime). So the run is copied to
     the posture container as it goes: each evidence file when its step closes, with the run's journal and error files
     (Invoke-PostureCollection -StepCompleted). A job that starts and finds a run in the container that began less than
     a day ago and has a journal and no report downloads it and continues in it: domains that finished are left alone

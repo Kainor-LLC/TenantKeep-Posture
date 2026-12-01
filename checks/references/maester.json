@@ -3,7 +3,7 @@
   "title": "Maester tests",
   "source": "https://github.com/maester365/maester/tree/2.3.0/tests",
   "version": "2.3.0",
-  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed.",
+  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Six so far (MT.1002, MT.1009, MT.1010, ORCA.104, ORCA.107 and ORCA.124) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases.",
   "families": [
     "eidsca",
     "orca",
@@ -195,6 +195,7 @@
     "MT.1021": "Security Defaults are enabled",
     "MT.1022": "All users utilizing a P1 license should be licensed",
     "MT.1023": "All users utilizing a P2 license should be licensed",
+    "MT.1024": "Entra recommendations, one test for each",
     "MT.1025": "No external user with permanent role assignment on Control Plane",
     "MT.1026": "No hybrid user with permanent role assignment on Control Plane",
     "MT.1027": "No Service Principal with Client Secret and permanent role assignment on Control Plane",
@@ -203,6 +204,8 @@
     "MT.1030": "Eligible role assignments on Control Plane are in use by administrators",
     "MT.1031": "Privileged role on Control Plane are managed by PIM only",
     "MT.1032": "Limited number of Global Admins are assigned",
+    "MT.1033": "User should be blocked from using legacy authentication",
+    "MT.1034": "Emergency access users should not be blocked",
     "MT.1035": "All security groups assigned to Conditional Access Policies should be protected by RMAU",
     "MT.1036": "All excluded objects should have a fallback include in another policy",
     "MT.1037": "Only users with Presenter role are allowed to present in Teams meetings",
@@ -226,6 +229,7 @@
     "MT.1056": "Ensure that no person has permanent access to all Azure subscriptions at the root scope",
     "MT.1057": "App registrations should no longer use secrets",
     "MT.1058": "Exchange application access policies must be configured",
+    "MT.1059": "Microsoft Defender for Identity health issues should be resolved",
     "MT.1061": "Device registration MFA control conflicts with Conditional Access policies",
     "MT.1062": "Ensure Direct Send is set to be rejected",
     "MT.1063": "All App registration owners should have MFA registered",
@@ -878,6 +882,10 @@
       "reason": "planned",
       "note": "People who use a P1 or P2 feature without the licence."
     },
+    "MT.1024": {
+      "reason": "planned",
+      "note": "One test for each of Entra's own recommendations, with the resources each one names. Posture does not collect the recommendations; reading them needs DirectoryRecommendations.Read.All, which the app does not hold (verify)."
+    },
     "MT.1029": {
       "reason": "planned",
       "note": "How privileged role assignments are used; the assignments are already collected."
@@ -885,6 +893,14 @@
     "MT.1030": {
       "reason": "planned",
       "note": "How privileged role assignments are used; the assignments are already collected."
+    },
+    "MT.1033": {
+      "reason": "planned",
+      "note": "Maester asks Conditional Access What If whether each of five members it picks is blocked from legacy authentication. CA-001 judges the policies themselves (MT.1009, MT.1010), so a member left out of them by an exclusion under its limit passes CA-001 and fails this test. The policies and the excluded groups are already collected."
+    },
+    "MT.1034": {
+      "reason": "planned",
+      "note": "Maester asks Conditional Access What If whether any policy applies to each emergency account it finds, signing in to Exchange through ActiveSync. CA-012 judges only the policies that block, so a policy that asks an emergency account for MFA passes it and fails this test. The policies are already collected."
     },
     "MT.1035": {
       "reason": "planned",
@@ -1008,43 +1024,43 @@
     },
     "MT.1113": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1114": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1115": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1116": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1117": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1118": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1119": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1120": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1121": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1122": {
       "reason": "planned",
-      "note": "Copilot Studio agents, which need the Power Platform admin API, a permission the app does not hold yet."
+      "note": "Copilot Studio agents are records in the Dataverse database of each Power Platform environment, which Maester reads through that environment's own Web API. Posture does not read Dataverse; the Power Platform admin API it reads lists the environments, not the agents in them (verify)."
     },
     "MT.1147": {
       "reason": "planned",
@@ -1180,7 +1196,7 @@
     },
     "AD-CFG-05": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-023 judges the figure (AD Recycle Bin enabled)."
     },
     "AD-CFG-06": {
       "reason": "outOfScope",
@@ -1396,11 +1412,11 @@
     },
     "AD-DC-07": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-022 judges the figure (two or more domain controllers, all on supported Windows Server)."
     },
     "AD-DC-08": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-022 judges the figure (two or more domain controllers, all on supported Windows Server)."
     },
     "AD-DCD-01": {
       "reason": "outOfScope",
@@ -1532,15 +1548,15 @@
     },
     "AD-DOM-01": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-021 judges the figure (forest and domain functional level 2016 or higher)."
     },
     "AD-DOM-02": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-016 judges the figure (machine account quota zero)."
     },
     "AD-DOM-03": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-022 judges the figure (two or more domain controllers, all on supported Windows Server)."
     },
     "AD-DOM-04": {
       "reason": "outOfScope",
@@ -1592,7 +1608,7 @@
     },
     "AD-FOR-01": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-021 judges the figure (forest and domain functional level 2016 or higher)."
     },
     "AD-FOR-02": {
       "reason": "outOfScope",
@@ -1604,7 +1620,7 @@
     },
     "AD-FOR-04": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-023 judges the figure (AD Recycle Bin enabled)."
     },
     "AD-FORS-01": {
       "reason": "outOfScope",
@@ -1704,7 +1720,7 @@
     },
     "AD-GPOL-04": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "Maester fails the test on any enforced Group Policy link, whatever its title says. Whether a link is enforced is a choice in how Group Policy is laid out, like blocked inheritance (AD-GPOL-05): directory tidiness, not a security setting."
     },
     "AD-GPOL-05": {
       "reason": "outOfScope",
@@ -1723,32 +1739,32 @@
       "note": "Permissions on Group Policy objects."
     },
     "AD-GPOREP-03": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object whose permissions leave out Authenticated Users, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-04": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object whose permissions leave out Authenticated Users, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-05": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object whose permissions leave out Enterprise Domain Controllers, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-06": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object whose permissions leave out Domain Computers, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-07": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object with a deny entry in its permissions, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-08": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object with a deny entry in its permissions, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-09": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "reason": "planned",
+      "note": "Maester fails the test on a Group Policy object whose permissions are inherited, whatever its title says. Permissions on Group Policy objects, which the Windows collector does not read: it lists each object, its links and any stored password."
     },
     "AD-GPOREP-10": {
       "reason": "outOfScope",
@@ -1896,11 +1912,11 @@
     },
     "AD-PWDPOL-02": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-031 judges the figure (domain passwords do not expire on a schedule)."
     },
     "AD-PWDPOL-03": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-025 judges the figure (14 characters at least, lockout on, no reversible encryption)."
     },
     "AD-PWDPOL-04": {
       "reason": "outOfScope",
@@ -1908,7 +1924,7 @@
     },
     "AD-PWDPOL-05": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-025 judges the figure (14 characters at least, lockout on, no reversible encryption)."
     },
     "AD-PWDPOL-06": {
       "reason": "outOfScope",
@@ -1916,7 +1932,7 @@
     },
     "AD-PWDPOL-07": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-025 judges the figure (14 characters at least, lockout on, no reversible encryption)."
     },
     "AD-REPL-01": {
       "reason": "outOfScope",
@@ -2092,11 +2108,11 @@
     },
     "AD-USER-02": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-024 judges the figure (no stale enabled users beyond the window)."
     },
     "AD-USER-03": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-026 judges the figure for people (none exempt from the domain's password expiry)."
     },
     "AD-USER-04": {
       "reason": "outOfScope",
@@ -2112,7 +2128,7 @@
     },
     "AD-USER-07": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-019 judges the figure (no enabled account without Kerberos pre-authentication)."
     },
     "AD-USER-08": {
       "reason": "outOfScope",
@@ -2140,7 +2156,7 @@
     },
     "AD-USER-14": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-018 judges the figure (no enabled user account with a service principal name)."
     },
     "AD-USER-15": {
       "reason": "outOfScope",
@@ -2176,7 +2192,7 @@
     },
     "AD-USER-23": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-015 judges the figure (the built-in Administrator disabled)."
     },
     "AD-USER-24": {
       "reason": "outOfScope",
@@ -2197,6 +2213,54 @@
     "AD-USER-28": {
       "reason": "outOfScope",
       "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+    },
+    "MT.1011": {
+      "reason": "planned",
+      "note": "CA-017 counts any control on registering security information, wherever it is done. Maester asks for an enabled policy on registering security information that covers all users at every location but the trusted ones, whatever its control. The policies are already collected."
+    },
+    "MT.1005": {
+      "reason": "planned",
+      "note": "CA-012 judges the policies that block. Maester asks for one emergency account or group left out of every policy, a block or not. The policies are already collected."
+    },
+    "MT.1014": {
+      "reason": "planned",
+      "note": "CA-005 asks for a compliant device for all users on Office 365. Maester asks for an enabled policy that holds 14 administrator roles to a compliant or hybrid joined device on every app. The policies are already collected."
+    },
+    "MT.1027": {
+      "reason": "planned",
+      "note": "ID-007 judges Global Administrator alone. Maester judges a client secret on a service principal that holds any standing Control Plane role, by its own list of roles (verify). The role assignments and the service principals' secrets are already collected."
+    },
+    "MT.1028": {
+      "reason": "planned",
+      "note": "Maester fails an account with a standing Control Plane role, by its own list of roles, and an enabled Exchange service plan, which needs a licence; it leaves no account out. ID-004 fails any licence on a standing administrator but leaves out the emergency accounts, so a licensed emergency account with Exchange passes ID-004 and fails this test. Maester may also count a role activated through PIM, which ID-004 does not (verify). The role assignments and licences are already collected."
+    },
+    "MT.1050": {
+      "reason": "planned",
+      "note": "ID-011's list of high-privilege permissions lacks five of the eight that Maester lists with a direct path to Global Administrator: PrivilegedAccess.ReadWrite.AzureADGroup, PrivilegedAssignmentSchedule.ReadWrite.AzureADGroup, RoleAssignmentSchedule.ReadWrite.Directory, User.DeleteRestore.All and User.EnableDisableAccount.All. The grants are already collected."
+    },
+    "MT.1051": {
+      "reason": "planned",
+      "note": "ID-011's list of high-privilege permissions lacks 12 of the 20 that Maester lists with an indirect path to Global Administrator, among them RoleEligibilitySchedule.ReadWrite.Directory, RoleManagementPolicy.ReadWrite.Directory, Policy.ReadWrite.PermissionGrant, Application.ReadWrite.OwnedBy and Domain.ReadWrite.All. The grants are already collected."
+    },
+    "EIDSCA.AP04": {
+      "reason": "planned",
+      "note": "ID-020 under the standard baseline fails only guests inviting guests. EIDSCA asks for administrators and the Guest Inviter role only, which ID-020 holds under the CISA SCuBA baseline."
+    },
+    "EIDSCA.AP07": {
+      "reason": "planned",
+      "note": "ID-021 fails guests with the access of members. EIDSCA asks for the most restrictive level, and Microsoft's default, limited access, passes ID-021. The setting is already collected."
+    },
+    "EIDSCA.AS04": {
+      "reason": "planned",
+      "note": "AU-001 passes SMS scoped to a migration group. EIDSCA asks that no group may use SMS to sign in. The setting is already collected."
+    },
+    "EIDSCA.AV01": {
+      "reason": "planned",
+      "note": "AU-001 passes voice call scoped to a migration group. EIDSCA asks for voice call off. The setting is already collected."
+    },
+    "MT.1176": {
+      "reason": "planned",
+      "note": "CP-001 judges the audit log only. Retention for the Copilot location needs the retention policies read for that location (verify that pv-03-retention-policies shows it)."
     }
   }
 }

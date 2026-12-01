@@ -1,0 +1,13 @@
+{
+  "item": "MS.TEAMS.2.1v2",
+  "breaks": "External access is open to every outside domain.",
+  "edits": [
+    {
+      "file": "evidence/teams-federation.json",
+      "path": [
+        "AllowedDomains"
+      ],
+      "set": "AllowAllKnownDomains"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "item": "MS.AAD.3.4v1",
+  "breaks": "The authentication methods migration is still in progress.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "policyMigrationState"
+      ],
+      "set": "migrationInProgress"
+    }
+  ]
+}

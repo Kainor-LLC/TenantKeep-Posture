@@ -162,6 +162,56 @@ Describe 'Get-PostureLicenseAdvice' {
         }
     }
 
+    It 'offers the Defender Suite and the Purview Suite on Office 365 E3 only beside Enterprise Mobility + Security E3' {
+        # Microsoft's Purview Suite trial page (learn.microsoft.com/purview/purview-trial, read 2026-11-28): "Have
+        # Microsoft 365 E3, or Have Office 365 E3 and Enterprise Mobility and Security E3". The Defender service
+        # description (read the same day) pairs the Defender Suite with Microsoft 365 E3 only.
+        InModuleScope TenantKeep.Posture {
+            $o365 = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'ENTERPRISEPACK' }))
+            foreach ($case in @(@{ goals = @('risk-based-access', 'ad-threats'); sku = 'IDENTITY_THREAT_PROTECTION' }, @{ goals = @('insider-risk', 'auto-labels'); sku = 'INFORMATION_PROTECTION_COMPLIANCE' })) {
+                $alone = (Get-PostureLicenseAdvice -Owned $o365 -Seats 500 -Goal $case.goals -OwnedSku 'ENTERPRISEPACK').advice
+                # A move to Microsoft 365 E3 with the add-on is fair; the add-on on top of Office 365 E3 kept as it is is not.
+                $kept = @(@($alone.recommended) + @($alone.alternatives) | Where-Object { $_ -and @($_.licences.role) -notcontains 'moveTo' })
+                @($kept | ForEach-Object { @($_.licences.sku) }) | Should -Not -Contain $case.sku -Because 'Office 365 E3 alone is not a base for it'
+                $withEms = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'ENTERPRISEPACK' }, @{ SkuPartNumber = 'EMS' }))
+                @((Get-PostureLicenseAdvice -Owned $withEms -Seats 500 -Goal $case.goals -OwnedSku 'ENTERPRISEPACK', 'EMS').advice.recommended.licences.sku) | Should -Be @($case.sku) -Because 'Office 365 E3 with EMS E3 is a base for it'
+            }
+        }
+    }
+
+    It 'offers Agent 365 only on the licences Microsoft names as its prerequisite' {
+        # Partner Center announcements, July 2026 (learn.microsoft.com/partner-center/announcements/2026-july, read
+        # 2026-11-28): "customers must have one of the following prerequisite licenses: Microsoft 365
+        # E5/A5/Business Premium; Microsoft Defender Suite and Microsoft Purview Suite". (verify: the Agent 365
+        # overview names E5 alone, and its service description says only "eligible Microsoft 365 subscriptions".)
+        InModuleScope TenantKeep.Posture {
+            $e3 = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPE_E3' }))
+            $onE3 = (Get-PostureLicenseAdvice -Owned $e3 -Seats 500 -Goal 'agent-governance' -OwnedSku 'SPE_E3').advice
+            @(@($onE3.recommended) + @($onE3.alternatives) | Where-Object { $_ } | ForEach-Object { $_.title }) | Should -Not -Contain 'Add Agent 365 to Microsoft 365 E3' -Because 'Microsoft 365 E3 alone is not a prerequisite'
+            $onE3.recommended.title | Should -Be 'Move to Microsoft 365 E5 with Agent 365'
+            $pair = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPE_E3' }, @{ SkuPartNumber = 'IDENTITY_THREAT_PROTECTION' }, @{ SkuPartNumber = 'INFORMATION_PROTECTION_COMPLIANCE' }))
+            (Get-PostureLicenseAdvice -Owned $pair -Seats 500 -Goal 'agent-governance' -OwnedSku 'SPE_E3', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE').advice.recommended.title | Should -Be 'Add Agent 365 to Microsoft 365 E3' -Because 'the Defender Suite and the Purview Suite together are a prerequisite'
+            $onlyOne = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPE_E3' }, @{ SkuPartNumber = 'IDENTITY_THREAT_PROTECTION' }))
+            (Get-PostureLicenseAdvice -Owned $onlyOne -Seats 500 -Goal 'agent-governance' -OwnedSku 'SPE_E3', 'IDENTITY_THREAT_PROTECTION').advice.recommended.title | Should -Not -Be 'Add Agent 365 to Microsoft 365 E3' -Because 'the Defender Suite alone is not'
+            $bp = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPB' }))
+            (Get-PostureLicenseAdvice -Owned $bp -Seats 100 -Goal 'agent-governance' -OwnedSku 'SPB').advice.recommended.title | Should -Be 'Add Agent 365 to Microsoft 365 Business Premium'
+        }
+    }
+
+    It 'knows the suites without Teams, and offers one only to a tenant that already has a suite without Teams' {
+        # Microsoft's product names and service plan identifiers for licensing (CSV), read 2026-11-28.
+        InModuleScope TenantKeep.Posture {
+            $advise = { param([string[]] $Sku, [string[]] $Goal, [int] $Seats) (Get-PostureLicenseAdvice -Owned @(Get-PostureOwnedFeature -Sku @($Sku | ForEach-Object { @{ SkuPartNumber = $_ } })) -Seats $Seats -Goal $Goal -OwnedSku $Sku).advice }
+            (& $advise 'Microsoft_365_ Business_ Premium_(no Teams)' @('risk-based-access', 'ad-threats', 'phishing-training') 40).recommended.title | Should -Be 'Add Microsoft Defender Suite for Business to Microsoft 365 Business Premium (no Teams)'
+            $e3 = & $advise 'Microsoft_365_E3_(no_Teams)' @('risk-based-access', 'ad-threats') 500
+            $e3.recommended.title | Should -Be 'Add Microsoft Defender Suite (was Microsoft 365 E5 Security) to Microsoft 365 E3 (no Teams)'
+            @(@($e3.recommended) + @($e3.alternatives) | ForEach-Object { $_.title }) | Should -Not -Match 'Office 365' -Because 'a move from Microsoft 365 E3 to Office 365 E3 takes away what the tenant has'
+            (& $advise 'Microsoft_365_E5_(no_Teams)' @('agent-governance') 500).recommended.title | Should -Be 'Add Agent 365 to Microsoft 365 E5 (no Teams)'
+            $withTeams = & $advise 'SPE_E3' @((Get-PostureLicensingData).goals.id) 400
+            @(@($withTeams.recommended) + @($withTeams.alternatives) | ForEach-Object { $_.title }) | Should -Not -Match 'no Teams' -Because 'a tenant with Teams is not told to move to a suite without it'
+        }
+    }
+
     It 'gives the same answer in the page (templates/licensing.js under node) as in PowerShell without prices' {
         $node = Get-Command node -ErrorAction SilentlyContinue
         if (-not $node) { Set-ItResult -Skipped -Because 'node is not installed'; return }
@@ -180,6 +230,11 @@ Describe 'Get-PostureLicenseAdvice' {
             @{ sku = @('SPE_E5', 'Microsoft_365_Copilot'); goals = @('agent-governance', 'vpn-replacement', 'lifecycle', 'web-filtering', 'admin-elevation'); tp = @{}; seats = 400 }
             @{ sku = @('SPE_E3'); goals = @('auto-labels', 'vpn-replacement'); tp = @{}; seats = 400 }
             @{ sku = @('SPE_E3'); goals = @('admin-elevation', 'agent-governance'); tp = @{ ztna = 'Zscaler' }; seats = 900 }
+            @{ sku = @('ENTERPRISEPACK'); goals = @('risk-based-access', 'ad-threats', 'insider-risk'); tp = @{}; seats = 500 }
+            @{ sku = @('ENTERPRISEPACK', 'EMS'); goals = @('risk-based-access', 'ad-threats', 'insider-risk'); tp = @{}; seats = 500 }
+            @{ sku = @('SPE_E3', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); goals = @('agent-governance'); tp = @{}; seats = 500 }
+            @{ sku = @('Microsoft_365_E3_(no_Teams)'); goals = @('risk-based-access', 'ad-threats', 'agent-governance'); tp = @{}; seats = 500 }
+            @{ sku = @('Microsoft_365_ Business_ Premium_(no Teams)'); goals = @('risk-based-access', 'ad-threats', 'phishing-training', 'agent-governance'); tp = @{}; seats = 40 }
         )
         $shape = {
             param($a)

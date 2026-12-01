@@ -51,7 +51,7 @@ Describe 'What a run says before it collects' {
         InModuleScope TenantKeep.Posture {
             $lines = @(Get-PostureRunPreview -Size @{ users = 300000; devices = 50000; groups = 50000 } -Collector Entra, SharePoint)
             $lines[0] | Should -Be 'Tenant size:   300,000 users, 50,000 devices, 50,000 groups.'
-            $lines[1] | Should -Match '^  The user list is about 2,500 requests and the registration report about 301\.'
+            $lines[1] | Should -Match '^  The user list is about 600 requests and the registration report about 301\.'
             $lines[2] | Should -Be '  Per-user MFA is read for a sample: every administrator and 1,000 other members. -FullPerUserMfa reads everyone.'
             $lines[3] | Should -Match '^  OneDrive sites are not listed'
             $lines[4] | Should -Match '^  At this size the run takes hours'

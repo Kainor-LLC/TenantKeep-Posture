@@ -65,6 +65,7 @@
         "AU-007",
         "AU-008",
         "CA-003",
+        "CA-032",
         "AU-010",
         "AU-011",
         "AU-012",
@@ -530,6 +531,7 @@
       "what": "No quiet forwarding, no allow lists that skip filtering, connectors and direct sending closed to strangers.",
       "checks": [
         "EM-008",
+        "EM-040",
         "EM-009",
         "EM-010",
         "EM-011",

@@ -121,8 +121,9 @@ function Invoke-PostureAzureQuery {
         The single entry point for Azure Resource Graph: one KQL query at tenant scope, paged through the skip token.
         Reads only; Resource Graph has no write surface.
     .DESCRIPTION
-        Resource Graph gives a skip token only when the rows carry an id to page by. A full page with no token is
-        followed by asking for the rows after it by position (-Skip), until a page comes back short. An answer
+        A full page that comes with no skip token is followed by asking for the rows after it by position (-Skip),
+        until a page comes back short. When Resource Graph leaves the token out is not something Microsoft's page
+        states plainly (verify); the fallback does not depend on why. An answer
         Resource Graph itself marks as truncated, with no way to page it, is an error: a short list must not be
         read as the whole one. (verify) live: -Skip paging and the truncation flag, plan check 6.
     #>
@@ -155,6 +156,35 @@ function Invoke-PostureAzureQuery {
     return $items.ToArray()
 }
 
+function ConvertTo-PostureAzureRequestError {
+    <#
+    .SYNOPSIS
+        The error a Resource Manager answer of 400 or more becomes. The message names the request, its status and the
+        start of Azure's answer, for errors.txt; the exception carries the status (Data.StatusCode) and the code from
+        Azure's error body (Data.ErrorCode, null when the body is not that shape). A caller that treats one answer as
+        expected tests those two, never the message, which holds the path and ids that can contain any digits.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Exception])]
+    param(
+        [Parameter(Mandatory)] [string] $Path,
+        [Parameter(Mandatory)] [int] $StatusCode,
+        [AllowEmptyString()] [string] $Content = ''
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $exception = [System.Exception]::new("GET $Path returned $($StatusCode): $($Content.Substring(0, [Math]::Min(300, $Content.Length)))")
+    $code = $null
+    try {
+        $body = ConvertFrom-Json -InputObject $Content -AsHashtable -Depth 10
+        if ($body -is [System.Collections.IDictionary] -and $body.ContainsKey('error') -and $body['error'] -is [System.Collections.IDictionary] -and $body['error'].ContainsKey('code')) { $code = [string]$body['error']['code'] }
+    }
+    catch { $code = $null }
+    $exception.Data['StatusCode'] = $StatusCode
+    $exception.Data['ErrorCode'] = $code
+    return $exception
+}
+
 function Invoke-PostureAzureRequest {
     <#
     .SYNOPSIS
@@ -177,7 +207,7 @@ function Invoke-PostureAzureRequest {
         $params = $(if ($next -match '^https?://') { @{ Uri = $next } } else { @{ Path = $next } })
         $params.Method = 'GET'
         $response = Invoke-PostureAzureRest -Parameter $params
-        if ($response.StatusCode -ge 400) { throw "GET $next returned $($response.StatusCode): $(([string]$response.Content).Substring(0, [Math]::Min(300, ([string]$response.Content).Length)))" }
+        if ($response.StatusCode -ge 400) { throw (ConvertTo-PostureAzureRequestError -Path $next -StatusCode ([int]$response.StatusCode) -Content ([string]$response.Content)) }
         $body = $(if ($response.Content) { ConvertFrom-Json -InputObject $response.Content -AsHashtable -Depth 30 } else { @{} })
         if ($Single -or -not ($body -is [System.Collections.IDictionary] -and $body.ContainsKey('value'))) { return $body }
         foreach ($v in $body.value) { $items.Add($v) }

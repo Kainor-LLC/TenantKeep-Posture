@@ -24,6 +24,12 @@ var tkLicenseAdvice = (function () {
     var allGroups = []; chosen.forEach(function (g) { g.needs.forEach(function (grp) { allGroups.push(grp); }); });
     data.goals.forEach(function (g) { if (!chosenIds[g.id] && unmet(g, have).length === 0) { g.needs.forEach(function (grp) { allGroups.push(grp); }); } });
     var fits = function (b) { return !(b.seatCap && state.seats > b.seatCap); };
+    // Is a licence sold on what is held? Any one of its bases will do; a base that is itself a list needs every SKU
+    // in it (Office 365 E3 with Enterprise Mobility + Security E3). No requiresBase: no base.
+    var onBase = function (b, skus) {
+      if (!(b.requiresBase && b.requiresBase.length)) { return true; }
+      return b.requiresBase.some(function (base) { return [].concat(base).every(function (s) { return skus.indexOf(s) >= 0; }); });
+    };
     var betterCover = function (a, b) {
       if (b === null) { return true; }
       if (a.idx.length !== b.idx.length) { return a.idx.length < b.idx.length; }
@@ -41,7 +47,7 @@ var tkLicenseAdvice = (function () {
       var cands = [];
       data.bundles.forEach(function (b) {
         if (b.kind !== 'addon' || !fits(b)) { return; }
-        if (b.requiresBase && b.requiresBase.length && !b.requiresBase.some(function (s) { return skusHeld.indexOf(s) >= 0; })) { return; }
+        if (!onBase(b, skusHeld)) { return; }
         if (noRedundant && b.features.some(function (x) { return vendorOf[x] && !owned[x]; })) { return; }
         var hits = open.map(function (grp) { return grp.some(function (x) { return b.features.indexOf(x) >= 0; }); });
         if (hits.some(function (h) { return h; })) { cands.push({ bundle: b, hits: hits }); }
@@ -95,7 +101,8 @@ var tkLicenseAdvice = (function () {
     var heldCompanions = heldBundles.filter(function (b) { return b.kind === 'suite' && b.companion; });
     var heldAddons = heldBundles.filter(function (b) { return b.kind === 'addon'; });
     var mainSuite = null; heldSuites.forEach(function (b) { if (mainSuite === null || b.features.length > mainSuite.features.length) { mainSuite = b; } });
-    var candidateSuites = data.bundles.filter(function (s) { return s.kind === 'suite' && !s.companion && fits(s) && heldSkus.indexOf(s.sku) < 0 && s.features.some(function (x) { return !owned[x] && isSecurity(x); }); });
+    // A suite with requiresBase (the suites without Teams) is a move only for a tenant on one of its bases.
+    var candidateSuites = data.bundles.filter(function (s) { return s.kind === 'suite' && !s.companion && fits(s) && onBase(s, heldSkus) && heldSkus.indexOf(s.sku) < 0 && s.features.some(function (x) { return !owned[x] && isSecurity(x); }); });
 
     // The products a move to a suite would bring that the tenant does not hold and no open gap of a chosen goal needs.
     // A suite inside a suite is opened up, not counted.
@@ -133,7 +140,7 @@ var tkLicenseAdvice = (function () {
       }
       candidateSuites.forEach(function (s) {
         var suiteSet = {}; s.features.forEach(function (x) { suiteSet[x] = true; });
-        var kept = heldAddons.filter(function (b) { return (!(b.requiresBase && b.requiresBase.length) || b.requiresBase.indexOf(s.sku) >= 0) && b.features.some(function (x) { return !suiteSet[x]; }); });
+        var kept = heldAddons.filter(function (b) { return onBase(b, [s.sku]) && b.features.some(function (x) { return !suiteSet[x]; }); });
         var keptCompanions = heldCompanions.filter(function (b) { return b.features.some(function (x) { return !suiteSet[x]; }); });
         var replaced = (mainSuite ? [mainSuite] : []).concat(heldCompanions.filter(function (b) { return keptCompanions.indexOf(b) < 0; }), heldAddons.filter(function (b) { return kept.indexOf(b) < 0; }));
         var base = s.features.concat(Object.keys(vendorOf));

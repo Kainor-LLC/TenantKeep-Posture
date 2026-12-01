@@ -32,6 +32,11 @@ function Get-PostureExperienceFact {
         return @{ available = $false; reason = 'No Entra or Intune evidence in the folder (Invoke-PostureCollection -Collector Entra, Intune).' }
     }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # A check with nothing to judge in this tenant (no update ring, no app protection policy for phones) is not
+    # applicable: none of something is not a pass.
+    $notApplicable = @{}
+    # A fail judged on part of the data says how much (the engine carries it as the reason).
+    $notes = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
     $affectedCounts = @{}
     $before = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was collected before TenantKeep read what this check needs. Collect $Collector again (Resume-PostureRun -Collector $Collector)." } }
@@ -190,6 +195,7 @@ function Get-PostureExperienceFact {
     else {
         $rings = @(& $rows $cfgRows | Where-Object { [string](& $v $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
         $ringIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
+        if ($ringIds.Count -eq 0) { $notApplicable['UX-017'] = 'Intune has no Windows update ring, so there is no grace period to judge. Updates set up some other way (Windows Autopatch, a feature or quality update policy) are not read here.' }
         $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' })
         $short = @($ringIds | Where-Object { $id = $_; $g = @($grace | Where-Object { [string](& $v $_ 'PolicyId') -eq $id }); -not $g.Count -or [int](& $v $g[0] 'Value') -lt [int]$t.minUpdateGraceDays })
         # A grace period that does not say how long has no answer.
@@ -201,14 +207,24 @@ function Get-PostureExperienceFact {
     $app = & $load '09-intune-app-protection-policies'
     if ($null -eq $app) { & $missing @('UX-018') '09-intune-app-protection-policies' 'Intune' }
     else {
-        $mobile = @(& $rows $app | Where-Object { [string](& $v $_ 'Type') -match '(?i)(ios|android)ManagedAppProtection' -and (& $v $_ 'IsAssigned') -eq $true })
-        if ($mobile.Count -and -not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
+        $policiesRead = @(& $rows $app)
+        $phones = @($policiesRead | Where-Object { [string](& $v $_ 'Type') -match '(?i)(ios|android)ManagedAppProtection' })
+        $mobile = @($phones | Where-Object { (& $v $_ 'IsAssigned') -eq $true })
+        # A policy that does not say what kind it is, or a phone policy that does not say whether it is assigned,
+        # could be one assigned to phones: only a list that says both of every policy can show there is none.
+        $unsure = @($policiesRead | Where-Object { -not (Test-PostureRowValue @($_) 'Type') }).Count + @($phones | Where-Object { -not (Test-PostureRowValue @($_) 'IsAssigned') }).Count
+        $unsureSay = "$unsure app protection policy(ies) in 09-intune-app-protection-policies.json do not say what kind they are or whether they are assigned"
+        if ($mobile.Count -eq 0 -and $unsure -eq 0) { $notApplicable['UX-018'] = 'No app protection policy for iOS or Android is assigned, so there is no app PIN to unlock with Face ID or a fingerprint. EP-018 judges whether phones need one.' }
+        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. Collect Intune again (Resume-PostureRun -Collector Intune)." }
+        elseif (-not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
         else {
             $typed = @($mobile | Where-Object { (& $v $_ 'PinRequired') -eq $true -and ((& $v $_ 'FingerprintBlocked') -eq $true -or (& $v $_ 'FaceIdBlocked') -eq $true) })
             # Android has no Face ID setting; iOS has both.
-            $said = (Test-PostureRowValue $mobile 'PinRequired', 'FingerprintBlocked') -and (Test-PostureRowValue @($mobile | Where-Object { [string](& $v $_ 'Type') -match '(?i)ios' }) 'FaceIdBlocked')
+            $said = (Test-PostureRowValue $mobile 'PinRequired', 'FingerprintBlocked') -and (Test-PostureRowValue @($mobile | Where-Object { [string](& $v $_ 'Type') -match '(?i)ios' }) 'FaceIdBlocked') -and $unsure -eq 0
             $facts.appProtectionWithoutBiometrics = $(if ($said -or $typed.Count -gt 0) { $typed.Count } else { $null })
             $affected.appProtectionWithoutBiometrics = @($typed | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'PIN required, Face ID or fingerprint blocked' } })
+            if ($unsure -gt 0 -and $typed.Count -gt 0) { $notes['UX-018'] = "Judged on the policies known to be assigned to phones; $unsureSay." }
+            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. Collect Intune again (Resume-PostureRun -Collector Intune)." }
         }
     }
 
@@ -237,5 +253,5 @@ function Get-PostureExperienceFact {
         $facts.reportButtonOn = $(if ($on.Count -gt 0) { $true } elseif (Test-PostureRowValue @(& $rows $rsp) 'EnableReportToMicrosoft', 'ReportPhishToCustomizedAddress', 'ReportJunkToCustomizedAddress') { $false } else { $null })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }
 }

@@ -86,11 +86,11 @@ function ConvertTo-PostureReportHtml {
     $prepared = [string]$b.preparedBy.name; if ($b.client.name) { $prepared += " for $($b.client.name)" }
     if ($r.licence -and -not ($r.licence.licensed -and $r.licence.tier -eq 'full')) {
         $trialLink = "https://tenantkeep.app/trial/?tenant=$([uri]::EscapeDataString([string]$r.tenantId))"
-        & $w "<div class=`"banner warn`">Licence: $(& $h $(if ($r.licence.reason) { $r.licence.reason } else { 'not licensed' })) Every domain for 30 days, free: <a href=`"$(& $h $trialLink)`" target=`"_blank`" rel=`"noopener`">request a trial</a>.</div>"
+        & $w "<div class=`"banner warn`">Licence: $(& $h $(if ($r.licence.reason) { $r.licence.reason } else { 'not licensed' })) To try every domain for 30 days, <a href=`"$(& $h $trialLink)`" target=`"_blank`" rel=`"noopener`">request a trial</a>.</div>"
     }
     elseif ($r.licence -and $r.licence.Contains('trial') -and $r.licence.trial) {
         $ends = $(try { (ConvertTo-PostureUtcDateTime $r.licence.expiresUtc).ToString('yyyy-MM-dd') } catch { [string]$r.licence.expiresUtc })
-        & $w "<div class=`"banner warn`">Trial licence for $(& $h $r.licence.customer), ends $(& $h $ends). <a href=`"https://tenantkeep.app/#pricing`" target=`"_blank`" rel=`"noopener`">Licences and pricing</a>.</div>"
+        & $w "<div class=`"banner warn`">Trial licence for $(& $h $r.licence.customer), ends $(& $h $ends). <a href=`"https://tenantkeep.app/#pricing`" target=`"_blank`" rel=`"noopener`">Licences</a>.</div>"
     }
     if ($r.build -and $r.build.state -eq 'modified') { & $w "<div class=`"banner err`">$(& $h $r.build.detail) This report was not produced by an intact TenantKeep release.</div>" }
     & $w "<div class=`"meta`">Prepared by $(& $h $prepared). Tenant $(if ($r.tenantName) { & $h "$($r.tenantName) " })<code>$(& $h $r.tenantId)</code>. Evidence collected $(& $fmtDate $r.collectedUtc). Generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $(& $h $r.appendix.moduleVersion), catalog $(& $h $r.appendix.catalogVersion), baseline $(& $h $r.appendix.baseline).$(if ($r.licence -and $r.licence.licensed) { " Licensed to $(& $h $r.licence.customer), $(& $h $r.licence.tier) tier, until $(& $fmtDate $r.licence.expiresUtc)." })$(if ($r.build) { " $(& $h $r.build.detail)" })</div>"
@@ -277,7 +277,8 @@ function ConvertTo-PostureReportHtml {
     if ($ch.Contains('secureScoreActions')) {
         $ss = $ch.secureScoreActions
         $actionCell = { param($row) if ($row.url) { '<a href="' + (& $h $row.url) + '" target="_blank" rel="noopener">' + (& $h $row.title) + '</a>' } else { & $h $row.title } }
-        $tbl = '<table><thead><tr><th>Action</th><th>Category</th><th>Points</th><th>Cost</th><th>User Impact</th></tr></thead><tbody>' + (@($ss.rows | ForEach-Object { '<tr><td>' + (& $actionCell $_) + '</td><td>' + (& $h $_.category) + '</td><td>' + $_.points + '</td><td>' + (& $h $_.cost) + '</td><td>' + (& $h $_.userImpact) + '</td></tr>' }) -join '') + '</tbody></table>'
+        # Microsoft's implementationCost (Low, Moderate, High) is the effort an action takes, so it is headed Effort.
+        $tbl = '<table><thead><tr><th>Action</th><th>Category</th><th>Points</th><th>Effort</th><th>User Impact</th></tr></thead><tbody>' + (@($ss.rows | ForEach-Object { '<tr><td>' + (& $actionCell $_) + '</td><td>' + (& $h $_.category) + '</td><td>' + $_.points + '</td><td>' + (& $h $_.cost) + '</td><td>' + (& $h $_.userImpact) + '</td></tr>' }) -join '') + '</tbody></table>'
         $allActions = @($(if ($ss.Contains('all')) { $ss.all }))
         if ($allActions.Count -gt 0) {
             # Every open action under its product, most points first, with the check here that judges the same setting.
@@ -520,7 +521,7 @@ function ConvertTo-PostureReportHtml {
             $found = @()
             if ($x.reason) { $found += '<p>' + (& $h $x.reason) + '</p>' }
             $obs = @($x.observed.Keys | ForEach-Object { '<li>' + (& $h (& $factLabel $_)) + ': <strong>' + (& $h (& $factValue $x.observed[$_])) + '</strong></li>' })
-            $thr = @(@($(if ($x.thresholds) { $x.thresholds.Keys })) | ForEach-Object { '<li class="muted">' + (& $h $(if ($thresholdLabel.Contains($_)) { $thresholdLabel[$_] } else { & $factLabel $_ })) + ': ' + (& $h (& $factValue $x.thresholds[$_])) + '</li>' })
+            $thr = @(@($(if ($x.thresholds) { $x.thresholds.Keys })) | ForEach-Object { '<li class="muted">' + (& $h $(if ($thresholdLabel.Contains($_)) { $thresholdLabel[$_] } else { & $factLabel $_ })) + ': ' + (& $h $(if ($null -eq $x.thresholds[$_]) { 'not set' } else { & $factValue $x.thresholds[$_] })) + '</li>' })
             if ($obs.Count -or $thr.Count) { $found += '<ul class="observed">' + ($obs -join '') + ($thr -join '') + '</ul>' }
             if ($x.affectedCount -gt 0) { $found += '<p>' + (& $num $x.affectedCount) + ' affected.</p>' }
             if (-not $found.Count) { $found += '<p>The setting does not meet the check. The steps below say what it should be.</p>' }
@@ -692,13 +693,13 @@ function ConvertTo-PostureReportHtml {
             $paidRows = @($seatRows | Where-Object { -not $_.free })
             $givenRows = @($seatRows | Where-Object { $_.free })
             $seatLabel = { param($row) if ($row.name) { (& $h $row.name) + ' <code>' + (& $h $row.sku) + '</code>' } else { '<code>' + (& $h $row.sku) + '</code>' } }
-            $bars = @($paidRows | Select-Object -First 12 | ForEach-Object { '<div class="seat-row"><span class="seat-name">' + (& $seatLabel $_) + '</span><span class="seat-frac">' + $_.assigned + ' of ' + $_.purchased + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $(if ($_.name) { $_.name } else { $_.sku }) -Segment @(@{ label = 'Assigned'; value = $_.assigned; tone = 'c1' }, @{ label = 'Free'; value = $_.available; tone = 'na' })) + '</div>' }) -join ''
+            $bars = @($paidRows | Select-Object -First 12 | ForEach-Object { '<div class="seat-row"><span class="seat-name">' + (& $seatLabel $_) + '</span><span class="seat-frac">' + $_.assigned + ' of ' + $_.purchased + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $(if ($_.name) { $_.name } else { $_.sku }) -Segment @(@{ label = 'Assigned'; value = $_.assigned; tone = 'c1' }, @{ label = 'Unassigned'; value = $_.available; tone = 'na' })) + '</div>' }) -join ''
             $free = [int](@($paidRows | ForEach-Object { $_.available }) | Measure-Object -Sum).Sum
             $takeaway = "$free paid seats are not assigned to anyone."
             if ($givenRows.Count -eq 1) { $takeaway += ' One licence Microsoft gives away is left out of the count.' }
             elseif ($givenRows.Count -gt 1) { $takeaway += " $($givenRows.Count) licences Microsoft gives away are left out of the count." }
             $seatTable = @($seatRows | ForEach-Object { , @($(if ($_.name) { "$($_.name) ($($_.sku))" } else { $_.sku }), $_.purchased, $_.assigned, $_.available, $(if ($_.free) { 'given away' } else { 'paid' }), $_.status) })
-            & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Seats Assigned' -Takeaway $takeaway -Body ('<div class="seats">' + $bars + '</div>' + (ConvertTo-PostureChartTable -Header @('Licence', 'Purchased', 'Assigned', 'Free', 'Kind', 'Status') -Row $seatTable))) + '</div>')
+            & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Seats Assigned' -Takeaway $takeaway -Body ('<div class="seats">' + $bars + '</div>' + (ConvertTo-PostureChartTable -Header @('Licence', 'Purchased', 'Assigned', 'Unassigned', 'Kind', 'Status') -Row $seatTable))) + '</div>')
         }
         if ($la) {
             $stLabel = @{ owned = 'Owned'; partial = 'Partly assigned'; missing = 'Not owned'; covered = 'Covered by' }
@@ -723,7 +724,7 @@ function ConvertTo-PostureReportHtml {
             }
         }
         else {
-            & $w '<table><thead><tr><th>Licence (SKU)</th><th>Purchased</th><th>Assigned</th><th>Free</th><th class="tech">Status</th></tr></thead><tbody>'
+            & $w '<table><thead><tr><th>Licence (SKU)</th><th>Purchased</th><th>Assigned</th><th>Unassigned</th><th class="tech">Status</th></tr></thead><tbody>'
             foreach ($l in $r.licensing) { & $w "<tr><td><code>$(& $h $l.sku)</code></td><td>$($l.purchased)</td><td>$($l.assigned)</td><td>$($l.available)</td><td class=`"tech`">$(& $h $l.status)</td></tr>" }
             & $w '</tbody></table>'
         }
@@ -803,7 +804,7 @@ function ConvertTo-PostureReportHtml {
         # For support: each failure as text with the tenant's names taken out, one at a time or all together.
         $supportBlocks = @($rh.failures | Where-Object { $_.Contains('support') -and $_.support } | ForEach-Object { [string]$_.support })
         if ($supportBlocks.Count) {
-            & $w '<h3>Send a Failure for Support</h3><p class="hint">Each block says where the step stopped, the request it was making, and Microsoft''s message, with names, addresses and ids taken out. Read it before sending. For every log in the run at once, redacted the same way: <code>Export-PostureDiagnostics</code>.</p>'
+            & $w '<h3>Send a Failure for Support</h3><p class="hint">Each block says where the step stopped, the request it was making, and Microsoft''s message, with names, addresses and ids taken out by pattern; read it before sending. For every log in the run at once, redacted the same way: <code>Export-PostureDiagnostics</code>.</p>'
             & $w ('<div class="cmd"><code id="cmd-diagnostics">' + (& $h $rh.diagnostics) + '</code><button type="button" data-copy="cmd-diagnostics">Copy</button></div>')
             & $w ('<pre class="support-text" id="support-all" hidden>' + (& $h ($supportBlocks -join "`n`n")) + '</pre><p><button type="button" data-copy="support-all">Copy All ' + $supportBlocks.Count + ' for Support</button></p>')
             $i = 0
@@ -817,6 +818,12 @@ function ConvertTo-PostureReportHtml {
         & $w "<h3>Judged on Part of the Data</h3><p>$(@($rh.judgedOnPart).Count) check(s) have an answer from part of what the tenant holds: a sample, a list with a ceiling, or the part that could be read. Each says how much. A check that passed on part of the data and could have failed on the rest says not evaluated instead and is not in this list.</p>"
         & $w '<table><thead><tr><th>Check</th><th>Title</th><th>Status</th><th>How Much Was Read</th></tr></thead><tbody>'
         foreach ($x in $rh.judgedOnPart) { & $w "<tr data-check=`"$(& $h $x.id)`"><td><code>$(& $h $x.id)</code></td><td>$(& $h $x.title)</td><td><span class=`"status $(& $h $x.status)`">$(if ($x.status -eq 'pass') { 'Pass' } else { 'Fail' })</span></td><td>$(& $h $x.note)</td></tr>" }
+        & $w '</tbody></table>'
+    }
+    if ($rh -and $rh.Contains('passReasons') -and @($rh.passReasons).Count) {
+        & $w "<h3>Passed, With a Reason</h3><p>$(@($rh.passReasons).Count) check(s) pass and say something about how they were judged. Read it before relying on the pass.</p>"
+        & $w '<table><thead><tr><th>Check</th><th>Title</th><th>Why</th></tr></thead><tbody>'
+        foreach ($x in $rh.passReasons) { & $w "<tr data-check=`"$(& $h $x.id)`"><td><code>$(& $h $x.id)</code></td><td>$(& $h $x.title)</td><td>$(& $h $x.reason)</td></tr>" }
         & $w '</tbody></table>'
     }
     if ($rh -and $rh.Contains('calls') -and $rh.calls) {

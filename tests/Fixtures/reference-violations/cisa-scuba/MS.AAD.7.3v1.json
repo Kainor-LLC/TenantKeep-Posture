@@ -1,0 +1,36 @@
+{
+  "item": "MS.AAD.7.3v1",
+  "breaks": "An administrator who holds Global Administrator as eligible, and Exchange Administrator through a PIM activation, is synced from on-premises AD.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [
+        {
+          "UserPrincipalName": "jordan.lindqvist@fernquill.example"
+        },
+        "Synced"
+      ],
+      "set": true
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "path": [
+        {
+          "PrincipalName": "Jordan Lindqvist"
+        },
+        "PrincipalSynced"
+      ],
+      "set": true
+    },
+    {
+      "file": "evidence/04-role-assignments-pim-eligible.json",
+      "path": [
+        {
+          "PrincipalName": "Jordan Lindqvist"
+        },
+        "PrincipalSynced"
+      ],
+      "set": true
+    }
+  ]
+}

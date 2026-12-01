@@ -11,8 +11,11 @@ Install-PSResource TenantKeep.Posture -Prerelease -Scope CurrentUser   # or Inst
 Start-PostureRun
 ```
 
-A browser window asks you to sign in with an admin account. That is the only sign-in. The module gets a token for
-each service from it, runs every collector it can, builds the profile from what the tenant says about itself, writes
+A browser window asks you to sign in with an admin account, and the module gets a token for most services from that
+sign-in. A few sign the same account in again: Azure, Teams and Power Platform through a second app, Exchange and
+Purview through Microsoft's Exchange module, the optional SharePoint app, and the Teams module when you ask for it.
+Most of these pass without a prompt; the Exchange module may open one window and the Teams module always asks (both
+below). The module runs every collector it can, builds the profile from what the tenant says about itself, writes
 the report and opens it. Twenty minutes later for a mid-sized tenant you are looking at report.html. The module is a
 pre-release on the PowerShell Gallery, which is why the first line asks for pre-releases; from a clone of the
 repository, `Import-Module ./TenantKeep-Posture/TenantKeep.Posture/TenantKeep.Posture.psd1` replaces it.
@@ -284,7 +287,8 @@ Add-PostureException -TenantId 00000000-0000-0000-0000-000000000000 -Check 'EM-0
 It asks why the risk is accepted, who owns it, who approved it and until when (a year by default), writes
 exceptions.json in the client folder, and rebuilds the newest report from the same evidence in a few seconds, with no
 sign-in. Refresh the page and the check reads as accepted. It fails again on its expiry date until someone decides
-again. Nothing is saved in the browser and nothing is written to the tenant.
+again. The browser keeps one setting of the page, whether the short executive view is on, and nothing else;
+nothing is written to the tenant.
 
 `Add-PostureException -TenantId <id>` with no check lists the newest run's failures to pick from.
 `Get-PostureException` lists what is accepted and what has expired; `Remove-PostureException -Check <id>` withdraws
@@ -346,8 +350,12 @@ not readable with this sign-in, or not set up in this tenant. The console ends w
 with a banner, and its Run Health view lists each step with the role, delegated permission or licence it needs
 (from the module's requirements.json) and Microsoft's own message. Microsoft answers "forbidden" both for a missing
 permission and for a missing role, so the run records which of the step's permissions the sign-in carried. A step
-that lacked one reads "Needs a permission" and links to where a Global Administrator approves the app again; a step
-that had them all is told which roles to grant. Checks that depend on a failed step say not evaluated, never pass
+that lacked one reads "Needs a permission" and links to where a Global Administrator approves the app again. The
+permission is named as one the read can need, with the role to grant if the step is refused again, since a broader
+permission the sign-in carries can make the same read. Only for the few steps requirements.json lists as having no
+broader permission, each with the reason, does it say Microsoft refuses the read without it whatever the role. A step
+whose sign-in carried every permission its list names is told so, and which roles to grant. A scheduled run is told
+the permission the managed identity reads with, where that differs from a person's (company branding). Checks that depend on a failed step say not evaluated, never pass
 or fail. That holds for a step that read part of what it set out to (some policies' settings were refused): its file
 is read in part, and a check that needs it has no answer, unless what it found in the part that was read is a finding
 whatever the rest holds. A step that needs what a failed step returns is not attempted, and Run Health says which
@@ -390,7 +398,8 @@ names that domain. `-Path <run folder>` resumes an older run. The Run Health vie
 
 When a failure needs someone else to look at it, Run Health has a Copy for Support button on each failure (and one
 for all of them): a block of text with the module, PowerShell and OS versions, the step and its cause, the request it
-was making, Microsoft's message and where in the module it stopped, with names, addresses and ids taken out. For the
+was making, Microsoft's message and where in the module it stopped, with names, addresses and ids taken out by
+pattern; read it before sending. For the
 whole run's logs at once:
 
 ```powershell
@@ -516,7 +525,7 @@ not approved one says so under what it skipped, gives the link for it, and colle
 
 The account that signs in needs a role each product accepts, and neither has a read-only one for these settings:
 
-- **Power BI:** Fabric Administrator, on an account with a Power BI or Fabric licence (the free Microsoft Fabric licence
+- **Power BI:** Fabric Administrator, on an account with a Power BI or Fabric licence (Microsoft Fabric (Free)
   counts) that has opened the Power BI portal once.
 - **Power Platform:** Power Platform Administrator.
 

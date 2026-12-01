@@ -159,7 +159,7 @@ BeforeAll {
         [ordered]@{
             Workspace = "law-$n"; SubscriptionId = 'sub-1'; RulesEnabled = 4; RuleKinds = 'Fusion, Scheduled'; AutomationActive = 1; PlaybookRules = 1; PlaybooksOff = 0
             Watchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 1; ThreatIndicators = 400; HealthLogs = 'on'; RetentionDays = 90
-            TableRetention = 'SigninLogs=730; AuditLogs=730'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics'; HuntingQueries = 2; Bookmarks = 0; Workbooks = 1; CollectionRules = 1; Solutions = 'Microsoft Entra ID'; NotRead = ''
+            TableRetention = 'SigninLogs=730; AuditLogs=730'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics'; HuntingQueries = 2; Bookmarks = 1; Workbooks = 1; CollectionRules = 1; Solutions = 'Microsoft Entra ID'; NotRead = ''
         }
     }
     $script:Sentinel = {
@@ -354,6 +354,36 @@ Describe 'The sign-in tallies record their ceilings' {
             @($s.ReportOnlyPolicies)[0].UsersAffectedOrMore | Should -BeFalse
             $s.Coverage.LegacyUsersListed.Total | Should -Be 0
         }
+    }
+}
+
+Describe 'ID-016 when the sign-in collector stopped counting accounts' {
+    BeforeAll {
+        $script:Legacy = {
+            param([string] $Name, [hashtable] $Extra)
+            $d = Join-Path $script:Root "legacy-$Name"
+            New-Item -ItemType Directory -Path $d | Out-Null
+            $summary = [ordered]@{ Days = 30; SignIns = 900000; LegacySignIns = 750000; LegacyUsers = 500000 }
+            foreach ($k in $Extra.get_Keys()) { $summary[$k] = $Extra[$k] }
+            $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $d '06-signins-summary.json')
+            '[{ "UserPrincipalName": "user1@contoso.example", "SignIns": 40, "ClientApps": "IMAP4", "LastSignIn": "2026-11-20T10:00:00Z" }]' | Set-Content -LiteralPath (Join-Path $d '06-signins-legacy-users.json')
+            @((Invoke-PostureChecks -Evidence $d -Domain identity -PassThru).results | Where-Object { $_.id -eq 'ID-016' })[0]
+        }
+    }
+
+    It 'says the count of accounts is a floor when the tally reached its ceiling, without calling the answer partial' {
+        $r = & $script:Legacy 'capped' @{ LegacyUsersCapped = $true; Coverage = @{ LegacyAccountsCounted = @{ Read = 500000; Total = $null; Truncated = $true; Limit = 500000 } } }
+        $r.status | Should -Be 'fail' -Because 'the sign-ins are counted in full, and that is what ID-016 judges'
+        $r.affectedCount | Should -Be 500000
+        $r.reason | Should -Be 'At least 500,000 accounts signed in over a legacy protocol: the sign-in collector stops counting accounts at 500,000.'
+        $r.judgedOnPart | Should -BeNullOrEmpty -Because 'every sign-in was counted; only the number of accounts has a ceiling'
+        # A summary with only the older flag, and no Coverage block.
+        (& $script:Legacy 'flag-only' @{ LegacyUsersCapped = $true }).reason | Should -Be 'At least 500,000 accounts signed in over a legacy protocol: the sign-in collector stopped counting accounts at its ceiling.'
+    }
+
+    It 'says nothing more when the tally did not reach its ceiling, or the summary does not say' {
+        (& $script:Legacy 'under' @{ LegacyUsersCapped = $false; Coverage = @{ LegacyAccountsCounted = @{ Read = 500000; Total = $null; Truncated = $false; Limit = 500000 } } }).reason | Should -BeNullOrEmpty
+        (& $script:Legacy 'unsaid' @{}).reason | Should -BeNullOrEmpty
     }
 }
 

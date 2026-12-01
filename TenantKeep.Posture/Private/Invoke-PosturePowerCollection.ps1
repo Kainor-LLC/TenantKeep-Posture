@@ -5,7 +5,7 @@ function Invoke-PosturePowerBICollection {
         The Power BI (Fabric) collector: every tenant setting, from one read of the Fabric admin API.
     .DESCRIPTION
         Needs a sign-in that may read the tenant settings: a Fabric Administrator whose account holds a Power BI or
-        Fabric licence (the free one counts) and has opened the Power BI portal once, with Tenant.Read.All approved
+        Fabric licence (Microsoft Fabric (Free) counts) and has opened the Power BI portal once, with Tenant.Read.All approved
         on the TenantKeep app; or, in a scheduled run, a managed identity in a security group the customer named in
         the Fabric tenant setting "Service principals can access read-only admin APIs". Never connects.
     #>
@@ -30,7 +30,7 @@ function Invoke-PosturePowerBICollection {
                 # Power BI says the same thing for an account with no licence and for one whose licence it has not
                 # taken up yet. The account's own licences in Entra say which, and what to do differs.
                 $advice = Get-PosturePowerBILicenceAdvice
-                if (-not $advice) { $advice = 'Power BI refused the account that signed in because it has no Power BI or Fabric licence. Give that account the free Microsoft Fabric licence, open app.powerbi.com with it once, and collect again (Resume-PostureRun -Collector PowerBI).' }
+                if (-not $advice) { $advice = 'Power BI refused the account that signed in because it has no Power BI or Fabric licence. Give that account a Microsoft Fabric (Free) licence, open app.powerbi.com with it once, and collect again (Resume-PostureRun -Collector PowerBI).' }
                 throw "$advice $said"
             }
             throw

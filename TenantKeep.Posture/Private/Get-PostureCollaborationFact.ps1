@@ -7,7 +7,9 @@ function Get-PostureCollaborationFact {
         meeting lobby and app permission settings.
     .DESCRIPTION
         Reads spo-tenant-settings, spo-sites-summary, 07-groups-ownerless, 02-group-lifecycle-policy and the
-        teams-* files. Thresholds read: maxAnonymousLinkDays, maxGuestExpireDays. Profile read: externalCollaboration.
+        teams-* files. Thresholds read: maxAnonymousLinkDays, maxGuestExpireDays, minOneDriveRetentionDays,
+        maxIdleSignOutMinutes, maxVerificationCodeReauthDays, maxSharingLevel, maxOneDriveSharingLevel,
+        sharingDomainRestriction, lobbyCountsDialIn. Profile read: externalCollaboration.
         The oversharing views that need SharePoint Advanced Management reports (Everyone-except-external sites, active
         anonymous links, inactive sites) are not collected yet.
     #>
@@ -20,7 +22,7 @@ function Get-PostureCollaborationFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxAnonymousLinkDays = 30; maxGuestExpireDays = 60; minOneDriveRetentionDays = 30; maxIdleSignOutMinutes = 480; maxVerificationCodeReauthDays = 30 }
+    $t = @{ maxAnonymousLinkDays = 30; maxGuestExpireDays = 60; minOneDriveRetentionDays = 30; maxIdleSignOutMinutes = 480; maxVerificationCodeReauthDays = 30; maxSharingLevel = 'newGuests'; maxOneDriveSharingLevel = 'newGuests'; sharingDomainRestriction = 'allowOrBlockList'; lobbyCountsDialIn = $false }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -50,15 +52,27 @@ function Get-PostureCollaborationFact {
     $teamsFed = & $load 'teams-federation'
     if ($null -eq $spo -and $null -eq $teamsFed) { return @{ available = $false; reason = 'No SharePoint or Teams evidence in the folder (the Entra collector reads Graph''s SharePoint settings; Invoke-PostureCollection -Collector Teams needs a Teams session).' } }
 
+    # How open a sharing level is, from only people in the organisation to Anyone links, and the most open a limit
+    # (thresholds.maxSharingLevel for SharePoint, maxOneDriveSharingLevel for OneDrive) allows. The default limit is
+    # new guests, so only Anyone fails; CISA's baseline (MS.SHAREPOINT.1.1 and 1.2) sets existing guests. A level
+    # SharePoint does not use, or a limit not named here, has no answer.
+    $levelRank = @{ Disabled = 0; ExistingExternalUserSharingOnly = 1; ExternalUserSharingOnly = 2; ExternalUserAndGuestSharing = 3 }
+    $limitRank = @{ organization = 0; existingGuests = 1; newGuests = 2; anyone = 3 }
+    $withinLimit = { param($Level, [string] $Limit) if ($null -eq $Level -or -not $levelRank.ContainsKey([string]$Level) -or -not $limitRank.ContainsKey($Limit)) { $null } else { $levelRank[[string]$Level] -le $limitRank[$Limit] } }
+
     # SharePoint tenant settings (CL-001 to CL-006, CL-008, CL-016)
     if ($null -eq $spo) { foreach ($id in 'CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-006', 'CL-008', 'CL-016', 'CL-021', 'CL-022', 'CL-025', 'CL-026') { $notEvaluated[$id] = 'No SharePoint settings were collected: the Entra collector reads them through Graph (SharePointTenantSettings.Read.All); check errors.txt.' } }
     else {
         $cap = & $text $spo 'SharingCapability'
         $facts.sharingCapability = $cap
         $facts.anyoneLinksAllowed = & $isIn $cap 'ExternalUserAndGuestSharing'
-        $facts.tenantSharingLevelOk = & $isIn $cap 'Disabled', 'ExternalUserSharingOnly', 'ExistingExternalUserSharingOnly'
+        $facts.tenantSharingLevelOk = & $withinLimit $cap ([string]$t.maxSharingLevel)
         $facts.sharingDomainRestrictionMode = & $text $spo 'SharingDomainRestrictionMode'
-        $facts.sharingDomainRestricted = & $isIn $facts.sharingDomainRestrictionMode 'AllowList', 'BlockList'
+        # CL-004: thresholds.sharingDomainRestriction 'allowOrBlockList' (the default) passes either list; 'allowList'
+        # (CISA's baseline, MS.SHAREPOINT.1.3) only a list of the domains allowed, since a list of those refused lets
+        # every other domain in.
+        $restrictionModes = [string[]]$(if ([string]$t.sharingDomainRestriction -eq 'allowList') { 'AllowList' } else { 'AllowList', 'BlockList' })
+        $facts.sharingDomainRestricted = & $isIn $facts.sharingDomainRestrictionMode $restrictionModes
         $facts.legacyAuthProtocolsEnabled = & $flag $spo 'LegacyAuthProtocolsEnabled'
         # CL-025: apps that sign in to SharePoint with a user name and password, which skip the second factor. Both
         # ways of reading carry it; a value that did not come back is no answer.
@@ -102,8 +116,11 @@ function Get-PostureCollaborationFact {
     # With Graph alone: OneDrive and Anyone links still answer when the tenant level rules Anyone out, since neither
     # can be more open than the tenant. The rest needs the admin read.
     if ($graphOnly) {
-        if ($facts.anyoneLinksAllowed -ne $false) { & $adminOnly 'CL-016' 'the OneDrive sharing level'; & $adminOnly 'CL-002' 'the Anyone link expiry' }
+        if ($facts.anyoneLinksAllowed -ne $false) { & $adminOnly 'CL-002' 'the Anyone link expiry' }
         else { $facts.oneDriveAnyoneLinks = $false; $facts.anonymousLinksControlled = $true }
+        # OneDrive within its limit when the tenant level already is.
+        if ((& $withinLimit $facts.sharingCapability ([string]$t.maxOneDriveSharingLevel)) -eq $true) { $facts.oneDriveSharingTooOpen = $false }
+        else { & $adminOnly 'CL-016' 'the OneDrive sharing level' }
         & $adminOnly 'CL-003' 'the default sharing link'
         & $adminOnly 'CL-005' 'the Everyone claims in the people picker'
         & $adminOnly 'CL-006' 'the guest access expiry'
@@ -113,7 +130,10 @@ function Get-PostureCollaborationFact {
     }
     elseif ($null -ne $spo) {
         # CL-016: OneDrive holds personal working files; Anyone links there are rarely deliberate.
-        $facts.oneDriveAnyoneLinks = & $isIn (& $text $spo 'OneDriveSharingCapability') 'ExternalUserAndGuestSharing'
+        $oneDriveLevel = & $text $spo 'OneDriveSharingCapability'
+        $facts.oneDriveAnyoneLinks = & $isIn $oneDriveLevel 'ExternalUserAndGuestSharing'
+        $oneDriveOk = & $withinLimit $oneDriveLevel ([string]$t.maxOneDriveSharingLevel)
+        $facts.oneDriveSharingTooOpen = $(if ($null -eq $oneDriveOk) { $null } else { -not $oneDriveOk })
         # 0 is no expiry, which SharePoint writes; a setting that is not there is no answer.
         $days = & $num $spo 'RequireAnonymousLinksExpireInDays'
         $facts.anonymousLinkExpireDays = $(if ($null -ne $days) { [int]$days } else { $null })
@@ -217,6 +237,12 @@ function Get-PostureCollaborationFact {
         $facts.anonymousCanStartMeeting = & $flag $meeting 'AllowAnonymousUsersToStartMeeting'
         $facts.autoAdmittedUsers = & $text $meeting 'AutoAdmittedUsers'
         $facts.lobbyForExternal = & $isIn $facts.autoAdmittedUsers 'EveryoneInCompany', 'EveryoneInCompanyExcludingGuests', 'OrganizerOnly', 'InvitedUsers'
+        # thresholds.lobbyCountsDialIn (CISA's baseline, MS.TEAMS.1.3, which names dial-in callers beside anonymous
+        # users) holds callers by phone to the lobby as well: one who walks past it is admitted automatically.
+        if ($t.lobbyCountsDialIn -eq $true -and $facts.lobbyForExternal -ne $false) {
+            $pstnBypass = & $flag $meeting 'AllowPSTNUsersToBypassLobby'
+            $facts.lobbyForExternal = $(if ($pstnBypass -eq $true) { $false } elseif ($null -eq $pstnBypass -or $null -eq $facts.lobbyForExternal) { $null } else { $true })
+        }
         # CL-023 and CL-024: an outside participant taking control of a shared screen, and callers by phone walking
         # past the lobby. Each is one setting of the global meeting policy; one that did not come back is no answer.
         $control = & $v $meeting 'AllowExternalParticipantGiveRequestControl'
@@ -302,5 +328,8 @@ function Get-PostureCollaborationFact {
     }
     else { & $missing @('CL-029') 'teams-app-settings' 'Teams' }
 
+    # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'CL-001' = @{ name = 'maxSharingLevel'; values = 'organization', 'existingGuests', 'newGuests', 'anyone' }; 'CL-016' = @{ name = 'maxOneDriveSharingLevel'; values = 'organization', 'existingGuests', 'newGuests', 'anyone' }; 'CL-004' = @{ name = 'sharingDomainRestriction'; values = 'allowOrBlockList', 'allowList' }; 'CL-013' = @{ name = 'lobbyCountsDialIn'; values = $true, $false } }
+    foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
     return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; evidence = @('spo-tenant-settings.json', 'teams-federation.json', 'spo-dag-site-permissions.json') }
 }

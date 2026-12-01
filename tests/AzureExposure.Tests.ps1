@@ -106,4 +106,38 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
         }
         finally { Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue }
     }
+
+    It 'AZ-023 and AZ-025 count a budget only when it alerts someone' {
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-azbudget-$([guid]::NewGuid().ToString('n'))"
+        try {
+            $judge = {
+                param($Budgets, $Payg)
+                & $script:Base $dir
+                & $script:Write $dir 'az-13-budgets' @($Budgets)
+                & $script:Write $dir 'az-10-m365-payg' @($Payg)
+                $pf = Join-Path $dir 'profile.json'
+                @{ version = 1; azure = 'workloads' } | ConvertTo-Json | Set-Content $pf
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+                $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain azure -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }; $by
+            }
+            $services = @(@{ Name = 'Microsoft 365 Backup'; Cost = 12.5; Currency = 'USD' })
+            $silent = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 1; BudgetsWithAlert = 0 }
+            foreach ($id in 'AZ-023', 'AZ-025') { $silent[$id].status | Should -Be 'fail' -Because "${id}: a budget that tells nobody is no alert" }
+            @($silent['AZ-025'].affected)[0].detail | Should -Be '1 budget(s), none alerts anyone'
+            $told = & $judge @{ SubscriptionId = $script:Sub; Budgets = 2; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 2; BudgetsWithAlert = 1 }
+            foreach ($id in 'AZ-023', 'AZ-025') { $told[$id].status | Should -Be 'pass' -Because $id }
+            # Evidence from before the alerts were counted: a subscription with no budget still fails; one with a
+            # budget has no answer, since whether it alerts was not read.
+            $old = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 1 }
+            foreach ($id in 'AZ-023', 'AZ-025') { $old[$id].status | Should -Be 'notEvaluated' -Because $id; $old[$id].reason | Should -Match 'Collect Azure again' -Because $id }
+            # A pay-as-you-go row that does not say how many budgets it has is not known to have one.
+            $silentRow = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services }
+            $silentRow['AZ-023'].status | Should -Be 'notEvaluated'
+            $silentRow['AZ-023'].reason | Should -Not -Match 'has a budget' -Because 'how many budgets it has was not said'
+            $silentRow['AZ-023'].reason | Should -Match 'do not say how many budgets'
+            $none = & $judge @{ SubscriptionId = $script:Sub; Budgets = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 0 }
+            foreach ($id in 'AZ-023', 'AZ-025') { $none[$id].status | Should -Be 'fail' -Because "${id}: no budget is no alert, whenever it was collected" }
+        }
+        finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
 }

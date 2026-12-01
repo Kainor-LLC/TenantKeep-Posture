@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.1.2v1",
+  "breaks": "Zero-hour auto purge is off in the anti-spam policy.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-content-filter.json",
+      "path": [
+        0,
+        "ZapEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.9.1v1",
+  "breaks": "The one policy that blocks agent identities at high risk is report-only, so a risky agent still gets tokens.",
+  "edits": [
+    {
+      "file": "evidence/10-agent-ca-policies.json",
+      "path": [
+        {
+          "Name": "CA-110-Agents-Block high agent risk"
+        },
+        "State"
+      ],
+      "set": "enabledForReportingButNotEnforced"
+    }
+  ]
+}

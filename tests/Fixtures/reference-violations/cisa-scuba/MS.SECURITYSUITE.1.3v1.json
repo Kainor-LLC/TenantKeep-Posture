@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.1.3v1",
+  "breaks": "The standard preset security policy, which quarantines malware for everyone, is switched off (verify how ScubaGear tests this policy).",
+  "edits": [
+    {
+      "file": "evidence/exo-04-preset-rules-eop.json",
+      "path": [
+        0,
+        "State"
+      ],
+      "set": "Disabled"
+    }
+  ]
+}

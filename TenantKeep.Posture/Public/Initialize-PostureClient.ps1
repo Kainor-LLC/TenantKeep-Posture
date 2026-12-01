@@ -8,7 +8,7 @@ function Initialize-PostureClient {
         client name, imports/ and hybrid/ for the files you provide, and tenantkeep.lic copied in when you pass
         -LicensePath. The licence is verified before anything is written: an ECDSA signature against the public keys
         built into the module, the tenant it names, its expiry. Nothing is sent anywhere and nothing in the tenant
-        is read or changed. Without a licence the folder still works and the Conditional Access domain runs free.
+        is read or changed. Without a licence the folder still works and the Conditional Access domain runs without one.
     .PARAMETER Path
         The client folder. Default: ~/tenantkeep/clients/<client name, lower case, spaces to dashes>, so either -Path
         or a client name (-ClientName, or the customer named in the licence) is needed.
@@ -89,7 +89,7 @@ function Initialize-PostureClient {
 
     # 4. What the admin has now.
     $status = Get-PostureLicense -Path $(if (Test-Path -LiteralPath $licenceTarget) { $licenceTarget } else { [System.IO.Path]::Combine($Path, 'no-licence') }) -TenantId $TenantId
-    $tierLine = $(if ($status.Valid) { "$($status.Tier) tier for $($status.Customer), expires $(([datetime]$status.ExpiresUtc).ToString('yyyy-MM-dd'))" } else { 'no licence: the Conditional Access domain runs free, everything else needs the Full tier (https://tenantkeep.app/licensing/)' })
+    $tierLine = $(if ($status.Valid) { "$($status.Tier) tier for $($status.Customer), expires $(([datetime]$status.ExpiresUtc).ToString('yyyy-MM-dd'))" } else { 'no licence: the Conditional Access domain runs without one, everything else needs the Full tier (https://tenantkeep.app/licensing/)' })
     $next = "Start-PostureRun -Client '$Path'$(if ($TenantId) { " -TenantId $TenantId" })"
     if ($PassThru) {
         return [pscustomobject]@{ Path = $Path; TenantId = $TenantId; ClientName = $ClientName; Licence = $status; Next = $next }

@@ -1,0 +1,13 @@
+{
+  "item": "MS.SHAREPOINT.1.2v1",
+  "breaks": "OneDrive shares with new and existing guests, past CISA's limit of existing guests.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "OneDriveSharingCapability"
+      ],
+      "set": "ExternalUserSharingOnly"
+    }
+  ]
+}

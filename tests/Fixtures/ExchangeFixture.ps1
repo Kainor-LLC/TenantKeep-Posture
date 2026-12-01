@@ -10,6 +10,10 @@ function Get-ExchangeFixtureObject {
     $o = { param([hashtable] $h) [pscustomobject]$h }
     switch ($Name) {
         'Get-OrganizationConfig' { & $o @{ Name = 'contoso.example'; RejectDirectSend = $false; OAuth2ClientProfileEnabled = $true; DefaultAuthenticationPolicy = 'Block Basic'; AuditDisabled = $false; ArcTrustedSealers = @(); SmtpClientAuthenticationDisabled = $true; CustomerLockboxEnabled = $false; Identity = 'contoso.example' } }
+        # Get-ArcConfig gives the trusted sealers as one value, the domains separated by commas (verify the shape on a
+        # tenant that has sealers). The organisation config above has an empty list, as a tenant that set them only
+        # through Set-ArcConfig would show if Get-OrganizationConfig carried the property at all.
+        'Get-ArcConfig' { & $o @{ Identity = 'default'; ArcTrustedSealers = 'gateway.example,relay.example' } }
         'Get-TransportConfig' { & $o @{ SmtpClientAuthenticationDisabled = $false; ExternalPostmasterAddress = $null; MaxRecipientEnvelopeLimit = 'Unlimited' } }
         'Get-AuthenticationPolicy' { & $o @{ Name = 'Block Basic'; AllowBasicAuthSmtp = $false; AllowBasicAuthImap = $false; AllowBasicAuthPop = $false } }
         'Get-AdminAuditLogConfig' { & $o @{ UnifiedAuditLogIngestionEnabled = $true; UnifiedAuditLogFirstOptInDate = [datetime]'2024-01-01'; AdminAuditLogEnabled = $true } }

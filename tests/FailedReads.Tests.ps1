@@ -197,10 +197,6 @@ BeforeAll {
         # count administrators judge the people read and have no answer where only those unread could change it
         # (Get-PostureRoleHolderGap).
         'Role holders' = 'lists the administrators known; the groups not read are named in 04-role-holders-summary'
-        # With the role assignments refused there are no role files, and the step names the administrators Graph's
-        # own flag (isAdmin) names. AU-008 then judges on that flag alone, with no note: not this step's to change,
-        # and on the list for step 2.5 (a check that counts administrators without the role files).
-        'Role assignments' = 'lists the administrators Graph''s own flag names; AU-008 without the role files is on the step 2.5 list'
     }
     # Files that may differ from the run without a refusal when another step was refused, and why. Each records the
     # refusal itself, as unknown, where the checks read it. An entry with when holds only in a run that refused one
@@ -213,7 +209,9 @@ BeforeAll {
         'Entra|10-agent-summary' = @{ why = 'counts a list that was not read as null, and names it in NotRead' }
         # Built from the people known to hold a role.
         'Entra|05-auth-registration-admins' = @{ when = $script:AdminsFrom }
-        'Entra|05-auth-registration-summary' = @{ when = $script:AdminsFrom }
+        # With the role assignments refused there is no admin set: the admin file is not written, and the summary
+        # records the count of phishable administrators as unknown.
+        'Entra|05-auth-registration-summary' = @{ when = $script:AdminsFrom + @{ 'Role assignments' = 'records the count of phishable administrators as unknown (PhishableAdmins null)' } }
     }
     $script:Collectors = 'ConditionalAccess', 'Entra', 'Intune', 'Defender', 'Exchange', 'Purview', 'SharePoint', 'Teams', 'Azure'
 

@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.4.1v1",
+  "breaks": "The alert for a click on a potentially malicious link, one of CISA's required alerts, is turned off.",
+  "edits": [
+    {
+      "file": "evidence/pv-07-alert-policies.json",
+      "path": [
+        {
+          "Name": "A potentially malicious URL click was detected"
+        },
+        "Disabled"
+      ],
+      "set": true
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.7.3v1",
+  "breaks": "Safe Links does not record clicks.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-safelinks.json",
+      "path": [
+        {
+          "Name": "Standard Preset Security Policy"
+        },
+        "TrackClicks"
+      ],
+      "set": false
+    }
+  ]
+}

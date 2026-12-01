@@ -1,0 +1,16 @@
+{
+  "item": "MS.EXO.3.1v1",
+  "breaks": "DKIM signing is off for the main domain.",
+  "edits": [
+    {
+      "file": "evidence/exo-02-dkim.json",
+      "path": [
+        {
+          "Domain": "fernquill.example"
+        },
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

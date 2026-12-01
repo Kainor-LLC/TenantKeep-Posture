@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.6.1v1",
+  "breaks": "The standard preset leaves out one of the organisation's domains, so its spam and phishing go by the default policy.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-preset-rules-eop.json",
+      "path": [
+        0,
+        "ExceptIfRecipientDomainIs"
+      ],
+      "set": [
+        "fernquilldemo.onmicrosoft.com"
+      ]
+    }
+  ]
+}

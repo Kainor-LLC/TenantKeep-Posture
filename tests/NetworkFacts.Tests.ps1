@@ -21,6 +21,7 @@ Describe 'Global Secure Access (network domain)' {
         $d = Join-Path $script:Root 'gsa'
         & $script:Write $d 'gsa-01-forwarding-profiles' @(@{ Name = 'Microsoft traffic'; TrafficForwardingType = 'm365'; State = 'enabled' }, @{ Name = 'Internet'; TrafficForwardingType = 'internet'; State = 'enabled' }, @{ Name = 'Private'; TrafficForwardingType = 'private'; State = 'disabled' })
         & $script:Write $d 'gsa-02-filtering-profiles' @(@{ Name = 'Baseline'; State = 'enabled'; Policies = 0 })
+        & $script:Write $d 'gsa-04-security-profiles' @(@{ Name = 'Baseline'; State = 'enabled'; Priority = 65000; Baseline = $true; ConditionalAccessPolicies = 0; Links = @() })
         & $script:Write $d 'gsa-03-settings' @{ RemoteNetworks = 0; SignalingStatus = 'enabled' }
         $by = & $script:Checks $d '{ "version": 1, "licenses": ["EntraSuite"] }'
         $by['NET-001'].status | Should -Be 'pass'
@@ -80,17 +81,33 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $by['NET-004'].status | Should -Be 'pass'
     }
 
-    It 'says which file is missing for evidence collected before these reads, and still judges the first four checks' {
+    It 'says which file is missing for evidence collected before these reads, and still judges the forwarding profiles' {
         $files = & $script:Good
         foreach ($name in 'gsa-04-security-profiles', 'gsa-05-filtering-policies', 'gsa-06-tls-inspection', 'gsa-07-private-apps') { $files.Remove($name) }
         $files['gsa-03-settings'] = @{ RemoteNetworks = 0; SignalingStatus = 'enabled' }
         $by = & $script:Judge $files
         $by['NET-001'].status | Should -Be 'pass'
+        $by['NET-002'].status | Should -Be 'notEvaluated' -Because 'the older count of linked policies did not say which kind of policy, or whether the profile applies'
+        $by['NET-002'].reason | Should -Match 'gsa-04-security-profiles\.json'
         foreach ($id in 'NET-005', 'NET-009', 'NET-012') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match 'gsa-04-security-profiles\.json' -Because $id }
         $by['NET-010'].reason | Should -Match 'gsa-06-tls-inspection\.json'
         $by['NET-020'].reason | Should -Match 'gsa-07-private-apps\.json'
         foreach ($id in 'NET-017', 'NET-018', 'NET-022', 'NET-023') { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: a setting that was not read is not off" }
         $by['NET-017'].reason | Should -Match 'could not be read'
+    }
+
+    It 'NET-002 counts web filtering links that are on, on a profile that applies, and no other kind of link' {
+        $files = & $script:Good
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'pass'
+        # The baseline holds threat intelligence, TLS inspection and a firewall, but its web filtering link moves to a
+        # profile that no Conditional Access policy hands out. gsa-02 still counts four linked policies.
+        $files['gsa-04-security-profiles'][0].Links = @($files['gsa-04-security-profiles'][0].Links | Where-Object { $_.Kind -ne 'webFiltering' })
+        $files['gsa-04-security-profiles'] += @{ Name = 'Unused'; State = 'enabled'; Priority = 200; Baseline = $false; ConditionalAccessPolicies = 0; Links = @(@{ Kind = 'webFiltering'; State = 'enabled'; PolicyId = 'wf-1' }) }
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'fail' -Because 'no web filtering policy reaches anyone'
+        # On a profile that applies, a link that is off does not count either.
+        $files = & $script:Good
+        @($files['gsa-04-security-profiles'][0].Links | Where-Object { $_.Kind -eq 'webFiltering' })[0].State = 'disabled'
+        (& $script:Judge $files)['NET-002'].status | Should -Be 'fail'
     }
 
     It 'counts a policy only when its link is on, on a profile that is on and reaches someone' {

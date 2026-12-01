@@ -567,8 +567,9 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
     It 'lets an empty CSV cell answer only where the read takes null for Microsoft''s answer' {
         # Each asks whether the property is there and says at the read what null means: an account with no email
         # address (UX-009), a group that never synced (HY-032, HY-033), a device Entra does not know (EP-019), a
-        # computer in Active Directory that never reported an operating system (DEV-020).
-        $allowed = @('06-users|Mail', '07-groups|OnPremisesSyncEnabled', '09-intune-managed-devices|AzureAdDeviceId', 'ad-06-computers|OperatingSystem', 'def-01-devices|AadDeviceId')
+        # computer in Active Directory that never reported an operating system (DEV-020), a mailbox that forwards to no
+        # address (EM-016: Exchange holds no value there until forwarding is set).
+        $allowed = @('06-users|Mail', '07-groups|OnPremisesSyncEnabled', '09-intune-managed-devices|AzureAdDeviceId', 'ad-06-computers|OperatingSystem', 'def-01-devices|AadDeviceId', 'exo-09-mailboxes|ForwardingSmtpAddress')
         & $script:Say @(& $script:Of 'emptyIsNull' | Where-Object { "$($_.File)|$($_.Path)" -notin $allowed }) | Should -BeNullOrEmpty
         @(& $script:Of 'emptyIsNull' | ForEach-Object { "$($_.File)|$($_.Path)" } | Sort-Object -Unique) | Should -Be $allowed
     }

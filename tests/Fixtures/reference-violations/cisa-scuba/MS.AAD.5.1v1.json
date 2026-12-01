@@ -1,0 +1,14 @@
+{
+  "item": "MS.AAD.5.1v1",
+  "breaks": "Ordinary users may register applications.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToCreateApps"
+      ],
+      "set": true
+    }
+  ]
+}

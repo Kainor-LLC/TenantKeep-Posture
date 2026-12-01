@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.3.3v1",
+  "breaks": "No rule of the enforced DLP policy blocks: every match is reported and let through.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-rules.json",
+      "path": [
+        {
+          "Name": "High volume of financial data"
+        },
+        "BlockAccess"
+      ],
+      "set": false
+    }
+  ]
+}

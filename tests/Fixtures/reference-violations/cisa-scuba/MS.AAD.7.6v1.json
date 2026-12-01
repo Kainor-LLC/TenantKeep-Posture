@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.7.6v1",
+  "breaks": "Activating Global Administrator needs no approval.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "ApprovalRequired"
+      ],
+      "set": false
+    }
+  ]
+}

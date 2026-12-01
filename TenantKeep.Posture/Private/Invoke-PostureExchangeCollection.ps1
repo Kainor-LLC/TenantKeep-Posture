@@ -2,7 +2,7 @@
 function Invoke-PostureExchangeCollection {
     <#
     .SYNOPSIS
-        The A.2 Exchange Online collector plus the spec 4.10 additions: org and transport config, authentication and
+        The A.2 Exchange Online collector plus the spec 4.10 additions: org, ARC and transport config, authentication and
         audit settings, accepted domains, DKIM, connectors, transport rules, EOP and MDO policies, preset policy
         rules, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, mailboxes and CAS
         protocols, and the mail DNS records (MX, SPF, DMARC, MTA-STS, TLS-RPT).
@@ -27,6 +27,11 @@ function Invoke-PostureExchangeCollection {
 
     $simple = @(
         ('Org config', 'Get-OrganizationConfig', 'exo-01-orgconfig', $true, @('Name', 'OAuth2ClientProfileEnabled', 'DefaultAuthenticationPolicy', 'AuditDisabled', 'IsDehydrated', 'SendFromAliasEnabled', 'FocusedInboxOn', 'MailTipsAllTipsEnabled', 'MailTipsExternalRecipientsTipsEnabled', 'MailTipsLargeAudienceThreshold', 'AutoExpandingArchiveEnabled', 'EwsEnabled', 'EwsApplicationAccessPolicy', 'ActivityBasedAuthenticationTimeoutEnabled', 'ActivityBasedAuthenticationTimeoutInterval', 'ArcTrustedSealers', 'SmtpClientAuthenticationDisabled', 'CustomerLockboxEnabled', 'RejectDirectSend')),
+        # The trusted ARC sealers (EM-021). Microsoft documents them on Get-ArcConfig and Set-ArcConfig; whether
+        # Get-OrganizationConfig carries ArcTrustedSealers too is not known (verify), so the org config keeps asking
+        # for it, as earlier runs did. An empty ArcTrustedSealers here is no sealer trusted (verify). Global Reader is
+        # expected to be enough for Get-ArcConfig, as for the other Get cmdlets here; not yet seen on a tenant (verify).
+        ('ARC config', 'Get-ArcConfig', 'exo-01-arc-config', $true, @('Identity', 'ArcTrustedSealers')),
         ('Transport config', 'Get-TransportConfig', 'exo-01-transport-config', $true, @('SmtpClientAuthenticationDisabled', 'ExternalPostmasterAddress', 'MaxRecipientEnvelopeLimit', 'DSNConversionMode')),
         ('Authentication policies', 'Get-AuthenticationPolicy', 'exo-01-auth-policies', $false, $null),
         ('Audit config', 'Get-AdminAuditLogConfig', 'exo-01-audit-config', $true, @('UnifiedAuditLogIngestionEnabled', 'UnifiedAuditLogFirstOptInDate', 'AdminAuditLogEnabled')),

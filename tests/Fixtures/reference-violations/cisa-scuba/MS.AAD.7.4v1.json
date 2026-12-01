@@ -1,0 +1,27 @@
+{
+  "item": "MS.AAD.7.4v1",
+  "breaks": "An Exchange Administrator holds the role permanently, outside PIM.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [
+        {
+          "UserPrincipalName": "jordan.lindqvist@fernquill.example",
+          "Role": "Exchange Administrator"
+        },
+        "AssignmentType"
+      ],
+      "set": "Assigned"
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "path": [
+        {
+          "PrincipalName": "Jordan Lindqvist"
+        },
+        "AssignmentType"
+      ],
+      "set": "Assigned"
+    }
+  ]
+}

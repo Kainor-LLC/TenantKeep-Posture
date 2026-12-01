@@ -1,0 +1,16 @@
+{
+  "item": "MS.SECURITYSUITE.6.2v1",
+  "breaks": "A partner's domain is on the anti-spam allowed list.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-content-filter.json",
+      "path": [
+        0,
+        "AllowedSenderDomains"
+      ],
+      "set": [
+        "partner.example"
+      ]
+    }
+  ]
+}

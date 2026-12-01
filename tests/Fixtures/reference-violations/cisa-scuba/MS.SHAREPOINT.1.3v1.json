@@ -1,0 +1,27 @@
+{
+  "item": "MS.SHAREPOINT.1.3v1",
+  "breaks": "Sharing is limited by a list of domains refused, which lets every other domain in.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingDomainRestrictionMode"
+      ],
+      "set": "BlockList"
+    },
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingAllowedDomainList"
+      ],
+      "set": null
+    },
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "SharingBlockedDomainList"
+      ],
+      "set": "rival.example"
+    }
+  ]
+}

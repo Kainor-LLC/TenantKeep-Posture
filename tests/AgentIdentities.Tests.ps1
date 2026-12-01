@@ -70,7 +70,9 @@ BeforeAll {
                     '^users/microsoft\.graph\.AgentUser\?' { return @(@{ id = 'au1'; displayName = 'Invoice agent'; userPrincipalName = 'invoice.agent@contoso.example'; accountEnabled = $true; identityParentId = 'ag1' }) }
                     '^identity/conditionalAccess/policies$' {
                         return @(
-                            @{ displayName = 'Agents: block all but approved'; state = 'enabled'; conditions = @{ clientApplications = @{ includeAgentIdServicePrincipals = @('All') } }; grantControls = @{ builtInControls = @('block') } }
+                            @{ displayName = 'Agents: block all but approved'; state = 'enabled'; conditions = @{ clientApplications = @{ includeAgentIdServicePrincipals = @('All'); excludeAgentIdServicePrincipals = @('ag2') } }; grantControls = @{ builtInControls = @('block') } }
+                            @{ displayName = 'Agents: block one'; state = 'enabled'; conditions = @{ clientApplications = @{ includeAgentIdServicePrincipals = @('ag1') } }; grantControls = @{ builtInControls = @('block') } }
+                            @{ displayName = 'Agents: block all but the approved tier'; state = 'enabled'; conditions = @{ clientApplications = @{ includeAgentIdServicePrincipals = @('All'); agentIdServicePrincipalFilter = @{ mode = 'exclude'; rule = 'CustomSecurityAttribute.Agents.Tier -eq "Approved"' } } }; grantControls = @{ builtInControls = @('block') } }
                             @{ displayName = 'Agent users: block'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('AllAgentIdUsers') } }; grantControls = @{ builtInControls = @('block') } }
                             @{ displayName = 'Agents at risk'; state = 'enabledForReportingButNotEnforced'; conditions = @{ agentIdRiskLevels = 'medium,high'; clientApplications = @{ agentIdServicePrincipalFilter = @{ mode = 'include'; rule = 'CustomSecurityAttribute.Agents.Tier -eq "Pilot"' } } }; grantControls = @{ builtInControls = @('block') } }
                             @{ displayName = 'Everyone: multifactor'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') } }; grantControls = @{ builtInControls = @('mfa') } }
@@ -197,14 +199,18 @@ Describe 'The agent part of the Entra collection' {
         $users = @(& $script:Read $script:Run.folder '10-agent-users')
         "$($users[0].UserPrincipalName) $($users[0].ParentId)" | Should -Be 'invoice.agent@contoso.example ag1'
         $policies = @(& $script:Read $script:Run.folder '10-agent-ca-policies')
-        @($policies | ForEach-Object { "$($_.Name): $($_.State), agents $($_.AgentIdentities), all $($_.AllAgentIdentities), users $($_.AgentUsers), risk '$($_.RiskLevels)', blocks $($_.Blocks)" }) | Should -Be @(
-            "Agents: block all but approved: enabled, agents True, all True, users False, risk '', blocks True"
-            "Agent users: block: enabled, agents False, all False, users True, risk '', blocks True"
-            "Agents at risk: enabledForReportingButNotEnforced, agents True, all False, users False, risk 'medium,high', blocks True"
+        # "all" is every agent with none left out; "covers all" is every agent but the ones named or matched by an
+        # exclude filter, Microsoft's pattern and CA-030's remediation. A filter that includes narrows the policy.
+        @($policies | ForEach-Object { "$($_.Name): $($_.State), agents $($_.AgentIdentities), all $($_.AllAgentIdentities), covers all $($_.CoversAllAgentIdentities), users $($_.AgentUsers), risk '$($_.RiskLevels)', blocks $($_.Blocks)" }) | Should -Be @(
+            "Agents: block all but approved: enabled, agents True, all False, covers all True, users False, risk '', blocks True"
+            "Agents: block one: enabled, agents True, all False, covers all False, users False, risk '', blocks True"
+            "Agents: block all but the approved tier: enabled, agents True, all False, covers all True, users False, risk '', blocks True"
+            "Agent users: block: enabled, agents False, all False, covers all False, users True, risk '', blocks True"
+            "Agents at risk: enabledForReportingButNotEnforced, agents True, all False, covers all False, users False, risk 'medium,high', blocks True"
         ) -Because 'a policy for people is not saved here; policies.json has it'
         Get-Content -Raw -LiteralPath (Join-Path $script:Run.folder '10-agent-ca-policies.json') | Should -Not -Match 'CustomSecurityAttribute' -Because 'the rule that picks the agents is the organisation''s own classification'
         $summary = & $script:Read $script:Run.folder '10-agent-summary'
-        "$($summary.AgentIdentities) $($summary.Blueprints) $($summary.BlueprintPrincipals) $($summary.AgentUsers) $($summary.PoliciesForAgents)" | Should -Be '2 2 2 1 3'
+        "$($summary.AgentIdentities) $($summary.Blueprints) $($summary.BlueprintPrincipals) $($summary.AgentUsers) $($summary.PoliciesForAgents)" | Should -Be '2 2 2 1 5'
         @($summary.NotRead).Count | Should -Be 0
     }
 
@@ -359,6 +365,22 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         (& $script:Judge 'identity' $files)['ID-051'].status | Should -Be 'notEvaluated'
     }
 
+    It 'ID-051 has no answer when a file of who holds a role was read in part and no agent was seen in it' {
+        $files = & $script:Tidy
+        $files['04-role-assignments-pim-eligible'] = @((& $script:Role 'person-1' 'user' 'Admin One' 'User Administrator'))
+        $files['04-role-holders'] = @(@{ UserId = 'person-1'; UserPrincipalName = 'admin1@contoso.example'; Role = 'Helpdesk Administrator'; Held = 'Group'; GroupName = 'Tier 1 support' })
+        (& $script:Judge 'identity' $files)['ID-051'].status | Should -Be 'pass'
+        foreach ($part in '04-role-holders', '04-role-assignments-pim-eligible') {
+            Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = $part; collector = 'Entra'; step = 'Role holders'; why = 'Authorization_RequestDenied' }) }.GetNewClosure()
+            $r = (& $script:Judge 'identity' $files)['ID-051']
+            $r.status | Should -Be 'notEvaluated' -Because "an agent could be among the rows $part.json does not hold"
+            $r.reason | Should -Match "$part\.json was read in part"
+        }
+        # An agent seen holding a privileged role is a finding however much else was read.
+        $files['04-role-assignments-active'] += @((& $script:Role 'ag1' 'servicePrincipal' 'Invoice agent' 'Global Administrator'))
+        (& $script:Judge 'identity' $files)['ID-051'].status | Should -Be 'fail'
+    }
+
     It 'ID-052 finds a high-privilege Graph permission on an agent or on a blueprint''s service principal' {
         $files = & $script:Tidy
         $files['10-graph-app-permissions'] = @(
@@ -403,8 +425,26 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         (& $script:Judge 'identity' $files)['ID-056'].status | Should -Be 'fail'
     }
 
+    It 'CA-030 and CA-031 count a policy only when it covers every agent identity, with the approved ones left out at most' {
+        $summary = [ordered]@{ AgentIdentities = 3; Blueprints = 1; BlueprintPrincipals = 1; AgentUsers = 0; PoliciesForAgents = 1; NotRead = @() }
+        $judge = { param($Row) & $script:Judge 'ca' ([ordered]@{ '10-agent-ca-policies' = @($Row); '10-agent-summary' = $summary }) -WithPolicies }
+        $row = { param([bool] $All, $Covers, [string] $Risk = 'high') $r = [ordered]@{ Name = 'Agents'; State = 'enabled'; AgentIdentities = $true; AllAgentIdentities = $All; CoversAllAgentIdentities = $Covers; AgentUsers = $false; RiskLevels = $Risk; Blocks = $true }; if ($null -eq $Covers) { $r.Remove('CoversAllAgentIdentities') }; $r }
+        $one = & $judge (& $row $false $false)
+        foreach ($id in 'CA-030', 'CA-031') { $one[$id].status | Should -Be 'fail' -Because "${id}: a policy naming one agent leaves the others untouched" }
+        $allBut = & $judge (& $row $false $true)
+        foreach ($id in 'CA-030', 'CA-031') { $allBut[$id].status | Should -Be 'pass' -Because "${id}: all agents but the approved ones is the pattern the remediation gives" }
+        # Collected before TenantKeep read the exclusions: "all" with none left out still counts, anything else is unknown.
+        $old = & $judge (& $row $true $null)
+        foreach ($id in 'CA-030', 'CA-031') { $old[$id].status | Should -Be 'pass' -Because $id }
+        $oldSome = & $judge (& $row $false $null)
+        foreach ($id in 'CA-030', 'CA-031') {
+            $oldSome[$id].status | Should -Be 'notEvaluated' -Because "${id}: an older file cannot tell one agent from all agents but the approved"
+            $oldSome[$id].reason | Should -Match 'collect again'
+        }
+    }
+
     It 'CA-030 and CA-031 ask for policies only of a tenant that has agents, and have no answer when the count was not read' {
-        $policy = { param([string] $Name, [bool] $Agents, [bool] $Users, [string] $Risk = '', [string] $State = 'enabled', [bool] $Blocks = $true) [ordered]@{ Name = $Name; State = $State; AgentIdentities = $Agents; AllAgentIdentities = $Agents; AgentUsers = $Users; RiskLevels = $Risk; Blocks = $Blocks } }
+        $policy = { param([string] $Name, [bool] $Agents, [bool] $Users, [string] $Risk = '', [string] $State = 'enabled', [bool] $Blocks = $true) [ordered]@{ Name = $Name; State = $State; AgentIdentities = $Agents; AllAgentIdentities = $Agents; CoversAllAgentIdentities = $Agents; AgentUsers = $Users; RiskLevels = $Risk; Blocks = $Blocks } }
         $summary = { param($Agents, $Users) [ordered]@{ AgentIdentities = $Agents; Blueprints = 1; BlueprintPrincipals = 1; AgentUsers = $Users; PoliciesForAgents = 0; NotRead = @() } }
         # No agents: nothing to cover.
         $none = & $script:Judge 'ca' ([ordered]@{ '10-agent-ca-policies' = @(); '10-agent-summary' = (& $summary 0 0) }) -WithPolicies

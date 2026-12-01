@@ -1,0 +1,13 @@
+{
+  "item": "MS.SECURITYSUITE.5.1v1",
+  "breaks": "The unified audit log is off.",
+  "edits": [
+    {
+      "file": "evidence/exo-01-audit-config.json",
+      "path": [
+        "UnifiedAuditLogIngestionEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

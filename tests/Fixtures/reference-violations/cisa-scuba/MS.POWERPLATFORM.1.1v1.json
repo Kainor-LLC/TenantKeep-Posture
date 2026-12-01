@@ -1,0 +1,13 @@
+{
+  "item": "MS.POWERPLATFORM.1.1v1",
+  "breaks": "Anyone may create production and sandbox environments.",
+  "edits": [
+    {
+      "file": "evidence/pp-01-tenant-settings.json",
+      "path": [
+        "disableEnvironmentCreationByNonAdminUsers"
+      ],
+      "set": false
+    }
+  ]
+}

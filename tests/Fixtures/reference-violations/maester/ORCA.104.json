@@ -1,0 +1,16 @@
+{
+  "item": "ORCA.104",
+  "breaks": "The anti-spam policy redirects high-confidence phishing instead of quarantining it.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-content-filter.json",
+      "path": [
+        {
+          "Name": "Default"
+        },
+        "HighConfidencePhishAction"
+      ],
+      "set": "Redirect"
+    }
+  ]
+}

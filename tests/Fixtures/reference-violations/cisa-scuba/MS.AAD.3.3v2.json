@@ -1,0 +1,19 @@
+{
+  "item": "MS.AAD.3.3v2",
+  "breaks": "Microsoft Authenticator is on and does not show the sign-in's location.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "MicrosoftAuthenticator"
+        },
+        "featureSettings",
+        "displayLocationInformationRequiredState",
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

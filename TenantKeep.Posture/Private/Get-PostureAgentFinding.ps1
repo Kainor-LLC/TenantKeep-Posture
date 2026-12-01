@@ -142,6 +142,14 @@ function Get-PostureAgentFinding {
         $named = (Test-PostureRowValue $active 'PrincipalId', 'Role') -and (Test-PostureRowValue @($eligible | Where-Object { $_ }) 'PrincipalId', 'Role') -and (Test-PostureRowValue (@($agents) + @($principals) + @($agentUsers)) 'Id')
         $facts.agentsWithPrivilegedRoles = $(if ($named) { $held.Count } else { $null })
         $affected.agentsWithPrivilegedRoles = $held.ToArray()
+        # A file of who holds a role that its step wrote and then failed holds part of the answer: an agent may be in
+        # the rest. One seen holding a role still fails the check; seeing none is no answer. (The active assignments
+        # are in the check's evidence, where the engine itself stops on a file read in part.)
+        $rolePart = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -in '04-role-assignments-pim-eligible', '04-role-holders' } | ForEach-Object { "$([string]$_.name).json" })
+        if ($rolePart.Count -gt 0 -and $held.Count -eq 0 -and $null -ne $facts.agentsWithPrivilegedRoles) {
+            $facts.agentsWithPrivilegedRoles = $null
+            $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part. Collect Entra again (Resume-PostureRun -Collector Entra)."
+        }
     }
 
     # ID-052: a Microsoft Graph application permission that can change the directory, its policies or who holds a

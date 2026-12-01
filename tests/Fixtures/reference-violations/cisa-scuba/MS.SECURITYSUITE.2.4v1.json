@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.2.4v1",
+  "breaks": "The anti-phishing policy shows no safety tip for a look-alike sender.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-antiphish.json",
+      "path": [
+        0,
+        "EnableSimilarUsersSafetyTips"
+      ],
+      "set": false
+    }
+  ]
+}

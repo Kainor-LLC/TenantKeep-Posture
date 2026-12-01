@@ -27,6 +27,8 @@
   function domainLabel(d) { return L.domains[d] || words(d); }
   function frameworkLabel(k) { return L.frameworks[k] || k; }
   function thresholdLabel(k) { return L.thresholds[k] || words(k); }
+  // A threshold with no value is one the organisation has not set (a target it chooses, a naming pattern).
+  function thresholdValue(v) { if (v === null || v === undefined) { return 'not set'; } return typeof v === 'object' ? JSON.stringify(v) : v; }
   function methodLabel(m) { var t = String(m || '').trim(); return L.methods[t] || L.methods[t.charAt(0).toLowerCase() + t.slice(1)] || words(t); }
   // Affected detail strings carry raw method and setting names from the evidence; render them as words.
   function humanDetail(text) {
@@ -198,7 +200,7 @@
       acceptPanel(r, list) +
       inputPanel(c) +
       (r.evidence && r.evidence.length ? '<h4 class="tech">Evidence</h4><p class="chips tech">' + r.evidence.map(function (f) { return '<span class="chip">' + esc(f) + '</span>'; }).join('') + '</p>' : '') +
-      (r.thresholds && Object.keys(r.thresholds).length ? '<h4 class="tech">Thresholds Used</h4>' + kvRows(r.thresholds, thresholdLabel) : '');
+      (r.thresholds && Object.keys(r.thresholds).length ? '<h4 class="tech">Thresholds Used</h4>' + kvRows(r.thresholds, thresholdLabel, thresholdValue) : '');
     drawer.classList.add('open');
     drawer.querySelector('.close').addEventListener('click', closeDrawer);
     var ex = $('export-affected'); if (ex) { ex.addEventListener('click', function () { downloadText(r.id + '-affected.csv', toCsv(['Name', 'Detail'], list.map(function (a) { return [nameOf(a), humanDetail(a && a.detail)]; })), 'text/csv'); }); }

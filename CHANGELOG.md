@@ -161,6 +161,145 @@ work landed on main.
   cap outside the helper (a `Select-Object -First`, a fixed `$top`, a `take` or `top` in a query, a fixed
   `ago()` window, a ceiling not recorded), with each page size and each list kept only for display allowed by name
   and reason.
+- Twelve checks and one collector step that gave a wrong answer on a case of their own now give the right one, or
+  none (2026-11-28, catalog 2026.12.0). A refused read of classic administrators is a refusal, where a subscription
+  id or Azure's text holding the digits 404 made it "none left": the Azure request function now carries the status
+  and Azure's error code on its error, and the step tests those. EM-001 and EM-002 do not count a preset rule with an
+  exception as covering everyone. CA-030 and CA-031 count a policy only when it covers all agent identities, the
+  approved ones left out at most, not one that names a few. AZ-015 has no answer when the user, group or service
+  principal list is missing or read in part and Azure names no principal Unknown. AZ-044 reads the diagnostic
+  setting on Sentinel's own resource only, and asks for every health and audit category (verify the names). NET-002
+  counts web filtering policies linked to a profile that applies. AZ-007 matches a lock's scope up to a slash, so a
+  lock on resource group app no longer covers app2. AZ-035 and AZ-036 ask of Front Door only what its tier offers:
+  no default rule set on Standard, no HTTP DDoS rule set at all, and AZ-036's remediation asks for the JavaScript
+  challenge and CAPTCHA rules it checks for (verify on a tenant with Front Door). AU-008 has no answer without the
+  role files, or with one read in part, when everyone it saw is fine, and ID-051 when a file of who holds a role was
+  read in part and it saw no agent there. Without the role files the Entra collector writes no list of
+  administrators and no count of phishable ones (`05-auth-registration-admins` is written from the role holders
+  only), and the report's attack path chart leaves out the administrators' step.
+- Nineteen checks that judged less than their title, or passed on "none", now judge what they say (2026-11-28).
+  DEV-001, DEV-003, DEV-004, DEV-014 and AU-007 compare with a target the organisation chooses, and their defaults
+  of 0 or 100 passed every tenant: they now have no default, and say "No target set" with the key to add under
+  thresholds in profile.json (docs/profile.md) until the profile or a baseline sets one. UX-017 with no Windows
+  update ring, and UX-018 with no app protection policy for phones, are not applicable rather than passing. ID-028
+  counts the refusal of new secrets only when it has no date, so it covers the applications that already exist.
+  ID-029 holds certificates to 180 days, as ID-044 does, where it allowed a year; the CISA SCuBA baseline keeps
+  CISA's 365. AU-013 asks for a list of keys
+  allowed, not refused. CA-010 counts an enforced token protection policy, not one in report-only. CA-027 counts a
+  policy that blocks every location but the named ones, not a block on one place. CA-029 counts the app protection
+  grant when it is required, not offered beside MFA or another control that lets any app in. AZ-023 and AZ-025
+  count a budget only when one of its alerts is on and goes to someone; the Azure collector now counts those
+  (`BudgetsWithAlert`, verify the shape on a tenant with budgets). EM-016 counts a forward to a recipient as
+  external only when the recipient is not one of the organisation's mailboxes (matched by sign-in name or directory
+  id, never by display name), and names the ones it cannot place rather than counting them. ID-045 and ID-046 leave out a SAML application's token signing certificate and count a
+  certificate an application signs in with, which was left out with it; the Entra collector now tells the two apart
+  (`SigningCredentials`, verify on a tenant with SAML applications). AZ-047 looks for hunting bookmarks: saved
+  hunting queries alone have no answer, since the installed solutions add their own. The attack path chart counts
+  the phishable administrators among the role holders only, as AU-008 does, and has no count from an older summary
+  written without the role files. Evidence collected before keeps working: what it cannot settle has no answer.
+- EM-021 reads the trusted ARC sealers from `Get-ArcConfig`, where Microsoft documents them (2026-11-28). It read
+  `ArcTrustedSealers` from the organisation configuration, which may not carry the property at all (verify), and then
+  counted no sealer, so a tenant with a partner connector could fail whatever it trusted. The Exchange collector
+  writes `exo-01-arc-config` from one more Get cmdlet, with the same read-only roles (verify: not yet seen run under
+  Global Reader). A run without that file, collected before or with the step failed, is judged on the organisation
+  configuration when it holds the property, and says so; when it does not, a tenant with a partner connector has no
+  answer, and the reason names both causes and points to Run Health.
+- EM-008 is titled "Automatic external forwarding set to Off", which is what it asks (2026-11-28). Off passes; On
+  and Automatic fail as before, and an Automatic policy's row says why: Microsoft says Automatic can still allow
+  forwarding in an organisation that used it before 2021, and advises On or Off. A policy whose mode is empty or not
+  one of the three has no answer where it failed.
+- Run Health no longer claims more than the run knows (2026-11-28). "Microsoft refuses this read without it,
+  whatever role the account holds" is said only for the steps requirements.json lists, with the reason, as having no
+  broader permission, and only for the TenantKeep app or the managed identity; any other missing permission is one
+  "this read can need", followed by the role to grant. "A permission is not what is missing" is now "the sign-in
+  carries what this step's list names". A scheduled run's refused company branding read names
+  OrganizationalBranding.Read.All, not User.Read. Providers can give a plain reason for a pass or a fail that Run
+  Health does not list as judged on part of the data: EM-008 says why Automatic fails, EM-021's older-run fallback
+  and the Standard tier note on AZ-033 and AZ-035 move there, and ID-016 says when the account count hit its ceiling.
+  An empty AutoForwardingMode gets the ordinary no-value reason.
+- The words cost, cheap, price, free and their kind are gone from the report (2026-11-28). The Secure Score table
+  heads Microsoft's `implementationCost` (Low, Moderate, High) Effort; nineteen checks, the Power BI licence advice,
+  the requirements Run Health quotes and the trial notice are reworded, and the seat table heads the seats nobody
+  holds Unassigned. Microsoft's own names stay as Microsoft writes them, and `tests/CatalogWording.Tests.ps1` fails
+  on one of those words anywhere else in the catalog, the report's text, the fact providers or requirements.json.
+  The seat chart still says which seats are paid for, and the budget checks still name spend. A pass that carries a
+  reason (EM-021 judged on an older run's organisation configuration, AZ-033 and AZ-035 on the Standard tier) is
+  listed under Run Health in the page and in report.md, which show a pass by title only. For an application's own
+  sign-in, which may be the customer's app, Run Health says a refused read needs only the permission when the run
+  recorded that the sign-in carries no ReadWrite form of it, and otherwise says the next run tries the step again
+  and names the role to give the identity.
+- A CISA SCuBA policy counts as covered only when every check filed under it fails once the policy is broken
+  (2026-11-28). `tests/References.Tests.ps1` breaks each of the 96 covered policies in the demo tenant's evidence,
+  one fixture each under `tests/Fixtures/reference-violations/cisa-scuba/`, and fails on a covered policy without one
+  or on a check that still passes; Maester tests take the same test as their fixtures are added. Where the data is
+  collected the SCuBA baseline now holds the check to the policy through a threshold, and the standard baseline stays
+  where it was (but for a sharing level that SharePoint does not use, which now has no answer): SMS, voice and email
+  one-time passcodes off for every group (AU-001), Hybrid Identity Administrator held to phishing-resistant MFA
+  (CA-003), a block at high user risk and at high sign-in risk (CA-004), a managed device for every app on every
+  platform (CA-005), existing guests at most for SharePoint and OneDrive (CL-001, CL-016), an allow list of domains
+  (CL-004), callers by phone held to the lobby (CL-013), .exe, .cmd and .vbe in the attachment filter (EM-023),
+  eligible administrators judged for accounts synced from AD (ID-003), no user consent (ID-008, verify), only Guest
+  Inviters inviting (ID-020), 12 months of audit retention whatever the licence (PV-001) and the alert on a malicious
+  link click (PV-012, verify). Two new checks read data already collected: phishing-resistant MFA for all users
+  (CA-032, MS.AAD.3.1) and automatic forwarding by remote domain (EM-040, MS.EXO.1.1, from `exo-06-remote-domains`,
+  which no check read before). ID-015, ID-016, AU-003, AU-006, AU-008 and EM-008 judged only part of the policy they
+  were filed under and leave the SCuBA baseline; each of those policies is judged by another check.
+  MS.SECURITYSUITE.3.1 is planned until the sensitive information types in DLP rules are collected. This is the SCuBA
+  item under Known in 0.4.0-alpha. A tenant on the SCuBA baseline can start failing where it passed; catalog
+  2026.12.0 lists each check.
+- A Maester test counts as covered only when the checks filed under it fail with it (2026-11-28). The sixteen tests
+  the second review found weak, and ORCA.107, were each checked against the test; the six kept covered are broken on
+  purpose in the demo tenant's evidence. Two checks now hold the test's bar: CA-001 asks for both legacy client types,
+  Exchange ActiveSync and Other clients, to be blocked for all users and all cloud apps (MT.1009, MT.1010), and EM-007
+  for high-confidence phish to be sent to quarantine as well as held for an admin to release (ORCA.104). ID-029 and
+  EM-007 already failed with MT.1002 and ORCA.107. Those five, and ORCA.124 below, have a violation fixture under
+  `tests/Fixtures/reference-violations/maester/`, and the other covered Maester tests get theirs over the next
+  releases. Twelve are planned, each with a note saying what the check does not judge: MT.1005, MT.1011, MT.1014,
+  MT.1027, MT.1028, MT.1050, MT.1051, EIDSCA.AP04, AP07, AS04 and AV01, and MT.1176. ORCA.124 stays with EM-037:
+  Maester's check passes Dynamic Delivery as EM-037 does, and fails an action such as Allow, as EM-037 does. EM-037
+  judges the built-in protection policy only when it is the one policy there is, which matches ORCA as long as
+  Microsoft keeps that policy at Block (verify). CP-001 is titled "Audit log on, so Copilot interactions are
+  recorded", which is what it judges; it read no retention for Copilot. EM-005 lists each Safe Links, Safe Attachments
+  or Safe Documents setting that is off. Maester coverage goes from 221 to 209 of 613. A tenant can start failing
+  CA-001 or EM-007 under every baseline; catalog 2026.12.0 lists each check.
+- CA-031, risky AI agents blocked, is filed under CISA's MS.AAD.9.1, and the reference lists the four Maester tests
+  whose ids are built at run time (2026-11-28). CA-031 now joins the CISA SCuBA baseline, where a tenant with agent
+  identities and no enabled policy blocking all of them at high risk fails it; SCuBA coverage goes to 97 of 109, the
+  new policy broken on purpose like the others. `build.ps1 -Task MaesterData` adds MT.1024, MT.1033, MT.1034 and
+  MT.1059 from a short list, and stops if a release no longer tags one. MT.1059 is covered by HY-034, which fails an
+  open Defender for Identity health issue as Maester does; the other three are planned, each with a note. Maester
+  coverage goes to 210 of 617. The Active Directory tests that read a figure stay out of scope: Maester's test passes
+  whenever it can read the figure, so no check can fail with it. Where a hybrid check judges the figure, 17 tests
+  (HY-016 for the machine account quota and HY-025 for the password policy among them), the note now names it. The
+  Copilot Studio tests say what they wait for, the agents' records in each environment's Dataverse, which Posture does
+  not read (verify). EM-005 names which of email, Teams and Office apps no policy turns Safe Links on for. Seven Group
+  Policy permission tests (AD-GPOREP-03 to 09) are planned and AD-GPOL-04 out of scope as tidiness, since Maester
+  fails them on any count above zero; the notes on MT.1011, MT.1014, MT.1028, MT.1050 and MT.1051 now say what
+  Maester's code asks.
+- The docs say what the module does where they had fallen behind (2026-11-28). The guide no longer calls the first
+  sign-in the only one and names the others; the footprint and the security review add the Teams module's own
+  sign-in, and the footprint lists every Graph role the scheduled run's identity is granted by its name, three of them
+  (OnPremDirectorySynchronization.Read.All, NetworkAccess.Read.All, BackupRestore-Configuration.Read.All) for the
+  first time. The Purview role group is something an admin makes from the commands the setup script prints, not
+  something the script makes. The architecture page says Global Reader covers Exchange. The security review asks
+  for Reader and Security Reader on Azure, as the grant script and the guide do, and says plainly that the sessions
+  are read-only by what the module calls, so the account should hold a reader role. The report keeps one setting in
+  the browser, the executive view; diagnostics take names out by pattern and are to be read before sending.
+  `baselines/README.md` counts 84 checks mapped to CISA SCuBA. The run preview counts the user list at 500 users a
+  page, the size Graph returns with sign-in activity, so a large tenant's estimate is about a quarter of what it said.
+  A test now holds CLAUDE.md's layout, the footprint's role list and the SCuBA count to the repository.
+- The licence advisor follows Microsoft's pages of 2026-11-28 on five of the six points a review found (2026-11-28);
+  the sixth, which licences Copilot brings SharePoint Advanced Management on, is open (verify): two of Microsoft's
+  pages disagree on Business Premium, and until that is settled any Copilot licence still counts. The Defender Suite and
+  the Purview Suite are offered on Office 365 E3 only beside Enterprise Mobility + Security E3, never on Office 365
+  E3 alone. Agent 365 is offered only on Microsoft 365 E5, Business Premium, or the Defender Suite and Purview Suite
+  together, the prerequisite Microsoft announced for it in July 2026 (verify: two of Microsoft's pages say otherwise).
+  The suites sold without Teams (Microsoft 365 E3, E5 and Business Premium, Office 365 E3 and E5, with their EEA
+  versions) are recognised: a tenant on one gets the E3, E5 or Business Premium licence token, is told what to add
+  to its own suite, and is the only kind of tenant offered a move to another suite without Teams. The 300-seat
+  limit is written down as one limit across Microsoft's Business plans together. The Copilot Studio trial carries
+  its new name in the seat count, and Communications Credits, which come with a purchase of credits, are no longer
+  left out of it. In the data, a base an add-on needs can now be two licences together, which both advisors read.
 
 ## 0.4.0-alpha (2026-11-24)
 

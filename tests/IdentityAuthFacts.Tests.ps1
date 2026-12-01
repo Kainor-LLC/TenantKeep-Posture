@@ -166,11 +166,20 @@ Describe 'Invoke-PostureChecks for identity and auth on the fixture' {
         @{ Id = 'AU-004'; Status = 'fail' }
         @{ Id = 'AU-005'; Status = 'fail' }
         @{ Id = 'AU-006'; Status = 'fail' }
-        @{ Id = 'AU-007'; Status = 'pass' }
+        @{ Id = 'AU-007'; Status = 'notEvaluated' }   # no target set: the profile or a baseline sets one
         @{ Id = 'AU-008'; Status = 'fail' }
         @{ Id = 'AU-009'; Status = 'fail' }
     ) {
         $script:By[$Id].status | Should -Be $Status
+    }
+
+    It 'AU-007 says no target is set, and judges the target the profile sets' {
+        $script:By['AU-007'].reason | Should -Match '^No target set'
+        $script:By['AU-007'].reason | Should -Match '"minPasswordlessCapablePct"'
+        $p = Join-Path $script:Root 'target-profile.json'
+        @{ version = 1; thresholds = @{ minPasswordlessCapablePct = 60 } } | ConvertTo-Json | Set-Content $p
+        $r = Invoke-PostureChecks -Evidence $script:Ev -Domain auth -Profile $p -OutputPath (Join-Path $script:Root 'target') -PassThru
+        ($r.results | Where-Object id -eq 'AU-007').status | Should -Be 'fail' -Because 'half the members are passwordless capable and the target is 60%'
     }
 
     It 'covers the MFA checks when the profile names a third-party MFA vendor' {
@@ -180,5 +189,130 @@ Describe 'Invoke-PostureChecks for identity and auth on the fixture' {
         ($r.results | Where-Object id -eq 'AU-001').status | Should -Be 'coveredBy'
         ($r.results | Where-Object id -eq 'ID-002').status | Should -Be 'notEvaluated'
         ($r.results | Where-Object id -eq 'ID-002').reason | Should -Be 'Requires P2.'
+    }
+}
+
+Describe 'The readings CISA''s baseline sets through thresholds (identity and auth)' {
+    BeforeAll {
+        $script:Folder = {
+            param([string] $Name, [hashtable] $Files)
+            $dir = Join-Path $script:Root "cisa-$Name"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            foreach ($k in $Files.Keys) { ConvertTo-Json -InputObject $Files[$k] -Depth 10 | Set-Content -LiteralPath (Join-Path $dir "$k.json") }
+            $dir
+        }
+        $script:Methods = {
+            param([object[]] $Configs)
+            @{ '02-authentication-methods-policy' = @{ policyMigrationState = 'migrationComplete'; authenticationMethodConfigurations = $Configs } }
+        }
+        $script:IdFacts = { param([string] $Dir, [hashtable] $Thresholds, [string[]] $Licenses = @()) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; T = $Thresholds; L = $Licenses } { $p = Import-PostureProfile; $p['licenses'] = @($L); Get-PostureIdentityFact -Evidence $D -OrgProfile $p -Thresholds $T } }
+        $script:AuFacts = { param([string] $Dir, [hashtable] $Thresholds) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; T = $Thresholds } { Get-PostureAuthFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds $T } }
+    }
+
+    It 'AU-001 passes SMS for one group by default, and fails it, or email codes for anyone, under weakMethodsScope any' {
+        $group = @(@{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = 'g-1'; targetType = 'group' }) }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'disabled'; includeTargets = @() })
+        $dir = & $script:Folder 'au-group' (& $script:Methods $group)
+        (& $script:AuFacts $dir @{}).facts.weakMethodsOff | Should -BeTrue
+        (& $script:AuFacts $dir @{ weakMethodsScope = 'any' }).facts.weakMethodsOff | Should -BeFalse
+        $email = @(@{ id = 'Sms'; state = 'disabled'; includeTargets = @() }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) })
+        $dir = & $script:Folder 'au-email' (& $script:Methods $email)
+        (& $script:AuFacts $dir @{}).facts.weakMethodsOff | Should -BeTrue -Because 'the standard reading does not judge email codes'
+        $f = & $script:AuFacts $dir @{ weakMethodsScope = 'any' }
+        $f.facts.weakMethodsOff | Should -BeFalse
+        $f.facts.emailOtpEnabled | Should -BeTrue
+    }
+
+    It 'AU-001 has no answer under weakMethodsScope any when the policy does not list email codes, or by default when it does not say whom SMS targets' {
+        $dir = & $script:Folder 'au-noemail' (& $script:Methods @(@{ id = 'Sms'; state = 'disabled'; includeTargets = @() }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }))
+        (& $script:AuFacts $dir @{ weakMethodsScope = 'any' }).facts.weakMethodsOff | Should -BeNullOrEmpty
+        $dir = & $script:Folder 'au-notarget' (& $script:Methods @(@{ id = 'Sms'; state = 'enabled' }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'disabled'; includeTargets = @() }))
+        (& $script:AuFacts $dir @{}).facts.weakMethodsOff | Should -BeNullOrEmpty
+        (& $script:AuFacts $dir @{ weakMethodsScope = 'any' }).facts.weakMethodsOff | Should -BeFalse -Because 'SMS is on, whoever it is on for'
+    }
+
+    It 'ID-008 passes low-impact consent by default and only no consent under userConsentAllowed none' {
+        $low = & $script:Folder 'id008-low' @{ '02-authorization-policy' = @{ defaultUserRolePermissions = @{ permissionGrantPoliciesAssigned = @('ManagePermissionGrantsForSelf.microsoft-user-default-low') } } }
+        (& $script:IdFacts $low @{}).facts.userConsentWithinLimit | Should -BeTrue
+        (& $script:IdFacts $low @{ userConsentAllowed = 'none' }).facts.userConsentWithinLimit | Should -BeFalse
+        $none = & $script:Folder 'id008-none' @{ '02-authorization-policy' = @{ defaultUserRolePermissions = @{ permissionGrantPoliciesAssigned = @() } } }
+        (& $script:IdFacts $none @{ userConsentAllowed = 'none' }).facts.userConsentWithinLimit | Should -BeTrue
+        $unsaid = & $script:Folder 'id008-unsaid' @{ '02-authorization-policy' = @{ defaultUserRolePermissions = @{ allowedToCreateApps = $false } } }
+        (& $script:IdFacts $unsaid @{ userConsentAllowed = 'none' }).facts.userConsentWithinLimit | Should -BeNullOrEmpty
+    }
+
+    It 'ID-020 fails every member inviting only under guestInviters guestInviters, and has no answer when the policy does not say' {
+        $members = & $script:Folder 'id020-members' @{ '02-authorization-policy' = @{ allowInvitesFrom = 'adminsGuestInvitersAndAllMembers' } }
+        (& $script:IdFacts $members @{}).facts.guestInvitesTooOpen | Should -BeFalse
+        (& $script:IdFacts $members @{ guestInviters = 'guestInviters' }).facts.guestInvitesTooOpen | Should -BeTrue
+        $inviters = & $script:Folder 'id020-inviters' @{ '02-authorization-policy' = @{ allowInvitesFrom = 'adminsAndGuestInviters' } }
+        (& $script:IdFacts $inviters @{ guestInviters = 'guestInviters' }).facts.guestInvitesTooOpen | Should -BeFalse
+        $unsaid = & $script:Folder 'id020-unsaid' @{ '02-authorization-policy' = @{ guestUserRoleId = '10dae51f-b6af-4016-8d66-8c2a99b929b3' } }
+        (& $script:IdFacts $unsaid @{ guestInviters = 'guestInviters' }).facts.guestInvitesTooOpen | Should -BeNullOrEmpty
+    }
+
+    It 'ID-003 counts a synced account eligible for a role only under syncedAdminScope all, and has no answer when its row does not say' {
+        $ga = '62e90394-69f5-4237-9190-012177145e10'
+        $active = @(@{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; PrincipalType = 'user'; PrincipalName = 'Cloud Admin'; PrincipalUpn = 'cloud@contoso.example'; PrincipalSynced = $false; PrincipalId = 'u-1' })
+        $eligible = @(@{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Eligible'; PrincipalType = 'user'; PrincipalName = 'Synced Admin'; PrincipalUpn = 'synced@contoso.example'; PrincipalSynced = $true; PrincipalId = 'u-2' })
+        $holders = @(
+            @{ UserId = 'u-1'; UserPrincipalName = 'cloud@contoso.example'; DisplayName = 'Cloud Admin'; AccountEnabled = $true; Synced = $false; Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; Held = 'Direct'; GroupId = $null; GroupName = $null; Membership = '' }
+            @{ UserId = 'u-2'; UserPrincipalName = 'synced@contoso.example'; DisplayName = 'Synced Admin'; AccountEnabled = $true; Synced = $true; Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Eligible'; Held = 'Eligible'; GroupId = $null; GroupName = $null; Membership = '' }
+        )
+        $files = @{ '04-role-assignments-active' = $active; '04-role-assignments-pim-eligible' = $eligible; '04-role-holders' = $holders; '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() } }
+        $dir = & $script:Folder 'id003' $files
+        (& $script:IdFacts $dir @{}).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'the standard reading judges who holds a role today'
+        $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 1
+        $f.affected.adminsSyncedFromOnPrem[0].name | Should -Be 'Synced Admin: Global Administrator'
+        $holders[1].Remove('Synced'); $files['04-role-holders'] = $holders; $eligible[0].Remove('PrincipalSynced'); $files['04-role-assignments-pim-eligible'] = $eligible
+        $dir = & $script:Folder 'id003-unsaid' $files
+        $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
+        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+    }
+
+    It 'ID-003 under syncedAdminScope all has no answer when the eligible holders were not read, and fails on a synced holder it did see' {
+        $ga = '62e90394-69f5-4237-9190-012177145e10'
+        $person = { param([string] $Id, [string] $Upn, [bool] $Synced) @{ UserId = $Id; UserPrincipalName = $Upn; DisplayName = $Upn; AccountEnabled = $true; Synced = $Synced; Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; Held = 'Direct'; GroupId = $null; GroupName = $null; Membership = '' } }
+        $row = { param([string] $Id, [string] $Upn, [bool] $Synced) @{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; PrincipalType = 'user'; PrincipalName = $Upn; PrincipalUpn = $Upn; PrincipalSynced = $Synced; PrincipalId = $Id } }
+        $base = @{ '04-role-assignments-active' = @(& $row 'u-1' 'cloud@contoso.example' $false); '04-role-holders' = @(& $person 'u-1' 'cloud@contoso.example' $false); '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() } }
+
+        # The eligible assignments not collected at all.
+        $dir = & $script:Folder 'id003-noeligible' $base
+        (& $script:IdFacts $dir @{}).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'the standard reading asks only about who holds a role today'
+        $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
+        $f.notEvaluated['ID-003'] | Should -Match '04-role-assignments-pim-eligible.json was not collected'
+        $seen = $base.Clone(); $seen['04-role-assignments-active'] = @(& $row 'u-1' 'cloud@contoso.example' $true); $seen['04-role-holders'] = @(& $person 'u-1' 'cloud@contoso.example' $true)
+        $f = & $script:IdFacts (& $script:Folder 'id003-noeligible-synced' $seen) @{ syncedAdminScope = 'all' }
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 1
+        $f.notEvaluated.Contains('ID-003') | Should -BeFalse
+        $f.notes['ID-003'] | Should -Match 'not collected'
+
+        # The collection fell back to plain role assignments: the eligible list is empty because it was not read.
+        $fallback = $base.Clone(); $fallback['04-role-assignments-pim-eligible'] = @(); $fallback['04-role-assignments-summary'] = @{ source = 'roleAssignments'; active = 1; eligible = 0 }
+        $dir = & $script:Folder 'id003-fallback' $fallback
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'all' } @('P1', 'P2')).notEvaluated['ID-003'] | Should -Match 'PIM was refused.*has Entra ID P2'
+        $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' } @('P1')
+        $f.notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'without P2 nobody is eligible, so the empty list is the whole answer'
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 0
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'neither the profile''s licences nor the run''s subscriptions say'
+        $withSkus = $fallback.Clone(); $withSkus['01-subscribed-skus'] = @(@{ skuPartNumber = 'EMSPREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-skus' $withSkus) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'has Entra ID P2'
+        # Entra ID Governance carries PIM as well as P2 does, and the run's own subscriptions count beside the profile.
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'all' } @('P1', 'Governance')).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance'
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'all' } @('P1', 'EntraSuite')).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance'
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-skus-p1' $withSkus) @{ syncedAdminScope = 'all' } @('P1')).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance' -Because 'a profile without P2 does not outweigh subscriptions that carry it'
+        $governanceSkus = $fallback.Clone(); $governanceSkus['01-subscribed-skus'] = @(@{ skuPartNumber = 'Microsoft_Entra_ID_Governance'; servicePlans = @(@{ servicePlanName = 'Entra_Identity_Governance' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-gov' $governanceSkus) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance'
+        $p1Skus = $fallback.Clone(); $p1Skus['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-p1skus' $p1Skus) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'subscriptions read whole without P2 or Governance say nobody can be eligible'
+
+        # An empty eligible list with no summary, or a summary that does not say its source, was not shown to be read.
+        $noSummary = $fallback.Clone(); $noSummary.Remove('04-role-assignments-summary')
+        (& $script:IdFacts (& $script:Folder 'id003-nosummary' $noSummary) @{ syncedAdminScope = 'all' } @('P2')).notEvaluated['ID-003'] | Should -Match 'does not say it was read from PIM'
+        $noSource = $fallback.Clone(); $noSource['04-role-assignments-summary'] = @{ active = 1; eligible = 0 }
+        (& $script:IdFacts (& $script:Folder 'id003-nosource' $noSource) @{ syncedAdminScope = 'all' } @('P2')).notEvaluated['ID-003'] | Should -Match 'does not say it was read from PIM'
+
+        $pim = $fallback.Clone(); $pim['04-role-assignments-summary'] = @{ source = 'pim'; active = 1; eligible = 0 }
+        (& $script:IdFacts (& $script:Folder 'id003-pim-empty' $pim) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'PIM was read and nobody is eligible'
     }
 }

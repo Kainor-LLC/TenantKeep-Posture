@@ -1,0 +1,26 @@
+{
+  "item": "MS.SECURITYSUITE.3.2v1",
+  "breaks": "The enforced DLP policy no longer reaches Teams.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        {
+          "Name": "U.S. Financial Data"
+        },
+        "TeamsLocation"
+      ],
+      "set": []
+    },
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        {
+          "Name": "U.S. Financial Data"
+        },
+        "Workload"
+      ],
+      "set": "Exchange, SharePoint, OneDriveForBusiness, EndpointDevices"
+    }
+  ]
+}

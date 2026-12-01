@@ -111,3 +111,41 @@ Describe 'Who manages the Windows fleet' {
         $html | Should -Match 'Co-management Workloads'
     }
 }
+
+Describe 'Targets the organisation chooses (DEV-001, DEV-003, DEV-004, DEV-014)' {
+    BeforeAll {
+        # Defaults of 0 or 100 passed every tenant: compliance of 0% and no Linux machine at all met them. The catalog
+        # leaves these targets unset, so a check has no answer until the profile or a baseline sets one.
+        $script:TargetRun = {
+            param([string] $Dir, [hashtable] $Thresholds)
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $pf = Join-Path $Dir 'profile.json'
+            @{ version = 1; identityModel = 'hybrid-connect'; platforms = @('windows', 'linux'); licenses = @('Intune', 'P1'); thresholds = $(if ($Thresholds) { $Thresholds } else { @{} }) } | ConvertTo-Json -Depth 5 | Set-Content $pf
+            $r = Invoke-PostureChecks -Evidence $Dir -Domain devices -ProfilePath $pf -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        }
+        $script:TargetDir = Join-Path $TestDrive 'targets'
+        & $script:Write $script:TargetDir '08-entra-devices' $script:Entra
+        & $script:Write $script:TargetDir '09-intune-managed-devices' $script:Managed
+        & $script:Write $script:TargetDir '09-autopilot-devices' @()
+    }
+
+    It '<Id> has no answer while no target is set, and says how to set one' -ForEach @(
+        @{ Id = 'DEV-001'; Key = 'minCompliancePct' }
+        @{ Id = 'DEV-003'; Key = 'maxHybridJoinedPct' }
+        @{ Id = 'DEV-004'; Key = 'minAutopilotPct' }
+        @{ Id = 'DEV-014'; Key = 'minLinuxDevices' }
+    ) {
+        $r = (& $script:TargetRun $script:TargetDir $null)[$Id]
+        $r.status | Should -Be 'notEvaluated' -Because ($r.reason)
+        $r.reason | Should -Match '^No target set'
+        $r.reason | Should -Match ([regex]::Escape("""$Key"""))
+    }
+
+    It 'judges each against the target the profile sets' {
+        $by = & $script:TargetRun $script:TargetDir @{ minCompliancePct = 50; maxHybridJoinedPct = 50; minAutopilotPct = 10; minLinuxDevices = 1 }
+        $by['DEV-003'].status | Should -Be 'fail' -Because 'every Entra device here is hybrid joined'
+        $by['DEV-004'].status | Should -Be 'fail' -Because 'no Windows device came through Autopilot'
+        $by['DEV-014'].status | Should -Be 'fail' -Because 'no Linux device is enrolled'
+        $by['DEV-001'].status | Should -BeIn @('pass', 'fail') -Because ($by['DEV-001'].reason)
+    }
+}

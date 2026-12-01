@@ -1,0 +1,14 @@
+{
+  "item": "MS.SECURITYSUITE.2.1v1",
+  "breaks": "User impersonation protection names nobody to protect.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-antiphish.json",
+      "path": [
+        0,
+        "TargetedUsersToProtect"
+      ],
+      "set": []
+    }
+  ]
+}

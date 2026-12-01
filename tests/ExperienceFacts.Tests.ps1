@@ -148,3 +148,67 @@ Describe 'More user experience checks' {
         $script:By['UX-020'].observed['profileCompletePct'] | Should -Be 50
     }
 }
+
+Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
+    BeforeAll {
+        $script:Nothing = {
+            param([hashtable] $Files)
+            $d = Join-Path $script:Root "none-$([guid]::NewGuid().ToString('n'))"
+            # The domain answers only with some Entra or Intune evidence beside the file judged.
+            & $script:Write $d '09-intune-policy-settings' @()
+            foreach ($k in $Files.Keys) { & $script:Write $d $k $Files[$k] }
+            $pf = Join-Path $d 'profile.json'
+            @{ version = 1; platforms = @('windows', 'iOS', 'android'); licenses = @('Intune', 'P1'); thirdParty = @{ mdm = 'none' } } | ConvertTo-Json -Depth 4 | Set-Content $pf
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $r = Invoke-PostureChecks -Evidence $d -Domain experience -ProfilePath $pf -PassThru
+            $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        }
+    }
+
+    It 'UX-017 is not applicable when Intune has no Windows update ring' {
+        $r = (& $script:Nothing @{ '09-intune-config-profile-settings' = @(@{ PolicyId = 'p1'; PolicyName = 'Wi-Fi'; Type = 'windows10GeneralConfiguration'; Setting = 'wifiBlocked'; Value = $false }) })['UX-017']
+        $r.status | Should -Be 'notApplicable' -Because 'no ring has no grace period to give'
+        $r.reason | Should -Match 'update ring'
+        (& $script:Nothing @{ '09-intune-config-profile-settings' = @() })['UX-017'].status | Should -Be 'notApplicable'
+    }
+
+    It 'UX-018 is not applicable when no app protection policy for phones is assigned' {
+        $r = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'Draft'; Type = 'iosManagedAppProtection'; IsAssigned = $false; PinRequired = $true; FingerprintBlocked = $true; FaceIdBlocked = $true }) })['UX-018']
+        $r.status | Should -Be 'notApplicable' -Because 'with no policy assigned there is no PIN to unlock with biometrics'
+        $r.reason | Should -Match 'app protection policy'
+        (& $script:Nothing @{ '09-intune-app-protection-policies' = @() })['UX-018'].status | Should -Be 'notApplicable'
+    }
+
+    It 'UX-017 and UX-018 have no answer, not "not applicable", when the files were read in part' {
+        # The journal says the step wrote both files and then failed: the ring or the policy may be in what was not read.
+        $d = Join-Path $script:Root "partial-$([guid]::NewGuid().ToString('n'))"
+        & $script:Write $d '09-intune-policy-settings' @()
+        & $script:Write $d '09-intune-config-profile-settings' @(@{ PolicyId = 'p1'; PolicyName = 'Wi-Fi'; Type = 'windows10GeneralConfiguration'; Setting = 'wifiBlocked'; Value = $false })
+        & $script:Write $d '09-intune-app-protection-policies' @()
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $d } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Intune'; step = 'Profiles' }
+            @{ kind = 'file'; name = '09-intune-config-profile-settings'; rows = 1; bytes = 100; collector = 'Intune'; step = 'Profiles' }
+            @{ kind = 'file'; name = '09-intune-app-protection-policies'; rows = 0; bytes = 2; collector = 'Intune'; step = 'Profiles' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Intune'; step = 'Profiles'; cause = 'permission'; message = 'Some profiles could not be read: 403 Forbidden.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        $pf = Join-Path $d 'profile.json'
+        @{ version = 1; platforms = @('windows', 'iOS', 'android'); licenses = @('Intune', 'P1'); thirdParty = @{ mdm = 'none' } } | ConvertTo-Json -Depth 4 | Set-Content $pf
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $d -Domain experience -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }
+        foreach ($id in 'UX-017', 'UX-018') {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: what was not read may hold it"
+            $by[$id].reason | Should -Match '^Read in part' -Because $id
+        }
+    }
+
+    It 'UX-018 has no answer when a policy does not say whether it is assigned, or what kind it is' {
+        $silent = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true; FaceIdBlocked = $true }) })['UX-018']
+        $silent.status | Should -Be 'notEvaluated' -Because 'the policy could be the one assigned'
+        $kindless = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'Phones'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $true; FaceIdBlocked = $true }) })['UX-018']
+        $kindless.status | Should -Be 'notEvaluated' -Because 'a policy that does not say its kind could be for phones'
+        $mixed = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $false }, @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true }) })['UX-018']
+        $mixed.status | Should -Be 'notEvaluated' -Because 'the policy that does not say whether it is assigned could block biometrics'
+    }
+}

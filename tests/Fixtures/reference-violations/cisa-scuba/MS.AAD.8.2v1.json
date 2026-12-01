@@ -1,0 +1,13 @@
+{
+  "item": "MS.AAD.8.2v1",
+  "breaks": "Every member may invite guests, not only Guest Inviters.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "allowInvitesFrom"
+      ],
+      "set": "adminsGuestInvitersAndAllMembers"
+    }
+  ]
+}

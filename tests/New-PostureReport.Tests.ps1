@@ -378,3 +378,20 @@ Describe 'Framework baselines and the crosswalk' {
     }
 }
 
+
+Describe 'A threshold the organisation has not set, in the printed report' {
+    It 'says "not set" in report.html and report.md, as the drawer does' {
+        # No profile: CA-015 is judged with no naming pattern, and fails on the sample snapshot's free text names.
+        $out = Join-Path $script:Root 'unset'
+        $r = New-PostureReport -Evidence $script:Ev -OutputPath $out -PassThru
+        $ca015 = @($r.Report.results | Where-Object id -eq 'CA-015')[0]
+        $ca015.status | Should -Be 'fail' -Because ($ca015.reason)
+        $ca015.thresholds.Contains('namePattern') | Should -BeTrue
+        $ca015.thresholds['namePattern'] | Should -BeNullOrEmpty
+        $html = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' })
+        $md = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.md' })
+        $html | Should -Match 'Policy name pattern: not set'
+        $html | Should -Not -Match 'Policy name pattern: none'
+        $md | Should -Match 'Policy name pattern: not set'
+    }
+}

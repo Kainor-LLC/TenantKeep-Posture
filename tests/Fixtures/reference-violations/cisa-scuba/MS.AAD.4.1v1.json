@@ -1,0 +1,16 @@
+{
+  "item": "MS.AAD.4.1v1",
+  "breaks": "The audit log goes to the security operations workspace and the sign-in logs do not.",
+  "edits": [
+    {
+      "file": "evidence/az-09-entra-diagnostic-settings.json",
+      "path": [
+        0,
+        "Categories"
+      ],
+      "set": [
+        "AuditLogs"
+      ]
+    }
+  ]
+}
