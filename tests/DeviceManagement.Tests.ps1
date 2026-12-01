@@ -149,3 +149,251 @@ Describe 'Targets the organisation chooses (DEV-001, DEV-003, DEV-004, DEV-014)'
         $by['DEV-001'].status | Should -BeIn @('pass', 'fail') -Because ($by['DEV-001'].reason)
     }
 }
+
+Describe 'A policy of each kind, assigned, for each platform in scope (DEV-028 to DEV-030, DEV-032, DEV-036, DEV-037)' {
+    # Microsoft's Zero Trust Assessment asks, per platform, for an assigned compliance policy of that platform's own
+    # kind, enrollment notifications, and Defender for Endpoint onboarding Android. A platform the profile leaves out
+    # is not applicable, never a pass.
+    BeforeAll {
+        $script:KindRun = {
+            param([string] $Dir, [string[]] $Platforms = @('windows', 'macOS', 'iOS', 'android'), [string] $Byod = 'mdm')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $pf = Join-Path $Dir 'profile.json'
+            @{ version = 1; identityModel = 'cloud-only'; platforms = $Platforms; byod = $Byod; licenses = @('Intune', 'P1', 'MDE2') } | ConvertTo-Json -Depth 5 | Set-Content $pf
+            $r = Invoke-PostureChecks -Evidence $Dir -Domain devices -ProfilePath $pf -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        }
+        $script:Cp = {
+            param([string] $Type, [int] $Assignments = 1)
+            @{ Id = "cp-$Type"; DisplayName = $Type; Type = $Type; Assignments = $Assignments; DeviceThreatProtectionEnabled = $false; DeviceThreatProtectionRequiredSecurityLevel = 'unavailable' }
+        }
+        $script:AllKinds = @('windows10CompliancePolicy', 'macOSCompliancePolicy', 'iosCompliancePolicy', 'androidWorkProfileCompliancePolicy')
+        $script:Mde = @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; WindowsEnabled = $true; MacEnabled = $true; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
+        $script:Notify = @{ Id = 'notify'; DisplayName = 'Enrollment notification'; Type = 'deviceEnrollmentNotificationConfiguration'; Priority = 1; Assignments = 1 }
+        $script:KindDir = {
+            param([string] $Name, $Policies, $Mde, $Enrollment)
+            $d = Join-Path $TestDrive $Name
+            & $script:Write $d '08-entra-devices' @()
+            & $script:Write $d '09-intune-managed-devices' @()
+            & $script:Write $d '09-intune-compliance-policies' @($Policies)
+            & $script:Write $d '09-intune-mde-connector' @($Mde)
+            & $script:Write $d '09-intune-enrollment-restrictions' @($Enrollment)
+            $d
+        }
+        $script:AllPolicies = { @($script:AllKinds | ForEach-Object { & $script:Cp $_ }) }
+        $script:Ids = @('DEV-028', 'DEV-029', 'DEV-030', 'DEV-032', 'DEV-036', 'DEV-037')
+    }
+
+    It 'passes every one when each kind is there and assigned' {
+        $d = & $script:KindDir 'kinds-all' (& $script:AllPolicies) $script:Mde $script:Notify
+        $by = & $script:KindRun $d
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'pass' -Because "$id`: $($by[$id].reason)" }
+    }
+
+    It 'fails <Id> when <What>' -ForEach @(
+        @{ Id = 'DEV-028'; What = 'the Windows policy is assigned to nobody'; Drop = ''; Unassign = 'windows10CompliancePolicy'; Add = '' }
+        @{ Id = 'DEV-028'; What = 'the only Windows policy is for Windows 8.1'; Drop = 'windows10CompliancePolicy'; Unassign = ''; Add = 'windows81CompliancePolicy' }
+        @{ Id = 'DEV-028'; What = 'the only Windows policy has the type windows11CompliancePolicy, which the list does not name'; Drop = 'windows10CompliancePolicy'; Unassign = ''; Add = 'windows11CompliancePolicy' }
+        @{ Id = 'DEV-029'; What = 'there is no macOS policy'; Drop = 'macOSCompliancePolicy'; Unassign = ''; Add = '' }
+        @{ Id = 'DEV-030'; What = 'there is no iOS policy'; Drop = 'iosCompliancePolicy'; Unassign = ''; Add = '' }
+        @{ Id = 'DEV-030'; What = 'the only iOS policy has the type iosDeviceCompliancePolicy, which the list does not name'; Drop = 'iosCompliancePolicy'; Unassign = ''; Add = 'iosDeviceCompliancePolicy' }
+        @{ Id = 'DEV-032'; What = 'the only Android policy is for device administrator'; Drop = 'androidWorkProfileCompliancePolicy'; Unassign = ''; Add = 'androidCompliancePolicy' }
+    ) {
+        $kinds = @($script:AllKinds | Where-Object { $_ -ne $Drop } | ForEach-Object { & $script:Cp $_ $(if ($_ -eq $Unassign) { 0 } else { 1 }) })
+        if ($Add) { $kinds += & $script:Cp $Add }
+        $d = & $script:KindDir "kinds-$Id-$($Drop)$($Unassign)$($Add)" $kinds $script:Mde $script:Notify
+        $by = & $script:KindRun $d
+        $by[$Id].status | Should -Be 'fail' -Because $by[$Id].reason
+        foreach ($other in @($script:Ids | Where-Object { $_ -ne $Id })) { $by[$other].status | Should -Be 'pass' -Because "$other`: $($by[$other].reason)" }
+    }
+
+    It 'fails DEV-036 with no enrollment notification assigned, and DEV-037 with Android onboarding off' {
+        $off = $script:Mde.Clone(); $off.AndroidEnabled = $false
+        $quiet = $script:Notify.Clone(); $quiet.Assignments = 0
+        $d = & $script:KindDir 'notify-mde' (& $script:AllPolicies) $off $quiet
+        $by = & $script:KindRun $d
+        $by['DEV-036'].status | Should -Be 'fail' -Because $by['DEV-036'].reason
+        $by['DEV-037'].status | Should -Be 'fail' -Because $by['DEV-037'].reason
+        $by['DEV-012'].status | Should -Be 'pass' -Because 'Windows and macOS onboarding is on, which is what DEV-012 asks'
+    }
+
+    It 'fails DEV-037 when the Defender connector is only available, not enabled' {
+        $avail = $script:Mde.Clone(); $avail.PartnerState = 'available'
+        $d = & $script:KindDir 'mde-available' (& $script:AllPolicies) $avail $script:Notify
+        (& $script:KindRun $d)['DEV-037'].status | Should -Be 'fail'
+    }
+
+    It 'is not applicable for a platform the profile leaves out, and the work profile check needs BYOD on MDM' {
+        $d = & $script:KindDir 'kinds-windows-only' @() $script:Mde $script:Notify
+        $by = & $script:KindRun $d @('windows') 'mam'
+        foreach ($id in 'DEV-029', 'DEV-030', 'DEV-032', 'DEV-037') { $by[$id].status | Should -Be 'notApplicable' -Because "$id`: $($by[$id].reason)" }
+        $by['DEV-028'].status | Should -Be 'fail'
+        $by = & $script:KindRun $d @('android') 'mam'
+        $by['DEV-032'].status | Should -Be 'notApplicable'
+        $by = & $script:KindRun $d @('android') 'mdm'
+        $by['DEV-032'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer for DEV-037 when the connector row does not say its id, and fails when no row is Defender''s' {
+        $noId = $script:Mde.Clone(); $noId.Remove('Id')
+        $d = & $script:KindDir 'mde-no-id' (& $script:AllPolicies) $noId $script:Notify
+        $r = (& $script:KindRun $d)['DEV-037']
+        $r.status | Should -Be 'notEvaluated' -Because 'a row with no id could be the Defender connector'
+        $other = $script:Mde.Clone(); $other.Id = 'another-partner'
+        $d = & $script:KindDir 'mde-other' (& $script:AllPolicies) $other $script:Notify
+        (& $script:KindRun $d)['DEV-037'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer when a row does not say its kind or how often it is assigned' {
+        $d = & $script:KindDir 'kinds-vague' @(@{ Id = 'x'; DisplayName = 'x' }) @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled' } @(@{ Id = 'n'; DisplayName = 'n' })
+        $by = & $script:KindRun $d
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id`: $($by[$id].reason)" }
+    }
+
+    It 'has no answer when a row''s kind is empty, as the collector writes it when Graph sends no @odata.type' {
+        # No macOS policy, and one row of no known kind: that row could be the macOS policy.
+        $kinds = @($script:AllKinds | Where-Object { $_ -ne 'macOSCompliancePolicy' } | ForEach-Object { & $script:Cp $_ })
+        $kinds += & $script:Cp ''
+        $quiet = $script:Notify.Clone(); $quiet.Assignments = 0
+        $blank = @{ Id = 'blank'; DisplayName = 'blank'; Type = ''; Priority = 2; Assignments = 1 }
+        $d = & $script:KindDir 'kinds-empty-type' $kinds $script:Mde @($quiet, $blank)
+        $by = & $script:KindRun $d
+        $by['DEV-029'].status | Should -Be 'notEvaluated' -Because $by['DEV-029'].reason
+        $by['DEV-036'].status | Should -Be 'notEvaluated' -Because "an enrollment row of no kind could be the notification: $($by['DEV-036'].reason)"
+        $by['DEV-028'].status | Should -Be 'pass' -Because 'a Windows policy found is an answer whatever the other rows say'
+    }
+
+    It 'has no answer when the list holds a null row, never a fail' {
+        $kinds = @($script:AllKinds | Where-Object { $_ -ne 'macOSCompliancePolicy' } | ForEach-Object { & $script:Cp $_ })
+        $kinds += $null
+        $quiet = $script:Notify.Clone(); $quiet.Assignments = 0
+        $d = & $script:KindDir 'kinds-null-row' $kinds $script:Mde @($quiet, $null)
+        $by = & $script:KindRun $d
+        $by['DEV-029'].status | Should -Be 'notEvaluated' -Because "a null row could be the macOS policy: $($by['DEV-029'].reason)"
+        $by['DEV-036'].status | Should -Be 'notEvaluated' -Because "a null row could be the notification: $($by['DEV-036'].reason)"
+        $by['DEV-030'].status | Should -Be 'pass' -Because $by['DEV-030'].reason
+    }
+
+    It 'has no answer for DEV-037 when the connector list holds a null row and no row is Defender''s, never a fail' {
+        $other = $script:Mde.Clone(); $other.Id = 'another-partner'
+        $d = & $script:KindDir 'mde-null-row' (& $script:AllPolicies) @($other, $null) $script:Notify
+        $r = (& $script:KindRun $d)['DEV-037']
+        $r.status | Should -Be 'notEvaluated' -Because "a null row could be the Defender connector: $($r.reason)"
+        $d = & $script:KindDir 'mde-null-row-found' (& $script:AllPolicies) @($script:Mde, $null) $script:Notify
+        (& $script:KindRun $d)['DEV-037'].status | Should -Be 'pass' -Because 'the Defender connector found is an answer whatever the other rows say'
+    }
+}
+
+Describe 'Intune tenant settings Maester reads (DEV-038 to DEV-040)' {
+    # DEV-038: the managed Google Play binding bound and validated, its last app sync a success at most a day before
+    # the read (Maester's MT.1095); not applicable when Android Enterprise is not bound. DEV-039: the MDM authority is
+    # Intune (MT.1105). DEV-040: a macOS Automated Device Enrollment profile creates a local administrator and sets
+    # a password rotation period, as MT.1217 asks (filed out of scope: Maester also fails a tenant without Macs).
+    BeforeAll {
+        $script:TenantRun = {
+            param([string] $Dir, [string[]] $Platforms = @('windows', 'macOS', 'iOS', 'android'))
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $pf = Join-Path $Dir 'profile.json'
+            @{ version = 1; identityModel = 'cloud-only'; platforms = $Platforms; byod = 'mam'; licenses = @('Intune', 'P1') } | ConvertTo-Json -Depth 5 | Set-Content $pf
+            $r = Invoke-PostureChecks -Evidence $Dir -Domain devices -ProfilePath $pf -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        }
+        $script:Android = @{ NotFound = $false; BindStatus = 'boundAndValidated'; LastAppSyncStatus = 'success'; LastAppSyncDateTime = '2026-11-29T20:00:00Z'; DaysSinceLastAppSync = 0 }
+        $script:MacLaps = @{ TokenName = 'ABM'; Id = 'p1'; DisplayName = 'Macs'; Type = 'depMacOSEnrollmentProfile'; IsDefault = $true; HasAdminAccount = $true; HasPasswordRotation = $true; AutoRotationPeriodInDays = 30; RotateOnRetrieval = $true }
+        $script:IosProfile = @{ TokenName = 'ABM'; Id = 'p2'; DisplayName = 'iPhones'; Type = 'depIOSEnrollmentProfile'; IsDefault = $true }
+        $script:TenantDir = {
+            param([string] $Name, $Android = $script:Android, $Authority = @{ MobileDeviceManagementAuthority = 'intune' }, $Profiles = @($script:MacLaps, $script:IosProfile))
+            $d = Join-Path $TestDrive $Name
+            & $script:Write $d '08-entra-devices' @()
+            & $script:Write $d '09-intune-managed-devices' @()
+            & $script:Write $d '09-android-enterprise' $Android
+            & $script:Write $d '09-intune-mdm-authority' $Authority
+            & $script:Write $d '09-apple-ade-profiles' @($Profiles)
+            $d
+        }
+        $script:TenantIds = @('DEV-038', 'DEV-039', 'DEV-040')
+    }
+
+    It 'passes each when the binding is healthy, Intune is the authority, and the Mac profile rotates its admin password' {
+        $by = & $script:TenantRun (& $script:TenantDir 'tenant-good')
+        foreach ($id in $script:TenantIds) { $by[$id].status | Should -Be 'pass' -Because "$id`: $($by[$id].reason)" }
+    }
+
+    It 'fails DEV-038 when <What>' -ForEach @(
+        @{ What = 'the binding is bound but not validated'; Key = 'BindStatus'; Value = 'bound' }
+        @{ What = 'the last app sync did not succeed'; Key = 'LastAppSyncStatus'; Value = 'credentialsNotValid' }
+        @{ What = 'the last app sync was two days before the read'; Key = 'DaysSinceLastAppSync'; Value = 2 }
+    ) {
+        $a = $script:Android.Clone(); $a[$Key] = $Value
+        $by = & $script:TenantRun (& $script:TenantDir "android-$Key" -Android $a)
+        $by['DEV-038'].status | Should -Be 'fail' -Because $by['DEV-038'].reason
+    }
+
+    It 'passes DEV-038 a day after the last sync, as Maester does' {
+        $a = $script:Android.Clone(); $a.DaysSinceLastAppSync = 1
+        (& $script:TenantRun (& $script:TenantDir 'android-one-day' -Android $a))['DEV-038'].status | Should -Be 'pass'
+    }
+
+    It 'is not applicable for DEV-038 when Android Enterprise is not bound, or Intune has no managed Google Play account' {
+        $by = & $script:TenantRun (& $script:TenantDir 'android-not-bound' -Android @{ NotFound = $false; BindStatus = 'notBound'; LastAppSyncStatus = 'success'; DaysSinceLastAppSync = $null })
+        $by['DEV-038'].status | Should -Be 'notApplicable' -Because $by['DEV-038'].reason
+        $by = & $script:TenantRun (& $script:TenantDir 'android-none' -Android @{ NotFound = $true })
+        $by['DEV-038'].status | Should -Be 'notApplicable' -Because $by['DEV-038'].reason
+    }
+
+    It 'has no answer for DEV-038 when the file does not say whether there is a binding, or its bind status, or a validated binding never synced' {
+        $by = & $script:TenantRun (& $script:TenantDir 'android-vague' -Android @{ NotFound = $false; LastAppSyncStatus = 'success'; DaysSinceLastAppSync = 0 })
+        $by['DEV-038'].status | Should -Be 'notEvaluated' -Because $by['DEV-038'].reason
+        $a = $script:Android.Clone(); $a.Remove('NotFound')
+        (& $script:TenantRun (& $script:TenantDir 'android-no-notfound' -Android $a))['DEV-038'].status | Should -Be 'notEvaluated'
+        $a = $script:Android.Clone(); $a.LastAppSyncDateTime = $null; $a.DaysSinceLastAppSync = $null
+        (& $script:TenantRun (& $script:TenantDir 'android-never' -Android $a))['DEV-038'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'fails DEV-039 for an authority of <Authority>, and has no answer when the file does not say it' -ForEach @(
+        @{ Authority = 'unknown' }, @{ Authority = 'office365' }, @{ Authority = 'sccm' }
+    ) {
+        $by = & $script:TenantRun (& $script:TenantDir "mdm-$Authority" -Authority @{ MobileDeviceManagementAuthority = $Authority })
+        $by['DEV-039'].status | Should -Be 'fail' -Because $by['DEV-039'].reason
+        $by = & $script:TenantRun (& $script:TenantDir "mdm-vague-$Authority" -Authority @{})
+        $by['DEV-039'].status | Should -Be 'notEvaluated' -Because $by['DEV-039'].reason
+    }
+
+    It 'fails DEV-040 when <What>' -ForEach @(
+        @{ What = 'there is no Automated Device Enrollment profile at all'; Case = 'none' }
+        @{ What = 'only an iOS profile is there'; Case = 'ios' }
+        @{ What = 'the macOS profile has no local administrator'; Case = 'noadmin' }
+        @{ What = 'the macOS profile''s administrator has no password rotation'; Case = 'static' }
+    ) {
+        $profiles = switch ($Case) {
+            'none' { @() }
+            'ios' { @($script:IosProfile) }
+            'noadmin' { $p = $script:MacLaps.Clone(); $p.HasAdminAccount = $false; $p.HasPasswordRotation = $false; $p.Remove('AutoRotationPeriodInDays'); $p.Remove('RotateOnRetrieval'); @($p) }
+            'static' { $p = $script:MacLaps.Clone(); $p.HasPasswordRotation = $false; $p.Remove('AutoRotationPeriodInDays'); $p.Remove('RotateOnRetrieval'); @($p) }
+        }
+        $by = & $script:TenantRun (& $script:TenantDir "mac-$Case" -Profiles $profiles)
+        $by['DEV-040'].status | Should -Be 'fail' -Because $by['DEV-040'].reason
+    }
+
+    It 'passes DEV-040 when one Mac profile rotates, whatever another does, as Maester does' {
+        $p = $script:MacLaps.Clone(); $p.Id = 'p3'; $p.DisplayName = 'Lab Macs'; $p.IsDefault = $false; $p.HasPasswordRotation = $false
+        (& $script:TenantRun (& $script:TenantDir 'mac-mixed' -Profiles @($script:MacLaps, $p)))['DEV-040'].status | Should -Be 'pass'
+        $q = $script:MacLaps.Clone(); $q.Id = 'p4'; $q.Remove('HasAdminAccount')
+        (& $script:TenantRun (& $script:TenantDir 'mac-one-vague' -Profiles @($script:MacLaps, $q)))['DEV-040'].status | Should -Be 'pass' -Because 'one profile found is an answer whatever the others say'
+    }
+
+    It 'is not applicable for DEV-040 without Macs in the profile, and has no answer when a profile does not say its kind or its admin account' {
+        $by = & $script:TenantRun (& $script:TenantDir 'mac-none-no-macs' -Profiles @()) @('windows')
+        $by['DEV-040'].status | Should -Be 'notApplicable'
+        $p = $script:MacLaps.Clone(); $p.Remove('Type')
+        (& $script:TenantRun (& $script:TenantDir 'mac-no-type' -Profiles @($p)))['DEV-040'].status | Should -Be 'notEvaluated'
+        $p = $script:MacLaps.Clone(); $p.Remove('HasAdminAccount')
+        (& $script:TenantRun (& $script:TenantDir 'mac-no-admin-flag' -Profiles @($p)))['DEV-040'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'has no answer for each when its file was not collected' {
+        $d = Join-Path $TestDrive 'tenant-missing'
+        & $script:Write $d '08-entra-devices' @()
+        & $script:Write $d '09-intune-managed-devices' @()
+        $by = & $script:TenantRun $d
+        foreach ($id in $script:TenantIds) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id`: $($by[$id].reason)" }
+    }
+}

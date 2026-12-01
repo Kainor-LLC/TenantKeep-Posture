@@ -176,7 +176,7 @@
       ],
       "pass": "facts.containerLabels > 0 && facts.labeledSites > 0",
       "remediation": [
-        "Enable site and group protection on the labels.",
+        "Scope at least one label to groups and sites (both sites and Microsoft 365 groups) and set its site and group protection.",
         "Apply a label to every team and site, starting with the top tier."
       ],
       "effort": "M",
@@ -187,7 +187,7 @@
       },
       "learn": "https://learn.microsoft.com/purview/sensitivity-labels-teams-groups-sites",
       "deepLink": "https://purview.microsoft.com/informationprotection/labels",
-      "narrative": "A container label sets the site's privacy, external sharing and Conditional Access in one move, and it is what the Copilot oversharing controls key off. Enabled with no sites labeled is the finding.",
+      "narrative": "A container label sets the site's privacy, external sharing and Conditional Access in one move, and it is what the Copilot oversharing controls key off. A container label is one scoped to both sites and Microsoft 365 groups. Enabled with no sites labeled is the finding.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.5.12",
@@ -196,7 +196,12 @@
       },
       "attack": [
         "T1213.002"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "35012"
+        ]
+      }
     },
     {
       "id": "PV-005",
@@ -624,6 +629,225 @@
         "T1537",
         "T1567"
       ]
+    },
+    {
+      "id": "PV-015",
+      "domain": "purview",
+      "title": "No more than 25 sensitivity labels published to everyone",
+      "severityDefault": "Low",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxGlobalLabels": 25
+      },
+      "evidence": [
+        "pv-01-label-policies.json"
+      ],
+      "pass": "facts.globalLabelsPublished <= thresholds.maxGlobalLabels",
+      "affected": "facts.globalLabelsPublished",
+      "remediation": [
+        "In the Purview portal, open Information protection, then Label policies, and list the labels each policy for all users publishes.",
+        "Keep the labels everyone needs in the policy for all users, and publish the specialist ones in policies for the groups that use them."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "People see a shorter label list. Someone who used a label that moves to a group's policy sees it only in that group."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels#what-label-policies-can-do",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labelpolicies",
+      "narrative": "A label list longer than people can read is one they pick from at random or skip. Microsoft recommends no more than 25 labels in the policies for everyone; a label counts once however many of those policies publish it.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.12",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35015"
+        ]
+      }
+    },
+    {
+      "id": "PV-016",
+      "domain": "purview",
+      "title": "A label policy asks people to choose a label",
+      "severityDefault": "Medium",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-01-label-policies.json"
+      ],
+      "pass": "facts.labelPoliciesMandatory > 0",
+      "remediation": [
+        "In the Purview portal, open Information protection, then Label policies, and edit the policy for all users.",
+        "Turn on \"Require users to apply a label\" for documents, email, meetings, sites and groups, or Power BI, wherever nothing should be saved or sent without one.",
+        "Set a default label beside it, so the choice is quick."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "People pick a label before they save a document or send an email, one more click until it is habit."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels#what-label-policies-can-do",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labelpolicies",
+      "narrative": "Labels nobody has to apply mostly stay unapplied, and an unlabelled file gets none of the protection a label carries. Mandatory labeling in at least one enabled policy means a document is not stored and an email is not sent without a label. Email that Outlook is told to exempt does not count as mandatory.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.13",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35016"
+        ]
+      }
+    },
+    {
+      "id": "PV-017",
+      "domain": "purview",
+      "title": "A label policy sets a default label",
+      "severityDefault": "Low",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-01-label-policies.json"
+      ],
+      "pass": "facts.labelPoliciesWithDefaultLabel > 0",
+      "remediation": [
+        "In the Purview portal, open Information protection, then Label policies, and edit the policy for all users.",
+        "Choose a default label for documents, email, meetings, sites and groups, or Power BI. General or Internal is the usual choice."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "New documents and emails start with the default label; people change it when the content needs another."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels#what-label-policies-can-do",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labelpolicies",
+      "narrative": "A default label gives every new item a baseline of protection without anyone choosing it, and it makes mandatory labeling quick to live with. At least one enabled policy needs a default label, named by its id; a policy whose default is None has none.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.13",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35017"
+        ]
+      }
+    },
+    {
+      "id": "PV-018",
+      "domain": "purview",
+      "title": "Lowering a sensitivity label needs a reason",
+      "severityDefault": "Low",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-01-label-policies.json"
+      ],
+      "pass": "facts.labelPoliciesRequiringDowngradeJustification > 0",
+      "remediation": [
+        "In the Purview portal, open Information protection, then Label policies, and edit the policy for all users.",
+        "Turn on \"Users must provide a justification to remove a label or lower its classification\"."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone who lowers or removes a label is asked why, and the answer goes to the audit log."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels#what-label-policies-can-do",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labelpolicies",
+      "narrative": "Lowering a label is how a confidential file loses its protection before it leaves. With a reason required, nobody does it by accident, and the audit log says who did it and why.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-02",
+        "iso27001": "A.5.13",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35018"
+        ]
+      }
+    },
+    {
+      "id": "PV-019",
+      "domain": "purview",
+      "title": "Sensitivity labels turned on for files in SharePoint and OneDrive",
+      "severityDefault": "Medium",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "spo-tenant-settings.json"
+      ],
+      "pass": "facts.spoSensitivityLabelsEnabled",
+      "remediation": [
+        "In the Purview portal, open Information protection, then Sensitivity labels, and choose \"Turn on now\" where it offers to turn on labels for files in SharePoint and OneDrive.",
+        "Or, in SharePoint Online PowerShell, run Set-SPOTenant -EnableAIPIntegration $true."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Labelled Office files in SharePoint and OneDrive open in the browser, can be edited together, and are searched and checked by DLP, encrypted ones included."
+      },
+      "learn": "https://learn.microsoft.com/purview/sensitivity-labels-sharepoint-onedrive-files",
+      "deepLink": "https://purview.microsoft.com/informationprotection/labels",
+      "narrative": "Until this is on, SharePoint and OneDrive cannot read a file a label encrypted: search, eDiscovery and DLP skip it, and nobody can open it in the browser or edit it with others. The labels people apply in Office are there, and the service cannot act on them.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.5.12",
+        "cmmc": "MP.L2-3.8.4",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35005"
+        ]
+      }
     }
   ]
 }

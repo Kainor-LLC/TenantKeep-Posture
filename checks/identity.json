@@ -71,11 +71,13 @@
         "04-role-assignments-active.json",
         "04-role-assignments-pim-eligible.json",
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "04-role-privilege.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "04-role-privilege.json"
       ],
       "pass": "facts.permanentPrivilegedOutsideBreakGlass == 0",
       "affected": "facts.permanentPrivilegedOutsideBreakGlass",
@@ -91,18 +93,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-configure",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
-      "narrative": "A standing privileged role is a standing target. Eligible assignments mean the role exists only for the hours it is activated, every activation is logged with a reason, and an attacker who lands in the account outside that window gets a normal user. This is what Entra ID P2 is for.",
+      "narrative": "A standing privileged role is a standing target. Eligible assignments mean the role exists only for the hours it is activated, every activation is logged with a reason, and an attacker who lands in the account outside that window gets a normal user. This is what Entra ID P2 is for. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": "MS.AAD.7.4v1"
-      },
-      "references": {
-        "maester": [
-          "MT.1025",
-          "MT.1031"
-        ]
       },
       "attack": [
         "T1078.004",
@@ -123,11 +119,13 @@
       "evidence": [
         "04-role-assignments-active.json",
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "06-users-admins.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "06-users-admins.json"
       ],
       "pass": "facts.adminsSyncedFromOnPrem == 0",
       "affected": "facts.adminsSyncedFromOnPrem",
@@ -1160,7 +1158,11 @@
         "alertRecipients": "any"
       },
       "evidence": [
-        "04-pim-role-policies.json"
+        "04-pim-role-policies.json",
+        "04-role-privilege.json"
+      ],
+      "evidenceOptional": [
+        "04-role-privilege.json"
       ],
       "pass": "facts.pimAssignmentAlertGaps == 0",
       "affected": "facts.pimAssignmentAlertGaps",
@@ -1177,7 +1179,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
-      "narrative": "An attacker who reaches one administrator account gives a second account a role so the access survives a password reset. The alert on a new assignment is how that is noticed the same day. Role by role, the alert can be switched off, and then a new Global Administrator appears without a word.",
+      "narrative": "An attacker who reaches one administrator account gives a second account a role so the access survives a password reset. The alert on a new assignment is how that is noticed the same day. Role by role, the alert can be switched off, and then a new Global Administrator appears without a word. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
       "frameworks": {
         "nist-csf-2": "DE.CM-03",
         "iso27001": "A.8.16",
@@ -1203,14 +1205,19 @@
         "alertRecipients": "any"
       },
       "evidence": [
-        "04-pim-role-policies.json"
+        "04-pim-role-policies.json",
+        "04-role-privilege.json"
+      ],
+      "evidenceOptional": [
+        "04-role-privilege.json"
       ],
       "pass": "facts.pimActivationAlertGaps == 0",
       "affected": "facts.pimActivationAlertGaps",
       "remediation": [
         "In the Entra admin center, open Identity Governance, Privileged Identity Management, Microsoft Entra roles, Roles.",
         "For each listed role open Role settings, Edit, Notifications.",
-        "Under the role activation alert (eligible members activate this role), keep the default recipients on or add the mailbox your security team reads."
+        "Under the role activation alert (eligible members activate this role), keep the default recipients on or add the mailbox your security team reads.",
+        "A role listed with no PIM policy has none among the tenant's PIM role settings: open the role in PIM, Role settings, and set the activation alert there."
       ],
       "effort": "S",
       "category": "fix",
@@ -1220,7 +1227,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
-      "narrative": "Just-in-time roles only help if somebody sees the activations. An activation of Global Administrator at three in the morning from an account that never does that is the clearest signal PIM gives, and it is an email nobody receives when the alert has no recipient.",
+      "narrative": "Just-in-time roles only help if somebody sees the activations. An activation of Global Administrator at three in the morning from an account that never does that is the clearest signal PIM gives, and it is an email nobody receives when the alert has no recipient. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
       "frameworks": {
         "nist-csf-2": "DE.CM-03",
         "iso27001": "A.8.16",
@@ -1232,7 +1239,8 @@
           "MS.AAD.7.9v1"
         ],
         "zeroTrust": [
-          "21819"
+          "21819",
+          "21820"
         ]
       },
       "attack": [
@@ -2613,11 +2621,13 @@
         "04-role-holders-summary.json",
         "06-users-admins.json",
         "06-users.json",
-        "06-users-summary.json"
+        "06-users-summary.json",
+        "04-role-privilege.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "04-role-privilege.json"
       ],
       "evidenceAnyOf": [
         [
@@ -2640,17 +2650,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "An administrator account nobody uses is one nobody would notice being used. It keeps its role after its owner has left or moved on, and an attacker who takes it over gets that role without anyone looking twice. PIM raises an alert for accounts in a privileged role that have not signed in for a while; this check asks the same of every holder of a privileged role, eligible and through a group included, from the last sign-in Entra keeps for each. The break-glass accounts are left out, because they are meant to sit unused.",
+      "narrative": "An administrator account nobody uses is one nobody would notice being used. It keeps its role after its owner has left or moved on, and an attacker who takes it over gets that role without anyone looking twice. PIM raises an alert for accounts in a privileged role that have not signed in for a while; this check asks the same of every holder of a privileged role, eligible and through a group included, from the last sign-in Entra keeps for each. The break-glass accounts are left out, because they are meant to sit unused. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1029"
-        ]
       },
       "attack": [
         "T1078.004"
@@ -2701,6 +2706,120 @@
       "attack": [
         "T1078.004",
         "T1110.003"
+      ]
+    },
+    {
+      "id": "ID-061",
+      "domain": "identity",
+      "title": "Global Administrators are fewer than half of the people in privileged roles",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxGlobalAdminSharePercent": 50
+      },
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-privilege.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
+      ],
+      "pass": "facts.globalAdminSharePercent < thresholds.maxGlobalAdminSharePercent",
+      "affected": "facts.globalAdminSharePercent",
+      "remediation": [
+        "For each Global Administrator listed, find the narrower role that covers the work they do, such as Exchange Administrator, User Administrator, Security Administrator or Privileged Role Administrator.",
+        "Assign that role, eligible in PIM where the tenant has it, and remove Global Administrator.",
+        "Keep Global Administrator for the break-glass accounts and the few people who need the whole tenant."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators moved to a narrower role still do their own work; tasks outside it go to someone who holds the right role."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "When half or more of the people with a privileged role are Global Administrators, the top role is being handed out where a narrower one would do, and each of those accounts is a full takeover if it is phished. Microsoft's Zero Trust Assessment counts each person once among the Global Administrators and once among the holders of the other roles Entra marks as privileged, directly, as eligible or through a group, and fails the tenant at half. This check counts the same way.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21813"
+        ]
+      },
+      "attack": [
+        "T1078.004",
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-062",
+      "domain": "identity",
+      "title": "No guest holds a privileged role",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-privilege.json",
+        "06-users-admins.json",
+        "06-users.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-privilege.json"
+      ],
+      "evidenceAnyOf": [
+        [
+          "06-users-admins.json",
+          "06-users.json"
+        ]
+      ],
+      "pass": "facts.guestsWithPrivilegedRoles == 0",
+      "affected": "facts.guestsWithPrivilegedRoles",
+      "remediation": [
+        "For each guest listed, find out who in the organisation asked for the role and what work it is for.",
+        "Remove the role, or the eligible assignment in PIM, or take the guest out of the group that holds it.",
+        "Where outside help needs admin rights, give the person a member account of your own, held to your MFA and device rules, or use the partner's delegated admin relationship (GDAP) with the narrowest roles it needs."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Only the guests listed lose their roles; anyone who still needs one gets an account of your own."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "A guest signs in with an account another organisation controls: its password, its MFA and whether it is still in use are that organisation's to manage, and its offboarding never reaches you. A guest with a privileged role can change your tenant from there. Microsoft's Zero Trust Assessment fails any guest in a role Entra marks as privileged; this check counts every way the role is held, directly, as eligible or through a group. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.19",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "22128"
+        ]
+      },
+      "attack": [
+        "T1078.004",
+        "T1199"
       ]
     }
   ]

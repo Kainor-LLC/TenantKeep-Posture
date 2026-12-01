@@ -137,6 +137,18 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         @((& $script:ReadState)['grants'] | ForEach-Object { $_['id'] }) | Should -Be @('g-graph', 'g-pbi', 'g-other')
     }
 
+    It 'keeps Reports.Read.All, which came back on 2026-11-29, and still removes Sites.Read.All, retired with it on 2026-11-21' {
+        # A tenant that approved the app before 2026-11-21 still holds both. Reports.Read.All is asked for again (the
+        # usage reports and report settings), so the cleanup must leave it; Sites.Read.All is still retired.
+        & $script:Change { param($state) @($state['grants'] | Where-Object { $_['id'] -eq 'g-graph' })[0]['scope'] += ' Reports.Read.All Sites.Read.All' }
+        $out = (& $script:Script -TenantId $script:Tid -AppJsonPath $script:AppJson -Confirm:$false 6>&1) -join "`n"
+        $graph = & $script:ScopeOf 'g-graph'
+        $graph | Should -Contain 'Reports.Read.All' -Because 'a permission the app asks for again is not the cleanup''s to take away'
+        $graph | Should -Not -Contain 'Sites.Read.All'
+        $out | Should -Match 'Removed from Microsoft Graph, granted for the organisation: (\S+, )*Sites\.Read\.All'
+        $out | Should -Not -Match 'Removed from [^\n]*Reports\.Read\.All'
+    }
+
     It 'keeps a permission the app.json on this machine does not know, so a copy from an older release removes nothing newer' {
         # Mail.Send and Future.Read.All are on no list in this copy. The script once removed every name its copy of
         # app.json did not name, so a copy from an older release took away what a newer one, or TenantKeep On-Call,

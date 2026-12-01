@@ -26,7 +26,7 @@ function Invoke-PostureExchangeCollection {
     $flat = { param($Objects, [string[]] $Props) @($Objects | Where-Object { $_ } | ForEach-Object { if ($Props) { $_ | ConvertTo-PostureFlatObject -Property $Props } else { $_ | ConvertTo-PostureFlatObject } }) }
 
     $simple = @(
-        ('Org config', 'Get-OrganizationConfig', 'exo-01-orgconfig', $true, @('Name', 'OAuth2ClientProfileEnabled', 'DefaultAuthenticationPolicy', 'AuditDisabled', 'IsDehydrated', 'SendFromAliasEnabled', 'FocusedInboxOn', 'MailTipsAllTipsEnabled', 'MailTipsExternalRecipientsTipsEnabled', 'MailTipsLargeAudienceThreshold', 'AutoExpandingArchiveEnabled', 'EwsEnabled', 'EwsApplicationAccessPolicy', 'ActivityBasedAuthenticationTimeoutEnabled', 'ActivityBasedAuthenticationTimeoutInterval', 'ArcTrustedSealers', 'SmtpClientAuthenticationDisabled', 'CustomerLockboxEnabled', 'RejectDirectSend')),
+        ('Org config', 'Get-OrganizationConfig', 'exo-01-orgconfig', $true, @('Name', 'OAuth2ClientProfileEnabled', 'DefaultAuthenticationPolicy', 'AuditDisabled', 'IsDehydrated', 'SendFromAliasEnabled', 'FocusedInboxOn', 'MailTipsAllTipsEnabled', 'MailTipsExternalRecipientsTipsEnabled', 'MailTipsLargeAudienceThreshold', 'AutoExpandingArchiveEnabled', 'EwsEnabled', 'EwsApplicationAccessPolicy', 'ActivityBasedAuthenticationTimeoutEnabled', 'ActivityBasedAuthenticationTimeoutInterval', 'ArcTrustedSealers', 'SmtpClientAuthenticationDisabled', 'CustomerLockboxEnabled', 'RejectDirectSend', 'DelayedDelicensingEnabledState')),
         # The trusted ARC sealers (EM-021). Microsoft documents them on Get-ArcConfig and Set-ArcConfig; whether
         # Get-OrganizationConfig carries ArcTrustedSealers too is not known (verify), so the org config keeps asking
         # for it, as earlier runs did. An empty ArcTrustedSealers here is no sealer trusted (verify). Global Reader is
@@ -74,8 +74,15 @@ function Invoke-PostureExchangeCollection {
         # stopped part way is read again whole; one that finished in this run is kept when the run is resumed.
         $keepFiles = { param($kept) foreach ($f in @($kept.files)) { $files.Add((Join-Path $Folder "$([string]$f.name).json")) } }
         # Streamed as Exchange returns them: rows written one at a time, the summaries and the forwarding list kept.
-        Invoke-PostureStep -Label 'Mailboxes' -Folder $Folder -KeepDone -WhenKept $keepFiles -Script {
+        # The key names what this version of the step writes: a Mailboxes step finished in this folder by a version
+        # before exo-09-mailboxes-summary was recorded under no key, so on a resume it is read again, not kept.
+        Invoke-PostureStep -Label 'Mailboxes' -Folder $Folder -KeepDone -KeepKey 'with primary address summary' -WhenKept $keepFiles -Script {
             $byType = @{}; $forwarding = [System.Collections.Generic.List[object]]::new()
+            # EM-044 (Maester MT.1074): the mailboxes, discovery mailboxes aside, whose primary address is on an
+            # onmicrosoft.com domain, counted here as the rows go by so the check never reads the list. The first 500
+            # are kept by name. Get-EXOMailbox gives PrimarySmtpAddress in its smallest property set (verify).
+            $onMs = @{ n = 0; onMicrosoft = 0; notSaid = 0; listed = [System.Collections.Generic.List[object]]::new() }
+            $maxOnMicrosoftListed = 500
             $stream = Open-PostureEvidenceStream -Folder $Folder -Name 'exo-09-mailboxes' -Csv -Confirm:$false
             try {
                 Invoke-PostureExoCommand -Name 'Get-EXOMailbox' -Parameters @{ ResultSize = 'Unlimited'; Properties = @('RecipientTypeDetails', 'LitigationHoldEnabled', 'InPlaceHolds', 'ArchiveStatus', 'ForwardingSmtpAddress', 'ForwardingAddress', 'DeliverToMailboxAndForward', 'AuditEnabled', 'WhenMailboxCreated', 'ExternalDirectoryObjectId') } -OnItem {
@@ -88,7 +95,7 @@ function Invoke-PostureExchangeCollection {
                     $flag = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [bool]$x } }
                     $holds = & $get 'InPlaceHolds'
                     $row = [ordered]@{
-                        UserPrincipalName = (& $text 'UserPrincipalName'); DisplayName = (& $text 'DisplayName'); RecipientTypeDetails = (& $text 'RecipientTypeDetails'); LitigationHoldEnabled = (& $flag 'LitigationHoldEnabled')
+                        UserPrincipalName = (& $text 'UserPrincipalName'); DisplayName = (& $text 'DisplayName'); PrimarySmtpAddress = (& $text 'PrimarySmtpAddress'); RecipientTypeDetails = (& $text 'RecipientTypeDetails'); LitigationHoldEnabled = (& $flag 'LitigationHoldEnabled')
                         InPlaceHoldCount = $(if ($null -eq $m.PSObject.Properties['InPlaceHolds']) { $null } else { @($holds | Where-Object { $_ }).Count }); ArchiveStatus = (& $text 'ArchiveStatus'); ForwardingSmtpAddress = (& $text 'ForwardingSmtpAddress'); ForwardingAddress = (& $text 'ForwardingAddress')
                         DeliverToMailboxAndForward = (& $flag 'DeliverToMailboxAndForward'); AuditEnabled = (& $flag 'AuditEnabled'); WhenMailboxCreated = (& $get 'WhenMailboxCreated'); ExternalDirectoryObjectId = (& $text 'ExternalDirectoryObjectId')
                     }
@@ -96,12 +103,21 @@ function Invoke-PostureExchangeCollection {
                     # As text: a mailbox with no kind is counted under the empty name, never as a null key.
                     $t = [string]$row.RecipientTypeDetails; $byType[$t] = 1 + $(if ($byType.ContainsKey($t)) { $byType[$t] } else { 0 })
                     if ($row.ForwardingSmtpAddress -or $row.ForwardingAddress) { $forwarding.Add($row) }
+                    if ($t -ne 'DiscoveryMailbox') {
+                        $onMs.n++
+                        if (-not $row.PrimarySmtpAddress) { $onMs.notSaid++ }
+                        elseif ($row.PrimarySmtpAddress -match '(?i)@.+\.onmicrosoft\.com$') {
+                            $onMs.onMicrosoft++
+                            if ($onMs.listed.Count -lt $maxOnMicrosoftListed) { $onMs.listed.Add([ordered]@{ PrimarySmtpAddress = $row.PrimarySmtpAddress; RecipientTypeDetails = $row.RecipientTypeDetails }) }
+                        }
+                    }
                 }
                 $files.Add((Close-PostureEvidenceStream -Stream $stream))
             }
             catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
             & $save @($byType.Keys | ForEach-Object { [ordered]@{ Name = $_; Count = $byType[$_] } }) 'exo-09-mailboxes-by-type' $true
             & $save @($forwarding) 'exo-09-mailboxes-with-forwarding' $true
+            & $saveOne ([ordered]@{ Mailboxes = $onMs.n; OnMicrosoftPrimary = $onMs.onMicrosoft; PrimaryNotSaid = $onMs.notSaid; OnMicrosoftPrimaryListed = $onMs.listed.ToArray(); Coverage = (Get-PostureCoverage -Read $onMs.listed.Count -Total $onMs.onMicrosoft -Limit $maxOnMicrosoftListed) }) 'exo-09-mailboxes-summary'
         } | Out-Null
         Invoke-PostureStep -Label 'CAS mailbox protocols' -Folder $Folder -KeepDone -WhenKept $keepFiles -Script {
             # ProtocolsNotSaid: the mailboxes that did not say one of the protocols, which the counts cannot include.

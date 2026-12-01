@@ -1,0 +1,15 @@
+{
+  "item": "21820",
+  "breaks": "Security Reader, a role Entra marks privileged, has no PIM policy, so nothing says anyone is told when it is activated.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Security Reader"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

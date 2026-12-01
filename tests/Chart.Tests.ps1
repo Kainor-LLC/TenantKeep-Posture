@@ -219,10 +219,12 @@ Describe 'Report charts' {
         $notRead = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "OD", "IsOneDrive": true, "SharingCapability": "ExternalUserAndGuestSharing" } ]'
         $notRead.siteSharing.takeaway | Should -Not -Match '\b0 site' -Because 'a count of 0 would read as a fact'
         $notRead.siteSharing.takeaway | Should -Be 'The sharing level of the sites was not read, so how many allow Anyone links is not known.'
+        @($notRead.siteSharing.item | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Not read=2') -Because 'the bar says what the takeaway says'
         $notRead.Contains('sensitivityExposure') | Should -BeFalse -Because 'no site has a sharing level to place on the grid'
 
         $part = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "ExternalUserAndGuestSharing" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" } ]'
         $part.siteSharing.takeaway | Should -Be 'At least 1 site(s) allow Anyone links; the sharing level of 1 site(s) was not read.'
+        @($part.siteSharing.item | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Anyone=1', 'Not read=1')
         $part.sensitivityExposure.takeaway | Should -Be '0 labelled site(s) allow Anyone links; 1 site(s) carry no label. Sites whose sharing level was not read are left out.'
     }
 }

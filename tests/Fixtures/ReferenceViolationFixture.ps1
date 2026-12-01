@@ -11,6 +11,10 @@
 #   { "item": "MS.AAD.1.1v1", "breaks": "Why this fails the item.", "edits": [ { ... }, ... ] }
 #   { "meets": "What the base brings the demo up to.", "edits": [ ... ] }
 #
+# A base may also say "demo": "hybrid" to start from the demo's hybrid half (New-PostureDemoRun.ps1 -Hybrid: the same
+# tenant synced from an Active Directory domain, with the files the Windows AD collector writes), for references with
+# items that read Active Directory. Without it the base starts from the cloud-only tenant.
+#
 # An edit names a file in the run folder ("evidence/policies.json", or "client/profile.json") and one of:
 #   "set": <value>     at "path": the value there becomes <value>. A last key the object does not have is refused
 #                      unless the edit also says "add": true, so a misspelt key cannot add a property nothing reads

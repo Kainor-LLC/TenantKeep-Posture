@@ -217,6 +217,13 @@ function Invoke-PostureAzureCollection {
         & $save @($vaults | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); Type = (& $str $_.type); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup) } }) 'az-06-vaults' $true
     } | Out-Null
 
+    # Azure AI accounts counted by subscription and kind, never a row per account: Defender for AI Services protects
+    # the OpenAI and AIServices kinds (AZ-052), and the type count above cannot tell them from Speech or Translator.
+    Invoke-PostureStep -Label 'Azure AI accounts' -Folder $Folder -Script {
+        $ai = & $q "resources | where type =~ 'microsoft.cognitiveservices/accounts' | summarize Count = count() by subscriptionId, kind | order by subscriptionId asc, kind asc"
+        & $save @($ai | ForEach-Object { [ordered]@{ SubscriptionId = (& $str $_.subscriptionId); Kind = (& $str $_.kind); Count = [int]$_.Count } }) 'az-06-ai-accounts-by-kind' $true
+    } | Out-Null
+
     # ---------- 7. Data plane posture ----------
     Invoke-PostureStep -Label 'Key Vault, storage and SQL posture' -Folder $Folder -Script {
         $kv = & $q "resources | where type == 'microsoft.keyvault/vaults' | project id, name, subscriptionId, rbac = tobool(properties.enableRbacAuthorization), purge = tobool(properties.enablePurgeProtection), softDelete = tobool(properties.enableSoftDelete), publicNetworkAccess = tostring(properties.publicNetworkAccess), defaultAction = tostring(properties.networkAcls.defaultAction) | order by id asc"

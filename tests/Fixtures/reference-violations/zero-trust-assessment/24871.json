@@ -1,0 +1,13 @@
+{
+  "item": "24871",
+  "breaks": "The Defender for Endpoint connector has Android turned off.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-mde-connector.json",
+      "path": [
+        "AndroidEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

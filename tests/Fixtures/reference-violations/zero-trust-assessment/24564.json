@@ -1,0 +1,15 @@
+{
+  "item": "24564",
+  "breaks": "No assigned Windows policy sets local group membership.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-lug"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

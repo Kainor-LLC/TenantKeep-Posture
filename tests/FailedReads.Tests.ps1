@@ -124,7 +124,7 @@ BeforeAll {
                     $null = switch ($Collector) {
                         'ConditionalAccess' { Export-PostureCaSnapshot -OutputFolder $Folder -IncludeMembers }
                         'Entra' { Invoke-PostureEntraCollection -Folder $Folder -StaleDays 90 -AsOf $AsOf -SkipPerUserMfa }
-                        'Intune' { Invoke-PostureIntuneCollection -Folder $Folder -StaleDays 90 -AsOf $AsOf }
+                        'Intune' { Invoke-PostureIntuneCollection -Folder $Folder -StaleDays 90 -AsOf $AsOf -TenantId 'tenant-guid' }
                         'Defender' { Invoke-PostureDefenderCollection -Folder $Folder -AsOf $AsOf }
                         'Exchange' { Invoke-PostureExchangeCollection -Folder $Folder }
                         'Purview' { Invoke-PosturePurviewCollection -Folder $Folder }

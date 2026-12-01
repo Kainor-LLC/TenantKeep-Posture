@@ -1,0 +1,17 @@
+{
+  "item": "24568",
+  "breaks": "The macOS single sign-on policy names an extension other than Company Portal's.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-mac-sso",
+          "SettingDefinitionId": "com.apple.extensiblesso_extensionidentifier"
+        },
+        "Value"
+      ],
+      "set": "com.microsoft.azureauthenticator.ssoextension"
+    }
+  ]
+}

@@ -35,6 +35,8 @@ function Get-PostureDevicesFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $pct = { param([double] $n, [double] $d) if ($d -le 0) { $null } else { [Math]::Round(100.0 * $n / $d, 1) } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # A check with nothing to judge in this tenant (DEV-038 without Android Enterprise bound): none of something is not a pass.
+    $notApplicable = @{}
     # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
     $partialOf = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
@@ -322,6 +324,97 @@ function Get-PostureDevicesFact {
         $affected.platformsWithoutCompliancePolicy = @($bare | ForEach-Object { [ordered]@{ name = $_; detail = 'devices of this platform are managed, and no assigned compliance policy covers them' } })
         if ($fleet.Count -eq 0) { $notEvaluated['DEV-027'] = 'No managed Windows, macOS, iOS or Android device.' }
     }
+    # DEV-028 to DEV-030 and DEV-032: an assigned compliance policy of each platform's own kind, whether or not
+    # Intune has devices of it yet, as Microsoft's Zero Trust Assessment asks (24541, 24542, 24543, 24547). A Windows
+    # 8.1 policy is not one for Windows 10 and later. The checks' applicableWhen leaves out a platform the profile does
+    # not name. Graph v1.0 documents these four kinds, one for each fact, so a list read on v1.0 still answers them.
+    # Fully managed Android (androidDeviceOwnerCompliancePolicy, 24545) is documented on beta only: DEV-031 below.
+    $kinds = [ordered]@{
+        windowsCompliancePolicyAssigned            = @('windows10CompliancePolicy')
+        macCompliancePolicyAssigned                = @('macOSCompliancePolicy')
+        iosCompliancePolicyAssigned                = @('iosCompliancePolicy')
+        androidWorkProfileCompliancePolicyAssigned = @('androidWorkProfileCompliancePolicy')
+    }
+    # A row of no kind could be any of them: the collector writes an empty Type when Graph sends no @odata.type, and
+    # a null row says nothing. Either leaves "none found" with no answer; a policy found is still one.
+    $kindsKnown = { param([object[]] $all) (Test-PostureRowValue $all 'Type', 'Assignments') -and @($all | Where-Object { -not [string](& $v $_ 'Type') }).Count -eq 0 }
+    if ($null -ne $cp) {
+        $cpRows = @($cp | Where-Object { $_ })
+        $cpKnown = & $kindsKnown @($cp)
+        foreach ($fact in @($kinds.get_Keys())) {
+            # One found is the answer; none found is one only when every row says its kind and its assignments.
+            $found = @($cpRows | Where-Object { [string](& $v $_ 'Type') -in $kinds[$fact] -and [int](& $v $_ 'Assignments') -gt 0 }).Count -gt 0
+            $facts[$fact] = $(if ($found) { $true } elseif ($cpKnown) { $false } else { $null })
+        }
+    }
+    else { & $missing @('DEV-028', 'DEV-029', 'DEV-030', 'DEV-032') '09-intune-compliance-policies' }
+
+    # DEV-036: an enrollment notification configuration that is assigned (24572). Whether the unfiltered list of
+    # enrollment configurations returns these, which Microsoft's test asks for by type, is (verify).
+    if ($null -eq $restrict) { & $missing @('DEV-036') '09-intune-enrollment-restrictions' }
+    else {
+        $enrollRows = @($restrict | Where-Object { $_ })
+        $notified = @($enrollRows | Where-Object { [string](& $v $_ 'Type') -eq 'deviceEnrollmentNotificationConfiguration' -and [int](& $v $_ 'Assignments') -gt 0 }).Count -gt 0
+        $facts.enrollmentNotificationAssigned = $(if ($notified) { $true } elseif (& $kindsKnown @($restrict)) { $false } else { $null })
+    }
+
+    # DEV-037: the Defender for Endpoint connector is enabled and onboards Android (24871). Microsoft's test asks for
+    # the connector with this id, partner state enabled (not available) and Android on.
+    if ($null -ne $mde) {
+        $mdeRow = @($mde | Where-Object { $_ -and [string](& $v $_ 'Id') -eq 'fc780465-2017-40d4-a0c5-307022471b92' })
+        # A row that does not say its id could be Defender's connector, so no row found is an answer only when
+        # every row says its id, and a null row says nothing, as in the lists above; the connector's own row needs its
+        # partner state and its Android setting.
+        $facts.mdeAndroidOnboarding = $(if ($mdeRow.Count -eq 0) { $(if (Test-PostureRowValue @($mde) 'Id') { $false } else { $null }) } elseif (-not (Test-PostureRowValue $mdeRow 'PartnerState')) { $null } elseif ([string](& $v $mdeRow[0] 'PartnerState') -ne 'enabled') { $false } elseif (Test-PostureRowValue $mdeRow 'AndroidEnabled') { (& $v $mdeRow[0] 'AndroidEnabled') -eq $true } else { $null })
+    }
+    else { & $missing @('DEV-037') '09-intune-mde-connector' }
+
+    # DEV-031 and DEV-033 to DEV-035: kinds Microsoft documents on Graph beta only, judged as Microsoft's Zero Trust
+    # Assessment does (24545, 24839, 24840, 24870). The collector reads both lists on beta since 0.4.1 and says so in
+    # a summary beside each. A kind found is found, whichever version read the list; none found is an answer only
+    # in a list read on beta, where every row says its kind and how often it is assigned.
+    $readOnBeta = { param([string] $List) $s = & $load "$List-summary"; $null -ne $s -and [string](& $v $s 'ApiVersion') -eq 'beta' }
+    $onV1 = { param([string] $File, [string] $What) "$File.json was read on Graph v1.0, before TenantKeep read it on beta, and Microsoft documents $What on beta only, so one may be there unseen. Collect Intune again (Resume-PostureRun -Collector Intune)." }
+    if ($null -eq $cp) { & $missing @('DEV-031') '09-intune-compliance-policies' }
+    else {
+        $cpAll = @($cp | Where-Object { $_ })
+        $found = @($cpAll | Where-Object { [string](& $v $_ 'Type') -eq 'androidDeviceOwnerCompliancePolicy' -and [int](& $v $_ 'Assignments') -gt 0 }).Count -gt 0
+        $facts.androidFullyManagedCompliancePolicyAssigned = $(if ($found) { $true } elseif ((& $readOnBeta '09-intune-compliance-policies') -and (& $kindsKnown @($cp))) { $false } else { $null })
+        if ($null -eq $facts.androidFullyManagedCompliancePolicyAssigned) {
+            $notEvaluated['DEV-031'] = $(if (& $readOnBeta '09-intune-compliance-policies') { 'A compliance policy in 09-intune-compliance-policies.json does not say its kind or how often it is assigned.' } else { & $onV1 '09-intune-compliance-policies' 'compliance policies for fully managed Android' })
+        }
+    }
+    # Enterprise Wi-Fi (DEV-033 iOS, DEV-034 Android, DEV-035 macOS): an assigned profile of the kind whose security
+    # type is one Microsoft's test counts. The type of an assigned profile is in the profile settings file
+    # (wiFiSecurityType); a profile of the kind with none saved, or none with a value, could be the enterprise one.
+    $tpl = & $load '09-intune-config-profiles-templates'; $tplSettings = & $load '09-intune-config-profile-settings'
+    $wifi = [ordered]@{
+        'DEV-033' = @{ fact = 'iosEnterpriseWifiAssigned'; kinds = @('iosWiFiConfiguration', 'iosEnterpriseWiFiConfiguration'); secure = @('wpaEnterprise', 'wpa2Enterprise'); what = 'Wi-Fi profiles for iOS' }
+        'DEV-034' = @{ fact = 'androidEnterpriseWifiAssigned'; kinds = @('androidDeviceOwnerEnterpriseWiFiConfiguration'); secure = @('wpaEnterprise'); what = 'Enterprise Wi-Fi profiles for fully managed Android' }
+        'DEV-035' = @{ fact = 'macEnterpriseWifiAssigned'; kinds = @('macOSWiFiConfiguration', 'macOSEnterpriseWiFiConfiguration'); secure = @('wpaEnterprise'); what = 'Wi-Fi profiles for macOS' }
+    }
+    if ($null -eq $tpl) { & $missing @($wifi.get_Keys()) '09-intune-config-profiles-templates' }
+    else {
+        $tplAll = @($tpl | Where-Object { $_ })
+        $tplKnown = (Test-PostureRowValue $tplAll 'Id') -and (& $kindsKnown @($tpl))
+        $tplBeta = & $readOnBeta '09-intune-config-profiles-templates'
+        $secRows = @(if ($null -ne $tplSettings) { @($tplSettings | Where-Object { $_ -and [string](& $v $_ 'Setting') -eq 'wiFiSecurityType' }) })
+        $secKnown = $null -ne $tplSettings -and (Test-PostureRowValue @($tplSettings | Where-Object { $_ }) 'PolicyId', 'Setting')
+        foreach ($id in @($wifi.get_Keys())) {
+            $w = $wifi[$id]
+            $answer = $null; $unsure = -not $tplKnown -or -not $tplBeta
+            foreach ($p in @($tplAll | Where-Object { [string](& $v $_ 'Type') -in $w.kinds -and [int](& $v $_ 'Assignments') -gt 0 })) {
+                $types = @($secRows | Where-Object { [string](& $v $_ 'PolicyId') -eq [string](& $v $p 'Id') } | ForEach-Object { & $v $_ 'Value' } | Where-Object { $null -ne $_ -and [string]$_ -ne '' })
+                if (@($types | Where-Object { [string]$_ -in $w.secure }).Count -gt 0) { $answer = $true; break }
+                if (-not $secKnown -or $types.Count -eq 0) { $unsure = $true }
+            }
+            $facts[$w.fact] = $(if ($answer) { $true } elseif ($unsure) { $null } else { $false })
+            if ($null -eq $facts[$w.fact]) {
+                $notEvaluated[$id] = $(if (-not $tplBeta) { & $onV1 '09-intune-config-profiles-templates' $w.what } elseif (-not $tplKnown) { 'A profile in 09-intune-config-profiles-templates.json does not say its id, its kind or how often it is assigned.' } else { 'An assigned Wi-Fi profile of this kind has no security type in 09-intune-config-profile-settings.json, so it could be an enterprise one. Collect Intune again (Resume-PostureRun -Collector Intune).' })
+            }
+        }
+    }
+
     $hasKey = { param($o, [string] $k) if ($o -is [System.Collections.IDictionary]) { $o.Contains($k) } else { $null -ne $o.PSObject.Properties[$k] } }
     if ($null -eq $cp) { & $missing @('DEV-015') '09-intune-compliance-policies' }
     elseif (@($cp | Where-Object { $_ -and (& $hasKey $_ 'DeviceThreatProtectionEnabled') }).Count -eq 0 -and @($cp | Where-Object { $_ }).Count -gt 0) {
@@ -424,5 +517,41 @@ function Get-PostureDevicesFact {
             })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
+    # DEV-038: the managed Google Play binding, as Maester's MT.1095 reads it: bound and validated, the last app sync
+    # a success, at most maxAndroidAppSyncDays before the read (the collector counts the days at the read). A tenant
+    # that has not bound Android Enterprise has nothing to judge.
+    $android = & $load '09-android-enterprise'
+    if ($null -eq $android) { & $missing @('DEV-038') '09-android-enterprise' }
+    # The collector writes NotFound on every answer, true when Intune has no managed Google Play account at all.
+    elseif (-not (Test-PostureRowValue @($android) 'NotFound')) { $notEvaluated['DEV-038'] = '09-android-enterprise.json does not say whether Intune has a managed Google Play account. Collect Intune again (Resume-PostureRun -Collector Intune).' }
+    elseif ((& $v $android 'NotFound') -eq $true -or [string](& $v $android 'BindStatus') -eq 'notBound') { $notApplicable['DEV-038'] = 'Android Enterprise is not bound to a managed Google Play account in Intune, so there is no connection to keep healthy.' }
+    else {
+        $bind = & $v $android 'BindStatus'; $syncStatus = & $v $android 'LastAppSyncStatus'; $days = & $v $android 'DaysSinceLastAppSync'
+        $facts.androidEnterpriseBindStatus = $bind
+        $facts.androidEnterpriseValidated = $(if ($null -ne $bind -and "$bind" -ne '') { [string]$bind -eq 'boundAndValidated' } else { $null })
+        $facts.androidEnterpriseAppSyncSucceeded = $(if ($null -ne $syncStatus -and "$syncStatus" -ne '') { [string]$syncStatus -eq 'success' } else { $null })
+        # No sync date on a binding that says its last sync succeeded is no answer, never a pass.
+        $facts.androidEnterpriseDaysSinceAppSync = $(if ($null -ne $days -and "$days" -ne '') { [int]$days } else { $null })
+    }
+
+    # DEV-039: the tenant's MDM authority, which Maester's MT.1105 asks to be Intune.
+    $authority = & $load '09-intune-mdm-authority'
+    if ($null -eq $authority) { & $missing @('DEV-039') '09-intune-mdm-authority' }
+    else { $mdm = & $v $authority 'MobileDeviceManagementAuthority'; $facts.mdmAuthority = $(if ($null -ne $mdm -and "$mdm" -ne '') { [string]$mdm } else { $null }) }
+
+    # DEV-040: macOS LAPS on the Automated Device Enrollment profiles, as Maester's MT.1217 reads them: at least one
+    # Mac profile creates a local administrator and sets a password rotation period. A profile that does not say its
+    # kind could be a Mac one; a Mac profile that does not say both could be the one.
+    $ade = & $load '09-apple-ade-profiles'
+    if ($null -eq $ade) { & $missing @('DEV-040') '09-apple-ade-profiles' }
+    else {
+        $adeAll = @($ade)
+        $macProfiles = @($adeAll | Where-Object { $_ -and [string](& $v $_ 'Type') -eq 'depMacOSEnrollmentProfile' })
+        $rotating = @($macProfiles | Where-Object { (& $v $_ 'HasAdminAccount') -eq $true -and (& $v $_ 'HasPasswordRotation') -eq $true })
+        $known = (Test-PostureRowValue $adeAll 'Type') -and (Test-PostureRowValue $macProfiles 'HasAdminAccount', 'HasPasswordRotation')
+        $facts.macAdeProfiles = $(if (Test-PostureRowValue $adeAll 'Type') { $macProfiles.Count } else { $null })
+        $facts.macAdeLapsProfiles = $(if ($rotating.Count -gt 0) { $rotating.Count } elseif ($known) { 0 } else { $null })
+    }
+
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
 }

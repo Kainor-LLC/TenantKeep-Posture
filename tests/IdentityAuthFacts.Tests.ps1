@@ -319,6 +319,19 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         # Neither says: no answer.
         $f = & $script:IdFacts (& $script:Folder 'id003-nowhere' (& $files 'absent' 'absent')) @{}
         $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+
+        # The engine, without 06-users-admins: judged when the role rows say, and no answer naming the file when they do not.
+        $check = {
+            param([string] $Name, [hashtable] $Files)
+            $Files.Remove('06-users-admins')
+            $run = Invoke-PostureChecks -Evidence (& $script:Folder $Name $Files) -Domain identity -OutputPath (Join-Path $script:Root "$Name-out") -PassThru
+            $run.results | Where-Object id -eq 'ID-003'
+        }
+        $r = & $check 'id003-nousers-said' (& $files $false 'absent')
+        $r.status | Should -Be 'pass' -Because "the role rows say the account is not synced: $($r.reason)"
+        $r = & $check 'id003-nousers-unsaid' (& $files 'absent' 'absent')
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '06-users-admins\.json'
     }
 
     It 'ID-003 under syncedAdminScope all has no answer when the eligible holders were not read, and fails on a synced holder it did see' {
@@ -365,5 +378,148 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
 
         $pim = $fallback.Clone(); $pim['04-role-assignments-summary'] = @{ source = 'pim'; active = 1; eligible = 0 }
         (& $script:IdFacts (& $script:Folder 'id003-pim-empty' $pim) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'PIM was read and nobody is eligible'
+    }
+}
+
+Describe 'The authentication methods read as Microsoft''s Zero Trust Assessment reads them' {
+    # Release 3.1.0, tests 21802, 21804, 21839, 21841 and 21889: each fails a state the check named under it passed.
+    BeforeAll {
+        $script:ZtDir = {
+            param([string] $Name, [object[]] $Configs, [hashtable] $Beta)
+            $dir = Join-Path $script:Root "zt-$Name"
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            ConvertTo-Json -Depth 10 -InputObject @{ policyMigrationState = 'migrationComplete'; authenticationMethodConfigurations = $Configs } | Set-Content -LiteralPath (Join-Path $dir '02-authentication-methods-policy.json')
+            if ($Beta) { ConvertTo-Json -Depth 10 -InputObject $Beta | Set-Content -LiteralPath (Join-Path $dir '02-auth-system-preferred.json') }
+            $dir
+        }
+        $script:ZtFacts = { param([string] $Dir) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir } { Get-PostureAuthFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds @{} } }
+        $script:ZtJudge = {
+            param([string] $Dir)
+            $run = Invoke-PostureChecks -Evidence $Dir -Domain auth -OutputPath (Join-Path $Dir 'out') -PassThru
+            $by = @{}; foreach ($r in $run.results) { $by[[string]$r.id] = $r }
+            $by
+        }
+        $script:Off = { param([string] $Id) @{ id = $Id; state = 'disabled'; includeTargets = @() } }
+        $script:Everyone = @(@{ targetType = 'group'; id = 'all_users' })
+        $script:Group = @(@{ targetType = 'group'; id = '6f1c3a52-0000-4000-8000-000000000001' })
+        $script:NoOne = '00000000-0000-0000-0000-000000000000'
+        $script:Authenticator = {
+            param([hashtable] $Exclude, [string] $Mode = 'any')
+            $location = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = $script:NoOne } }
+            if ($Exclude) { $location['excludeTarget'] = $Exclude }
+            $app = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = $script:NoOne } }
+            $targets = @(@{ targetType = 'group'; id = 'all_users'; authenticationMode = $Mode })
+            @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = $targets; featureSettings = @{ displayAppInformationRequiredState = $app; displayLocationInformationRequiredState = $location } }
+        }
+        $script:Sound = {
+            param([hashtable] $Replace = @{})
+            $configs = [ordered]@{
+                Sms = & $script:Off 'Sms'; Voice = & $script:Off 'Voice'; Email = & $script:Off 'Email'
+                MicrosoftAuthenticator = & $script:Authenticator
+                Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = $script:Everyone; isAttestationEnforced = $true; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $false; enforcementType = 'block'; aaGuids = @() } }
+            }
+            foreach ($k in $Replace.Keys) { $configs[$k] = $Replace[$k] }
+            @($configs.Values)
+        }
+        $script:RsaOn = @{ State = 'enabled'; ReportSuspiciousActivityState = 'enabled'; ReportSuspiciousActivityTarget = 'all_users' }
+    }
+
+    It 'passes AU-002, AU-003, AU-010, AU-015 and AU-016 on a policy Microsoft''s tests pass' {
+        $by = & $script:ZtJudge (& $script:ZtDir 'sound' (& $script:Sound) $script:RsaOn)
+        foreach ($id in 'AU-002', 'AU-003', 'AU-010', 'AU-015', 'AU-016') { $by[$id].status | Should -Be 'pass' -Because "$id on a sound policy: $($by[$id].reason)" }
+    }
+
+    It 'AU-002 fails the app name or location shown to all users but a group left out (21802)' {
+        $out = @{ targetType = 'group'; id = '6f1c3a52-0000-4000-8000-000000000002' }
+        $f = & $script:ZtFacts (& $script:ZtDir 'au002-exclude' (& $script:Sound @{ MicrosoftAuthenticator = (& $script:Authenticator $out) }) $script:RsaOn)
+        $f.facts.authenticatorLocationInformation | Should -BeFalse -Because 'a group left out does not see the location'
+        $f.facts.authenticatorAppInformation | Should -BeTrue
+    }
+
+    It 'AU-002 reads each target of a setting as Microsoft does: <Case> on the <Setting> is <Expected>' -ForEach @(
+        @{ Case = 'a group left out'; Setting = 'displayAppInformationRequiredState'; Part = 'excludeTarget'; Value = @{ targetType = 'group'; id = '6f1c3a52-0000-4000-8000-000000000002' }; Expected = 'false' }
+        @{ Case = 'a group left out'; Setting = 'displayLocationInformationRequiredState'; Part = 'excludeTarget'; Value = @{ targetType = 'group'; id = '6f1c3a52-0000-4000-8000-000000000002' }; Expected = 'false' }
+        @{ Case = 'a target that is null'; Setting = 'displayLocationInformationRequiredState'; Part = 'includeTarget'; Value = $null; Expected = 'false' }
+        @{ Case = 'a target whose id is null'; Setting = 'displayLocationInformationRequiredState'; Part = 'includeTarget'; Value = @{ targetType = 'group'; id = $null }; Expected = 'false' }
+        @{ Case = 'a target that is not there'; Setting = 'displayLocationInformationRequiredState'; Part = 'includeTarget'; Value = 'absent'; Expected = 'unknown' }
+        @{ Case = 'a target whose id is not there'; Setting = 'displayLocationInformationRequiredState'; Part = 'includeTarget'; Value = @{ targetType = 'group' }; Expected = 'unknown' }
+        @{ Case = 'an exclusion whose id is not there'; Setting = 'displayAppInformationRequiredState'; Part = 'excludeTarget'; Value = @{ targetType = 'group' }; Expected = 'unknown' }
+        @{ Case = 'an exclusion that is null'; Setting = 'displayLocationInformationRequiredState'; Part = 'excludeTarget'; Value = $null; Expected = 'false' }
+        @{ Case = 'an exclusion with an empty id'; Setting = 'displayLocationInformationRequiredState'; Part = 'excludeTarget'; Value = @{ targetType = 'group'; id = '' }; Expected = 'false' }
+        @{ Case = 'an exclusion that is not there'; Setting = 'displayLocationInformationRequiredState'; Part = 'excludeTarget'; Value = 'absent'; Expected = 'unknown' }
+        @{ Case = 'an exclusion that is not there'; Setting = 'displayAppInformationRequiredState'; Part = 'excludeTarget'; Value = 'absent'; Expected = 'unknown' }
+    ) {
+        $auth = & $script:Authenticator
+        if ('absent' -eq $Value) { $auth.featureSettings[$Setting].Remove($Part) } else { $auth.featureSettings[$Setting][$Part] = $Value }
+        $name = "au002-$Setting-$Part-$($Case -replace '\W', '')"
+        $f = & $script:ZtFacts (& $script:ZtDir $name (& $script:Sound @{ MicrosoftAuthenticator = $auth }) $script:RsaOn)
+        $fact = $(if ($Setting -eq 'displayAppInformationRequiredState') { 'authenticatorAppInformation' } else { 'authenticatorLocationInformation' })
+        $got = $f.facts[$fact]
+        $(if ($null -eq $got) { 'unknown' } else { ([string]$got).ToLowerInvariant() }) | Should -Be $Expected
+        $by = & $script:ZtJudge (& $script:ZtDir "$name-run" (& $script:Sound @{ MicrosoftAuthenticator = $auth }) $script:RsaOn)
+        $by['AU-002'].status | Should -Be $(if ($Expected -eq 'false') { 'fail' } else { 'notEvaluated' })
+    }
+
+    It 'AU-015 fails SMS or voice on for a group, which AU-001 passes by default, and passes both off (21804)' {
+        $dir = & $script:ZtDir 'au015-group' (& $script:Sound @{ Sms = @{ id = 'Sms'; state = 'enabled'; includeTargets = $script:Group } }) $script:RsaOn
+        $by = & $script:ZtJudge $dir
+        $by['AU-001'].status | Should -Be 'pass' -Because 'the standard reading lets a group stay on SMS while it moves'
+        $by['AU-015'].status | Should -Be 'fail'
+        $by = & $script:ZtJudge (& $script:ZtDir 'au015-voice' (& $script:Sound @{ Voice = @{ id = 'Voice'; state = 'enabled'; includeTargets = $script:Group } }) $script:RsaOn)
+        $by['AU-015'].status | Should -Be 'fail'
+    }
+
+    It 'AU-003 fails passkeys on for nobody, and has no answer when the policy does not say whom they target (21839)' {
+        $f = & $script:ZtFacts (& $script:ZtDir 'au003-noone' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = @() } }) $script:RsaOn)
+        $f.facts.fido2Enabled | Should -BeTrue
+        $f.facts.fido2Targeted | Should -BeFalse
+        $by = & $script:ZtJudge (& $script:ZtDir 'au003-noone-run' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = @() } }) $script:RsaOn)
+        $by['AU-003'].status | Should -Be 'fail'
+        $f = & $script:ZtFacts (& $script:ZtDir 'au003-unsaid' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled' } }) $script:RsaOn)
+        $f.facts.fido2Targeted | Should -BeNullOrEmpty
+        $f = & $script:ZtFacts (& $script:ZtDir 'au003-group' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = $script:Group } }) $script:RsaOn)
+        $f.facts.fido2Targeted | Should -BeTrue -Because 'Microsoft asks that the method names someone, not everyone'
+    }
+
+    It 'AU-010 fails Report suspicious activity on with no target, and has no answer when the file does not carry the target (21841)' {
+        $dir = { param([string] $Name, [hashtable] $Beta) & $script:ZtDir $Name (& $script:Sound) $Beta }
+        (& $script:ZtFacts (& $dir 'au010-empty' @{ State = 'enabled'; ReportSuspiciousActivityState = 'enabled'; ReportSuspiciousActivityTarget = $null })).facts.reportSuspiciousActivityOn | Should -BeFalse -Because 'Microsoft asks the setting to target all users'
+        (& $script:ZtFacts (& $dir 'au010-unsaid' @{ State = 'enabled'; ReportSuspiciousActivityState = 'enabled' })).facts.reportSuspiciousActivityOn | Should -BeNullOrEmpty
+        (& $script:ZtFacts (& $dir 'au010-all' $script:RsaOn)).facts.reportSuspiciousActivityOn | Should -BeTrue
+    }
+
+    It 'AU-010 reads the v1.0 policy''s target as AU-002 reads one: <Case> is <Expected>' -ForEach @(
+        @{ Case = 'a target of all users'; Target = @{ targetType = 'group'; id = 'all_users' }; Expected = 'true' }
+        @{ Case = 'a target naming a group'; Target = @{ targetType = 'group'; id = '6f1c3a52-0000-4000-8000-000000000001' }; Expected = 'false' }
+        @{ Case = 'a target that is null'; Target = $null; Expected = 'false' }
+        @{ Case = 'a target whose id is null'; Target = @{ targetType = 'group'; id = $null }; Expected = 'false' }
+        @{ Case = 'a target whose id is not there'; Target = @{ targetType = 'group' }; Expected = 'unknown' }
+        @{ Case = 'a target that is not there'; Target = 'absent'; Expected = 'unknown' }
+    ) {
+        # No beta file: the setting is read from the v1.0 policy alone, as from a run before the beta read.
+        $name = "au010-v1-$($Case -replace '\W', '')"
+        $dir = & $script:ZtDir $name (& $script:Sound) $null
+        $file = Join-Path $dir '02-authentication-methods-policy.json'
+        $policy = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json -AsHashtable
+        $settings = @{ state = 'enabled' }
+        if ('absent' -ne $Target) { $settings['includeTarget'] = $Target }
+        $policy['reportSuspiciousActivitySettings'] = $settings
+        ConvertTo-Json -Depth 10 -InputObject $policy | Set-Content -LiteralPath $file
+        $got = (& $script:ZtFacts $dir).facts.reportSuspiciousActivityOn
+        $(if ($null -eq $got) { 'unknown' } else { ([string]$got).ToLowerInvariant() }) | Should -Be $Expected
+    }
+
+    It 'AU-016 asks for passkeys and passwordless sign-in in Authenticator both on for someone (21889)' {
+        $facts = { param([string] $Name, [hashtable] $Replace) (& $script:ZtFacts (& $script:ZtDir $Name (& $script:Sound $Replace) $script:RsaOn)).facts.authenticatorPasswordlessOffered }
+        & $facts 'au016-any' @{} | Should -BeTrue
+        & $facts 'au016-device' @{ MicrosoftAuthenticator = (& $script:Authenticator $null 'deviceBasedPush') } | Should -BeTrue
+        & $facts 'au016-push' @{ MicrosoftAuthenticator = (& $script:Authenticator $null 'push') } | Should -BeFalse -Because 'push alone keeps the password in use'
+        & $facts 'au016-off' @{ MicrosoftAuthenticator = (& $script:Off 'MicrosoftAuthenticator') } | Should -BeFalse
+        & $facts 'au016-unsaid' @{ MicrosoftAuthenticator = @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = @(@{ targetType = 'group'; id = 'all_users' }) } } | Should -BeNullOrEmpty
+        & $facts 'au016-nullmode' @{ MicrosoftAuthenticator = @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = @(@{ targetType = 'group'; id = 'all_users'; authenticationMode = $null }) } } | Should -BeFalse -Because 'a mode Graph sent empty is not passwordless, as Microsoft''s test reads it'
+        $by = & $script:ZtJudge (& $script:ZtDir 'au016-push-run' (& $script:Sound @{ MicrosoftAuthenticator = (& $script:Authenticator $null 'push') }) $script:RsaOn)
+        $by['AU-016'].status | Should -Be 'fail'
+        $by = & $script:ZtJudge (& $script:ZtDir 'au016-nofido-run' (& $script:Sound @{ Fido2 = @{ id = 'Fido2'; state = 'enabled'; includeTargets = @() } }) $script:RsaOn)
+        $by['AU-016'].status | Should -Be 'fail'
     }
 }

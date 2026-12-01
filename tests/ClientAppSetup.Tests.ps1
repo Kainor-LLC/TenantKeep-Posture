@@ -57,7 +57,25 @@ AfterAll {
 }
 
 Describe 'TenantKeep.Posture/app.json' {
-    BeforeAll { $script:Manifest = Get-Content -LiteralPath $script:ShippedManifest -Raw | ConvertFrom-Json -AsHashtable }
+    BeforeAll {
+        $script:Manifest = Get-Content -LiteralPath $script:ShippedManifest -Raw | ConvertFrom-Json -AsHashtable
+        # Planned for a collector: the Graph reads approved on 2026-11-29 (decision D5) before the collector steps that
+        # use them. Each is on the consent screen now, so a tenant approves the app once for all of them, and no step
+        # in requirements.json names it yet. The feature batch that adds the read adds its step to requirements.json
+        # and takes the name off this list; the test below fails while a name is on both.
+        $script:PlannedForCollector = [ordered]@{
+            'SecurityAlert.Read.All'                 = 'Defender alerts'
+            'DirectoryRecommendations.Read.All'      = 'Directory recommendations'
+            'RoleManagementAlert.Read.Directory'     = 'PIM alerts'
+            'Synchronization.Read.All'               = 'Provisioning'
+            'TeamworkAppSettings.Read.All'           = 'Teams app settings'
+            'SecurityIdentitiesSensors.Read.All'     = 'Defender for Identity sensors'
+            'Reports.Read.All'                       = 'Usage reports'
+            'ReportSettings.Read.All'                = 'Report settings'
+            'IdentityRiskyServicePrincipal.Read.All' = 'Risky service principals'
+            'CustomSecAttributeAssignment.Read.All'  = 'Custom security attributes'
+        }
+    }
 
     It 'names the app, the loopback redirect and the consent page' {
         $script:Manifest['displayName'] | Should -Be 'TenantKeep' -Because 'the registration is shared with TenantKeep On-Call, so it carries the family name'
@@ -105,7 +123,7 @@ Describe 'TenantKeep.Posture/app.json' {
     It 'lists under retired only what neither product asks for, each name with its API, the date and the reason' {
         # deploy/setup/Remove-PostureStaleGrant.ps1 removes these names and nothing else, in every tenant it is run
         # in. A retired name that Posture or the product sharing the app still asked for would be taken from them,
-        # so a name never comes back once it is on the list.
+        # so a name that comes back to the app comes off the list the same day.
         $retired = @($script:Manifest['retired'])
         $retired.Count | Should -BeGreaterThan 0
         $asked = @{}
@@ -129,9 +147,17 @@ Describe 'TenantKeep.Posture/app.json' {
         # Every name ever taken off what Posture asks for is on it, so the cleanup still removes what it removed
         # before it was limited to the list.
         $listed = @($retired | ForEach-Object { $e = $_; @($e['scopes']) | ForEach-Object { "$($e['appId']) $_" } })
-        foreach ($name in '00000002-0000-0ff1-ce00-000000000000 Exchange.Manage', '00000003-0000-0ff1-ce00-000000000000 AllSites.FullControl', '00000003-0000-0000-c000-000000000000 Sites.Read.All', '00000003-0000-0000-c000-000000000000 Reports.Read.All', '797f4846-ba00-4fd7-ba43-dac1f8f63013 user_impersonation', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239 user_impersonation', '475226c6-020e-4fb2-8a90-7a972cbfc1d4 User', '00000003-0000-0000-c000-000000000000 Group.Read.All', '00000003-0000-0000-c000-000000000000 Organization.Read.All') {
+        foreach ($name in '00000002-0000-0ff1-ce00-000000000000 Exchange.Manage', '00000003-0000-0ff1-ce00-000000000000 AllSites.FullControl', '00000003-0000-0000-c000-000000000000 Sites.Read.All', '797f4846-ba00-4fd7-ba43-dac1f8f63013 user_impersonation', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239 user_impersonation', '475226c6-020e-4fb2-8a90-7a972cbfc1d4 User', '00000003-0000-0000-c000-000000000000 Group.Read.All', '00000003-0000-0000-c000-000000000000 Organization.Read.All') {
             $listed | Should -Contain $name
         }
+        # The one exception, the owner's decision of 2026-11-29: Reports.Read.All came back for the usage reports and
+        # report settings, so it is off the list, or the cleanup would take it away again. Sites.Read.All, retired
+        # with it on 2026-11-21, stays retired, and the entry says when and why the other name left it.
+        $listed | Should -Not -Contain '00000003-0000-0000-c000-000000000000 Reports.Read.All'
+        $sites = @($retired | Where-Object { $_['date'] -eq '2026-11-21' -and $_['appId'] -eq '00000003-0000-0000-c000-000000000000' })
+        $sites.Count | Should -Be 1
+        @($sites[0]['scopes']) | Should -Be @('Sites.Read.All')
+        [string]$sites[0]['reason'] | Should -Match 'Reports\.Read\.All.*2026-11-29'
     }
 
     It 'lets a sign-in holding what app.json asks for past the scope check of every command that has one' {
@@ -170,11 +196,14 @@ Describe 'TenantKeep.Posture/app.json' {
             if ($entry.Contains('scopes') -and $entry['scopes']) { foreach ($scope in @($entry['scopes'])) { $null = $used.Add([string]$scope) } }
         }
         foreach ($scope in @($graphScopes | Where-Object { $_ -notin 'openid', 'profile', 'offline_access', 'User.Read' })) {
-            $used.Contains($scope) | Should -BeTrue -Because "$scope is on the consent screen, so a collector or a step in requirements.json must need it"
+            ($used.Contains($scope) -or $script:PlannedForCollector.Contains($scope)) | Should -BeTrue -Because "$scope is on the consent screen, so a collector or a step in requirements.json must need it, or it is planned for one"
+        }
+        foreach ($scope in $script:PlannedForCollector.Keys) {
+            $graphScopes | Should -Contain $scope -Because "$scope ($($script:PlannedForCollector[$scope])) was approved for the app on 2026-11-29"
+            $used.Contains($scope) | Should -BeFalse -Because "a step in requirements.json now names $scope, so it is no longer only planned: take it off the list"
         }
         foreach ($scope in $used) { $graphScopes | Should -Contain $scope -Because "requirements.json tells admins the app needs $scope" }
         $graphScopes | Should -Not -Contain 'Sites.Read.All' -Because 'no collector reads site content'
-        $graphScopes | Should -Not -Contain 'Reports.Read.All' -Because 'no collector reads a usage report'
     }
 
     It 'holds read permissions only, on every API, in what Posture asks for and in what a product sharing the app asks for' {
@@ -219,12 +248,14 @@ Describe 'TenantKeep.Posture/app.json' {
 
     It 'gives customers a consent link that names what Posture reads and nothing of the product sharing the app' {
         Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
-        InModuleScope TenantKeep.Posture {
+        InModuleScope TenantKeep.Posture -Parameters @{ Planned = @($script:PlannedForCollector.Keys) } {
+            param($Planned)
             $link = Get-PostureConsentLink -TenantId '33333333-3333-3333-3333-333333333333'
             $link | Should -Match '^https://login\.microsoftonline\.com/33333333-3333-3333-3333-333333333333/v2\.0/adminconsent\?client_id=e5b148e7-9689-40b2-9b09-9d0bef133049&scope='
             $scopes = [uri]::UnescapeDataString(([regex]::Match($link, 'scope=([^&]+)')).Groups[1].Value) -split ' '
             $scopes | Should -Contain 'https://graph.microsoft.com/Policy.Read.All'
             $scopes | Should -Contain 'openid'
+            foreach ($name in $Planned) { $scopes | Should -Contain "https://graph.microsoft.com/$name" -Because 'a tenant approves the reads planned for a collector on the same link' }
             @($scopes | Where-Object { $_ -notmatch '^(openid|profile|offline_access|https://graph\.microsoft\.com/[A-Za-z.-]+)$' }).Count | Should -Be 0 -Because 'the first link names Microsoft Graph reads and nothing else'
             @($scopes | Where-Object { $_ -match 'user_impersonation' }).Count | Should -Be 0 -Because 'Azure and Teams are approved on the second app'
             $scopes | Should -Not -Contain 'https://graph.microsoft.com/DeviceLocalCredential.Read.All' -Because 'a customer who wants a report is not asked to approve a LAPS password read'

@@ -122,6 +122,12 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @(& $script:Read 'az-09-entra-diagnostic-settings')[0].Categories | Should -Be @('AuditLogs', 'SignInLogs')
         }
 
+        It 'counts the Azure AI accounts of each subscription by kind, never a row per account' {
+            $kinds = @(& $script:Read 'az-06-ai-accounts-by-kind')
+            @($kinds | ForEach-Object { "$($_.SubscriptionId)|$($_.Kind)=$($_.Count)" }) | Should -Be @('sub-1|OpenAI=1', 'sub-1|SpeechServices=2')
+            $script:Result.Errors.Count | Should -Be 0
+        }
+
         It 'reads what Azure Policy found: resources evaluated and breaking for each subscription, and the assignments most break' {
             $bySub = @(& $script:Read 'az-03-policy-compliance')
             @($bySub | ForEach-Object { "$($_.SubscriptionId) $($_.NonCompliant)/$($_.Resources)" }) | Should -Be @('sub-1 12/40', 'sub-2 3/10')

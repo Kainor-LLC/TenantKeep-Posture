@@ -168,3 +168,77 @@ function Get-PostureRoleHolderGap {
     ) | Where-Object { $_ }
     return (@($parts) -join '; ')
 }
+
+function Get-PosturePrivilegedRole {
+    <#
+    .SYNOPSIS
+        Which directory roles count as privileged in an evidence folder: the roles Entra marks privileged, with the
+        catalog's own list beside them.
+    .DESCRIPTION
+        Entra marks a role privileged when it carries at least one sensitive permission, built in or custom
+        (unifiedRoleDefinition isPrivileged; Microsoft's page, read 2026-11-29, says null "indicates that the
+        privileged classification is unavailable, not that the role is nonprivileged"). The Entra collector reads it
+        into 04-role-privilege since 0.4.1, from beta: v1.0 refused isPrivileged in a $select on a live run on
+        2026-10-13. Microsoft's v1.0 page now lists the property, so whether v1.0 still refuses it is not known
+        (verify).
+
+        names is what the checks count as privileged: every role Entra marks, and every role on -List, the catalog's
+        sixteen, so that a role the checks held to account before (Exchange, SharePoint and Billing Administrator,
+        which Entra does not mark) is not dropped. Without the file, names is -List alone and note says so. A role
+        neither on -List nor in the file with a value is unknown: Test-PosturePrivilegedRole answers it with $null,
+        never with "not privileged".
+    .OUTPUTS
+        Hashtable: source ('definitions' or 'list'), marked (the names Entra marks privileged), unmarked (the names it
+        says are not), names (marked and -List), list (-List), note (a sentence when the file was not collected, else
+        $null). The sets are case-insensitive.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string] $Folder,
+        [Parameter()] [AllowEmptyCollection()] [string[]] $List = @()
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $out = @{ source = 'list'; note = $null }
+    foreach ($k in 'marked', 'unmarked', 'names', 'list') { $out[$k] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+    foreach ($n in @($List | Where-Object { $_ })) { $null = $out.list.Add($n); $null = $out.names.Add($n) }
+    $defs = Read-PostureEvidenceFile -Folder $Folder -Name '04-role-privilege'
+    if ($null -eq $defs) {
+        $out.note = "04-role-privilege.json was not collected, so the roles Entra marks privileged were not read: only the $($out.list.Count) roles TenantKeep lists were judged. Collect Entra again (Resume-PostureRun -Collector Entra)."
+        return $out
+    }
+    $out.source = 'definitions'
+    foreach ($d in @($defs | Where-Object { $_ })) {
+        $name = [string](Get-PostureValue $d 'DisplayName')
+        $flag = Get-PostureValue $d 'IsPrivileged'
+        # Not there, or there with no value, is a role whose classification is unknown: it joins neither set.
+        if (-not $name -or $null -eq $flag) { continue }
+        if ($flag -eq $true) { $null = $out.marked.Add($name); $null = $out.names.Add($name) }
+        elseif ($flag -eq $false) { $null = $out.unmarked.Add($name) }
+    }
+    return $out
+}
+
+function Test-PosturePrivilegedRole {
+    <#
+    .SYNOPSIS
+        Whether a role counts as privileged (Get-PosturePrivilegedRole): $true, $false, or $null when the evidence
+        does not say.
+    .DESCRIPTION
+        A role on the catalog's list, or one Entra marks, is privileged. Without 04-role-privilege a role off the list
+        is not, as before the file existed (Get-PosturePrivilegedRole's note says so). With it, a role Entra says is
+        not privileged is not, and a role the file does not classify is unknown.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)] [hashtable] $Privilege,
+        [Parameter()] [AllowEmptyString()] [string] $Role
+    )
+
+    if (-not $Role) { return $null }
+    if ($Privilege.names.Contains($Role)) { return $true }
+    if ($Privilege.source -ne 'definitions' -or $Privilege.unmarked.Contains($Role)) { return $false }
+    return $null
+}

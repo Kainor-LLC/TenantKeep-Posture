@@ -220,7 +220,8 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 4. Privileged roles ----------
     Invoke-PostureStep -Label 'Role assignments' -Folder $Folder -Script {
-        # isPrivileged is beta-only on unifiedRoleDefinition; v1.0 rejects it in $select.
+        # isPrivileged is not asked for here: v1.0 refused it in a $select on a live run on 2026-10-13 (verify that it
+        # still does; Microsoft's v1.0 page now lists it). The Role privilege step below reads it from beta.
         $defs = & $get 'roleManagement/directory/roleDefinitions?$select=id,displayName,isBuiltIn,templateId'
         $roleName = @{}; foreach ($d in $defs) { $roleName[[string]$d.id] = [string]$d.displayName }
         $files.Add((Write-PostureEvidence -Folder $Folder -Name '04-role-definitions' -InputObject $defs -AsArray))
@@ -252,6 +253,19 @@ function Invoke-PostureEntraCollection {
         & $save $a '04-role-assignments-active' $true
         & $save $e '04-role-assignments-pim-eligible' $true
         & $saveOne ([ordered]@{ source = $source; active = $a.Count; eligible = $e.Count; permanentGlobalAdmins = @($a | Where-Object { $_.Role -eq 'Global Administrator' -and $_.AssignmentType -ne 'Activated' }).Count; roleDefinitions = $defs.Count }) '04-role-assignments-summary'
+    } | Out-Null
+
+    # Which roles Entra marks as privileged: a role with at least one sensitive permission, built in or custom
+    # (Get-PosturePrivilegedRole). A step of its own, so a refusal leaves the role assignments read: the checks then
+    # count the catalog's own list and say so. isPrivileged is read from beta: v1.0 refused it in a $select on a live
+    # run on 2026-10-13. Microsoft's v1.0 page now lists it, so whether v1.0 still refuses it is not known (verify).
+    # Written as Graph sent it: a definition without the property has none in its row, one with it empty ("the
+    # privileged classification is unavailable") carries IsPrivileged null, and either is a role whose classification is
+    # unknown. RoleManagement.Read.Directory, the same read as the step above.
+    Invoke-PostureStep -Label 'Role privilege' -Folder $Folder -Script {
+        $null = & $streamed 'roleManagement/directory/roleDefinitions?$select=id,displayName,isBuiltIn,isPrivileged' '04-role-privilege' {
+            [ordered]@{ Id = (& $given $_ 'id' $asText); DisplayName = (& $given $_ 'displayName'); IsBuiltIn = (& $given $_ 'isBuiltIn'); IsPrivileged = (& $given $_ 'isPrivileged') }
+        } 'beta'
     } | Out-Null
 
     # ---------- 4a. Everyone who holds a role ----------

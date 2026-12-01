@@ -1,0 +1,17 @@
+{
+  "item": "21813",
+  "breaks": "Morgan Fairbanks holds Global Administrator in place of Security Reader: five of the nine people in privileged roles are Global Administrators, 56 per cent, where Microsoft fails half or more.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [
+        {
+          "UserPrincipalName": "morgan.fairbanks@fernquill.example",
+          "Role": "Security Reader"
+        },
+        "Role"
+      ],
+      "set": "Global Administrator"
+    }
+  ]
+}

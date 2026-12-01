@@ -1,0 +1,13 @@
+{
+  "item": "MT.1095",
+  "breaks": "The binding is bound and validated and its last app sync succeeded, but two days before the read, past the one day Maester allows.",
+  "edits": [
+    {
+      "file": "evidence/09-android-enterprise.json",
+      "path": [
+        "DaysSinceLastAppSync"
+      ],
+      "set": 2
+    }
+  ]
+}

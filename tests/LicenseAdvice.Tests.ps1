@@ -20,6 +20,10 @@ BeforeAll {
         @{ sku = [string[]]@('ENTERPRISEPACK', 'EMS'); goals = [string[]]@('lifecycle', 'insider-risk'); tp = @{ edr = 'CrowdStrike' }; seats = 301 }
         @{ sku = [string[]]@('SPE_E3'); goals = [string[]]@('vpn-replacement', 'web-filtering', 'lifecycle'); tp = @{ ztna = 'Zscaler' }; seats = 2000 }
         @{ sku = [string[]]@('SPB'); goals = [string[]]@('risk-based-access', 'ad-threats', 'edr'); tp = @{ edr = 'CrowdStrike' }; seats = 300 }
+        # Generated case 39 of seed 20261129, kept here so the cheaper-swap check always has a case the price
+        # comparison in the add-on search decides: without it the priced answer takes Defender for Business in place
+        # of Defender for Endpoint, which adds more under the test's made-up prices.
+        @{ sku = [string[]]@('Microsoft_365_Copilot', 'INFORMATION_PROTECTION_COMPLIANCE', 'DEFENDER_ENDPOINT_P1'); goals = [string[]]@(); tp = @{ email = 'Zscaler' }; seats = 300 }
     )
     $script:NewTenant = {
         param([int] $Seed, [int] $Count)
@@ -476,7 +480,7 @@ Describe 'Choosing with a price file' {
         $record['mode'] | Should -Be 'none'
     }
 
-    It 'on generated tenants with gaps, chooses a combination that covers every chosen goal and adds no more than the one chosen without prices' {
+    It 'on generated tenants with gaps, chooses a combination that covers every chosen goal, adds no more than the one chosen without prices, and has no add-on to swap in for less' {
         # Made-up tenants and made-up prices from a fixed seed, none of them anything's real price. A licence that
         # includes more costs more (1000 for each feature and 1000 more, plus up to 999.99), so a move to a suite is
         # not always the lowest total and the price comparison in the add-on search decides cases. TKP_ADVICE_SEED and
@@ -516,6 +520,39 @@ Describe 'Choosing with a price file' {
             foreach ($k in @($card.keeps)) { foreach ($x in @($bySku[$skuOfName[[string]$k]].features)) { $null = $set.Add([string]$x) } }
             , $set
         }
+        # The cheapest, checked apart from the advisor: in an answer of add-ons, swapping one licence for another
+        # add-on this tenant could buy (its seat cap and its base, as the advisor reads them) must not give a set
+        # that still covers every chosen goal, brings what its licences need first, and adds less.
+        $addonPool = @($ld.bundles | Where-Object { $_.kind -eq 'addon' })
+        $sellable = {
+            param($b, $c)
+            if ($b.Contains('seatCap') -and $c.seats -gt [int]$b.seatCap) { return $false }
+            if (-not $b.Contains('requiresBase')) { return $true }
+            foreach ($base in @($b.requiresBase)) { if (@(@($base) | Where-Object { [string]$_ -notin @($c.sku) }).Count -eq 0) { return $true } }
+            return $false
+        }
+        $cheaperSwap = {
+            param($run, $card, $c)
+            $inCard = @($card.licences | ForEach-Object { [string]$_.sku })
+            $total = [decimal]0; foreach ($x in $inCard) { $total += $prices[$x] }
+            $goalsChosen = @($ld.goals | Where-Object { $_.id -in @($run.priced.goals) })
+            foreach ($out in $inCard) {
+                foreach ($b in $addonPool) {
+                    $sku = [string]$b.sku
+                    if ($sku -in $inCard -or $sku -in @($c.sku) -or -not (& $sellable $b $c)) { continue }
+                    $swap = @(@($inCard | Where-Object { $_ -ne $out }) + $sku)
+                    $cost = [decimal]0; foreach ($x in $swap) { $cost += $prices[$x] }
+                    if ($cost -ge $total) { continue }
+                    $have = & $after $run @{ kind = 'addons'; licences = @($swap | ForEach-Object { @{ sku = $_ } }); keeps = @() } $c.tp
+                    $short = @($goalsChosen | Where-Object { @(@($_.needs) | Where-Object { @(@($_) | Where-Object { $have.Contains([string]$_) }).Count -eq 0 }).Count })
+                    if ($short.Count) { continue }
+                    $lacking = @($swap | ForEach-Object { @($bySku[$_].features) } | Where-Object { $f = $ld.features[[string]$_]; $f.Contains('requires') -and @(@($f.requires) | Where-Object { -not $have.Contains([string]$_) }).Count })
+                    if ($lacking.Count) { continue }
+                    "'$($card.title)' adds $total; with $($bySku[$out].name) swapped for $($b.name) it adds $cost and still covers every goal"
+                    return
+                }
+            }
+        }
         $problems = foreach ($run in $runs) {
             $c = $cases[$run.i]
             $tenant = [ordered]@{ sku = @($c.sku); goals = @($c.goals); tp = $c.tp; seats = $c.seats } | ConvertTo-Json -Depth 4 -Compress
@@ -533,6 +570,7 @@ Describe 'Choosing with a price file' {
             if (@($p.prerequisite).Count -gt @($u.prerequisite).Count) { "${where}: '$($p.recommended.title)' leaves out what its licences need first: $(@($p.prerequisite) -join ' ')" }
             $pc = & $added $p.recommended; $uc = & $added $u.recommended
             if ($pc -gt $uc) { "${where}: '$($p.recommended.title)' adds $pc, '$($u.recommended.title)' chosen without prices adds $uc" }
+            if ($p.recommended.kind -eq 'addons') { foreach ($why in @(& $cheaperSwap $run $p.recommended $c)) { "${where}: $why" } }
             foreach ($o in @($p.alternatives | Where-Object { $_ })) { $oc = & $added $o; if ($oc -lt $pc) { "${where}: '$($o.title)' beside it adds $oc, less than '$($p.recommended.title)' at $pc" } }
         }
         $problems = @($problems)
@@ -694,8 +732,10 @@ Describe 'The licensing section of a report' {
             $md = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'report.md' | Select-Object -First 1).FullName
             [regex]::Match($md, '(?s)## Licensing.*?(?=\n## )').Value | Should -Not -Match $maintainer
             $doc = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'findings.json' | Select-Object -First 1).FullName
-            $doc | Should -Not -Match 'written before this review'
-            ($doc | ConvertFrom-Json -AsHashtable -Depth 30).licensing.advice.recommended.licences[0].Contains('verify') | Should -BeFalse
+            # The whole licensing object, as findings.json carries it: every card, licence, goal and feature name.
+            $licensing = ($doc | ConvertFrom-Json -AsHashtable -Depth 30).licensing
+            $licensing | Should -Not -BeNullOrEmpty
+            ($licensing | ConvertTo-Json -Depth 30) | Should -Not -Match $maintainer
         }
         finally { Set-Content -LiteralPath $skuFile -Value $before -NoNewline; if ($out -and (Test-Path -LiteralPath $out)) { Remove-Item -LiteralPath $out -Recurse -Force } }
     }

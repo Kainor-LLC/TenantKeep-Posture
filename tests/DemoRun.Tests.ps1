@@ -22,6 +22,12 @@ Describe 'Demo tenant' {
         Test-Path (Join-Path $script:Made.Client 'profile.json') | Should -BeTrue
     }
 
+    It 'says of every settings catalog row whether it is a secret, as the collector does' {
+        $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:Made.Evidence '09-intune-policy-settings.json') | ConvertFrom-Json -AsHashtable)
+        $rows.Count | Should -BeGreaterThan 0
+        @($rows | Where-Object { -not $_.Contains('Secret') }).Count | Should -Be 0 -Because 'the collector writes Secret on every row of 09-intune-policy-settings'
+    }
+
     It 'runs every fact provider without stopping' {
         $crashed = @($script:Results | Where-Object { [string]$_['reason'] -match 'Fact provider for' })
         $crashed | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
@@ -37,6 +43,15 @@ Describe 'Demo tenant' {
         $left | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
     }
 
+    It 'answers the email checks that read the subscriptions as the demo sets them up' {
+        $em043 = @($script:Results | Where-Object { $_['id'] -eq 'EM-043' })[0]
+        $em043['status'] | Should -Be 'notApplicable' -Because 'delicensing resiliency applies above 5,000 Exchange licences and the demo holds 400'
+        [string]$em043['reason'] | Should -Match '\b400\b'
+        $em044 = @($script:Results | Where-Object { $_['id'] -eq 'EM-044' })[0]
+        $em044['status'] | Should -Be 'pass' -Because 'the E5 subscription holds Defender for Office 365 Plan 2 and no onmicrosoft.com domain had a heavy day'
+        [string]$em044['reason'] | Should -Match 'advanced hunting' -Because 'with Plan 2 held, EM-044 reads the outbound mail, not the mailboxes'
+    }
+
     It 'shows a believable mix: mostly passing, real gaps, an accepted risk' {
         @($script:Results | Where-Object { $_['status'] -eq 'pass' }).Count | Should -BeGreaterThan 100
         @($script:Results | Where-Object { $_['status'] -eq 'fail' }).Count | Should -BeGreaterThan 20
@@ -48,6 +63,70 @@ Describe 'Demo tenant' {
         $domains = @([regex]::Matches($text, '[A-Za-z0-9._%+#-]+@([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})') | ForEach-Object { $_.Groups[1].Value.ToLowerInvariant() } | Sort-Object -Unique)
         $domains | Should -Not -BeNullOrEmpty
         foreach ($d in $domains) { $d | Should -Match '(\.example|^fernquilldemo\.onmicrosoft\.com)$' -Because 'the demo tenant uses reserved example domains only' }
+    }
+}
+
+Describe 'Demo tenant, hybrid half' {
+    # -Hybrid writes the same tenant synced from an Active Directory domain: the files the Windows AD collector writes,
+    # brought in as Import-PostureEvidence brings them, and a profile that says the tenant syncs. The reference
+    # violation fixtures start from it for the items that read Active Directory, so it is the cloud demo with a domain
+    # beside it and nothing else changed.
+    BeforeAll {
+        $script:Hy = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'fernquill-hybrid') -Hybrid
+        $script:HyChecks = Invoke-PostureChecks -Evidence $script:Hy.Evidence -ProfilePath (Join-Path $script:Hy.Client 'profile.json') -Exceptions (Join-Path $script:Hy.Client 'exceptions.json') -OutputPath (Join-Path $script:Hy.Path 'logs') -PassThru
+        $script:HyResults = @($script:HyChecks.results)
+        $script:HyBy = @{}; foreach ($r in $script:HyResults) { $script:HyBy[[string]$r['id']] = $r }
+        $script:Read = { param([string] $Name) Get-Content -Raw -LiteralPath (Join-Path $script:Hy.Evidence "$Name.json") | ConvertFrom-Json -AsHashtable -Depth 20 }
+    }
+
+    It 'writes every file the Windows AD collector writes, a profile that syncs, and the import record' {
+        foreach ($name in 'ad-01-forest-domain', 'ad-01-trusts', 'ad-02-domain-controllers', 'ad-03-privileged-groups', 'ad-03-nested-privileged-groups', 'ad-03-admin-accounts', 'ad-04-builtin-accounts', 'ad-05-delegation', 'ad-05-kerberoastable', 'ad-05-asrep-roastable', 'ad-05-service-accounts-summary', 'ad-06-computers', 'ad-06-computers-summary', 'ad-07-users-summary', 'ad-07-password-never-expires', 'ad-07-stale-users', 'ad-08-gpos', 'ad-08-gpos-summary', 'ad-09-adcs', 'ad-09-adcs-templates', 'ad-10-entra-accounts') {
+            Test-Path -LiteralPath (Join-Path $script:Hy.Evidence "$name.json") | Should -BeTrue -Because "Get-ADBaseline.ps1 writes $name.json"
+        }
+        (Get-Content -Raw (Join-Path $script:Hy.Client 'profile.json') | ConvertFrom-Json).identityModel | Should -Be 'hybrid-connect'
+        $run = Get-Content -Raw (Join-Path $script:Hy.Path 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+        $run['skipped'].Contains('ActiveDirectory') | Should -BeFalse
+        $imports = @(Get-Content -Raw (Join-Path $script:Hy.Path 'logs' 'imports.json') | ConvertFrom-Json -AsHashtable)
+        $imports.Count | Should -Be 1
+        $imports[0]['kind'] | Should -Be 'ad'
+        @($imports[0]['files']) | Should -Contain 'ad-01-forest-domain.json'
+        (& $script:Read '01-organization')['onPremisesSyncEnabled'] | Should -BeTrue
+        @(& $script:Read '06-users' | Where-Object { $_['OnPremisesSyncEnabled'] }).Count | Should -Be (& $script:Read '06-users-summary')['Synced']
+    }
+
+    It 'reads onPremisesObjectIdentifier updates as blocked, in both halves' {
+        foreach ($folder in $script:Hy.Evidence, $script:Made.Evidence) {
+            $features = (Get-Content -Raw (Join-Path $folder '01-onprem-sync-features.json') | ConvertFrom-Json -AsHashtable)['features']
+            $features.Contains('allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled') | Should -BeTrue -Because 'Microsoft''s v1.0 onPremisesDirectorySynchronizationFeature lists it, and the Entra collector saves the object whole'
+            $features['allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled'] | Should -BeFalse
+        }
+    }
+
+    It 'judges every hybrid check but the two it leaves out on purpose, with no provider stopping' {
+        # HY-004 reads Entra Connect Health through the Azure collector, which the demo does not run; HY-028 rotates
+        # the Seamless SSO key, and the demo domain has no Seamless SSO.
+        @($script:HyResults | Where-Object { [string]$_['reason'] -match 'Fact provider for' } | ForEach-Object { "$($_['id']): $($_['reason'])" }) | Should -BeNullOrEmpty
+        $hy = @($script:HyResults | Where-Object { $_['id'] -like 'HY-*' })
+        $hy.Count | Should -Be @($script:Results | Where-Object { $_['id'] -like 'HY-*' }).Count
+        @($hy | Where-Object { $_['status'] -notin 'pass', 'fail' -and $_['id'] -notin 'HY-004', 'HY-028' } | ForEach-Object { "$($_['id']) $($_['status']): $($_['reason'])" }) | Should -BeNullOrEmpty
+        $script:HyBy['HY-028']['reason'] | Should -Match 'Seamless SSO is not deployed'
+        @($hy | Where-Object { $_['status'] -eq 'pass' }).Count | Should -BeGreaterThan 15 -Because 'a domain looked after, mostly'
+        @($hy | Where-Object { $_['status'] -eq 'fail' }).Count | Should -BeGreaterThan 2 -Because 'with a few real gaps, as the cloud half has'
+        $script:HyBy['HY-002']['status'] | Should -Be 'pass' -Because 'the fixtures for the sync takeover items start from it'
+    }
+
+    It 'leaves every other check as the cloud-only demo has it, but the few the identity model turns on' {
+        $gated = 'EP-013', 'ID-019', 'CL-018', 'DEV-018', 'DEV-020', 'OP-007'
+        $cloud = @{}; foreach ($r in $script:Results) { $cloud[[string]$r['id']] = $r }
+        $moved = @($script:HyResults | Where-Object { $id = [string]$_['id']; $id -notlike 'HY-*' -and $id -notin $gated -and ($cloud.ContainsKey($id) -and [string]$cloud[$id]['status'] -ne [string]$_['status']) } | ForEach-Object { "$($_['id']): $($cloud[[string]$_['id']]['status']) to $($_['status']) ($($_['reason']))" })
+        $moved | Should -BeNullOrEmpty
+    }
+
+    It 'names only the made-up organisation in the hybrid half too' {
+        $text = (Get-ChildItem -LiteralPath $script:Hy.Evidence -Filter 'ad-*.json' | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+        $text | Should -Match 'fernquill\.example'
+        $names = @([regex]::Matches($text, '\b(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b') | ForEach-Object { $_.Value.ToLowerInvariant() } | Where-Object { $_ -match '\.' -and $_ -notmatch '^\d' } | Sort-Object -Unique)
+        foreach ($n in $names) { $n | Should -Match '(\.example)$' -Because "a host or domain in the AD files is under the reserved example domain ($n)" }
     }
 }
 

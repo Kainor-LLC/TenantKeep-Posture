@@ -1201,6 +1201,639 @@
       "attack": [
         "T1078.004"
       ]
+    },
+    {
+      "id": "DEV-028",
+      "domain": "devices",
+      "title": "An assigned compliance policy for Windows 10 and later",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json"
+      ],
+      "pass": "facts.windowsCompliancePolicyAssigned",
+      "remediation": [
+        "In Intune, Devices, Compliance, create a policy for the platform Windows 10 and later: BitLocker, Secure Boot, a minimum build, Defender antivirus and the Defender risk level where you have it.",
+        "Assign it to the users or devices that use Windows.",
+        "A Windows 8.1 policy does not judge Windows 10 or 11; retire it once the new one is assigned."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that fall short are marked noncompliant and, where Conditional Access asks for a compliant device, lose access until they are fixed."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/protect/device-compliance-get-started",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "Conditional Access asks a device for compliance, and a Windows device is judged only by a policy for Windows 10 and later. With none assigned, every Windows device is as compliant as the tenant's default says. Microsoft's Zero Trust Assessment asks for it whether or not Intune has such devices yet, so the policy is there before the first one enrols. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24541"
+        ]
+      }
+    },
+    {
+      "id": "DEV-029",
+      "domain": "devices",
+      "title": "An assigned compliance policy for macOS",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "macOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json"
+      ],
+      "pass": "facts.macCompliancePolicyAssigned",
+      "remediation": [
+        "In Intune, Devices, Compliance, create a macOS policy: FileVault, System Integrity Protection, the firewall, Gatekeeper and a minimum macOS version.",
+        "Assign it to the users or devices that use Macs."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that fall short are marked noncompliant and, where Conditional Access asks for a compliant device, lose access until they are fixed."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/protect/device-compliance-get-started",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "A Mac enrolled in Intune is judged only by a compliance policy for macOS. With none assigned, every Mac is as compliant as the tenant's default says, encrypted or not. Microsoft's Zero Trust Assessment asks for it whether or not Intune has such devices yet, so the policy is there before the first one enrols. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24542"
+        ]
+      }
+    },
+    {
+      "id": "DEV-030",
+      "domain": "devices",
+      "title": "An assigned compliance policy for iOS and iPadOS",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json"
+      ],
+      "pass": "facts.iosCompliancePolicyAssigned",
+      "remediation": [
+        "In Intune, Devices, Compliance, create an iOS/iPadOS policy: a passcode, jailbroken devices blocked, a minimum iOS version and the Defender risk level where you have it.",
+        "Assign it to the users or devices that use iPhones and iPads."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that fall short are marked noncompliant and, where Conditional Access asks for a compliant device, lose access until they are fixed."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/protect/device-compliance-get-started",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "An iPhone or iPad enrolled in Intune is judged only by a compliance policy for iOS/iPadOS. With none assigned, a jailbroken phone with no passcode is as compliant as the tenant's default says. Microsoft's Zero Trust Assessment asks for it whether or not Intune has such devices yet, so the policy is there before the first one enrols. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24543"
+        ]
+      }
+    },
+    {
+      "id": "DEV-032",
+      "domain": "devices",
+      "title": "An assigned compliance policy for personally owned Android work profiles",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ],
+        "byod": [
+          "mdm"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json"
+      ],
+      "pass": "facts.androidWorkProfileCompliancePolicyAssigned",
+      "remediation": [
+        "In Intune, Devices, Compliance, create a policy for Android Enterprise, Personally-owned work profile: a password, encryption, rooted devices blocked, a minimum security patch level and Play Integrity.",
+        "Assign it to the users who enrol their own Android phones."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that fall short are marked noncompliant and, where Conditional Access asks for a compliant device, lose access until they are fixed."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/protect/device-compliance-get-started",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "Where people enrol their own Android phones, the phone gets a work profile, and only a compliance policy for personally owned work profiles judges it. With none assigned, a rooted personal phone with company mail is as compliant as the tenant's default says. Microsoft's Zero Trust Assessment asks for it whether or not anyone has enrolled one yet. Judged where the profile names Android and says personal devices enrol in Intune (byod mdm).",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24547"
+        ]
+      }
+    },
+    {
+      "id": "DEV-036",
+      "domain": "devices",
+      "title": "Enrollment notifications are assigned",
+      "severityDefault": "Low",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-enrollment-restrictions.json"
+      ],
+      "pass": "facts.enrollmentNotificationAssigned",
+      "remediation": [
+        "In Intune, Devices, Enrollment, open Enrollment notifications for each platform you enrol and create a notification by email, by push notification, or both, saying which device was enrolled and when.",
+        "Add a line telling people who to contact if they did not enrol it.",
+        "Assign it to the users who enrol devices."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "People get a message each time a device is enrolled in their name."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/enrollment/enrollment-notifications",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Enrollment/EnrollmentMenu",
+      "narrative": "An enrollment notification tells a person, by email or on the device, that a device was just enrolled in their name. Someone who enrols a device with stolen credentials gets a managed, compliant device that Conditional Access trusts; the notification is how the real owner finds out. No enrollment notification is assigned.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-03",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24572"
+        ]
+      }
+    },
+    {
+      "id": "DEV-037",
+      "domain": "devices",
+      "title": "Defender for Endpoint connector onboards Android",
+      "severityDefault": "Medium",
+      "license": [
+        "MDE1",
+        "MDE2",
+        "MDEBusiness"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-mde-connector.json"
+      ],
+      "pass": "facts.mdeAndroidOnboarding",
+      "remediation": [
+        "In Intune, Endpoint security, Microsoft Defender for Endpoint, turn on Connect Android devices to Microsoft Defender for Endpoint.",
+        "Deploy the Defender app to Android devices from managed Google Play and set it up for them through an app configuration policy.",
+        "Turn on the connection in the Defender portal too, if the connector says it is only available."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Android users get the Defender app, which runs in the background and may ask them to allow its VPN for web protection."
+      },
+      "learn": "https://learn.microsoft.com/defender-endpoint/android-intune",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/mdeConnector",
+      "narrative": "Defender for Endpoint on Android blocks phishing links and malicious apps, and reports a device's risk so a compliance policy can cut a phone under attack off from company data. Intune connects Android devices to it only when the connector is enabled and Android is turned on in it. The connector is not enabled, or Android is off.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.16",
+        "cmmc": "SI.L2-3.14.6",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24871"
+        ]
+      }
+    },
+    {
+      "id": "DEV-031",
+      "domain": "devices",
+      "title": "An assigned compliance policy for fully managed Android",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json",
+        "09-intune-compliance-policies-summary.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-compliance-policies-summary.json"
+      ],
+      "pass": "facts.androidFullyManagedCompliancePolicyAssigned",
+      "remediation": [
+        "In Intune, Devices, Compliance, create a policy for Android Enterprise, Fully managed, dedicated, and corporate-owned work profile: a password, encryption, rooted devices blocked, a minimum security patch level and Play Integrity.",
+        "Assign it to the users or devices that use company-owned Android phones."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that fall short are marked noncompliant and, where Conditional Access asks for a compliant device, lose access until they are fixed."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/protect/compliance-policy-create-android-for-work",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "A company-owned Android phone enrolled as fully managed, dedicated or corporate-owned with a work profile is judged only by a compliance policy of that kind. With none assigned, a rooted company phone with no screen lock is as compliant as the tenant's default says. Microsoft's Zero Trust Assessment asks for it whether or not Intune has such phones yet. A platform the profile leaves out is not judged. A list read on Graph v1.0, before TenantKeep read it on beta, may leave this kind out, so there it has no answer unless one is found.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24545"
+        ]
+      }
+    },
+    {
+      "id": "DEV-033",
+      "domain": "devices",
+      "title": "Enterprise Wi-Fi profile assigned to iOS and iPadOS",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-templates.json",
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "pass": "facts.iosEnterpriseWifiAssigned",
+      "remediation": [
+        "In Intune, Devices, Configuration, create a Wi-Fi profile for iOS/iPadOS, of the Enterprise kind or the basic kind, for the corporate network, with WPA or WPA2 Enterprise, and a certificate from Intune for each device or user (EAP-TLS) where you can.",
+        "Assign it to the users or devices that use iPhones and iPads.",
+        "Retire any profile that hands out the network's shared key."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Devices join the corporate Wi-Fi with a certificate or the person's own sign-in instead of a shared password; a device without the profile can no longer join."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/configuration/wi-fi-settings-configure",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesIosMenu/~/configuration",
+      "narrative": "A shared Wi-Fi password ends up on every device and with everyone who ever worked here, and it cannot be taken back from one person. Enterprise Wi-Fi signs each device or person in on their own, so one that leaves or is lost loses access. Microsoft's Zero Trust Assessment asks for an assigned Enterprise Wi-Fi profile for iOS and iPadOS, whether or not the office has Wi-Fi. It fails when no assigned profile of the kind uses WPA or WPA2 Enterprise. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.20",
+        "cmmc": "AC.L2-3.1.17",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24839"
+        ]
+      },
+      "attack": [
+        "T1557"
+      ]
+    },
+    {
+      "id": "DEV-034",
+      "domain": "devices",
+      "title": "Enterprise Wi-Fi profile assigned to fully managed Android",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-templates.json",
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "pass": "facts.androidEnterpriseWifiAssigned",
+      "remediation": [
+        "In Intune, Devices, Configuration, create a Wi-Fi profile for fully managed Android (Fully managed, dedicated, and corporate-owned work profile, Enterprise type) for the corporate network, with WPA Enterprise, and a certificate from Intune for each device or user (EAP-TLS) where you can.",
+        "Assign it to the users or devices that use company-owned Android phones.",
+        "Retire any profile that hands out the network's shared key."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Devices join the corporate Wi-Fi with a certificate or the person's own sign-in instead of a shared password; a device without the profile can no longer join."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/configuration/wi-fi-settings-configure",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesAndroidMenu/~/configuration",
+      "narrative": "A shared Wi-Fi password ends up on every device and with everyone who ever worked here, and it cannot be taken back from one person. Enterprise Wi-Fi signs each device or person in on their own, so one that leaves or is lost loses access. Microsoft's Zero Trust Assessment asks for an assigned Enterprise Wi-Fi profile for fully managed Android (Fully managed, dedicated, and corporate-owned work profile, Enterprise type), whether or not the office has Wi-Fi. It fails when no assigned profile of the kind uses WPA Enterprise. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.20",
+        "cmmc": "AC.L2-3.1.17",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24840"
+        ]
+      },
+      "attack": [
+        "T1557"
+      ]
+    },
+    {
+      "id": "DEV-035",
+      "domain": "devices",
+      "title": "Enterprise Wi-Fi profile assigned to macOS",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "macOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-templates.json",
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-config-profile-settings.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "pass": "facts.macEnterpriseWifiAssigned",
+      "remediation": [
+        "In Intune, Devices, Configuration, create a Wi-Fi profile for macOS for the corporate network, with WPA Enterprise, and a certificate from Intune for each device or user (EAP-TLS) where you can.",
+        "Assign it to the users or devices that use Macs.",
+        "Retire any profile that hands out the network's shared key."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Devices join the corporate Wi-Fi with a certificate or the person's own sign-in instead of a shared password; a device without the profile can no longer join."
+      },
+      "learn": "https://learn.microsoft.com/intune/intune-service/configuration/wi-fi-settings-configure",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMacOsMenu/~/configuration",
+      "narrative": "A shared Wi-Fi password ends up on every device and with everyone who ever worked here, and it cannot be taken back from one person. Enterprise Wi-Fi signs each device or person in on their own, so one that leaves or is lost loses access. Microsoft's Zero Trust Assessment asks for an assigned Enterprise Wi-Fi profile for macOS, whether or not the office has Wi-Fi. It fails when no assigned profile of the kind uses WPA Enterprise, which in the Intune profile for macOS covers WPA2 and WPA3 Enterprise too (verify); Microsoft's test does not count a profile saved as WPA2 Enterprise, so neither does this check. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.20",
+        "cmmc": "AC.L2-3.1.17",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24870"
+        ]
+      },
+      "attack": [
+        "T1557"
+      ]
+    },
+    {
+      "id": "DEV-038",
+      "domain": "devices",
+      "title": "Android Enterprise connection bound, validated and syncing",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {
+        "maxAndroidAppSyncDays": 1
+      },
+      "evidence": [
+        "09-android-enterprise.json"
+      ],
+      "pass": "facts.androidEnterpriseValidated && facts.androidEnterpriseAppSyncSucceeded && facts.androidEnterpriseDaysSinceAppSync <= thresholds.maxAndroidAppSyncDays",
+      "remediation": [
+        "In Intune, Devices, Android, Android enrollment, open Managed Google Play and check the connection status and the last app sync.",
+        "If the status is not bound and validated, or the sync failed, sign in with the account that owns the binding and select Sync. If that account is gone, follow Microsoft's steps to bind again with an account the organisation keeps.",
+        "Make sure the owner of the binding is a shared or managed account, not one person's, so it does not lapse when they leave."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "While the connection is broken, Android users cannot get new or updated work apps from managed Google Play, and new Android devices may not enrol."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-enrollment/android/connect-managed-google-play",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesAndroidMenu/~/androidEnrollment",
+      "narrative": "Intune manages Android Enterprise devices through a binding to managed Google Play, which carries the enrolment profiles and the work apps. A binding that is not validated, or whose app sync has failed or stopped, leaves Android devices with apps nobody can update and enrolment that may stop working. The binding is not bound and validated, its last app sync did not succeed, or it last synced more than a day before the read. A tenant that has not bound Android Enterprise is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.9",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1095"
+        ]
+      }
+    },
+    {
+      "id": "DEV-039",
+      "domain": "devices",
+      "title": "The MDM authority is Intune",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-mdm-authority.json"
+      ],
+      "pass": "facts.mdmAuthority == 'intune'",
+      "remediation": [
+        "In the Intune admin center, Tenant administration, Tenant status, check the MDM authority.",
+        "If it is Unknown, open Devices and set Intune as the MDM authority when Intune asks.",
+        "If it is Office 365 (Basic Mobility and Security), plan the move to Intune: devices managed by Basic Mobility and Security re-enrol under Intune policies, so move users in groups and assign Intune policies to them first."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Devices that Basic Mobility and Security managed check in again under Intune and get Intune's policies, which can ask people to set a PIN or update their device."
+      },
+      "learn": "https://learn.microsoft.com/intune/fundamentals/setup-mdm-authority",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/tenantStatus",
+      "narrative": "The MDM authority decides which service manages the organisation's devices. Until it is Intune, the compliance policies, configuration profiles and app protection the organisation pays for in Intune do not reach devices, and Conditional Access cannot rely on Intune's compliance. The authority is not Intune: it is unset, Basic Mobility and Security (Office 365), or Configuration Manager's retired hybrid MDM.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "CM.L2-3.4.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1105"
+        ]
+      }
+    },
+    {
+      "id": "DEV-040",
+      "domain": "devices",
+      "title": "A Mac enrollment profile sets a local administrator password rotation period",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "macOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*",
+        "macMdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-apple-ade-profiles.json"
+      ],
+      "pass": "facts.macAdeLapsProfiles >= 1",
+      "remediation": [
+        "Connect Apple Business Manager to Intune if it is not, so that new Macs enrol through Automated Device Enrollment.",
+        "In Intune, Devices, macOS, Enrollment, Enrollment program tokens, open the macOS enrollment profile new Macs use and, under Account settings, create a local administrator account and set its password rotation period.",
+        "Macs already enrolled get the account only when they enrol again through the profile after a reset, so plan it for new and reset Macs.",
+        "Retrieve a Mac's administrator password from the device's Passwords and keys page in Intune when it is needed."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "The local administrator account is managed in the background. People keep their own standard accounts."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-security/laps/setup-macos",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMacOsMenu/~/enrollment",
+      "narrative": "Intune can create a local administrator account on each Mac as it enrols through Automated Device Enrollment, with a password unique to the Mac that Intune keeps and rotates on the period the profile sets. Without it, a Mac's administrator password is whatever the person who set it up chose, often the same on every Mac, and one stolen password opens all of them. No macOS enrollment profile creates a local administrator with a password rotation period.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.7",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1078.003"
+      ]
     }
   ]
 }

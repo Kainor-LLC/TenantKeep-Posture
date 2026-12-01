@@ -1,0 +1,26 @@
+{
+  "item": "24575",
+  "breaks": "The antivirus settings come from a settings catalog policy, and no endpoint security antivirus policy is assigned for Windows.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-av"
+        },
+        "TemplateFamily"
+      ],
+      "set": "none"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-av"
+        },
+        "TemplateFamily"
+      ],
+      "set": "none"
+    }
+  ]
+}

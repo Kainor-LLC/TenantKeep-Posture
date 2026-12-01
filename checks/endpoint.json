@@ -94,7 +94,7 @@
     {
       "id": "EP-003",
       "domain": "endpoint",
-      "title": "Windows Firewall on for domain, private and public profiles",
+      "title": "Windows Firewall policy assigned, on for domain, private and public profiles",
       "severityDefault": "High",
       "license": [
         "Intune"
@@ -112,9 +112,9 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json"
       ],
-      "pass": "facts.firewallDomain && facts.firewallPrivate && facts.firewallPublic",
+      "pass": "facts.firewallPolicyAssigned && facts.firewallDomain && facts.firewallPrivate && facts.firewallPublic",
       "affected": "facts.firewallProfilesOff",
-      "remediation": "Assign a firewall policy that enables the firewall on all three profiles, with inbound connections blocked by default.",
+      "remediation": "Assign an endpoint security firewall policy for Windows that enables the firewall on all three profiles, with inbound connections blocked by default. The same settings in a security baseline or a plain settings catalog policy alone do not count.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -123,7 +123,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-firewall-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/firewall",
-      "narrative": "The host firewall is what stands between a laptop on hotel Wi-Fi and lateral movement. A profile left unmanaged can be turned off by any local admin or a legacy GPO.",
+      "narrative": "The host firewall is what stands between a laptop on hotel Wi-Fi and lateral movement. A profile left unmanaged can be turned off by any local admin or a legacy GPO. The endpoint security firewall policy is where Intune expects the firewall to be managed, and it is what Microsoft's Zero Trust Assessment looks for.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -136,6 +136,9 @@
           "scid_2071",
           "scid_2072",
           "scid_2073"
+        ],
+        "zeroTrust": [
+          "24540"
         ]
       },
       "attack": [
@@ -197,7 +200,7 @@
     {
       "id": "EP-005",
       "domain": "endpoint",
-      "title": "Defender Antivirus: real-time, cloud, PUA, sample submission, scheduled scan",
+      "title": "Defender Antivirus policy assigned: real-time, cloud, PUA, sample submission, scheduled scan",
       "severityDefault": "High",
       "license": [
         "Intune"
@@ -216,9 +219,9 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json"
       ],
-      "pass": "facts.avRealTime && facts.avCloudProtection && facts.avPua && facts.avSampleSubmission && facts.avScheduledScan",
+      "pass": "facts.avPolicyAssigned && facts.avRealTime && facts.avCloudProtection && facts.avPua && facts.avSampleSubmission && facts.avScheduledScan",
       "affected": "facts.avGaps",
-      "remediation": "Assign an antivirus policy from the Microsoft Defender Antivirus template with real-time and cloud-delivered protection on, PUA set to block, automatic sample submission, and a weekly scheduled scan.",
+      "remediation": "Assign an endpoint security antivirus policy for Windows, managed through Defender for Endpoint, that turns on real-time and cloud-delivered protection, blocks potentially unwanted apps, sends samples automatically and schedules a scan. The same settings in a security baseline or a plain settings catalog policy alone do not count.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -245,6 +248,9 @@
           "MT.1158",
           "MT.1164",
           "MT.1171"
+        ],
+        "zeroTrust": [
+          "24575"
         ]
       },
       "attack": [
@@ -645,7 +651,7 @@
     {
       "id": "EP-014",
       "domain": "endpoint",
-      "title": "Update rings with a quality update deadline, feature update profile assigned",
+      "title": "Update rings with a quality update deadline, feature update profile assigned and in support",
       "severityDefault": "Medium",
       "license": [
         "Intune"
@@ -668,8 +674,9 @@
       "evidenceOptional": [
         "09-intune-feature-update-profiles.json"
       ],
-      "pass": "facts.updateRingsAssigned > 0 && facts.updateQualityDeadlineSet && facts.featureUpdateProfileAssigned",
-      "remediation": "Assign an update ring with a quality update deadline within the threshold and a grace period, and a feature update profile that pins the Windows version in service. Update compliance per device is a later collector.",
+      "pass": "facts.updateRingsAssigned > 0 && facts.updateQualityDeadlineSet && facts.featureUpdateProfileAssigned && facts.featureUpdateProfilesPastSupport == 0",
+      "affected": "facts.featureUpdateProfilesPastSupport",
+      "remediation": "Assign an update ring with a quality update deadline within the threshold and a grace period, and a feature update profile that pins a Windows version still in support. Move or delete any feature update profile, assigned or not, whose version is past its end of support. Update compliance per device is a later collector.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -678,7 +685,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/windows-update-for-business-configure",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/windowsUpdateRings",
-      "narrative": "A ring without a deadline is a suggestion. The deadline is what gets the patch installed on the laptop that never reboots.",
+      "narrative": "A ring without a deadline is a suggestion. The deadline is what gets the patch installed on the laptop that never reboots. A feature update profile past its end of support holds devices on a version that no longer gets security updates.",
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.8",
@@ -688,6 +695,9 @@
       "references": {
         "zeroTrust": [
           "24553"
+        ],
+        "maester": [
+          "MT.1102"
         ]
       },
       "attack": [
@@ -819,8 +829,8 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json"
       ],
-      "pass": "facts.macPlatformSso",
-      "remediation": "Deploy the Platform SSO extension through a settings catalog policy with the Enterprise SSO plug-in, in Secure Enclave key or password sync mode.",
+      "pass": "facts.macPlatformSso && facts.macSsoCompanyPortal",
+      "remediation": "Deploy Platform SSO through a settings catalog policy for macOS with Microsoft's Enterprise SSO plug-in (extension identifier com.microsoft.CompanyPortalMac.ssoextension), in Secure Enclave key or password sync mode, and assign it.",
       "effort": "M",
       "category": "improve",
       "userImpact": {
@@ -838,7 +848,12 @@
       },
       "attack": [
         "T1566.002"
-      ]
+      ],
+      "references": {
+        "zeroTrust": [
+          "24568"
+        ]
+      }
     },
     {
       "id": "EP-018",
@@ -1550,6 +1565,211 @@
       "references": {
         "maester": [
           "MT.1168"
+        ]
+      },
+      "attack": [
+        "T1204.002"
+      ]
+    },
+    {
+      "id": "EP-032",
+      "domain": "endpoint",
+      "title": "Windows local group membership set by an assigned policy",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json"
+      ],
+      "pass": "facts.windowsLocalGroupsManaged",
+      "remediation": "Assign an account protection policy of the Local user group membership kind, or a settings catalog policy with Local Users and Groups, that says who is in the local Administrators group and removes everyone else.",
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People who were local administrators without a policy saying so lose those rights on their computer."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-account-protection-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/accountprotection",
+      "narrative": "Every account in a computer's local Administrators group can install software, turn off protection and read what other people leave on the machine. Without a policy that sets the membership, it grows with every helpdesk visit and nobody can say who is in it.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24564"
+        ]
+      },
+      "attack": [
+        "T1078.003",
+        "T1098.007"
+      ]
+    },
+    {
+      "id": "EP-033",
+      "domain": "endpoint",
+      "title": "iOS and iPadOS update policy assigned",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json",
+        "09-intune-config-profiles-templates.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-config-profiles-templates.json"
+      ],
+      "pass": "facts.iosUpdatePolicyAssigned",
+      "remediation": "Assign an iOS/iPadOS update policy, or a settings catalog policy with the declarative software update settings, that installs updates by a date you choose.",
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Phones and tablets install updates by the deadline, with a restart people can put off for a while."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-updates/apple/planning-guide-ios-ipados",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configurationProfiles",
+      "narrative": "Apple fixes actively exploited flaws in iOS several times a year. Without an update policy, a phone stays on the version it had until its owner gets round to updating, and the fix reaches some phones months late.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-02",
+        "iso27001": "A.8.8",
+        "cmmc": "SI.L1-3.14.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24554"
+        ]
+      },
+      "attack": [
+        "T1068",
+        "T1203"
+      ]
+    },
+    {
+      "id": "EP-034",
+      "domain": "endpoint",
+      "title": "macOS update policy assigned",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "macOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*",
+        "macMdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json",
+        "09-intune-config-profiles-templates.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-policy-settings.json",
+        "09-intune-config-profiles-templates.json",
+        "09-intune-config-profiles-templates-summary.json"
+      ],
+      "pass": "facts.macUpdateProfileAssigned || facts.macDdmUpdatePolicyAssigned",
+      "remediation": "Assign a macOS update policy, or a settings catalog policy for macOS with the declarative software update settings, that installs updates by a date you choose.",
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Macs install updates by the deadline, with a restart people can put off for a while."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-updates/apple/planning-guide-macos",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configurationProfiles",
+      "narrative": "A Mac left to update itself waits for its owner to click, and many never do. An update policy sets the date by which each Mac runs a version with the latest fixes. This check passes on an assigned macOS update profile or an assigned declarative software update policy, and fails when neither is found in lists read whole. The update profile is a kind Microsoft documents on Graph beta only, so a list read on v1.0, before TenantKeep read it on beta, gives no answer unless one is found.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-02",
+        "iso27001": "A.8.8",
+        "cmmc": "SI.L1-3.14.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24690"
+        ]
+      },
+      "attack": [
+        "T1068",
+        "T1203"
+      ]
+    },
+    {
+      "id": "EP-035",
+      "domain": "endpoint",
+      "title": "Defender Antivirus policy assigned to Macs",
+      "severityDefault": "High",
+      "license": [
+        "MDE1",
+        "MDE2",
+        "MDEBusiness"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "macOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*",
+        "macMdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json"
+      ],
+      "pass": "facts.macAvPolicyAssigned",
+      "remediation": "Assign an endpoint security antivirus policy for macOS, managed through Defender for Endpoint, that turns on real-time and cloud-delivered protection.",
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Defender scans files on the Mac in the background."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
+      "narrative": "Defender on a Mac runs with whatever its owner chose unless a policy says otherwise, and its owner can turn real-time protection off. The endpoint security antivirus policy is where Intune sets it for every Mac, and it is what Microsoft's Zero Trust Assessment looks for.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-05",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L1-3.14.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24784"
         ]
       },
       "attack": [

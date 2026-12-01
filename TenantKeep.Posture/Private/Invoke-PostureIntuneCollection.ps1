@@ -11,13 +11,17 @@ function Invoke-PostureIntuneCollection {
         DeviceManagementConfiguration.Read.All, DeviceManagementServiceConfig.Read.All, DeviceManagementApps.Read.All,
         BitLockerKey.ReadBasic.All. Several endpoints are beta; each call pins its version. Items marked (verify) in
         the code are endpoints confirmed only against documentation until the first real run.
+    .PARAMETER TenantId
+        The tenant the collection signed in to. The MDM authority is read from that tenant's organization object;
+        without it the MDM authority step fails and says why, and DEV-039 has no answer.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)] [string] $Folder,
         [int] $StaleDays = 90,
-        [datetime] $AsOf = [datetime]::UtcNow
+        [datetime] $AsOf = [datetime]::UtcNow,
+        [string] $TenantId = ''
     )
 
     $ErrorActionPreference = 'Stop'
@@ -50,6 +54,8 @@ function Invoke-PostureIntuneCollection {
     $asFlag = { param($x) [bool]$x }
     $group = { param($rows, [string[]] $keys) @(@($rows | ForEach-Object { [pscustomobject]$_ }) | Group-Object -Property $keys | ForEach-Object { [ordered]@{ Name = $_.Name; Count = $_.Count } } | Sort-Object { -$_.Count }) }
     $odataType = { param($o) ([string]$o['@odata.type']) -replace '^#microsoft\.graph\.', '' }
+    # The same, for a row that must tell "Graph did not say" from a kind: an absent or empty @odata.type is not returned.
+    $odataTypeGiven = { param($o) $t = & $odataType $o; if ([string]::IsNullOrEmpty($t)) { $script:PostureNotReturned } else { $t } }
 
     # ---------- 9. Intune managed devices (beta for joinType and autopilotEnrolled) ----------
     # The step returns the flattened list so the summaries and the return value share it.
@@ -127,15 +133,26 @@ function Invoke-PostureIntuneCollection {
         $null = & $streamed 'deviceManagement/windowsAutopilotDeviceIdentities?$top=999' '09-autopilot-devices' { [ordered]@{ SerialNumber = (& $given $_ 'serialNumber'); Manufacturer = (& $given $_ 'manufacturer'); Model = (& $given $_ 'model'); GroupTag = (& $given $_ 'groupTag'); EnrollmentState = (& $given $_ 'enrollmentState'); LastContactedDateTime = (& $given $_ 'lastContactedDateTime'); DeploymentProfileAssignmentStatus = (& $given $_ 'deploymentProfileAssignmentStatus'); ManagedDeviceId = (& $given $_ 'managedDeviceId'); AzureActiveDirectoryDeviceId = (& $given $_ 'azureActiveDirectoryDeviceId') } }
     } | Out-Null
 
+    # The compliance policies and the template profiles are read on beta (since 0.4.1; v1.0 before). Microsoft
+    # documents several kinds in these lists on beta only: androidDeviceOwnerCompliancePolicy, iosWiFiConfiguration
+    # and iosEnterpriseWiFiConfiguration, macOSWiFiConfiguration, androidDeviceOwnerEnterpriseWiFiConfiguration and
+    # macOSSoftwareUpdateConfiguration (learn.microsoft.com, read 2026-11-29: their v1.0 pages fall back to beta).
+    # Whether a v1.0 read leaves them out or returns them is (verify). The rows keep the v1.0 projection: beta adds
+    # properties (roleScopeTagIds, the applicability rules) that the scalar rows below already leave out, and renames
+    # none the facts read. Each list has a summary saying which version read it, so a fact can tell a list read on
+    # beta, where finding none of these kinds is an answer, from one read on v1.0, where it is not.
+    $onBeta = { param([object[]] $Rows, [string] $Name) & $saveOne ([ordered]@{ ApiVersion = 'beta'; Rows = @($Rows | Where-Object { $_ }).Count }) $Name }
     $compliance = @(Invoke-PostureStep -Label 'Intune compliance policies' -Folder $Folder -Script {
-            $rows = & $get 'deviceManagement/deviceCompliancePolicies?$expand=assignments'
+            $rows = & $get 'deviceManagement/deviceCompliancePolicies?$expand=assignments' 'beta'
             & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Version = (& $given $_ 'version'); Assignments = @(& $v $_ 'assignments').Count; DeviceThreatProtectionEnabled = (& $given $_ 'deviceThreatProtectionEnabled'); DeviceThreatProtectionRequiredSecurityLevel = (& $given $_ 'deviceThreatProtectionRequiredSecurityLevel') } }) '09-intune-compliance-policies' $true
+            & $onBeta $rows '09-intune-compliance-policies-summary'
             $rows
         })
 
     $templates = @(Invoke-PostureStep -Label 'Intune config profiles (templates)' -Folder $Folder -Script {
-            $rows = & $get 'deviceManagement/deviceConfigurations?$expand=assignments'
+            $rows = & $get 'deviceManagement/deviceConfigurations?$expand=assignments' 'beta'
             & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = @(& $v $_ 'assignments').Count } }) '09-intune-config-profiles-templates' $true
+            & $onBeta $rows '09-intune-config-profiles-templates-summary'
             $rows
         })
 
@@ -163,11 +180,32 @@ function Invoke-PostureIntuneCollection {
         $rows = & $get 'deviceAppManagement/vppTokens'
         & $save @($rows | ForEach-Object { [ordered]@{ OrganizationName = (& $given $_ 'organizationName'); AppleId = (& $given $_ 'appleId'); VppTokenAccountType = (& $given $_ 'vppTokenAccountType'); State = (& $given $_ 'state'); ExpirationDateTime = (& $given $_ 'expirationDateTime'); LastSyncDateTime = (& $given $_ 'lastSyncDateTime'); LastSyncStatus = (& $given $_ 'lastSyncStatus'); AutomaticallyUpdateApps = (& $given $_ 'automaticallyUpdateApps') } }) '09-apple-vpp-tokens' $true
     } | Out-Null
-    Invoke-PostureStep -Label 'Apple ADE tokens' -Folder $Folder -Script {
-        # Automated Device Enrollment (the old DEP) tokens: each lasts a year, and new Apple devices stop enrolling
-        # the day one lapses. Beta only. A tenant with none answers an empty list.
-        $rows = & $get 'deviceManagement/depOnboardingSettings' 'beta'
-        & $save @($rows | ForEach-Object { [ordered]@{ TokenName = (& $given $_ 'tokenName'); AppleIdentifier = (& $given $_ 'appleIdentifier'); TokenType = (& $given $_ 'tokenType'); TokenExpirationDateTime = (& $given $_ 'tokenExpirationDateTime'); LastSuccessfulSyncDateTime = (& $given $_ 'lastSuccessfulSyncDateTime'); LastSyncErrorCode = (& $given $_ 'lastSyncErrorCode') } }) '09-apple-ade-tokens' $true
+    $adeTokens = @(Invoke-PostureStep -Label 'Apple ADE tokens' -Folder $Folder -Script {
+            # Automated Device Enrollment (the old DEP) tokens: each lasts a year, and new Apple devices stop enrolling
+            # the day one lapses. Beta only. A tenant with none answers an empty list. The tokens go on to the next step.
+            $rows = & $get 'deviceManagement/depOnboardingSettings' 'beta'
+            & $save @($rows | ForEach-Object { [ordered]@{ TokenName = (& $given $_ 'tokenName'); AppleIdentifier = (& $given $_ 'appleIdentifier'); TokenType = (& $given $_ 'tokenType'); TokenExpirationDateTime = (& $given $_ 'tokenExpirationDateTime'); LastSuccessfulSyncDateTime = (& $given $_ 'lastSuccessfulSyncDateTime'); LastSyncErrorCode = (& $given $_ 'lastSyncErrorCode') } }) '09-apple-ade-tokens' $true
+            $rows
+        })
+    Invoke-PostureStep -Label 'Apple ADE profiles' -Folder $Folder -DependsOn @{ 'Apple ADE tokens' = 'the Automated Device Enrollment tokens were not read' } -Script {
+        # Each token's enrollment profiles (beta only), for macOS LAPS (DEV-040): whether a Mac profile provisions a
+        # local administrator, and whether Intune rotates its password. A Mac profile carries the administrator's
+        # name and password (adminAccountUserName, adminAccountPassword); only flags are written, never either value,
+        # nor the primary account's name. A tenant with no token writes an empty list. Not yet seen from a live tenant
+        # (verify). A profile whose @odata.type Graph did not send has no Type in its row, never an empty one.
+        $flat = [System.Collections.Generic.List[object]]::new()
+        foreach ($token in @($adeTokens | Where-Object { $_ -and (& $v $_ 'id') })) {
+            foreach ($p in @(& $get "deviceManagement/depOnboardingSettings/$(& $v $token 'id')/enrollmentProfiles" 'beta' | Where-Object { $_ })) {
+                $flat.Add([ordered]@{
+                        TokenName = (& $given $token 'tokenName'); Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Type = (& $odataTypeGiven $p); IsDefault = (& $given $p 'isDefault')
+                        HasAdminAccount = (& $given $p 'adminAccountUserName' { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) })
+                        HasPasswordRotation = (& $given $p 'depProfileAdminAccountPasswordRotationSetting' { param($x) $null -ne $x })
+                        AutoRotationPeriodInDays = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.autoRotationPeriodInDays')
+                        RotateOnRetrieval = (& $given $p 'depProfileAdminAccountPasswordRotationSetting.depProfileDelayAutoRotationSetting.onRetrievalAutoRotatePasswordEnabled')
+                    })
+            }
+        }
+        & $save @($flat) '09-apple-ade-profiles' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Certificate connectors' -Folder $Folder -Script {
         # The on-premises connectors that issue certificates to devices (SCEP through NDES, PKCS). One that has stopped
@@ -179,6 +217,43 @@ function Invoke-PostureIntuneCollection {
                 $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastConnectionDateTime')
                 [ordered]@{ DisplayName = (& $given $_ 'displayName'); MachineName = (& $given $_ 'machineName'); State = (& $given $_ 'state'); LastConnectionDateTime = (& $given $_ 'lastConnectionDateTime'); DaysSinceLastConnection = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); EnrolledDateTime = (& $given $_ 'enrolledDateTime'); ConnectorVersion = (& $given $_ 'connectorVersion') }
             }) '09-certificate-connectors' $true
+    } | Out-Null
+
+    Invoke-PostureStep -Label 'Android Enterprise' -Folder $Folder -Script {
+        # The managed Google Play binding (beta only): bound and validated, and whether its last app sync worked.
+        # DaysSinceLastAppSync is worked out now, against the time of this read, as for the certificate connectors.
+        # The object also carries the enrolment tokens and QR codes (companyCodes) and the owner's account, which are
+        # never written. Intune answering 404 is a tenant with no managed Google Play account (verify): a fact. An
+        # answer with an empty body is recorded the same way, as NotFound.
+        $a = $null
+        try { $a = & $one 'deviceManagement/androidManagedStoreAccountEnterpriseSettings' 'beta' }
+        catch { if ((Get-PostureHttpStatus -ErrorRecord $_) -eq 404) { $a = $null } else { throw } }
+        if ($null -eq $a) { & $saveOne ([ordered]@{ NotFound = $true }) '09-android-enterprise' }
+        else {
+            $synced = ConvertTo-PostureUtcDateTime (& $v $a 'lastAppSyncDateTime')
+            & $saveOne ([ordered]@{
+                    NotFound = $false; BindStatus = (& $given $a 'bindStatus'); LastAppSyncStatus = (& $given $a 'lastAppSyncStatus'); LastAppSyncDateTime = (& $given $a 'lastAppSyncDateTime')
+                    DaysSinceLastAppSync = $(if ($synced) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $synced).TotalDays)) } else { $null })
+                    ManagedGooglePlayEnterpriseType = (& $given $a 'managedGooglePlayEnterpriseType'); LastModifiedDateTime = (& $given $a 'lastModifiedDateTime')
+                }) '09-android-enterprise'
+        }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Intune branding' -Folder $Folder -Script {
+        # The Company Portal branding profiles (beta only), for UX-025: which is the default, and whether it has the
+        # organisation name and the privacy statement link. Flags only: no logos, no contact details. Not yet seen
+        # from a live tenant (verify).
+        $rows = & $get 'deviceManagement/intuneBrandingProfiles' 'beta'
+        & $save @($rows | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = (& $given $_ 'id'); ProfileName = (& $given $_ 'profileName'); IsDefault = (& $given $_ 'isDefaultProfile'); HasDisplayName = (& $given $_ 'displayName' { param($x) -not [string]::IsNullOrEmpty([string]$x) }); HasPrivacyUrl = (& $given $_ 'privacyUrl' { param($x) -not [string]::IsNullOrEmpty([string]$x) }) } }) '09-intune-branding' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'MDM authority' -Folder $Folder -Script {
+        # The tenant's mobile device management authority (intune, office365, sccm or unknown), for DEV-039. Intune
+        # documents it on the organization on v1.0; Entra's own page for the organization does not list it, so it is a
+        # read of its own, and an answer without it cannot fail the organisation read the Entra collector makes.
+        # Whether v1.0 returns it on a live tenant is (verify): Maester reads it on beta. It is read under the tenant id
+        # the collection signed in to, in one request; with none, the organisation is not guessed.
+        if ([string]::IsNullOrWhiteSpace($TenantId)) { throw 'Not read: the collection was given no tenant id, so the MDM authority was not read and DEV-039 has no answer.' }
+        $o = & $one "organization/$([uri]::EscapeDataString($TenantId))?`$select=mobileDeviceManagementAuthority"
+        & $saveOne ([ordered]@{ MobileDeviceManagementAuthority = (& $given $o 'mobileDeviceManagementAuthority') }) '09-intune-mdm-authority'
     } | Out-Null
 
     # ---------- 4.4 additions ----------
@@ -210,7 +285,11 @@ function Invoke-PostureIntuneCollection {
     $flattenSetting = {
         param($Instance, [string] $Prefix, $Policy, $Out)
         $defId = [string](& $v $Instance 'settingDefinitionId')
-        $add = { param($Value) $Out.Add([ordered]@{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $defId; Value = $Value }) }
+        # A secret setting (deviceManagementConfigurationSecretSettingValue, with a valueState of notEncrypted, the
+        # plaintext, or encryptedValueToken, a token) is written with no value and Secret true: neither the secret nor
+        # its token is ever saved. Every other row says Secret false. No check reads a secret setting's value.
+        $add = { param($Value, [bool] $Secret = $false) $Out.Add([ordered]@{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $defId; Value = $(if ($Secret) { $null } else { $Value }); Secret = $Secret }) }
+        $secretValue = { param($x) $null -ne $x -and (([string](& $v $x '@odata.type')) -match 'SecretSettingValue$' -or ($x -is [System.Collections.IDictionary] -and $x.Contains('valueState'))) }
         $choice = & $v $Instance 'choiceSettingValue'
         if ($null -ne $choice) {
             & $add ([string](& $v $choice 'value'))
@@ -218,9 +297,9 @@ function Invoke-PostureIntuneCollection {
             return
         }
         $simple = & $v $Instance 'simpleSettingValue'
-        if ($null -ne $simple) { & $add (& $v $simple 'value'); return }
+        if ($null -ne $simple) { if (& $secretValue $simple) { & $add $null $true } else { & $add (& $v $simple 'value') }; return }
         $simpleList = & $v $Instance 'simpleSettingCollectionValue'
-        if ($null -ne $simpleList) { & $add (@(@($simpleList) | ForEach-Object { [string](& $v $_ 'value') }) -join '|'); return }
+        if ($null -ne $simpleList) { if (@(@($simpleList) | Where-Object { & $secretValue $_ }).Count -gt 0) { & $add $null $true } else { & $add (@(@($simpleList) | ForEach-Object { [string](& $v $_ 'value') }) -join '|') }; return }
         $choiceList = & $v $Instance 'choiceSettingCollectionValue'
         if ($null -ne $choiceList) {
             & $add (@(@($choiceList) | ForEach-Object { [string](& $v $_ 'value') }) -join '|')
@@ -256,11 +335,37 @@ function Invoke-PostureIntuneCollection {
     # Template profiles and compliance policies: every scalar property of an assigned policy, so the facts can read
     # deadlines, jailbreak detection, SmartScreen and the other classic settings without a per-type projection.
     $meta = @('id', 'displayName', 'description', 'createdDateTime', 'lastModifiedDateTime', 'version', 'assignments', '@odata.type', 'roleScopeTagIds', 'supportsScopeTags', 'deviceManagementApplicabilityRuleOsEdition', 'deviceManagementApplicabilityRuleOsVersion', 'deviceManagementApplicabilityRuleDeviceMode', 'scheduledActionsForRule')
+    # What a profile carries as content or as a secret is never written. A flag or a number is always written. A
+    # text value is left out when:
+    # - the setting is preSharedKey, or its name holds key, password, passcode, secret, exit code, token,
+    #   certificate, payload, xml, blob or license (a Wi-Fi pre-shared key, a kiosk exit code, a VPN shared secret,
+    #   a custom profile's payload, a VPN's EAP or custom XML, an edition upgrade licence, a Defender onboarding
+    #   blob); or
+    # - the value is longer than 64 characters or holds anything but letters, digits, space and _ . : @ - (base64
+    #   with its padding, XML, a line break), whatever the setting is called. In a list every entry is held to it.
+    # passwordMinimumLength and preSharedKeyIsSet stay: they say how a setting is set, not what it is. Whether Graph
+    # returns these values on a GET is (verify); either way they stay out. The settings the checks read
+    # (the update ring deadlines, systemIntegrityProtectionEnabled, securityBlockJailbrokenDevices, wiFiSecurityType)
+    # are numbers, flags or short words, which both rules keep.
+    $secretName = '(?i)(key|password|passcode|secret|exitcode|token|certificate|payload|xml|blob|license)'
+    # The longest text value written, in characters: it bounds the length of one value, not how many rows are read
+    # (tests/Caps.Tests.ps1 lists it as no cap).
+    $maxPlainSettingLength = 64
+    $plainText = { param([string] $Text) $Text.Length -le $maxPlainSettingLength -and $Text -cmatch '^[A-Za-z0-9_.:@ -]*\z' }
+    $isNumberOrFlag = { param($Value) $Value -is [bool] -or $Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] }
+    $isSecret = {
+        param([string] $Name, $Value)
+        if ($Name -eq 'preSharedKey') { return $true }
+        if (& $isNumberOrFlag $Value) { return $false }
+        if ($Name -match $secretName) { return $true }
+        @(@($Value) | Where-Object { $null -ne $_ -and -not (& $isNumberOrFlag $_) -and -not (& $plainText ([string]$_)) }).Count -gt 0
+    }
     $scalarRows = {
         param($Policies)
         @(foreach ($p in @($Policies | Where-Object { $_ -and @(& $v $_ 'assignments').Count -gt 0 })) {
                 foreach ($k in @($p.get_Keys() | Where-Object { $_ -notin $meta } | Sort-Object)) {
                     $val = $p[$k]
+                    if (& $isSecret $k $val) { continue }
                     if ($null -eq $val -or $val -is [string] -or $val -is [bool] -or $val -is [int] -or $val -is [long] -or $val -is [double]) { [ordered]@{ PolicyId = $p.id; PolicyName = (& $given $p 'displayName'); Type = (& $odataType $p); Setting = $k; Value = $val } }
                     elseif ($val -is [System.Collections.IList] -and @($val | Where-Object { $_ -is [System.Collections.IDictionary] }).Count -eq 0) { [ordered]@{ PolicyId = $p.id; PolicyName = (& $given $p 'displayName'); Type = (& $odataType $p); Setting = $k; Value = (@($val) -join '|') } }
                 }

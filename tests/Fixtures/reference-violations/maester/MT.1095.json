@@ -1,0 +1,13 @@
+{
+  "item": "MT.1095",
+  "breaks": "The managed Google Play binding is bound and validated, but its last app sync failed (credentialsNotValid), which Maester fails as an unhealthy connection.",
+  "edits": [
+    {
+      "file": "evidence/09-android-enterprise.json",
+      "path": [
+        "LastAppSyncStatus"
+      ],
+      "set": "credentialsNotValid"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "item": "MT.1101",
+  "breaks": "The only Intune branding profile is the default one, and it has neither the organisation name nor a privacy statement link, which Maester reads as not customised.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-branding.json",
+      "path": [
+        0,
+        "HasDisplayName"
+      ],
+      "set": false
+    }
+  ]
+}

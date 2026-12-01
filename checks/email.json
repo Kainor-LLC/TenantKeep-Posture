@@ -1855,6 +1855,178 @@
       "attack": [
         "T1114.003"
       ]
+    },
+    {
+      "id": "EM-041",
+      "domain": "email",
+      "title": "Anti-malware policies do not notify internal senders",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-04-eop-malware.json"
+      ],
+      "pass": "facts.malwarePoliciesNotifyingInternalSenders == 0",
+      "affected": "facts.malwarePoliciesNotifyingInternalSenders",
+      "remediation": [
+        "Microsoft lists no control for this notice in Exchange Online: the Defender portal offers only the admin notifications, and Set-MalwareFilterPolicy documents -EnableInternalSenderNotifications for on-premises Exchange only, with off as the default. (verify) whether Exchange Online accepts it.",
+        "Try it first in Exchange Online PowerShell: Set-MalwareFilterPolicy -Identity \"<policy>\" -EnableInternalSenderNotifications $false.",
+        "If Exchange refuses it on a custom policy, create a new anti-malware policy with the same settings, give it the same users, groups and domains, and delete the old one. If it is the default policy, create a new anti-malware policy with the same settings and the notice off, make it the default with Set-MalwareFilterPolicy -Identity \"<new policy>\" -MakeDefault, then remove the old one. (verify) that Exchange Online accepts -MakeDefault and then lets the old policy be removed.",
+        "If neither route works, ask Microsoft support to turn the notice off.",
+        "ORCA, where Maester's test comes from, advises turning the notice to internal senders off and notifying an admin instead."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People inside the organisation no longer get a notice when a message they sent is held as malware; administrators still can."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/anti-malware-policies-configure",
+      "deepLink": "https://security.microsoft.com/antimalwarev2",
+      "narrative": "When an internal sender is told that their message held malware, so is whoever controls that mailbox. An attacker sending from a compromised account learns which payloads were caught and can try again with one that is not. Every policy is judged, including one whose rule is off, because the rules are not collected. Microsoft documents the setting as off by default and offers no switch for it in the Defender portal, so a policy that has it on most likely carries it from an older configuration (verify).",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-09",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L2-3.14.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "ORCA.110"
+        ]
+      },
+      "attack": [
+        "T1534"
+      ]
+    },
+    {
+      "id": "EM-042",
+      "domain": "email",
+      "title": "Modern authentication is on for Exchange Online",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-01-orgconfig.json"
+      ],
+      "pass": "facts.exoModernAuthEnabled",
+      "remediation": [
+        "In the Microsoft 365 admin center, under Settings, Org settings, Modern authentication, turn on modern authentication for Outlook 2013 for Windows and later.",
+        "Or in Exchange Online PowerShell: Set-OrganizationConfig -OAuth2ClientProfileEnabled $true."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Outlook asks people to sign in again once, through the Microsoft sign-in page, where their multifactor and Conditional Access rules then apply."
+      },
+      "learn": "https://learn.microsoft.com/exchange/clients-and-mobile-in-exchange-online/enable-or-disable-modern-authentication-in-exchange-online",
+      "deepLink": "https://admin.microsoft.com/#/Settings/Services/:/Settings/L1/ModernAuthentication",
+      "narrative": "With modern authentication off, Outlook signs in to Exchange Online without the Microsoft sign-in page, so multifactor authentication, Conditional Access and phishing-resistant methods never get a say. Microsoft turns it on for new tenants; an older tenant can still have it off.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1044"
+        ]
+      },
+      "attack": [
+        "T1110.003"
+      ]
+    },
+    {
+      "id": "EM-043",
+      "domain": "email",
+      "title": "Delicensing resiliency is on (more than 5,000 Exchange licences)",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-01-orgconfig.json",
+        "01-subscribed-skus.json"
+      ],
+      "pass": "facts.delicensingResiliencyEnabled",
+      "remediation": [
+        "In Exchange Online PowerShell: Set-OrganizationConfig -DelayedDelicensingEnabled $true. It can take a day or two to apply.",
+        "Leave the admin and user notifications that come with it on, and expedite the removal for someone who is meant to lose their mailbox."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "A mailbox whose licence is removed keeps working for 30 more days, so an offboarding that should take effect at once needs the removal expedited."
+      },
+      "learn": "https://learn.microsoft.com/exchange/recipients-in-exchange-online/manage-user-mailboxes/exchange-online-delicensing-resiliency",
+      "deepLink": "https://admin.microsoft.com/#/users",
+      "narrative": "A licence removed by mistake, from one person or from thousands by a group change, cuts off their mailboxes straight away and bounces their mail. Delicensing resiliency holds the mailbox for 30 days after the licence goes, which leaves time to notice and put it back. Microsoft offers it only to tenants with more than 5,000 licences, so below that the check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-03",
+        "iso27001": "A.5.30",
+        "cmmc": "",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1083"
+        ]
+      }
+    },
+    {
+      "id": "EM-044",
+      "domain": "email",
+      "title": "Mail does not go out from the onmicrosoft.com domain",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "01-subscribed-skus.json",
+        "exo-09-mailboxes-summary.json",
+        "def-07-onmicrosoft-outbound.json"
+      ],
+      "evidenceAnyOf": [
+        [
+          "exo-09-mailboxes-summary.json",
+          "def-07-onmicrosoft-outbound.json"
+        ]
+      ],
+      "pass": "facts.onMicrosoftMailUse == 0",
+      "affected": "facts.onMicrosoftMailUse",
+      "remediation": [
+        "Give each mailbox listed a primary address on one of your own domains, and make that domain the default for new accounts.",
+        "With Defender for Office 365 Plan 2, find what sends from the onmicrosoft.com domain (Threat Explorer or advanced hunting on EmailEvents) and move it to one of your own domains."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Replies come back to the new address; the onmicrosoft.com address stays on the mailbox as an alias and still receives mail."
+      },
+      "learn": "https://learn.microsoft.com/microsoft-365/admin/setup/add-domain",
+      "deepLink": "https://admin.microsoft.com/#/Domains",
+      "narrative": "Every tenant has an onmicrosoft.com domain, and Microsoft throttles the mail sent from it, so a business that sends from it will find its messages held back. It also tells recipients nothing about who you are. With Defender for Office 365 Plan 2 the check reads the last 14 days of outbound mail and counts a day on which an onmicrosoft.com domain sent 100 messages or more; without it, it counts the mailboxes whose primary address is on that domain.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.9",
+        "cmmc": "CM.L2-3.4.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1074"
+        ]
+      }
     }
   ]
 }

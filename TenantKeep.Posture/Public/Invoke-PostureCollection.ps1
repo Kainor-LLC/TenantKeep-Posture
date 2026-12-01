@@ -151,7 +151,7 @@ function Invoke-PostureCollection {
         'OnPremDirectorySynchronization.Read.All' = 'Hybrid sync features'
         'AuditLog.Read.All'                 = 'Users sign-in activity, Auth method registration'
         'UserAuthenticationMethod.Read.All' = 'Auth method registration'
-        'RoleManagement.Read.Directory'     = 'PIM eligible assignments, PIM role policies'
+        'RoleManagement.Read.Directory'     = 'PIM eligible assignments, PIM role policies, Role privilege'
         'IdentityRiskyUser.Read.All'        = 'Risky users'
         'IdentityRiskEvent.Read.All'        = 'Risk detections'
         'DeviceManagementManagedDevices.Read.All' = 'Intune managed devices, Autopilot'
@@ -387,7 +387,7 @@ function Invoke-PostureCollection {
         if ($Collector -contains 'Entra') { & $timed 'Entra' { Invoke-PostureEntraCollection -Folder $folder -StaleDays $StaleDays -AsOf $startedUtc -SkipPerUserMfa:$SkipPerUserMfa -FullPerUserMfa:$FullPerUserMfa } }
         # A step like any other, so a refusal or a missing licence is recorded with its cause and the run goes on.
         if ($Collector -contains 'SignIns') { & $timed 'SignIns' { Invoke-PostureStep -Label 'Sign-in log' -Folder $folder -Script { Invoke-PostureSignInCollection -Folder $folder -Days $SignInDays -AsOf $startedUtc } } }
-        if ($Collector -contains 'Intune') { & $timed 'Intune' { Invoke-PostureIntuneCollection -Folder $folder -StaleDays $StaleDays -AsOf $startedUtc } }
+        if ($Collector -contains 'Intune') { & $timed 'Intune' { Invoke-PostureIntuneCollection -Folder $folder -StaleDays $StaleDays -AsOf $startedUtc -TenantId $tenant } }
         if ($run.Exchange) { & $timed 'Exchange' { Invoke-PostureExchangeCollection -Folder $folder -SkipMailboxEnumeration:$SkipMailboxEnumeration } }
         if ($run.SharePoint) { & $timed 'SharePoint' { Invoke-PostureSharePointCollection -Folder $folder -SkipSiteEnumeration:$SkipSiteEnumeration -IncludeOneDriveSites:$IncludeOneDriveSites } }
         if ($run.Teams) { & $timed 'Teams' { Invoke-PostureTeamsCollection -Folder $folder } }

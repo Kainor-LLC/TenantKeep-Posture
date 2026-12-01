@@ -369,7 +369,7 @@ function Get-PostureChartData {
         $siteCount.n++
         if (Test-PostureTrue (& $v $st 'IsOneDrive')) { return }
         $capability = [string](& $v $st 'SharingCapability')
-        $k = $(if ($sharingLabel.ContainsKey($capability)) { $sharingLabel[$capability] } elseif ($capability) { $capability } else { 'Not reported' })
+        $k = $(if ($sharingLabel.ContainsKey($capability)) { $sharingLabel[$capability] } elseif ($capability) { $capability } else { 'Not read' })
         $sc[$k] = 1 + $(if ($sc.ContainsKey($k)) { $sc[$k] } else { 0 })
         $lev = $sharingLabel[$capability]; if (-not $lev) { return }
         $lab = [string](& $v $st 'SensitivityLabel'); $lab = $(if (-not $lab) { 'No label' } elseif ($labelName.ContainsKey($lab)) { $labelName[$lab] } else { 'Label ' + $lab.Substring(0, [Math]::Min(8, $lab.Length)) })
@@ -378,7 +378,7 @@ function Get-PostureChartData {
     # A site with no sharing level was not read on its own (Get-SpoBaseline -SkipSiteDetails, or a site that could not
     # be read): the count of Anyone sites is then unknown, or only a floor, never a plain 0.
     $anyone = $(if ($sc.ContainsKey('Anyone')) { $sc['Anyone'] } else { 0 })
-    $unread = $(if ($sc.ContainsKey('Not reported')) { $sc['Not reported'] } else { 0 })
+    $unread = $(if ($sc.ContainsKey('Not read')) { $sc['Not read'] } else { 0 })
     $sharingTakeaway = $(
         if (-not $unread) { "$anyone site(s) allow Anyone links." }
         elseif ($unread -eq ($sc.get_Values() | Measure-Object -Sum).Sum) { 'The sharing level of the sites was not read, so how many allow Anyone links is not known.' }

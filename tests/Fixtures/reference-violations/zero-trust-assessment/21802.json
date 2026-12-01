@@ -1,0 +1,22 @@
+{
+  "item": "21802",
+  "breaks": "Authenticator shows the sign-in location to all users but one group left out.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "MicrosoftAuthenticator"
+        },
+        "featureSettings",
+        "displayLocationInformationRequiredState",
+        "excludeTarget"
+      ],
+      "set": {
+        "targetType": "group",
+        "id": "6f1c3a52-0000-4000-8000-000000000002"
+      }
+    }
+  ]
+}

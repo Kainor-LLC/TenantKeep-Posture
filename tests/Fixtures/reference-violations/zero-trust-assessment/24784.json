@@ -1,0 +1,16 @@
+{
+  "item": "24784",
+  "breaks": "The antivirus policy for macOS is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-mac-av"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

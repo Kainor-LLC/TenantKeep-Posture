@@ -1,6 +1,6 @@
 {
-  "item": "MT.1029",
-  "breaks": "Morgan Fairbanks, a Billing Administrator, has not signed in since June 2025.",
+  "item": "22128",
+  "breaks": "Morgan Fairbanks, who holds Security Reader (a role Entra marks privileged and the catalog's own list leaves out), is a guest.",
   "edits": [
     {
       "file": "evidence/06-users-admins.json",
@@ -8,19 +8,19 @@
         {
           "UserPrincipalName": "morgan.fairbanks@fernquill.example"
         },
-        "LastInteractiveSignIn"
+        "UserType"
       ],
-      "set": "2025-06-02T08:15:00Z"
+      "set": "Guest"
     },
     {
-      "file": "evidence/06-users-admins.json",
+      "file": "evidence/06-users.json",
       "path": [
         {
           "UserPrincipalName": "morgan.fairbanks@fernquill.example"
         },
-        "LastNonInteractiveSignIn"
+        "UserType"
       ],
-      "set": "2025-06-02T08:16:00Z"
+      "set": "Guest"
     }
   ]
 }

@@ -35,7 +35,7 @@ function Get-PostureAzureFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $pct = { param([double] $n, [double] $d) if ($d -le 0) { $null } else { [Math]::Round(100.0 * $n / $d, 1) } }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notApplicable = @{}; $notes = @{}; $reasons = @{}
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Azure; check errors.txt and the Reader and Security Reader roles)." } }
 
     $subs = & $load 'az-01-subscriptions'
@@ -177,6 +177,63 @@ function Get-PostureAzureFact {
         if ($plansKnown) { & $partial 'AZ-003' $gaps.Count 'Defender plan gap' }
         $facts.defenderCspmSubscriptions = @($pr | Where-Object { [string](Get-PostureValue $_ 'Plan') -eq 'CloudPosture' -and [string](Get-PostureValue $_ 'Tier') -eq 'Standard' } | ForEach-Object { (Get-PostureValue $_ 'SubscriptionId') } | Sort-Object -Unique).Count
         if ($facts.defenderCspmSubscriptions -eq 0) { $notEvaluated['AZ-004'] = $(if ($read.Count -lt $s.Count) { "Defender CSPM is on none of the $($read.Count) subscriptions that were read; the other $($s.Count - $read.Count) were not read." } else { 'Requires Defender CSPM on at least one subscription; attack paths, permissions creep and unused permissions come with it.' }) }
+
+        # AZ-051 Defender CSPM on every subscription that was read: a plan row that is not Standard, or no row for the
+        # plan at all, is a gap. A plan row that does not say its subscription, plan or tier could be the one asked for.
+        $pricingKnown = Test-PostureRowValue $pr 'SubscriptionId', 'Plan', 'Tier'
+        # The tier of a plan on a subscription, the first the list gives, or 'absent' when it names none.
+        $tierOf = { param([string] $Sub, [string] $Plan) $(if ($tiersBySubPlan.ContainsKey("$Sub|$Plan")) { $tiersBySubPlan["$Sub|$Plan"][0] } else { 'absent' }) }
+        $isOn = { param([string] $Sub, [string] $Plan) $tiersBySubPlan.ContainsKey("$Sub|$Plan") -and $tiersBySubPlan["$Sub|$Plan"] -contains 'Standard' }
+        $noCspm = @($read | Where-Object { -not (& $isOn ([string](Get-PostureValue $_ 'SubscriptionId')) 'CloudPosture') })
+        $facts.subscriptionsWithoutDefenderCspm = $(if ($pricingKnown) { $noCspm.Count } else { $null })
+        $affected.subscriptionsWithoutDefenderCspm = @($noCspm | ForEach-Object { $cspmSub = [string](Get-PostureValue $_ 'SubscriptionId'); [ordered]@{ name = (& $label $cspmSub); detail = "Defender CSPM is $(& $tierOf $cspmSub 'CloudPosture')" } })
+        if ($pricingKnown) { & $partial 'AZ-051' $noCspm.Count 'subscription without Defender CSPM' }
+        if ($s.Count -eq 0) { $notApplicable['AZ-051'] = 'No enabled subscription.' }
+
+        # AZ-052 Defender for AI Services (the pricings API's AI plan, verify) on every subscription that was read and
+        # holds an Azure OpenAI or AI Services account, the two kinds Microsoft's test counts. Other kinds (Speech,
+        # Translator, Document Intelligence) are not asked for. Without the count by kind, from a collection before it,
+        # or with a row that does not say its subscription or kind, there is no answer: the type count cannot tell the
+        # kinds apart. Microsoft's test also counts subscriptions that are not Enabled (Warned, PastDue); this judges
+        # the Enabled ones that were read, and the collector reads no plans for the others. So a subscription that is
+        # not Enabled and holds such an account leaves AZ-052 with no answer, naming it and its state; a gap seen on
+        # an Enabled one still fails, with the same sentence as a note. One the subscription list does not name, or
+        # whose row has no state, counts as not Enabled.
+        $aiKinds = & $load 'az-06-ai-accounts-by-kind'
+        if ($null -eq $aiKinds) { $facts.defenderAiGaps = $null; & $missing @('AZ-052') 'az-06-ai-accounts-by-kind' }
+        else {
+            $kindRows = @(& $rows $aiKinds)
+            $aiCount = @{}
+            $stateOf = @{}; foreach ($x in @(& $rows $subs)) { $stateOf[[string](Get-PostureValue $x 'SubscriptionId')] = $x }
+            $notEnabledAi = [System.Collections.Generic.List[string]]::new()
+            foreach ($row in $kindRows) {
+                if ([string](Get-PostureValue $row 'Kind') -notin 'OpenAI', 'AIServices') { continue }
+                $k = [string](Get-PostureValue $row 'SubscriptionId')
+                # A subscription the list does not name, or whose row does not say its state, is not known to be
+                # Enabled, so it is treated as one that is not: its plans were not read.
+                $state = $(if ($stateOf.ContainsKey($k)) { [string](Get-PostureValue $stateOf[$k] 'State') })
+                $subLabel = $(if (-not $stateOf.ContainsKey($k)) { "$k, not in az-01-subscriptions" } elseif ($state) { "$([string](Get-PostureValue $stateOf[$k] 'Name')) ($k), $state" } else { "$([string](Get-PostureValue $stateOf[$k] 'Name')) ($k), state not given" })
+                if ($k -and $state -ne 'Enabled' -and -not $notEnabledAi.Contains($subLabel)) { $notEnabledAi.Add($subLabel) }
+                # A row without a count leaves the fact unknown (aiKnown below); it is added here as none.
+                $accounts = (Get-PostureValue $row 'Count') -as [long]
+                if ($null -eq $accounts) { $accounts = [long]0 }
+                $aiCount[$k] = [long]$(if ($aiCount.ContainsKey($k)) { $aiCount[$k] } else { 0 }) + $accounts
+            }
+            $aiSubs = @($read | Where-Object { $aiCount.ContainsKey([string](Get-PostureValue $_ 'SubscriptionId')) })
+            $noAi = @($aiSubs | Where-Object { -not (& $isOn ([string](Get-PostureValue $_ 'SubscriptionId')) 'AI') })
+            $aiKnown = $pricingKnown -and (Test-PostureRowValue $kindRows 'SubscriptionId', 'Kind', 'Count')
+            $facts.defenderAiGaps = $(if ($aiKnown) { $noAi.Count } else { $null })
+            $affected.defenderAiGaps = @($noAi | ForEach-Object { $aiSub = [string](Get-PostureValue $_ 'SubscriptionId'); [ordered]@{ name = (& $label $aiSub); detail = "$($aiCount[$aiSub]) Azure OpenAI or AI Services account$(if ($aiCount[$aiSub] -ne 1) { 's' }), and Defender for AI Services is $(& $tierOf $aiSub 'AI')" } })
+            if ($aiKnown) {
+                & $partial 'AZ-052' $noAi.Count 'subscription with an Azure OpenAI or AI Services account and without Defender for AI Services'
+                if ($notEnabledAi.Count -gt 0 -and -not $notEvaluated.ContainsKey('AZ-052')) {
+                    $unread = "Microsoft's test also counts subscriptions that are not Enabled, and TenantKeep does not read their Defender plans. Not Enabled, or not known to be, and holding an Azure OpenAI or AI Services account: $($notEnabledAi -join '; ')."
+                    if ($noAi.Count -gt 0) { $notes['AZ-052'] = (@($notes['AZ-052'], $unread) | Where-Object { $_ }) -join ' ' }
+                    else { $notEvaluated['AZ-052'] = "$unread So there is no answer for the tenant." }
+                }
+                elseif ($aiSubs.Count -eq 0 -and -not $notEvaluated.ContainsKey('AZ-052')) { $notApplicable['AZ-052'] = 'No subscription that was read holds an Azure OpenAI or AI Services account.' }
+            }
+        }
     }
 
     # AZ-005 security contacts
@@ -710,5 +767,5 @@ function Get-PostureAzureFact {
         $affected.lighthouseWriteDelegations = @($toJustify)
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
 }

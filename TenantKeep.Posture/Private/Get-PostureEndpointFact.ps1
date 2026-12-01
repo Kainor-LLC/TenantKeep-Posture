@@ -5,13 +5,14 @@ function Get-PostureEndpointFact {
         Fact provider for the endpoint domain (spec 4.11), policy state from Intune: security baselines, BitLocker,
         firewall, LAPS, Defender Antivirus settings, tamper protection, network protection, ASR rules and exclusions,
         SmartScreen, Office macros, Windows Hello for Business, update rings, macOS FileVault and hardening, Platform
-        SSO, mobile app protection and jailbreak detection.
+        SSO, local group membership, iOS and macOS update policies, macOS antivirus, mobile app protection and
+        jailbreak detection.
     .DESCRIPTION
         Reads the settings catalog rows the Intune collector flattens (09-intune-policy-settings) and matches on the
         setting definition ids, which are self-describing. The ids and choice values used here are from the settings
         catalog as documented; each is tagged (verify) in the code until a live run confirms it. Effective state from
         Defender (what devices actually do) is a later collector; the gap between the two is the finding the spec
-        asks for. Thresholds read: maxAsrRulesAudit, minOfficeMacroApps, maxQualityUpdateDeadlineDays, minEffectivePct,
+        asks for. Feature update profiles are judged against -AsOf, the time of the evaluation. Thresholds read: maxAsrRulesAudit, minOfficeMacroApps, maxQualityUpdateDeadlineDays, minEffectivePct,
         minMdeOnboardedPct. The def-* files from the Defender collector carry the effective state.
         Profile read: platforms, identityModel, byod.
     #>
@@ -20,7 +21,8 @@ function Get-PostureEndpointFact {
     param(
         [Parameter(Mandatory)] [string] $Evidence,
         [Parameter()] [System.Collections.IDictionary] $OrgProfile = @{},
-        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{}
+        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{},
+        [Parameter()] [datetime] $AsOf = [datetime]::UtcNow
     )
 
     $ErrorActionPreference = 'Stop'
@@ -48,6 +50,31 @@ function Get-PostureEndpointFact {
     # A policy that does not say how often it is assigned, or which template it comes from, could be the one asked for.
     $catalogKnown = (Test-PostureRowValue @(& $rows $catalog) 'Assignments') -and (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily', 'TemplateDisplayName')
     $known = { param($Answer) if ($catalogKnown) { $Answer } else { $null } }
+    # A policy's technologies and platforms, for the checks that ask for a policy of one kind on one platform, as
+    # Microsoft's Zero Trust Assessment does (EP-003, EP-005, EP-017, EP-033 to EP-035). A policy that does not say
+    # its platforms, or its technologies where they count, could be the one asked for.
+    $platformsKnown = $catalogKnown -and (Test-PostureRowValue @(& $rows $catalog) 'Id', 'Platforms')
+    $techKnown = $platformsKnown -and (Test-PostureRowPresent @(& $rows $catalog) 'Technologies')
+    $flags = { param($Policy) @(([string](Get-PostureValue $Policy 'Technologies')) -split '\s*,\s*' | Where-Object { $_ }) }
+    $policyById = @{}
+    foreach ($p in @(& $rows $catalog)) { $policyById[[string](Get-PostureValue $p 'Id')] = $p }
+    # An assigned policy of the template family on the platform (a word of Platforms), with every technology named.
+    $assignedOf = {
+        param([string] $Family, [string] $Platform, [string[]] $Technologies = @())
+        if (-not $platformsKnown -or ($Technologies.Count -gt 0 -and -not $techKnown)) { return $null }
+        foreach ($p in $assigned) {
+            if ([string](Get-PostureValue $p 'TemplateFamily') -ne $Family -or [string](Get-PostureValue $p 'Platforms') -notmatch "(?i)\b$Platform\b") { continue }
+            $has = & $flags $p
+            if (-not @($Technologies | Where-Object { $_ -notin $has }).Count) { return $true }
+        }
+        $false
+    }
+    # Endpoint security policies (Zero Trust 24540, 24575 and 24784): Microsoft asks for the firewall and antivirus
+    # policies of the endpoint security kind, the antivirus one managed through Defender for Endpoint, as EP-002 asks
+    # for the disk encryption one. The same settings in a baseline or a settings catalog policy alone do not count.
+    $facts.firewallPolicyAssigned = & $assignedOf 'endpointSecurityFirewall' 'windows10'
+    $facts.avPolicyAssigned = & $assignedOf 'endpointSecurityAntivirus' 'windows10' @('mdm', 'microsoftSense')
+    $facts.macAvPolicyAssigned = & $assignedOf 'endpointSecurityAntivirus' 'macOS' @('mdm', 'microsoftSense')
 
     # Security baselines (EP-001): settings catalog policies with the baseline template family. (verify) display names
     $baselines = @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'baseline' })
@@ -56,9 +83,14 @@ function Get-PostureEndpointFact {
     $facts.baselineEdge = & $known (@($baselines | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)edge' }).Count -gt 0)
     $affected.baselinesMissing = @(@(@('Windows', $facts.baselineWindows), @('Defender for Endpoint', $facts.baselineDefender), @('Edge', $facts.baselineEdge)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = "$($_[0]) baseline"; detail = 'no assigned security baseline of this type' } })
 
+    # Update profiles of the template kind (EP-033, EP-034): a profile that does not say its kind or how often it is
+    # assigned could be the one asked for.
+    $templates = & $load '09-intune-config-profiles-templates'
+    $templatesKnown = $null -ne $templates -and (Test-PostureRowValue @(& $rows $templates) 'Type', 'Assignments')
+
     # Settings catalog rows: every match is "some assigned policy sets this".
     $settings = & $load '09-intune-policy-settings'
-    $settingIds = @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031')
+    $settingIds = @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031', 'EP-032', 'EP-033')
     if ($null -eq $settings) { & $missing $settingIds '09-intune-policy-settings' }
     # A setting row that does not say its definition or its platforms, or does not carry its value (empty for a kind
     # of setting the collector does not read), could be the one asked for. So could a policy of the catalog.
@@ -170,6 +202,72 @@ function Get-PostureEndpointFact {
         $facts.macGatekeeper = & $hasMac 'com\.apple\.systempolicy\.control_enableassessment$' '_true$'
         $facts.macFirewall = & $hasMac 'com\.apple\.security\.firewall_enablefirewall$' '_true$'
         $facts.macPlatformSso = @($mac | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'extensiblesso.*platformsso' }).Count -gt 0
+        # The rows of an assigned policy whose technologies hold every one named (-All) or any one (-Any). A row with an
+        # empty policy id names no policy, even where a policy in the list has an empty id too.
+        $ofPolicy = {
+            param([object[]] $Rows, [string[]] $All = @(), [string[]] $Any = @())
+            @($Rows | Where-Object {
+                    $id = [string](Get-PostureValue $_ 'PolicyId')
+                    if (-not $id) { return $false }
+                    $p = $policyById[$id]
+                    if ($null -eq $p -or [int](Get-PostureValue $p 'Assignments') -le 0) { return $false }
+                    $has = & $flags $p
+                    -not @($All | Where-Object { $_ -notin $has }).Count -and ($Any.Count -eq 0 -or @($Any | Where-Object { $_ -in $has }).Count -gt 0)
+                })
+        }
+        # Zero Trust 24568: the single sign-on extension is Microsoft's, Company Portal, on a macOS policy delivered
+        # through MDM and Apple remote management. (verify) the identifier on a live Platform SSO policy.
+        $companyPortal = @($mac | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -eq 'com.apple.extensiblesso_extensionidentifier' -and [string](Get-PostureValue $_ 'Value') -eq 'com.microsoft.CompanyPortalMac.ssoextension' })
+        # One found is found; none found is an answer only when every policy says its technologies and every row of
+        # the platform names its policy: a row that does not, or names it with an empty id, could belong to the policy
+        # asked for.
+        $foundOr = {
+            param([bool] $Found, [object[]] $PlatformRows)
+            $named = (Test-PostureRowValue $PlatformRows 'PolicyId') -and -not @($PlatformRows | Where-Object { -not [string](Get-PostureValue $_ 'PolicyId') }).Count
+            if ($Found) { $true } elseif ($techKnown -and $named) { $false } else { $null }
+        }
+        $facts.macSsoCompanyPortal = & $foundOr (@(& $ofPolicy $companyPortal -All 'mdm', 'appleRemoteManagement').Count -gt 0) $mac
+
+        # Local Users and Groups (EP-032, Zero Trust 24564): an assigned Windows policy that sets the membership of
+        # local groups. Microsoft looks for the one setting, whatever it sets. It is a group of settings, which the
+        # collector saves as a row for each setting inside it, so those rows carry its id with a suffix (verify the
+        # ids inside it on a live policy).
+        $facts.windowsLocalGroupsManaged = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)\bwindows10\b' -and [string](Get-PostureValue $_ 'SettingDefinitionId') -match '^device_vendor_msft_policy_config_localusersandgroups_configure($|_)' }).Count -gt 0
+
+        # Apple update policies (EP-033 iOS and iPadOS, EP-034 macOS; Zero Trust 24554 and 24690): an assigned update
+        # profile of the template kind, or an assigned settings catalog policy with one of the two declarative software
+        # update settings Microsoft names. The ids are Microsoft's test's own, matched whole (verify on a live policy).
+        # Microsoft's test looks for them among the children of a top-level group of settings; the collector saves a
+        # setting at any depth, so a policy with one deeper down counts here too (verify that it cannot be there).
+        $profileAssigned = { param([string] $Type) if (-not $templatesKnown) { return $null }; @(& $rows $templates | Where-Object { [string](Get-PostureValue $_ 'Type') -eq $Type -and [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0 }
+        $ddm = @($all | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -in @('ddm-latestsoftwareupdate_enforcelatestsoftwareupdateversion', 'enforcement_targetosversion') })
+        $either = { param($A, $B) if ($A -eq $true -or $B -eq $true) { $true } elseif ($null -eq $A -or $null -eq $B) { $null } else { $false } }
+        $iosRows = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)\bios\b' })
+        $iosDdm = & $foundOr (@(& $ofPolicy @($ddm | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)\bios\b' }) -All 'mdm', 'appleRemoteManagement').Count -gt 0) $iosRows
+        $facts.iosUpdatePolicyAssigned = & $either (& $profileAssigned 'iosUpdateConfiguration') $iosDdm
+        # macOS, the declarative route (EP-034): a policy delivered through MDM or Apple remote management. One found
+        # is found; none found is an answer only when every policy says its technologies and every setting its policy.
+        $macDdmFound = @(& $ofPolicy @($ddm | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)\bmacos\b' }) -Any 'mdm', 'appleRemoteManagement').Count -gt 0
+        $facts.macDdmUpdatePolicyAssigned = & $foundOr $macDdmFound $mac
+        $noTemplates = '09-intune-config-profiles-templates.json was not collected, or a profile in it does not say its kind or how often it is assigned. Collect Intune again (Resume-PostureRun -Collector Intune).'
+        if ($null -eq $facts.iosUpdatePolicyAssigned -and -not $templatesKnown) { $notEvaluated['EP-033'] = $noTemplates }
+    }
+
+    # macOS updates, the profile route (EP-034, Zero Trust 24690): an assigned macOSSoftwareUpdateConfiguration, a kind
+    # Microsoft documents on Graph beta only. One found is found; none found is an answer only in a list read on beta
+    # (its summary says so) where every profile says its kind and how often it is assigned. EP-034 passes on either
+    # route and fails only when both were read whole and found nothing. The settings file is optional to it: an
+    # assigned update profile passes without it.
+    $templatesSummary = & $load '09-intune-config-profiles-templates-summary'
+    $templatesBeta = $null -ne $templatesSummary -and [string](& $v $templatesSummary 'ApiVersion') -eq 'beta'
+    $macProfile = @(if ($null -ne $templates) { @(& $rows $templates | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'macOSSoftwareUpdateConfiguration' -and [int](Get-PostureValue $_ 'Assignments') -gt 0 }) })
+    $facts.macUpdateProfileAssigned = $(if ($macProfile.Count -gt 0) { $true } elseif ($templatesKnown -and $templatesBeta) { $false } else { $null })
+    if (-not $facts.Contains('macDdmUpdatePolicyAssigned')) { $facts.macDdmUpdatePolicyAssigned = $null }
+    if ($null -eq $facts.macUpdateProfileAssigned -and $facts.macDdmUpdatePolicyAssigned -ne $true -and -not $notEvaluated.ContainsKey('EP-034')) {
+        $notEvaluated['EP-034'] = $(if ($null -eq $templates) { '09-intune-config-profiles-templates.json was not collected, and no assigned declarative software update policy for macOS was found.' } elseif (-not $templatesBeta) { '09-intune-config-profiles-templates.json was read on Graph v1.0, before TenantKeep read it on beta, and Microsoft documents the macOS update profile on beta only, so one may be there unseen. No assigned declarative software update policy for macOS was found. Collect Intune again (Resume-PostureRun -Collector Intune).' } else { 'A profile in 09-intune-config-profiles-templates.json does not say its kind or how often it is assigned.' })
+    }
+    elseif ($null -eq $facts.macDdmUpdatePolicyAssigned -and $facts.macUpdateProfileAssigned -eq $false -and -not $notEvaluated.ContainsKey('EP-034')) {
+        $notEvaluated['EP-034'] = $(if ($null -eq $settings) { 'No assigned macOS update profile was found, and 09-intune-policy-settings.json was not collected, so a declarative software update policy for macOS may be there unseen. Collect Intune again (Resume-PostureRun -Collector Intune).' } else { 'No assigned macOS update profile was found, and a settings catalog policy or setting does not say its id, its platforms, its technologies or its value, so a declarative software update policy for macOS may be there unseen. Collect Intune again (Resume-PostureRun -Collector Intune).' })
     }
 
     # Compliance policies: SIP on macOS (EP-016), jailbreak and root detection (EP-018)
@@ -215,6 +313,23 @@ function Get-PostureEndpointFact {
         $facts.updateQualityDeadlineSet = $deadline.Count -gt 0
         $facts.updateFeatureDeadlineSet = @($rings | Where-Object { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForFeatureUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') }).Count -gt 0
         $facts.featureUpdateProfileAssigned = $(if ($null -eq $feature -or -not (Test-PostureRowValue @(& $rows $feature) 'Assignments')) { $null } else { @(& $rows $feature | Where-Object { [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0 })
+    }
+    # Feature update profiles past their end of support (EP-014, Maester MT.1102): every profile counts, assigned or
+    # not, against the day of the evaluation. A profile that does not say its date, or says one that is not a date,
+    # could be past it: with none known to be past, there is no answer. (verify) what Graph beta sends for a profile
+    # with no date, whether the property left out or null; either reads here as not saying. (verify) whether the date
+    # is the Enterprise and Education end of support or the shorter Home and Pro one: Microsoft's page does not say.
+    # Maester compares the same property; if it is the Enterprise date, a Pro fleet is out of support before this fails.
+    if ($null -ne $feature) {
+        $past = [System.Collections.Generic.List[object]]::new(); $undated = 0
+        foreach ($p in @(& $rows $feature)) {
+            $end = $null
+            try { $end = ConvertTo-PostureUtcDateTime (Get-PostureValue $p 'EndOfSupportDate') } catch { $end = $null }
+            if ($null -eq $end) { $undated++; continue }
+            if ($end -lt $AsOf.ToUniversalTime()) { $past.Add([ordered]@{ name = [string](Get-PostureValue $p 'DisplayName'); detail = "$([string](Get-PostureValue $p 'FeatureUpdateVersion')), out of support since $($end.ToString('yyyy-MM-dd'))" }) }
+        }
+        $facts.featureUpdateProfilesPastSupport = $(if ($past.Count -gt 0) { $past.Count } elseif ($undated -gt 0) { $null } else { 0 })
+        $affected.featureUpdateProfilesPastSupport = @($past)
     }
 
     # ---------- Defender effective state (spec 4.11, the other half): what devices are doing, from advanced hunting ----------

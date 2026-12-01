@@ -212,9 +212,6 @@ function Get-PostureCaFact {
             $_.session.persistentBrowser -and (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -and (Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never'
         }).Count
 
-    # CA-010 token protection, in a policy that is enforced: one in report-only binds no token.
-    $facts.tokenProtectionPolicies = @($enabled | Where-Object { $_.session.secureSignInSession -and (Get-PostureValue $_.session.secureSignInSession 'isEnabled' -AbsentIsAnswer) }).Count
-
     # CA-011 Microsoft-managed policies
     $managed = @($policies | Where-Object { $_.name -like 'Microsoft-managed:*' })
     $facts.microsoftManagedPolicies = $managed.Count
@@ -277,10 +274,12 @@ function Get-PostureCaFact {
             })
         $facts.deviceCodeFlowBlockPolicies = $deviceCode.Count
         # CA-018: authentication transfer, the QR code that carries a signed-in session from a computer to a phone. The
-        # same condition of the same snapshot as the device code block.
+        # same condition of the same snapshot as the device code block, for all users and all resources, as Microsoft's
+        # Zero Trust Assessment (21828) reads it: a block on some resources leaves the rest open to the transfer.
         $facts.authTransferBlockPolicies = @($rawItems | Where-Object {
                 [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' -and
-                @(Get-PostureValue $_ 'conditions.users.includeUsers' -AbsentIsAnswer) -contains 'All' -and [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods' -AbsentIsAnswer) -match 'authenticationTransfer'
+                @(Get-PostureValue $_ 'conditions.users.includeUsers' -AbsentIsAnswer) -contains 'All' -and @(Get-PostureValue $_ 'conditions.applications.includeApplications' -AbsentIsAnswer) -contains 'All' -and
+                [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods' -AbsentIsAnswer) -match 'authenticationTransfer'
             }).Count
     }
     if ($notEvaluated.ContainsKey('CA-016')) { $notEvaluated['CA-018'] = 'The Conditional Access snapshot carries no authentication flows, so a block on authentication transfer cannot be read from it. Take the snapshot again (Export-PostureCaSnapshot -ApiVersion beta) and check the policy in the portal.' }
@@ -330,6 +329,90 @@ function Get-PostureCaFact {
     # kind, session lengths and workload identities.
     $rawOn = @($rawItems | Where-Object { [string](Get-PostureValue $_ 'state') -eq 'enabled' })
     $hasAny = { param($policy, [string] $path) @(Get-PostureValue $policy $path -AbsentIsAnswer | Where-Object { $_ }).Count -gt 0 }
+    $valuesAt = { param($policy, [string] $path) @(Get-PostureValue $policy $path -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+
+    # CA-010: token protection for all users on Windows (21786, 21941). The shape follows Microsoft's Windows deployment
+    # guide, which is also what Microsoft's Zero Trust Assessment reads: an enforced policy (one in report-only binds no
+    # token) on the Windows platform alone, for mobile apps and desktop clients alone, naming Office 365 Exchange Online
+    # and Office 365 SharePoint Online among its resources (the guide lists Microsoft Teams Services with them). The
+    # guide warns that browsers, the Office 365 group and other resources can be blocked. All users is TenantKeep's own
+    # bar: neither the guide nor the assessment asks for it, and the guide starts with a pilot group, which this check
+    # reports as a gap until the policy covers everyone. A policy for Apple devices alone is outside the check: Apple
+    # devices have a guide and a policy of their own (verify that guide's steps). The policies not counted are listed
+    # only when none counts.
+    $exoId = '00000002-0000-0ff1-ce00-000000000000'; $spoId = '00000003-0000-0ff1-ce00-000000000000'
+    $tokenShapeGap = {
+        param($policy)
+        $gaps = [System.Collections.Generic.List[string]]::new()
+        if (@(& $valuesAt $policy 'conditions.users.includeUsers') -notcontains 'All') { $gaps.Add('is not for all users') }
+        $platforms = @(& $valuesAt $policy 'conditions.platforms.includePlatforms')
+        if ($platforms.Count -eq 0) { $gaps.Add('names no device platform') }
+        elseif ($platforms.Count -ne 1 -or $platforms[0] -ne 'windows') { $gaps.Add('names platforms other than Windows alone') }
+        $clients = @(& $valuesAt $policy 'conditions.clientAppTypes')
+        if ($clients.Count -ne 1 -or $clients[0] -ne 'mobileAppsAndDesktopClients') { $gaps.Add('is not for mobile apps and desktop clients alone') }
+        $apps = @(& $valuesAt $policy 'conditions.applications.includeApplications')
+        if ($apps -contains 'All') { $gaps.Add('names all resources, not Exchange Online and SharePoint Online') }
+        elseif ($apps -notcontains $exoId -or $apps -notcontains $spoId) { $gaps.Add('does not name Exchange Online and SharePoint Online as its resources') }
+        $gaps.ToArray()
+    }
+    $appleOnly = { param($policy) $in = @(& $valuesAt $policy 'conditions.platforms.includePlatforms'); $in.Count -gt 0 -and @($in | Where-Object { $_ -notin 'iOS', 'macOS' }).Count -eq 0 }
+    $tokenOn = @($rawOn | Where-Object { (Get-PostureValue $_ 'sessionControls.secureSignInSession.isEnabled' -AbsentIsAnswer) -eq $true })
+    $facts.tokenProtectionPolicies = @($tokenOn | Where-Object { @(& $tokenShapeGap $_).Count -eq 0 }).Count
+    $affected.tokenProtectionNotCounted = @(if ($facts.tokenProtectionPolicies -eq 0) {
+            $tokenOn | Where-Object { -not (& $appleOnly $_) } | ForEach-Object { $g = @(& $tokenShapeGap $_); [ordered]@{ name = [string](Get-PostureValue $_ 'displayName'); id = [string](Get-PostureValue $_ 'id'); detail = "requires token protection but $($g -join ', ')" } }
+        })
+
+    # CA-035: a managed device for every sign-in, as Microsoft's Zero Trust Assessment reads it (21892): an enabled
+    # policy for all users and all resources that requires a compliant or a hybrid joined device. Required means not
+    # offered beside a control that lets any device in (MFA, an authentication strength, terms of use, app protection):
+    # with one of those the operator must be AND, and with no operator in the snapshot the policy has no answer. Each
+    # of Android, iOS, macOS and Windows must be held to it, by one policy with no platform condition or several.
+    $deviceControls = 'compliantDevice', 'domainJoinedDevice'
+    $deviceRequired = {
+        param($policy)
+        $controls = @(& $valuesAt $policy 'grantControls.builtInControls')
+        if (@($controls | Where-Object { $_ -in $deviceControls }).Count -eq 0) { return $false }
+        $weaker = @($controls | Where-Object { $_ -notin $deviceControls }) + @('authenticationStrength', 'termsOfUse', 'customAuthenticationFactors' | Where-Object { @(Get-PostureValue $policy "grantControls.$_" -AbsentIsAnswer | Where-Object { $_ }).Count -gt 0 })
+        if ($weaker.Count -eq 0) { return $true }
+        $operator = [string](Get-PostureValue $policy 'grantControls.operator')
+        if (-not $operator) { return $null }
+        return $operator -eq 'AND'
+    }
+    $everyone = @($rawOn | Where-Object { @(& $valuesAt $_ 'conditions.users.includeUsers') -contains 'All' -and @(& $valuesAt $_ 'conditions.applications.includeApplications') -contains 'All' })
+    $deviceKnown = @($everyone | Where-Object { (& $deviceRequired $_) -eq $true })
+    $deviceUnsaid = @($everyone | Where-Object { $null -eq (& $deviceRequired $_) })
+    $holds = {
+        param([object[]] $set, [string] $platform)
+        @($set | Where-Object {
+                $in = @(& $valuesAt $_ 'conditions.platforms.includePlatforms'); $out = @(& $valuesAt $_ 'conditions.platforms.excludePlatforms')
+                ($in.Count -eq 0 -or $in -contains 'all' -or $in -contains $platform) -and $out -notcontains $platform -and $out -notcontains 'all'
+            }).Count -gt 0
+    }
+    $devicePlatforms = 'windows', 'macOS', 'iOS', 'android'
+    $deviceHeld = @($devicePlatforms | Where-Object { & $holds $deviceKnown $_ })
+    $deviceOpen = @($devicePlatforms | Where-Object { $_ -notin $deviceHeld })
+    $facts.managedDevicePlatformsRequired = $devicePlatforms.Count
+    if (@($deviceOpen | Where-Object { & $holds $deviceUnsaid $_ }).Count -gt 0) {
+        $facts.managedDevicePlatformsCovered = $null
+        $notEvaluated['CA-035'] = "$($deviceUnsaid.Count) enabled policy(ies) for all users and all resources ask for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
+    }
+    else { $facts.managedDevicePlatformsCovered = $deviceHeld.Count }
+    # The policies that ask for a managed device and fall short, each with what it lacks and the platforms still open.
+    # With none, nothing is named and the facts carry the gap.
+    $platformName = @{ windows = 'Windows'; macOS = 'macOS'; iOS = 'iOS'; android = 'Android' }
+    $openText = ($deviceOpen | ForEach-Object { $platformName[$_] }) -join ', '
+    $affected.managedDevicePoliciesShort = @(if ($deviceOpen.Count -gt 0) {
+            $rawOn | Where-Object { @(& $valuesAt $_ 'grantControls.builtInControls' | Where-Object { $_ -in $deviceControls }).Count -gt 0 } | ForEach-Object {
+                $gaps = [System.Collections.Generic.List[string]]::new()
+                if (@(& $valuesAt $_ 'conditions.users.includeUsers') -notcontains 'All') { $gaps.Add('is not for all users') }
+                if (@(& $valuesAt $_ 'conditions.applications.includeApplications') -notcontains 'All') { $gaps.Add('is not for all resources') }
+                $req = & $deviceRequired $_
+                if ($req -eq $false) { $gaps.Add('offers the device beside a control that lets an unmanaged device in') }
+                elseif ($null -eq $req) { $gaps.Add('does not say whether the device or another control is enough (no grant operator)') }
+                $said = $(if ($gaps.Count -gt 0) { "asks for a managed device but $($gaps -join ', ')" } else { 'requires a managed device of all users for all resources, on some platforms only' })
+                [ordered]@{ name = [string](Get-PostureValue $_ 'displayName'); id = [string](Get-PostureValue $_ 'id'); detail = "$said; still open: $openText" }
+            }
+        })
     # CA-025: guests sign in again within a day. A policy counts when it names guests, or names all users without
     # leaving guests out, and sets a sign-in frequency of at most the threshold.
     $reachesGuests = {

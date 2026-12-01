@@ -1,0 +1,17 @@
+{
+  "item": "24839",
+  "breaks": "The iOS Wi-Fi profile uses a shared key (WPA2 Personal), not WPA or WPA2 Enterprise.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [
+        {
+          "PolicyId": "wifi-ios",
+          "Setting": "wiFiSecurityType"
+        },
+        "Value"
+      ],
+      "set": "wpa2Personal"
+    }
+  ]
+}

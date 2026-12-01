@@ -4,7 +4,8 @@ function Invoke-PostureDefenderCollection {
     .SYNOPSIS
         The Defender effective-state collector (spec 4.11, Defender half, and the scores of 4.12) through Microsoft
         Graph: advanced hunting for device onboarding, sensor health, antivirus mode, secure configuration assessment
-        and vulnerabilities; security incidents; Secure Score and its control profiles.
+        and vulnerabilities; outbound mail from the onmicrosoft.com domain (Defender for Office 365 Plan 2); security
+        incidents; Secure Score and its control profiles.
     .DESCRIPTION
         Everything is a Graph read on the signed-in session: advanced hunting is a query-style POST
         (security/runHuntingQuery) that changes nothing. Scopes: ThreatHunting.Read.All (hunting),
@@ -146,6 +147,19 @@ function Invoke-PostureDefenderCollection {
         & $saveOne ([ordered]@{ CriticalCves = [int](& $v $s 'Cves'); DevicesWithCriticalCves = [int](& $v $s 'Devices'); CriticalCvesOver30d = [int](& $v $s 'CvesOver30d'); DevicesWithCriticalCvesOver30d = [int](& $v $s 'DevicesOver30d') }) 'def-04-vulnerabilities-summary'
         $top = @(& $hunt 'DeviceTvmSoftwareVulnerabilities | where VulnerabilitySeverityLevel == "Critical" | join kind=inner (DeviceTvmSoftwareVulnerabilitiesKB | project CveId, PublishedDate, CvssScore) on CveId | summarize Devices = dcount(DeviceId), SoftwareName = any(SoftwareName), SoftwareVendor = any(SoftwareVendor), CvssScore = any(CvssScore), PublishedDate = any(PublishedDate) by CveId | top 50 by Devices desc')
         & $save @($top | ForEach-Object { [ordered]@{ CveId = (& $v $_ 'CveId'); SoftwareName = (& $v $_ 'SoftwareName'); SoftwareVendor = (& $v $_ 'SoftwareVendor'); CvssScore = (& $v $_ 'CvssScore'); PublishedDate = (& $v $_ 'PublishedDate'); Devices = (& $v $_ 'Devices') } }) 'def-04-vulnerabilities-top' $true
+    } | Out-Null
+
+    Invoke-PostureStep -Label 'Defender onmicrosoft.com outbound mail' -Folder $Folder -Script {
+        # EM-044 (Maester MT.1074), only where Defender for Office 365 Plan 2 is held: the EmailEvents table needs it.
+        # The subscriptions the Entra collector wrote say so; a folder without them (Defender collected alone) asks
+        # anyway, and a tenant without the plan then answers with an error, which is one line in errors.txt.
+        # Maester's own query, with its 14 days written into it: one row per domain and day at or over 100 messages.
+        $skus = Read-PostureEvidenceFile -Folder $Folder -Name '01-subscribed-skus'
+        # Not known either way (a row that does not say its state or plans): asked, as with no file.
+        if ($null -ne $skus -and $false -eq (Get-PostureMaesterLicence -Sku @($skus | Where-Object { $_ })).mdoPlan2) { Write-Verbose 'No Defender for Office 365 Plan 2; the outbound mail is not read.'; return }
+        $days = 14; $threshold = 100
+        $rows = @(& $hunt "EmailEvents | where Timestamp > ago($($days)d) | where EmailDirection == 'Outbound' | where SenderMailFromDomain endswith '.onmicrosoft.com' | extend Day = startofday(Timestamp) | summarize count() by SenderMailFromDomain, Day | where count_ >= $threshold")
+        & $saveOne ([ordered]@{ Days = $days; Threshold = $threshold; Rows = @($rows | ForEach-Object { [ordered]@{ SenderMailFromDomain = (& $v $_ 'SenderMailFromDomain'); Day = (& $v $_ 'Day'); Count = (& $v $_ 'count_') } }) }) 'def-07-onmicrosoft-outbound'
     } | Out-Null
 
     Invoke-PostureStep -Label 'Defender incidents' -Folder $Folder -Script {

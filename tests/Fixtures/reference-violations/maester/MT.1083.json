@@ -1,0 +1,13 @@
+{
+  "item": "MT.1083",
+  "breaks": "A tenant with more than 5,000 Exchange licences has delicensing resiliency off.",
+  "edits": [
+    {
+      "file": "evidence/exo-01-orgconfig.json",
+      "path": [
+        "DelayedDelicensingEnabledState"
+      ],
+      "set": "Enabled: False"
+    }
+  ]
+}

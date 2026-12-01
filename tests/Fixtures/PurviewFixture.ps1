@@ -21,7 +21,7 @@ function Get-PurviewFixtureObject {
         }
         'Get-DlpComplianceRule' {
             # The sensitive information types come as a list of dictionaries (verify the shape on a live tenant).
-            & $o @{ Name = 'Block CC external'; ParentPolicyName = 'Credit cards'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; NotifyUser = @('LastModifier'); IsAdvancedRule = $false; ContentContainsSensitiveInformation = @(@{ name = 'Credit Card Number'; id = '50842eb7-edc8-4019-85dd-5a5c1f2bb085'; mincount = '1'; maxcount = '-1'; confidencelevel = 'High' }) }
+            & $o @{ Name = 'Block CC external'; ParentPolicyName = 'Credit cards'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; NotifyUser = @('SiteAdmin', 'LastModifier'); IsAdvancedRule = $false; ContentContainsSensitiveInformation = @(@{ name = 'Credit Card Number'; id = '50842eb7-edc8-4019-85dd-5a5c1f2bb085'; mincount = '1'; maxcount = '-1'; confidencelevel = 'High' }) }
         }
         'Get-RetentionCompliancePolicy' { & $o @{ Name = 'Mail 7y'; Enabled = $true; Mode = 'Enforce'; Workload = 'Exchange'; DistributionStatus = 'Success'; ExchangeLocation = @('All'); SharePointLocation = @() } }
         'Get-RetentionComplianceRule' { & $o @{ Name = 'Mail 7y rule'; Policy = 'Mail 7y'; RetentionDuration = 2555; RetentionComplianceAction = 'Keep'; ExpirationDateOption = 'ModificationAgeInDays'; Disabled = $false } }

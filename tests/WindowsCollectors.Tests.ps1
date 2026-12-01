@@ -90,7 +90,10 @@ Describe 'The AD collector writes CSV columns from the row keys' {
         $dir = Join-Path $script:Root 'pwsh'
         if (-not (Test-Path (Join-Path $dir 'ad-06-computers.csv'))) { $dir = & $script:RunWriter $script:Pwsh 'pwsh' }
         $rows = & ([scriptblock]::Create($script:RowsText))
-        Get-Content -LiteralPath (Join-Path $dir 'ad-06-computers.csv') | Should -Be @($rows | ConvertTo-Csv -NoTypeInformation)
+        # The expected CSV from object copies of the rows: ConvertTo-Csv on an ordered dictionary holding a null
+        # throws a NullReferenceException on PowerShell 7.4 (it works on 7.7), and the columns are the same either way.
+        $expected = @($rows | ForEach-Object { [pscustomobject]$_ } | ConvertTo-Csv -NoTypeInformation)
+        Get-Content -LiteralPath (Join-Path $dir 'ad-06-computers.csv') | Should -Be $expected
         (Get-Content -Raw -LiteralPath (Join-Path $dir 'ad-06-computers.json')) | Should -Be (ConvertTo-Json -InputObject @($rows) -Depth 10)
     }
 

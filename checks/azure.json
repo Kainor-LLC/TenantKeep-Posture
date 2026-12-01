@@ -2196,6 +2196,97 @@
           "41217"
         ]
       }
+    },
+    {
+      "id": "AZ-051",
+      "domain": "azure",
+      "title": "Defender CSPM on every subscription",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-02-defender-pricings.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.subscriptionsWithoutDefenderCspm == 0",
+      "affected": "facts.subscriptionsWithoutDefenderCspm",
+      "remediation": [
+        "In Microsoft Defender for Cloud, open Environment settings and select each subscription listed.",
+        "Under Defender plans, set Cloud Security Posture Management (CSPM) to On and save."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "The plan scans configuration in the background; no user change."
+      },
+      "learn": "https://learn.microsoft.com/azure/defender-for-cloud/tutorial-enable-cspm-plan",
+      "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Security/SecurityMenuBlade/~/EnvironmentSettings",
+      "narrative": "Defender CSPM is the plan that maps attack paths, takes stock of AI workloads and flags misconfigured AI services. It works subscription by subscription, so one left on the foundational tier alone is a place where an exposed resource and the path to the data behind it are never modelled. AZ-004 asks for the plan somewhere; this check asks for it on every enabled subscription, as Microsoft's Zero Trust Assessment does.",
+      "frameworks": {
+        "nist-csf-2": "ID.RA-05",
+        "iso27001": "A.5.36",
+        "cmmc": "CA.L2-3.12.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61004"
+        ]
+      }
+    },
+    {
+      "id": "AZ-052",
+      "domain": "azure",
+      "title": "Defender for AI Services on every subscription with Azure OpenAI or AI Services accounts",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-02-defender-pricings.json",
+        "az-06-ai-accounts-by-kind.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.defenderAiGaps == 0",
+      "affected": "facts.defenderAiGaps",
+      "remediation": [
+        "In Microsoft Defender for Cloud, open Environment settings and select each subscription listed.",
+        "Under Defender plans, set AI services to On and save."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Threat detection runs in the background; prompts and answers are unchanged for people."
+      },
+      "learn": "https://learn.microsoft.com/azure/defender-for-cloud/ai-onboarding",
+      "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Security/SecurityMenuBlade/~/EnvironmentSettings",
+      "narrative": "Defender for AI Services raises the alerts for attacks on Azure OpenAI and Azure AI Services accounts, such as prompt injection, jailbreak attempts and data leaking through answers. It is turned on per subscription, and a subscription without it raises no alert at all, so a quiet one may be clean or unwatched. Other kinds of Azure AI account, such as Speech or Translator, are not counted, as in Microsoft's Zero Trust Assessment. Microsoft's test also counts subscriptions that are not Enabled, such as Warned or PastDue, whose Defender plans TenantKeep does not read: this check judges the Enabled subscriptions that were read, and when one that is not Enabled holds an Azure OpenAI or AI Services account it has no answer and names that subscription and its state, unless it already found a gap on an Enabled one.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.16",
+        "cmmc": "SI.L2-3.14.6",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61022"
+        ]
+      }
     }
   ]
 }

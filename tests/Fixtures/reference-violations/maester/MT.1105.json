@@ -1,0 +1,13 @@
+{
+  "item": "MT.1105",
+  "breaks": "The MDM authority is Office 365 (Basic Mobility and Security), not Intune.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-mdm-authority.json",
+      "path": [
+        "MobileDeviceManagementAuthority"
+      ],
+      "set": "office365"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "item": "35005",
+  "breaks": "Sensitivity labels are off for files in SharePoint and OneDrive.",
+  "edits": [
+    {
+      "file": "evidence/spo-tenant-settings.json",
+      "path": [
+        "EnableAIPIntegration"
+      ],
+      "set": false
+    }
+  ]
+}

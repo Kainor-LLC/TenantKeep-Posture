@@ -9,10 +9,13 @@
 #   4. no reason carries the path of the run folder;
 #   5. no result turns from pass to fail or from fail to pass: a missing file can take an answer away, never change it.
 # It keeps the catalog's evidence lists true: a provider that starts reading a file a check does not name fails here.
+# The run is the demo's hybrid half, the cloud tenant with an Active Directory domain beside it, so the hybrid
+# provider and the Windows AD collector's files are held to the contract too; no check is applicable only to a
+# cloud-only tenant, so nothing the cloud half judges is left out.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
-    $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'fernquill')
+    $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'fernquill') -Hybrid
     $ev = $made.Evidence
     $hold = Join-Path $TestDrive 'hold'
     New-Item -ItemType Directory -Path $hold | Out-Null

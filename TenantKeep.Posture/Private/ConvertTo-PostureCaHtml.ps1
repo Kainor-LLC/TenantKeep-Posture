@@ -270,9 +270,10 @@ function ConvertTo-PostureCaHtml {
     & $w '</section>'
 
     # Appendix
+    # The snapshot folder as ~ under the home folder, which names the operator's account, as the Markdown file writes it.
     & $w '<section id="appendix"><h2>Appendix: snapshot</h2><table class="kv"><tbody>'
     foreach ($pair in @(
-            @('Snapshot folder', $d.snapshot.path), @('Tenant', $d.snapshot.tenantId), @('Account', $d.snapshot.account)
+            @('Snapshot folder', (ConvertTo-PostureTildePath -Text $d.snapshot.path)), @('Tenant', $d.snapshot.tenantId), @('Account', $d.snapshot.account)
             @('Scopes', (@($d.snapshot.scopes) -join ', ')), @('Graph API versions', (@($d.snapshot.graphApiVersions) -join ', '))
             @('Module version', $d.snapshot.moduleVersion), @('Exclusion group threshold', $d.options.exclusionGroupThreshold)
             @('Report-only threshold (days)', $d.options.reportOnlyDays), @('Disabled threshold (days)', $d.options.disabledDays)

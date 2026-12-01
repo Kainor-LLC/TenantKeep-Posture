@@ -194,6 +194,14 @@ Describe 'Invoke-PostureCollection' {
             @($script:GraphAsked | Where-Object { $_ -match '/v1\.0/directory/subscriptions' }).Count | Should -BeGreaterOrEqual 1
         }
 
+        It 'reads which roles Entra marks privileged from beta, a row per role definition, with what Graph did not send left out' {
+            $defs = @(& $script:Read '04-role-privilege')
+            @($defs | ForEach-Object { "$($_.DisplayName)=$(if ($_.PSObject.Properties['IsPrivileged']) { $_.IsPrivileged } else { 'not sent' })" }) | Should -Be @('Global Administrator=True', 'Security Administrator=True', 'Exchange Administrator=False', 'Custom Reader=not sent')
+            @($defs | Where-Object DisplayName -eq 'Custom Reader')[0].PSObject.Properties.Name | Should -Not -Contain 'IsPrivileged' -Because 'a definition Graph sent without the flag is a role whose classification is unknown, not one that is not privileged'
+            Join-Path $script:R.Folder '04-role-privilege.csv' | Should -Exist
+            @($script:GraphAsked | Where-Object { [uri]::UnescapeDataString($_) -match '/beta/roleManagement/directory/roleDefinitions\?\$select=id,displayName,isBuiltIn,isPrivileged' }).Count | Should -Be 1 -Because 'isPrivileged is read from beta'
+        }
+
         It 'reads the Apple enrollment tokens and the certificate connectors, with how long each had been silent at the read' {
             $ade = @(& $script:Read '09-apple-ade-tokens')
             $ade[0].TokenName | Should -Be 'Apple Business Manager'
@@ -201,6 +209,22 @@ Describe 'Invoke-PostureCollection' {
             $connectors = @(& $script:Read '09-certificate-connectors')
             @($connectors | ForEach-Object { "$($_.MachineName) $($_.State) $($_.DaysSinceLastConnection)" }) | Should -Be @('PKI01 active 0', 'PKI02 inactive 12', 'PKI03 none ')
             @($script:GraphAsked | Where-Object { $_ -match '/beta/deviceManagement/(depOnboardingSettings|ndesConnectors)' }).Count | Should -BeGreaterOrEqual 2
+        }
+
+        It 'reads the Android Enterprise binding, the branding profiles, the MDM authority and the Mac enrollment profiles, and writes no secret' {
+            $android = & $script:Read '09-android-enterprise'
+            "$($android.BindStatus) $($android.LastAppSyncStatus) $($android.DaysSinceLastAppSync)" | Should -Be 'boundAndValidated success 1' -Because 'the days since the last app sync are counted at the read'
+            @($android.PSObject.Properties.Name | Where-Object { $_ -match 'companyCodes|enrollmentToken|qrCode|owner' }) | Should -BeNullOrEmpty -Because 'the enrolment tokens, the QR codes and the owner are never written'
+            $branding = @(& $script:Read '09-intune-branding')
+            @($branding | ForEach-Object { "$($_.ProfileName) default=$($_.IsDefault) name=$($_.HasDisplayName) privacy=$($_.HasPrivacyUrl)" }) | Should -Be @('Default default=True name=True privacy=False', 'Sales default=False name=False privacy=True')
+            (& $script:Read '09-intune-mdm-authority').MobileDeviceManagementAuthority | Should -Be 'intune'
+            $profiles = @(& $script:Read '09-apple-ade-profiles')
+            $field = { param($o, [string] $n) if ($o.PSObject.Properties[$n]) { $o.$n } else { '-' } }
+            @($profiles | ForEach-Object { "$($_.TokenName) $($_.DisplayName) $($_.Type) admin=$(& $field $_ 'HasAdminAccount') rotation=$(& $field $_ 'HasPasswordRotation') days=$(& $field $_ 'AutoRotationPeriodInDays') retrieval=$(& $field $_ 'RotateOnRetrieval')" }) | Should -Be @('Apple Business Manager Macs depMacOSEnrollmentProfile admin=True rotation=True days=30 retrieval=True', 'Apple Business Manager Lab Macs depMacOSEnrollmentProfile admin=True rotation=False days=- retrieval=-', 'Apple Business Manager iPhones depIOSEnrollmentProfile admin=- rotation=- days=- retrieval=-') -Because 'what a profile does not have is left out of its row'
+            $text = (Get-ChildItem -LiteralPath $script:R.Folder -Recurse -File | Where-Object { $_.Name -match '^09-(android-enterprise|intune-branding|apple-ade-profiles)' } | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+            foreach ($secret in 'FIXTURE-ADE-PASSWORD', 'fixture-admin', 'FIXTURE-ENROLLMENT-TOKEN', 'FIXTURE-QR', 'owner@contoso.example', 'FIXTURE-LOGO') { $text | Should -Not -Match ([regex]::Escape($secret)) -Because "$secret must not reach evidence" }
+            @($script:GraphAsked | Where-Object { $_ -match '/beta/deviceManagement/(androidManagedStoreAccountEnterpriseSettings|intuneBrandingProfiles|depOnboardingSettings/dep1/enrollmentProfiles)' }).Count | Should -BeGreaterOrEqual 3 -Because 'Microsoft documents the three on beta only'
+            @($script:GraphAsked | Where-Object { [uri]::UnescapeDataString($_) -match '/v1\.0/organization/tenant-guid\?\$select=mobileDeviceManagementAuthority' }).Count | Should -Be 1 -Because 'Intune documents the MDM authority on v1.0, and the collection passes the tenant id it was given'
         }
 
         It 'reads Intune''s own role assignments with their scope, the scope tags and the approval policies' {
@@ -385,6 +409,50 @@ Describe 'Invoke-PostureCollection' {
             $s['IsScheduledActionEnabled'] | Should -BeTrue
         }
 
+        It 'reads the compliance policies and the template profiles on beta, where Microsoft lists the fully managed Android and Wi-Fi kinds' {
+            foreach ($list in 'deviceCompliancePolicies', 'deviceConfigurations') {
+                @($script:GraphAsked | Where-Object { $_ -match "/beta/deviceManagement/$list\?" }).Count | Should -BeGreaterOrEqual 1
+                @($script:GraphAsked | Where-Object { $_ -match "/v1\.0/deviceManagement/$list" }) | Should -BeNullOrEmpty
+            }
+            @(& $script:Read '09-intune-compliance-policies' | Where-Object { $_.Type -eq 'androidDeviceOwnerCompliancePolicy' }).Count | Should -Be 1 -Because 'the synthetic tenant answers beta with a kind v1.0 does not document'
+            @(& $script:Read '09-intune-config-profiles-templates' | Where-Object { $_.Type -eq 'iosEnterpriseWiFiConfiguration' }).Count | Should -Be 1
+            @(& $script:Read '09-intune-config-profile-settings' | Where-Object { $_.PolicyId -eq 'dc3' -and $_.Setting -eq 'wiFiSecurityType' })[0].Value | Should -Be 'wpa2Enterprise'
+            foreach ($summary in '09-intune-compliance-policies-summary', '09-intune-config-profiles-templates-summary') { (& $script:Read $summary).ApiVersion | Should -Be 'beta' }
+            (& $script:Read '09-intune-compliance-policies-summary').Rows | Should -Be 3
+            (& $script:Read '09-intune-config-profiles-templates-summary').Rows | Should -Be 8
+        }
+
+        It 'never writes a secret a profile carries: a Wi-Fi pre-shared key, a kiosk exit code, a shared secret' {
+            foreach ($name in '09-intune-config-profile-settings', '09-intune-compliance-policy-settings') {
+                foreach ($ext in 'json', 'csv') {
+                    $text = Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder "$name.$ext")
+                    # A name as a whole word: preSharedKeyIsSet and isKioskModeExitCodeSet, flags, stay. welcomeMessage is a
+                    # neutral name whose value is 65 characters, one past the limit, so it is left out by its length alone.
+                    foreach ($word in 'FIXTURE-PSK-123', 'FIXTURE-EXIT-4321', 'FIXTURE-SECRET-777', 'preSharedKey', 'kioskModeExitCode', 'vpnSharedSecret', 'passwordRequiredType', 'RklYVFVSRS1QQVlMT0FELTk5OQ==', 'RklYVFVSRS1FQVAtWE1M', 'FIXTURE-CUSTOM-XML', 'FIXTURE-LICENCE-FILE-CONTENT', 'FIXTURE-ONBOARDING-BLOB', 'FIXTURE-OFFBOARD', 'FIXTURE-MULTI', 'FIXTURE-TRAILING', 'trailingNote', 'payload', 'eapXml', 'customXml', 'license', 'advancedThreatProtectionOnboardingBlob', 'onboardingNote', 'FIXTURE-LONG-VALUE-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ', 'FIXTURE-PASSCODE-55', 'FIXTURE-TOKEN-66', 'FIXTURE-CERT-77', 'unlockPasscode', 'enrollmentToken', 'rootCertificate') { $text | Should -Not -Match "(?<![A-Za-z])$([regex]::Escape($word))(?![A-Za-z])" -Because "$name.$ext holds no secret, by name or by value" }
+                }
+            }
+            $rows = @(& $script:Read '09-intune-config-profile-settings')
+            @($rows | Where-Object { $_.PolicyId -eq 'dc4' -and $_.Setting -eq 'passwordMinimumLength' })[0].Value | Should -Be 8 -Because 'a number says how a setting is set, not what the secret is'
+            @($rows | Where-Object { $_.PolicyId -eq 'dc3' -and $_.Setting -eq 'preSharedKeyIsSet' })[0].Value | Should -BeTrue
+            @($rows | Where-Object { $_.PolicyId -eq 'dc7' -and $_.Setting -eq 'targetEdition' })[0].Value | Should -Be 'windows10Enterprise' -Because 'a short setting value is written'
+            @($rows | Where-Object { $_.PolicyId -eq 'dc3' -and $_.Setting -eq 'wiFiSecurityType' })[0].Value | Should -Be 'wpa2Enterprise'
+        }
+
+        It 'writes a secret settings catalog setting with no value, in both of Microsoft''s value states' {
+            foreach ($ext in 'json', 'csv') {
+                $text = Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder "09-intune-policy-settings.$ext")
+                foreach ($word in 'FIXTURE-PLAIN-SECRET', 'FIXTURE-TOKEN-0xAB12') { $text | Should -Not -Match ([regex]::Escape($word)) -Because "09-intune-policy-settings.$ext holds neither the plaintext nor the token" }
+            }
+            $settings = @(& $script:Read '09-intune-policy-settings')
+            foreach ($id in 'vendor_msft_fixture_secret_plain', 'vendor_msft_fixture_secret_token') {
+                $row = @($settings | Where-Object { $_.SettingDefinitionId -eq $id })
+                $row.Count | Should -Be 1 -Because 'the setting is there, so a check can see it is set'
+                $row[0].Secret | Should -BeTrue
+                $row[0].Value | Should -BeNullOrEmpty
+            }
+            @($settings | Where-Object { $_.SettingDefinitionId -like '*passwordagedays' })[0].Secret | Should -BeFalse
+        }
+
         It 'leaves out of an Intune row what Graph did not return' {
             $rows = { param([string] $Name) @(Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder "$Name.json") | ConvertFrom-Json -AsHashtable) }
             $byKey = { param($List, [string] $Key, [string] $Value) @($List | Where-Object { [string]$_[$Key] -eq $Value })[0] }
@@ -478,7 +546,7 @@ Describe 'Invoke-PostureCollection' {
             $m = & $script:Read 'collection'
             $m.tenantId | Should -Be 'tenant-guid'
             $m.collectors | Should -Be @('ConditionalAccess', 'Entra', 'SignIns', 'Intune', 'Defender')
-            $m.graphApiVersions | Should -Be @('beta', 'v1.0') -Because 'the per-user MFA batch is the one beta call'
+            $m.graphApiVersions | Should -Be @('beta', 'v1.0') -Because 'the per-user MFA batch and the Intune compliance policy and template profile lists are read on beta'
             $m.files | Should -Contain '06-users.csv'
             $m.errorCount | Should -Be 1
             $m.powerShell | Should -Be $PSVersionTable.PSVersion.ToString()
@@ -496,7 +564,7 @@ Describe 'Invoke-PostureCollection' {
 
         It 'feeds the CA and devices checks from the same folder' {
             $r = Invoke-PostureChecks -Evidence $script:R.Folder -Domain ca, devices -PassThru
-            $r.results.Count | Should -Be 61
+            $r.results.Count | Should -Be 75
             $d = @{}; foreach ($x in $r.results) { $d[$x.id] = $x }
             $d['DEV-005'].status | Should -Be 'fail' -Because 'OLD-PC has no BitLocker key'
             $d['DEV-007'].status | Should -Be 'fail' -Because 'OLD-PC is Windows 10'
@@ -555,6 +623,56 @@ Describe 'Invoke-PostureCollection' {
                 InModuleScope TenantKeep.Posture -Parameters @{ F = $r.Folder } { param($F) Clear-PostureEvidenceCache -Confirm:$false; (Get-PostureRegistrationTally -Folder $F).PhishableAdmins } | Should -BeNullOrEmpty
             }
             finally { $env:TKP_TEST_PIM = 'ok' }
+        }
+    }
+
+    Context 'the MDM authority without a tenant id' {
+        It 'does not guess the organisation: the step writes nothing, sends no organisation request and says why' {
+            $folder = Join-Path $script:Root 'mdm-no-tenant'
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            $script:GraphAsked.Clear()
+            InModuleScope TenantKeep.Posture -Parameters @{ F = $folder } {
+                param($F)
+                $script:PostureJournalFolder = $F; $script:PostureCurrentCollector = 'Intune'
+                try { $null = Invoke-PostureIntuneCollection -Folder $F 6>$null 3>$null } finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+            }
+            Join-Path $folder '09-intune-mdm-authority.json' | Should -Not -Exist -Because 'DEV-039 then has no answer, never one read from another organisation'
+            @($script:GraphAsked | Where-Object { $_ -match '/organization' }) | Should -BeNullOrEmpty
+            @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt') | Where-Object { $_ -match 'MDM authority' -and $_ -match 'no tenant id' }).Count | Should -Be 1 -Because 'the step says why it has no answer'
+            Join-Path $folder '09-android-enterprise.json' | Should -Exist -Because 'the other steps run as before'
+        }
+    }
+
+    Context 'Android Enterprise not set up, or refused' {
+        It 'records NotFound when Intune answers 404, and fails the step on another status whose text says NotFound' {
+            $env:TKP_TEST_ANDROID = 'missing'
+            try {
+                $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'noandroid') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+                (Get-Content -Raw (Join-Path $r.Folder '09-android-enterprise.json') | ConvertFrom-Json).NotFound | Should -BeTrue -Because 'a 404 is a tenant with no managed Google Play account'
+                @($r.Errors | Where-Object { $_ -like 'Android Enterprise*' }).Count | Should -Be 0
+                $env:TKP_TEST_ANDROID = 'denied'
+                $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'androiddenied') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+                Join-Path $r.Folder '09-android-enterprise.json' | Should -Not -Exist -Because 'a refusal is decided by its status, 403, not by the words in its message'
+                @(Get-Content -LiteralPath (Join-Path $r.Folder 'errors.txt') | Where-Object { $_ -match 'Android Enterprise' }).Count | Should -Be 1
+            }
+            finally { Remove-Item Env:TKP_TEST_ANDROID -ErrorAction SilentlyContinue }
+        }
+    }
+
+    Context 'an enrollment profile that does not say its kind' {
+        It 'leaves Type out of the row, so DEV-040 has no answer rather than reading it as not a Mac profile' {
+            $env:TKP_TEST_ADE = 'untyped'
+            try {
+                $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'ade-untyped') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+                $rows = @(Get-Content -Raw (Join-Path $r.Folder '09-apple-ade-profiles.json') | ConvertFrom-Json)
+                $rows.Count | Should -Be 1
+                $rows[0].PSObject.Properties.Name | Should -Not -Contain 'Type' -Because 'a kind Graph did not send is not written as an empty one'
+                $pf = Join-Path $script:Root 'ade-untyped-profile.json'
+                @{ version = 1; identityModel = 'cloud-only'; platforms = @('macOS'); byod = 'mam'; licenses = @('Intune', 'P1') } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $pf
+                $dev040 = @((Invoke-PostureChecks -Evidence $r.Folder -Domain devices -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'DEV-040' })[0]
+                $dev040.status | Should -Be 'notEvaluated' -Because $dev040.reason
+            }
+            finally { Remove-Item Env:TKP_TEST_ADE -ErrorAction SilentlyContinue }
         }
     }
 
@@ -618,6 +736,27 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'outbound mail from onmicrosoft.com (EM-044)' {
+        It 'asks advanced hunting only of a tenant with Defender for Office 365 Plan 2' {
+            $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'mdo-none') -Collector Entra, Defender -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue
+            Join-Path $r.Folder 'def-07-onmicrosoft-outbound.json' | Should -Not -Exist -Because 'without Plan 2 the mailboxes are read instead, as Maester reads them'
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 0 -Exactly -Scope It -ParameterFilter { $Uri -like '*runHuntingQuery' -and [string]$Body -match 'EmailEvents' }
+        }
+
+        It 'counts the days in 14 on which a domain ending onmicrosoft.com sent 100 messages or more' {
+            $env:TKP_SKU_MDO2 = '1'
+            try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'mdo-p2') -Collector Entra, Defender -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_SKU_MDO2 -ErrorAction SilentlyContinue }
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -like '*runHuntingQuery' -and $Method -eq 'POST' -and [string](ConvertFrom-Json $Body).Query -match "^EmailEvents \| where Timestamp > ago\(14d\) \| where EmailDirection == 'Outbound' \| where SenderMailFromDomain endswith '\.onmicrosoft\.com'.*count_ >= 100" }
+            $out = Get-Content -Raw (Join-Path $r.Folder 'def-07-onmicrosoft-outbound.json') | ConvertFrom-Json
+            $out.Days | Should -Be 14
+            $out.Threshold | Should -Be 100
+            @($out.Rows).Count | Should -Be 1
+            $out.Rows[0].SenderMailFromDomain | Should -Be 'contoso.onmicrosoft.com'
+            $out.Rows[0].Count | Should -Be 140
+        }
+    }
+
     Context 'a Defender shard at the row cap' {
         It 'reads the shard again in sixteen parts and has the whole list' {
             # The count says five devices under a; one query for a returns two (the cap); a1 and a2 return three and two.
@@ -650,7 +789,7 @@ Describe 'Invoke-PostureCollection' {
         It 'reads the long lists once: the second collection keeps them and asks only for the rest' {
             @($script:FirstAsked | Where-Object { $_ -match $script:Long }).Count | Should -BeGreaterOrEqual 5
             @($script:SecondAsked | Where-Object { $_ -match $script:Long }) | Should -BeNullOrEmpty -Because 'users, registration, groups and both device lists finished in this run'
-            @($script:SecondAsked | Where-Object { $_ -match '/organization\?' }).Count | Should -Be 1 -Because 'the short steps run again'
+            @($script:SecondAsked | Where-Object { $_ -match '/organization\?' }).Count | Should -Be 1 -Because 'the short steps run again; the MDM authority is read under the tenant id the collection was given, not looked up'
             foreach ($n in $script:Hashes.get_Keys()) { (Get-FileHash (Join-Path $script:Again "$n.json")).Hash | Should -Be $script:Hashes[$n] -Because "$n is the file the first collection wrote" }
             @($script:Second.Files | Where-Object { $_ -match '06-users\.json$' }).Count | Should -Be 1 -Because 'a kept list is still one of the files the collection reports'
         }
@@ -670,7 +809,7 @@ Describe 'Invoke-PostureCollection' {
             InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Again } {
                 param($F)
                 $script:PostureJournalFolder = $F; $script:PostureCurrentCollector = 'Intune'
-                try { $r = Invoke-PostureIntuneCollection -Folder $F 6>$null 3>$null } finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+                try { $r = Invoke-PostureIntuneCollection -Folder $F -TenantId tenant-guid 6>$null 3>$null } finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
                 $r.managedDevices | Should -Be @(Get-Content -Raw (Join-Path $F '09-intune-managed-devices.json') | ConvertFrom-Json).Count
                 $r.managedDevices | Should -BeGreaterThan 0
             }

@@ -1,0 +1,16 @@
+{
+  "item": "24541",
+  "breaks": "The Windows compliance policy is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policies.json",
+      "path": [
+        {
+          "Id": "cp-win"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

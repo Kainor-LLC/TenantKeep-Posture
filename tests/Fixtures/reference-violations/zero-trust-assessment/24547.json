@@ -1,0 +1,16 @@
+{
+  "item": "24547",
+  "breaks": "The compliance policy for personally owned Android work profiles is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policies.json",
+      "path": [
+        {
+          "Id": "cp-and-wp"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

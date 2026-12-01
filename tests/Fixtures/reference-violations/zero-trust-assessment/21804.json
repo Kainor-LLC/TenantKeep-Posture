@@ -1,0 +1,33 @@
+{
+  "item": "21804",
+  "breaks": "SMS is on for one group, the migration group AU-001 allows.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "state"
+      ],
+      "set": "enabled"
+    },
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "includeTargets"
+      ],
+      "set": [
+        {
+          "targetType": "group",
+          "id": "6f1c3a52-0000-4000-8000-000000000003"
+        }
+      ]
+    }
+  ]
+}

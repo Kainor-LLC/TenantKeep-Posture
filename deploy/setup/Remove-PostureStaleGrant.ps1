@@ -10,17 +10,20 @@
     the grant stays in that organisation's directory, and a refresh token for the app can still be redeemed for it.
     When a permission leaves the app, it goes on the manifest's retired list, with the API it is on and the date.
     This script removes the permissions on that list, organisation-wide and per account, so that what the app holds
-    in this tenant no longer includes them. The list as of 2026-11-24: Exchange.Manage on Exchange Online and
-    AllSites.FullControl on SharePoint (2026-11-20); Graph Sites.Read.All and Reports.Read.All (2026-11-21); the
-    permissions on Azure Service Management, the Teams admin API and the Power Platform admin API, which offer no
-    read-only permission and are read through a second app (2026-11-23); and Graph Group.Read.All and
-    Organization.Read.All, which nothing Posture reads needs (2026-11-24).
+    in this tenant no longer includes them. The list as of 2026-11-29: Exchange.Manage on Exchange Online and
+    AllSites.FullControl on SharePoint (2026-11-20); Graph Sites.Read.All (2026-11-21); the permissions on Azure
+    Service Management, the Teams admin API and the Power Platform admin API, which offer no read-only permission and
+    are read through a second app (2026-11-23); and Graph Group.Read.All and Organization.Read.All, which nothing
+    Posture reads needs (2026-11-24). Graph Reports.Read.All was retired on 2026-11-21 and asked for again on
+    2026-11-29, so it is off the list and this script keeps it.
 
     It never removes a permission because this copy of the manifest does not name it. The app is shared with
     TenantKeep On-Call, and a newer release of either product may ask for a permission this copy has never heard of:
     every such permission is kept. A name the same manifest still names under resources or sharedWith is kept too,
     whatever the retired list says, and so is what signing in needs. A copy of this script from an older release
-    therefore removes less than a newer one, never more. A name, once retired, is never asked for again.
+    therefore removes less than a newer one, never more. A name comes off the list only when the app asks for it
+    again, as Reports.Read.All did on 2026-11-29; a copy of this script from before then still removes it, so run the
+    copy from the current release.
 
     A write to the tenant, run by the customer's own administrator, deliberately outside the module: the module
     itself never writes. What it does, in order, and only in the tenant the Graph session is in:

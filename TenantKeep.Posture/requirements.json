@@ -206,6 +206,17 @@
     },
     {
       "collector": "Entra",
+      "match": "^Role privilege$",
+      "roles": [
+        "Global Reader"
+      ],
+      "scopes": [
+        "RoleManagement.Read.Directory"
+      ],
+      "note": "Which roles Entra marks as privileged (isPrivileged, read from beta). Without it the checks count the catalog's own sixteen roles and say so."
+    },
+    {
+      "collector": "Entra",
       "match": "^Role holders$",
       "roles": [
         "Global Reader"
@@ -377,7 +388,7 @@
     },
     {
       "collector": "Intune",
-      "match": "^(Apple push certificate|Apple VPP tokens|Apple ADE tokens|Certificate connectors|Enrollment restrictions|Autopilot devices|Device cleanup rules)$",
+      "match": "^(Apple push certificate|Apple VPP tokens|Apple ADE tokens|Apple ADE profiles|Certificate connectors|Enrollment restrictions|Autopilot devices|Device cleanup rules)$",
       "roles": [
         "Global Reader",
         "Intune Administrator"
@@ -386,7 +397,47 @@
         "DeviceManagementServiceConfig.Read.All",
         "DeviceManagementConfiguration.Read.All"
       ],
-      "licence": "Intune"
+      "licence": "Intune",
+      "note": "Apple ADE profiles reads each Automated Device Enrollment token's enrollment profiles (beta), and writes flags only: never the local administrator's name or password."
+    },
+    {
+      "collector": "Intune",
+      "match": "^Android Enterprise$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "DeviceManagementConfiguration.Read.All"
+      ],
+      "licence": "Microsoft Intune Plan 1",
+      "note": "The managed Google Play binding (beta). The enrolment tokens, QR codes and owner it carries are never written."
+    },
+    {
+      "collector": "Intune",
+      "match": "^Intune branding$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "DeviceManagementServiceConfig.Read.All"
+      ],
+      "licence": "Microsoft Intune Plan 1",
+      "note": "The Company Portal branding profiles (beta), flags only."
+    },
+    {
+      "collector": "Intune",
+      "match": "^MDM authority$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "DeviceManagementServiceConfig.Read.All"
+      ],
+      "licence": "Microsoft Intune Plan 1",
+      "note": "One request, organization/{tenant id}?$select=mobileDeviceManagementAuthority on v1.0, under the tenant the collection signed in to; Intune documents the property there with DeviceManagementServiceConfig.Read.All (verify that a live tenant returns it on v1.0; Maester reads it on beta). Without a tenant id the step is not read and says so."
     },
     {
       "collector": "Defender",
@@ -399,6 +450,19 @@
         "ThreatHunting.Read.All"
       ],
       "licence": "Defender for Endpoint P2 or Defender for Business (advanced hunting)"
+    },
+    {
+      "collector": "Defender",
+      "match": "^Defender onmicrosoft\\.com outbound mail$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "ThreatHunting.Read.All"
+      ],
+      "licence": "Defender for Office 365 Plan 2 (the EmailEvents table)",
+      "note": "Advanced hunting on EmailEvents, asked only where the subscriptions hold Defender for Office 365 Plan 2, for EM-044."
     },
     {
       "collector": "Defender",
@@ -568,7 +632,7 @@
     },
     {
       "collector": "Azure",
-      "match": "^(Management ports open to the internet|Backup vault protection|Microsoft Sentinel|Microsoft Sentinel configuration|Network security policies|Public IP DDoS protection|Network diagnostic settings|Entra Domain Services)$",
+      "match": "^(Azure AI accounts|Management ports open to the internet|Backup vault protection|Microsoft Sentinel|Microsoft Sentinel configuration|Network security policies|Public IP DDoS protection|Network diagnostic settings|Entra Domain Services)$",
       "roles": [
         "Reader"
       ],

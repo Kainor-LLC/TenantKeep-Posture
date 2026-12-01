@@ -108,6 +108,7 @@ BeforeAll {
         @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$count.members -le 5000'; Why = "chooses between reading every member's per-user MFA state and a sample; the summary says which (Mode, SampleSize)" }
         @{ File = 'Invoke-PostureListRead.ps1'; Kind = 'ceiling'; Text = '([datetime]::UtcNow - $listRun.lastSave).TotalSeconds -ge 60'; Why = 'how often the cursor is saved, in seconds' }
         @{ File = 'Invoke-PosturePowerRequest.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of an error message is quoted' }
+        @{ File = 'Invoke-PostureIntuneCollection.ps1'; Kind = 'ceiling'; Text = '$Text.Length -le $maxPlainSettingLength'; Why = 'the longest profile setting value written as plain text: a secret filter on one value, not a cap on a list' }
         @{ File = 'Invoke-PostureExoCommand.ps1'; Kind = 'break'; Text = "if ([string]`$l -match 'status:\s*([A-Z]+)') { `$status = `$Matches[1]; break }"; Why = "a DNS answer's status is on its first status line" }
     )
     $script:Key = { param($x) "$($x.File) | $($x.Kind) | $($x.Text)" }
@@ -126,6 +127,7 @@ BeforeAll {
         'Invoke-PostureSignInCollection.ps1 | Get-PostureCoverage -Limit $maxLegacyKeys'   # legacy accounts counted
         'Invoke-PostureSignInCollection.ps1 | Get-PostureCoverage -Limit $maxLegacyListed'   # legacy accounts tallied by name
         'Invoke-PostureExchangeCollection.ps1 | Get-PostureCoverage -Limit $maxListed'   # remote PowerShell accounts listed (exo-12-remote-powershell-summary)
+        'Invoke-PostureExchangeCollection.ps1 | Get-PostureCoverage -Limit $maxOnMicrosoftListed'   # mailboxes on onmicrosoft.com listed by name (exo-09-mailboxes-summary)
         'Invoke-PostureDefenderCollection.ps1 | Get-PostureCoverage -WindowDays $windowDays'   # the days of device events the two device lists cover
     )
     $script:HelperCalls = {

@@ -1,0 +1,13 @@
+{
+  "item": "MT.1044",
+  "breaks": "Modern authentication for Exchange Online is off (OAuth2ClientProfileEnabled false).",
+  "edits": [
+    {
+      "file": "evidence/exo-01-orgconfig.json",
+      "path": [
+        "OAuth2ClientProfileEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

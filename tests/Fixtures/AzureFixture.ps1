@@ -9,6 +9,8 @@ function Get-AzureFixtureQuery {
 
     $o = { param([hashtable] $h) [pscustomobject]$h }
     switch -Regex ($Query) {
+        # Azure AI accounts by kind: one Azure OpenAI account and two Speech accounts in sub-1.
+        'cognitiveservices/accounts.*by subscriptionId, kind' { & $o @{ subscriptionId = 'sub-1'; kind = 'OpenAI'; Count = 1 }; & $o @{ subscriptionId = 'sub-1'; kind = 'SpeechServices'; Count = 2 }; break }
         # Network security policies. A Premium firewall policy that only alerts on threat intelligence and has no TLS
         # inspection, beside a Standard one that denies; an Application Gateway WAF policy in Detection with no flood
         # rules, beside one that is attached to nothing; a Front Door Premium policy with everything on.

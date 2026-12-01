@@ -1,0 +1,17 @@
+{
+  "item": "21839",
+  "breaks": "Passkeys are on and name nobody they are for.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Fido2"
+        },
+        "includeTargets"
+      ],
+      "set": []
+    }
+  ]
+}

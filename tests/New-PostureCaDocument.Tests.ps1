@@ -29,7 +29,7 @@ Describe 'New-PostureCaDocument' {
 
         It 'renders the Coverage findings page from the engine with statuses and remediation' {
             $cov = $script:Result.Document.coverage
-            $cov.run.results.Count | Should -Be 34
+            $cov.run.results.Count | Should -Be 35
             ($cov.run.results | Where-Object id -eq 'CA-007').status | Should -Be 'fail'
             $script:Md | Should -Match '\| CA-007 \| Exclusion groups under the size threshold \| Fail \| High \| CA-Exclude-MFA-Legacy \|'
             $script:Md | Should -Match '\| CA-001 \| Legacy authentication blocked \| Pass \| Critical \|'
@@ -206,6 +206,14 @@ Describe 'New-PostureCaDocument' {
             $sep = [System.IO.Path]::DirectorySeparatorChar
             $script:HostileMd | Should -Not -Match ([regex]::Escape($script:FakeHome))
             $script:HostileHtml | Should -Match ('<td>Snapshot folder</td>\s*<td>' + [regex]::Escape("~$($sep)snapshots$($sep)hostile") + '</td>')
+        }
+
+        It 'shows the snapshot folder as ~ in the HTML file too' {
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $r = New-PostureCaDocument -Snapshot $script:SnapPath -OutputPath (Join-Path $script:Out 'hostile-html') -NamePattern $script:Pattern -Format Html -PassThru
+            $page = Get-Content -Raw -LiteralPath $r.Files[0]
+            $page | Should -Not -Match ([regex]::Escape($script:FakeHome))
+            $page | Should -Match ('<th>Snapshot folder</th><td>' + [regex]::Escape([System.Net.WebUtility]::HtmlEncode("~$($sep)snapshots$($sep)hostile")) + '</td>')
         }
     }
 

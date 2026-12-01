@@ -460,7 +460,7 @@ work landed on main.
   type listed without one was missed and PV-014 could fail a rule that blocks it (verify which shapes Microsoft
   sends). The note for MS.TEAMS.5.1 now says it is out of scope until the publisher decides between ScubaGear's
   reading and CISA's instructions.
-- Four things the first live run of the night showed (2026-11-29). ID-003 no longer has no answer on a cloud-only
+- Four things a live run on 2026-11-29 showed. ID-003 no longer has no answer on a cloud-only
   tenant: when an administrator's role rows do not say whether the account is synced (Graph sends
   `onPremisesSyncEnabled` only when asked for by name, and the role assignments do not ask), the answer comes from
   the administrator's row in `06-users-admins`, whose users read does ask; a flag Graph sent empty still reads as not
@@ -471,6 +471,251 @@ work landed on main.
   says the legacy policies stopped managing methods on 30 September 2025. After a run under another `-OutRoot`, the
   console prints `Resume-PostureRun -Path '<run folder>'`, since `-Client` looks only under the client's own root and
   threw "No run to resume".
+- The Conditional Access document and change report in HTML show a snapshot folder under the home folder as ~, as
+  their Markdown files and the posture report already do, so the page no longer names the operator's account
+  (2026-11-29). The SharePoint chart of sites by sharing level labels the sites whose sharing level was not read
+  "Not read", the words its takeaway uses, in place of "Not reported".
+- In every evidence CSV the module's writers write, a list cell holds its values joined by "; " (2026-11-29). A list
+  with two values or more came out as `System.Object[]`, for example who a DLP rule notifies in `pv-02-dlp-rules.csv`
+  and the locations in `pv-02-dlp-policies.csv`; a streamed list joined them with a space. A list of dictionaries is
+  written as "key=value" pairs, or through a converter named for its column, which is how the DLP rules table writes
+  its sensitive information types. The Purview collector's own CSV writer is gone, so its CSVs go through
+  `Write-PostureEvidence` or the stream writer like the rest. The Entra SKU CSV and the two Windows collectors keep
+  their own writers for now. The JSON is unchanged, and no check reads a list cell from a CSV.
+- Ten Microsoft Graph reads are on the TenantKeep app (2026-11-29), each read-only by its name, for the collector
+  steps of later releases: SecurityAlert.Read.All (Defender alerts), DirectoryRecommendations.Read.All (directory
+  recommendations), RoleManagementAlert.Read.Directory (PIM alerts), Synchronization.Read.All (provisioning),
+  TeamworkAppSettings.Read.All (Teams app settings), SecurityIdentitiesSensors.Read.All (Defender for Identity
+  sensors), Reports.Read.All and ReportSettings.Read.All (usage reports and report settings),
+  IdentityRiskyServicePrincipal.Read.All (risky service principals) and CustomSecAttributeAssignment.Read.All
+  (custom security attributes). A tenant that approved the app before then holds none of them and must approve it
+  again; the run will give the link once a release adds a collector step that reads with one of them, and until the
+  tenant approves, the checks they feed will give no answer and Run Health will name the missing permission.
+  Reports.Read.All, retired on 2026-11-21, comes off the retired list, so `deploy/setup/Remove-PostureStaleGrant.ps1`
+  keeps it; Sites.Read.All stays retired. The managed identity's grant script adds the application roles of nine of
+  them when run again with `-IncludePosture`. TeamworkAppSettings.Read.All exists as an application permission, but
+  `GET /teamwork/teamsAppSettings` does not accept it, so the scheduled run's identity is not granted it and does not
+  read the Teams app settings. `docs/footprint.md` lists each one and what it is read for.
+- Six more Zero Trust Assessment tests on sensitivity labels are covered, from what a Purview and a SharePoint
+  collection already save (2026-11-29, catalog 2026.12.0). PV-004 counts a container label only when its scope holds
+  both sites and Microsoft 365 groups (35012), so a tenant whose only container label is for sites or groups alone
+  can start failing. Five new checks: no more than 25 labels published to everyone, each counted once (PV-015,
+  35015), a label made mandatory in an enabled policy, email that Outlook is told to exempt not counted (PV-016,
+  35016), a default label (PV-017, 35017), a reason asked for before a label is lowered (PV-018, 35018), and
+  sensitivity labels on for files in SharePoint and OneDrive (PV-019, 35005), which needs the SharePoint admin read.
+  The label policy checks read the policy's settings as the collector saves them, and a collection from before
+  those were saved has no answer. 35028, email retention, stays planned: Microsoft's test fails an Exchange policy
+  on an adaptive scope, which PV-006 counts, so the choice is the publisher's. Zero Trust Assessment coverage goes
+  from 70 to 76 of 364, each new test broken on purpose in the demo tenant's evidence.
+- Six new device checks from what an Intune collection already saves, each filed under the Zero Trust Assessment
+  test it judges, which takes Zero Trust coverage from 76 to 82 tests (2026-11-29, catalog 2026.12.0). For each
+  platform the profile names, an assigned compliance policy of that platform's own kind: Windows 10 and later
+  (DEV-028, 24541), macOS (DEV-029, 24542), iOS and iPadOS (DEV-030, 24543), and personally owned Android work
+  profiles where personal devices enrol in Intune (DEV-032, 24547). DEV-027 asks this only for platforms Intune
+  already has devices of; Microsoft asks it either way. An assigned enrollment notification (DEV-036, 24572), read
+  from the beta enrollment configuration list unfiltered, which nobody has seen from a live tenant yet (verify),
+  and the Defender for Endpoint connector enabled with Android on (DEV-037, 24871). A tenant whose profile names a
+  platform gets new findings where the policy is missing. A policy row with no type, or a missing row, gives no
+  answer rather than a fail. Fully managed Android compliance (24545) and the Wi-Fi tests for iOS, Android and
+  macOS (24839, 24840, 24870) stay planned: Microsoft documents those policy and profile types on beta only, and the
+  collector lists policies and profiles on v1.0, so a tenant that has them might not show them (verify). Their notes
+  say so; DEV-031 and DEV-033 to DEV-035 are kept free for them.
+- Maester and SCuBA items refiled from what their code does (2026-11-29). Nineteen Maester tests leave the planned
+  list. Ten never fail in Maester 2.3.0: AD-GPOREP-01 to 09 look for the Group Policy reports as a property of a
+  dictionary that holds them as a key, so they count none and pass, and MT.1196 returns true whatever it finds.
+  ORCA.230, 231 and 232 are broken: they pass a domain with one rule or none, and fail any domain with two or more
+  rules, whatever the policies say, because that branch scores at an `ORCAConfigLevel` the enum lacks and throws.
+  ORCA.226 and 227 share that fault, and their notes now say so. EIDSCA.ST09 asks for the open value. MT.1179,
+  MT.1180, MT.1217 and MT.1176 fail tenants without Windows devices, Mac enrolment or Copilot, where the report's
+  checks are not applicable by design. All of these are out of scope, and MT.1190 is no read API: Microsoft lists
+  only Directory.ReadWrite.All for a connector group. MT.1058, ORCA.226 and ORCA.227 stay planned, their notes saying
+  what the planned checks accept that Maester does not. The fifteen notes that said "already collected" were checked
+  against the collectors and now name the files; MT.1061's was wrong (the device registration policy is not read) and
+  MT.1058's said the wrong data. In SCuBA, MS.AAD.2.2 is out of scope (no API for the alert's recipients), and the
+  notes for MS.AAD.8.3 and MS.POWERPLATFORM.4.1 say what each read needs and why it was not added. The ScubaGear
+  check of the MS.SECURITYSUITE.3.1 fixture now fails if it counted no rule, where before it passed with nothing to
+  show.
+- The demo tenant has a hybrid half (2026-11-29). `samples/demo/New-PostureDemoRun.ps1 -Hybrid` writes Fernquill
+  synced from a made-up Active Directory domain, corp.fernquill.example: every JSON file the Windows AD collector
+  writes, with its names and columns, the import record Run Health lists, the workforce synced, a profile that says
+  the tenant syncs, and an empty Defender for Identity health list. The hybrid checks are judged on it, all but
+  HY-004 (Connect Health is read by the Azure collector, which the demo does not run) and HY-028 (no Seamless SSO),
+  with a few real gaps; every check outside the hybrid domain answers as it does in the cloud-only demo, but the six
+  the identity model turns on. Both halves' sync features carry
+  `allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled`, off. The Maester violation fixtures now start from the
+  hybrid half (`"demo": "hybrid"` in their base.json), so the Active Directory items can have fixtures, and the
+  evidence contract test runs on it, which holds the hybrid provider and the AD files to the contract as well. No
+  check, mapping or coverage count changes; the cloud-only demo, the published sample report, gains only that
+  property and answers every check as before.
+- Five more Zero Trust Assessment tests on authentication methods are covered, and three stay planned with notes
+  that say what Microsoft's test reads (2026-11-29, catalog 2026.12.0). AU-002 counts the app name and the location as
+  shown to everyone only when each setting targets all users and leaves nobody out (21802): a target or an
+  exclusion there with no id fails, and one the policy does not carry has no answer. AU-003 counts passkeys only when the
+  method names someone it is for (21839). AU-010 counts Report suspicious activity only when it targets all users,
+  so a setting on with no target fails (21841; verify that Entra keeps that state). Two new checks: SMS and voice
+  call off for everyone, the migration group AU-001 allows included (AU-015, 21804), and passkeys with passwordless
+  sign-in in Microsoft Authenticator, not push alone (AU-016, 21889). A tenant can start failing AU-002, AU-003 and
+  AU-010. Left planned, each a reading of Microsoft's that would fail a setup the checks call sound, so the choice
+  is the publisher's: 21782 (an administrator who signs in with a certificate), 21845 (a Temporary Access Pass
+  scoped to the groups that onboard people, or registration protected by a compliant device) and 21835 (break-glass
+  accounts held to a phishing-resistant policy of their own, which also reads each account's own methods). Zero
+  Trust Assessment coverage goes from 82 to 87 of 364, each new test broken on purpose in the demo tenant's evidence.
+- Two new Azure checks on the Defender plans (2026-11-29, catalog 2026.12.0), each filed under the Zero Trust
+  Assessment test it judges. Defender CSPM on every enabled subscription (AZ-051, 61004), where AZ-004 asks for it
+  on one, and Defender for AI Services on every subscription that holds an Azure OpenAI or AI Services account
+  (AZ-052, 61022), not applicable where none does. Other kinds of Azure AI account, such as Speech or Translator, are
+  not counted, as in Microsoft's test. The Azure collector now counts the AI accounts of each subscription by kind
+  (`az-06-ai-accounts-by-kind`, one Resource Graph query with the Reader role it already uses, never a row per
+  account); a collection from before it has no answer on AZ-052. Both checks judge the subscriptions whose details
+  were read: one that was not read is never counted as missing a plan, and a gap among those read fails and says
+  how many were judged. Microsoft's test for 61022 also counts subscriptions that are not Enabled (Warned,
+  PastDue), whose plans the collector does not read: AZ-052 judges the Enabled ones, and when a subscription that
+  is not Enabled, or that the subscription list does not name, holds an Azure OpenAI or AI Services account it has
+  no answer and names that subscription and its state, unless it found a gap on an Enabled one. A tenant with
+  Azure evidence can start failing either check. Neither is broken on purpose in a fixture yet, since the demo
+  tenant has no Azure evidence, so both join the list of tests owed one. 50001, every Defender for Cloud
+  recommendation, stays planned with its reason. Zero Trust Assessment coverage goes from 87 to 89 of 364.
+- The Entra collector reads which directory roles Entra marks as privileged, and the role checks count them
+  (2026-11-29). A new step, Role privilege, reads the role definitions' isPrivileged flag from beta (v1.0 refused it
+  in `$select` on 2026-10-13; whether it still does is not known, as its page now lists the property) under
+  RoleManagement.Read.Directory, which the app already holds, into `04-role-privilege`. A role counts as privileged
+  when Entra marks it or when it is on the catalog's sixteen, so Exchange, SharePoint and Billing Administrator, which
+  Entra does not mark, stay in. ID-002, ID-026, ID-027 and ID-059 now judge every such role: a permanent Global Reader
+  or Security Reader fails ID-002 where it passed, and ID-027 fails a privileged role whose PIM policy did not come
+  back. A role the file does not classify is unknown, never "not privileged": a finding stands with a note, and none
+  found has no answer. A run from before the file judges the sixteen and says in a note that the roles Entra marks
+  were not read; there ID-002, ID-027 and ID-059, and ID-062 for a guest in a role off the list, have no answer
+  unless they find a gap, since a role Entra marks could be held unseen. ID-002 no longer names Maester's MT.1025
+  and MT.1031, which judge Maester's own Control Plane classification, about thirty of whose roles (Groups
+  Administrator, License Administrator among them) are neither marked by Entra nor on the list; both are planned,
+  and Maester coverage goes from 214 to 212 of 617.
+  ID-057 and ID-058 keep their lists. Two new checks: ID-061, Global Administrators are fewer than half of the people
+  in privileged roles (Zero Trust Assessment 21813, which fails at half), and ID-062, no guest holds a privileged role
+  (22128). With 21820 on ID-027, three more Zero Trust Assessment tests are covered, 92 of 364 in all, up from 89. The
+  notes on 21771, 21783, 21825 and 21830 now say they need only a check; 21814, 21815, 21816, 21818 and 21836 stay
+  planned, each note saying what is still missing.
+- Six endpoint items of the Zero Trust Assessment are covered from what an Intune collection already saves, which
+  takes Zero Trust coverage from 92 to 98 tests (2026-11-29). Three checks ask for more. The Windows firewall check
+  (EP-003, 24540) and the Defender Antivirus check (EP-005, 24575) want an assigned endpoint security policy of that
+  kind for Windows, the antivirus one managed through Defender for Endpoint, as the BitLocker check already did, so a
+  tenant that sets the same settings in a security baseline or a plain settings catalog policy alone now fails them.
+  The Platform SSO check (EP-017, 24568) wants Microsoft's Company Portal extension on an assigned macOS policy. Four
+  checks are new: local group membership set by an assigned Windows policy (EP-032, 24564), an assigned update policy
+  for iOS and iPadOS (EP-033, 24554), either the update profile or the declarative software update settings in the
+  settings catalog, an assigned endpoint security antivirus policy for Macs (EP-035, 24784), and an assigned update
+  policy for macOS (EP-034, 24690), either the macOS update profile, read from the template profiles on Graph beta
+  since this version, or the declarative software update settings; the next entry says how it judges each. A tenant
+  whose profile names the platform gets new findings where the policy is missing. Three more stay planned: 24560
+  asks for automatic account management in the LAPS policy, which earlier Windows does not support (verify); 41049
+  fails a tenant for an unassigned policy, whose settings the collector does not save; and 41051 needs the
+  assignment targets of each policy, of which the collector saves only the count.
+- The Intune compliance policies and template profiles are read on Graph beta, and five more Zero Trust Assessment
+  tests are covered (2026-11-29, catalog 2026.12.0). Microsoft documents several kinds in those two lists on beta
+  only: compliance for fully managed Android, the Wi-Fi profiles for iOS, macOS and fully managed Android, and the
+  macOS update profile. The reads keep their paging, their step names and what each row holds; beta adds properties
+  the rows already leave out, and the run records beta among its Graph versions as before. Each list now has a
+  summary beside it (`09-intune-compliance-policies-summary`, `09-intune-config-profiles-templates-summary`) saying
+  which version read it. Four new checks: a compliance policy for fully managed Android assigned (DEV-031, 24545),
+  and an Enterprise Wi-Fi profile assigned for iOS (DEV-033, 24839), fully managed Android (DEV-034, 24840) and macOS
+  (DEV-035, 24870), each judged where the profile names the platform. As Microsoft's tests do, iOS counts WPA or
+  WPA2 Enterprise and the other two WPA Enterprise only. EP-034, a macOS update policy assigned (24690), passes on
+  an assigned macOS update profile or an assigned declarative software update policy, and fails when both lists
+  were read whole and neither is there; an assigned update profile passes it without the settings catalog values.
+  A run collected on v1.0, before these reads, still reads: a kind found there counts, and none found has no
+  answer, since v1.0 may leave the kind out. A tenant with Android, iOS or Macs in its profile and no such profile
+  assigned starts failing the new checks. Collected again, the kinds only beta lists can move older checks too: a
+  fully managed Android policy can end a DEV-027 fail, can add Android to the platforms DEV-015 asks for a device
+  risk level, and can answer EP-018's rooted-device question for Android. The inventory's compliance policies and
+  configuration profiles, and the profile settings file, gain the rows of those kinds. The profile and compliance
+  settings files write every flag and number, and leave out a text value when the setting is preSharedKey or its
+  name holds key, password, passcode, secret, exit code, token, certificate, payload, xml, blob or license, or when
+  the value is longer than 64 characters or holds anything but letters, digits, space and `_ . : @ -`. So a Wi-Fi
+  pre-shared key, a kiosk exit code, a VPN shared secret or EAP XML, a custom profile's payload, an edition upgrade
+  licence and a Defender onboarding blob are not written, while passwordMinimumLength, preSharedKeyIsSet and
+  wiFiSecurityType are. No check reads a setting left out. Microsoft documents the Wi-Fi kinds that carry a
+  pre-shared key, Windows included, on beta only, so the v1.0 read of earlier releases is not known to have written
+  one (verify); for the other kinds named here, some of which v1.0 documents, 0.4.0-alpha and earlier may have
+  written the value where Graph returned it (verify), and no longer do. Zero Trust Assessment coverage goes from 98
+  to 103 of 364, each new test broken on purpose in the demo tenant's evidence.
+- Fixed: the settings catalog values (`09-intune-policy-settings`) no longer hold a secret setting's value
+  (2026-11-29). In 0.4.0-alpha and earlier the collector wrote the value of every setting it read, so a secret
+  setting (a `deviceManagementConfigurationSecretSettingValue`) was written as Graph returned it: the plaintext when
+  its state is notEncrypted, a token when it is encryptedValueToken, where Graph returned either (verify). Such a
+  setting is now written with no value and `Secret` true, in a single value and in a list alike; every other row
+  has `Secret` false. No check reads a secret setting's value.
+- Four new email checks for Maester tests (2026-11-29). EM-041 fails an anti-malware policy that tells internal
+  senders their message held malware (ORCA.110); every policy is judged, as the rules that say which apply are not
+  read. Microsoft documents that setting for on-premises Exchange only and the Defender portal has no switch for
+  it, so the remediation says what to try, how to replace the default policy with a new one made the default
+  (`-MakeDefault`), and when to ask Microsoft support (verify on a tenant that has it on). EM-042 fails modern
+  authentication off for Exchange Online (MT.1044). EM-043 fails delicensing resiliency off, read from the
+  organisation configuration, which now asks for `DelayedDelicensingEnabledState`, and is not applicable at 5,000
+  Exchange licences or fewer, counted from the subscriptions as Maester counts them (MT.1083). EM-044 follows
+  Maester's two readings of MT.1074: where the subscriptions hold Defender for Office 365 Plan 2, a new advanced
+  hunting read on EmailEvents (`def-07-onmicrosoft-outbound`, ThreatHunting.Read.All, already held) fails a day in
+  the last 14 on which an onmicrosoft.com domain sent 100 messages or more; elsewhere it fails a mailbox whose
+  primary address is on such a domain, which the mailbox list now carries and counts in a new
+  `exo-09-mailboxes-summary`. A subscription row that does not say its state, plans or seats leaves EM-043 and
+  EM-044 with no answer. A Mailboxes step an older version finished is read again on a resume, not kept, so the
+  summary is written. No new permission. MT.1058 stays planned (decision M7). Maester coverage goes from 212 to 216
+  of 617. A tenant can start failing the four. The demo's Microsoft 365 E5 subscription now lists its Exchange,
+  Defender for Office 365 Plan 2 and Entra ID P2 service plans, and its outbound mail has no heavy day: it passes
+  EM-041, EM-042 and EM-044, and EM-043 does not apply to its 400 licences.
+- EP-014 also fails on a Windows feature update profile past its end of support, assigned or not (2026-11-30,
+  catalog 2026.12.0), as Maester's MT.1102 does. It is judged against the time of the evaluation from the
+  `EndOfSupportDate` every Intune collection already saves (Graph beta, where Microsoft documents the profiles), and
+  names each such profile. A profile that does not say its date, or says one that cannot be read, gives no answer
+  unless another is known to be past support. The title, remediation and narrative say so. A tenant that keeps an
+  old profile goes from pass to fail. MT.1102 is covered only where the profile names Windows: EP-014 is gated on
+  that platform, while Maester judges the profiles in any tenant. EP-014 also counts another MDM named in the
+  profile as covering it (`coveredBy mdm:*`), and then does not judge Intune's profiles, which Maester still does.
+  MT.1179 and MT.1180 (App Control for Business) stay out of scope, as decided on 2026-11-29: Maester fails them in
+  a tenant with no Windows devices, where a Windows check is not applicable. Maester coverage goes from 216 to 217
+  of 617, the new test broken on purpose in the demo tenant's evidence.
+- ID-059 no longer names Maester's MT.1029, which is planned again (2026-11-30). Maester reads PIM's alert on stale
+  accounts in privileged roles, whose window the tenant sets from 1 to 365 days (verify), while ID-059 counts a
+  holder as stale after 90 days without a sign-in, so a tenant with a shorter window can fail Maester's test and
+  pass ID-059. ID-059 judges as before. Maester coverage goes from 217 to 216 of 617.
+- Fixed: a settings catalog row whose policy id is empty no longer matches a policy whose id is empty too
+  (2026-11-30). EP-017, EP-033 and EP-034 read such a row as one that does not name its policy, so none found
+  there is no answer rather than a pass or a fail.
+- Four new Intune reads and four new checks, three of them for Maester tests (2026-11-30, catalog 2026.12.0). The
+  Intune collector reads the managed Google Play binding (`09-android-enterprise`), the Company Portal branding
+  profiles (`09-intune-branding`) and each Apple enrollment token's profiles (`09-apple-ade-profiles`) on Graph beta,
+  where Microsoft documents them, and the tenant's MDM authority (`09-intune-mdm-authority`) on v1.0, where Intune
+  documents it (verify on a live tenant; Maester reads it on beta), in one request under the tenant id the collection
+  signed in to; given no tenant id, that step reads nothing and says why, and DEV-039 has no answer. Each is a read
+  under a permission the app already holds, in a step of its own. A managed Google Play binding is taken as not set up
+  only when Intune answers 404. None writes a secret: not the binding's enrolment tokens, QR codes or owner, not the
+  logos or contact details, and not a Mac profile's administrator name or password, which Graph returns with the
+  profile; only flags are written. DEV-038 fails a managed Google Play binding that is not bound and validated, whose
+  last app sync failed, or that last synced more than a day before the read, and is not applicable where Android
+  Enterprise is not bound (MT.1095). DEV-039 fails an MDM authority other than Intune (MT.1105). UX-025 fails a
+  default Company Portal branding profile with neither the organisation name nor a privacy statement link, when it is
+  the only profile (MT.1101). DEV-038, DEV-039 and UX-025 count another MDM named in the profile as covering them
+  (`coveredBy mdm:*`), as EP-014 does, and DEV-040 another MDM or another Mac MDM (`macMdm:*`); then Intune's settings
+  are not judged, while Maester still judges them. DEV-040 fails a tenant with Macs whose Automated Device Enrollment
+  profiles include none that creates a local administrator with a password rotation period; Maester's MT.1217 stays
+  out of scope, since it also fails a tenant without Macs. MT.1099 stays planned: Maester also fails a tenant that has
+  not stated it owns Windows Enterprise E3 or E5 or a licence like them, which a Business Premium tenant cannot
+  truthfully state. A tenant with Intune can start failing the four. Maester coverage goes from 216 to 219 of 617,
+  each new test broken on purpose in the demo tenant's evidence.
+- Four more Zero Trust Assessment tests on Conditional Access are covered, and six stay planned with notes that say
+  what Microsoft's test reads (2026-11-29, catalog 2026.12.0). CA-010 is retitled Token protection required for all
+  users on Windows and counts only a policy in the shape of Microsoft's Windows deployment guide, the Windows platform
+  alone, mobile apps and desktop clients alone, and Exchange Online and SharePoint Online among the resources (21786,
+  21941). It asks that policy of all users, which is TenantKeep's own bar: the guide starts with a pilot group, which
+  CA-010 reports as a gap until the policy covers everyone. When none counts, the other token protection policies are
+  listed with what each lacks, a policy for Apple devices alone left out. CA-018 counts a block on authentication
+  transfer only for all users and all resources (21828). A new check, CA-035, asks for a compliant or hybrid joined
+  device required of all users for all resources on Android, iOS, macOS and Windows (21892), and names the policies
+  that ask for one and fall short. A tenant can start failing CA-010 and CA-018. Left planned, each a reading of
+  Microsoft's that would fail a tenant whose setup does what the check asks, so the choice is the publisher's: 21784
+  (a break-glass account left out by name), 21796 (the two legacy client types blocked in two policies), 21824 (a
+  guest policy with no sign-in frequency beside one that has it), 24824 (a hybrid joined device, or platforms given as
+  all), 24827 (app protection with no platform condition) and 35001, which despite its title fails every policy for
+  all resources that does not leave out the Rights Management service, against CA-034. Zero Trust Assessment coverage
+  goes from 103 to 107 of 364, each new test broken on purpose in the demo tenant's evidence.
 
 ## 0.4.0-alpha (2026-11-24)
 

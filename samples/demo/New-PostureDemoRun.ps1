@@ -10,7 +10,15 @@
     DLP. The posture is a believable mix: most of the basics in place, a few real gaps. Azure and Active Directory are
     not part of it (the run says so), so those areas read as not collected.
 
-    The values are fixed (a seeded random generator), so the same report comes out every time. The domain is
+    With -Hybrid it is the same organisation synced from an Active Directory domain, corp.fernquill.example, by
+    Microsoft Entra Connect: every JSON file the Windows AD collector writes (collectors/windows/Get-ADBaseline.ps1),
+    brought in as Import-PostureEvidence brings them, a profile that says the tenant syncs, and the workforce synced
+    from the domain. The cloud side is otherwise the same, so a check outside the hybrid domain answers as it does without it.
+
+    The values are fixed (a seeded random generator), so the same report comes out every time, with one exception
+    that follows the clock: the Windows feature update profile's end of support is set three years after the run
+    date, or after today when that is later, so that EP-014, which judges it against the time of the evaluation,
+    never goes stale. The domain is
     fernquill.example, reserved for examples; fernquilldemo.onmicrosoft.com was checked unregistered on 2026-11-20.
     The Conditional Access policies are the anonymized sample in samples/ca-snapshot, renamed to this tenant.
 .PARAMETER Path
@@ -19,17 +27,25 @@
     The client folder to write beside it (profile.json and exceptions.json, as Start-PostureRun's wizard and
     Add-PostureException leave them). Default: client/ inside the run folder.
 .PARAMETER AsOf
-    The run's date. Sign-ins, expiry dates and ages are relative to it. Default: 2026-11-16 09:00 UTC.
+    The run's date. Sign-ins, expiry dates and ages are relative to it. Default: 2026-11-16 09:00 UTC. One value
+    follows the clock instead: the feature update profile's end of support is three years after the later of this
+    date and today, so EP-014 never goes stale.
+.PARAMETER Hybrid
+    Writes the hybrid half too: the Active Directory domain and the sync. Without it the tenant is cloud-only.
 .EXAMPLE
     ./samples/demo/New-PostureDemoRun.ps1 -Path ./out/demo/fernquill
     Invoke-PostureChecks -Evidence ./out/demo/fernquill/evidence -OutputPath ./out/demo/fernquill/logs
     New-PostureReport -Evidence ./out/demo/fernquill -Client ./out/demo/fernquill/client
+.EXAMPLE
+    ./samples/demo/New-PostureDemoRun.ps1 -Path ./out/demo/fernquill-hybrid -Hybrid
+    The same tenant synced from Active Directory, for the hybrid checks and the fixtures that read the domain.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Path,
     [string] $Client,
     [datetime] $AsOf = [datetime]::new(2026, 11, 16, 9, 0, 0, [System.DateTimeKind]::Utc),
+    [switch] $Hybrid,
     [switch] $Force
 )
 
@@ -60,16 +76,22 @@ function Get-DemoPick([object[]] $From) { $From[$rnd.Next($From.Count)] }
 # --- Organisation, domains, licences ---------------------------------------------------------------------------------
 Write-Demo '01-organization' @{
     id = $tenantId; displayName = 'Fernquill Engineering'; countryLetterCode = 'US'; tenantType = 'AAD'; createdDateTime = '2019-03-04T15:20:00Z'
-    onPremisesSyncEnabled = $null; onPremisesLastSyncDateTime = $null
+    onPremisesSyncEnabled = $(if ($Hybrid) { $true } else { $null }); onPremisesLastSyncDateTime = $(if ($Hybrid) { Get-DemoDate 0.02 } else { $null })
     verifiedDomains = @(@{ name = $domain; type = 'Managed'; capabilities = 'Email, OfficeCommunicationsOnline'; isDefault = $true; isInitial = $false }, @{ name = $initial; type = 'Managed'; capabilities = 'Email, OfficeCommunicationsOnline'; isDefault = $false; isInitial = $true })
 }
 Write-Demo '01-domains' @(
     @{ Id = $domain; IsDefault = $true; IsInitial = $false; IsVerified = $true; AuthenticationType = 'Managed'; PasswordValidityPeriodInDays = 2147483647 }
     @{ Id = $initial; IsDefault = $false; IsInitial = $true; IsVerified = $true; AuthenticationType = 'Managed'; PasswordValidityPeriodInDays = 2147483647 }
 )
-$sku = { param([string] $Part, [int] $Enabled, [int] $Used, [int] $N) @{ id = Get-DemoId '5c0e0000' $N; skuId = Get-DemoId '6d1f0000' $N; skuPartNumber = $Part; appliesTo = 'User'; capabilityStatus = 'Enabled'; consumedUnits = $Used; prepaidUnits = @{ enabled = $Enabled; suspended = 0; warning = 0; lockedOut = 0 }; servicePlans = @() } }
+$sku = { param([string] $Part, [int] $Enabled, [int] $Used, [int] $N, [object[]] $Plans = @()) @{ id = Get-DemoId '5c0e0000' $N; skuId = Get-DemoId '6d1f0000' $N; skuPartNumber = $Part; appliesTo = 'User'; capabilityStatus = 'Enabled'; consumedUnits = $Used; prepaidUnits = @{ enabled = $Enabled; suspended = 0; warning = 0; lockedOut = 0 }; servicePlans = @($Plans) } }
+# Microsoft 365 E5 lists its plans; only those a reader looks for are written, with Graph's ids: the two the email
+# checks read by id (EM-043 counts the Exchange plan's seats, EM-044 reads outbound mail where Defender for Office
+# 365 Plan 2 is held), and Entra ID P2, which a reader of the plan names looks for (the P2 id from Microsoft's
+# licensing service plan reference, verify).
+$plan = { param([string] $Id, [string] $Name) @{ servicePlanId = $Id; servicePlanName = $Name; provisioningStatus = 'Success'; appliesTo = 'User' } }
+$e5Plans = @((& $plan 'efb87545-963c-4e0d-99df-69c6916d9eb0' 'EXCHANGE_S_ENTERPRISE'), (& $plan '8e0c0a52-6a6c-4d40-8370-dd62790dcd70' 'THREAT_INTELLIGENCE'), (& $plan 'eec0eb4f-6444-4f95-aba0-50c24d67f998' 'AAD_PREMIUM_P2'))
 Write-Demo '01-subscribed-skus' @(
-    (& $sku 'SPE_E5' 400 384 1)
+    (& $sku 'SPE_E5' 400 384 1 $e5Plans)
     (& $sku 'Microsoft_365_Copilot' 40 31 2)
     (& $sku 'POWER_BI_STANDARD' 1000000 22 3)
 )
@@ -91,7 +113,9 @@ Write-Demo '12-message-center' @(
     @{ Id = 'MC1201877'; Title = 'New default for external meeting chat in Microsoft Teams'; Category = 'planForChange'; Severity = 'normal'; IsMajorChange = $false; ActionRequiredByDateTime = Get-DemoDate -75; Services = 'Microsoft Teams'; LastModifiedDateTime = Get-DemoDate 5 }
 )
 Write-Demo '12-message-center-summary' @{ Posts = 214; MajorChanges = 9; WithActionDate = 2 }
-Write-Demo '01-onprem-sync-features' @{ id = $tenantId; configuration = $null; features = @{ passwordSyncEnabled = $false; passwordWritebackEnabled = $false; blockSoftMatchEnabled = $true; blockCloudObjectTakeoverThroughHardMatchEnabled = $true } }
+# The sync features Graph returns for every tenant, synced or not. allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled
+# is the temporary bypass that lets a sync change an object's onPremisesObjectIdentifier; off, as Microsoft ships it.
+Write-Demo '01-onprem-sync-features' @{ id = $tenantId; configuration = $null; features = @{ passwordSyncEnabled = [bool]$Hybrid; passwordWritebackEnabled = [bool]$Hybrid; blockSoftMatchEnabled = $true; blockCloudObjectTakeoverThroughHardMatchEnabled = $true; allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled = $false } }
 Write-Demo '01-company-branding' @{ Present = $true; HasBannerLogo = $true; HasSquareLogo = $true; HasSignInText = $true }
 
 # --- People ------------------------------------------------------------------------------------------------------------
@@ -137,7 +161,16 @@ for ($i = 1; $i -le 26; $i++) {
     $f = Get-DemoPick $first; $l = Get-DemoPick $last; $d = Get-DemoPick $guestDomains
     $users.Add((& $newUser (Get-DemoId 'c2000000' $i) "$($f.ToLower()).$($l.ToLower())_$($d.Replace('.', '_'))#EXT#@$initial" "$f $l" 'Guest' 0 $(if ($i -le 7) { 100 + $rnd.Next(300) } elseif ($i -le 9) { -1 } else { $rnd.NextDouble() * 40 }) ''))
 }
+# The hybrid half: the workforce is synced from the domain. The break glass accounts, the named administrators and the
+# three people who hold a role through a group or PIM stay cloud accounts, as the role files say.
+$domainSid = 'S-1-5-21-2416712039-3870117345-1062538114'
+if ($Hybrid) {
+    $cloudKept = @((Get-DemoId 'b1000000' 1), (Get-DemoId 'b1000000' 2), (Get-DemoId 'b1000000' 4))
+    $rid = 1200
+    foreach ($u in @($users | Where-Object { $_.UserType -eq 'Member' -and $_.Id -like 'b1000000-*' -and $_.Id -notin $cloudKept })) { $u.OnPremisesSyncEnabled = $true; $u.OnPremisesSecurityIdentifier = "$domainSid-$rid"; $rid++ }
+}
 $members = @($users | Where-Object { $_.UserType -eq 'Member' })
+$synced = @($users | Where-Object { $_.OnPremisesSyncEnabled }).Count
 $guests = @($users | Where-Object { $_.UserType -eq 'Guest' })
 Write-Demo '06-users' @($users)
 Write-Demo '06-users-guests' @($guests)
@@ -150,7 +183,7 @@ $alsoHoldRoles = @($viaGroup.Id, $eligibleOnly.Id, $canJoin.Id)
 Write-Demo '06-users-admins' @($users | Where-Object { $_.Id -like 'a0000000-*' -or $_.Id -like '11111111-*' -or $_.Id -in $alsoHoldRoles })
 Write-Demo '06-users-breakglass-candidates' @($users | Where-Object { $_.Id -like '11111111-*' })
 Write-Demo '06-users-summary' @{
-    Total = $users.Count; Members = $members.Count; Guests = $guests.Count; Synced = 0; CloudOnlyMembers = $members.Count
+    Total = $users.Count; Members = $members.Count; Guests = $guests.Count; Synced = $synced; CloudOnlyMembers = $members.Count - $synced
     Disabled = @($users | Where-Object { -not $_.AccountEnabled }).Count; DisabledWithLicenses = @($users | Where-Object { -not $_.AccountEnabled -and $_.LicenseCount -gt 0 }).Count
     EnabledInactiveMembers = @($members | Where-Object { $_.AccountEnabled -and $_.LastInteractiveSignIn -and [datetime]$_.LastInteractiveSignIn -lt $AsOf.AddDays(-90) }).Count
     EnabledNeverSignedIn = @($users | Where-Object { $_.AccountEnabled -and -not $_.LastInteractiveSignIn }).Count
@@ -221,13 +254,37 @@ Write-Demo '04-role-holders-summary' @{
     EligibleOnly = @($holders | Where-Object { $_.Held -in 'Eligible', 'EligibleGroup' } | ForEach-Object { $_.UserPrincipalName } | Sort-Object -Unique | Where-Object { $_ -notin $standing }).Count
     GroupsHoldingRoles = 1; GroupsRead = 1; GroupsNotRead = @(); EligibleMembersNotRead = @()
 }
-Write-Demo '04-pim-role-policies' @(
+# The role definitions with Entra's privileged flag, as the collector's Role privilege step writes them (beta,
+# isPrivileged): the roles the demo's people hold and a few more. Which are marked follows Microsoft's built-in roles
+# page (read 2026-11-29); Exchange, SharePoint and Billing Administrator are not.
+# Comma-separated: newline-separated arrays inside @( ) are flattened.
+$roleDefs = @(
+    @('Global Administrator', $ga, $true), @('Privileged Role Administrator', 'e8611ab8-c189-46e8-94e1-60213ab1f814', $true),
+    @('Security Administrator', '194ae4cb-b126-40b2-bd5b-6091b380977d', $true), @('Conditional Access Administrator', 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9', $true),
+    @('Intune Administrator', '3a2c62db-5318-420d-8d74-23affee5d9d5', $true), @('Application Administrator', '9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3', $true),
+    @('Helpdesk Administrator', '729827e3-9c14-49f7-bb1b-9608f156bbb8', $true), @('User Administrator', 'fe930be7-5e62-47db-91af-98c3a49a38b1', $true),
+    @('Global Reader', 'f2ef992c-3afb-46b9-b7cf-a126ee74c451', $true), @('Security Reader', '5d6b6bb7-de71-4623-b4af-96380a352509', $true),
+    @('Privileged Authentication Administrator', '7be44c8a-adaf-4e2a-84d6-ab2649e08a13', $true), @('Authentication Administrator', 'c4e39bd9-1100-46d3-8c65-fb160da0071f', $true),
+    @('Cloud Application Administrator', '158c047a-c907-4556-b7ef-446551a6b5f7', $true), @('Hybrid Identity Administrator', '8ac3fc64-6eca-42ea-9e69-59f4c7b60eb2', $true),
+    @('Password Administrator', '966707d0-3269-4727-9be2-8c3a10f19b9d', $true),
+    @('Exchange Administrator', '29232cdf-9323-42fd-ade2-1d097af3e4de', $false), @('SharePoint Administrator', 'f28a1f50-f6e7-4571-818b-6a12f2af6b6c', $false),
+    @('Billing Administrator', 'b0f54661-2d74-4c50-afa3-1ec803f12efe', $false), @('Teams Administrator', '69091246-20e8-4a56-aa4d-066075b2a7a8', $false),
+    @('Reports Reader', '4a5d8f65-41da-4de4-8968-e035b65339cf', $false), @('Directory Synchronization Accounts', 'd29b2b05-8046-44ba-8758-1e26182fcf32', $false)
+)
+Write-Demo '04-role-privilege' @($roleDefs | ForEach-Object { [ordered]@{ Id = $_[1]; DisplayName = $_[0]; IsBuiltIn = $true; IsPrivileged = $_[2] } })
+$pimPolicies = @(
     @{ Role = 'Global Administrator'; RoleDefinitionId = $ga; PolicyId = 'p-ga'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
     @{ Role = 'Privileged Role Administrator'; RoleDefinitionId = 'e8611ab8-c189-46e8-94e1-60213ab1f814'; PolicyId = 'p-pra'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
     @{ Role = 'Security Administrator'; RoleDefinitionId = '194ae4cb-b126-40b2-bd5b-6091b380977d'; PolicyId = 'p-sec'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
     @{ Role = 'Conditional Access Administrator'; RoleDefinitionId = 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9'; PolicyId = 'p-caa'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
     @{ Role = 'Intune Administrator'; RoleDefinitionId = '3a2c62db-5318-420d-8d74-23affee5d9d5'; PolicyId = 'p-int'; MaxActivationHours = 10; ActivationExpirationRequired = $true; ActivationMfaRequired = $false; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
 )
+# Every other privileged role has a policy of its own, as PIM keeps one for every role, with the default settings.
+$withPolicy = @($pimPolicies | ForEach-Object { $_.Role })
+$pimPolicies += @($roleDefs | Where-Object { $_[2] -and $_[0] -notin $withPolicy } | ForEach-Object {
+        @{ Role = $_[0]; RoleDefinitionId = $_[1]; PolicyId = "p-$($_[1].Substring(0, 8))"; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
+    })
+Write-Demo '04-pim-role-policies' $pimPolicies
 
 # --- Tenant-wide policies ------------------------------------------------------------------------------------------------
 Write-Demo '02-authorization-policy' @{
@@ -259,7 +316,7 @@ Write-Demo '02-authentication-methods-policy' @{
         @{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) }
         @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }
         @{ id = 'Email'; state = 'disabled'; includeTargets = @() }
-        @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; isSoftwareOathEnabled = $false; includeTargets = @(@{ id = 'all_users'; targetType = 'group'; authenticationMode = 'any' }); featureSettings = @{ displayAppInformationRequiredState = @{ state = 'enabled' }; displayLocationInformationRequiredState = @{ state = 'enabled' }; numberMatchingRequiredState = @{ state = 'enabled' } } }
+        @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; isSoftwareOathEnabled = $false; includeTargets = @(@{ id = 'all_users'; targetType = 'group'; authenticationMode = 'any' }); featureSettings = @{ displayAppInformationRequiredState = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = '00000000-0000-0000-0000-000000000000' } }; displayLocationInformationRequiredState = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = '00000000-0000-0000-0000-000000000000' } }; numberMatchingRequiredState = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = '00000000-0000-0000-0000-000000000000' } } } }
         @{ id = 'Fido2'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }); isAttestationEnforced = $true; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $false; enforcementType = 'block'; aaGuids = @() } }
         @{ id = 'TemporaryAccessPass'; state = 'enabled'; isUsableOnce = $true; defaultLifetimeInMinutes = 60; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) }
         @{ id = 'X509Certificate'; state = 'disabled'; includeTargets = @() }
@@ -469,6 +526,17 @@ Write-Demo '09-autopilot-profiles' @(@{ DisplayName = 'Fernquill Standard'; Devi
 Write-Demo '09-apple-push-cert' @{ Present = $true; AppleIdentifier = "it-apple@$domain"; ExpirationDateTime = Get-DemoDate -24; LastModifiedDateTime = Get-DemoDate 341; TopicIdentifier = 'com.apple.mgmt.External.0d3e0f9a' }
 Write-Demo '09-apple-vpp-tokens' @(@{ DisplayName = 'Fernquill Apps'; OrganizationName = 'Fernquill Engineering'; State = 'valid'; ExpirationDateTime = Get-DemoDate -190; LastSyncStatus = 'completed'; LastSyncDateTime = Get-DemoDate 0.5 })
 Write-Demo '09-apple-ade-tokens' @(@{ TokenName = 'Fernquill Apple Business Manager'; AppleIdentifier = "it-apple@$domain"; TokenType = 'dep'; TokenExpirationDateTime = Get-DemoDate -75; LastSuccessfulSyncDateTime = Get-DemoDate 0.4; LastSyncErrorCode = 0 })
+# The token's enrollment profiles, flags only as the collector writes them: the Mac profile creates a local
+# administrator whose password Intune rotates (DEV-040).
+Write-Demo '09-apple-ade-profiles' @(
+    @{ TokenName = 'Fernquill Apple Business Manager'; Id = 'ade-mac'; DisplayName = 'Fernquill Macs'; Type = 'depMacOSEnrollmentProfile'; IsDefault = $true; HasAdminAccount = $true; HasPasswordRotation = $true; AutoRotationPeriodInDays = 30; RotateOnRetrieval = $true }
+    @{ TokenName = 'Fernquill Apple Business Manager'; Id = 'ade-ios'; DisplayName = 'Fernquill iPhones'; Type = 'depIOSEnrollmentProfile'; IsDefault = $true }
+)
+# Android Enterprise bound to managed Google Play and syncing (DEV-038), Intune the MDM authority (DEV-039), and the
+# Company Portal branded with the organisation's name (UX-025).
+Write-Demo '09-android-enterprise' @{ NotFound = $false; BindStatus = 'boundAndValidated'; LastAppSyncStatus = 'success'; LastAppSyncDateTime = Get-DemoDate 0.3; DaysSinceLastAppSync = 0; ManagedGooglePlayEnterpriseType = 'managedGoogleDomain'; LastModifiedDateTime = Get-DemoDate 200 }
+Write-Demo '09-intune-mdm-authority' @{ MobileDeviceManagementAuthority = 'intune' }
+Write-Demo '09-intune-branding' @(@{ Id = 'brand-default'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $true; HasPrivacyUrl = $false })
 # Two certificate connectors: the second has not been heard from for twelve days (DEV-024).
 Write-Demo '09-certificate-connectors' @(
     @{ DisplayName = 'Certificate Connector'; MachineName = 'FQ-PKI01'; State = 'active'; LastConnectionDateTime = Get-DemoDate 0.01; DaysSinceLastConnection = 0; EnrolledDateTime = Get-DemoDate 500; ConnectorVersion = '6.2406.0.1001' }
@@ -513,7 +581,10 @@ Write-Demo '09-intune-config-profile-settings' @(
     @{ PolicyId = 'ring-pilot'; PolicyName = 'Update ring - Pilot'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineForQualityUpdatesInDays'; Value = 2 }
     @{ PolicyId = 'ring-pilot'; PolicyName = 'Update ring - Pilot'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = 1 }
 )
-Write-Demo '09-intune-feature-update-profiles' @(@{ Id = 'fu-25h2'; DisplayName = 'Windows 11 25H2'; FeatureUpdateVersion = 'Windows 11, version 25H2'; EndOfSupportDate = '2028-10-10T00:00:00Z'; Assignments = 1 })
+# EP-014 judges the end of support against the time the checks run, not the demo's -AsOf, so the date is set some
+# years after the later of the two: the demo profile stays in support whenever the demo is judged.
+$supportFrom = $(if ($AsOf -gt [datetime]::UtcNow) { $AsOf } else { [datetime]::UtcNow })
+Write-Demo '09-intune-feature-update-profiles' @(@{ Id = 'fu-25h2'; DisplayName = 'Windows 11 25H2'; FeatureUpdateVersion = 'Windows 11, version 25H2'; EndOfSupportDate = $supportFrom.AddYears(3).ToString('yyyy-MM-ddT00:00:00Z'); Assignments = 1 })
 $profiles = @(
     @{ Id = 'sc-bl'; Name = 'Windows - BitLocker'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityDiskEncryption'; TemplateDisplayName = 'BitLocker' }
     @{ Id = 'sc-fw'; Name = 'Windows - Firewall'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityFirewall'; TemplateDisplayName = 'Windows Firewall' }
@@ -528,10 +599,18 @@ $profiles = @(
     @{ Id = 'sc-mac-sec'; Name = 'macOS - Gatekeeper and firewall'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null }
     @{ Id = 'sc-mac-sso'; Name = 'macOS - Enterprise SSO'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null }
     @{ Id = 'sc-ios-sso'; Name = 'iOS - Enterprise SSO'; Platforms = 'iOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null }
+    @{ Id = 'sc-mac-upd'; Name = 'macOS - Software updates'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null }
 )
 Write-Demo '09-intune-config-profiles-settings-catalog' @($profiles | ForEach-Object { $_ + @{ SettingCount = 4 + $rnd.Next(20); CreatedDateTime = Get-DemoDate 500; LastModifiedDateTime = Get-DemoDate (10 + $rnd.Next(200)); Assignments = 1 } })
-Write-Demo '09-intune-config-profiles-templates' @()
-$set = { param([string] $Policy, [string] $Id, [string] $Value) $p = @($profiles | Where-Object Id -eq $Policy)[0]; [ordered]@{ PolicyId = $p.Id; PolicyName = $p.Name; TemplateFamily = $p.TemplateFamily; TemplateDisplayName = $p.TemplateDisplayName; Platforms = $p.Platforms; SettingDefinitionId = $Id; Value = $Value } }
+# The two update rings whose settings 09-intune-config-profile-settings holds. The collector reads both policy lists on
+# beta and says so beside each (Invoke-PostureIntuneCollection).
+Write-Demo '09-intune-config-profiles-templates' @(
+    @{ Id = 'ring-broad'; DisplayName = 'Update ring - Broad'; Type = 'windowsUpdateForBusinessConfiguration'; CreatedDateTime = Get-DemoDate 400; LastModifiedDateTime = Get-DemoDate 60; Assignments = 1 }
+    @{ Id = 'ring-pilot'; DisplayName = 'Update ring - Pilot'; Type = 'windowsUpdateForBusinessConfiguration'; CreatedDateTime = Get-DemoDate 400; LastModifiedDateTime = Get-DemoDate 60; Assignments = 1 }
+)
+Write-Demo '09-intune-compliance-policies-summary' ([ordered]@{ ApiVersion = 'beta'; Rows = 4 })
+Write-Demo '09-intune-config-profiles-templates-summary' ([ordered]@{ ApiVersion = 'beta'; Rows = 2 })
+$set = { param([string] $Policy, [string] $Id, [string] $Value) $p = @($profiles | Where-Object Id -eq $Policy)[0]; [ordered]@{ PolicyId = $p.Id; PolicyName = $p.Name; TemplateFamily = $p.TemplateFamily; TemplateDisplayName = $p.TemplateDisplayName; Platforms = $p.Platforms; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
 $asrIds = 'blockabuseofexploitedvulnerablesigneddrivers', 'blockadobereaderfromcreatingchildprocesses', 'blockallofficeapplicationsfromcreatingchildprocesses', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockexecutablecontentfromemailclientandwebmail', 'blockexecutionofpotentiallyobfuscatedscripts', 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent', 'blockofficeapplicationsfromcreatingexecutablecontent', 'blockofficeapplicationsfrominjectingcodeintootherprocesses', 'blockofficecommunicationappfromcreatingchildprocesses', 'blockpersistencethroughwmieventsubscription', 'blockprocesscreationsfrompsexecandwmicommands', 'blockuntrustedunsignedprocessesthatrunfromusb', 'blockwin32apicallsfromofficemacros', 'useadvancedprotectionagainstransomware'
 $settings = @(
     (& $set 'sc-bl' 'device_vendor_msft_bitlocker_requiredeviceencryption' 'device_vendor_msft_bitlocker_requiredeviceencryption_1')
@@ -573,6 +652,8 @@ $settings = @(
     (& $set 'sc-mac-sec' 'com.apple.security.firewall_enablefirewall' 'com.apple.security.firewall_enablefirewall_true')
     (& $set 'sc-mac-sso' 'com.apple.extensiblesso_extensionidentifier' 'com.microsoft.CompanyPortalMac.ssoextension')
     (& $set 'sc-ios-sso' 'com.apple.extensiblesso_extensionidentifier' 'com.microsoft.azureauthenticator.ssoextension')
+    # A declarative software update declaration for macOS: the target version is a setting inside its group (EP-034).
+    (& $set 'sc-mac-upd' 'enforcement_targetosversion' '15.6')
 )
 $asrMode = @{ blockwin32apicallsfromofficemacros = 'audit'; blockprocesscreationsfrompsexecandwmicommands = 'audit' }
 $settings += @($asrIds | ForEach-Object { & $set 'sc-asr' "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$_" "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$($_)_$(if ($asrMode.ContainsKey($_)) { $asrMode[$_] } else { 'block' })" })
@@ -602,6 +683,9 @@ Write-Demo 'def-03-secure-config' @(
     (& $config 'scid-2504' 'Block executable content from email client and webmail' 'Security controls' 'Attack Surface Reduction' 222)
 )
 Write-Demo 'def-04-vulnerabilities-summary' @{ CriticalCves = 4; DevicesWithCriticalCves = 9; CriticalCvesOver30d = 1; DevicesWithCriticalCvesOver30d = 2 }
+# Outbound mail from the onmicrosoft.com domain, read because the tenant holds Defender for Office 365 Plan 2: no
+# day in the last 14 reached 100 messages (EM-044).
+Write-Demo 'def-07-onmicrosoft-outbound' @{ Days = 14; Threshold = 100; Rows = @() }
 Write-Demo 'def-05-incidents-summary' @{ Active = 3; OpenOver7Days = 1; OpenOver7DaysUnassigned = 0; BySeverity = @(@{ Name = 'Medium'; Count = 2 }, @{ Name = 'Low'; Count = 1 }) }
 Write-Demo 'def-05-incidents-weekly' @{ Weeks = @(for ($w = 11; $w -ge 0; $w--) { @{ WeekStart = $AsOf.AddDays(-7 * $w - [int]$AsOf.DayOfWeek + 1).ToString('yyyy-MM-dd'); Total = 2 + $rnd.Next(7); High = $(if ($w -in 9, 4) { 1 } else { 0 }) } }) }
 $controls = @(
@@ -624,7 +708,7 @@ Write-Demo 'dns-01-mail-records' @(
     @{ Domain = $domain; MX = 'fernquill-example.mail.protection.outlook.com'; SPF = 'v=spf1 include:spf.protection.outlook.com -all'; DMARC = "v=DMARC1; p=quarantine; pct=100; rua=mailto:dmarc@$domain"; MTASTS = ''; TLSRPT = '' }
 )
 Write-Demo 'exo-01-audit-config' @{ UnifiedAuditLogIngestionEnabled = $true; UnifiedAuditLogFirstOptInDate = '2019-03-05T00:00:00Z'; AdminAuditLogEnabled = $true }
-Write-Demo 'exo-01-orgconfig' @{ Name = $initial; RejectDirectSend = $false; OAuth2ClientProfileEnabled = $true; DefaultAuthenticationPolicy = 'Block Basic Auth'; AuditDisabled = $false; IsDehydrated = $false; SendFromAliasEnabled = $true; MailTipsAllTipsEnabled = $true; MailTipsExternalRecipientsTipsEnabled = $true; MailTipsLargeAudienceThreshold = 25; AutoExpandingArchiveEnabled = $true; EwsEnabled = $null; ActivityBasedAuthenticationTimeoutEnabled = $true; ActivityBasedAuthenticationTimeoutInterval = '06:00:00'; ArcTrustedSealers = $null; SmtpClientAuthenticationDisabled = $null; CustomerLockboxEnabled = $true }
+Write-Demo 'exo-01-orgconfig' @{ Name = $initial; RejectDirectSend = $false; OAuth2ClientProfileEnabled = $true; DefaultAuthenticationPolicy = 'Block Basic Auth'; AuditDisabled = $false; IsDehydrated = $false; SendFromAliasEnabled = $true; MailTipsAllTipsEnabled = $true; MailTipsExternalRecipientsTipsEnabled = $true; MailTipsLargeAudienceThreshold = 25; AutoExpandingArchiveEnabled = $true; EwsEnabled = $null; ActivityBasedAuthenticationTimeoutEnabled = $true; ActivityBasedAuthenticationTimeoutInterval = '06:00:00'; ArcTrustedSealers = $null; SmtpClientAuthenticationDisabled = $null; CustomerLockboxEnabled = $true; DelayedDelicensingEnabledState = 'Enabled: False' }
 Write-Demo 'exo-01-arc-config' @{ Identity = 'default'; ArcTrustedSealers = $null }
 Write-Demo 'exo-01-transport-config' @{ SmtpClientAuthenticationDisabled = $true; ExternalPostmasterAddress = $null; MaxRecipientEnvelopeLimit = '500'; DSNConversionMode = 'UseExchangeDSNs' }
 Write-Demo 'exo-01-auth-policies' @(@{ Name = 'Block Basic Auth'; AllowBasicAuthSmtp = $false; AllowBasicAuthPop = $false; AllowBasicAuthImap = $false })
@@ -639,7 +723,7 @@ Write-Demo 'exo-04-eop-connection-filter' @($base + @{ IPAllowList = @(); IPBloc
 # The advanced spam filter options, all off as Microsoft ships them.
 $asfOff = @{}; foreach ($k in 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail') { $asfOff[$k] = 'Off' }
 Write-Demo 'exo-04-eop-content-filter' @($base + $asfOff + @{ Name = 'Default'; BulkThreshold = 7; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; HighConfidencePhishAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; AllowedSenders = @(); AllowedSenderDomains = @(); BlockedSenders = @(); BlockedSenderDomains = @(); QuarantineRetentionPeriod = 30; InlineSafetyTipsEnabled = $true; MarkAsSpamBulkMail = 'On'; SpamQuarantineTag = 'DefaultFullAccessPolicy'; HighConfidenceSpamQuarantineTag = 'DefaultFullAccessPolicy'; PhishQuarantineTag = 'DefaultFullAccessWithNotificationPolicy'; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; BulkQuarantineTag = 'DefaultFullAccessPolicy' })
-Write-Demo 'exo-04-eop-malware' @($base + @{ EnableFileFilter = $true; FileTypeAction = 'Reject'; ZapEnabled = $true; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = "security@$domain"; QuarantineTag = 'AdminOnlyAccessPolicy' })
+Write-Demo 'exo-04-eop-malware' @($base + @{ EnableFileFilter = $true; FileTypeAction = 'Reject'; ZapEnabled = $true; EnableInternalSenderNotifications = $false; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = "security@$domain"; QuarantineTag = 'AdminOnlyAccessPolicy' })
 Write-Demo 'exo-04-outbound-spam' @($base + @{ Enabled = $true; AutoForwardingMode = 'Off'; RecipientLimitExternalPerHour = '500'; RecipientLimitInternalPerHour = '1000'; RecipientLimitPerDay = '1000'; ActionWhenThresholdReached = 'BlockUser'; NotifyOutboundSpam = $true; NotifyOutboundSpamRecipients = @("security@$domain"); BccSuspiciousOutboundMail = $false })
 Write-Demo 'exo-04-preset-rules-eop' @(@{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 1; SentTo = @(); SentToMemberOf = @(); RecipientDomainIs = @($domain); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() })
 Write-Demo 'exo-04-preset-rules-mdo' @(@{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 1; SentTo = @(); SentToMemberOf = @(); RecipientDomainIs = @($domain); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() })
@@ -650,10 +734,12 @@ Write-Demo 'exo-05-quarantine-policies' @(@{ Name = 'AdminOnlyAccessPolicy'; End
 Write-Demo 'exo-06-remote-domains' @(@{ DomainName = '*'; AutoForwardEnabled = $false; AllowedOOFType = 'External' })
 Write-Demo 'exo-06-sharing-policies' @(@{ Name = 'Default Sharing Policy'; Enabled = $true; Default = $true; Domains = @('Anonymous:CalendarSharingFreeBusySimple', '*:CalendarSharingFreeBusySimple') })
 Write-Demo 'exo-06-owa-policies' @(@{ Name = 'OwaMailboxPolicy-Default'; AdditionalStorageProvidersAvailable = $false; ThirdPartyFileProvidersEnabled = $false })
-$mailboxes = @($members | Where-Object { $_.LicenseCount -gt 0 } | ForEach-Object { [ordered]@{ UserPrincipalName = $_.UserPrincipalName; DisplayName = $_.DisplayName; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $false; InPlaceHoldCount = 1; ArchiveStatus = 'Active'; ForwardingSmtpAddress = ''; ForwardingAddress = ''; DeliverToMailboxAndForward = $false; AuditEnabled = $true; WhenMailboxCreated = $_.CreatedDateTime; ExternalDirectoryObjectId = $_.Id } })
-$mailboxes += @(@('Reception', 'reception'), @('Accounts Payable', 'ap'), @('Plotter Room', 'plotter-room'), @('Board Room', 'boardroom')) | ForEach-Object { [ordered]@{ UserPrincipalName = "$($_[1])@$domain"; DisplayName = $_[0]; RecipientTypeDetails = $(if ($_[1] -match 'room') { 'RoomMailbox' } else { 'SharedMailbox' }); LitigationHoldEnabled = $false; InPlaceHoldCount = 1; ArchiveStatus = 'None'; ForwardingSmtpAddress = $(if ($_[1] -eq 'ap') { 'smtp:invoices@ledgerbox.example' } else { '' }); ForwardingAddress = ''; DeliverToMailboxAndForward = $($_[1] -eq 'ap'); AuditEnabled = $true; WhenMailboxCreated = Get-DemoDate 1000; ExternalDirectoryObjectId = (Get-DemoId 'ab000000' $_[1].Length) } }
+$mailboxes = @($members | Where-Object { $_.LicenseCount -gt 0 } | ForEach-Object { [ordered]@{ UserPrincipalName = $_.UserPrincipalName; DisplayName = $_.DisplayName; PrimarySmtpAddress = $_.UserPrincipalName; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $false; InPlaceHoldCount = 1; ArchiveStatus = 'Active'; ForwardingSmtpAddress = ''; ForwardingAddress = ''; DeliverToMailboxAndForward = $false; AuditEnabled = $true; WhenMailboxCreated = $_.CreatedDateTime; ExternalDirectoryObjectId = $_.Id } })
+$mailboxes += @(@('Reception', 'reception'), @('Accounts Payable', 'ap'), @('Plotter Room', 'plotter-room'), @('Board Room', 'boardroom')) | ForEach-Object { [ordered]@{ UserPrincipalName = "$($_[1])@$domain"; DisplayName = $_[0]; PrimarySmtpAddress = "$($_[1])@$domain"; RecipientTypeDetails = $(if ($_[1] -match 'room') { 'RoomMailbox' } else { 'SharedMailbox' }); LitigationHoldEnabled = $false; InPlaceHoldCount = 1; ArchiveStatus = 'None'; ForwardingSmtpAddress = $(if ($_[1] -eq 'ap') { 'smtp:invoices@ledgerbox.example' } else { '' }); ForwardingAddress = ''; DeliverToMailboxAndForward = $($_[1] -eq 'ap'); AuditEnabled = $true; WhenMailboxCreated = Get-DemoDate 1000; ExternalDirectoryObjectId = (Get-DemoId 'ab000000' $_[1].Length) } }
 Write-Demo 'exo-09-mailboxes' $mailboxes
 Write-Demo 'exo-09-mailboxes-with-forwarding' @($mailboxes | Where-Object { $_.ForwardingSmtpAddress })
+# Every mailbox sends from the company domain: none has its primary address on onmicrosoft.com (EM-044).
+Write-Demo 'exo-09-mailboxes-summary' @{ Mailboxes = $mailboxes.Count; OnMicrosoftPrimary = 0; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @() }
 Write-Demo 'exo-09-mailboxes-by-type' @($mailboxes | Group-Object RecipientTypeDetails | ForEach-Object { @{ Name = $_.Name; Count = $_.Count } })
 Write-Demo 'exo-10-cas-mailboxes' @($mailboxes | ForEach-Object { [ordered]@{ PrimarySmtpAddress = $_.UserPrincipalName; ActiveSyncEnabled = $true; ImapEnabled = $false; PopEnabled = $false; SmtpClientAuthenticationDisabled = $null; OWAEnabled = $true; MAPIEnabled = $true; EwsEnabled = $true } })
 Write-Demo 'exo-10-cas-summary' @{ Total = $mailboxes.Count; ImapEnabled = 0; PopEnabled = 0; ActiveSyncEnabled = $mailboxes.Count; SmtpAuthExplicitlyEnabled = 0 }
@@ -790,6 +876,134 @@ Write-Demo 'pp-02-environments' @(
 Write-Demo 'pp-03-dlp-policies' @(@{ Name = 'd0b6a1e2-3f44-4a55-8c66-7d8e9f0a1b2c'; DisplayName = 'Default environment guardrail'; EnvironmentType = 'OnlyEnvironments'; Environments = @($defaultEnvironment) })
 Write-Demo 'pp-04-tenant-isolation' @{ IsDisabled = $true; AllowedTenants = 0 }
 
+# --- Active Directory (-Hybrid) --------------------------------------------------------------------------------------
+# The files Get-ADBaseline.ps1 writes, with its names and columns, as Import-PostureEvidence copies them into the run.
+# One domain in its own forest, two domain controllers, Entra Connect syncing the workforce. Looked after, mostly:
+# the gaps are a backup service account in Backup Operators without the admin protections, an old SQL service
+# account that can be Kerberoasted, two accounts whose passwords never expire, and passwords that expire on a schedule.
+$adWritten = [System.Collections.Generic.List[string]]::new()
+if ($Hybrid) {
+    $adDomain = "corp.$domain"
+    $adDn = 'DC=corp,DC=fernquill,DC=example'
+    $adRnd = [System.Random]::new(20261117)
+    function Write-DemoAd([string] $Name, $Data) {
+        [System.IO.File]::WriteAllText((Join-Path $ev "$Name.json"), (ConvertTo-Json -InputObject $Data -Depth 20), $utf8)
+        $adWritten.Add("$Name.json")
+    }
+    $adCollected = $AsOf.AddHours(-20)
+    $adAgo = { param([double] $Days) $adCollected.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+
+    Write-DemoAd 'ad-01-forest-domain' ([ordered]@{
+            ForestName = $adDomain; ForestFunctionalLevel = 'Windows2016Forest'; DomainName = $adDomain; DomainFunctionalLevel = 'Windows2016Domain'
+            DomainCount = 1; Sites = 2; GlobalCatalogs = 2; ForestDomains = @($adDomain); DomainsCollected = @($adDomain); UpnSuffixes = @($adDomain, $domain)
+            Fsmo = [ordered]@{ SchemaMaster = "DC01.$adDomain"; DomainNamingMaster = "DC01.$adDomain"; PdcEmulator = "DC01.$adDomain"; RidMaster = "DC01.$adDomain"; InfrastructureMaster = "DC02.$adDomain" }
+            RecycleBinEnabled = $true; MachineAccountQuota = 0
+            PasswordPolicy = [ordered]@{ MinPasswordLength = 14; ComplexityEnabled = $true; LockoutThreshold = 10; LockoutDurationMinutes = 15; MaxPasswordAgeDays = 180; PasswordHistoryCount = 24; ReversibleEncryptionEnabled = $false }
+            FineGrainedPolicies = @([ordered]@{ Name = 'Service accounts'; MinPasswordLength = 25; AppliesTo = 1; Precedence = 10 })
+            CollectedUtc = $adCollected.ToString('o'); StaleDays = 90
+        })
+    # The survey firm Fernquill bought keeps its own forest for now, behind an external trust with SID filtering on.
+    Write-DemoAd 'ad-01-trusts' @([ordered]@{ Name = 'meridian-survey.example'; Direction = 'Outbound'; TrustType = 'Uplevel'; SidFilteringQuarantined = $true; SidFilteringForestAware = $false; SelectiveAuthentication = $true; IntraForest = $false; TgtDelegation = $false })
+    $dcRow = { param([string] $Name, [string] $Site, [string] $Ip) [ordered]@{ Name = $Name; OperatingSystem = 'Windows Server 2022 Standard'; OperatingSystemVersion = '10.0 (20348)'; Site = $Site; IsGlobalCatalog = $true; IsReadOnly = $false; IPv4Address = $Ip; Supported = $true } }
+    Write-DemoAd 'ad-02-domain-controllers' @((& $dcRow 'DC01' 'Head-Office' '10.20.0.10'), (& $dcRow 'DC02' 'Field-Yard' '10.40.0.10'))
+
+    $adUser = { param([string] $Sam, [string] $Name, [string] $Ou = 'OU=Admins,OU=Fernquill') [ordered]@{ Sam = $Sam; Name = $Name; Dn = "CN=$Name,$Ou,$adDn" } }
+    $administrator = [ordered]@{ Sam = 'Administrator'; Name = 'Administrator'; Dn = "CN=Administrator,CN=Users,$adDn" }
+    $admAvery = & $adUser 'adm-avery' 'Avery Holloway (admin)'
+    $admJordan = & $adUser 'adm-jordan' 'Jordan Lindqvist (admin)'
+    $svcBackup = & $adUser 'svc-backup' 'Backup service' 'OU=Service Accounts,OU=Fernquill'
+    $member = { param([string] $Group, $Who, [string] $Class = 'user') [ordered]@{ Group = $Group; Name = $Who.Name; SamAccountName = $Who.Sam; ObjectClass = $Class; DistinguishedName = $Who.Dn } }
+    # Membership is read recursively, so Administrators lists the Domain Admins too.
+    Write-DemoAd 'ad-03-privileged-groups' @(
+        (& $member 'Domain Admins' $administrator), (& $member 'Domain Admins' $admAvery), (& $member 'Domain Admins' $admJordan)
+        (& $member 'Administrators' $administrator), (& $member 'Administrators' $admAvery), (& $member 'Administrators' $admJordan)
+        (& $member 'Backup Operators' $svcBackup)
+    )
+    Write-DemoAd 'ad-03-nested-privileged-groups' @([ordered]@{ Group = 'Administrators'; NestedGroup = 'Domain Admins' }, [ordered]@{ Group = 'Administrators'; NestedGroup = 'Enterprise Admins' })
+    $adminRow = { param($Who, [bool] $Enabled, [double] $PasswordDays, [bool] $Spn, [bool] $NotDelegated, [bool] $Protected, [bool] $NeverExpires, [double] $LogonDays)
+        [ordered]@{ SamAccountName = $Who.Sam; Name = $Who.Name; Enabled = $Enabled; PasswordLastSet = & $adAgo $PasswordDays; PasswordAgeDays = [int]$PasswordDays; HasSpn = $Spn; AccountNotDelegated = $NotDelegated; InProtectedUsers = $Protected; HasMailbox = $false; LastLogon = $(if ($LogonDays -ge 0) { & $adAgo $LogonDays } else { $null }); PasswordNeverExpires = $NeverExpires; SmartcardRequired = $false }
+    }
+    # adminCount=1: everyone a protected group holds now or held once, krbtgt included.
+    Write-DemoAd 'ad-03-admin-accounts' @(
+        (& $adminRow $administrator $false 812 $false $false $false $false 640)
+        (& $adminRow ([ordered]@{ Sam = 'krbtgt'; Name = 'krbtgt'; Dn = "CN=krbtgt,CN=Users,$adDn" }) $false 121 $true $false $false $false -1)
+        (& $adminRow $admAvery $true 64 $false $true $true $false 0.3)
+        (& $adminRow $admJordan $true 133 $false $true $true $false 2.1)
+        (& $adminRow $svcBackup $true 1095 $false $false $false $true 0.1)
+    )
+    Write-DemoAd 'ad-04-builtin-accounts' ([ordered]@{
+            KrbtgtPasswordLastSet = & $adAgo 121; KrbtgtPasswordAgeDays = 121
+            BuiltinAdministratorEnabled = $false; BuiltinAdministratorName = 'Administrator'; BuiltinAdministratorLastLogon = & $adAgo 640; BuiltinAdministratorPasswordAgeDays = 812
+            GuestEnabled = $false
+        })
+    # Unconstrained delegation on the domain controllers only, as Windows sets it; the file server delegates to one service.
+    Write-DemoAd 'ad-05-delegation' @(
+        [ordered]@{ Name = 'DC01'; ObjectClass = 'computer'; OperatingSystem = 'Windows Server 2022 Standard'; IsDomainController = $true; Unconstrained = $true; ConstrainedTargets = 0; ResourceBased = $false }
+        [ordered]@{ Name = 'DC02'; ObjectClass = 'computer'; OperatingSystem = 'Windows Server 2022 Standard'; IsDomainController = $true; Unconstrained = $true; ConstrainedTargets = 0; ResourceBased = $false }
+        [ordered]@{ Name = 'FS01'; ObjectClass = 'computer'; OperatingSystem = 'Windows Server 2022 Standard'; IsDomainController = $false; Unconstrained = $false; ConstrainedTargets = 2; ResourceBased = $false }
+    )
+    Write-DemoAd 'ad-05-kerberoastable' @([ordered]@{ SamAccountName = 'svc-sql'; Enabled = $true; Spns = 2; PasswordAgeDays = 1462; SupportedEncryptionTypes = 0; AesOnly = $false; Privileged = $false })
+    Write-DemoAd 'ad-05-asrep-roastable' @()
+    Write-DemoAd 'ad-05-service-accounts-summary' ([ordered]@{ GroupManagedServiceAccounts = 3 })
+
+    # Computers: the two domain controllers, four member servers and the workstations. Windows LAPS on all but a
+    # few; the old desktops Entra also has as stale are not seen for months here either.
+    $computers = [System.Collections.Generic.List[object]]::new()
+    $computer = { param([string] $Name, [string] $Os, [bool] $Dc, [double] $LogonDays, [bool] $Laps)
+        $stale = $LogonDays -gt 90
+        [ordered]@{ Name = $Name; OperatingSystem = $Os; IsServer = ($Os -match 'Server'); IsDomainController = $Dc; LastLogon = $adCollected.AddDays(-$LogonDays).ToString('o'); Stale = $stale; WindowsLaps = $Laps; LegacyLaps = $false }
+    }
+    $computers.Add((& $computer 'DC01' 'Windows Server 2022 Standard' $true 0.1 $false))
+    $computers.Add((& $computer 'DC02' 'Windows Server 2022 Standard' $true 0.1 $false))
+    foreach ($s in @('FS01', 'APP01', 'SQL01', 'PRINT01')) { $computers.Add((& $computer $s $(if ($s -eq 'PRINT01') { 'Windows Server 2019 Standard' } else { 'Windows Server 2022 Standard' }) $false (0.2 + $adRnd.NextDouble()) $true)) }
+    # The workstations are the Windows devices Entra has, under the same names: none is in the domain alone.
+    $i = 0
+    foreach ($d in @($entraDevices | Where-Object { $_.OperatingSystem -eq 'Windows' })) {
+        $i++
+        $logon = $(if ($d.Stale) { 120 + $adRnd.Next(200) } else { $adRnd.NextDouble() * 12 })
+        $computers.Add((& $computer $d.DisplayName $(if ([string]$d.OperatingSystemVersion -like '10.0.1*') { 'Windows 10 Enterprise' } else { 'Windows 11 Enterprise' }) $false $logon ($i % 47 -ne 0)))
+    }
+    Write-DemoAd 'ad-06-computers' @($computers)
+    $activeWindows = @($computers | Where-Object { -not $_.IsDomainController -and -not $_.Stale -and $_.OperatingSystem -match 'Windows' })
+    Write-DemoAd 'ad-06-computers-summary' ([ordered]@{
+            EnabledComputers = $computers.Count; ActiveWindowsNonDc = $activeWindows.Count; ActiveWindowsWorkstations = @($activeWindows | Where-Object { -not $_.IsServer }).Count
+            WindowsLaps = @($activeWindows | Where-Object { $_.WindowsLaps }).Count; LegacyLaps = 0
+            ByOperatingSystem = @($computers | Group-Object OperatingSystem | Sort-Object Count -Descending | ForEach-Object { [ordered]@{ Name = $_.Name; Count = $_.Count } })
+            StaleComputers = @($computers | Where-Object { $_.Stale }).Count; WindowsLapsSchema = $true; LegacyLapsSchema = $false
+        })
+
+    # Users: the synced workforce, the administrators' separate accounts, the service accounts and the built-ins.
+    # Leavers are disabled the day they go, so no enabled account is stale.
+    $never = @(
+        [ordered]@{ SamAccountName = 'MSOL_3f2a1b9c0d4e'; PasswordLastSet = & $adAgo 410 }
+        [ordered]@{ SamAccountName = 'svc-backup'; PasswordLastSet = & $adAgo 1095 }
+    )
+    $adEnabled = $synced + 2 + 5
+    Write-DemoAd 'ad-07-users-summary' ([ordered]@{ Users = $adEnabled + 31; Enabled = $adEnabled; Disabled = 31; StaleEnabled = 0; PasswordNeverExpiresEnabledHumans = $never.Count; StaleDays = 90 })
+    Write-DemoAd 'ad-07-password-never-expires' $never
+    Write-DemoAd 'ad-07-stale-users' @()
+
+    $gpo = { param([string] $Name, [string] $Id, [string[]] $LinkedTo, [double] $CreatedDays, [double] $ModifiedDays, [int] $UserVersion, [int] $ComputerVersion)
+        [ordered]@{ Name = $Name; Id = $Id; Status = 'AllSettingsEnabled'; Created = & $adAgo $CreatedDays; Modified = & $adAgo $ModifiedDays; Links = $LinkedTo.Count; LinkedTo = ($LinkedTo -join ' | '); HasCpassword = $false; UserVersion = $UserVersion; ComputerVersion = $ComputerVersion }
+    }
+    $gpoRows = @(
+        (& $gpo 'Default Domain Policy' '31b2f340-016d-11d2-945f-00c04fb984f9' @("$adDomain/") 2400 400 0 14)
+        (& $gpo 'Default Domain Controllers Policy' '6ac1786c-016f-11d2-945f-00c04fb984f9' @("$adDomain/Domain Controllers") 2400 900 0 6)
+        (& $gpo 'Fernquill - Workstation baseline' '0b7e3c51-2a94-4d6f-9e18-5c2d7a40f611' @("$adDomain/Fernquill/Workstations") 1300 45 2 31)
+        (& $gpo 'Fernquill - Server baseline' '0b7e3c51-2a94-4d6f-9e18-5c2d7a40f612' @("$adDomain/Fernquill/Servers") 1300 80 0 19)
+        (& $gpo 'Fernquill - Drive maps (old)' '0b7e3c51-2a94-4d6f-9e18-5c2d7a40f613' @() 1900 1100 7 0)
+    )
+    Write-DemoAd 'ad-08-gpos' $gpoRows
+    Write-DemoAd 'ad-08-gpos-summary' ([ordered]@{ Gpos = $gpoRows.Count; Linked = @($gpoRows | Where-Object { $_.Links -gt 0 }).Count; SysvolScanned = $true; WithStoredPassword = 0 })
+    Write-DemoAd 'ad-09-adcs' ([ordered]@{ EnrollmentServices = @([ordered]@{ Name = 'Fernquill-CA01'; Host = "ca01.$adDomain"; Templates = 4 }); Present = $true })
+    $template = { param([string] $Name, [bool] $Subject, [bool] $ClientAuth) [ordered]@{ Name = $Name; Published = $true; EnrolleeSuppliesSubject = $Subject; ClientAuthentication = $ClientAuth; ManagerApprovalRequired = $false; AuthorizedSignaturesRequired = $false; AnyPurpose = $false; Esc1Candidate = $false } }
+    Write-DemoAd 'ad-09-adcs-templates' @((& $template 'User' $false $true), (& $template 'Machine' $false $true), (& $template 'DomainController' $false $true), (& $template 'WebServer' $true $false))
+    # Windows Hello for Business through cloud Kerberos trust; no Seamless SSO, so no AZUREADSSOACC account.
+    Write-DemoAd 'ad-10-entra-accounts' ([ordered]@{ SeamlessSsoPresent = $false; SeamlessSsoKeyAgeDays = $null; CloudKerberosTrustPresent = $true })
+    # Defender for Identity watches both domain controllers, and none of its health issues is open.
+    Write-Demo '13-mdi-health-issues' @()
+}
+
 $collectors = @('Entra', 'SignIns', 'Intune', 'Defender', 'Exchange', 'Purview', 'SharePoint', 'Teams', 'PowerBI', 'PowerPlatform')
 $started = $AsOf.AddMinutes(-23)
 Write-Demo 'collection' @{
@@ -802,7 +1016,7 @@ Write-Demo 'collection' @{
 $profileDoc = [ordered]@{
     version = 1; tenantId = $tenantId; clientName = 'Fernquill Engineering'
     licenses = @('E5', 'P1', 'P2', 'Intune', 'MDO1', 'MDO2', 'MDE1', 'MDE2', 'MDI', 'MDCA', 'IP1', 'Purview', 'Copilot', 'SAM')
-    platforms = @('windows', 'macOS', 'iOS', 'android'); identityModel = 'cloud-only'; byod = 'mam'; externalCollaboration = 'governed'; copilot = 'pilot'; azure = 'none'
+    platforms = @('windows', 'macOS', 'iOS', 'android'); identityModel = $(if ($Hybrid) { 'hybrid-connect' } else { 'cloud-only' }); byod = 'mam'; externalCollaboration = 'governed'; copilot = 'pilot'; azure = 'none'
     thirdParty = [ordered]@{ email = 'none'; edr = 'none'; mfa = 'none'; mdm = 'none'; macMdm = 'none'; siem = 'Microsoft Sentinel'; backup = 'Microsoft 365 Backup'; swg = 'none'; ztna = 'none'; training = 'none' }
     frameworks = @('nist-csf-2', 'cisa-scuba'); audience = 'technical'; cadence = 'quarterly'
     thresholds = [ordered]@{ maxPermanentGlobalAdmins = 2; staleDeviceDays = 90; inactiveGuestDays = 90; namePattern = '^CA-\d{3}-' }
@@ -814,7 +1028,12 @@ $profileDoc = [ordered]@{
 [System.IO.File]::WriteAllText((Join-Path $clientPath 'profile.json'), (ConvertTo-Json -InputObject $profileDoc -Depth 6), $utf8)
 $exceptionsDoc = @{ exceptions = @([ordered]@{ check = 'EM-015'; object = $null; justification = 'MTA-STS waits for the DNS provider move in the first quarter.'; owner = 'Jordan Lindqvist'; approver = 'Avery Holloway'; expires = $AsOf.AddDays(120).ToString('yyyy-MM-dd'); recordedUtc = $AsOf.AddDays(-14).ToString('o') }) }
 [System.IO.File]::WriteAllText((Join-Path $clientPath 'exceptions.json'), (ConvertTo-Json -InputObject $exceptionsDoc -Depth 6), $utf8)
-$runJson = @{ tenantId = $tenantId; client = $clientPath; startedUtc = $started.ToString('o'); planned = $collectors; skipped = @{ Azure = 'not part of the demo tenant'; ActiveDirectory = 'cloud-only tenant' }; runAs = @{ account = "posture-run@$domain"; roles = @('Global Reader', 'SharePoint Administrator'); checkedUtc = $started.ToString('o'); coverage = @($collectors | ForEach-Object { @{ collector = $_; status = 'full'; detail = 'every step this account can read' } }) } }
+$runJson = @{ tenantId = $tenantId; client = $clientPath; startedUtc = $started.ToString('o'); planned = $collectors; skipped = $(if ($Hybrid) { @{ Azure = 'not part of the demo tenant' } } else { @{ Azure = 'not part of the demo tenant'; ActiveDirectory = 'cloud-only tenant' } }); runAs = @{ account = "posture-run@$domain"; roles = @('Global Reader', 'SharePoint Administrator'); checkedUtc = $started.ToString('o'); coverage = @($collectors | ForEach-Object { @{ collector = $_; status = 'full'; detail = 'every step this account can read' } }) } }
 [System.IO.File]::WriteAllText((Join-Path $root 'logs' 'run.json'), (ConvertTo-Json -InputObject $runJson -Depth 6), $utf8)
 [System.IO.File]::WriteAllText((Join-Path $root 'errors' 'errors.jsonl'), '', $utf8)
+# The Active Directory files came in through Import-PostureEvidence, which records each import for Run Health.
+if ($Hybrid) {
+    $imports = @([ordered]@{ kind = 'ad'; label = 'Active Directory'; source = '~/tenantkeep/clients/fernquill/hybrid'; importedUtc = $started.AddMinutes(-2).ToString('o'); checked = 'sha256'; collector = 'Get-ADBaseline.ps1'; collectedUtc = $adCollected.ToString('o'); account = 'adm-avery'; files = @($adWritten); unchanged = @(); tenantCheck = "matched: $domain is a verified domain of the tenant" })
+    [System.IO.File]::WriteAllText((Join-Path $root 'logs' 'imports.json'), (ConvertTo-Json -InputObject $imports -Depth 6), $utf8)
+}
 [pscustomobject]@{ Path = $root; Evidence = $ev; Client = $clientPath; Files = $written.Count; Users = $users.Count; Devices = $fleet.Count }

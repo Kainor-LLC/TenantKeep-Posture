@@ -212,7 +212,9 @@ Describe 'Teams recording and custom apps (catalog 2026.11.3)' {
 
 Describe 'Role alerts and the app management policy (catalog 2026.11.3)' {
     BeforeAll {
-        $script:Pim = { param([hashtable] $Alerts) @{ '04-pim-role-policies' = @(@{ Role = 'Global Administrator'; RoleDefinitionId = 'r-ga'; MaxActivationHours = 4; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ApprovalRequired = $true } + $Alerts) } }
+        # 04-role-privilege as the Entra collector writes it: Entra marks Global Administrator privileged, so ID-027
+        # judges the roles Entra marks and does not stop at the catalog's list (RoleHolders covers the file missing).
+        $script:Pim = { param([hashtable] $Alerts) @{ '04-pim-role-policies' = @(@{ Role = 'Global Administrator'; RoleDefinitionId = 'r-ga'; MaxActivationHours = 4; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ApprovalRequired = $true } + $Alerts); '04-role-privilege' = @(@{ Id = 'r-ga'; DisplayName = 'Global Administrator'; IsBuiltIn = $true; IsPrivileged = $true }) } }
         $script:AlertRules = { param($Admins, $Others) @{ EligibleAlertToAdmins = $Admins; EligibleAlertOtherRecipients = $Others; ActiveAlertToAdmins = $Admins; ActiveAlertOtherRecipients = $Others; ActivationAlertToAdmins = $Admins; ActivationAlertOtherRecipients = $Others } }
         $script:AppPolicy = { param([bool] $On, $SecretRules = @(), $CertificateRules = @()) @{ '02-app-management-policy' = @{ id = 'policy'; isEnabled = $On; applicationRestrictions = @{ passwordCredentials = @($SecretRules); keyCredentials = @($CertificateRules) } } } }
         $script:Restriction = { param([string] $Type, $Life = $null) @{ restrictionType = $Type; state = 'enabled'; maxLifetime = $Life; restrictForAppsCreatedAfterDateTime = '0001-01-01T00:00:00Z' } }
@@ -429,7 +431,8 @@ Describe 'Directory and sign-in settings (catalog 2026.11.3)' {
     It 'AU-002 asks for the app name and the location, shown to everyone' {
         $policy = {
             param([string] $Location = 'enabled', [string] $Target = 'all_users')
-            $shown = @{ displayAppInformationRequiredState = @{ state = 'enabled'; includeTarget = @{ id = 'all_users' } }; displayLocationInformationRequiredState = @{ state = $Location; includeTarget = @{ id = $Target } } }
+            $nobody = @{ targetType = 'group'; id = '00000000-0000-0000-0000-000000000000' }
+            $shown = @{ displayAppInformationRequiredState = @{ state = 'enabled'; includeTarget = @{ id = 'all_users' }; excludeTarget = $nobody }; displayLocationInformationRequiredState = @{ state = $Location; includeTarget = @{ id = $Target }; excludeTarget = $nobody } }
             $authenticator = @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }); featureSettings = $shown }
             @{ '02-authentication-methods-policy' = @{ policyMigrationState = 'migrationComplete'; authenticationMethodConfigurations = @($authenticator) } }
         }
@@ -860,9 +863,13 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
 
     It 'CA-010 counts a token protection policy that is enforced, not one in report-only' {
         $session = @{ secureSignInSession = @{ isEnabled = $true } }
-        $scope = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('00000002-0000-0ff1-ce00-000000000000') }; platforms = @{ includePlatforms = @('windows') } }
+        $scope = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('00000002-0000-0ff1-ce00-000000000000', '00000003-0000-0ff1-ce00-000000000000') }; clientAppTypes = @('mobileAppsAndDesktopClients'); platforms = @{ includePlatforms = @('windows') } }
         $on = & $script:Policy 'Token protection' $scope $null $session
         (& $script:Raw @($on))['CA-010'].status | Should -Be 'pass'
+        $exchangeOnly = & $script:Policy 'Token protection: Exchange' @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('00000002-0000-0ff1-ce00-000000000000') }; clientAppTypes = @('mobileAppsAndDesktopClients'); platforms = @{ includePlatforms = @('windows') } } $null $session
+        $r = (& $script:Raw @($exchangeOnly))['CA-010']
+        $r.status | Should -Be 'fail' -Because 'Microsoft sets token protection up for Exchange Online and SharePoint Online together'
+        $r.affected[0].detail | Should -Match 'does not name Exchange Online and SharePoint Online'
         $trial = & $script:Policy 'Token protection: trial' $scope $null $session; $trial.state = 'enabledForReportingButNotEnforced'
         (& $script:Raw @($trial))['CA-010'].status | Should -Be 'fail' -Because 'a policy in report-only protects no token'
     }
@@ -1152,5 +1159,250 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
         (& $judge @(& $script:Policy 'Phones: protected apps, one control' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication') } $null)).status | Should -Be 'pass' -Because 'with one control the operator decides nothing'
         $unsaid = (& $judge @(& $script:Policy 'Phones: two controls, no operator' $phones @{ builtInControls = @('compliantApplication', 'mfa') } $null))
         $unsaid.status | Should -Be 'notEvaluated' -Because 'without the operator two controls may be either'
+    }
+}
+
+Describe 'Endpoint security policies and Apple update policies (Zero Trust 24540, 24575, 24564, 24568, 24554, 24690, 24784)' {
+    # Microsoft's Zero Trust Assessment asks for an assigned policy of a given kind: the endpoint security firewall
+    # and antivirus policies on Windows, an antivirus policy for Macs, a Local Users and Groups policy, the Company
+    # Portal single sign-on extension on Macs, and an update policy for iOS and for macOS. Each folder holds what an
+    # Intune collection saves: every settings catalog policy, the settings of the assigned ones, and every template
+    # profile.
+    BeforeAll {
+        $script:Pol = {
+            param([string] $Id, [string] $Platforms, [string] $Technologies, [string] $Family = 'none', [int] $Assignments = 1)
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = $Technologies; TemplateFamily = $Family; TemplateDisplayName = $(if ($Family -eq 'none') { $null } else { $Family }); SettingCount = 3; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+        }
+        $script:Set = { param($Policy, [string] $Id, [string] $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value } }
+        $script:Tpl = { param([string] $Type, [int] $Assignments = 1) @{ Id = "tpl-$Type"; DisplayName = $Type; Type = $Type; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments } }
+        # A tenant that meets all seven: each policy assigned, with the settings the checks read.
+        $script:Good = {
+            $fw = & $script:Pol 'fw' 'windows10' 'mdm,microsoftSense' 'endpointSecurityFirewall'
+            $av = & $script:Pol 'av' 'windows10' 'mdm,microsoftSense' 'endpointSecurityAntivirus'
+            $lug = & $script:Pol 'lug' 'windows10' 'mdm' 'endpointSecurityAccountProtection'
+            $sso = & $script:Pol 'sso' 'macOS' 'mdm,appleRemoteManagement'
+            $macAv = & $script:Pol 'mac-av' 'macOS' 'mdm,microsoftSense' 'endpointSecurityAntivirus'
+            $settings = @(
+                foreach ($p in 'domain', 'private', 'public') { & $script:Set $fw "vendor_msft_firewall_mdmstore_$($p)profile_enablefirewall" "vendor_msft_firewall_mdmstore_$($p)profile_enablefirewall_true" }
+                foreach ($s in @(@('allowrealtimemonitoring', '_1'), @('allowcloudprotection', '_1'), @('puaprotection', '_1'), @('submitsamplesconsent', '_3'), @('schedulescanday', '_0'))) { & $script:Set $av "device_vendor_msft_policy_config_defender_$($s[0])" "device_vendor_msft_policy_config_defender_$($s[0])$($s[1])" }
+                (& $script:Set $lug 'device_vendor_msft_policy_config_localusersandgroups_configure_groupconfiguration_accessgroup_action' 'device_vendor_msft_policy_config_localusersandgroups_configure_groupconfiguration_accessgroup_action_add_restrict')
+                (& $script:Set $sso 'com.apple.extensiblesso_extensionidentifier' 'com.microsoft.CompanyPortalMac.ssoextension')
+                (& $script:Set $sso 'com.apple.extensiblesso_platformsso_authenticationmethod' 'com.apple.extensiblesso_platformsso_authenticationmethod_1')
+            )
+            @{
+                '09-intune-config-profiles-settings-catalog' = @($fw, $av, $lug, $sso, $macAv)
+                '09-intune-policy-settings'                  = $settings
+                '09-intune-config-profiles-templates'        = @((& $script:Tpl 'iosUpdateConfiguration'), (& $script:Tpl 'macOSSoftwareUpdateConfiguration'))
+            }
+        }
+        $script:Ep = {
+            param([System.Collections.IDictionary] $Files)
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject $Files[$name] -Depth 8 -AsArray:($Files[$name] -is [array]) | Set-Content (Join-Path $dir "$name.json") }
+            '{ "version": 1, "licenses": ["Intune", "P1", "MDE2"], "platforms": ["windows", "macOS", "iOS"] }' | Set-Content (Join-Path $dir 'profile.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+            $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
+            $by
+        }
+        $script:EpIds = 'EP-003', 'EP-005', 'EP-017', 'EP-032', 'EP-033', 'EP-034', 'EP-035'
+        # What the Intune collector writes beside the template profiles since it reads them on beta.
+        $script:OnBeta = [ordered]@{ ApiVersion = 'beta'; Rows = 2 }
+    }
+
+    It 'passes all seven when each policy is there and assigned' {
+        $by = & $script:Ep (& $script:Good)
+        foreach ($id in $script:EpIds) { $by[$id].status | Should -Be 'pass' -Because "$id $($by[$id].reason)" }
+    }
+
+    It 'EP-003 and EP-005 fail when the settings come from a policy that is not the endpoint security kind' {
+        $files = & $script:Good
+        foreach ($p in $files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -in 'fw', 'av' }) { $p.TemplateFamily = 'baseline' }
+        $by = & $script:Ep $files
+        $by['EP-003'].status | Should -Be 'fail' -Because 'Microsoft asks for an assigned endpoint security firewall policy'
+        $by['EP-003'].observed.firewallPolicyAssigned | Should -BeFalse
+        $by['EP-005'].status | Should -Be 'fail' -Because 'Microsoft asks for an assigned endpoint security antivirus policy'
+        $by['EP-005'].observed.avPolicyAssigned | Should -BeFalse
+    }
+
+    It 'EP-005 fails on an antivirus policy that is not managed through Defender for Endpoint, and EP-003 on a firewall policy for Macs alone' {
+        $files = & $script:Good
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'av' })[0].Technologies = 'mdm'
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'fw' })[0].Platforms = 'macOS'
+        $by = & $script:Ep $files
+        $by['EP-005'].status | Should -Be 'fail'
+        $by['EP-003'].status | Should -Be 'fail' -Because 'EP-003 judges Windows'
+    }
+
+    It 'EP-017 wants the Company Portal extension on an assigned macOS policy' {
+        $files = & $script:Good
+        @($files['09-intune-policy-settings'] | Where-Object { $_.SettingDefinitionId -eq 'com.apple.extensiblesso_extensionidentifier' })[0].Value = 'com.example.ssoextension'
+        (& $script:Ep $files)['EP-017'].status | Should -Be 'fail'
+        $files = & $script:Good
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'sso' })[0].Technologies = 'mdm'
+        (& $script:Ep $files)['EP-017'].status | Should -Be 'fail' -Because 'Microsoft counts a macOS policy delivered through Apple remote management'
+    }
+
+    It 'EP-032 fails without a Local Users and Groups setting in an assigned Windows policy' {
+        $files = & $script:Good
+        $files['09-intune-policy-settings'] = @($files['09-intune-policy-settings'] | Where-Object { $_.SettingDefinitionId -notmatch 'localusersandgroups' })
+        $by = & $script:Ep $files
+        $by['EP-032'].status | Should -Be 'fail'
+        foreach ($id in @($script:EpIds | Where-Object { $_ -ne 'EP-032' })) { $by[$id].status | Should -Be 'pass' -Because "$id $($by[$id].reason)" }
+    }
+
+    It 'EP-033 fails when the update profile is assigned to nobody; EP-034 fails only when the profiles were read on beta' {
+        $files = & $script:Good
+        $files['09-intune-config-profiles-templates'] = @((& $script:Tpl 'iosUpdateConfiguration' 0), (& $script:Tpl 'macOSSoftwareUpdateConfiguration' 0))
+        $by = & $script:Ep $files
+        $by['EP-033'].status | Should -Be 'fail'
+        $by['EP-034'].status | Should -Be 'notEvaluated' -Because 'with no summary the profiles were read on v1.0, and Microsoft documents macOSSoftwareUpdateConfiguration on beta only'
+        $by['EP-034'].reason | Should -Match 'may be there unseen'
+        $files['09-intune-config-profiles-templates-summary'] = $script:OnBeta
+        $by = & $script:Ep $files
+        $by['EP-034'].status | Should -Be 'fail' -Because 'both routes were read whole and neither found a policy'
+        $by['EP-034'].observed.macUpdateProfileAssigned | Should -BeFalse
+        $by['EP-034'].observed.macDdmUpdatePolicyAssigned | Should -BeFalse
+    }
+
+    It 'EP-032 counts only the Local Users and Groups setting itself, on a Windows policy' {
+        $files = & $script:Good
+        @($files['09-intune-policy-settings'] | Where-Object { $_.SettingDefinitionId -match 'localusersandgroups' })[0].SettingDefinitionId = 'device_vendor_msft_policy_config_localusersandgroups_configurexyz'
+        (& $script:Ep $files)['EP-032'].status | Should -Be 'fail' -Because 'a setting that only shares the start of the id is another setting'
+        $files = & $script:Good
+        $row = @($files['09-intune-policy-settings'] | Where-Object { $_.SettingDefinitionId -match 'localusersandgroups' })[0]
+        $row.Platforms = 'macOS'
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'lug' })[0].Platforms = 'macOS'
+        (& $script:Ep $files)['EP-032'].status | Should -Be 'fail' -Because 'Microsoft reads Windows policies'
+    }
+
+    It 'EP-033 and EP-034 count a declarative setting only by its whole id' {
+        foreach ($id in 'com.example.enforcement_targetosversion', 'enforcement_targetosversion_extra', 'xddm-latestsoftwareupdate_enforcelatestsoftwareupdateversion') {
+            $files = & $script:Good
+            $files['09-intune-config-profiles-templates'] = @((& $script:Tpl 'iosUpdateConfiguration' 0))
+            $ios = & $script:Pol 'ios-ddm' 'iOS' 'mdm,appleRemoteManagement'
+            $mac = & $script:Pol 'mac-ddm' 'macOS' 'mdm,appleRemoteManagement'
+            $files['09-intune-config-profiles-settings-catalog'] += @($ios, $mac)
+            $files['09-intune-policy-settings'] += @((& $script:Set $ios $id '18.1'), (& $script:Set $mac $id '15.1'))
+            $by = & $script:Ep $files
+            $by['EP-033'].status | Should -Be 'fail' -Because "$id is not a setting Microsoft names"
+            $by['EP-034'].status | Should -Be 'notEvaluated' -Because "$id is not a setting Microsoft names, and a profile may be there unseen"
+            $files['09-intune-config-profiles-templates-summary'] = $script:OnBeta
+            (& $script:Ep $files)['EP-034'].status | Should -Be 'fail' -Because "$id is not a setting Microsoft names, and the profiles were read on beta"
+        }
+    }
+
+    It 'EP-033 and EP-034 pass on a declarative software update policy, as Microsoft counts one' {
+        $files = & $script:Good
+        $files['09-intune-config-profiles-templates'] = @()
+        $files['09-intune-config-profiles-templates-summary'] = $script:OnBeta
+        $ios = & $script:Pol 'ios-ddm' 'iOS' 'mdm,appleRemoteManagement'
+        $mac = & $script:Pol 'mac-ddm' 'macOS' 'appleRemoteManagement'
+        $files['09-intune-config-profiles-settings-catalog'] += @($ios, $mac)
+        $files['09-intune-policy-settings'] += @((& $script:Set $ios 'enforcement_targetosversion' '18.1'), (& $script:Set $mac 'ddm-latestsoftwareupdate_enforcelatestsoftwareupdateversion' 'ddm-latestsoftwareupdate_enforcelatestsoftwareupdateversion_true'))
+        $by = & $script:Ep $files
+        $by['EP-033'].status | Should -Be 'pass' -Because $by['EP-033'].reason
+        $by['EP-034'].status | Should -Be 'pass' -Because $by['EP-034'].reason
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'ios-ddm' })[0].Technologies = 'appleRemoteManagement'
+        (& $script:Ep $files)['EP-033'].status | Should -Be 'fail' -Because 'for iOS Microsoft counts a policy that is both MDM and Apple remote management'
+    }
+
+    It 'EP-017 and EP-033 have no answer when a settings row of the platform does not name its policy' {
+        # A row that does not say which policy it belongs to could be the Company Portal extension, or a declarative
+        # update setting, of an assigned policy delivered the way Microsoft counts.
+        $files = & $script:Good
+        foreach ($r in @($files['09-intune-policy-settings'] | Where-Object { $_.Platforms -eq 'macOS' })) { $r.Remove('PolicyId') }
+        $files['09-intune-config-profiles-templates'] = @((& $script:Tpl 'iosUpdateConfiguration' 0), (& $script:Tpl 'macOSSoftwareUpdateConfiguration'))
+        $ios = & $script:Pol 'ios-ddm' 'iOS' 'mdm,appleRemoteManagement'
+        $files['09-intune-config-profiles-settings-catalog'] += @($ios)
+        $row = & $script:Set $ios 'enforcement_targetosversion' '18.1'
+        $row.Remove('PolicyId')
+        $files['09-intune-policy-settings'] += @($row)
+        $by = & $script:Ep $files
+        $by['EP-017'].status | Should -Be 'notEvaluated' -Because 'the Company Portal row names no policy'
+        $by['EP-033'].status | Should -Be 'notEvaluated' -Because 'the iOS update setting names no policy'
+        $by['EP-034'].status | Should -Be 'pass' -Because 'the assigned macOS update profile is found whatever the rows say'
+    }
+
+    It 'EP-017 does not match a settings row with an empty policy id to a policy with an empty id' {
+        # An empty id names no policy, even where a policy in the list has an empty id too: the row could belong to
+        # any policy, so it is the same as a row that does not name its policy.
+        $files = & $script:Good
+        @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -eq 'sso' })[0].Id = ''
+        foreach ($r in @($files['09-intune-policy-settings'] | Where-Object { $_.PolicyId -eq 'sso' })) { $r.PolicyId = '' }
+        $by = & $script:Ep $files
+        $by['EP-017'].status | Should -Be 'notEvaluated' -Because 'a row whose policy id is empty names no policy'
+    }
+
+    It 'EP-035 fails when the only assigned antivirus policy is for Windows' {
+        $files = & $script:Good
+        $files['09-intune-config-profiles-settings-catalog'] = @($files['09-intune-config-profiles-settings-catalog'] | Where-Object { $_.Id -ne 'mac-av' })
+        (& $script:Ep $files)['EP-035'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer when a policy does not say its technologies, or the template profiles were not collected' {
+        $files = & $script:Good
+        foreach ($p in $files['09-intune-config-profiles-settings-catalog']) { $p.Remove('Technologies') }
+        $by = & $script:Ep $files
+        foreach ($id in 'EP-005', 'EP-017', 'EP-035') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+        $files = & $script:Good
+        $files.Remove('09-intune-config-profiles-templates')
+        $by = & $script:Ep $files
+        foreach ($id in 'EP-033', 'EP-034') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match '09-intune-config-profiles-templates' }
+        # Without the file, a declarative policy still answers.
+        $ios = & $script:Pol 'ios-ddm' 'iOS' 'mdm,appleRemoteManagement'
+        $files['09-intune-config-profiles-settings-catalog'] += @($ios)
+        $files['09-intune-policy-settings'] += @((& $script:Set $ios 'enforcement_targetosversion' '18.1'))
+        (& $script:Ep $files)['EP-033'].status | Should -Be 'pass'
+    }
+}
+
+Describe 'EP-014: feature update profiles in support (Maester MT.1102)' {
+    # Maester fails a tenant when any Windows feature update profile, assigned or not, has an end of support date
+    # before the day it runs. EP-014 asks the same, beside its update ring and assigned profile.
+    BeforeAll {
+        $script:Ring = @(
+            @{ PolicyId = 'ring-1'; PolicyName = 'Ring'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineForQualityUpdatesInDays'; Value = 3 }
+        )
+        $script:Profile = { param([string] $Id, $EndOfSupport, [int] $Assignments = 1) @{ Id = $Id; DisplayName = $Id; FeatureUpdateVersion = "Windows 11, version $Id"; EndOfSupportDate = $EndOfSupport; Assignments = $Assignments } }
+        $script:Ep14 = {
+            param([object[]] $Profiles)
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $files = @{ '09-intune-config-profiles-settings-catalog' = @(); '09-intune-policy-settings' = @(); '09-intune-config-profile-settings' = $script:Ring }
+            if ($null -ne $Profiles) { $files['09-intune-feature-update-profiles'] = $Profiles }
+            foreach ($name in $files.Keys) { ConvertTo-Json -InputObject @($files[$name]) -Depth 8 -AsArray | Set-Content (Join-Path $dir "$name.json") }
+            '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'EP-014' })[0]
+        }
+        $script:Future = [datetime]::UtcNow.AddYears(2).ToString('yyyy-MM-ddT00:00:00Z')
+        $script:Past = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-ddT00:00:00Z')
+    }
+
+    It 'passes when every profile is in support' {
+        (& $script:Ep14 @((& $script:Profile '25H2' $script:Future))).status | Should -Be 'pass'
+    }
+
+    It 'fails on a profile past its end of support, assigned or not, and names it' {
+        $r = & $script:Ep14 @((& $script:Profile '25H2' $script:Future), (& $script:Profile '23H2' $script:Past 0))
+        $r.status | Should -Be 'fail' -Because 'Maester counts every profile, whether or not it is assigned'
+        @($r.affected.name) | Should -Be @('23H2')
+        (& $script:Ep14 @((& $script:Profile '23H2' $script:Past))).status | Should -Be 'fail'
+    }
+
+    It 'has no answer when a profile does not say its end of support, and nothing else is past it' {
+        $r = & $script:Ep14 @((& $script:Profile '25H2' $script:Future), (& $script:Profile 'odd' $null))
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'featureUpdateProfilesPastSupport'
+        (& $script:Ep14 @((& $script:Profile 'odd' $null), (& $script:Profile '23H2' $script:Past))).status | Should -Be 'fail' -Because 'one profile past support is enough'
+    }
+
+    It 'has no answer when a profile says a date that is not a date, and nothing else is past it' {
+        $r = & $script:Ep14 @((& $script:Profile '25H2' $script:Future), (& $script:Profile 'garbled' 'end of 2027'))
+        $r.status | Should -Be 'notEvaluated' -Because 'a date that cannot be read could be in the past'
+        $r.reason | Should -Match 'featureUpdateProfilesPastSupport'
     }
 }

@@ -1,0 +1,32 @@
+{
+  "item": "21941",
+  "breaks": "The token protection policy names a group, not users.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-202"
+        },
+        "conditions",
+        "users",
+        "includeUsers"
+      ],
+      "set": []
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-202"
+        },
+        "conditions",
+        "users",
+        "includeGroups"
+      ],
+      "set": [
+        "22222222-2222-2222-2222-222222222201"
+      ]
+    }
+  ]
+}

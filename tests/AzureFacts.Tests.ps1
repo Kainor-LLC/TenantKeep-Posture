@@ -177,3 +177,199 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
         $s.facts.frontDoorWafFloodGaps | Should -Be 0
     }
 }
+
+Describe 'Defender CSPM on every subscription (AZ-051) and Defender for AI Services where AI accounts are (AZ-052)' {
+    BeforeAll {
+        $script:TwoSubs = {
+            param([string] $Name)
+            $f = & $script:Folder $Name
+            & $script:Write $f 'az-01-subscriptions' @(
+                @{ SubscriptionId = 'sub-a'; Name = 'Alpha'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null }
+                @{ SubscriptionId = 'sub-b'; Name = 'Beta'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null }
+                @{ SubscriptionId = 'sub-c'; Name = 'Gone'; State = 'Disabled'; AtTenantRoot = $false; DetailRead = $false; DetailError = $null })
+            $f
+        }
+        $script:Plan = { param([string] $Sub, [string] $Plan, [string] $Tier) @{ SubscriptionId = $Sub; Plan = $Plan; Tier = $Tier; SubPlan = $null } }
+    }
+
+    It 'fails a subscription without Defender CSPM even when another has it, which AZ-004 accepts' {
+        $f = & $script:TwoSubs 'cspm-one'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Standard'), (& $script:Plan 'sub-b' 'CloudPosture' 'Free'))
+        & $script:Write $f 'az-06-resources-by-type' @()
+        $r = & $script:Azure $f
+        $r.facts.subscriptionsWithoutDefenderCspm | Should -Be 1
+        @($r.affected.subscriptionsWithoutDefenderCspm | ForEach-Object { $_.name }) | Should -Be @('Beta (sub-b)')
+        $by = & $script:Judge $f
+        $by['AZ-051'].status | Should -Be 'fail'
+        $by['AZ-004'].status | Should -Be 'pass' -Because 'AZ-004 asks for the plan on one subscription'
+    }
+
+    It 'fails a subscription the plan list does not name, and passes when every enabled subscription has it' {
+        $f = & $script:TwoSubs 'cspm-absent'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Standard'))
+        & $script:Write $f 'az-06-resources-by-type' @()
+        (& $script:Azure $f).facts.subscriptionsWithoutDefenderCspm | Should -Be 1
+        $g = & $script:TwoSubs 'cspm-all'
+        & $script:Write $g 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Standard'), (& $script:Plan 'sub-b' 'CloudPosture' 'Standard'))
+        & $script:Write $g 'az-06-resources-by-type' @()
+        (& $script:Azure $g).facts.subscriptionsWithoutDefenderCspm | Should -Be 0 -Because 'the disabled subscription is not judged'
+        (& $script:Judge $g)['AZ-051'].status | Should -Be 'pass'
+    }
+
+    It 'has no answer on Defender CSPM when a plan row does not say its tier' {
+        $f = & $script:TwoSubs 'cspm-no-tier'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Standard'), @{ SubscriptionId = 'sub-b'; Plan = 'CloudPosture'; Tier = $null; SubPlan = $null })
+        & $script:Write $f 'az-06-resources-by-type' @()
+        (& $script:Azure $f).facts.subscriptionsWithoutDefenderCspm | Should -BeNullOrEmpty
+        (& $script:Judge $f)['AZ-051'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'is not applicable on Defender CSPM when the plan list is there and no subscription is enabled' {
+        $f = & $script:Folder 'cspm-none-enabled'
+        & $script:Write $f 'az-01-subscriptions' @(@{ SubscriptionId = 'sub-c'; Name = 'Gone'; State = 'Disabled'; AtTenantRoot = $false; DetailRead = $false; DetailError = $null })
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-c' 'CloudPosture' 'Free'))
+        & $script:Write $f 'az-06-resources-by-type' @()
+        (& $script:Azure $f).notApplicable['AZ-051'] | Should -Be 'No enabled subscription.'
+        (& $script:Judge $f)['AZ-051'].status | Should -Be 'notApplicable' -Because 'no subscription without the plan, out of none, is not a pass'
+    }
+
+    It 'fails a subscription that holds an Azure OpenAI or AI Services account without Defender for AI Services, and only that one' {
+        $f = & $script:TwoSubs 'ai-gap'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'), (& $script:Plan 'sub-b' 'AI' 'Free'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 2 }, @{ SubscriptionId = 'sub-b'; Kind = 'SpeechServices'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.facts.defenderAiGaps | Should -Be 1
+        @($r.affected.defenderAiGaps | ForEach-Object { $_.name }) | Should -Be @('Alpha (sub-a)')
+        $r.affected.defenderAiGaps[0].detail | Should -Be '2 Azure OpenAI or AI Services accounts, and Defender for AI Services is Free'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'fail'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'pass' -Because 'the Speech account in sub-b is not a kind the plan is asked for'
+    }
+
+    It 'is not applicable where only other kinds of Azure AI account exist, or none' {
+        $f = & $script:TwoSubs 'ai-speech-only'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'SpeechServices'; Count = 1 }, @{ SubscriptionId = 'sub-a'; Kind = 'TextTranslation'; Count = 1 }, @{ SubscriptionId = 'sub-b'; Kind = 'FormRecognizer'; Count = 1 })
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'notApplicable' -Because 'Microsoft''s test counts only the OpenAI and AIServices kinds'
+        $g = & $script:TwoSubs 'ai-none'
+        & $script:Write $g 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'))
+        & $script:Write $g 'az-06-ai-accounts-by-kind' @()
+        (& $script:Judge $g)['AZ-052'].status | Should -Be 'notApplicable' -Because 'none of something is not a pass'
+    }
+
+    It 'has no answer on Defender for AI Services without the count by kind, or when a row does not say its kind' {
+        $f = & $script:TwoSubs 'ai-old-evidence'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'))
+        & $script:Write $f 'az-06-resources-by-type' @(@{ SubscriptionId = 'sub-a'; Type = 'microsoft.cognitiveservices/accounts'; Count = 1 })
+        (& $script:Azure $f).facts.defenderAiGaps | Should -BeNullOrEmpty -Because 'a collection from before the count by kind cannot say which kind the account is'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'notEvaluated'
+        $g = & $script:TwoSubs 'ai-no-kind'
+        & $script:Write $g 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $g 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-b'; Kind = $null; Count = 1 })
+        (& $script:Azure $g).facts.defenderAiGaps | Should -BeNullOrEmpty
+        (& $script:Judge $g)['AZ-052'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'has no answer on Defender for AI Services when a subscription that is not Enabled holds an Azure OpenAI account, naming it and its state' {
+        $f = & $script:TwoSubs 'ai-disabled-sub'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-c'; Kind = 'OpenAI'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.facts.defenderAiGaps | Should -Be 0 -Because 'Gone is not judged as missing the plan'
+        $r.notEvaluated['AZ-052'] | Should -Match 'Gone \(sub-c\), Disabled' -Because 'Microsoft''s test 61022 counts subscriptions that are not Enabled, and their plans are not read'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'notEvaluated' -Because 'a pass on the Enabled subscriptions alone would claim more than was read'
+    }
+
+    It 'still fails a gap on an Enabled subscription when one that is not Enabled holds an AI Services account, and says so' {
+        $f = & $script:TwoSubs 'ai-disabled-sub-gap'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-c'; Kind = 'AIServices'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.notes['AZ-052'] | Should -Match 'Gone \(sub-c\), Disabled'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer on Defender for AI Services when an Azure OpenAI account is in a subscription the list does not name' {
+        $f = & $script:TwoSubs 'ai-unlisted-sub'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-x'; Kind = 'OpenAI'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.notEvaluated['AZ-052'] | Should -Match 'sub-x, not in az-01-subscriptions' -Because 'a subscription whose state is not known is treated as one that is not Enabled, whose plans are not read'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'says a subscription''s state was not given when its row gives an empty one' {
+        # A row with no State at all stops every Azure check (the provider has no answer); an empty one reaches here.
+        $f = & $script:Folder 'ai-no-state'
+        & $script:Write $f 'az-01-subscriptions' @(
+            @{ SubscriptionId = 'sub-a'; Name = 'Alpha'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null }
+            @{ SubscriptionId = 'sub-n'; Name = 'Nameless'; State = ''; AtTenantRoot = $false; DetailRead = $false; DetailError = $null })
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-n'; Kind = 'OpenAI'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.notEvaluated['AZ-052'] | Should -Match 'Nameless \(sub-n\), state not given'
+        $r.notEvaluated['AZ-052'] | Should -Not -Match 'Nameless \(sub-n\), ?[.;]'
+    }
+
+    It 'does not hold back an answer for another kind of AI account in a subscription that is not Enabled' {
+        $f = & $script:TwoSubs 'ai-disabled-sub-speech'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-c'; Kind = 'SpeechServices'; Count = 1 })
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'pass'
+    }
+}
+
+Describe 'AZ-051 and AZ-052 judge only the subscriptions that were read' {
+    BeforeAll {
+        # Alpha was read; Beta is enabled and its per-subscription reads were refused.
+        $script:OneRead = {
+            param([string] $Name)
+            $f = & $script:Folder $Name
+            & $script:Write $f 'az-01-subscriptions' @(
+                @{ SubscriptionId = 'sub-a'; Name = 'Alpha'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null }
+                @{ SubscriptionId = 'sub-b'; Name = 'Beta'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $false; DetailError = 'Forbidden' })
+            & $script:Write $f 'az-06-resources-by-type' @()
+            $f
+        }
+        $script:Plan = { param([string] $Sub, [string] $Plan, [string] $Tier) @{ SubscriptionId = $Sub; Plan = $Plan; Tier = $Tier; SubPlan = $null } }
+    }
+
+    It 'has no answer on Defender CSPM when the subscription read is sound and another was not read' {
+        $f = & $script:OneRead 'cspm-refused-sound'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Standard'))
+        $r = & $script:Azure $f
+        $r.facts.subscriptionsWithoutDefenderCspm | Should -Be 0 -Because 'Beta is not judged as missing the plan'
+        $r.notEvaluated['AZ-051'] | Should -Match 'the other 1 were not read'
+        (& $script:Judge $f)['AZ-051'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'fails Defender CSPM on the subscription read, lists only that one and says how many were judged' {
+        $f = & $script:OneRead 'cspm-refused-gap'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'CloudPosture' 'Free'))
+        $r = & $script:Azure $f
+        @($r.affected.subscriptionsWithoutDefenderCspm | ForEach-Object { $_.name }) | Should -Be @('Alpha (sub-a)')
+        $r.notes['AZ-051'] | Should -Match '^Judged on 1 of 2 subscriptions'
+        (& $script:Judge $f)['AZ-051'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer on Defender for AI Services when the subscription read is sound and another was not read' {
+        $f = & $script:OneRead 'ai-refused-sound'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Standard'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'OpenAI'; Count = 1 }, @{ SubscriptionId = 'sub-b'; Kind = 'OpenAI'; Count = 1 })
+        $r = & $script:Azure $f
+        $r.facts.defenderAiGaps | Should -Be 0 -Because 'Beta is not judged as missing the plan'
+        $r.notEvaluated['AZ-052'] | Should -Match 'the other 1 were not read'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'fails Defender for AI Services on the subscription read, lists only that one and says how many were judged' {
+        $f = & $script:OneRead 'ai-refused-gap'
+        & $script:Write $f 'az-02-defender-pricings' @((& $script:Plan 'sub-a' 'AI' 'Free'))
+        & $script:Write $f 'az-06-ai-accounts-by-kind' @(@{ SubscriptionId = 'sub-a'; Kind = 'AIServices'; Count = 1 }, @{ SubscriptionId = 'sub-b'; Kind = 'OpenAI'; Count = 1 })
+        $r = & $script:Azure $f
+        @($r.affected.defenderAiGaps | ForEach-Object { $_.name }) | Should -Be @('Alpha (sub-a)')
+        $r.notes['AZ-052'] | Should -Match '^Judged on 1 of 2 subscriptions'
+        (& $script:Judge $f)['AZ-052'].status | Should -Be 'fail'
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "item": "24870",
+  "breaks": "The macOS Wi-Fi profile is saved as WPA2 Enterprise, which Microsoft's test does not count for macOS: it asks for WPA Enterprise.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [
+        {
+          "PolicyId": "wifi-mac",
+          "Setting": "wiFiSecurityType"
+        },
+        "Value"
+      ],
+      "set": "wpa2Enterprise"
+    }
+  ]
+}

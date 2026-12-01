@@ -1,0 +1,16 @@
+{
+  "item": "24545",
+  "breaks": "The compliance policy for fully managed Android is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policies.json",
+      "path": [
+        {
+          "Id": "cp-and"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

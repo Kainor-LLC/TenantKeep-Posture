@@ -813,6 +813,44 @@
       "deepLink": "https://admin.exchange.microsoft.com/#/mailboxes",
       "narrative": "A full mailbox stops mail arriving and sends people deleting things they may need. Auto-expanding archiving, included with Exchange Online Plan 2 and Exchange Online Archiving, adds archive space as it fills, so mailbox size stops being a problem anyone has to manage.",
       "frameworks": {}
+    },
+    {
+      "id": "UX-025",
+      "domain": "experience",
+      "title": "The Company Portal shows the organisation's name or privacy statement",
+      "severityDefault": "Low",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-branding.json"
+      ],
+      "pass": "facts.intuneBrandingCustomised",
+      "remediation": [
+        "In Intune, Tenant administration, Customization, edit the default policy.",
+        "Set the organization name, and the link to the organisation's privacy statement.",
+        "Add the logo, and the IT contact and support website people should use."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "People see their organisation's name and support details in the Company Portal when they enrol a device or install an app."
+      },
+      "learn": "https://learn.microsoft.com/intune/app-management/configuration/configure-company-portal",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/companyPortalBranding",
+      "narrative": "The Company Portal is where people enrol their devices and install work apps. With the organisation's name, its privacy statement and who to contact, people know whose portal it is and who to ask when enrolment stops. The default branding profile has neither the organisation name nor a privacy statement link, and there is no other profile.",
+      "frameworks": {},
+      "references": {
+        "maester": [
+          "MT.1101"
+        ]
+      }
     }
   ]
 }

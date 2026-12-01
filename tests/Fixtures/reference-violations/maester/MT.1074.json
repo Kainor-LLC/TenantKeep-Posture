@@ -1,0 +1,38 @@
+{
+  "item": "MT.1074",
+  "breaks": "Without Defender for Office 365 Plan 2 Maester reads the mailboxes: the subscription loses its Plan 2 service plan, and the Reception shared mailbox has its primary address on the onmicrosoft.com domain.",
+  "edits": [
+    {
+      "file": "evidence/01-subscribed-skus.json",
+      "path": [
+        {
+          "skuPartNumber": "ENTERPRISEPREMIUM"
+        },
+        "servicePlans",
+        {
+          "servicePlanName": "THREAT_INTELLIGENCE"
+        }
+      ],
+      "remove": true
+    },
+    {
+      "file": "evidence/exo-09-mailboxes-summary.json",
+      "path": [
+        "OnMicrosoftPrimary"
+      ],
+      "set": 1
+    },
+    {
+      "file": "evidence/exo-09-mailboxes-summary.json",
+      "path": [
+        "OnMicrosoftPrimaryListed"
+      ],
+      "set": [
+        {
+          "PrimarySmtpAddress": "reception@fernquilldemo.onmicrosoft.com",
+          "RecipientTypeDetails": "SharedMailbox"
+        }
+      ]
+    }
+  ]
+}

@@ -96,3 +96,54 @@ function Get-PostureLicenseToken {
     }
     return @($tokens | Sort-Object)
 }
+
+function Get-PostureMaesterLicence {
+    <#
+    .SYNOPSIS
+        Two licence answers read from the subscribed SKUs the way Maester 2.3.0 reads them (Get-MtLicenseInformation),
+        for the checks that must judge exactly the tenants Maester's tests judge.
+    .DESCRIPTION
+        Only a SKU whose capabilityStatus is Enabled counts, as in Maester. mdoPlan2 is true when such a SKU, or one
+        of its service plans, has the id of Defender for Office 365 Plan 2 (THREAT_INTELLIGENCE, or its Government
+        plan). exchangeLicences adds up prepaidUnits.enabled of each such SKU that holds an Exchange Online service
+        plan, each SKU counted once; Maester counts trials too, so this does as well, though Microsoft speaks of
+        non-trial licences for delicensing resiliency.
+        A row that does not say what an answer needs makes that answer unknown ($null), never "no" or zero: a row
+        without capabilityStatus or servicePlans leaves both unknown (unless Plan 2 is already seen on another row),
+        and an enabled Exchange row without prepaidUnits.enabled leaves the count unknown. unknown says why.
+    .PARAMETER Sku
+        The rows of 01-subscribed-skus.json, as Graph returned them (skuId, capabilityStatus, prepaidUnits,
+        servicePlans[].servicePlanId).
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter()] [AllowEmptyCollection()] [object[]] $Sku = @())
+
+    $ErrorActionPreference = 'Stop'
+    $mdoPlan2 = @('8e0c0a52-6a6c-4d40-8370-dd62790dcd70', '900018f1-0cdb-4ecb-94d4-90281760fdc6')
+    $exchange = @('efb87545-963c-4e0d-99df-69c6916d9eb0', '9aaf7827-d63c-4b61-89c3-182f06f82e5c', '8c3069c0-ccdb-44be-ab77-986203a67df2', 'e9b4930a-925f-45e2-ac2a-3f7788ca6fdd', '4a82b400-a79f-41a4-b4e2-e94f5787b113', '1126bef5-da20-4f07-b45e-ad25d2581aa8', '90b5e015-709a-4b8b-b08e-3200f994494c', '176a09a6-7ec5-4039-ac02-b2791c6ba793')
+    $plan2 = $false; $count = [long]0; $plan2Unknown = $null; $countUnknown = $null
+    foreach ($s in @($Sku | Where-Object { $null -ne $_ })) {
+        $name = [string](Get-PostureValue $s 'skuPartNumber'); if (-not $name) { $name = 'a subscription' }
+        if (-not (Test-PostureValuePresent $s 'capabilityStatus') -or -not [string](Get-PostureValue $s 'capabilityStatus')) {
+            $why = "$name does not say its state (capabilityStatus)"; if (-not $plan2Unknown) { $plan2Unknown = $why }; if (-not $countUnknown) { $countUnknown = $why }; continue
+        }
+        if ([string](Get-PostureValue $s 'capabilityStatus') -ne 'Enabled') { continue }
+        if (([string](Get-PostureValue $s 'skuId')).ToLowerInvariant() -in $mdoPlan2) { $plan2 = $true }
+        if (-not (Test-PostureValuePresent $s 'servicePlans')) {
+            $why = "$name does not list its service plans (servicePlans)"; if (-not $plan2Unknown) { $plan2Unknown = $why }; if (-not $countUnknown) { $countUnknown = $why }; continue
+        }
+        $plans = @(@(Get-PostureValue $s 'servicePlans') | Where-Object { $_ } | ForEach-Object { ([string](Get-PostureValue $_ 'servicePlanId')).ToLowerInvariant() })
+        if (@($plans | Where-Object { $_ -in $mdoPlan2 }).Count -gt 0) { $plan2 = $true }
+        if (@($plans | Where-Object { $_ -in $exchange }).Count -gt 0) {
+            $enabled = Get-PostureValue $s 'prepaidUnits.enabled'
+            if ($null -eq $enabled -or "$enabled" -eq '') { if (-not $countUnknown) { $countUnknown = "$name does not say how many licences it holds (prepaidUnits.enabled)" } }
+            elseif ([long]$enabled -gt 0) { $count += [long]$enabled }
+        }
+    }
+    return @{
+        mdoPlan2 = $(if ($plan2) { $true } elseif ($plan2Unknown) { $null } else { $false })
+        exchangeLicences = $(if ($countUnknown) { $null } else { $count })
+        unknown = @{ mdoPlan2 = $(if ($plan2) { $null } else { $plan2Unknown }); exchangeLicences = $countUnknown }
+    }
+}

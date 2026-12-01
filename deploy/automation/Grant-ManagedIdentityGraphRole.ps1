@@ -38,6 +38,12 @@
     Needs a delegated Graph session with AppRoleAssignment.ReadWrite.All and Application.Read.All; -IncludePosture also
     RoleManagement.ReadWrite.Directory for the Global Reader assignment, and -IncludePowerBI Group.ReadWrite.All.
 
+    The Graph roles added on 2026-11-29 (Defender alerts, directory recommendations, PIM alerts, provisioning,
+    Defender for Identity sensors, usage reports and report settings, risky service principals, custom security
+    attributes) take effect when the script is run again with -IncludePosture. The Teams app settings have no
+    application read (Microsoft's page for GET /teamwork/teamsAppSettings lists none), so no role is granted for them
+    and the scheduled run does not read them.
+
     It only grants. A role an earlier version granted and this one no longer names (Group.Read.All and
     Organization.Read.All, before 2026-11-24) stays on the identity until an administrator removes it.
 .PARAMETER TenantId
@@ -92,7 +98,18 @@ $postureGraphRoles = @(
     'DeviceManagementRBAC.Read.All', 'SecurityIdentitiesHealth.Read.All', 'ServiceHealth.Read.All', 'ServiceMessage.Read.All', 'Domain-InternalFederation.Read.All',
     # Agent identities, the blueprints they are made from and the blueprints' service principals: Microsoft lists
     # each only with a permission of its own.
-    'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All'
+    'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All',
+    # Approved on 2026-11-29 for the collectors to come: Defender alerts, directory recommendations, PIM alerts,
+    # provisioning, Defender for Identity sensors, usage reports and report settings, risky service principals and
+    # custom security attributes. Microsoft lists an application version of each, and its beta pages "List
+    # recommendations" and "List alerts" list the application permission for directory recommendations and PIM
+    # alerts. TeamworkAppSettings.Read.All, the Teams app settings read on the TenantKeep app, is not here: the
+    # application permission of that name exists, but Microsoft's page for GET /teamwork/teamsAppSettings does not
+    # accept it (application: not supported), so granting it would not let the scheduled run read those settings and
+    # its checks say not evaluated there.
+    'SecurityAlert.Read.All', 'DirectoryRecommendations.Read.All', 'RoleManagementAlert.Read.Directory', 'Synchronization.Read.All',
+    'SecurityIdentitiesSensors.Read.All', 'Reports.Read.All', 'ReportSettings.Read.All', 'IdentityRiskyServicePrincipal.Read.All',
+    'CustomSecAttributeAssignment.Read.All'
 )
 if ($IncludePosture) { $roles += $postureGraphRoles }
 

@@ -1,0 +1,14 @@
+{
+  "item": "35012",
+  "breaks": "No label is scoped to both sites and Microsoft 365 groups: the two container labels are scoped to sites alone.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-sensitivity-labels.json",
+      "path": [
+        "*",
+        "ContentType"
+      ],
+      "set": "File, Email, Site"
+    }
+  ]
+}

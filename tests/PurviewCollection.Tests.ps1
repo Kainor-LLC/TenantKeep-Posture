@@ -51,7 +51,11 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $csvRow = @(Import-Csv -LiteralPath (Join-Path $script:Folder 'pv-02-dlp-rules.csv'))[0]
             $csvRow.Name | Should -Be 'Block CC external'
             $csvRow.SensitiveInformationTypes | Should -Be 'Credit Card Number (50842eb7-edc8-4019-85dd-5a5c1f2bb085)' -Because 'the CSV is for people to open; a type name of a .NET class tells them nothing'
-            $csvRow.NotifyUser | Should -Be 'LastModifier'
+            $csvRow.NotifyUser | Should -Be 'SiteAdmin; LastModifier' -Because 'a list with two values is its values, not System.Object[]'
+            @(& $script:Read 'pv-02-dlp-rules')[0].NotifyUser | Should -Be @('SiteAdmin', 'LastModifier') -Because 'the JSON keeps the list'
+            $policy = @(Import-Csv -LiteralPath (Join-Path $script:Folder 'pv-02-dlp-policies.csv'))[0]
+            $policy.ExchangeLocation | Should -Be 'All'
+            (Get-Content -Raw -LiteralPath (Join-Path $script:Folder 'pv-02-dlp-policies.csv')) | Should -Not -Match 'System\.Object\[\]'
             $csvRow.BlockAccess | Should -Be 'True'
             # The JSON beside it keeps the list of name and id that PV-014 reads.
             @(& $script:Read 'pv-02-dlp-rules')[0].SensitiveInformationTypes[0].Id | Should -Be '50842eb7-edc8-4019-85dd-5a5c1f2bb085'
@@ -75,6 +79,11 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $by['PV-009'].status | Should -Be 'pass' -Because 'the label policy gives an email the label of its attachment'
             $by['PV-014'].status | Should -Be 'fail' -Because 'the one blocking rule looks for credit card numbers, not ITINs or Social Security numbers'
             @($by['PV-014'].affected | ForEach-Object { $_.name }) | Should -Be @('U.S. Individual Taxpayer Identification Number (ITIN)', 'U.S. Social Security Number (SSN)')
+            $by['PV-015'].status | Should -Be 'pass' -Because 'the policy for everyone publishes two labels'
+            $by['PV-016'].status | Should -Be 'pass' -Because 'the policy makes a label mandatory'
+            $by['PV-017'].status | Should -Be 'fail' -Because 'the policy sets no default label'
+            $by['PV-018'].status | Should -Be 'fail' -Because 'the policy does not ask why a label is lowered'
+            $by['PV-019'].status | Should -Be 'notEvaluated' -Because 'the SharePoint settings were not collected here'
         }
 
         It 'does not fail audit retention it could not read' {
@@ -132,3 +141,93 @@ Describe 'PV-009: an email takes the sensitivity label of its attachment' {
     }
 }
 
+
+Describe 'The label policy settings and container labels Microsoft''s Zero Trust Assessment asks for' {
+    # PV-004 (35012), PV-015 (35015), PV-016 (35016), PV-017 (35017), PV-018 (35018) and PV-019 (35005), judged from
+    # what a collection already saves.
+    BeforeAll {
+        $script:Pv = {
+            param([object[]] $Policies, [object[]] $Labels, $Spo = @{ EnableAIPIntegration = $true })
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            if (-not $Labels) { $Labels = @(@{ DisplayName = 'General'; Name = 'l1'; Guid = 'g1'; Priority = 0; ContentType = 'File, Email, Site, UnifiedGroup'; ParentId = $null; Disabled = $false; EncryptionEnabled = $false; SiteAndGroupProtectionEnabled = $true; Settings = @() }) }
+            ConvertTo-Json -InputObject @($Labels) -Depth 5 | Set-Content (Join-Path $dir 'pv-01-sensitivity-labels.json')
+            $saved = @($Policies | ForEach-Object {
+                    $row = [ordered]@{ Name = $_.Name; Enabled = $_.Enabled; Mode = 'Enforce'; Labels = $(if ($_.ContainsKey('Labels')) { $_.Labels } else { @('l1') }); ExchangeLocation = $(if ($_.ContainsKey('ExchangeLocation')) { $_.ExchangeLocation } else { @('All') }); ModernGroupLocation = @() }
+                    if ($_.ContainsKey('Settings')) { $row['Settings'] = $_.Settings }
+                    if ($_.ContainsKey('Drop')) { foreach ($d in $_.Drop) { $row.Remove($d) } }
+                    $row
+                })
+            ConvertTo-Json -InputObject $saved -Depth 5 | Set-Content (Join-Path $dir 'pv-01-label-policies.json')
+            if ($null -ne $Spo) { ConvertTo-Json -InputObject $Spo | Set-Content (Join-Path $dir 'spo-tenant-settings.json') }
+            '{ "Total": 10, "Labeled": 3 }' | Set-Content (Join-Path $dir 'spo-sites-summary.json')
+            '{ "version": 1, "licenses": ["E5"] }' | Set-Content (Join-Path $dir 'profile.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain purview -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+            $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
+            $by
+        }
+        $script:Everyone = @{ Name = 'Everyone'; Enabled = $true; Settings = @('[mandatory, true]', '[defaultlabelid, b7a3c0de-0000-4000-8000-000000000001]', '[requiredowngradejustification, true]') }
+    }
+
+    It 'passes a tenant with a policy that asks for a label, sets a default and asks why a label is lowered' {
+        $by = & $script:Pv @($script:Everyone)
+        foreach ($id in 'PV-004', 'PV-015', 'PV-016', 'PV-017', 'PV-018', 'PV-019') { $by[$id].status | Should -Be 'pass' -Because "$id $($by[$id].reason)" }
+    }
+
+    It 'PV-004 counts a container label only when it applies to both sites and Microsoft 365 groups (35012)' {
+        $siteOnly = @{ DisplayName = 'Sites'; Name = 'l1'; Guid = 'g1'; Priority = 0; ContentType = 'File, Email, Site'; ParentId = $null; Disabled = $false; EncryptionEnabled = $false; SiteAndGroupProtectionEnabled = $true; Settings = @('[siteandgroupprotectionenabled, true]') }
+        (& $script:Pv @($script:Everyone) @($siteOnly))['PV-004'].status | Should -Be 'fail' -Because 'Microsoft''s test asks for Site and UnifiedGroup in the label''s scope, whatever its protection settings say'
+        $noType = $siteOnly.Clone(); $noType.Remove('ContentType')
+        (& $script:Pv @($script:Everyone) @($noType))['PV-004'].status | Should -Be 'notEvaluated' -Because 'a label that does not say its scope has no answer'
+    }
+
+    It 'PV-015 fails more than 25 labels published to everyone, each counted once (35015)' {
+        $many = @(1..26 | ForEach-Object { "label$_" })
+        $r = (& $script:Pv @($script:Everyone + @{ Labels = $many }))['PV-015']
+        $r.status | Should -Be 'fail'
+        (& $script:Pv @(($script:Everyone + @{ Labels = $many[0..12] }), @{ Name = 'Second'; Enabled = $true; Settings = @(); Labels = $many[0..24] }))['PV-015'].status | Should -Be 'pass' -Because 'a label in two policies for everyone is one label'
+        (& $script:Pv @(($script:Everyone + @{ Labels = $many[0..12] }), @{ Name = 'Pilot'; Enabled = $true; Settings = @(); Labels = $many; ExchangeLocation = @('pilot@contoso.example') }))['PV-015'].status | Should -Be 'pass' -Because 'a policy for named people is not published to everyone'
+        (& $script:Pv @(($script:Everyone + @{ Labels = $many[0..12] }), @{ Name = 'Off'; Enabled = $false; Settings = @(); Labels = $many }))['PV-015'].status | Should -Be 'pass' -Because 'a policy that is off publishes nothing'
+        (& $script:Pv @(($script:Everyone + @{ Labels = $many[0..2] }), @{ Name = 'Unknown'; Enabled = $true; Settings = @(); Labels = $many; ExchangeLocation = @('x@contoso.example'); Drop = @('ModernGroupLocation') }))['PV-015'].status | Should -Be 'notEvaluated' -Because 'a policy that does not say where it is published could be for everyone'
+        (& $script:Pv @(($script:Everyone + @{ Labels = $many }), @{ Name = 'Unknown'; Enabled = $true; Settings = @(); Labels = $many; ExchangeLocation = @('x@contoso.example'); Drop = @('ModernGroupLocation') }))['PV-015'].status | Should -Be 'fail' -Because 'the policies known to be for everyone are already over the limit'
+    }
+
+    It 'PV-015 counts two label names that differ only by case as two labels, as Microsoft''s test does (35015)' {
+        # 25 distinct names, then 'LABEL1' beside 'label1': Select-Object -Unique in the test is case-sensitive.
+        $cased = @(@(1..25 | ForEach-Object { "label$_" }) + 'LABEL1')
+        $r = (& $script:Pv @($script:Everyone + @{ Labels = $cased }))['PV-015']
+        $r.status | Should -Be 'fail' -Because "26 names that differ by case are 26 labels to Microsoft's test ($($r.reason))"
+    }
+
+    It 'PV-016 asks for mandatory labeling in an enabled policy, and Outlook''s exemption takes email out (35016)' {
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[mandatory, false]') }))['PV-016'].status | Should -Be 'fail'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[mandatory, true]', '[disablemandatoryinoutlook, true]') }))['PV-016'].status | Should -Be 'fail' -Because 'mandatory for email that Outlook is told to skip is not mandatory'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[SiteAndGroupMandatory, True]') }))['PV-016'].status | Should -Be 'pass'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[powerbimandatory, true]') }))['PV-016'].status | Should -Be 'pass'
+        (& $script:Pv @(@{ Name = 'Off'; Enabled = $false; Settings = @('[mandatory, true]') }, @{ Name = 'On'; Enabled = $true; Settings = @() }))['PV-016'].status | Should -Be 'fail' -Because 'only enabled policies count'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true }))['PV-016'].status | Should -Be 'notEvaluated' -Because 'a collection that did not save the settings has no answer'
+    }
+
+    It 'PV-017 asks for a default label given by its id (35017)' {
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[defaultlabelid, None]') }))['PV-017'].status | Should -Be 'fail' -Because 'None is no label'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[outlookdefaultlabel, b7a3c0de-0000-4000-8000-000000000001]') }))['PV-017'].status | Should -Be 'pass'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[siteandgroupdefaultlabelid, b7a3c0de-0000-4000-8000-000000000001]') }))['PV-017'].status | Should -Be 'pass'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @() }))['PV-017'].status | Should -Be 'fail'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true }))['PV-017'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'PV-018 asks for a justification to lower a label (35018)' {
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true; Settings = @('[requiredowngradejustification, false]') }))['PV-018'].status | Should -Be 'fail'
+        (& $script:Pv @(@{ Name = 'Pilot'; Enabled = $true; Settings = @(); ExchangeLocation = @('pilot@contoso.example') }, @{ Name = 'Everyone'; Enabled = $true; Settings = @('[RequireDowngradeJustification, True]') }))['PV-018'].status | Should -Be 'pass'
+        (& $script:Pv @(@{ Name = 'Everyone'; Enabled = $true }))['PV-018'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'PV-019 asks for sensitivity labels turned on for SharePoint and OneDrive files (35005)' {
+        (& $script:Pv @($script:Everyone) -Spo @{ EnableAIPIntegration = $false })['PV-019'].status | Should -Be 'fail'
+        (& $script:Pv @($script:Everyone) -Spo @{ SharingCapability = 'Disabled' })['PV-019'].status | Should -Be 'notEvaluated' -Because 'settings that do not carry the switch have no answer'
+        $r = (& $script:Pv @($script:Everyone) -Spo $null)['PV-019']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'spo-tenant-settings'
+    }
+}

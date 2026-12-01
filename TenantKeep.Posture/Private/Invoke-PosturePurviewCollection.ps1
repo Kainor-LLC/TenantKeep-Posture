@@ -17,7 +17,10 @@ function Invoke-PosturePurviewCollection {
 
     $ErrorActionPreference = 'Stop'
     $files = [System.Collections.Generic.List[string]]::new()
-    $save = { param($Data, [string] $Name, [bool] $Csv = $false) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data -AsArray -Csv:$Csv)) }
+    # The CSV beside a file is for people. A column whose values are a list of dictionaries is written through the
+    # converter named for it here; every other cell as Write-PostureEvidence writes it. The JSON keeps the list.
+    $csvCells = @{ 'pv-02-dlp-rules' = @{ SensitiveInformationTypes = { param($Value) ConvertTo-PostureDlpTypeText -Type $Value } } }
+    $save = { param($Data, [string] $Name, [bool] $Csv = $false) $cells = $(if ($csvCells.ContainsKey($Name)) { $csvCells[$Name] } else { @{} }); $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data -AsArray -Csv:$Csv -CsvCell $cells)) }
     $exo = { param([string] $Name, [hashtable] $Params = @{}) @(Invoke-PostureExoCommand -Name $Name -Parameters $Params) }
     $flat = { param($Objects, [string[]] $Props) @($Objects | Where-Object { $_ } | ForEach-Object { if ($Props) { $_ | ConvertTo-PostureFlatObject -Property $Props } else { $_ | ConvertTo-PostureFlatObject } }) }
 
@@ -27,8 +30,8 @@ function Invoke-PosturePurviewCollection {
         ('Auto-labeling policies', 'Get-AutoSensitivityLabelPolicy', @{}, 'pv-01-autolabel-policies', $false, @('Name', 'Enabled', 'Mode', 'ApplySensitivityLabel', 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'WhenChanged')),
         ('DLP policies', 'Get-DlpCompliancePolicy', @{}, 'pv-02-dlp-policies', $true, @('Name', 'Enabled', 'Mode', 'Priority', 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation', 'Locations', 'EnforcementPlanes', 'WhenCreated', 'WhenChanged')),
         # What a rule looks for comes in the same response: SensitiveInformationTypes, by name and id (PV-014).
-        # The CSV beside it is for people, so the list of types goes in as one line of text (ConvertTo-PostureDlpTypeText).
-        ('DLP rules', 'Get-DlpComplianceRule', @{}, 'pv-02-dlp-rules', $true, @('Name', 'ParentPolicyName', 'Disabled', 'Priority', 'ReportSeverityLevel', 'BlockAccess', 'BlockAccessScope', 'NotifyUser', 'Mode', 'IsAdvancedRule'), { param($Object, $Row) $Row['SensitiveInformationTypes'] = ConvertTo-PostureDlpSensitiveType -Rule $Object }, @{ SensitiveInformationTypes = { param($Value) ConvertTo-PostureDlpTypeText -Type $Value } }),
+        # The CSV beside it is for people, so the list of types goes in as one line of text ($csvCells above).
+        ('DLP rules', 'Get-DlpComplianceRule', @{}, 'pv-02-dlp-rules', $true, @('Name', 'ParentPolicyName', 'Disabled', 'Priority', 'ReportSeverityLevel', 'BlockAccess', 'BlockAccessScope', 'NotifyUser', 'Mode', 'IsAdvancedRule'), { param($Object, $Row) $Row['SensitiveInformationTypes'] = ConvertTo-PostureDlpSensitiveType -Rule $Object }),
         ('Retention policies', 'Get-RetentionCompliancePolicy', @{ DistributionDetail = $true }, 'pv-03-retention-policies', $false, @('Name', 'Enabled', 'Mode', 'Workload', 'DistributionStatus', 'RestrictiveRetention', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsChatLocation', 'TeamsChannelLocation', 'WhenChanged')),
         ('Retention rules', 'Get-RetentionComplianceRule', @{}, 'pv-03-retention-rules', $true, @('Name', 'Policy', 'RetentionDuration', 'RetentionComplianceAction', 'ExpirationDateOption', 'Disabled')),
         ('Retention labels', 'Get-ComplianceTag', @{}, 'pv-03-retention-labels', $true, @('Name', 'RetentionAction', 'RetentionDuration', 'RetentionType', 'IsRecordLabel', 'IsRegulatoryRecord')),
@@ -40,43 +43,15 @@ function Invoke-PosturePurviewCollection {
         ('Alert policies', 'Get-ProtectionAlert', @{}, 'pv-07-alert-policies', $true, @('Name', 'Disabled', 'Severity', 'Category', 'ThreatType', 'IsSystemRule', 'NotifyUser', 'NotificationEnabled')),
         ('Purview role groups', 'Get-RoleGroup', @{}, 'pv-08-role-groups', $false, @('Name', 'Members', 'Roles'))
     )
-    # The CSV of a step whose rows carry a list of dictionaries, which Export-Csv would write as a .NET type name: the
-    # columns named in $Cells are turned into text, the rest go in as Write-PostureEvidence writes them. Written whole
-    # or not at all, like every evidence file; the JSON beside it keeps the list.
-    $saveCsv = {
-        param($Rows, [string] $Name, [hashtable] $Cells)
-        $csvPath = Join-Path $Folder "$Name.csv"
-        try {
-            $table = @(foreach ($row in $Rows) {
-                    $copy = [ordered]@{}
-                    foreach ($k in $row.get_Keys()) {
-                        $val = $row[$k]
-                        $copy[[string]$k] = $(if ($Cells.ContainsKey([string]$k)) { & $Cells[[string]$k] $val } elseif (Test-PostureNotReturned $val) { $null } elseif ($val -is [datetime] -or $val -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $val } else { $val })
-                    }
-                    [pscustomobject]$copy
-                })
-            if ($table.Count -eq 0) { [System.IO.File]::WriteAllText("$csvPath.part", '', [System.Text.UTF8Encoding]::new($false)) }
-            else { $table | Export-Csv -Path "$csvPath.part" }
-            [System.IO.File]::Move("$csvPath.part", $csvPath, $true)
-        }
-        catch {
-            if (Test-Path -LiteralPath "$csvPath.part") { Remove-Item -LiteralPath "$csvPath.part" -Force }
-            throw
-        }
-        Add-PostureStepFile -Path $csvPath
-    }
 
     foreach ($step in $steps) {
-        # A seventh element adds to each row what a flat projection cannot carry, from the same object; an eighth says
-        # how the CSV writes those columns.
-        $label, $cmd, $params, $name, $csv, $props, $more, $cells = $step
+        # A seventh element adds to each row what a flat projection cannot carry, from the same object.
+        $label, $cmd, $params, $name, $csv, $props, $more = $step
         Invoke-PostureStep -Label $label -Folder $Folder -Script {
             $objects = @(& $exo $cmd $params | Where-Object { $_ })
             $rows = @(& $flat $objects $props)
             if ($more) { for ($i = 0; $i -lt $objects.Count; $i++) { & $more $objects[$i] $rows[$i] } }
-            # The CSV first, as Write-PostureEvidence does: a CSV that cannot be written leaves no JSON behind it.
-            if ($csv -and $cells) { & $saveCsv $rows $name $cells; & $save $rows $name $false }
-            else { & $save $rows $name $csv }
+            & $save $rows $name $csv
         } | Out-Null
     }
 

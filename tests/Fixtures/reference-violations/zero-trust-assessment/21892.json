@@ -1,0 +1,20 @@
+{
+  "item": "21892",
+  "breaks": "The managed device policy covers Office 365, not all resources.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-204"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "Office365"
+      ]
+    }
+  ]
+}

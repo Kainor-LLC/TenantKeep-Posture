@@ -116,7 +116,8 @@ function ConvertTo-PostureCaDiffHtml {
     & $w '</section>'
 
     & $w '<section id="appendix"><h2>Appendix</h2><table class="kv"><tbody>'
-    & $w "<tr><th>Before snapshot</th><td>$(& $h $d.before.path)</td></tr><tr><th>After snapshot</th><td>$(& $h $d.after.path)</td></tr>"
+    # The folders as ~ under the home folder, which names the operator's account, as the Markdown file writes them.
+    & $w "<tr><th>Before snapshot</th><td>$(& $h (ConvertTo-PostureTildePath -Text $d.before.path))</td></tr><tr><th>After snapshot</th><td>$(& $h (ConvertTo-PostureTildePath -Text $d.after.path))</td></tr>"
     & $w "<tr><th>Break-glass accounts</th><td>$(& $h $(if ($r.breakGlass) { $r.breakGlass -join ', ' } else { 'name heuristic (break-glass, emergency)' }))</td></tr>"
     & $w '</tbody></table></section></main>'
     if ($b.footer) { & $w "<footer class=`"doc`">$(& $h $b.footer)</footer>" }

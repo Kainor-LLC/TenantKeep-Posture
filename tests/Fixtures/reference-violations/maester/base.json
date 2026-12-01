@@ -1,5 +1,6 @@
 {
-  "meets": "The demo tenant brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1036, a policy names each account, group and location the other enabled policies leave out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged.",
+  "demo": "hybrid",
+  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1036, a policy names each account, group and location the other enabled policies leave out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain.",
   "edits": [
     {
       "for": "MT.1002",
@@ -111,6 +112,20 @@
         {
           "skuPartNumber": "SPE_E5"
         },
+        "servicePlans",
+        {
+          "servicePlanName": "AAD_PREMIUM_P2"
+        }
+      ],
+      "remove": true
+    },
+    {
+      "for": "MT.1021",
+      "file": "evidence/01-subscribed-skus.json",
+      "path": [
+        {
+          "skuPartNumber": "SPE_E5"
+        },
         "skuPartNumber"
       ],
       "set": "ENTERPRISEPREMIUM"
@@ -170,6 +185,40 @@
       "set": [
         "d29b2b05-8046-44ba-8758-1e26182fcf32"
       ]
+    },
+    {
+      "for": "MT.1083",
+      "file": "evidence/01-subscribed-skus.json",
+      "append": {
+        "id": "5c0e0000-0009-4009-803f-000000000009",
+        "skuId": "6d1f0000-0009-4009-803f-000000000009",
+        "skuPartNumber": "EXCHANGESTANDARD",
+        "appliesTo": "User",
+        "capabilityStatus": "Enabled",
+        "consumedUnits": 5800,
+        "prepaidUnits": {
+          "enabled": 6000,
+          "suspended": 0,
+          "warning": 0,
+          "lockedOut": 0
+        },
+        "servicePlans": [
+          {
+            "servicePlanId": "9aaf7827-d63c-4b61-89c3-182f06f82e5c",
+            "servicePlanName": "EXCHANGE_S_STANDARD",
+            "provisioningStatus": "Success",
+            "appliesTo": "User"
+          }
+        ]
+      }
+    },
+    {
+      "for": "MT.1083",
+      "file": "evidence/exo-01-orgconfig.json",
+      "path": [
+        "DelayedDelicensingEnabledState"
+      ],
+      "set": "Enabled: True"
     }
   ]
 }

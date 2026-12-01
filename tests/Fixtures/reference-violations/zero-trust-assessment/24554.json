@@ -1,0 +1,16 @@
+{
+  "item": "24554",
+  "breaks": "The iOS update policy is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [
+        {
+          "Id": "ios-updates"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

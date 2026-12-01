@@ -50,7 +50,17 @@
         "Domain-InternalFederation.Read.All",
         "AgentIdentity.Read.All",
         "AgentIdentityBlueprint.Read.All",
-        "AgentIdentityBlueprintPrincipal.Read.All"
+        "AgentIdentityBlueprintPrincipal.Read.All",
+        "SecurityAlert.Read.All",
+        "DirectoryRecommendations.Read.All",
+        "RoleManagementAlert.Read.Directory",
+        "Synchronization.Read.All",
+        "TeamworkAppSettings.Read.All",
+        "SecurityIdentitiesSensors.Read.All",
+        "Reports.Read.All",
+        "ReportSettings.Read.All",
+        "IdentityRiskyServicePrincipal.Read.All",
+        "CustomSecAttributeAssignment.Read.All"
       ]
     },
     {
@@ -107,10 +117,9 @@
       "label": "Microsoft Graph",
       "appId": "00000003-0000-0000-c000-000000000000",
       "scopes": [
-        "Sites.Read.All",
-        "Reports.Read.All"
+        "Sites.Read.All"
       ],
-      "reason": "Nothing Posture reads needs them."
+      "reason": "Nothing Posture reads needs it. Reports.Read.All was retired with it on this date and came back on 2026-11-29, for the usage reports and report settings, so it is no longer on this list."
     },
     {
       "date": "2026-11-20",

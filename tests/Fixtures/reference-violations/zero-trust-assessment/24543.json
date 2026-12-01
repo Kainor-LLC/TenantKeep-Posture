@@ -1,0 +1,16 @@
+{
+  "item": "24543",
+  "breaks": "The iOS compliance policy is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policies.json",
+      "path": [
+        {
+          "Id": "cp-ios"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "item": "21786",
+  "breaks": "The token protection policy is for every client app, browsers included, not for mobile apps and desktop clients alone.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-202"
+        },
+        "conditions",
+        "clientAppTypes"
+      ],
+      "set": [
+        "all"
+      ]
+    }
+  ]
+}

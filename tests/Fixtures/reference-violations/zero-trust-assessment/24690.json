@@ -1,0 +1,26 @@
+{
+  "item": "24690",
+  "breaks": "The macOS update profile is assigned to nobody, and no declarative software update policy for macOS is assigned.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [
+        {
+          "Id": "mac-updates"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-mac-upd"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

@@ -73,6 +73,28 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             $cas.SmtpAuthExplicitlyEnabled | Should -Be 1
         }
 
+        It 'writes each mailbox''s primary address and counts those on onmicrosoft.com in a summary, so EM-044 need not read the list' {
+            $rows = @(Import-Csv -LiteralPath (Join-Path $script:Folder 'exo-09-mailboxes.csv'))
+            @($rows | ForEach-Object { $_.PrimarySmtpAddress }) | Should -Contain 'admin3@contoso.onmicrosoft.com'
+            $sum = & $script:Read 'exo-09-mailboxes-summary'
+            @($rows | Where-Object { $_.RecipientTypeDetails -eq 'DiscoveryMailbox' }).Count | Should -Be 1 -Because 'the list itself keeps every mailbox'
+            $sum.Mailboxes | Should -Be 4 -Because 'the discovery mailbox is not counted'
+            $sum.OnMicrosoftPrimary | Should -Be 2 -Because 'a primary address on contoso.mail.onmicrosoft.com is on an onmicrosoft.com domain too, as Maester reads it, and the discovery mailbox on contoso.onmicrosoft.com is left out as Maester leaves it out'
+            $sum.PrimaryNotSaid | Should -Be 0
+            @($sum.OnMicrosoftPrimaryListed | ForEach-Object { $_.PrimarySmtpAddress }) | Should -Be @('admin3@contoso.onmicrosoft.com', 'support@contoso.mail.onmicrosoft.com')
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -Scope Context -ParameterFilter { $Name -eq 'Get-EXOMailbox' -and $Parameters['Properties'] -notcontains 'PrimarySmtpAddress' } -Because 'Get-EXOMailbox returns the primary address in its smallest property set, so it is not asked for again'
+        }
+
+        It 'records the Mailboxes step under a key, so a resume does not keep one an older version finished without the summary' {
+            $done = @(Get-Content (Join-Path $script:Folder 'journal.jsonl')) | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'step' -and $_.state -eq 'done' -and $_.step -eq 'Mailboxes' }
+            @($done).Count | Should -BeGreaterThan 0
+            @($done)[0].key | Should -Be 'with primary address summary' -Because 'Get-PostureKeptStep keeps a step only under the same key, and a step written before the summary has none'
+        }
+
+        It 'reads the delicensing resiliency state with the organisation configuration' {
+            (& $script:Read 'exo-01-orgconfig').DelayedDelicensingEnabledState | Should -Be 'Enabled: False'
+        }
+
         It 'resolves MX, SPF, DMARC, MTA-STS and TLS-RPT for the custom authoritative domains only' {
             $dns = @(& $script:Read 'dns-01-mail-records')
             @($dns | ForEach-Object { $_.Domain }) | Should -Be @('contoso.example', 'legacy.example')

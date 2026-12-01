@@ -1,0 +1,19 @@
+{
+  "item": "21889",
+  "breaks": "Microsoft Authenticator allows push only, so it is never a passwordless sign-in.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "MicrosoftAuthenticator"
+        },
+        "includeTargets",
+        "*",
+        "authenticationMode"
+      ],
+      "set": "push"
+    }
+  ]
+}

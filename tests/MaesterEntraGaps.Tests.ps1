@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
-# Four Maester 2.3.0 tests judged from what every Entra collection already saves, with no new request:
-#   ID-059 (MT.1029): nobody who holds a privileged role has gone without signing in beyond the window;
+# Four checks judged from what every Entra collection already saves, with no new request, three of them for Maester 2.3.0 tests:
+#   ID-059: nobody who holds a privileged role has gone without signing in beyond the window (Maester's MT.1029
+#   stays planned: it reads PIM's alert, whose window the tenant sets);
 #   ID-060 (MT.1021): security defaults on in a tenant without Entra ID P1;
 #   CA-033 (MT.1020): the directory synchronization accounts left out of every enabled policy for all cloud apps;
 #   CA-034 (MT.1036): every object an enabled policy excludes is included by an enabled policy.
@@ -50,6 +51,9 @@ BeforeAll {
         & $script:Write $dir '04-role-holders' @($holders)
         & $script:Write $dir '04-role-holders-summary' @{ Holders = $holders.Count; GroupsNotRead = @($GroupsNotRead); EligibleMembersNotRead = @() }
         & $script:Write $dir '06-users-admins' @($users)
+        # Which roles Entra marks privileged, Microsoft's flags for these four: without the file ID-059 has no answer
+        # unless it finds a stale holder (RoleHolders.Tests.ps1).
+        & $script:Write $dir '04-role-privilege' @(@(@('Global Administrator', $true), @('Exchange Administrator', $false), @('Reports Reader', $false), @('User Administrator', $true)) | ForEach-Object { [ordered]@{ Id = $script:Roles[$_[0]]; DisplayName = $_[0]; IsBuiltIn = $true; IsPrivileged = $_[1] } })
         if ($null -ne $Summary) { & $script:Write $dir '06-users-summary' $Summary }
         $dir
     }
@@ -116,7 +120,7 @@ AfterAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
 }
 
-Describe 'Privileged role holders who no longer sign in (ID-059, MT.1029)' {
+Describe 'Privileged role holders who no longer sign in (ID-059)' {
     It 'passes when every holder of a privileged role signed in within the window, a role that is not privileged left aside' {
         $dir = & $script:Tenant 'stale-pass' $script:Recent
         $f = & $script:Facts $dir

@@ -5,11 +5,13 @@ function Get-PostureEmailFact {
         Fact provider for the email domain (spec 4.10) from the A.2 Exchange Online files: preset policies, anti-phish,
         Safe Links and Attachments, ZAP, quarantine, forwarding, connection filter, SCL bypass rules, Enhanced
         Filtering, DKIM, SPF, DMARC, MTA-STS and TLS-RPT, legacy protocols, shared mailbox sign-in, auditing, attack
-        simulation and ARC.
+        simulation, ARC, internal sender malware notices, modern authentication, delicensing resiliency and mail
+        from the onmicrosoft.com domain.
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
-        Profile read: licenses (E5 or MDE2 make Safe Documents expected).
+        Profile read: licenses (E5 or MDE2 make Safe Documents expected). Also read: 01-subscribed-skus, as Maester
+        reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044 (Defender for Office 365 Plan 2).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -34,7 +36,7 @@ function Get-PostureEmailFact {
     }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}; $reasons = @{}; $notApplicable = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
     $affectedCounts = @{}
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Exchange; check errors.txt)." } }
@@ -178,6 +180,19 @@ function Get-PostureEmailFact {
         $facts.malwarePoliciesWithoutFileFilter = & $either $known $noFilter.Count
         $affected.malwarePoliciesWithoutFileFilter = @($noFilter | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = $(if ((Get-PostureValue $_ 'EnableFileFilter') -ne $true) { 'common attachment filter off' } else { "common attachment filter on, without $(@(& $typesLeftOut $_) -join ', ')" }) } })
     }
+    # EM-041 (Maester ORCA.110): no anti-malware policy tells an internal sender that their message held malware.
+    # Microsoft documents -EnableInternalSenderNotifications on Set-MalwareFilterPolicy for on-premises Exchange only,
+    # and the Defender portal offers only the admin notices, so whether an Exchange Online policy can carry it on, and
+    # how it is turned off there, is not known (verify on a tenant that has one). Every
+    # policy is judged, presets and policies whose rule is off included, because the rules are not collected: stricter
+    # than ORCA, which judges only the policies that apply. A policy that does not carry the setting cannot say.
+    if ($null -eq $mw) { & $missing @('EM-041') 'exo-04-eop-malware' }
+    else {
+        $mwAll = @(& $rows $mw)
+        $notifying = @($mwAll | Where-Object { (Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq $true -or [string](Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq 'True' })
+        $facts.malwarePoliciesNotifyingInternalSenders = & $either (& $carry $mwAll 'EnableInternalSenderNotifications') $notifying.Count
+        $affected.malwarePoliciesNotifyingInternalSenders = @($notifying | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'tells internal senders when their message held malware' } })
+    }
 
     # EM-040: automatic forwarding to outside domains, as the remote domains allow it (CISA's MS.EXO.1.1). The default
     # remote domain (*) speaks for every domain without one of its own; each named one for itself. A tenant always
@@ -308,6 +323,30 @@ function Get-PostureEmailFact {
         $reject = & $v $org 'RejectDirectSend'
         if ($null -eq $reject -or "$reject" -eq '') { $notEvaluated['EM-028'] = 'The organisation configuration in this run does not say whether Direct Send is rejected: it was read before the collector asked for it, or this Exchange environment does not have the setting. Collect Exchange again (Resume-PostureRun -Collector Exchange).' }
         else { $facts.directSendRejected = ($reject -eq $true -or "$reject" -eq 'True') }
+        # EM-042 (Maester MT.1044): modern authentication for Outlook and the other Exchange clients.
+        $oauth = & $v $org 'OAuth2ClientProfileEnabled'
+        $facts.exoModernAuthEnabled = $(if ($null -eq $oauth -or "$oauth" -eq '') { $null } else { $oauth -eq $true -or "$oauth" -eq 'True' })
+    }
+    if ($null -eq $org) { & $missing @('EM-042', 'EM-043') 'exo-01-orgconfig' }
+
+    # The subscriptions, read as Maester reads them (Get-PostureMaesterLicence): EM-043 applies only above 5,000
+    # Exchange licences, and EM-044 reads outbound mail where Defender for Office 365 Plan 2 is held, mailboxes elsewhere.
+    $skuFile = & $load '01-subscribed-skus'
+    $skuNote = $(if ($null -eq $skuFile) { '01-subscribed-skus.json was not collected (Resume-PostureRun -Collector Entra).' } elseif (@(& $rows $skuFile).Count -eq 0) { '01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again (Resume-PostureRun -Collector Entra).' } elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { '01-subscribed-skus.json was read in part (Run Health says why; Resume-PostureRun -Collector Entra).' } else { $null })
+    $held = $(if (-not $skuNote) { Get-PostureMaesterLicence -Sku @(& $rows $skuFile) })
+
+    # EM-043 (Maester MT.1083): delicensing resiliency, which Microsoft offers only above 5,000 licences. The state is
+    # matched the way Maester matches it, "Enabled: True" in the text Exchange gives (verify the text on a tenant
+    # that qualifies: none has been seen).
+    if ($null -ne $org) {
+        if ($skuNote) { $notEvaluated['EM-043'] = "Whether the tenant holds more than 5,000 Exchange licences is not known: $skuNote" }
+        elseif ($null -eq $held.exchangeLicences) { $notEvaluated['EM-043'] = "Whether the tenant holds more than 5,000 Exchange licences is not known: $($held.unknown.exchangeLicences) in 01-subscribed-skus.json. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        elseif ($held.exchangeLicences -le 5000) { $notApplicable['EM-043'] = "Delicensing resiliency is offered only to tenants with more than 5,000 Exchange licences; the enabled subscriptions hold $($held.exchangeLicences) Exchange licences." }
+        else {
+            $state = & $v $org 'DelayedDelicensingEnabledState'
+            if ($null -eq $state -or "$state" -eq '') { $notEvaluated['EM-043'] = "The organisation configuration in this run does not carry DelayedDelicensingEnabledState: it was read before the collector asked for it. Collect Exchange again (Resume-PostureRun -Collector Exchange)." }
+            else { $facts.delicensingResiliencyEnabled = ((@($state) | ForEach-Object { [string]$_ }) -join ' ') -match 'Enabled: True' }
+        }
     }
 
     # ARC trusted sealers (EM-021). Microsoft documents them on Get-ArcConfig (exo-01-arc-config), as one value with
@@ -584,6 +623,40 @@ function Get-PostureEmailFact {
         if ($roleGap -and $known -and $psCount.n -gt 0 -and -not $notes.ContainsKey('EM-025')) { $notes['EM-025'] = "Some of the accounts listed may be administrators: $roleGap." }
     }
 
+    # EM-044 (Maester MT.1074): mail sent from the onmicrosoft.com domain, which Microsoft throttles. As Maester reads
+    # it: where Defender for Office 365 Plan 2 is held, advanced hunting counts the days in the last 14 on which a
+    # domain ending .onmicrosoft.com sent 100 messages or more (def-07-onmicrosoft-outbound); elsewhere, any mailbox
+    # but a discovery mailbox whose primary address is on such a domain, counted by the collector as it wrote the
+    # mailbox list (exo-09-mailboxes-summary), so the list is not read here. Each reading has no answer without its file.
+    if ($skuNote) { $notEvaluated['EM-044'] = "Which of the two readings applies (outbound mail with Defender for Office 365 Plan 2, the mailboxes without it) is not known: $skuNote" }
+    elseif ($null -eq $held.mdoPlan2) { $notEvaluated['EM-044'] = "Which of the two readings applies is not known: whether the tenant holds Defender for Office 365 Plan 2 cannot be told, as $($held.unknown.mdoPlan2) in 01-subscribed-skus.json. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+    elseif ($held.mdoPlan2) {
+        $out = & $load 'def-07-onmicrosoft-outbound'
+        if ($null -eq $out -or -not (Test-PostureValuePresent $out 'Rows')) { $notEvaluated['EM-044'] = 'The tenant holds Defender for Office 365 Plan 2, so the outbound mail is read, and def-07-onmicrosoft-outbound.json was not collected (Resume-PostureRun -Collector Defender; it needs ThreatHunting.Read.All and Security Reader).' }
+        else {
+            $heavy = @(@(& $v $out 'Rows') | Where-Object { $_ })
+            $facts.onMicrosoftMailUse = $heavy.Count
+            $affected.onMicrosoftMailUse = @($heavy | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Day'); [ordered]@{ name = [string](& $v $_ 'SenderMailFromDomain'); detail = "$([string](& $v $_ 'Count')) messages out on $(if ($day) { $day.ToString('yyyy-MM-dd') } else { [string](& $v $_ 'Day') })" } })
+            $reasons['EM-044'] = "Judged on the outbound mail of the last $([string](& $v $out 'Days')) days (advanced hunting), as the tenant holds Defender for Office 365 Plan 2: a day on which an onmicrosoft.com domain sent $([string](& $v $out 'Threshold')) messages or more counts."
+        }
+    }
+    else {
+        $mbxSum = & $load 'exo-09-mailboxes-summary'
+        if ($null -eq $mbxSum -or -not (Test-PostureValuePresent $mbxSum 'OnMicrosoftPrimary')) { $notEvaluated['EM-044'] = 'exo-09-mailboxes-summary.json was not collected, or was written before TenantKeep counted the primary addresses (Resume-PostureRun -Collector Exchange).' }
+        else {
+            $onMs = [int](& $v $mbxSum 'OnMicrosoftPrimary')
+            $unsaid = $(if (Test-PostureValuePresent $mbxSum 'PrimaryNotSaid') { & $v $mbxSum 'PrimaryNotSaid' } else { $null })
+            if ($onMs -eq 0 -and ($null -eq $unsaid -or "$unsaid" -eq '')) { $notEvaluated['EM-044'] = 'No mailbox is known to use an onmicrosoft.com primary address, but exo-09-mailboxes-summary.json does not say how many mailboxes did not give their primary address. Collect Exchange again (Resume-PostureRun -Collector Exchange).' }
+            elseif ($onMs -eq 0 -and [int]$unsaid -gt 0) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but $unsaid mailbox row(s) do not say their primary address." }
+            else {
+                $facts.onMicrosoftMailUse = $onMs
+                $affected.onMicrosoftMailUse = @(@(& $v $mbxSum 'OnMicrosoftPrimaryListed') | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PrimarySmtpAddress'); detail = "$([string](& $v $_ 'RecipientTypeDetails')) with its primary address on onmicrosoft.com" } })
+                if ($onMs -gt @($affected.onMicrosoftMailUse).Count) { $affectedCounts['onMicrosoftMailUse'] = $onMs }
+                $reasons['EM-044'] = 'Judged on the mailboxes, as the tenant holds no Defender for Office 365 Plan 2 to read the outbound mail with: a mailbox whose primary address is on onmicrosoft.com counts.'
+            }
+        }
+    }
+
     # ---------- Mail protection detail (EM-034 to EM-039) ----------
     # A policy is judged only when it can apply. A preset security policy carries Microsoft's own values, and where
     # the Standard or Strict preset covers everyone no other anti-spam or anti-phishing policy ever applies: then there
@@ -729,5 +802,5 @@ function Get-PostureEmailFact {
     # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
     $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'EM-023' = @{ name = 'fileFilterTypes'; values = 'any', 'cisa' } }
     foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notes = $notes; reasons = $reasons; evidence = @('exo-01-orgconfig.json', 'dns-01-mail-records.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('exo-01-orgconfig.json', 'dns-01-mail-records.json') }
 }

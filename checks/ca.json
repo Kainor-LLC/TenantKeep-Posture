@@ -443,7 +443,7 @@
     {
       "id": "CA-010",
       "domain": "ca",
-      "title": "Token protection in use",
+      "title": "Token protection required for all users on Windows",
       "severityDefault": "Medium",
       "license": [
         "P1"
@@ -459,10 +459,11 @@
         "policies.json"
       ],
       "pass": "facts.tokenProtectionPolicies >= 1",
+      "affected": "facts.tokenProtectionNotCounted",
       "remediation": [
-        "Create a policy for all users targeting Exchange Online and SharePoint Online on the Windows platform with the session control Require token protection for sign-in sessions, in report-only mode.",
-        "Review the sign-in log for unsupported clients.",
-        "Enable the policy, recording a target date as an exception until then."
+        "Create a policy for all users, excluding only the break-glass accounts, with the Windows device platform alone, the client apps Mobile apps and desktop clients alone, and the resources Office 365 Exchange Online, Office 365 SharePoint Online and Microsoft Teams Services. Under Session, select Require token protection for sign-in sessions, and start it in report-only.",
+        "Review the sign-in log for unsupported clients and devices, and exclude the device kinds Microsoft lists as unsupported with a device filter.",
+        "Enable the policy, recording a target date as an exception until then. Set up iPhones, iPads and Macs in a policy of their own, as Microsoft's Apple deployment guide does (verify)."
       ],
       "effort": "M",
       "category": "improve",
@@ -471,13 +472,19 @@
         "text": "Most Windows users notice nothing; unsupported apps fail to sign in until updated."
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/concept-token-protection",
-      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/NamedNetworksV2",
-      "narrative": "Token protection binds the sign-in token to the device it was issued to, so a session cookie copied from a phished or malware-infected machine stops working elsewhere. It closes the gap that MFA leaves open once the user has already signed in. Client support is still growing, so start in report-only and record the date you will turn it on as an exception with an expiry: only an enforced policy counts here.",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "Token protection binds the sign-in token to the device it was issued to, so a session cookie copied from a phished or malware-infected machine stops working elsewhere. It closes the gap that MFA leaves open once the user has already signed in. The shape this check counts follows Microsoft's Windows deployment guide, which is also what Microsoft's Zero Trust Assessment reads: the Windows platform alone, mobile apps and desktop clients alone, and Exchange Online and SharePoint Online among the resources, which the guide lists with Microsoft Teams. The guide warns that browsers, the Office 365 group and other resources can be blocked. All users is this check's own bar, not the guide's: the guide starts with a pilot group, and this check reports a pilot as a gap until the policy covers everyone. Start in report-only and record the date you will turn it on as an exception with an expiry: only an enforced policy counts here.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
         "cmmc": "",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21786",
+          "21941"
+        ]
       },
       "attack": [
         "T1528",
@@ -800,7 +807,7 @@
       ],
       "pass": "facts.authTransferBlockPolicies >= 1",
       "remediation": [
-        "Open the Conditional Access policy that blocks device code sign-in (CA-016), or create one for all users and all resources.",
+        "Open the Conditional Access policy that blocks device code sign-in (CA-016), or create one, and make sure it is for all users and all resources.",
         "Under Conditions, Authentication flows, tick Authentication transfer as well, with the grant Block access.",
         "Exclude only the break-glass accounts."
       ],
@@ -812,12 +819,17 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-authentication-flows",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Authentication transfer hands a signed-in session from a computer to a phone through a QR code. It skips the checks a fresh sign-in on the phone would meet, the device check among them, and a person can be talked into scanning a code that signs an attacker's phone in. Few organisations depend on it.",
+      "narrative": "Authentication transfer hands a signed-in session from a computer to a phone through a QR code. It skips the checks a fresh sign-in on the phone would meet, the device check among them, and a person can be talked into scanning a code that signs an attacker's phone in. Few organisations depend on it. This check counts an enabled policy that blocks it for all users on all resources.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21828"
+        ]
       },
       "attack": [
         "T1528"
@@ -1529,6 +1541,51 @@
       },
       "attack": [
         "T1556.009"
+      ]
+    },
+    {
+      "id": "CA-035",
+      "domain": "ca",
+      "title": "A managed device required for every sign-in",
+      "severityDefault": "Medium",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json"
+      ],
+      "pass": "facts.managedDevicePlatformsCovered >= facts.managedDevicePlatformsRequired",
+      "affected": "facts.managedDevicePoliciesShort",
+      "remediation": [
+        "Enrol the devices people use for work in Intune and give each platform a compliance policy (DEV-027), or hybrid join the Windows computers.",
+        "Create a policy for all users and all resources, excluding only the break-glass accounts, that grants access only from a compliant device or a hybrid joined device, with no other control beside them unless every control is required. Run it in report-only first to see who would be refused.",
+        "Leave the device platforms condition unset, or cover Android, iOS, macOS and Windows between your policies, and turn the policy on."
+      ],
+      "effort": "L",
+      "category": "improve",
+      "userImpact": {
+        "level": "high",
+        "text": "Nobody can sign in to anything from a personal or unenrolled device, browsers included, until the device is enrolled or joined."
+      },
+      "narrative": "CA-005 asks for a compliant device for Office 365 on Windows and macOS. This check asks for more, as Microsoft's Zero Trust Assessment does: every sign-in, to every resource, from a compliant or hybrid joined device. A stolen password and an approved MFA prompt then still fail on the attacker's own machine. It counts an enabled policy for all users and all resources whose grant requires the device; offered as one choice beside MFA, an authentication strength or an app protection policy, it lets an unmanaged device in. Android, iOS, macOS and Windows must each be held to it, in one policy or several.",
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-compliance",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21892"
+        ]
+      },
+      "attack": [
+        "T1078.004"
       ]
     }
   ]

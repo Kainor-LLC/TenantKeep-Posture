@@ -121,12 +121,12 @@
   },
   "notCovered": {
     "MS.AAD.2.2v1": {
-      "reason": "planned",
-      "note": "Whether the recipients of the users-at-risk alert can be read is not yet known (verify)."
+      "reason": "outOfScope",
+      "note": "Microsoft offers no API for the recipients of the users-at-risk alert, only the Entra admin center, and ScubaGear does not check it either (Not-Implemented)."
     },
     "MS.AAD.8.3v1": {
       "reason": "planned",
-      "note": "The allow list of domains for guest invitations."
+      "note": "The allow list of domains for guest invitations is in the B2B management policy (beta policies/b2bManagementPolicies). Its read needs Policy.Read.B2BManagementPolicy, and Microsoft supports only the Global Administrator role for it, so a Global Reader run could not read it. The permission also exists as an application permission, which a managed identity run could use without that role. The publisher chose on 2026-11-29 not to add the permission."
     },
     "MS.EXO.4.3v1": {
       "reason": "outOfScope",
@@ -138,7 +138,7 @@
     },
     "MS.POWERPLATFORM.4.1v1": {
       "reason": "planned",
-      "note": "Content security policy is set per environment; reading it needs each environment's own settings, which is the second phase of the Power Platform work."
+      "note": "Content security policy is set per environment, in each environment's own Dataverse settings. Reading it needs Dataverse user_impersonation, which is not read-only by name and would go on the second app registration, and a security role in each environment. Deferred on 2026-11-29."
     },
     "MS.SECURITYSUITE.2.3v1": {
       "reason": "planned",

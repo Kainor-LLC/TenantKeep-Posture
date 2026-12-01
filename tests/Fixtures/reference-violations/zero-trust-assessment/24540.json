@@ -1,0 +1,26 @@
+{
+  "item": "24540",
+  "breaks": "The firewall settings come from a settings catalog policy, and no endpoint security firewall policy is assigned.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-fw"
+        },
+        "TemplateFamily"
+      ],
+      "set": "none"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-fw"
+        },
+        "TemplateFamily"
+      ],
+      "set": "none"
+    }
+  ]
+}

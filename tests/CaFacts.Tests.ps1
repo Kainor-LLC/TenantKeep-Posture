@@ -100,8 +100,8 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         $script:By = @{}; foreach ($r in $script:Run.results) { $script:By[$r.id] = $r }
     }
 
-    It 'evaluates all 34 CA checks against the shipped catalog version' {
-        $script:Run.results.Count | Should -Be 34
+    It 'evaluates all 35 CA checks against the shipped catalog version' {
+        $script:Run.results.Count | Should -Be 35
         $script:Run.catalogVersion | Should -Match '^\d{4}\.'
         Join-Path $script:Root 'checks.json' | Should -Exist
     }
@@ -131,6 +131,7 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         @{ Id = 'CA-023'; Status = 'fail' }
         @{ Id = 'CA-024'; Status = 'pass' }   # p-007 names a user action, which is a target
         @{ Id = 'CA-032'; Status = 'fail' }   # p-001 asks phishing-resistant MFA of three admin roles, not of everyone
+        @{ Id = 'CA-035'; Status = 'fail' }   # p-005 asks for a compliant device for Office 365 on Windows and macOS only
     ) {
         $script:By[$Id].status | Should -Be $Status
     }
@@ -252,6 +253,148 @@ Describe 'CA-001: both legacy client types blocked for all users and all cloud a
             $script:F.facts.legacyAuthClientTypesOpen | Should -Be 0
             @($script:F.affected.legacyAuthGaps) | Should -BeNullOrEmpty
         }
+    }
+}
+
+Describe 'Policies held to the shape Microsoft''s Zero Trust Assessment reads' {
+    # The sample snapshot with one more policy, as Graph sends it. Each case moves one setting that Microsoft's test
+    # (release 3.1.0) reads, so the fact counts the policy or does not.
+    BeforeAll {
+        $script:Shaped = {
+            param([string] $Name, [hashtable] $Conditions, [hashtable] $Grant, [hashtable] $Session, [string] $State = 'enabled', [hashtable] $Thresholds = @{})
+            $dir = Join-Path $script:Root "zt-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+            $p = [ordered]@{ id = "p-zt-$Name"; displayName = "Test $Name"; state = $State; createdDateTime = '2026-06-01T09:00:00Z'; modifiedDateTime = '2026-06-01T09:00:00Z'; conditions = $Conditions; grantControls = $Grant; sessionControls = $Session }
+            ConvertTo-Json -InputObject @($list + @($p)) -Depth 20 | Set-Content -LiteralPath $file
+            InModuleScope TenantKeep.Posture -Parameters @{ D = $dir; T = $Thresholds } { Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds $T }
+        }
+        $script:Exo = '00000002-0000-0ff1-ce00-000000000000'
+        $script:Spo = '00000003-0000-0ff1-ce00-000000000000'
+        $script:Token = {
+            param([string] $Name, [scriptblock] $Change, [string] $State = 'enabled')
+            $c = @{ users = @{ includeUsers = @('All'); excludeUsers = @(); includeGroups = @(); excludeGroups = @() }; applications = @{ includeApplications = @($script:Exo, $script:Spo, 'cc15fd57-2c6c-4117-a88c-83b1d56b4bbe') }; clientAppTypes = @('mobileAppsAndDesktopClients'); platforms = @{ includePlatforms = @('windows') } }
+            if ($Change) { & $Change $c }
+            & $script:Shaped "token-$Name" $c $null @{ secureSignInSession = @{ isEnabled = $true } } $State
+        }
+        $script:Device = {
+            param([string] $Name, [hashtable[]] $Platforms, [hashtable] $Grant, [string[]] $Apps = @('All'))
+            $dir = Join-Path $script:Root "zt-device-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+            $n = 0
+            $added = foreach ($platform in $Platforms) {
+                $n++
+                [ordered]@{ id = "p-zt-device-$Name-$n"; displayName = "Test device $Name $n"; state = 'enabled'; createdDateTime = '2026-06-01T09:00:00Z'; modifiedDateTime = '2026-06-01T09:00:00Z'
+                    conditions = @{ users = @{ includeUsers = @('All'); excludeUsers = @() }; applications = @{ includeApplications = $Apps }; clientAppTypes = @('all'); platforms = $platform }
+                    grantControls = $Grant; sessionControls = $null
+                }
+            }
+            ConvertTo-Json -InputObject @($list + @($added)) -Depth 20 | Set-Content -LiteralPath $file
+            InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds @{} }
+        }
+    }
+
+    It 'CA-010 counts token protection for all users on Windows desktop apps, for Exchange Online and SharePoint Online' {
+        (& $script:Token 'microsoft').facts.tokenProtectionPolicies | Should -Be 1
+        (& $script:Token 'trial' $null 'enabledForReportingButNotEnforced').facts.tokenProtectionPolicies | Should -Be 0 -Because 'a policy in report-only binds no token'
+    }
+
+    It 'CA-010 does not count token protection set up another way (<Case>)' -ForEach @(
+        @{ Case = 'every resource'; Change = { param($c) $c.applications.includeApplications = @('All') } }
+        @{ Case = 'Exchange Online alone'; Change = { param($c) $c.applications.includeApplications = @('00000002-0000-0ff1-ce00-000000000000') } }
+        @{ Case = 'every client app'; Change = { param($c) $c.clientAppTypes = @('all') } }
+        @{ Case = 'browsers too'; Change = { param($c) $c.clientAppTypes = @('browser', 'mobileAppsAndDesktopClients') } }
+        @{ Case = 'macOS beside Windows'; Change = { param($c) $c.platforms.includePlatforms = @('windows', 'macOS') } }
+        @{ Case = 'no platform condition'; Change = { param($c) $c.platforms = $null } }
+        @{ Case = 'a group of users'; Change = { param($c) $c.users.includeUsers = @(); $c.users.includeGroups = @('22222222-2222-2222-2222-222222222201') } }
+        @{ Case = 'two users'; Change = { param($c) $c.users.includeUsers = @('11111111-1111-1111-1111-111111111111', '11111111-1111-1111-1111-111111111112') } }
+    ) {
+        $f = & $script:Token ($Case -replace '\W', '-') $Change
+        $f.facts.tokenProtectionPolicies | Should -Be 0
+        @($f.affected.tokenProtectionNotCounted.name) | Should -Contain "Test token-$($Case -replace '\W', '-')"
+    }
+
+    It 'CA-010 says a policy with no platform condition names none' {
+        $f = & $script:Token 'unplatformed' { param($c) $c.platforms = $null }
+        @($f.affected.tokenProtectionNotCounted)[0].detail | Should -Match 'names no device platform'
+        @($f.affected.tokenProtectionNotCounted)[0].detail | Should -Not -Match 'other than Windows'
+    }
+
+    It 'CA-010 says a policy for all resources names all of them, not the two the guide names' {
+        $f = & $script:Token 'all-resources' { param($c) $c.applications.includeApplications = @('All') }
+        @($f.affected.tokenProtectionNotCounted)[0].detail | Should -Match 'names all resources, not Exchange Online and SharePoint Online'
+        $f = & $script:Token 'exchange-alone' { param($c) $c.applications.includeApplications = @('00000002-0000-0ff1-ce00-000000000000') }
+        @($f.affected.tokenProtectionNotCounted)[0].detail | Should -Match 'does not name Exchange Online and SharePoint Online'
+    }
+
+    It 'CA-010 passes with nothing affected beside a policy for Apple devices, and lists no Apple policy when it fails' {
+        $windows = [ordered]@{ id = 'p-zt-tp-windows'; displayName = 'Token protection: Windows'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @($script:Exo, $script:Spo) }; clientAppTypes = @('mobileAppsAndDesktopClients'); platforms = @{ includePlatforms = @('windows') } }; grantControls = $null; sessionControls = @{ secureSignInSession = @{ isEnabled = $true } } }
+        $apple = [ordered]@{ id = 'p-zt-tp-apple'; displayName = 'Token protection: Apple'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @($script:Exo, $script:Spo) }; clientAppTypes = @('mobileAppsAndDesktopClients'); platforms = @{ includePlatforms = @('iOS', 'macOS') } }; grantControls = $null; sessionControls = @{ secureSignInSession = @{ isEnabled = $true } } }
+        $judge = {
+            param([string] $Name, [object[]] $Add)
+            $dir = Join-Path $script:Root "zt-tp-$Name"
+            Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+            $file = Join-Path $dir 'policies.json'
+            $list = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+            ConvertTo-Json -InputObject @($list + $Add) -Depth 20 | Set-Content -LiteralPath $file
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain ca -OutputPath (Join-Path $script:Root "zt-tp-$Name-out") -PassThru
+            @($run.results | Where-Object { $_.id -eq 'CA-010' })[0]
+        }
+        $both = & $judge 'both' @($windows, $apple)
+        $both.status | Should -Be 'pass'
+        @($both.affected | Where-Object { $_ }) | Should -BeNullOrEmpty -Because 'a check that passes names nothing to fix, and the Apple policy is the one the remediation asks for'
+        $windows.conditions.users.includeUsers = @('11111111-1111-1111-1111-111111111111')
+        $pilot = & $judge 'pilot' @($windows, $apple)
+        $pilot.status | Should -Be 'fail'
+        @($pilot.affected.name) | Should -Be @('Token protection: Windows') -Because 'the Apple policy is outside the check'
+        @($pilot.affected)[0].detail | Should -Match 'is not for all users'
+    }
+
+    It 'CA-018 counts a block on authentication transfer only for all users and all resources' {
+        $flows = @{ transferMethods = 'authenticationTransfer' }
+        $block = @{ operator = 'OR'; builtInControls = @('block') }
+        (& $script:Shaped 'transfer-all' @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All') }; authenticationFlows = $flows } $block $null).facts.authTransferBlockPolicies | Should -Be 1
+        (& $script:Shaped 'transfer-office' @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('Office365') }; authenticationFlows = $flows } $block $null).facts.authTransferBlockPolicies | Should -Be 0 -Because 'a block on some resources leaves the others open to it'
+    }
+
+    It 'CA-035 counts a compliant or hybrid joined device required of all users for all resources on every platform' {
+        $either = @{ operator = 'OR'; builtInControls = @('compliantDevice', 'domainJoinedDevice') }
+        $f = & $script:Device 'everywhere' @($null) $either
+        $f.facts.managedDevicePlatformsRequired | Should -Be 4
+        $f.facts.managedDevicePlatformsCovered | Should -Be 4
+        $f = & $script:Device 'all-platforms' @(@{ includePlatforms = @('all'); excludePlatforms = @('linux') }) @{ operator = 'OR'; builtInControls = @('compliantDevice') }
+        $f.facts.managedDevicePlatformsCovered | Should -Be 4 -Because 'Linux is not among the four platforms judged'
+        $f = & $script:Device 'by-platform' @(@{ includePlatforms = @('windows', 'macOS') }, @{ includePlatforms = @('iOS', 'android') }) @{ operator = 'OR'; builtInControls = @('compliantDevice') }
+        $f.facts.managedDevicePlatformsCovered | Should -Be 4 -Because 'two policies can share the platforms'
+        (& $script:Device 'with-mfa' @($null) @{ operator = 'AND'; builtInControls = @('compliantDevice', 'mfa') }).facts.managedDevicePlatformsCovered | Should -Be 4
+    }
+
+    It 'CA-035 names the policies that fall short, and the platforms left open' {
+        $f = & $script:Device 'office' @($null) @{ operator = 'OR'; builtInControls = @('compliantDevice') } @('Office365')
+        $f.facts.managedDevicePlatformsCovered | Should -Be 0 -Because 'a policy for Office 365 leaves the other resources open'
+        $f = & $script:Device 'or-mfa' @($null) @{ operator = 'OR'; builtInControls = @('compliantDevice', 'mfa') }
+        $f.facts.managedDevicePlatformsCovered | Should -Be 0 -Because 'MFA alone lets an unmanaged device in'
+        $short = @($f.affected.managedDevicePoliciesShort | Where-Object { $_.name -eq 'Test device or-mfa 1' })
+        $short[0].detail | Should -Match 'offers the device beside a control that lets an unmanaged device in; still open: Windows, macOS, iOS, Android'
+        $f = & $script:Device 'no-ios' @(@{ includePlatforms = @('all'); excludePlatforms = @('iOS') }) @{ operator = 'OR'; builtInControls = @('compliantDevice') }
+        $f.facts.managedDevicePlatformsCovered | Should -Be 3
+        @($f.affected.managedDevicePoliciesShort.name) | Should -Be @('CA-005-Users-Require compliant device for Windows and macOS', 'Test device no-ios 1') -Because 'the policies that ask for a managed device and fall short are named, the sample''s Office 365 one too'
+        @($f.affected.managedDevicePoliciesShort | Where-Object { $_.name -eq 'Test device no-ios 1' })[0].detail | Should -Match 'on some platforms only; still open: iOS$'
+        @($f.affected.managedDevicePoliciesShort | Where-Object { $_.name -like 'CA-005*' })[0].detail | Should -Match 'is not for all resources'
+        $f = & $script:Device 'windows' @(@{ includePlatforms = @('windows') }) @{ operator = 'OR'; builtInControls = @('compliantDevice') }
+        @($f.affected.managedDevicePoliciesShort | Where-Object { $_.name -eq 'Test device windows 1' })[0].detail | Should -Match 'still open: macOS, iOS, Android$'
+        $f = & $script:Device 'everywhere-pass' @($null) @{ operator = 'OR'; builtInControls = @('compliantDevice') }
+        @($f.affected.managedDevicePoliciesShort) | Should -BeNullOrEmpty -Because 'nothing is open, so nothing falls short'
+    }
+
+    It 'CA-035 has no answer when the grant''s operator is not in the snapshot and it would decide' {
+        $f = & $script:Device 'unsaid' @($null) @{ builtInControls = @('compliantDevice', 'mfa') }
+        $f.facts.managedDevicePlatformsCovered | Should -BeNullOrEmpty
+        $f.notEvaluated['CA-035'] | Should -Match 'operator'
     }
 }
 

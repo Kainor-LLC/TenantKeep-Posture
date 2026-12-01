@@ -331,6 +331,152 @@ Describe 'Get-PostureEmailFact' {
         }
     }
 
+    Context 'EM-041, internal sender notifications in the anti-malware policies' {
+        It 'counts every policy that tells an internal sender about malware, and has no answer when one does not say' {
+            $d = Join-Path $script:Root 'em041'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableInternalSenderNotifications = $false; EnableFileFilter = $true }, @{ Name = 'Finance'; EnableInternalSenderNotifications = $true; EnableFileFilter = $true })
+            $r = & $script:Facts $d
+            $r.facts.malwarePoliciesNotifyingInternalSenders | Should -Be 1
+            $r.affected.malwarePoliciesNotifyingInternalSenders[0].name | Should -Be 'Finance'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableInternalSenderNotifications = $false }, @{ Name = 'Old'; EnableFileFilter = $true })
+            (& $script:Facts $d).facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'a policy that does not carry the setting cannot say'
+        }
+    }
+
+    Context 'EM-042, modern authentication for Exchange Online' {
+        It 'reads OAuth2ClientProfileEnabled, and a configuration without it is no answer' {
+            $d = Join-Path $script:Root 'em042'
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; OAuth2ClientProfileEnabled = $false }
+            (& $script:Facts $d).facts.exoModernAuthEnabled | Should -BeFalse
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; OAuth2ClientProfileEnabled = $true }
+            (& $script:Facts $d).facts.exoModernAuthEnabled | Should -BeTrue
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x' }
+            (& $script:Facts $d).facts.exoModernAuthEnabled | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'EM-043, delicensing resiliency above 5,000 Exchange licences' {
+        BeforeAll {
+            $script:Exo = { param([int] $Seats, [string] $Status = 'Enabled', [string] $Plan = 'efb87545-963c-4e0d-99df-69c6916d9eb0') @{ skuPartNumber = 'X'; capabilityStatus = $Status; prepaidUnits = @{ enabled = $Seats }; servicePlans = @(@{ servicePlanId = $Plan; servicePlanName = 'EXCHANGE_S_ENTERPRISE' }) + @($(if ($Plan -like 'efb87545*') { @{ servicePlanId = '9aaf7827-d63c-4b61-89c3-182f06f82e5c'; servicePlanName = 'EXCHANGE_S_STANDARD' } })) } }
+        }
+
+        It 'is not applicable at 5,000 Exchange licences or fewer, counting a subscription once and only an enabled one' {
+            $d = Join-Path $script:Root 'em043-small'
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            & $script:Write $d '01-subscribed-skus' @((& $script:Exo 3000), (& $script:Exo 2000), (& $script:Exo 9000 'Suspended'), (& $script:Exo 9000 'Enabled' 'other-plan'))
+            $r = & $script:Facts $d
+            $r.notApplicable['EM-043'] | Should -Match '5,000'
+            $r.notApplicable['EM-043'] | Should -Match '5000 Exchange licences' -Because 'the two enabled subscriptions with an Exchange plan, each counted once'
+        }
+
+        It 'judges the setting above 5,000, as Maester reads it, and has no answer when the configuration does not carry it' {
+            $d = Join-Path $script:Root 'em043-large'
+            & $script:Write $d '01-subscribed-skus' @((& $script:Exo 4000), (& $script:Exo 1001))
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: True, EffectiveDate: 2026-01-01' }
+            $r = & $script:Facts $d
+            $r.notApplicable.Contains('EM-043') | Should -BeFalse
+            $r.facts.delicensingResiliencyEnabled | Should -BeTrue
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            (& $script:Facts $d).facts.delicensingResiliencyEnabled | Should -BeFalse
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x' }
+            (& $script:Facts $d).notEvaluated['EM-043'] | Should -Match 'DelayedDelicensingEnabledState'
+        }
+
+        It 'has no answer when a subscription row does not say its state, its plans or its licences' -ForEach @(
+            @{ Drop = 'capabilityStatus' }, @{ Drop = 'servicePlans' }, @{ Drop = 'prepaidUnits' }
+        ) {
+            $d = Join-Path $script:Root "em043-no-$Drop"
+            $row = & $script:Exo 6000; $row.Remove($Drop)
+            & $script:Write $d '01-subscribed-skus' @($row)
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            $r = & $script:Facts $d
+            $r.notApplicable.Contains('EM-043') | Should -BeFalse
+            $r.facts['delicensingResiliencyEnabled'] | Should -BeNullOrEmpty
+            $r.notEvaluated['EM-043'] | Should -Match ([regex]::Escape($(if ($Drop -eq 'prepaidUnits') { 'prepaidUnits.enabled' } else { $Drop })))
+        }
+
+        It 'has no answer without the subscriptions' {
+            $d = Join-Path $script:Root 'em043-noskus'
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            (& $script:Facts $d).notEvaluated['EM-043'] | Should -Match '01-subscribed-skus'
+        }
+    }
+
+    Context 'EM-044, mail from the onmicrosoft.com domain' {
+        BeforeAll {
+            $script:NoP2 = @(@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 20 }; servicePlans = @(@{ servicePlanId = 'f20fedf3-f3c3-43c3-8267-2bfdd51c0939'; servicePlanName = 'ATP_ENTERPRISE' }) })
+            $script:P2 = @(@{ skuPartNumber = 'SPE_E5'; capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 20 }; servicePlans = @(@{ servicePlanId = '8e0c0a52-6a6c-4d40-8370-dd62790dcd70'; servicePlanName = 'THREAT_INTELLIGENCE' }) })
+        }
+
+        It 'without Defender for Office 365 Plan 2, counts the mailboxes whose primary address is on onmicrosoft.com' {
+            $d = Join-Path $script:Root 'em044-mbx'
+            & $script:Write $d '01-subscribed-skus' $script:NoP2
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 2; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @(@{ PrimarySmtpAddress = 'a@contoso.onmicrosoft.com'; RecipientTypeDetails = 'UserMailbox' }, @{ PrimarySmtpAddress = 'b@contoso.onmicrosoft.com'; RecipientTypeDetails = 'SharedMailbox' }) }
+            $r = & $script:Facts $d
+            $r.facts.onMicrosoftMailUse | Should -Be 2
+            @($r.affected.onMicrosoftMailUse | ForEach-Object { $_.name }) | Should -Be @('a@contoso.onmicrosoft.com', 'b@contoso.onmicrosoft.com')
+            $r.reasons['EM-044'] | Should -Match 'primary address'
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @() }
+            (& $script:Facts $d).facts.onMicrosoftMailUse | Should -Be 0
+        }
+
+        It 'has no answer on the mailbox reading when a mailbox does not say its address, or the summary was not collected' {
+            $d = Join-Path $script:Root 'em044-unknown'
+            & $script:Write $d '01-subscribed-skus' $script:NoP2
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; PrimaryNotSaid = 3; OnMicrosoftPrimaryListed = @() }
+            $r = & $script:Facts $d
+            $r.facts['onMicrosoftMailUse'] | Should -BeNullOrEmpty
+            $r.notEvaluated['EM-044'] | Should -Match '3 mailbox'
+            Remove-Item -LiteralPath (Join-Path $d 'exo-09-mailboxes-summary.json')
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x' }
+            (& $script:Facts $d).notEvaluated['EM-044'] | Should -Match 'exo-09-mailboxes-summary'
+        }
+
+        It 'with Defender for Office 365 Plan 2, counts the days a domain sent 100 or more, whatever the mailboxes say' {
+            $d = Join-Path $script:Root 'em044-hunt'
+            & $script:Write $d '01-subscribed-skus' $script:P2
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @() }
+            & $script:Write $d 'def-07-onmicrosoft-outbound' @{ Days = 14; Threshold = 100; Rows = @(@{ SenderMailFromDomain = 'contoso.onmicrosoft.com'; Day = '2026-10-10T00:00:00Z'; Count = 140 }) }
+            $r = & $script:Facts $d
+            $r.facts.onMicrosoftMailUse | Should -Be 1
+            $r.affected.onMicrosoftMailUse[0].name | Should -Be 'contoso.onmicrosoft.com'
+            $r.affected.onMicrosoftMailUse[0].detail | Should -Match '140'
+            Remove-Item -LiteralPath (Join-Path $d 'def-07-onmicrosoft-outbound.json')
+            $r = & $script:Facts $d
+            $r.facts['onMicrosoftMailUse'] | Should -BeNullOrEmpty -Because 'with Plan 2 Maester reads the outbound mail, not the mailboxes'
+            $r.notEvaluated['EM-044'] | Should -Match 'def-07-onmicrosoft-outbound'
+        }
+
+        It 'has no answer on either reading when a subscription row does not say its state or its plans' -ForEach @(@{ Drop = 'capabilityStatus' }, @{ Drop = 'servicePlans' }) {
+            $d = Join-Path $script:Root "em044-no-$Drop"
+            $row = $script:NoP2[0].Clone(); $row.Remove($Drop)
+            & $script:Write $d '01-subscribed-skus' @($row)
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @() }
+            $r = & $script:Facts $d
+            $r.facts['onMicrosoftMailUse'] | Should -BeNullOrEmpty -Because 'without knowing whether Plan 2 is held, the mailbox reading is not the one Maester takes'
+            $r.notEvaluated['EM-044'] | Should -Match $Drop
+        }
+
+        It 'has no answer on the mailbox reading when the summary does not say how many mailboxes left out their address' {
+            $d = Join-Path $script:Root 'em044-no-notsaid'
+            & $script:Write $d '01-subscribed-skus' $script:NoP2
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 0; OnMicrosoftPrimaryListed = @() }
+            $r = & $script:Facts $d
+            $r.facts['onMicrosoftMailUse'] | Should -BeNullOrEmpty
+            $r.notEvaluated['EM-044'] | Should -Match 'did not give their primary address'
+        }
+
+        It 'does not take a suspended Plan 2 subscription for Plan 2, and has no answer without the subscriptions' {
+            $d = Join-Path $script:Root 'em044-suspended'
+            $suspended = @($script:P2 | ForEach-Object { $c = $_.Clone(); $c.capabilityStatus = 'Suspended'; $c })
+            & $script:Write $d '01-subscribed-skus' $suspended
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 1; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @(@{ PrimarySmtpAddress = 'a@contoso.onmicrosoft.com'; RecipientTypeDetails = 'UserMailbox' }) }
+            (& $script:Facts $d).facts.onMicrosoftMailUse | Should -Be 1
+            Remove-Item -LiteralPath (Join-Path $d '01-subscribed-skus.json')
+            (& $script:Facts $d).notEvaluated['EM-044'] | Should -Match '01-subscribed-skus'
+        }
+    }
+
     Context 'EM-040, automatic forwarding by remote domain' {
         It 'counts every remote domain that allows it, the default one by its name' {
             $d = Join-Path $script:Root 'remote'
@@ -371,9 +517,9 @@ Describe 'Get-PostureEmailFact' {
 }
 
 Describe 'Email catalog' {
-    It 'ships 40 email checks with coverage only on the delivery checks' {
+    It 'ships 44 email checks with coverage only on the delivery checks' {
         $cat = @(Get-PostureCheckCatalog -Domain email -Full)
-        $cat.Count | Should -Be 40
+        $cat.Count | Should -Be 44
         @($cat | Where-Object { $_.CoveredBy -contains 'email:*' } | ForEach-Object { $_.Id }) | Should -Be @('EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-022', 'EM-023', 'EM-030', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037')
         @($cat | Where-Object { $_.License -contains 'MDO2' } | ForEach-Object { $_.Id }) | Should -Be @('EM-002', 'EM-004', 'EM-005', 'EM-020', 'EM-027', 'EM-030', 'EM-032', 'EM-036', 'EM-037', 'EM-038')
     }

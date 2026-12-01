@@ -1,0 +1,19 @@
+{
+  "item": "35016",
+  "breaks": "The policy for everyone no longer makes a label mandatory.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-label-policies.json",
+      "path": [
+        0,
+        "Settings"
+      ],
+      "set": [
+        "[mandatory, false]",
+        "[defaultlabelid, b7a3c0de-0000-4000-8000-000000000001]",
+        "[requiredowngradejustification, true]",
+        "[attachmentaction, automatic]"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "item": "21828",
+  "breaks": "The block on authentication transfer covers Office 365, not all resources.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-203"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "Office365"
+      ]
+    }
+  ]
+}

@@ -253,6 +253,375 @@
         "All"
       ],
       "for": "35030"
+    },
+    {
+      "file": "client/profile.json",
+      "path": [
+        "byod"
+      ],
+      "set": "mdm",
+      "for": "24547"
+    },
+    {
+      "file": "evidence/09-intune-compliance-policies.json",
+      "path": [],
+      "append": {
+        "Id": "cp-and-wp",
+        "DisplayName": "Android - Personal work profile",
+        "Type": "androidWorkProfileCompliancePolicy",
+        "CreatedDateTime": "2026-05-01T00:00:00Z",
+        "LastModifiedDateTime": "2026-09-01T00:00:00Z",
+        "Version": 1,
+        "Assignments": 1,
+        "DeviceThreatProtectionEnabled": false,
+        "DeviceThreatProtectionRequiredSecurityLevel": "unavailable"
+      },
+      "for": "24547"
+    },
+    {
+      "file": "evidence/09-intune-enrollment-restrictions.json",
+      "path": [],
+      "append": {
+        "Id": "notify",
+        "DisplayName": "Enrollment notification",
+        "Type": "deviceEnrollmentNotificationConfiguration",
+        "Priority": 1,
+        "Assignments": 1
+      },
+      "for": "24572"
+    },
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Sms"
+        },
+        "state"
+      ],
+      "set": "disabled",
+      "for": "21804"
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [
+        {
+          "UserPrincipalName": "morgan.fairbanks@fernquill.example",
+          "Role": "Billing Administrator"
+        },
+        "Role"
+      ],
+      "set": "Security Reader",
+      "for": "21813"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [],
+      "append": {
+        "Id": "sc-lug",
+        "Name": "Windows - Local administrators",
+        "Platforms": "windows10",
+        "Technologies": "mdm",
+        "TemplateFamily": "endpointSecurityAccountProtection",
+        "TemplateDisplayName": "Local user group membership",
+        "SettingCount": 2,
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24564"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "sc-lug",
+        "PolicyName": "Windows - Local administrators",
+        "TemplateFamily": "endpointSecurityAccountProtection",
+        "TemplateDisplayName": "Local user group membership",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_policy_config_localusersandgroups_configure_groupconfiguration_accessgroup_action",
+        "Value": "device_vendor_msft_policy_config_localusersandgroups_configure_groupconfiguration_accessgroup_action_add_restrict"
+      },
+      "for": "24564"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "sc-mac-sso",
+        "PolicyName": "macOS - Enterprise SSO",
+        "TemplateFamily": "none",
+        "TemplateDisplayName": null,
+        "Platforms": "macOS",
+        "SettingDefinitionId": "com.apple.extensiblesso_platformsso_authenticationmethod",
+        "Value": "com.apple.extensiblesso_platformsso_authenticationmethod_1"
+      },
+      "for": "24568"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [],
+      "append": {
+        "Id": "sc-mac-av",
+        "Name": "macOS - Defender Antivirus",
+        "Platforms": "macOS",
+        "Technologies": "mdm,microsoftSense",
+        "TemplateFamily": "endpointSecurityAntivirus",
+        "TemplateDisplayName": "Microsoft Defender Antivirus",
+        "SettingCount": 2,
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24784"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [],
+      "append": {
+        "Id": "ios-updates",
+        "DisplayName": "iOS - Updates",
+        "Type": "iosUpdateConfiguration",
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24554"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [],
+      "append": {
+        "Id": "wifi-ios",
+        "DisplayName": "iOS - Corporate Wi-Fi",
+        "Type": "iosEnterpriseWiFiConfiguration",
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24839"
+    },
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "wifi-ios",
+        "PolicyName": "iOS - Corporate Wi-Fi",
+        "Type": "iosEnterpriseWiFiConfiguration",
+        "Setting": "wiFiSecurityType",
+        "Value": "wpa2Enterprise"
+      },
+      "for": "24839"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [],
+      "append": {
+        "Id": "wifi-and",
+        "DisplayName": "Android - Corporate Wi-Fi",
+        "Type": "androidDeviceOwnerEnterpriseWiFiConfiguration",
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24840"
+    },
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "wifi-and",
+        "PolicyName": "Android - Corporate Wi-Fi",
+        "Type": "androidDeviceOwnerEnterpriseWiFiConfiguration",
+        "Setting": "wiFiSecurityType",
+        "Value": "wpaEnterprise"
+      },
+      "for": "24840"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [],
+      "append": {
+        "Id": "wifi-mac",
+        "DisplayName": "macOS - Corporate Wi-Fi",
+        "Type": "macOSEnterpriseWiFiConfiguration",
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24870"
+    },
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "wifi-mac",
+        "PolicyName": "macOS - Corporate Wi-Fi",
+        "Type": "macOSEnterpriseWiFiConfiguration",
+        "Setting": "wiFiSecurityType",
+        "Value": "wpaEnterprise"
+      },
+      "for": "24870"
+    },
+    {
+      "file": "evidence/09-intune-config-profiles-templates.json",
+      "path": [],
+      "append": {
+        "Id": "mac-updates",
+        "DisplayName": "macOS - Updates",
+        "Type": "macOSSoftwareUpdateConfiguration",
+        "CreatedDateTime": "2025-07-04T09:00:00Z",
+        "LastModifiedDateTime": "2026-10-20T09:00:00Z",
+        "Assignments": 1
+      },
+      "for": "24690"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-202",
+        "displayName": "CA-202-Users-Require token protection on Windows",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "00000002-0000-0ff1-ce00-000000000000",
+              "00000003-0000-0ff1-ce00-000000000000",
+              "cc15fd57-2c6c-4117-a88c-83b1d56b4bbe"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "mobileAppsAndDesktopClients"
+          ],
+          "platforms": {
+            "includePlatforms": [
+              "windows"
+            ],
+            "excludePlatforms": []
+          },
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": null,
+        "sessionControls": {
+          "secureSignInSession": {
+            "isEnabled": true
+          }
+        }
+      },
+      "for": "21786, 21941"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-203",
+        "displayName": "CA-203-Users-Block authentication transfer",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "authenticationFlows": {
+            "transferMethods": "authenticationTransfer"
+          }
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "block"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21828"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-204",
+        "displayName": "CA-204-Users-Require a managed device for every sign-in",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "compliantDevice",
+            "domainJoinedDevice"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21892"
     }
   ]
 }

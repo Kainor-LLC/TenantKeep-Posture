@@ -43,30 +43,39 @@ function Get-PostureAuthFact {
     # sends it, with the v1.0 policy. 'default' leaves it to Microsoft, which keeps it off for now (verify).
     $policyV1 = & $load '02-authentication-methods-policy'; $policyBeta = & $load '02-auth-system-preferred'
     $rsaState = $null; $rsaTarget = $null
-    # A target there and empty is a setting that names nobody in particular, which is not held against it; a target
-    # not there at all is a file that cannot say who the setting covers.
+    # Microsoft's Zero Trust Assessment (21841, release 3.1.0) asks the setting to target all users, so a target there
+    # and empty fails, as a pilot group does; a target not there at all is a file that cannot say who the setting
+    # covers. Whether Entra keeps the setting on with no target is not known (verify).
     $rsaTargetKnown = $true
     if ($policyBeta -is [System.Collections.IDictionary] -and $policyBeta.Contains('ReportSuspiciousActivityState')) { $rsaState = [string](& $v $policyBeta 'ReportSuspiciousActivityState'); $rsaTarget = & $v $policyBeta 'ReportSuspiciousActivityTarget'; $rsaTargetKnown = Test-PostureValuePresent $policyBeta 'ReportSuspiciousActivityTarget' }
-    if (-not $rsaState -and $null -ne $policyV1) { $rsaState = [string](& $v $policyV1 'reportSuspiciousActivitySettings.state'); $rsaTarget = & $v $policyV1 'reportSuspiciousActivitySettings.includeTarget.id'; $rsaTargetKnown = $true }
+    # In the v1.0 policy the target is an object, read as AU-002 reads one: a target Graph sent null names nobody, and a
+    # target there without an id at all has no answer.
+    if (-not $rsaState -and $null -ne $policyV1) {
+        $rsaState = [string](& $v $policyV1 'reportSuspiciousActivitySettings.state')
+        $rsaTarget = & $v $policyV1 'reportSuspiciousActivitySettings.includeTarget.id'
+        $rsaTargetKnown = (Test-PostureValuePresent $policyV1 'reportSuspiciousActivitySettings.includeTarget') -and (
+            $null -eq (& $v $policyV1 'reportSuspiciousActivitySettings.includeTarget') -or
+            (Test-PostureValuePresent $policyV1 'reportSuspiciousActivitySettings.includeTarget.id'))
+    }
     if (-not $rsaState) {
         $notEvaluated['AU-010'] = $(if ($null -eq $policyV1 -and $null -eq $policyBeta) { '02-authentication-methods-policy.json was not collected.' } else { 'The authentication methods policy was collected before TenantKeep read Report suspicious activity. Collect Entra again (Resume-PostureRun -Collector Entra).' })
     }
     else {
         $facts.reportSuspiciousActivityState = $rsaState
-        $facts.reportSuspiciousActivityOn = $(if ($rsaState -eq 'enabled' -and -not $rsaTargetKnown) { $null } else { [bool]($rsaState -eq 'enabled' -and ($null -eq $rsaTarget -or [string]$rsaTarget -eq 'all_users')) })
+        $facts.reportSuspiciousActivityOn = $(if ($rsaState -eq 'enabled' -and -not $rsaTargetKnown) { $null } else { [bool]($rsaState -eq 'enabled' -and [string]$rsaTarget -eq 'all_users') })
     }
 
     $policy = & $load '02-authentication-methods-policy'
     if ($null -eq $policy) {
-        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011') { $notEvaluated[$id] = '02-authentication-methods-policy.json was not collected.' }
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = '02-authentication-methods-policy.json was not collected.' }
     }
     elseif (@(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ }).Count -eq 0) {
         # The policy always lists its methods. A file without them is not a tenant with every method off.
-        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011') { $notEvaluated[$id] = '02-authentication-methods-policy.json lists no authentication methods, so the policy was not read whole. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = '02-authentication-methods-policy.json lists no authentication methods, so the policy was not read whole. Collect Entra again (Resume-PostureRun -Collector Entra).' }
     }
     elseif (-not (Test-PostureRowValue @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ }) 'id', 'state')) {
         # A method that does not say which it is, or whether it is on, could be any of them.
-        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011') { $notEvaluated[$id] = 'A method in 02-authentication-methods-policy.json does not say which it is or whether it is on. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011', 'AU-015', 'AU-016') { $notEvaluated[$id] = 'A method in 02-authentication-methods-policy.json does not say which it is or whether it is on. Collect Entra again (Resume-PostureRun -Collector Entra).' }
     }
     else {
         $configs = @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ })
@@ -80,6 +89,14 @@ function Get-PostureAuthFact {
             return [bool](@(& $v $c 'includeTargets') | Where-Object { (& $v $_ 'id') -eq 'all_users' })
         }
         $enabled = { param($c) [bool]($c -and (& $v $c 'state') -eq 'enabled') }
+        # On for someone: on, and naming at least one target. Microsoft's Zero Trust Assessment (21839, 21889) fails a
+        # method that is on with no target. One that does not say whom it targets has no answer.
+        $enabledForSomeone = {
+            param($c)
+            if (-not $c -or (& $v $c 'state') -ne 'enabled') { return $false }
+            if (-not (Test-PostureValuePresent $c 'includeTargets')) { return $null }
+            return [bool](@(& $v $c 'includeTargets' | Where-Object { $_ }).Count -gt 0)
+        }
 
         $sms = & $cfg 'Sms'; $voice = & $cfg 'Voice'
         $facts.smsEnabled = & $enabled $sms
@@ -98,23 +115,60 @@ function Get-PostureAuthFact {
             elseif ($facts.smsEnabledForAllUsers -eq $true -or $facts.voiceEnabledForAllUsers -eq $true) { $false }
             elseif ($null -eq $facts.smsEnabledForAllUsers -or $null -eq $facts.voiceEnabledForAllUsers) { $null }
             else { $true })
+        # AU-015: the end of the move AU-001 allows, SMS and voice call off for everyone and every group, as
+        # Microsoft's Zero Trust Assessment (21804) asks. A method the policy does not list is not on.
+        $facts.smsVoiceOffForEveryone = -not ($facts.smsEnabled -or $facts.voiceEnabled)
 
         $auth = & $cfg 'MicrosoftAuthenticator'
         $facts.authenticatorEnabled = & $enabled $auth
-        # Shown to everyone: the setting is on and not scoped to a pilot group. A policy that names no target is not held against it.
-        # A setting that does not say its state has no answer.
+        # Shown to everyone: the setting is on, its target is all users and it leaves nobody out, which Graph writes as
+        # an exclusion with the all-zero id. Microsoft's Zero Trust Assessment (21802) passes nothing else, and Maester
+        # (EIDSCA.AM07, AM10) reads the same target. A target or exclusion Microsoft sent naming nobody fails, as one
+        # that names a group does; one, or an id, that is not there at all, like a state that is not there, has no answer.
+        # A setting known to fail on one part fails, whatever the others say.
+        # A target Graph sent null, or with its id null or empty, names nobody: false. A target, or an id, that is not
+        # in the file at all has no answer.
+        $targetIs = {
+            param([string] $Path, [string] $Id)
+            if (-not (Test-PostureValuePresent $auth $Path)) { return $null }
+            if ($null -eq (& $v $auth $Path)) { return $false }
+            if (-not (Test-PostureValuePresent $auth "$Path.id")) { return $null }
+            return [string](& $v $auth "$Path.id") -eq $Id
+        }
         $shownToAll = {
             param([string] $Setting)
-            $state = & $v $auth "featureSettings.$Setting.state"
-            if ($null -eq $state) { return $null }
-            $target = & $v $auth "featureSettings.$Setting.includeTarget.id"
-            [bool](($state -eq 'enabled') -and ($null -eq $target -or [string]$target -eq 'all_users'))
+            $base = "featureSettings.$Setting"
+            $state = & $v $auth "$base.state"
+            # Graph's state here is a non-nullable enum (advancedConfigState), so a state present and null should not
+            # come back; if one does, it has no answer, like a state that is not there (verify).
+            $on =$(if ($null -ne $state) { [string]$state -eq 'enabled' })
+            $everyone = & $targetIs "$base.includeTarget" 'all_users'
+            $nobodyOut = & $targetIs "$base.excludeTarget" '00000000-0000-0000-0000-000000000000'
+            if ($on -eq $false -or $everyone -eq $false -or $nobodyOut -eq $false) { return $false }
+            if ($null -eq $on -or $null -eq $everyone -or $null -eq $nobodyOut) { return $null }
+            return $true
         }
         $facts.authenticatorAppInformation = $(if ($auth) { & $shownToAll 'displayAppInformationRequiredState' } else { $false })
         $facts.authenticatorLocationInformation = $(if ($auth) { & $shownToAll 'displayLocationInformationRequiredState' } else { $false })
 
+        # AU-016: passwordless sign-in in Authenticator, offered to someone. Microsoft's Zero Trust Assessment (21889)
+        # asks for a target whose authentication mode is any or deviceBasedPush; push alone keeps the password in use.
+        # A mode Graph sent empty fails, as it does upstream; a target that does not carry the mode at all has no
+        # answer, unless another target already allows passwordless.
+        $facts.authenticatorPasswordlessOffered = $(
+            $on = & $enabledForSomeone $auth
+            if ($on -ne $true) { $on }
+            else {
+                $targets = @(& $v $auth 'includeTargets' | Where-Object { $_ })
+                if (@($targets | Where-Object { [string](& $v $_ 'authenticationMode') -in 'any', 'deviceBasedPush' }).Count -gt 0) { $true }
+                elseif (@($targets | Where-Object { -not (Test-PostureValuePresent $_ 'authenticationMode') }).Count -gt 0) { $null }
+                else { $false }
+            })
+
         $fido = & $cfg 'Fido2'
         $facts.fido2Enabled = & $enabled $fido
+        # AU-003 and AU-016: passkeys on and naming whom they are for (21839, 21889).
+        $facts.fido2Targeted = & $enabledForSomeone $fido
         $facts.fido2KeyRestrictionsEnforced = $(if ($fido) { Get-PostureFlag $fido 'keyRestrictions.isEnforced' } else { $false })
         $facts.fido2AttestationEnforced = $(if ($fido) { Get-PostureFlag $fido 'isAttestationEnforced' } else { $false })
         # AU-011 judges attestation only where passkeys are on; with them off there is nothing to attest, and that is AU-003's finding.

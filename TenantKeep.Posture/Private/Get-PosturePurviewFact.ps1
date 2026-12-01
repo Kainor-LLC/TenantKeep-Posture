@@ -5,8 +5,9 @@ function Get-PosturePurviewFact {
         Fact provider for the purview domain (spec 4.5): audit log and retention, sensitivity labels published,
         auto-labeling, container labels in use, DLP by workload, retention policies, insider risk, Purview role groups.
     .DESCRIPTION
-        Reads exo-01-audit-config and the pv-* files, plus spo-sites-summary for labeled sites. Thresholds read:
-        maxComplianceAdmins, minAuditRetentionMonths, alertPolicyList. Profile read: licenses (E5 makes Endpoint DLP and one-year audit retention expected).
+        Reads exo-01-audit-config and the pv-* files, plus spo-sites-summary for labeled sites and spo-tenant-settings
+        for labels on SharePoint and OneDrive files. Thresholds read: maxComplianceAdmins, minAuditRetentionMonths,
+        alertPolicyList, maxGlobalLabels. Profile read: licenses (E5 makes Endpoint DLP and one-year audit retention expected).
         Endpoint DLP device onboarding and DSPM for AI have no collector yet.
     #>
     [CmdletBinding()]
@@ -18,7 +19,7 @@ function Get-PosturePurviewFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxComplianceAdmins = 5; minAuditRetentionMonths = 0; alertPolicyList = 'hijack' }
+    $t = @{ maxComplianceAdmins = 5; minAuditRetentionMonths = 0; alertPolicyList = 'hijack'; maxGlobalLabels = 25 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -67,7 +68,7 @@ function Get-PosturePurviewFact {
     # Sensitivity labels (PV-002), container labels (PV-004)
     $labels = & $load 'pv-01-sensitivity-labels'; $policies = & $load 'pv-01-label-policies'
     if ($null -eq $labels -or $null -eq $policies) { & $missing @('PV-002', 'PV-004') $(if ($null -eq $labels) { 'pv-01-sensitivity-labels' } else { 'pv-01-label-policies' }) }
-    if ($null -eq $policies) { & $missing @('PV-009') 'pv-01-label-policies' }
+    if ($null -eq $policies) { & $missing @('PV-009', 'PV-015', 'PV-016', 'PV-017', 'PV-018') 'pv-01-label-policies' }
     else {
         $l = @(& $rows $labels | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true }); $p = @(& $rows $policies | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false })
         # A label that does not say whether it is off, or a policy whether it is on or where it is published (the
@@ -80,7 +81,11 @@ function Get-PosturePurviewFact {
         # Get-Label exposes the switches inside Settings as '[encryptionenabled, true]' strings on some tenants and as properties on others (confirmed 2026-10-15: properties null, Settings carries them).
         $settings = { param($x) (@(@(Get-PostureValue $x 'Settings') | ForEach-Object { [string]$_ }) -join ' ') }   # Settings is absent on older collections
         $facts.encryptingLabels = $(if (-not $labelsKnown) { $null } else { @($l | Where-Object { (Get-PostureValue $_ 'EncryptionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[encryptionenabled, ?true\]' }).Count })
-        $facts.containerLabels = $(if (-not $labelsKnown) { $null } else { @($l | Where-Object { (Get-PostureValue $_ 'SiteAndGroupProtectionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[siteandgroupprotectionenabled, ?true\]' -or [string](Get-PostureValue $_ 'ContentType') -match '(?i)Site|UnifiedGroup' }).Count })
+        # A container label is one whose scope (ContentType) holds both Site and UnifiedGroup, as Microsoft's Zero Trust
+        # Assessment (35012) reads it: a label for sites alone, or one that says it protects sites and groups without
+        # that scope, does not count. A label that does not say its scope has no answer.
+        $isContainer = { param($x) $types = @(& $list (Get-PostureValue $x 'ContentType')); ($types -contains 'Site') -and ($types -contains 'UnifiedGroup') }
+        $facts.containerLabels = $(if (-not $labelsKnown -or -not (Test-PostureRowPresent $l 'ContentType')) { $null } else { @($l | Where-Object { & $isContainer $_ }).Count })
         # PV-009: an email takes the label of its attachment. A label policy carries that as the setting attachmentaction
         # (Automatic or Recommended) among its Settings, which a collection before 2026-11-23 did not save: then the
         # policies are there and the answer is not, so the check has none.
@@ -95,9 +100,73 @@ function Get-PosturePurviewFact {
             $facts.labelPoliciesWithoutAttachmentInheritance = $p.Count - $inheriting.Count
             $affected.labelPoliciesWithoutAttachmentInheritance = @($p | Where-Object { $_ -notin $inheriting } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'an email does not take the label of its attachment' } })
         }
+        # PV-015 to PV-018, as Microsoft's Zero Trust Assessment (35015 to 35018) reads the enabled label policies. A
+        # policy's settings come as '[key, value]' strings, the keys of its PolicySettingsBlob (verify that Settings
+        # carries every key the blob does). Not saved at all is no answer, as for PV-009.
+        $enabled = @(& $rows $policies | Where-Object { (Get-PostureValue $_ 'Enabled') -eq $true })
+        $enabledKnown = Test-PostureRowValue @(& $rows $policies) 'Enabled'
+        $settingsOf = {
+            param($x)
+            $map = @{}
+            foreach ($entry in @(Get-PostureValue $x 'Settings')) { if ([string]$entry -match '^\s*\[\s*([^,\]]+?)\s*,\s*(.*?)\s*\]\s*$') { $map[$Matches[1].ToLowerInvariant()] = $Matches[2] } }
+            $map
+        }
+        $isTrue = { param($m, [string] $Key) $m.ContainsKey($Key) -and ([string]$m[$Key]).Trim() -ieq 'true' }
+        $isLabelId = { param($m, [string] $Key) $g = [guid]::Empty; $m.ContainsKey($Key) -and [guid]::TryParse(([string]$m[$Key]).Trim(), [ref]$g) }
+        $settingIds = @('PV-016', 'PV-017', 'PV-018')
+        if (-not $enabledKnown) { foreach ($id in $settingIds) { $notEvaluated[$id] = 'A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' } }
+        elseif ($enabled.Count -gt 0 -and @($enabled | Where-Object { & $savedSettings $_ }).Count -eq 0) {
+            foreach ($id in $settingIds) { $notEvaluated[$id] = 'pv-01-label-policies.json was collected before label policy settings were saved; collect Purview again.' }
+        }
+        else {
+            # Mandatory for email, files and meetings, sites and groups, or Power BI. Email is not mandatory where
+            # Outlook is told to skip it (DisableMandatoryInOutlook).
+            $mandatory = @($enabled | Where-Object { $m = & $settingsOf $_; ((& $isTrue $m 'mandatory') -and -not (& $isTrue $m 'disablemandatoryinoutlook')) -or (& $isTrue $m 'teamworkmandatory') -or (& $isTrue $m 'siteandgroupmandatory') -or (& $isTrue $m 'powerbimandatory') })
+            $facts.labelPoliciesMandatory = $mandatory.Count
+            # A default label is given by its id; None, or a name, is no default.
+            $defaulted = @($enabled | Where-Object { $m = & $settingsOf $_; (& $isLabelId $m 'defaultlabelid') -or (& $isLabelId $m 'outlookdefaultlabel') -or (& $isLabelId $m 'powerbidefaultlabelid') -or (& $isLabelId $m 'siteandgroupdefaultlabelid') })
+            $facts.labelPoliciesWithDefaultLabel = $defaulted.Count
+            $justified = @($enabled | Where-Object { & $isTrue (& $settingsOf $_) 'requiredowngradejustification' })
+            $facts.labelPoliciesRequiringDowngradeJustification = $justified.Count
+        }
+        # PV-015: the labels published to everyone, each counted once. A policy is for everyone when a location it is
+        # published to is All. Microsoft documents only ExchangeLocation and ModernGroupLocation for a label policy
+        # and lists the other locations as reserved for its own use. The collector saves SharePointLocation and
+        # OneDriveLocation, which count when present and are not asked for; the Skype and public folder locations are
+        # not collected and not read. A policy that is not for everyone by what it says, and leaves out either of the
+        # two documented locations, could be; it leaves the count unknown unless those known to be for everyone are
+        # already over the limit.
+        $maxGlobal = 0
+        if (-not [int]::TryParse([string]$t.maxGlobalLabels, [ref]$maxGlobal)) { $notEvaluated['PV-015'] = "The threshold maxGlobalLabels is set to '$($t.maxGlobalLabels)', which is not a whole number. Correct it in the baseline or the profile." }
+        elseif (-not $enabledKnown) { $notEvaluated['PV-015'] = 'A label policy in pv-01-label-policies.json does not say whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+        else {
+            $isGlobal = { param($x) @(foreach ($loc in 'ExchangeLocation', 'ModernGroupLocation', 'SharePointLocation', 'OneDriveLocation') { & $list (Get-PostureValue $x $loc) }) -contains 'All' }
+            $global = @($enabled | Where-Object { & $isGlobal $_ })
+            $unsure = @($enabled | Where-Object { $_ -notin $global -and -not (Test-PostureRowPresent @($_) 'ExchangeLocation', 'ModernGroupLocation') })
+            # Each label counted once by its name as saved, case and all, as Microsoft's test does (Select-Object -Unique).
+            $unique = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+            foreach ($g in $global) { foreach ($name in @(& $list (Get-PostureValue $g 'Labels'))) { $null = $unique.Add($name) } }
+            $labelsSaid = Test-PostureRowPresent $global 'Labels'
+            if ($labelsSaid -and $unique.Count -gt $maxGlobal) { $facts.globalLabelsPublished = $unique.Count }
+            elseif (-not $labelsSaid) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = 'A label policy published to everyone does not say which labels it publishes. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+            elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$($unsure.Count) enabled label policy(ies) do not say where they are published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
+            else { $facts.globalLabelsPublished = $unique.Count }
+            $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(@(& $list (Get-PostureValue $_ 'Labels')).Count) label(s)" } })
+        }
         $sites = & $load 'spo-sites-summary'
         $facts.labeledSites = $(if ($null -ne $sites) { Get-PostureNumber $sites 'Labeled' } else { $null })
         if ($null -eq $sites) { $notEvaluated['PV-004'] = 'spo-sites-summary.json was not collected (SharePoint collector); labeled sites unknown.' }
+    }
+
+    # PV-019 (Zero Trust 35005): sensitivity labels turned on for files in SharePoint and OneDrive, the SharePoint
+    # tenant setting EnableAIPIntegration. Graph's SharePoint settings do not carry it; only the SharePoint admin read does.
+    $spoRead = Read-PostureSharePointSetting -Evidence $Evidence
+    if ($null -eq $spoRead) { $notEvaluated['PV-019'] = 'spo-tenant-settings.json was not collected (the SharePoint admin read: the TenantKeep SharePoint app, or Get-SpoBaseline.ps1 brought in with Import-PostureEvidence).' }
+    elseif ($spoRead.source -ne 'admin') { $notEvaluated['PV-019'] = 'Graph''s SharePoint settings do not say whether sensitivity labels are on for files. It needs the SharePoint admin read: the TenantKeep SharePoint app, or Get-SpoBaseline.ps1 brought in with Import-PostureEvidence.' }
+    else {
+        $aip = Get-PostureValue $spoRead.settings 'EnableAIPIntegration'
+        $facts.spoSensitivityLabelsEnabled = $(if ($null -eq $aip) { $null } else { $aip -eq $true -or [string]$aip -ieq 'true' })
+        if ($null -eq $aip) { $notEvaluated['PV-019'] = 'spo-tenant-settings.json does not say whether sensitivity labels are on for files (EnableAIPIntegration). Collect SharePoint again.' }
     }
 
     # Auto-labeling (PV-003)

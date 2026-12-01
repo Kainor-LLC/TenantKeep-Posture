@@ -1,0 +1,26 @@
+{
+  "item": "21820",
+  "breaks": "Activating Security Reader, a role Entra marks privileged and the catalog's own list leaves out, emails nobody: not the default administrators, and no further address.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Security Reader"
+        },
+        "ActivationAlertToAdmins"
+      ],
+      "set": false
+    },
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Security Reader"
+        },
+        "ActivationAlertOtherRecipients"
+      ],
+      "set": 0
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "item": "MT.1074",
+  "breaks": "The tenant holds Defender for Office 365 Plan 2, so Maester reads the outbound mail: on one day in the last 14 the onmicrosoft.com domain sent 140 messages.",
+  "edits": [
+    {
+      "file": "evidence/def-07-onmicrosoft-outbound.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "SenderMailFromDomain": "fernquilldemo.onmicrosoft.com",
+          "Day": "2026-10-10T00:00:00Z",
+          "Count": 140
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "ORCA.110",
+  "breaks": "The default anti-malware policy, which applies to everyone no other policy covers, tells internal senders when their message held malware.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-malware.json",
+      "path": [
+        {
+          "Identity": "Default"
+        },
+        "EnableInternalSenderNotifications"
+      ],
+      "set": true
+    }
+  ]
+}

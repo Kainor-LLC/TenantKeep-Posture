@@ -52,7 +52,7 @@ function Initialize-CollectionFixture {
         authenticationMethodConfigurations = @(
             @{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; targetType = 'group' }) }
             @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }
-            @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; isSoftwareOathEnabled = $false; includeTargets = @(@{ id = 'all_users' }); featureSettings = @{ displayAppInformationRequiredState = @{ state = 'default' }; displayLocationInformationRequiredState = @{ state = 'enabled' } } }
+            @{ id = 'MicrosoftAuthenticator'; state = 'enabled'; isSoftwareOathEnabled = $false; includeTargets = @(@{ id = 'all_users' }); featureSettings = @{ displayAppInformationRequiredState = @{ state = 'default' }; displayLocationInformationRequiredState = @{ state = 'enabled'; includeTarget = @{ targetType = 'group'; id = 'all_users' }; excludeTarget = @{ targetType = 'group'; id = '00000000-0000-0000-0000-000000000000' } } } }
             @{ id = 'Fido2'; state = 'enabled'; includeTargets = @(@{ id = 'all_users' }); isAttestationEnforced = $false; isSelfServiceRegistrationAllowed = $true; keyRestrictions = @{ isEnforced = $false; enforcementType = 'block'; aaGuids = @() } }
             @{ id = 'TemporaryAccessPass'; state = 'enabled'; isUsableOnce = $false; includeTargets = @(@{ id = 'all_users' }) }
         )

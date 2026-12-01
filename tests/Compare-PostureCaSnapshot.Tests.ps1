@@ -140,6 +140,17 @@ Describe 'Compare-PostureCaSnapshot' {
             $script:HostileHtml | Should -Match ('<td>Before snapshot</td>\s*<td>' + [regex]::Escape("~$($sep)snaps$($sep)before") + '</td>')
             $script:HostileHtml | Should -Match ('<td>After snapshot</td>\s*<td>' + [regex]::Escape("~$($sep)snaps$($sep)after") + '</td>')
         }
+
+        It 'shows both snapshot folders as ~ in the HTML file too' {
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $before = Join-Path $script:FakeHome 'snaps' 'before'
+            $after = Join-Path $script:FakeHome 'snaps' 'after'
+            $r = Compare-PostureCaSnapshot -Before $before -After $after -OutputPath (Join-Path $script:Root 'hostile-html') -Format Html -PassThru -WarningAction SilentlyContinue
+            $page = Get-Content -Raw -LiteralPath $r.Files[0]
+            $page | Should -Not -Match ([regex]::Escape($script:FakeHome))
+            $page | Should -Match ('<th>Before snapshot</th><td>' + [regex]::Escape([System.Net.WebUtility]::HtmlEncode("~$($sep)snaps$($sep)before")) + '</td>')
+            $page | Should -Match ('<th>After snapshot</th><td>' + [regex]::Escape([System.Net.WebUtility]::HtmlEncode("~$($sep)snaps$($sep)after")) + '</td>')
+        }
     }
 
     Context 'exit behaviour' {

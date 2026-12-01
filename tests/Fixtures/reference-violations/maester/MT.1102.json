@@ -1,0 +1,16 @@
+{
+  "item": "MT.1102",
+  "breaks": "The Windows 11 feature update profile pins a version whose end of support date has passed.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-feature-update-profiles.json",
+      "path": [
+        {
+          "Id": "fu-25h2"
+        },
+        "EndOfSupportDate"
+      ],
+      "set": "2025-10-14T00:00:00Z"
+    }
+  ]
+}

@@ -212,3 +212,47 @@ Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
         $mixed.status | Should -Be 'notEvaluated' -Because 'the policy that does not say whether it is assigned could block biometrics'
     }
 }
+
+Describe 'The Company Portal carries the organisation''s name or privacy statement (UX-025)' {
+    # Maester's MT.1101: the default Intune branding profile has an organisation name or a privacy statement link, or
+    # there is more than one branding profile.
+    BeforeAll {
+        $script:Branding = {
+            param($Profiles)
+            $d = Join-Path $script:Root "branding-$([guid]::NewGuid().ToString('n'))"
+            & $script:Write $d '09-intune-policy-settings' @()
+            if ($null -ne $Profiles) { & $script:Write $d '09-intune-branding' @($Profiles) }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            (& $script:Checks $d)['UX-025']
+        }
+        $script:Default = @{ Id = 'b0'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $false; HasPrivacyUrl = $false }
+    }
+
+    It 'gives <Status> when <What>' -ForEach @(
+        @{ What = 'the default profile has the organisation name'; Status = 'pass'; Name = $true; Url = $false; Extra = $false }
+        @{ What = 'the default profile has the privacy statement link'; Status = 'pass'; Name = $false; Url = $true; Extra = $false }
+        @{ What = 'the default profile has neither, but another profile exists'; Status = 'pass'; Name = $false; Url = $false; Extra = $true }
+        @{ What = 'the default profile has neither and is the only one'; Status = 'fail'; Name = $false; Url = $false; Extra = $false }
+    ) {
+        $p = $script:Default.Clone(); $p.HasDisplayName = $Name; $p.HasPrivacyUrl = $Url
+        $list = @($p); if ($Extra) { $list += @{ Id = 'b1'; ProfileName = 'Sales'; IsDefault = $false; HasDisplayName = $false; HasPrivacyUrl = $false } }
+        $r = & $script:Branding $list
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It 'fails with no profile at all, or a single profile that is not the default' {
+        (& $script:Branding @()).status | Should -Be 'fail'
+        $p = $script:Default.Clone(); $p.IsDefault = $false; $p.HasDisplayName = $true
+        (& $script:Branding @($p)).status | Should -Be 'fail' -Because 'Maester reads the default profile, and with one profile there is no other'
+    }
+
+    It 'has no answer when the file was not collected, or the one profile does not say what Maester reads' {
+        (& $script:Branding $null).status | Should -Be 'notEvaluated'
+        $p = $script:Default.Clone(); $p.Remove('HasPrivacyUrl')
+        (& $script:Branding @($p)).status | Should -Be 'notEvaluated'
+        $p = $script:Default.Clone(); $p.Remove('IsDefault')
+        (& $script:Branding @($p)).status | Should -Be 'notEvaluated'
+        $p = $script:Default.Clone(); $p.Remove('HasPrivacyUrl'); $p.HasDisplayName = $true
+        (& $script:Branding @($p)).status | Should -Be 'pass' -Because 'the organisation name alone is enough'
+    }
+}

@@ -51,7 +51,10 @@ function Write-PostureEvidence {
     .PARAMETER InputObject
         The object or collection to write. Pass -AsArray when a collection is expected.
     .PARAMETER Csv
-        Also write <Name>.csv. Only for flat data.
+        Also write <Name>.csv, for people to open. A list cell is its values joined by "; " (ConvertTo-PostureCsvCell).
+    .PARAMETER CsvCell
+        For the CSV only: a script block per column name, given the row's value and returning the cell's text, for a
+        column whose values need a form of their own (a list of dictionaries, for one). The JSON keeps the value.
     #>
     [CmdletBinding()]
     [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Per-file progress line is a user-facing CLI convention from the audit plan.')]
@@ -62,6 +65,7 @@ function Write-PostureEvidence {
         [Parameter(Mandatory)] [string] $Name,
         [switch] $AsArray,
         [switch] $Csv,
+        [hashtable] $CsvCell = @{},
         [switch] $Quiet
     )
 
@@ -81,13 +85,18 @@ function Write-PostureEvidence {
         if ($withCsv) {
             if ($items.Count -eq 0) { [System.IO.File]::WriteAllText("$csvPath.part", '', $utf8) }
             else {
-                # Export-Csv wants objects with properties; dictionaries make it throw a null reference. Dates go in
-                # as ISO 8601 UTC text (ConvertTo-PostureCsvDate): Export-Csv would write them with no zone. A
-                # property that was not returned keeps its column with an empty cell.
+                # Export-Csv wants objects with properties; dictionaries make it throw a null reference. Each cell
+                # goes in as ConvertTo-PostureCsvCell makes it, or through the converter named for its column: a
+                # date as ISO 8601 UTC text (Export-Csv would write it with no zone), a list as its values joined
+                # (Export-Csv would write its .NET type name), a property that was not returned as an empty cell in
+                # the column every row has.
                 @(foreach ($item in $items) {
-                        if ($item -isnot [System.Collections.IDictionary]) { $item; continue }
+                        $source = [ordered]@{}
+                        if ($item -is [System.Collections.IDictionary]) { foreach ($k in @($item.get_Keys())) { $source[[string]$k] = $item[$k] } }
+                        elseif ($item.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject]) { foreach ($p in $item.PSObject.Properties) { $source[$p.Name] = $p.Value } }
+                        else { $item; continue }
                         $copy = [ordered]@{}
-                        foreach ($k in $item.get_Keys()) { $val = $item[$k]; $copy[[string]$k] = $(if (Test-PostureNotReturned $val) { $null } elseif ($val -is [datetime] -or $val -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $val } else { $val }) }
+                        foreach ($k in @($source.get_Keys())) { $copy[$k] = $(if ($CsvCell.ContainsKey($k)) { & $CsvCell[$k] $source[$k] } else { ConvertTo-PostureCsvCell -Value $source[$k] }) }
                         [pscustomobject]$copy
                     }) | Export-Csv -Path "$csvPath.part"
             }
@@ -153,6 +162,36 @@ function ConvertTo-PostureCsvDate {
     return (ConvertTo-PostureUtcDateTime $Value).ToString('yyyy-MM-ddTHH:mm:ss.FFFFFFFZ', [cultureinfo]::InvariantCulture)
 }
 
+function ConvertTo-PostureCsvCell {
+    <#
+    .SYNOPSIS
+        A value as a CSV evidence cell holds it: $null for a value that is null or was not returned (an empty cell),
+        a date as ISO 8601 UTC text, a list as its values joined by "; ", a dictionary or object as "key=value"
+        pairs joined by ", ". Anything else is handed back as it is, for the writer to turn into text.
+    .DESCRIPTION
+        The CSV is for people; the JSON beside it keeps the value whole, and the checks read the JSON or the
+        collector's summary. A list cell used to come out as the .NET type name (System.Object[]) once it held two
+        values. An item of a list that is null or was not returned is left out of the joined text.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()] [AllowNull()] [object] $Value)
+
+    if ($null -eq $Value -or [object]::ReferenceEquals($Value, $script:PostureNotReturned)) { return $null }
+    if ($Value -is [string]) { return $Value }
+    if ($Value -is [datetime] -or $Value -is [System.DateTimeOffset]) { return ConvertTo-PostureCsvDate -Value $Value }
+    if ($Value -is [System.Collections.IDictionary]) {
+        return (@(foreach ($k in @($Value.get_Keys())) { "$k=$(ConvertTo-PostureCsvCell -Value $Value[$k])" }) -join ', ')
+    }
+    if ($Value -is [System.Management.Automation.PSCustomObject] -or $Value.PSObject.BaseObject -is [System.Management.Automation.PSCustomObject]) {
+        return (@(foreach ($p in $Value.PSObject.Properties) { "$($p.Name)=$(ConvertTo-PostureCsvCell -Value $p.Value)" }) -join ', ')
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        return (@(foreach ($item in $Value) { $c = ConvertTo-PostureCsvCell -Value $item; if ($null -ne $c) { [string]$c } }) -join '; ')
+    }
+    return $Value
+}
+
 function Add-PostureEvidenceRow {
     <#
     .SYNOPSIS
@@ -170,7 +209,8 @@ function Add-PostureEvidenceRow {
     $Stream.json.Write((ConvertTo-Json -InputObject (Select-PostureReturned -InputObject $Row) -Depth 20 -Compress))
     if ($Stream.csv) {
         # A property that was not returned is an empty cell, in the column every row has.
-        $quote = { param($value) $s = $(if ($null -eq $value -or (Test-PostureNotReturned $value)) { '' } elseif ($value -is [bool]) { $(if ($value) { 'True' } else { 'False' }) } elseif ($value -is [datetime] -or $value -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $value } else { [string]$value }); '"' + $s.Replace('"', '""') + '"' }
+        # A date is ISO 8601 UTC text and a list its values joined, as in a list written whole (ConvertTo-PostureCsvCell).
+        $quote = { param($value) $c = ConvertTo-PostureCsvCell -Value $value; $s = $(if ($null -eq $c) { '' } elseif ($c -is [bool]) { $(if ($c) { 'True' } else { 'False' }) } else { [string]$c }); '"' + $s.Replace('"', '""') + '"' }
         if (-not $Stream.columns) {
             # get_Keys(), not .Keys: on a dictionary PowerShell answers .Keys with the entry named Keys when the row has one.
             $Stream.columns = @($Row.get_Keys())

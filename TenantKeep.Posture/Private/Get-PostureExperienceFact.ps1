@@ -7,8 +7,8 @@ function Get-PostureExperienceFact {
     .DESCRIPTION
         Reads the Intune settings catalog (OneDrive, Edge), the enrollment configurations (Enrollment Status Page,
         Windows settings restore), Autopilot profiles, company branding, the Conditional Access snapshot, the
-        registration report and the user list, the authentication methods policy, update rings, app protection, groups
-        and Exchange Online's mail settings. Thresholds read: minSsprEnabledPct, minSignInFrequencyHours,
+        registration report and the user list, the authentication methods policy, update rings, app protection, groups,
+        the Company Portal branding profiles and Exchange Online's mail settings. Thresholds read: minSsprEnabledPct, minSignInFrequencyHours,
         minProfileCompletePct, minUpdateGraceDays.
     #>
     [CmdletBinding()]
@@ -251,6 +251,25 @@ function Get-PostureExperienceFact {
         $on = @(& $rows $rsp | Where-Object { (& $v $_ 'EnableReportToMicrosoft') -eq $true -or (& $v $_ 'ReportPhishToCustomizedAddress') -eq $true -or (& $v $_ 'ReportJunkToCustomizedAddress') -eq $true })
         # Any one of the three on is enough; with none seen on, a row that does not say all three has no answer.
         $facts.reportButtonOn = $(if ($on.Count -gt 0) { $true } elseif (Test-PostureRowValue @(& $rows $rsp) 'EnableReportToMicrosoft', 'ReportPhishToCustomizedAddress', 'ReportJunkToCustomizedAddress') { $false } else { $null })
+    }
+
+    # UX-025: the Company Portal's branding, as Maester's MT.1101 reads it. The default profile has the organisation
+    # name or the privacy statement link, or there is more than one profile. One profile that is not the default, or
+    # none at all, leaves the default unbranded.
+    $branding = & $load '09-intune-branding'
+    if ($null -eq $branding) { & $missing @('UX-025') '09-intune-branding' 'Intune' }
+    else {
+        $brandAll = @($branding)
+        $facts.intuneBrandingProfiles = $brandAll.Count
+        $facts.intuneBrandingCustomised = $(
+            if ($brandAll.Count -gt 1) { $true }
+            elseif ($brandAll.Count -eq 0) { $false }
+            elseif (-not (Test-PostureRowValue $brandAll 'IsDefault')) { $null }
+            elseif ((& $v $brandAll[0] 'IsDefault') -ne $true) { $false }
+            elseif ((& $v $brandAll[0] 'HasDisplayName') -eq $true -or (& $v $brandAll[0] 'HasPrivacyUrl') -eq $true) { $true }
+            elseif (Test-PostureRowValue $brandAll 'HasDisplayName', 'HasPrivacyUrl') { $false }
+            else { $null }
+        )
     }
 
     return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }

@@ -1,0 +1,16 @@
+{
+  "item": "24572",
+  "breaks": "The enrollment notification is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-enrollment-restrictions.json",
+      "path": [
+        {
+          "Id": "notify"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}
