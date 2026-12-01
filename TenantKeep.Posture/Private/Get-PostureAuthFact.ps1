@@ -41,14 +41,17 @@ function Get-PostureAuthFact {
     # sends it, with the v1.0 policy. 'default' leaves it to Microsoft, which keeps it off for now (verify).
     $policyV1 = & $load '02-authentication-methods-policy'; $policyBeta = & $load '02-auth-system-preferred'
     $rsaState = $null; $rsaTarget = $null
-    if ($policyBeta -is [System.Collections.IDictionary] -and $policyBeta.Contains('ReportSuspiciousActivityState')) { $rsaState = [string](& $v $policyBeta 'ReportSuspiciousActivityState'); $rsaTarget = & $v $policyBeta 'ReportSuspiciousActivityTarget' }
-    if (-not $rsaState -and $null -ne $policyV1) { $rsaState = [string](& $v $policyV1 'reportSuspiciousActivitySettings.state'); $rsaTarget = & $v $policyV1 'reportSuspiciousActivitySettings.includeTarget.id' }
+    # A target there and empty is a setting that names nobody in particular, which is not held against it; a target
+    # not there at all is a file that cannot say who the setting covers.
+    $rsaTargetKnown = $true
+    if ($policyBeta -is [System.Collections.IDictionary] -and $policyBeta.Contains('ReportSuspiciousActivityState')) { $rsaState = [string](& $v $policyBeta 'ReportSuspiciousActivityState'); $rsaTarget = & $v $policyBeta 'ReportSuspiciousActivityTarget'; $rsaTargetKnown = Test-PostureValuePresent $policyBeta 'ReportSuspiciousActivityTarget' }
+    if (-not $rsaState -and $null -ne $policyV1) { $rsaState = [string](& $v $policyV1 'reportSuspiciousActivitySettings.state'); $rsaTarget = & $v $policyV1 'reportSuspiciousActivitySettings.includeTarget.id'; $rsaTargetKnown = $true }
     if (-not $rsaState) {
         $notEvaluated['AU-010'] = $(if ($null -eq $policyV1 -and $null -eq $policyBeta) { '02-authentication-methods-policy.json was not collected.' } else { 'The authentication methods policy was collected before TenantKeep read Report suspicious activity. Collect Entra again (Resume-PostureRun -Collector Entra).' })
     }
     else {
         $facts.reportSuspiciousActivityState = $rsaState
-        $facts.reportSuspiciousActivityOn = [bool]($rsaState -eq 'enabled' -and ($null -eq $rsaTarget -or [string]$rsaTarget -eq 'all_users'))
+        $facts.reportSuspiciousActivityOn = $(if ($rsaState -eq 'enabled' -and -not $rsaTargetKnown) { $null } else { [bool]($rsaState -eq 'enabled' -and ($null -eq $rsaTarget -or [string]$rsaTarget -eq 'all_users')) })
     }
 
     $policy = & $load '02-authentication-methods-policy'
@@ -59,12 +62,19 @@ function Get-PostureAuthFact {
         # The policy always lists its methods. A file without them is not a tenant with every method off.
         foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011') { $notEvaluated[$id] = '02-authentication-methods-policy.json lists no authentication methods, so the policy was not read whole. Collect Entra again (Resume-PostureRun -Collector Entra).' }
     }
+    elseif (-not (Test-PostureRowValue @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ }) 'id', 'state')) {
+        # A method that does not say which it is, or whether it is on, could be any of them.
+        foreach ($id in 'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-011') { $notEvaluated[$id] = 'A method in 02-authentication-methods-policy.json does not say which it is or whether it is on. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+    }
     else {
         $configs = @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ })
-        $cfg = { param([string] $Id) @($configs | Where-Object { [string]$_.id -eq $Id }) | Select-Object -First 1 }
+        $cfg = { param([string] $Id) @($configs | Where-Object { [string](& $v $_ 'id') -eq $Id }) | Select-Object -First 1 }
+        # On for everyone: on, and one of its targets is all users. A method that is on and does not say whom it
+        # targets has no answer.
         $enabledForAll = {
             param($c)
             if (-not $c -or (& $v $c 'state') -ne 'enabled') { return $false }
+            if (-not (Test-PostureRowValue $c 'includeTargets') -or -not (Test-PostureRowValue @(& $v $c 'includeTargets') 'id')) { return $null }
             return [bool](@(& $v $c 'includeTargets') | Where-Object { (& $v $_ 'id') -eq 'all_users' })
         }
         $enabled = { param($c) [bool]($c -and (& $v $c 'state') -eq 'enabled') }
@@ -78,14 +88,21 @@ function Get-PostureAuthFact {
         $auth = & $cfg 'MicrosoftAuthenticator'
         $facts.authenticatorEnabled = & $enabled $auth
         # Shown to everyone: the setting is on and not scoped to a pilot group. A policy that names no target is not held against it.
-        $shownToAll = { param([string] $Setting) $target = & $v $auth "featureSettings.$Setting.includeTarget.id"; ((& $v $auth "featureSettings.$Setting.state") -eq 'enabled') -and ($null -eq $target -or [string]$target -eq 'all_users') }
-        $facts.authenticatorAppInformation = [bool](& $shownToAll 'displayAppInformationRequiredState')
-        $facts.authenticatorLocationInformation = [bool](& $shownToAll 'displayLocationInformationRequiredState')
+        # A setting that does not say its state has no answer.
+        $shownToAll = {
+            param([string] $Setting)
+            $state = & $v $auth "featureSettings.$Setting.state"
+            if ($null -eq $state) { return $null }
+            $target = & $v $auth "featureSettings.$Setting.includeTarget.id"
+            [bool](($state -eq 'enabled') -and ($null -eq $target -or [string]$target -eq 'all_users'))
+        }
+        $facts.authenticatorAppInformation = $(if ($auth) { & $shownToAll 'displayAppInformationRequiredState' } else { $false })
+        $facts.authenticatorLocationInformation = $(if ($auth) { & $shownToAll 'displayLocationInformationRequiredState' } else { $false })
 
         $fido = & $cfg 'Fido2'
         $facts.fido2Enabled = & $enabled $fido
-        $facts.fido2KeyRestrictionsEnforced = [bool](& $v $fido 'keyRestrictions.isEnforced')
-        $facts.fido2AttestationEnforced = [bool](& $v $fido 'isAttestationEnforced')
+        $facts.fido2KeyRestrictionsEnforced = $(if ($fido) { Get-PostureFlag $fido 'keyRestrictions.isEnforced' } else { $false })
+        $facts.fido2AttestationEnforced = $(if ($fido) { Get-PostureFlag $fido 'isAttestationEnforced' } else { $false })
         # AU-011 judges attestation only where passkeys are on; with them off there is nothing to attest, and that is AU-003's finding.
         if (-not $facts.fido2Enabled) { $notEvaluated['AU-011'] = 'Passkeys are not enabled, so there is no attestation to enforce. AU-003 comes first.' }
         elseif ($null -eq (& $v $fido 'isAttestationEnforced')) { $notEvaluated['AU-011'] = 'The authentication methods policy did not say whether passkey attestation is enforced.' }
@@ -104,23 +121,23 @@ function Get-PostureAuthFact {
         elseif ($null -eq $otp) { $notEvaluated['AU-014'] = 'The authentication methods policy did not say whether Microsoft Authenticator one-time codes are allowed.' }
         else { $facts.authenticatorOtpAllowed = [bool]$otp }
 
-        $facts.policyMigrationState = [string](& $v $policy 'policyMigrationState')
+        $facts.policyMigrationState = Get-PostureText $policy 'policyMigrationState'
 
         $tap = & $cfg 'TemporaryAccessPass'
         $facts.tapEnabled = & $enabled $tap
-        $facts.tapOneTimeDefault = [bool](& $v $tap 'isUsableOnce')
+        $facts.tapOneTimeDefault = $(if ($tap) { Get-PostureFlag $tap 'isUsableOnce' } else { $false })
 
-        $facts.methodsEnabled = (@($configs | Where-Object { (& $v $_ 'state') -eq 'enabled' } | ForEach-Object { $_.id }) -join ', ')
+        $facts.methodsEnabled = (@($configs | Where-Object { (& $v $_ 'state') -eq 'enabled' } | ForEach-Object { & $v $_ 'id' }) -join ', ')
     }
 
     $summary = & $load '05-auth-registration-summary'
     if ($null -eq $summary) { foreach ($id in 'AU-006', 'AU-007') { $notEvaluated[$id] = '05-auth-registration-summary.json was not collected (needs AuditLog.Read.All and UserAuthenticationMethod.Read.All).' } }
     else {
-        $facts.mfaRegisteredPct = [double](& $v $summary 'MfaRegisteredPct')
-        $facts.passwordlessCapablePct = [double](& $v $summary 'PasswordlessCapablePct')
-        $facts.ssprRegisteredPct = [double](& $v $summary 'SsprRegisteredPct')
-        $facts.totalMembers = [int](& $v $summary 'TotalMembers')
-        $facts.usersWithSms = [int](& $v $summary 'UsersWithSms')
+        $facts.mfaRegisteredPct = Get-PostureNumber $summary 'MfaRegisteredPct'
+        $facts.passwordlessCapablePct = Get-PostureNumber $summary 'PasswordlessCapablePct'
+        $facts.ssprRegisteredPct = Get-PostureNumber $summary 'SsprRegisteredPct'
+        $facts.totalMembers = Get-PostureNumber $summary 'TotalMembers'
+        $facts.usersWithSms = Get-PostureNumber $summary 'UsersWithSms'
     }
 
     # The administrators' rows: the admin-only file the collector writes, or for a run made before it the same
@@ -133,30 +150,36 @@ function Get-PostureAuthFact {
         $holders = Get-PostureRoleHolder -Folder $Evidence
         $adminUpns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($u in $holders.upns) { $null = $adminUpns.Add($u) }
-        foreach ($r in @($reg | Where-Object { $_ -and $_.IsAdmin -eq $true })) { $null = $adminUpns.Add([string]$r.UserPrincipalName) }
+        foreach ($r in @($reg | Where-Object { $_ -and (Get-PostureValue $_ 'IsAdmin') -eq $true })) { $null = $adminUpns.Add([string](Get-PostureValue $r 'UserPrincipalName')) }
         $phishing = $script:PostureDeviceBoundMethods
-        $without = @($reg | Where-Object { $_ -and $adminUpns.Contains([string]$_.UserPrincipalName) } | Where-Object {
-                $methods = @(([string]$_.MethodsRegistered) -split ';' | Where-Object { $_ })
+        # An administrator whose row does not say what is registered (empty when nothing is) is not known to lack a
+        # phishing-resistant method; a row that does not say who it is, or whether it is an admin, could be anyone.
+        $adminRows = @($reg | Where-Object { $_ -and $adminUpns.Contains([string](Get-PostureValue $_ 'UserPrincipalName')) })
+        $regUnknown = @($adminRows | Where-Object { -not (Test-PostureValuePresent $_ 'MethodsRegistered') }).Count + @($reg | Where-Object { $_ -and -not (Test-PostureRowValue $_ 'UserPrincipalName', 'IsAdmin') }).Count
+        $without = @($adminRows | Where-Object { Test-PostureValuePresent $_ 'MethodsRegistered' } | Where-Object {
+                $methods = @(([string](Get-PostureValue $_ 'MethodsRegistered')) -split ';' | Where-Object { $_ })
                 @($methods | Where-Object { $_ -in $phishing }).Count -eq 0
             })
         $facts.admins = $adminUpns.Count
         $facts.adminsWithoutPhishingResistant = $without.Count
-        $affected.adminsWithoutPhishingResistant = @($without | ForEach-Object { [ordered]@{ name = $_.UserPrincipalName; detail = "registered: $(if ($_.MethodsRegistered) { $_.MethodsRegistered } else { 'nothing' })" } })
+        $affected.adminsWithoutPhishingResistant = @($without | ForEach-Object { [ordered]@{ name = (Get-PostureValue $_ 'UserPrincipalName'); detail = "registered: $(if ((Get-PostureValue $_ 'MethodsRegistered')) { (Get-PostureValue $_ 'MethodsRegistered') } else { 'nothing' })" } })
         # A group that holds a role and was not opened: its people are administrators nobody looked at.
         $gap = Get-PostureRoleHolderGap -Holder $holders
+        if ($regUnknown -gt 0) { $gap = @(@($gap) + @("$regUnknown administrator row(s) of the registration report do not say who they are or what is registered") | Where-Object { $_ }) -join '; ' }
         if ($gap -and $without.Count -gt 0) { $notes['AU-008'] = "Judged on the $($adminUpns.Count) administrators that were read; $gap." }
         elseif ($gap) { $notEvaluated['AU-008'] = "No administrator without a phishing-resistant method among the $($adminUpns.Count) that were read, but $gap. Collect Entra again (Resume-PostureRun -Collector Entra)." }
     }
 
     $perUser = & $load '05-per-user-mfa-summary'
     if ($null -eq $perUser) { $notEvaluated['AU-009'] = '05-per-user-mfa-summary.json was not collected (skipped with -SkipPerUserMfa, or UserAuthenticationMethod.Read.All missing).' }
+    elseif (-not (Test-PostureRowValue $perUser 'Users', 'Errors')) { $notEvaluated['AU-009'] = '05-per-user-mfa-summary.json does not say how many accounts were read, or how many reads failed.' }
     elseif ([int](& $v $perUser 'Users') -gt 0 -and [int](& $v $perUser 'Errors') -ge [int](& $v $perUser 'Users')) {
         $notEvaluated['AU-009'] = "Every per-user MFA read failed ($(& $v $perUser 'FirstError')); the state is unknown."
     }
     else {
-        $facts.perUserMfaEnforced = [int](& $v $perUser 'Enforced')
-        $facts.perUserMfaEnabled = [int](& $v $perUser 'Enabled')
-        $facts.perUserMfaReadErrors = [int](& $v $perUser 'Errors')
+        $facts.perUserMfaEnforced = Get-PostureNumber $perUser 'Enforced'
+        $facts.perUserMfaEnabled = Get-PostureNumber $perUser 'Enabled'
+        $facts.perUserMfaReadErrors = Get-PostureNumber $perUser 'Errors'
         # Above 5,000 members the read is a sample: every administrator and 1,000 members at random. The answer
         # says so, either way.
         if ([string](& $v $perUser 'Mode') -eq 'sample') {

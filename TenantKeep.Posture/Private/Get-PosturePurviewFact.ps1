@@ -29,7 +29,6 @@ function Get-PosturePurviewFact {
         if ($parsed -is [array] -and $parsed.Count -eq 0) { return , @() }
         return $parsed
     }
-    $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     # Callers wrap the result in @( ): a one-element array unrolls on return from a scriptblock.
     $list = { param($x) @($(if ($x -is [string]) { $x -split '[;|,]' } else { @($x) }) | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }) }
@@ -49,7 +48,7 @@ function Get-PosturePurviewFact {
     # Where Premium Audit is expected, an unread retention list is not an empty one: Global Reader alone cannot read it.
     elseif ($e5 -and $null -eq $ret) { & $missing @('PV-001') 'pv-05-audit-retention-policies' }
     else {
-        $facts.unifiedAuditLogEnabled = (& $v $audit 'UnifiedAuditLogIngestionEnabled') -eq $true
+        $facts.unifiedAuditLogEnabled = Get-PostureFlag $audit 'UnifiedAuditLogIngestionEnabled'
         $facts.auditRetentionPolicies = $(if ($null -ne $ret) { @(& $rows $ret).Count } else { 0 })
         $facts.auditRetentionOk = (-not $e5) -or $facts.auditRetentionPolicies -gt 0
     }
@@ -59,14 +58,18 @@ function Get-PosturePurviewFact {
     if ($null -eq $labels -or $null -eq $policies) { & $missing @('PV-002', 'PV-004') $(if ($null -eq $labels) { 'pv-01-sensitivity-labels' } else { 'pv-01-label-policies' }) }
     if ($null -eq $policies) { & $missing @('PV-009') 'pv-01-label-policies' }
     else {
-        $l = @(& $rows $labels | Where-Object { $_.Disabled -ne $true }); $p = @(& $rows $policies | Where-Object { $_.Enabled -ne $false })
-        $facts.sensitivityLabels = $l.Count
-        $facts.labelPoliciesEnabled = $p.Count
-        $facts.labelPolicyToAllUsers = @($p | Where-Object { @(& $list $_.ExchangeLocation) -contains 'All' -or @(& $list $_.ModernGroupLocation) -contains 'All' }).Count -gt 0
+        $l = @(& $rows $labels | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true }); $p = @(& $rows $policies | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false })
+        # A label that does not say whether it is off, or a policy whether it is on or where it is published (the
+        # locations are empty when it is published nowhere), has no answer.
+        $labelsKnown = Test-PostureRowValue @(& $rows $labels) 'Disabled'
+        $policiesKnown = (Test-PostureRowValue @(& $rows $policies) 'Enabled') -and (Test-PostureRowPresent $p 'ExchangeLocation', 'ModernGroupLocation')
+        $facts.sensitivityLabels = $(if ($labelsKnown) { $l.Count } else { $null })
+        $facts.labelPoliciesEnabled = $(if (Test-PostureRowValue @(& $rows $policies) 'Enabled') { $p.Count } else { $null })
+        $facts.labelPolicyToAllUsers = $(if ($policiesKnown) { @($p | Where-Object { @(& $list (Get-PostureValue $_ 'ExchangeLocation')) -contains 'All' -or @(& $list (Get-PostureValue $_ 'ModernGroupLocation')) -contains 'All' }).Count -gt 0 } else { $null })
         # Get-Label exposes the switches inside Settings as '[encryptionenabled, true]' strings on some tenants and as properties on others (confirmed 2026-10-15: properties null, Settings carries them).
         $settings = { param($x) (@(@(Get-PostureValue $x 'Settings') | ForEach-Object { [string]$_ }) -join ' ') }   # Settings is absent on older collections
-        $facts.encryptingLabels = @($l | Where-Object { $_.EncryptionEnabled -eq $true -or (& $settings $_) -match '(?i)\[encryptionenabled, ?true\]' }).Count
-        $facts.containerLabels = @($l | Where-Object { $_.SiteAndGroupProtectionEnabled -eq $true -or (& $settings $_) -match '(?i)\[siteandgroupprotectionenabled, ?true\]' -or [string](Get-PostureValue $_ 'ContentType') -match '(?i)Site|UnifiedGroup' }).Count
+        $facts.encryptingLabels = $(if (-not $labelsKnown) { $null } else { @($l | Where-Object { (Get-PostureValue $_ 'EncryptionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[encryptionenabled, ?true\]' }).Count })
+        $facts.containerLabels = $(if (-not $labelsKnown) { $null } else { @($l | Where-Object { (Get-PostureValue $_ 'SiteAndGroupProtectionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[siteandgroupprotectionenabled, ?true\]' -or [string](Get-PostureValue $_ 'ContentType') -match '(?i)Site|UnifiedGroup' }).Count })
         # PV-009: an email takes the label of its attachment. A label policy carries that as the setting attachmentaction
         # (Automatic or Recommended) among its Settings, which a collection before 2026-11-23 did not save: then the
         # policies are there and the answer is not, so the check has none.
@@ -79,33 +82,35 @@ function Get-PosturePurviewFact {
             $inheriting = @($p | Where-Object { (& $settings $_) -match '(?i)\[attachmentaction, ?(automatic|recommended)\]' })
             $facts.labelPoliciesWithAttachmentInheritance = $inheriting.Count
             $facts.labelPoliciesWithoutAttachmentInheritance = $p.Count - $inheriting.Count
-            $affected.labelPoliciesWithoutAttachmentInheritance = @($p | Where-Object { $_ -notin $inheriting } | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'an email does not take the label of its attachment' } })
+            $affected.labelPoliciesWithoutAttachmentInheritance = @($p | Where-Object { $_ -notin $inheriting } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'an email does not take the label of its attachment' } })
         }
         $sites = & $load 'spo-sites-summary'
-        $facts.labeledSites = $(if ($null -ne $sites) { [int](& $v $sites 'Labeled') } else { $null })
+        $facts.labeledSites = $(if ($null -ne $sites) { Get-PostureNumber $sites 'Labeled' } else { $null })
         if ($null -eq $sites) { $notEvaluated['PV-004'] = 'spo-sites-summary.json was not collected (SharePoint collector); labeled sites unknown.' }
     }
 
     # Auto-labeling (PV-003)
     $auto = & $load 'pv-01-autolabel-policies'
     if ($null -eq $auto) { & $missing @('PV-003') 'pv-01-autolabel-policies' }
-    else { $facts.autoLabelPoliciesEnforced = @(& $rows $auto | Where-Object { $_.Enabled -ne $false -and [string]$_.Mode -match '(?i)^Enable' }).Count }
+    else { $facts.autoLabelPoliciesEnforced = $(if (Test-PostureRowValue @(& $rows $auto) 'Enabled', 'Mode') { @(& $rows $auto | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' }).Count } else { $null }) }
 
     # DLP by workload (PV-005)
     $dlp = & $load 'pv-02-dlp-policies'
     if ($null -eq $dlp) { & $missing @('PV-005') 'pv-02-dlp-policies' }
     else {
-        $enforced = @(& $rows $dlp | Where-Object { $_.Enabled -ne $false -and [string]$_.Mode -match '(?i)^Enable' })
+        $enforced = @(& $rows $dlp | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' })
         $covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($d in $enforced) {
-            foreach ($w in @(& $list $d.Workload)) { $null = $covered.Add($w.Trim()) }
-            foreach ($pair in @(@('Exchange', $d.ExchangeLocation), @('SharePoint', $d.SharePointLocation), @('OneDriveForBusiness', $d.OneDriveLocation), @('Teams', $d.TeamsLocation), @('EndpointDevices', $d.EndpointDlpLocation))) { if (@(& $list $pair[1]).Count -gt 0) { $null = $covered.Add($pair[0]) } }
+            foreach ($w in @(& $list (Get-PostureValue $d 'Workload'))) { $null = $covered.Add($w.Trim()) }
+            foreach ($pair in @(@('Exchange', (Get-PostureValue $d 'ExchangeLocation')), @('SharePoint', (Get-PostureValue $d 'SharePointLocation')), @('OneDriveForBusiness', (Get-PostureValue $d 'OneDriveLocation')), @('Teams', (Get-PostureValue $d 'TeamsLocation')), @('EndpointDevices', (Get-PostureValue $d 'EndpointDlpLocation')))) { if (@(& $list $pair[1]).Count -gt 0) { $null = $covered.Add($pair[0]) } }
         }
         $required = @('Exchange', 'SharePoint', 'OneDriveForBusiness', 'Teams') + @($(if ($e5) { 'EndpointDevices' }))
-        $facts.dlpPoliciesEnforced = $enforced.Count
+        # A policy that does not say whether it is on and enforced, or where it applies, has no answer.
+        $dlpKnown = (Test-PostureRowValue @(& $rows $dlp) 'Enabled', 'Mode') -and (Test-PostureRowPresent $enforced 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation')
+        $facts.dlpPoliciesEnforced = $(if ($dlpKnown) { $enforced.Count } else { $null })
         $facts.dlpWorkloadsCovered = @($covered | Sort-Object)
         $gaps = @($required | Where-Object { -not $covered.Contains($_) })
-        $facts.dlpWorkloadsMissing = $gaps.Count
+        $facts.dlpWorkloadsMissing = $(if ($dlpKnown) { $gaps.Count } else { $null })
         $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload' } })
     }
 
@@ -117,25 +122,28 @@ function Get-PosturePurviewFact {
     if ($null -eq $dlp) { & $missing @('PV-010', 'PV-011') 'pv-02-dlp-policies' }
     elseif ($null -eq $dlpRules) { & $missing @('PV-010', 'PV-011') 'pv-02-dlp-rules' }
     else {
-        $enforcedPolicies = @(& $rows $dlp | Where-Object { $_.Enabled -ne $false -and [string]$_.Mode -match '(?i)^Enable' })
-        $liveRules = @(& $rows $dlpRules | Where-Object { $_.Disabled -ne $true })
-        $rulesOf = { param([string] $Policy) @($liveRules | Where-Object { [string]$_.ParentPolicyName -eq $Policy }) }
+        $enforcedPolicies = @(& $rows $dlp | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' })
+        $liveRules = @(& $rows $dlpRules | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true })
+        $rulesOf = { param([string] $Policy) @($liveRules | Where-Object { [string](Get-PostureValue $_ 'ParentPolicyName') -eq $Policy }) }
         $before = 'pv-02-dlp-rules.json was collected before TenantKeep read what a rule does. Collect Purview again (Resume-PostureRun -Collector Purview).'
         $blocking = @()
         if ($liveRules.Count -gt 0 -and @($liveRules | Where-Object { & $saved $_ 'BlockAccess' }).Count -eq 0) { $notEvaluated['PV-010'] = $before; $notEvaluated['PV-011'] = $before }
+        # A policy that does not say its name, whether it is on or enforced, or a rule its policy or whether it is off,
+        # leaves which rules belong to which enforced policy unknown.
+        elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'ParentPolicyName', 'Disabled')) { foreach ($id in 'PV-010', 'PV-011') { $notEvaluated[$id] = 'A DLP policy or rule does not say its name, its policy, or whether it is on. Collect Purview again (Resume-PostureRun -Collector Purview).' } }
         else {
-            $blocking = @($enforcedPolicies | Where-Object { @(& $rulesOf ([string]$_.Name) | Where-Object { $_.BlockAccess -eq $true }).Count -gt 0 })
+            $blocking = @($enforcedPolicies | Where-Object { @(& $rulesOf ([string](Get-PostureValue $_ 'Name')) | Where-Object { (Get-PostureValue $_ 'BlockAccess') -eq $true }).Count -gt 0 })
             $facts.dlpPoliciesBlocking = $blocking.Count
             $reportOnly = @($enforcedPolicies | Where-Object { $_ -notin $blocking })
             $facts.dlpPoliciesReportOnly = $reportOnly.Count
-            $affected.dlpPoliciesReportOnly = @($reportOnly | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'no rule in this policy blocks: a match is reported and let through' } })
+            $affected.dlpPoliciesReportOnly = @($reportOnly | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no rule in this policy blocks: a match is reported and let through' } })
             # PV-011 judges the policies that block. With none, there is no block to explain, and that is PV-010's finding.
             if ($blocking.Count -eq 0) { $notEvaluated['PV-011'] = 'No enforced DLP policy blocks anything yet, so there is no block to explain. PV-010 comes first.' }
             elseif (@($liveRules | Where-Object { & $saved $_ 'NotifyUser' }).Count -eq 0) { $notEvaluated['PV-011'] = $before }
             else {
-                $silent = @($blocking | Where-Object { @(& $rulesOf ([string]$_.Name) | Where-Object { $_.BlockAccess -eq $true -and @(& $list $_.NotifyUser).Count -eq 0 }).Count -gt 0 })
+                $silent = @($blocking | Where-Object { @(& $rulesOf ([string](Get-PostureValue $_ 'Name')) | Where-Object { (Get-PostureValue $_ 'BlockAccess') -eq $true -and @(& $list (Get-PostureValue $_ 'NotifyUser')).Count -eq 0 }).Count -gt 0 })
                 $facts.dlpPoliciesBlockingSilently = $silent.Count
-                $affected.dlpPoliciesBlockingSilently = @($silent | ForEach-Object { $name = [string]$_.Name; [ordered]@{ name = $name; detail = "blocks without telling the person: $(@(& $rulesOf $name | Where-Object { $_.BlockAccess -eq $true -and @(& $list $_.NotifyUser).Count -eq 0 } | ForEach-Object { [string]$_.Name }) -join ', ')" } })
+                $affected.dlpPoliciesBlockingSilently = @($silent | ForEach-Object { $name = [string](Get-PostureValue $_ 'Name'); [ordered]@{ name = $name; detail = "blocks without telling the person: $(@(& $rulesOf $name | Where-Object { (Get-PostureValue $_ 'BlockAccess') -eq $true -and @(& $list (Get-PostureValue $_ 'NotifyUser')).Count -eq 0 } | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')" } })
             }
         }
     }
@@ -152,25 +160,29 @@ function Get-PosturePurviewFact {
     else {
         $wanted = @('Suspicious email sending patterns detected', 'Suspicious connector activity', 'Suspicious email forwarding activity', 'Messages have been delayed', 'Tenant restricted from sending unprovisioned email', 'Tenant restricted from sending email')
         $byName = @{}
-        foreach ($a in @(& $rows $alerts)) { $n = ([string]$a.Name).Trim(); if ($n) { $byName[$n.ToLowerInvariant()] = $a } }
+        foreach ($a in @(& $rows $alerts)) { $n = ([string](Get-PostureValue $a 'Name')).Trim(); if ($n) { $byName[$n.ToLowerInvariant()] = $a } }
+        # A policy that does not say its name could be one of the six; one that does not say whether it is off has no answer.
+        $alertsNamed = Test-PostureRowValue @(& $rows $alerts) 'Name'
         $off = [System.Collections.Generic.List[object]]::new(); $on = [System.Collections.Generic.List[object]]::new()
         foreach ($w in $wanted) {
             $a = $byName[$w.ToLowerInvariant()]
             if ($null -eq $a) { $off.Add([ordered]@{ name = $w; detail = 'not found among the alert policies' }) }
-            elseif ($a.Disabled -eq $true) { $off.Add([ordered]@{ name = $w; detail = 'turned off' }) }
+            elseif ((Get-PostureValue $a 'Disabled') -eq $true) { $off.Add([ordered]@{ name = $w; detail = 'turned off' }) }
             else { $on.Add($a) }
         }
         $facts.alertPoliciesExpected = $wanted.Count
-        $facts.alertPoliciesOff = $off.Count
+        $alertsSaid = $alertsNamed -and (Test-PostureRowValue @($wanted | ForEach-Object { $byName[$_.ToLowerInvariant()] } | Where-Object { $_ }) 'Disabled')
+        $facts.alertPoliciesOff = $(if ($alertsSaid) { $off.Count } else { $null })
         $affected.alertPoliciesOff = $off.ToArray()
         # PV-013: an alert that emails nobody is seen only by someone who opens the portal. The report can see that
         # an alert has a recipient, not that anybody reads the mailbox.
-        if ($on.Count -eq 0) { $notEvaluated['PV-013'] = 'None of the six alert policies is on, so there is no recipient to judge. PV-012 comes first.' }
+        if (-not $alertsSaid) { $notEvaluated['PV-013'] = 'An alert policy does not say its name or whether it is turned off, so which of the six are on is not known.' }
+        elseif ($on.Count -eq 0) { $notEvaluated['PV-013'] = 'None of the six alert policies is on, so there is no recipient to judge. PV-012 comes first.' }
         elseif (@($on | Where-Object { & $saved $_ 'NotifyUser' }).Count -eq 0) { $notEvaluated['PV-013'] = 'pv-07-alert-policies.json was collected before TenantKeep read who an alert is sent to. Collect Purview again (Resume-PostureRun -Collector Purview).' }
         else {
-            $quiet = @($on | Where-Object { @(& $list $_.NotifyUser).Count -eq 0 -or (Get-PostureValue $_ 'NotificationEnabled') -eq $false })
-            $facts.alertPoliciesWithoutRecipient = $quiet.Count
-            $affected.alertPoliciesWithoutRecipient = @($quiet | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = $(if ((Get-PostureValue $_ 'NotificationEnabled') -eq $false) { 'email notification is off' } else { 'no recipient' }) } })
+            $quiet = @($on | Where-Object { @(& $list (Get-PostureValue $_ 'NotifyUser')).Count -eq 0 -or (Get-PostureValue $_ 'NotificationEnabled') -eq $false })
+            $facts.alertPoliciesWithoutRecipient = $(if ((Test-PostureRowPresent $on 'NotifyUser') -and (Test-PostureRowValue $on 'NotificationEnabled')) { $quiet.Count } else { $null })
+            $affected.alertPoliciesWithoutRecipient = @($quiet | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = $(if ((Get-PostureValue $_ 'NotificationEnabled') -eq $false) { 'email notification is off' } else { 'no recipient' }) } })
         }
     }
 
@@ -178,26 +190,27 @@ function Get-PosturePurviewFact {
     $rp = & $load 'pv-03-retention-policies'
     if ($null -eq $rp) { & $missing @('PV-006') 'pv-03-retention-policies' }
     else {
-        $on = @(& $rows $rp | Where-Object { $_.Enabled -ne $false })
-        $facts.retentionPoliciesEnabled = $on.Count
+        $on = @(& $rows $rp | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false })
+        $rpKnown = (Test-PostureRowValue @(& $rows $rp) 'Enabled') -and (Test-PostureRowPresent $on 'Workload', 'ExchangeLocation', 'SharePointLocation')
+        $facts.retentionPoliciesEnabled = $(if (Test-PostureRowValue @(& $rows $rp) 'Enabled') { $on.Count } else { $null })
         $wl = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($r in $on) { foreach ($w in @(& $list $r.Workload)) { $null = $wl.Add($w.Trim()) }; if (@(& $list $r.ExchangeLocation).Count -gt 0) { $null = $wl.Add('Exchange') }; if (@(& $list $r.SharePointLocation).Count -gt 0) { $null = $wl.Add('SharePoint') } }
-        $facts.retentionCoversExchangeAndSharePoint = $wl.Contains('Exchange') -and $wl.Contains('SharePoint')
+        foreach ($r in $on) { foreach ($w in @(& $list (Get-PostureValue $r 'Workload'))) { $null = $wl.Add($w.Trim()) }; if (@(& $list (Get-PostureValue $r 'ExchangeLocation')).Count -gt 0) { $null = $wl.Add('Exchange') }; if (@(& $list (Get-PostureValue $r 'SharePointLocation')).Count -gt 0) { $null = $wl.Add('SharePoint') } }
+        $facts.retentionCoversExchangeAndSharePoint = $(if ($rpKnown) { $wl.Contains('Exchange') -and $wl.Contains('SharePoint') } else { $null })
     }
 
     # Insider risk (PV-007)
     $irm = & $load 'pv-04-insider-risk-policies'
     if ($null -eq $irm) { & $missing @('PV-007') 'pv-04-insider-risk-policies' }
-    else { $facts.insiderRiskPoliciesEnabled = @(& $rows $irm | Where-Object { $_.Enabled -ne $false }).Count }
+    else { $facts.insiderRiskPoliciesEnabled = $(if (Test-PostureRowValue @(& $rows $irm) 'Enabled') { @(& $rows $irm | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }).Count } else { $null }) }
 
     # Purview role groups (PV-008)
     $rg = & $load 'pv-08-role-groups'
     if ($null -eq $rg) { & $missing @('PV-008') 'pv-08-role-groups' }
     else {
         # Purview names its role groups without spaces (ComplianceAdministrator, OrganizationManagement; confirmed 2026-10-15); Exchange uses spaces.
-        $admin = @(& $rows $rg | Where-Object { [string]$_.Name -match '(?i)^(Compliance ?Administrator|Organization ?Management)$' })
-        $members = @($admin | ForEach-Object { & $list $_.Members } | Sort-Object -Unique)
-        $facts.complianceAdminMembers = $members.Count
+        $admin = @(& $rows $rg | Where-Object { [string](Get-PostureValue $_ 'Name') -match '(?i)^(Compliance ?Administrator|Organization ?Management)$' })
+        $members = @($admin | ForEach-Object { & $list (Get-PostureValue $_ 'Members') } | Sort-Object -Unique)
+        $facts.complianceAdminMembers = $(if ((Test-PostureRowValue @(& $rows $rg) 'Name') -and (Test-PostureRowPresent $admin 'Members')) { $members.Count } else { $null })
         $affected.complianceAdminMembers = @($members | ForEach-Object { [ordered]@{ name = $_; detail = 'member of Compliance Administrator or Organization Management in Purview' } })
     }
 

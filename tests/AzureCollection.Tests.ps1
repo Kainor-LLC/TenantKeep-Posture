@@ -94,6 +94,20 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @(& $script:Read 'az-05-role-definitions-custom')[0].Wildcard | Should -BeTrue
         }
 
+        It 'leaves out of a row what Azure did not return, and writes a destination that is not set as none' {
+            # The Free plans came without a sub-plan: the row leaves it out rather than say it is null.
+            $plans = @(& $script:Read 'az-02-defender-pricings')
+            $free = @($plans | Where-Object { $_['SubscriptionId'] -eq 'sub-1' -and $_['Plan'] -eq 'StorageAccounts' })[0]
+            $free.Contains('SubPlan') | Should -BeFalse
+            $free['Tier'] | Should -Be 'Free'
+            @($plans | Where-Object { $_['Plan'] -eq 'VirtualMachines' })[0]['SubPlan'] | Should -Be 'P2'
+            # A diagnostic setting names the destinations it sends to; one it does not name is none, and the row
+            # says so as null on every row, which AZ-006 and ID-014 read as no such destination.
+            $export = @(& $script:Read 'az-04-activity-log-exports' | Where-Object { $_['SubscriptionId'] -eq 'sub-1' })[0]
+            $export.Contains('EventHub') | Should -BeTrue
+            $export['EventHub'] | Should -BeNullOrEmpty
+        }
+
         It 'summarises hygiene and parses the Entra diagnostic categories' {
             $s = & $script:Read 'az-06-resources-summary'
             $s.UnattachedDisks | Should -Be 2

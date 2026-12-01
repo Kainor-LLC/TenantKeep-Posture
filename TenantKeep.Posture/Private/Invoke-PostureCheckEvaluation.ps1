@@ -15,6 +15,13 @@ function Invoke-PostureCheckEvaluation {
         enough: the same data from two collectors, or a slim file and the full list it replaced). A fact with no
         value has the same effect inside the expression. Missing data never reads as pass or fail.
 
+        A file read in part (Get-PosturePartialEvidence: its step wrote it and then failed) is there, and the
+        providers read it, but what it lacks is unknown. A check that needs it is not evaluated, with the step's
+        message, unless the check says its findings stand on part of the data (evidencePartial "findingsStand": a
+        weak setting seen in a policy that was read is a finding whatever the unread policies hold). Such a check
+        keeps a fail, saying it was judged on part of the data, and has no answer where it would pass. "Needs" is the
+        evidence contract's: a file in evidence that is not optional, or the only files of an any-of group there.
+
         Coverage: a provider that judged a check on part of the data (the collector read 200 of 1,500 subscriptions)
         says so in notes[<check id>], which becomes the reason of a pass or fail; when nothing failed in the part it
         saw, it names the check in notEvaluated instead. A provider that cannot tell which of the two it is (it
@@ -104,6 +111,9 @@ function Invoke-PostureCheckEvaluation {
     # Files left from an earlier attempt (the journal says their step ran again and did not write them) are not there.
     $stale = @(Get-PostureStaleEvidence -Folder $Evidence)
     foreach ($n in $stale) { $null = $present.Remove($n) }
+    # Files a step wrote and then failed: there, and read, but part of what the step set out to read.
+    $partialFiles = @{}
+    foreach ($p in @(Get-PosturePartialEvidence -Folder $Evidence)) { if ($present.Contains([string]$p.name)) { $partialFiles[[string]$p.name] = $p } }
     $evidenceName = { param($x) ([string]$x) -replace '\.(json|csv)$', '' }
     # The sentences for the files a check needs and does not have, and the names of every file it reads that is absent.
     $evidenceGap = {
@@ -117,8 +127,17 @@ function Invoke-PostureCheckEvaluation {
         $say = { param([string] $n) if ($n -in $unfinished) { "$n was still being written when the run stopped" } elseif ($n -in $stale) { "$n is left from an earlier attempt and the step that writes it did not write it again" } else { "$n.json was not collected" } }
         $required = @(foreach ($n in $names) { if ($n -notin $optional -and $n -notin $grouped -and -not $present.Contains($n)) { & $say $n } })
         foreach ($g in $groups) { if (@($g | Where-Object { $present.Contains($_) }).Count -eq 0) { $required += "none of $(@($g | ForEach-Object { "$_.json" }) -join ', ') was collected" } }
-        @{ required = @($required); absent = @($names | Where-Object { -not $present.Contains($_) }) }
+        # Files it needs that are there but were read in part: a required one, or every member of a group that is
+        # there (one whole member is enough, as one present member is).
+        $inPart = @(foreach ($n in $names) { if ($n -notin $optional -and $n -notin $grouped -and $partialFiles.ContainsKey($n)) { $n } })
+        foreach ($g in $groups) {
+            $here = @($g | Where-Object { $present.Contains($_) })
+            if ($here.Count -gt 0 -and @($here | Where-Object { -not $partialFiles.ContainsKey($_) }).Count -eq 0) { $inPart += $here }
+        }
+        @{ required = @($required); absent = @($names | Where-Object { -not $present.Contains($_) }); partial = @($inPart | Select-Object -Unique) }
     }
+    # What a file read in part lacks, in the step's own words.
+    $partialSay = { param([string[]] $Names) @(foreach ($n in $Names) { $p = $partialFiles[$n]; "$n was written by the step '$($p.step)', which then failed: $(([string]$p.why).TrimEnd('.', ' '))" }) -join '; ' }
 
     # 4. Evaluate.
     $results = foreach ($c in $selected) {
@@ -175,12 +194,23 @@ function Invoke-PostureCheckEvaluation {
             # File names stay as they are written, first letter included.
             $result.status = 'notEvaluated'; $result.reason = "Not enough evidence: $($gap.required -join '; '). Run Health says which step failed; Resume-PostureRun collects it again."; $result; continue
         }
+        # A file it needs was read in part. Only a check whose findings stand on part of the data goes on.
+        $onPart = $null
+        if ($gap.partial.Count -gt 0) {
+            $onPart = & $partialSay $gap.partial
+            if ([string]$(if ($c.Contains('evidencePartial')) { $c['evidencePartial'] }) -ne 'findingsStand') {
+                $result.status = 'notEvaluated'; $result.reason = "Read in part: $onPart. Run Health says why; Resume-PostureRun collects it again."; $result; continue
+            }
+        }
         try {
             $passed = Invoke-PostureExpression -Expression ([string]$c['pass']) -Context @{ facts = $df['facts']; thresholds = $thresholds }
         }
         catch {
-            # A fact with no value, or not there at all: say which of the check's files are absent, when any is.
-            $result.status = 'notEvaluated'; $result.reason = "Data missing: $($_.Exception.Message)$(if ($gap.absent.Count -gt 0) { " Not collected: $(@($gap.absent | ForEach-Object { "$_.json" }) -join ', ')." })"; $result; continue
+            # A fact with no value, or not there at all: say which of the check's files are absent, when any is. With
+            # every file there the cause is not known here (a property not in a file, a lookup that failed, a run from
+            # an older version), so the sentence names none.
+            $why = $(if ($gap.absent.Count -gt 0) { " Not collected: $(@($gap.absent | ForEach-Object { "$_.json" }) -join ', ')." } else { ' The files this check reads are there, and the value is not known from them. A run collected by an older version of TenantKeep may lack it; Resume-PostureRun collects again.' })
+            $result.status = 'notEvaluated'; $result.reason = "Data missing: $($_.Exception.Message)$why"; $result; continue
         }
 
         # The rows the provider kept, and how many there are in all when it kept only the first of them.
@@ -204,6 +234,9 @@ function Invoke-PostureCheckEvaluation {
             if ($passed) { $result.status = 'notEvaluated'; $result.reason = [string]$part['noAnswer']; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
             else { if (-not $result.reason) { $result.reason = [string]$part['note'] }; $result.judgedOnPart = $result.reason }
         }
+        # Judged on a file read in part, by a check whose findings stand on part of the data: the same rule.
+        if ($onPart -and $result.status -eq 'pass') { $result.status = 'notEvaluated'; $result.reason = "No answer yet: nothing failed in what was read, and $onPart. Resume-PostureRun collects it again."; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
+        elseif ($onPart -and $result.status -eq 'fail') { $result.reason = (@($result.reason, "Judged on part of the data: $onPart.") | Where-Object { $_ }) -join ' '; $result.judgedOnPart = $result.reason }
         # The values the pass expression judged, so the report says what was found in this tenant: scalars as they
         # are, a list as its count.
         $observed = [ordered]@{}

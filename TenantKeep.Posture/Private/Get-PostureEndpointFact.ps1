@@ -44,28 +44,35 @@ function Get-PostureEndpointFact {
 
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
     if ($null -eq $catalog) { return @{ available = $false; reason = 'No Intune policy evidence in the folder (Invoke-PostureCollection -Collector Intune).' } }
-    $assigned = @(& $rows $catalog | Where-Object { [int]$_.Assignments -gt 0 })
+    $assigned = @(& $rows $catalog | Where-Object { [int](Get-PostureValue $_ 'Assignments') -gt 0 })
+    # A policy that does not say how often it is assigned, or which template it comes from, could be the one asked for.
+    $catalogKnown = (Test-PostureRowValue @(& $rows $catalog) 'Assignments') -and (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily', 'TemplateDisplayName')
+    $known = { param($Answer) if ($catalogKnown) { $Answer } else { $null } }
 
     # Security baselines (EP-001): settings catalog policies with the baseline template family. (verify) display names
-    $baselines = @($assigned | Where-Object { [string]$_.TemplateFamily -eq 'baseline' })
-    $facts.baselineWindows = @($baselines | Where-Object { [string]$_.TemplateDisplayName -match '(?i)security baseline for windows' }).Count -gt 0
-    $facts.baselineDefender = @($baselines | Where-Object { [string]$_.TemplateDisplayName -match '(?i)defender for endpoint' }).Count -gt 0
-    $facts.baselineEdge = @($baselines | Where-Object { [string]$_.TemplateDisplayName -match '(?i)edge' }).Count -gt 0
+    $baselines = @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'baseline' })
+    $facts.baselineWindows = & $known (@($baselines | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)security baseline for windows' }).Count -gt 0)
+    $facts.baselineDefender = & $known (@($baselines | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)defender for endpoint' }).Count -gt 0)
+    $facts.baselineEdge = & $known (@($baselines | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)edge' }).Count -gt 0)
     $affected.baselinesMissing = @(@(@('Windows', $facts.baselineWindows), @('Defender for Endpoint', $facts.baselineDefender), @('Edge', $facts.baselineEdge)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = "$($_[0]) baseline"; detail = 'no assigned security baseline of this type' } })
 
     # Settings catalog rows: every match is "some assigned policy sets this".
     $settings = & $load '09-intune-policy-settings'
-    if ($null -eq $settings) { & $missing @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031') '09-intune-policy-settings' }
+    $settingIds = @('EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-008', 'EP-009', 'EP-010', 'EP-011', 'EP-012', 'EP-013', 'EP-015', 'EP-016', 'EP-017', 'EP-026', 'EP-027', 'EP-028', 'EP-029', 'EP-030', 'EP-031')
+    if ($null -eq $settings) { & $missing $settingIds '09-intune-policy-settings' }
+    # A setting row that does not say its definition or its platforms, or does not carry its value (empty for a kind
+    # of setting the collector does not read), could be the one asked for. So could a policy of the catalog.
+    elseif (-not $catalogKnown -or -not (Test-PostureRowValue @(& $rows $settings) 'SettingDefinitionId') -or -not (Test-PostureRowPresent @(& $rows $settings) 'Value', 'Platforms')) { foreach ($id in $settingIds) { $notEvaluated[$id] = 'A row of 09-intune-policy-settings.json does not say its setting, its platforms or its value, or a policy does not say how often it is assigned. Collect Intune again (Resume-PostureRun -Collector Intune).' } }
     else {
         $all = @(& $rows $settings)
-        $win = @($all | Where-Object { [string]$_.Platforms -match '(?i)windows' })
-        $mac = @($all | Where-Object { [string]$_.Platforms -match '(?i)macos' })
-        $hasWin = { param([string] $IdPattern, [string] $ValuePattern = '.') @($win | Where-Object { [string]$_.SettingDefinitionId -match $IdPattern -and [string]$_.Value -match $ValuePattern }).Count -gt 0 }
-        $hasMac = { param([string] $IdPattern, [string] $ValuePattern = '.') @($mac | Where-Object { [string]$_.SettingDefinitionId -match $IdPattern -and [string]$_.Value -match $ValuePattern }).Count -gt 0 }
+        $win = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)windows' })
+        $mac = @($all | Where-Object { [string](Get-PostureValue $_ 'Platforms') -match '(?i)macos' })
+        $hasWin = { param([string] $IdPattern, [string] $ValuePattern = '.') @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [string](Get-PostureValue $_ 'Value') -match $ValuePattern }).Count -gt 0 }
+        $hasMac = { param([string] $IdPattern, [string] $ValuePattern = '.') @($mac | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [string](Get-PostureValue $_ 'Value') -match $ValuePattern }).Count -gt 0 }
 
         # BitLocker (EP-002). Ids confirmed on a live policy 2026-10-14: encryptionmethodwithxtsosdropdown_name _7 is XTS-AES 256,
         # configuretpmusagedropdown_name _1 requires TPM, osrequireactivedirectorybackup_name _1 escrows to Entra before enabling.
-        $facts.bitlockerPolicyAssigned = @($assigned | Where-Object { [string]$_.TemplateFamily -eq 'endpointSecurityDiskEncryption' }).Count -gt 0
+        $facts.bitlockerPolicyAssigned = @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityDiskEncryption' }).Count -gt 0
         $facts.bitlockerRequireEncryption = & $hasWin 'bitlocker_requiredeviceencryption$' '_1$'
         $facts.bitlockerXtsAes256Os = & $hasWin 'encryptionmethodwithxtsos(dropdown_name|type)$' '_7$'
         $facts.bitlockerSilent = & $hasWin 'bitlocker_allowwarningforotherdiskencryption$' '_0$'
@@ -95,7 +102,7 @@ function Get-PostureEndpointFact {
         # EP-026 to EP-031: the rest of the Defender Antivirus policy. As for EP-005, each is "an assigned policy sets
         # this": a setting left at its default is not enforced, and a local administrator can change it. Numbers are
         # read from the settings that carry one (a timeout in seconds, an interval in hours, days of retention).
-        $numbers = { param([string] $IdPattern) @($win | Where-Object { [string]$_.SettingDefinitionId -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string]$_.Value, [ref]$n)) { $n } }) }
+        $numbers = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
         $facts.avArchiveScanning = & $hasWin 'defender_allowarchivescanning$' '_1$'
         $facts.avEmailScanning = & $hasWin 'defender_allowemailscanning$' '_1$'
         $facts.avScriptScanning = & $hasWin 'defender_allowscriptscanning$' '_1$'
@@ -124,11 +131,11 @@ function Get-PostureEndpointFact {
         # ASR rules (EP-008) and exclusions (EP-009). The 19 rule ids as the settings catalog names them (18 confirmed on a live policy 2026-10-14;
         # blockwebshellcreationforservers (verify)). Per-rule exclusions sit under <rule>_perruleexclusions and count as exclusions.
         $asrRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockadobereaderfromcreatingchildprocesses', 'blockallofficeapplicationsfromcreatingchildprocesses', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockexecutablecontentfromemailclientandwebmail', 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion', 'blockexecutionofpotentiallyobfuscatedscripts', 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent', 'blockofficeapplicationsfromcreatingexecutablecontent', 'blockofficeapplicationsfrominjectingcodeintootherprocesses', 'blockofficecommunicationappfromcreatingchildprocesses', 'blockpersistencethroughwmieventsubscription', 'blockprocesscreationsfrompsexecandwmicommands', 'blockrebootingmachineinsafemode', 'blockuntrustedunsignedprocessesthatrunfromusb', 'blockuseofcopiedorimpersonatedsystemtools', 'blockwebshellcreationforservers', 'blockwin32apicallsfromofficemacros', 'useadvancedprotectionagainstransomware')
-        $asrRows = @($win | Where-Object { [string]$_.SettingDefinitionId -match 'attacksurfacereductionrules_' -and [string]$_.SettingDefinitionId -notmatch '_perruleexclusions$' })
+        $asrRows = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductionrules_' -and [string](Get-PostureValue $_ 'SettingDefinitionId') -notmatch '_perruleexclusions$' })
         $state = @{}
         foreach ($r in $asrRows) {
-            $name = ([string]$r.SettingDefinitionId) -replace '^.*attacksurfacereductionrules_', ''
-            $val = ([string]$r.Value) -replace '^.*_', ''
+            $name = ([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', ''
+            $val = ([string](Get-PostureValue $r 'Value')) -replace '^.*_', ''
             $rank = @{ block = 3; warn = 2; audit = 1; off = 0 }
             if (-not $rank.ContainsKey($val)) { continue }
             if (-not $state.ContainsKey($name) -or $rank[$val] -gt $rank[$state[$name]]) { $state[$name] = $val }
@@ -139,14 +146,14 @@ function Get-PostureEndpointFact {
         $facts.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
         $facts.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) }).Count
         $affected.asrRulesNotBlocking = @($asrRules | Where-Object { -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($state.ContainsKey($_)) { $state[$_] } else { 'not configured' }) } })
-        $exclusions = @($win | Where-Object { [string]$_.SettingDefinitionId -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string]$r.Value) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string]$r.SettingDefinitionId -match '_perruleexclusions$') { 'exclusion for ' + (([string]$r.SettingDefinitionId) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
+        $exclusions = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
         $facts.asrExclusions = $exclusions.Count
         $affected.asrExclusions = $exclusions
 
         # SmartScreen (EP-010), Office macros (EP-011). Confirmed 2026-10-14: the ADMX-backed ids end in l_blockmacroexecutionfrominternet per app.
         $facts.smartScreenShell = & $hasWin 'smartscreen_enablesmartscreeninshell$' '_1$'
         $facts.smartScreenNoOverride = & $hasWin 'smartscreen_preventoverrideforfilesinshell$' '_1$'
-        $macroApps = @($all | Where-Object { [string]$_.SettingDefinitionId -match 'blockmacro(s|execution)frominternet' -and [string]$_.Value -match '_1$' } | ForEach-Object { $m = [regex]::Match([string]$_.SettingDefinitionId, '(?i)(word|excel|powerpoint|access|visio|project|publisher|outlook)'); if ($m.Success) { $m.Value.ToLowerInvariant() } } | Sort-Object -Unique)
+        $macroApps = @($all | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'blockmacro(s|execution)frominternet' -and [string](Get-PostureValue $_ 'Value') -match '_1$' } | ForEach-Object { $m = [regex]::Match([string](Get-PostureValue $_ 'SettingDefinitionId'), '(?i)(word|excel|powerpoint|access|visio|project|publisher|outlook)'); if ($m.Success) { $m.Value.ToLowerInvariant() } } | Sort-Object -Unique)
         $facts.officeMacroBlockApps = @($macroApps).Count
 
         # Windows Hello for Business (EP-012) and cloud Kerberos trust (EP-013). passportforwork_{tenantid}_policies_usepassportforwork confirmed 2026-10-14; usecloudtrustforonpremauth (verify)
@@ -162,7 +169,7 @@ function Get-PostureEndpointFact {
         $facts.macFileVaultEscrow = & $hasMac 'fderecoverykeyescrow_location'
         $facts.macGatekeeper = & $hasMac 'com\.apple\.systempolicy\.control_enableassessment$' '_true$'
         $facts.macFirewall = & $hasMac 'com\.apple\.security\.firewall_enablefirewall$' '_true$'
-        $facts.macPlatformSso = @($mac | Where-Object { [string]$_.SettingDefinitionId -match 'extensiblesso.*platformsso' }).Count -gt 0
+        $facts.macPlatformSso = @($mac | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'extensiblesso.*platformsso' }).Count -gt 0
     }
 
     # Compliance policies: SIP on macOS (EP-016), jailbreak and root detection (EP-018)
@@ -171,9 +178,13 @@ function Get-PostureEndpointFact {
     if ($null -eq $comp) { & $missing @('EP-018') '09-intune-compliance-policy-settings'; if (-not $facts.Contains('macSip')) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     else {
         $c = @(& $rows $comp)
-        $facts.macSip = @($c | Where-Object { [string]$_.Type -eq 'macOSCompliancePolicy' -and [string]$_.Setting -eq 'systemIntegrityProtectionEnabled' -and $_.Value -eq $true }).Count -gt 0
-        $facts.iosJailbreakBlocked = @($c | Where-Object { [string]$_.Type -eq 'iosCompliancePolicy' -and [string]$_.Setting -eq 'securityBlockJailbrokenDevices' -and $_.Value -eq $true }).Count -gt 0
-        $facts.androidRootBlocked = @($c | Where-Object { [string]$_.Type -match '^android' -and [string]$_.Setting -eq 'securityBlockJailbrokenDevices' -and $_.Value -eq $true }).Count -gt 0
+        # A row that does not say its policy type or its setting could be the one asked for.
+        $compKnown = (Test-PostureRowValue $c 'Type', 'Setting') -and (Test-PostureRowPresent $c 'Value')
+        if (-not $compKnown) { $c = @() }
+        $facts.macSip = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'macOSCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'systemIntegrityProtectionEnabled' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
+        $facts.iosJailbreakBlocked = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'iosCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
+        $facts.androidRootBlocked = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^android' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
+        if (-not $compKnown) { if ($facts.macSip -ne $true) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     }
     $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
     # A platform out of scope needs nothing; one in scope is blocked, not blocked, or unknown when the policies were not read.
@@ -185,38 +196,48 @@ function Get-PostureEndpointFact {
     $app = & $load '09-intune-app-protection-policies'
     if ($null -eq $app) { & $missing @('EP-018') '09-intune-app-protection-policies' }
     else {
-        $a = @(& $rows $app | Where-Object { $_.IsAssigned -eq $true })
-        $facts.appProtectionIos = @($a | Where-Object { [string]$_.Type -match '^ios' }).Count -gt 0
-        $facts.appProtectionAndroid = @($a | Where-Object { [string]$_.Type -match '^android' }).Count -gt 0
-        $facts.mobileAppProtection = (($platforms -notcontains 'ios') -or $facts.appProtectionIos) -and (($platforms -notcontains 'android') -or $facts.appProtectionAndroid)
+        $a = @(& $rows $app | Where-Object { (Get-PostureValue $_ 'IsAssigned') -eq $true })
+        # A policy that does not say its platform or whether it is assigned could be the one asked for.
+        $appKnown = Test-PostureRowValue @(& $rows $app) 'IsAssigned', 'Type'
+        $facts.appProtectionIos = $(if ($appKnown) { @($a | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^ios' }).Count -gt 0 } else { $null })
+        $facts.appProtectionAndroid = $(if ($appKnown) { @($a | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^android' }).Count -gt 0 } else { $null })
+        $facts.mobileAppProtection = $(if ($appKnown) { (($platforms -notcontains 'ios') -or $facts.appProtectionIos) -and (($platforms -notcontains 'android') -or $facts.appProtectionAndroid) } else { $null })
     }
 
     # Update rings and feature updates (EP-014)
     $cfg = & $load '09-intune-config-profile-settings'; $feature = & $load '09-intune-feature-update-profiles'
     if ($null -eq $cfg) { & $missing @('EP-014') '09-intune-config-profile-settings' }
+    elseif (-not (Test-PostureRowValue @(& $rows $cfg) 'Type', 'PolicyId', 'Setting') -or -not (Test-PostureRowPresent @(& $rows $cfg) 'Value')) { $notEvaluated['EP-014'] = 'A row of 09-intune-config-profile-settings.json does not say its profile, its kind, its setting or its value. Collect Intune again (Resume-PostureRun -Collector Intune).' }
     else {
-        $rings = @(& $rows $cfg | Where-Object { [string]$_.Type -eq 'windowsUpdateForBusinessConfiguration' })
-        $facts.updateRingsAssigned = @($rings | ForEach-Object { $_.PolicyId } | Sort-Object -Unique).Count
-        $deadline = @($rings | Where-Object { [string]$_.Setting -eq 'deadlineForQualityUpdatesInDays' -and $null -ne $_.Value -and [int]$_.Value -le [int]$t.maxQualityUpdateDeadlineDays })
+        $rings = @(& $rows $cfg | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
+        $facts.updateRingsAssigned = @($rings | ForEach-Object { (Get-PostureValue $_ 'PolicyId') } | Sort-Object -Unique).Count
+        $deadline = @($rings | Where-Object { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForQualityUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') -and [int](Get-PostureValue $_ 'Value') -le [int]$t.maxQualityUpdateDeadlineDays })
         $facts.updateQualityDeadlineSet = $deadline.Count -gt 0
-        $facts.updateFeatureDeadlineSet = @($rings | Where-Object { [string]$_.Setting -eq 'deadlineForFeatureUpdatesInDays' -and $null -ne $_.Value }).Count -gt 0
-        $facts.featureUpdateProfileAssigned = $(if ($null -eq $feature) { $null } else { @(& $rows $feature | Where-Object { [int]$_.Assignments -gt 0 }).Count -gt 0 })
+        $facts.updateFeatureDeadlineSet = @($rings | Where-Object { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForFeatureUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') }).Count -gt 0
+        $facts.featureUpdateProfileAssigned = $(if ($null -eq $feature -or -not (Test-PostureRowValue @(& $rows $feature) 'Assignments')) { $null } else { @(& $rows $feature | Where-Object { [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0 })
     }
 
     # ---------- Defender effective state (spec 4.11, the other half): what devices are doing, from advanced hunting ----------
     $defMissing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Defender; needs ThreatHunting.Read.All and Defender for Endpoint)." } }
     # The collector's own record of whether Defender returned every row it has (def-01-devices-summary, since 2026-11-21).
-    $short = { param([string] $Summary) $x = & $load $Summary; [bool]($null -ne $x -and (& $v $x 'Truncated') -eq $true) }
+    # A summary that does not say whether the list was cut short is taken as cut short: whole is not known.
+    $short = { param([string] $Summary) $x = & $load $Summary; [bool]($null -ne $x -and (& $v $x 'Truncated') -ne $false) }
     $shortReason = { param([string] $Summary) $x = & $load $Summary; "Defender returned $(& $v $x 'RowsRead') of $(& $v $x 'RowsExpected') device rows, so the list is cut short and devices are missing from it. Collect Defender again (Resume-PostureRun -Collector Defender)." }
     # Defender's device list a row at a time: the onboarded devices by their Entra device id, and the sensors that
     # are not healthy. The list has a row per device and is never loaded whole.
-    $mde = @{ n = 0; onboarded = 0; unhealthy = 0 }
+    $mde = @{ n = 0; onboarded = 0; unhealthy = 0; vague = 0 }
     $byAad = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unhealthy = [System.Collections.Generic.List[object]]::new()
     $haveDef = Read-PostureEvidenceRow -Folder $Evidence -Name 'def-01-devices' -OnRow {
         param($x)
         $mde.n++
+        # A device that does not say whether it is onboarded, which Entra device it is, or how its sensor is, cannot say.
+        # AadDeviceId there and empty (null, or an empty CSV cell) is a device Entra does not know: Defender keeps the
+        # Entra device id only for a device registered or joined there (verify on the DeviceInfo table's page). An
+        # onboarded device reports how its sensor is, so for one that is onboarded an empty sensor state cannot say.
+        if (-not (Test-PostureRowValue $x 'OnboardingStatus') -or -not (Test-PostureRowPresent $x 'AadDeviceId', 'SensorHealthState')) { $mde.vague++; return }
         if ([string](& $v $x 'OnboardingStatus') -ne 'Onboarded') { return }
+        if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
         $mde.onboarded++
         $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
         if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData')) {
@@ -226,22 +247,33 @@ function Get-PostureEndpointFact {
     }
     if (-not $haveDef) { & $defMissing @('EP-019', 'EP-020') 'def-01-devices' }
     elseif (& $short 'def-01-devices-summary') { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = & $shortReason 'def-01-devices-summary' } }
+    elseif ($mde.vague -gt 0) { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = "$($mde.vague) row(s) of def-01-devices do not say whether the device is onboarded, which Entra device it is, or how its sensor is. Collect Defender again (Resume-PostureRun -Collector Defender)." } }
     else {
         $facts.mdeDevices = $mde.n
         $facts.mdeOnboarded = $mde.onboarded
         # Onboarding coverage against the Intune fleet: an Intune device with no onboarded Defender record is the gap. (verify) the join key AadDeviceId = azureADDeviceId
         # The Intune fleet a row at a time; only the first 500 devices with no onboarded Defender record are kept, and all are counted.
-        $fleet = @{ n = 0; notOnboarded = 0 }; $notOnboarded = [System.Collections.Generic.List[object]]::new()
+        $fleet = @{ n = 0; notOnboarded = 0; vague = 0 }; $notOnboarded = [System.Collections.Generic.List[object]]::new()
+        # Defender's list holds the devices that reported in its window (WindowDays in the summary; seven days in
+        # every run before the summary said so), so a device silent for longer has no record in it.
+        $defSummary = & $load 'def-01-devices-summary'
+        $windowSaid = $(if ($null -ne $defSummary) { Get-PostureValue $defSummary 'WindowDays' })
+        $windowDays = $(if ($null -ne $windowSaid -and $null -ne ($windowSaid -as [int])) { $windowSaid -as [int] } else { 7 })
         $haveManaged = Read-PostureEvidenceRow -Folder $Evidence -Name '09-intune-managed-devices' -OnRow {
             param($_row)
-            if ([string]$_row.OperatingSystem -notin @('Windows', 'macOS', 'Linux')) { return }
+            # AzureAdDeviceId there and empty is a device Intune manages that has no Entra device record, so it has no
+            # Defender record to match (Graph: azureADDeviceId is the device's id in Entra; verify that it is empty
+            # for a device that is not registered). Not there at all cannot say.
+            if (-not (Test-PostureRowValue $_row 'OperatingSystem') -or -not (Test-PostureRowPresent $_row 'AzureAdDeviceId')) { $fleet.vague++; return }
+            if ([string](Get-PostureValue $_row 'OperatingSystem') -notin @('Windows', 'macOS', 'Linux')) { return }
             $fleet.n++
-            $aad = [string]$_row.AzureAdDeviceId
+            $aad = [string](Get-PostureValue $_row 'AzureAdDeviceId')
             if ($aad -and $byAad.Contains($aad)) { return }
             $fleet.notOnboarded++
-            if ($notOnboarded.Count -lt 500) { $notOnboarded.Add([ordered]@{ name = [string]$_row.DeviceName; detail = "$($_row.OperatingSystem), Intune-managed, no onboarded Defender record" }) }
+            if ($notOnboarded.Count -lt 500) { $notOnboarded.Add([ordered]@{ name = [string](Get-PostureValue $_row 'DeviceName'); detail = "$((Get-PostureValue $_row 'OperatingSystem')), Intune-managed, no onboarded Defender record in the last $windowDays days" }) }
         }
-        if ($haveManaged) {
+        if ($haveManaged -and $fleet.vague -gt 0) { $notEvaluated['EP-019'] = "$($fleet.vague) row(s) of 09-intune-managed-devices do not say what the device runs or which Entra device it is." }
+        elseif ($haveManaged) {
             $facts.mdeFleet = $fleet.n
             $facts.mdeOnboardedPct = $(if ($fleet.n -gt 0) { [Math]::Round(100.0 * ($fleet.n - $fleet.notOnboarded) / $fleet.n, 1) } else { $null })
             $affected.devicesNotOnboarded = @($notOnboarded); $affectedCounts.devicesNotOnboarded = $fleet.notOnboarded
@@ -253,10 +285,12 @@ function Get-PostureEndpointFact {
     }
 
     # Antivirus state, a row at a time. (verify) AvMode: 0 active, 1 passive, 2 disabled, 4 EDR block mode
-    $avState = @{ n = 0; notActive = 0; signatureOld = 0 }; $avNotActive = [System.Collections.Generic.List[object]]::new()
+    $avState = @{ n = 0; notActive = 0; signatureOld = 0; vague = 0 }; $avNotActive = [System.Collections.Generic.List[object]]::new()
     $haveAv = Read-PostureEvidenceRow -Folder $Evidence -Name 'def-02-av-state' -OnRow {
         param($x)
         $avState.n++
+        # The mode is empty for a device that did not report one; a row without the mode or the signature state cannot say.
+        if (-not (Test-PostureRowPresent $x 'AvMode', 'AvIsSignatureUpToDate')) { $avState.vague++; return }
         $mode = [string](& $v $x 'AvMode')
         if ($mode -ne '0' -and $mode -ne '') {
             $avState.notActive++
@@ -266,6 +300,7 @@ function Get-PostureEndpointFact {
     }
     if (-not $haveAv) { & $defMissing @('EP-021') 'def-02-av-state' }
     elseif (& $short 'def-02-av-state-summary') { $notEvaluated['EP-021'] = & $shortReason 'def-02-av-state-summary' }
+    elseif ($avState.vague -gt 0) { $notEvaluated['EP-021'] = "$($avState.vague) row(s) of def-02-av-state do not say the antivirus mode or whether its signatures are up to date." }
     else {
         $facts.avDevicesReporting = $avState.n
         $facts.avNotActive = $avState.notActive
@@ -276,29 +311,31 @@ function Get-PostureEndpointFact {
     $cfg = & $load 'def-03-secure-config'
     if ($null -eq $cfg) { & $defMissing @('EP-022', 'EP-023') 'def-03-secure-config' }
     else {
-        $c = @(& $rows $cfg | Where-Object { $null -ne $_.CompliantPct })
+        $c = @(& $rows $cfg | Where-Object { $null -ne (Get-PostureValue $_ 'CompliantPct') })
+        # A configuration that does not say its name or subcategory could be one these checks read.
+        if (-not (Test-PostureRowValue @(& $rows $cfg) 'ConfigurationName') -or -not (Test-PostureRowPresent @(& $rows $cfg) 'Subcategory', 'CompliantPct')) { $c = @(); foreach ($id in 'EP-022', 'EP-023') { $notEvaluated[$id] = 'A configuration in def-03-secure-config.json does not say its name, its subcategory or how many devices comply.' } }
         # Subcategory 'Attack Surface Reduction' and the core names confirmed on a live tenant 2026-10-15 (18 ASR configurations, cloud-delivered, real-time, tamper and network protection per platform).
-        $asr = @($c | Where-Object { [string]$_.Subcategory -match '(?i)attack surface reduction' })
+        $asr = @($c | Where-Object { [string](Get-PostureValue $_ 'Subcategory') -match '(?i)attack surface reduction' })
         $facts.asrEffectiveConfigs = $asr.Count
-        $asrBelow = @($asr | Where-Object { [double]$_.CompliantPct -lt [double]$t.minEffectivePct })
+        $asrBelow = @($asr | Where-Object { [double](Get-PostureValue $_ 'CompliantPct') -lt [double]$t.minEffectivePct })
         $facts.asrEffectiveBelowTarget = $asrBelow.Count
-        $affected.asrEffectiveBelowTarget = @($asrBelow | ForEach-Object { [ordered]@{ name = [string]$_.ConfigurationName; detail = "$($_.Compliant) of $($_.Devices) devices compliant ($($_.CompliantPct)%)" } })
-        $core = @($c | Where-Object { [string]$_.ConfigurationName -match '(?i)tamper protection|real-time protection|cloud-delivered protection|network protection' })
+        $affected.asrEffectiveBelowTarget = @($asrBelow | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'ConfigurationName'); detail = "$((Get-PostureValue $_ 'Compliant')) of $((Get-PostureValue $_ 'Devices')) devices compliant ($((Get-PostureValue $_ 'CompliantPct'))%)" } })
+        $core = @($c | Where-Object { [string](Get-PostureValue $_ 'ConfigurationName') -match '(?i)tamper protection|real-time protection|cloud-delivered protection|network protection' })
         $facts.defenderCoreConfigs = $core.Count
-        $coreBelow = @($core | Where-Object { [double]$_.CompliantPct -lt [double]$t.minEffectivePct })
+        $coreBelow = @($core | Where-Object { [double](Get-PostureValue $_ 'CompliantPct') -lt [double]$t.minEffectivePct })
         $facts.defenderCoreBelowTarget = $coreBelow.Count
-        $affected.defenderCoreBelowTarget = @($coreBelow | ForEach-Object { [ordered]@{ name = [string]$_.ConfigurationName; detail = "$($_.Compliant) of $($_.Devices) devices compliant ($($_.CompliantPct)%)" } })
+        $affected.defenderCoreBelowTarget = @($coreBelow | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'ConfigurationName'); detail = "$((Get-PostureValue $_ 'Compliant')) of $((Get-PostureValue $_ 'Devices')) devices compliant ($((Get-PostureValue $_ 'CompliantPct'))%)" } })
         if ($asr.Count -eq 0) { $notEvaluated['EP-022'] = 'No attack surface reduction configurations in the assessment (none applicable, or the names changed).' }
         if ($core.Count -eq 0) { $notEvaluated['EP-023'] = 'No tamper protection or real-time protection configurations in the assessment.' }
     }
 
     $vul = & $load 'def-04-vulnerabilities-summary'
     if ($null -eq $vul) { & $defMissing @('EP-024') 'def-04-vulnerabilities-summary' }
-    else { $facts.criticalCves = [int](& $v $vul 'CriticalCves'); $facts.criticalCvesOver30d = [int](& $v $vul 'CriticalCvesOver30d'); $facts.devicesWithCriticalCvesOver30d = [int](& $v $vul 'DevicesWithCriticalCvesOver30d') }
+    else { $facts.criticalCves = Get-PostureNumber $vul 'CriticalCves'; $facts.criticalCvesOver30d = Get-PostureNumber $vul 'CriticalCvesOver30d'; $facts.devicesWithCriticalCvesOver30d = Get-PostureNumber $vul 'DevicesWithCriticalCvesOver30d' }
 
     $inc = & $load 'def-05-incidents-summary'
     if ($null -eq $inc) { & $defMissing @('EP-025') 'def-05-incidents-summary' }
-    else { $facts.incidentsActive = [int](& $v $inc 'Active'); $facts.incidentsOpenOver7Days = [int](& $v $inc 'OpenOver7Days'); $facts.incidentsOpenOver7DaysUnassigned = [int](& $v $inc 'OpenOver7DaysUnassigned') }
+    else { $facts.incidentsActive = Get-PostureNumber $inc 'Active'; $facts.incidentsOpenOver7Days = Get-PostureNumber $inc 'OpenOver7Days'; $facts.incidentsOpenOver7DaysUnassigned = Get-PostureNumber $inc 'OpenOver7DaysUnassigned' }
 
     return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; evidence = @('09-intune-config-profiles-settings-catalog.json', '09-intune-policy-settings.json') }
 }

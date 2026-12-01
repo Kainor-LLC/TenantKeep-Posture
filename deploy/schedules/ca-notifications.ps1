@@ -45,6 +45,49 @@ $(if ($count -gt 0) { "<table style=`"border-collapse:collapse;border:1px solid 
     return @{ Subject = $subject; Body = $body }
 }
 
+function Get-CaReadFailureNotificationContent {
+    <#
+    .SYNOPSIS
+        Subject and HTML body for the email, and title and text for the Teams card, when a run's snapshot could not
+        be read whole.
+    .DESCRIPTION
+        Sent instead of a change notification. Export-PostureCaSnapshot writes no file for a read that failed, and
+        ca-snapshot-cycle.ps1 compares nothing for such a snapshot, so the notice reports no change: it says what is
+        missing, where the reason is, and which run the next whole snapshot is compared with.
+    .PARAMETER NotRead
+        The snapshot files missing from the run folder, such as policies.json.
+    .PARAMETER PreviousName
+        The newest earlier run that read the whole snapshot, if there is one.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string[]] $NotRead,
+        [Parameter(Mandatory)] [string] $SnapshotName,
+        [string] $PreviousName,
+        [string] $TenantLabel
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
+    $label = if ($TenantLabel) { " ($TenantLabel)" } else { '' }
+    $what = if ($NotRead -contains 'policies.json') { 'the policies' } else { 'the whole snapshot' }
+    $title = "Conditional Access: could not read $what"
+    $text = @(
+        "The snapshot $SnapshotName could not read $what, so it was not compared$(if ($PreviousName) { " with $PreviousName" }). This run reports no changes, and whether anything changed is unknown."
+        "Missing from the snapshot: $($NotRead -join ', '). The snapshot folder's errors.txt says why."
+        $(if ($PreviousName) { "The next run that reads the whole snapshot is compared with $PreviousName." } else { 'There is no earlier whole snapshot to compare with yet.' })
+    )
+    $body = @"
+<html><body style="font-family:Helvetica,Arial,sans-serif;font-size:14px;color:#1b1f23">
+<h2 style="color:#1F3A5F">$(& $h "$title$label")</h2>
+$(($text | ForEach-Object { "<p>$(& $h $_)</p>" }) -join "`n")
+<p style="color:#5c6670;font-size:12px">Sent by the TenantKeep Posture schedule in your environment. Nothing was sent anywhere else.</p>
+</body></html>
+"@
+    return @{ Subject = "$title$label"; Body = $body; Title = $title; Text = $text }
+}
+
 function Send-CaTeamsCard {
     <#
     .SYNOPSIS
@@ -78,6 +121,38 @@ function Send-CaTeamsCard {
     }
     if ($PSCmdlet.ShouldProcess($WebhookUrl, 'Post Teams card')) {
         # (verify) Workflows webhook accepts this shape; the older Office 365 connector webhooks are retired.
+        $null = Invoke-RestMethod -Method Post -Uri $WebhookUrl -ContentType 'application/json' -Body ($card | ConvertTo-Json -Depth 12)
+    }
+}
+
+function Send-CaTeamsNotice {
+    <#
+    .SYNOPSIS
+        Posts a notice with no change list (a title and lines of text) to a Teams Workflows webhook as an Adaptive Card.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param(
+        [Parameter(Mandatory)] [string] $WebhookUrl,
+        [Parameter(Mandatory)] [string] $Title,
+        [Parameter(Mandatory)] [string[]] $Text
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $body = @(@{ type = 'TextBlock'; size = 'Large'; weight = 'Bolder'; wrap = $true; text = $Title }) + @($Text | ForEach-Object { @{ type = 'TextBlock'; wrap = $true; text = $_ } })
+    $card = @{
+        type        = 'message'
+        attachments = @(@{
+                contentType = 'application/vnd.microsoft.card.adaptive'
+                content     = @{
+                    '$schema' = 'http://adaptivecards.io/schemas/adaptive-card.json'
+                    type      = 'AdaptiveCard'
+                    version   = '1.4'
+                    body      = $body
+                }
+            })
+    }
+    if ($PSCmdlet.ShouldProcess($WebhookUrl, 'Post Teams card')) {
+        # (verify) Workflows webhook accepts this shape, as for Send-CaTeamsCard.
         $null = Invoke-RestMethod -Method Post -Uri $WebhookUrl -ContentType 'application/json' -Body ($card | ConvertTo-Json -Depth 12)
     }
 }

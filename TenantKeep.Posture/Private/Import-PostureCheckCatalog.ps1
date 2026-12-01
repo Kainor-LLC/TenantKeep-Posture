@@ -20,6 +20,9 @@ function Import-PostureCheckCatalog {
         Score control ids (BlockLegacyAuthentication) the check overlaps, so the report can say which of Microsoft's
         open actions a check here also judges. scuba lists CISA SCuBA policy ids the check covers beyond the one in
         frameworks.cisa-scuba. checks/references/ holds each public reference's full list (returned as references).
+        evidencePartial is optional, and its one value is findingsStand: the check's findings stand on part of the
+        data (a weak setting seen in a policy that was read), so on a file its step wrote and then failed it can
+        still fail, never pass (Invoke-PostureCheckEvaluation).
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -99,6 +102,8 @@ function Import-PostureCheckCatalog {
                     if (@($g).Count -lt 2) { throw "$($file.Name): check '$($c['id'])' has an evidenceAnyOf group with fewer than two files" }
                     foreach ($n in @($g)) { if ((([string]$n) -replace '\.(json|csv)$', '') -notin $evidenceNames) { throw "$($file.Name): check '$($c['id'])' lists '$n' in evidenceAnyOf but not in evidence" } }
                 }
+                # On a file its step wrote and then failed: findingsStand is the one value, a check that can then fail and never pass.
+                if ($c.Contains('evidencePartial') -and -not ($c['evidencePartial'] -is [string] -and $c['evidencePartial'] -ceq 'findingsStand')) { throw "$($file.Name): check '$($c['id'])' has evidencePartial '$($c['evidencePartial'])'; the one value is findingsStand (what it finds in part of the data stands: it can fail, never pass)" }
                 if ($c.Contains('effort') -and [string]$c['effort'] -notin $efforts) { throw "$($file.Name): check '$($c['id'])' has effort '$($c['effort'])'; expected $($efforts -join ', ')" }
                 if ($c.Contains('impact')) { throw "$($file.Name): check '$($c['id'])' has impact, which became userImpact (level and text) on 2026-11-20" }
                 if ($c.Contains('userImpact')) {

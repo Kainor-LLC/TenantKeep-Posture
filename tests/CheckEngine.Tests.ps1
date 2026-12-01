@@ -306,10 +306,10 @@ Describe 'The evidence contract' {
         $by['EC-005'].reason | Should -Match 'Data missing: facts\.ruleOn has no value in the evidence\. Not collected: rule\.json\.'
     }
 
-    It 'refuses a catalog whose optional or any-of names are not in the evidence list' {
+    It 'refuses a catalog whose optional or any-of names are not in the evidence list, or whose evidencePartial is not findingsStand' {
         $bad = Join-Path $script:Contract 'bad'
         New-Item -ItemType Directory -Path $bad -Force | Out-Null
-        foreach ($case in @(@('"evidence": ["a.json"], "evidenceOptional": ["b.json"]', "*'b.json' in evidenceOptional but not in evidence*"), @('"evidence": ["a.json", "b.json"], "evidenceAnyOf": [["a.json", "c.json"]]', "*'c.json' in evidenceAnyOf but not in evidence*"), @('"evidence": ["a.json"], "evidenceAnyOf": [["a.json"]]', '*fewer than two files*'))) {
+        foreach ($case in @(@('"evidence": ["a.json"], "evidenceOptional": ["b.json"]', "*'b.json' in evidenceOptional but not in evidence*"), @('"evidence": ["a.json", "b.json"], "evidenceAnyOf": [["a.json", "c.json"]]', "*'c.json' in evidenceAnyOf but not in evidence*"), @('"evidence": ["a.json"], "evidenceAnyOf": [["a.json"]]', '*fewer than two files*'), @('"evidence": ["a.json"], "evidencePartial": "findingsstand"', "*evidencePartial 'findingsstand'; the one value is findingsStand*"), @('"evidence": ["a.json"], "evidencePartial": true', "*evidencePartial 'True'; the one value is findingsStand*"))) {
             "{ ""domain"": ""x"", ""checks"": [ { ""id"": ""XX-001"", ""domain"": ""x"", ""title"": ""t"", ""severityDefault"": ""High"", ""license"": [], ""applicableWhen"": {}, ""coveredBy"": [], ""thresholds"": {}, $($case[0]), ""pass"": ""true"", ""remediation"": ""r"", ""learn"": , deepLink: null, narrative: , ""frameworks"": {} } ] }" | Set-Content (Join-Path $bad 'x.json')
             InModuleScope TenantKeep.Posture -Parameters @{ P = $bad; E = $case[1] } { { Import-PostureCheckCatalog -Path $P } | Should -Throw $E }
         }

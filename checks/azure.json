@@ -95,6 +95,7 @@
         "az-02-defender-pricings.json",
         "az-06-resources-by-type.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.defenderPlanGaps == 0",
       "affected": "facts.defenderPlanGaps",
       "remediation": "Turn on the Defender plan for each listed subscription and resource type: Servers, Storage, Key Vault, Databases, Containers, App Service, APIs, and Resource Manager everywhere.",
@@ -176,6 +177,7 @@
       "evidence": [
         "az-02-security-contacts.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.subscriptionsWithoutSecurityContact == 0",
       "affected": "facts.subscriptionsWithoutSecurityContact",
       "remediation": "Set a security contact email on each listed subscription with alert notifications for high severity and above, and the Owner role notified.",
@@ -212,6 +214,7 @@
       "evidence": [
         "az-04-activity-log-exports.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.subscriptionsWithoutActivityLogExport == 0",
       "affected": "facts.subscriptionsWithoutActivityLogExport",
       "remediation": "Add a diagnostic setting on each listed subscription that sends the activity log categories to the Log Analytics workspace or Sentinel, with a year or more of retention there.",
@@ -665,6 +668,7 @@
       "evidence": [
         "az-05-classic-administrators.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.classicAdministrators == 0",
       "affected": "facts.classicAdministrators",
       "remediation": "Remove the listed Co-Administrators and Service Administrators; the role type was retired in 2024 and anything left is unmanaged access.",
@@ -915,6 +919,7 @@
       "evidence": [
         "az-10-m365-payg.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.m365PaygWithoutBudget == 0",
       "affected": "facts.m365PaygWithoutBudget",
       "remediation": [
@@ -999,6 +1004,7 @@
       "evidence": [
         "az-13-budgets.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.subscriptionsWithoutBudget == 0",
       "affected": "facts.subscriptionsWithoutBudget",
       "remediation": [
@@ -1087,7 +1093,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-15-sentinel.json"
+        "az-15-sentinel.json",
+        "az-15-sentinel-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-15-sentinel-summary.json"
       ],
       "pass": "facts.sentinelWorkspaces == 0 || facts.sentinelWithCoreConnectors >= 1",
       "affected": "facts.sentinelWithCoreConnectors",
@@ -1673,7 +1683,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelDetectionRules",
       "affected": "facts.sentinelDetectionRules",
@@ -1718,7 +1732,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelAutomationRule",
       "remediation": [
@@ -1762,7 +1780,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelPlaybookRules >= 1 && facts.sentinelPlaybooksOff == 0",
       "affected": "facts.sentinelPlaybooksOff",
@@ -1807,7 +1829,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelWithoutUeba == 0",
       "affected": "facts.sentinelWithoutUeba",
@@ -1852,7 +1878,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelThreatIntel",
       "remediation": [
@@ -1896,7 +1926,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelHealthLogs",
       "remediation": [
@@ -1943,7 +1977,11 @@
         "sentinelTotalDays": 365
       },
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelShortRetention == 0",
       "affected": "facts.sentinelShortRetention",
@@ -1988,7 +2026,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelWatchlist",
       "remediation": [
@@ -2032,7 +2074,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelHunting",
       "remediation": [
@@ -2076,7 +2122,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelWithoutWorkbook == 0",
       "affected": "facts.sentinelWithoutWorkbook",
@@ -2121,7 +2171,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelWithoutCollectionRule == 0",
       "affected": "facts.sentinelWithoutCollectionRule",
@@ -2166,7 +2220,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-22-sentinel-settings.json"
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
       ],
       "pass": "facts.sentinelOffPlanTables == 0",
       "affected": "facts.sentinelOffPlanTables",

@@ -16,6 +16,12 @@ function Invoke-PosturePowerBICollection {
     $ErrorActionPreference = 'Stop'
     $files = [System.Collections.Generic.List[string]]::new()
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
+    # A row property from what the service sent: left out of the JSON row when the object does not have it, null
+    # when it has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds.
+    # In a CSV the column stays and the cell is empty, which the readers take for no value.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
+    $asText = { param($x) [string]$x }
+    $isTrue = { param($x) [bool]($x -eq $true) }
     Invoke-PostureStep -Label 'Power BI tenant settings' -Folder $Folder -Script {
         try { $settings = @(Invoke-PostureFabricRequest -Path '/v1/admin/tenantsettings') }
         catch {
@@ -33,8 +39,8 @@ function Invoke-PosturePowerBICollection {
         $names = { param($groups) @(@($groups) | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'name') } | Where-Object { $_ }) }
         $rows = @($settings | ForEach-Object {
                 [ordered]@{
-                    SettingName = [string](& $v $_ 'settingName'); Title = [string](& $v $_ 'title'); Group = [string](& $v $_ 'tenantSettingGroup')
-                    Enabled = [bool]((& $v $_ 'enabled') -eq $true); CanSpecifySecurityGroups = [bool]((& $v $_ 'canSpecifySecurityGroups') -eq $true)
+                    SettingName = (& $given $_ 'settingName' $asText); Title = (& $given $_ 'title' $asText); Group = (& $given $_ 'tenantSettingGroup' $asText)
+                    Enabled = (& $given $_ 'enabled' $isTrue); CanSpecifySecurityGroups = (& $given $_ 'canSpecifySecurityGroups' $isTrue)
                     EnabledSecurityGroups = @(& $names (& $v $_ 'enabledSecurityGroups')); ExcludedSecurityGroups = @(& $names (& $v $_ 'excludedSecurityGroups'))
                 }
             })
@@ -70,6 +76,12 @@ function Invoke-PosturePowerPlatformCollection {
     $ErrorActionPreference = 'Stop'
     $files = [System.Collections.Generic.List[string]]::new()
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
+    # A row property from what the service sent: left out of the JSON row when the object does not have it, null
+    # when it has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds.
+    # In a CSV the column stays and the cell is empty, which the readers take for no value.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
+    $asText = { param($x) [string]$x }
+    $isTrue = { param($x) [bool]($x -eq $true) }
     $save = { param($Data, [string] $Name, [bool] $Csv = $false) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data -AsArray -Csv:$Csv)) }
     $saveOne = { param($Data, [string] $Name) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data)) }
 
@@ -83,8 +95,8 @@ function Invoke-PosturePowerPlatformCollection {
         $environments = @(Invoke-PosturePowerPlatformRequest -Path '/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01')
         $rows = @($environments | Where-Object { $_ } | ForEach-Object {
                 [ordered]@{
-                    Name = [string](& $v $_ 'name'); DisplayName = [string](& $v $_ 'properties.displayName'); IsDefault = [bool]((& $v $_ 'properties.isDefault') -eq $true)
-                    Sku = [string](& $v $_ 'properties.environmentSku'); Location = [string](& $v $_ 'location'); CreatedTime = (& $v $_ 'properties.createdTime')
+                    Name = (& $given $_ 'name' $asText); DisplayName = (& $given $_ 'properties.displayName' $asText); IsDefault = (& $given $_ 'properties.isDefault' $isTrue)
+                    Sku = (& $given $_ 'properties.environmentSku' $asText); Location = (& $given $_ 'location' $asText); CreatedTime = (& $given $_ 'properties.createdTime')
                 }
             })
         & $save $rows 'pp-02-environments' $true
@@ -98,7 +110,7 @@ function Invoke-PosturePowerPlatformCollection {
                 $filter = & $v $_ 'properties.definition.constraints.environmentFilter1'
                 $named = @(@(& $v $filter 'parameters.environments') | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'name') } | Where-Object { $_ })
                 $kind = $(if ($null -eq $filter) { 'AllEnvironments' } elseif ([string](& $v $filter 'parameters.filterType') -eq 'include') { 'OnlyEnvironments' } else { 'ExceptEnvironments' })
-                [ordered]@{ Name = [string](& $v $_ 'name'); DisplayName = [string](& $v $_ 'properties.displayName'); EnvironmentType = $kind; Environments = @($named) }
+                [ordered]@{ Name = (& $given $_ 'name' $asText); DisplayName = (& $given $_ 'properties.displayName' $asText); EnvironmentType = $kind; Environments = @($named) }
             })
         & $save $rows 'pp-03-dlp-policies' $false
     } | Out-Null
@@ -106,7 +118,7 @@ function Invoke-PosturePowerPlatformCollection {
     Invoke-PostureStep -Label 'Power Platform tenant isolation' -Folder $Folder -Script {
         $policy = Invoke-PosturePowerPlatformRequest -Path "/providers/PowerPlatform.Governance/v1/tenants/$TenantId/tenantIsolationPolicy?api-version=2020-06-01" -Single
         # The other tenants on the allow list are counted, not saved.
-        & $saveOne ([ordered]@{ IsDisabled = (& $v $policy 'properties.isDisabled'); AllowedTenants = @(@(& $v $policy 'properties.allowedTenants') | Where-Object { $_ }).Count }) 'pp-04-tenant-isolation'
+        & $saveOne ([ordered]@{ IsDisabled = (& $given $policy 'properties.isDisabled'); AllowedTenants = @(@(& $v $policy 'properties.allowedTenants') | Where-Object { $_ }).Count }) 'pp-04-tenant-isolation'
     } | Out-Null
 
     $errorsPath = Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt'

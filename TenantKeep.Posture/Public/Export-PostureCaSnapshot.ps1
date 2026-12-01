@@ -19,6 +19,15 @@ function Export-PostureCaSnapshot {
         and never writes to the tenant. A failure on one endpoint is written to errors.txt in the run folder and the
         run continues.
 
+        A file is written only when its read succeeded. A refused or failed read leaves its file out, so the folder
+        says the read failed instead of saying the tenant has none. New-PostureCaDocument and
+        Compare-PostureCaSnapshot refuse a folder with a file missing, and the Conditional Access checks are not
+        evaluated on it. resolved-names.json and group-scope.json are built from the policies, so they are left out
+        too when the policies were not read. They are also left out when the named locations, the authentication
+        strengths or the authentication contexts were not read: the names would mark each one the policies use as
+        deleted, and the group scope reads the names to tell a deleted group. In metadata.json the count for a read
+        that failed is null.
+
         Group member UPNs are stored only with -IncludeMembers. Without it, group-scope.json holds counts and hashes.
 
         The policy export is pinned to Graph v1.0. Use -ApiVersion beta to capture properties that only the beta
@@ -78,47 +87,63 @@ function Export-PostureCaSnapshot {
     Write-Verbose "Writing CA snapshot to $folder"
 
     try {
-        # 1. Raw exports, untouched.
-        $policies = @(Invoke-PostureStep -Label 'CA policies' -Folder $folder -Script {
-                Invoke-PostureGraphRequest -Uri 'identity/conditionalAccess/policies' -ApiVersion $ApiVersion
-            })
-        $locations = @(Invoke-PostureStep -Label 'Named locations' -Folder $folder -Script {
-                Invoke-PostureGraphRequest -Uri 'identity/conditionalAccess/namedLocations' -ApiVersion $ApiVersion
-            })
-        $strengths = @(Invoke-PostureStep -Label 'Authentication strengths' -Folder $folder -Script {
-                Invoke-PostureGraphRequest -Uri 'policies/authenticationStrengthPolicies' -ApiVersion $ApiVersion
-            })
-        $contexts = @(Invoke-PostureStep -Label 'Authentication context' -Folder $folder -Script {
-                Invoke-PostureGraphRequest -Uri 'identity/conditionalAccess/authenticationContextClassReferences' -ApiVersion $ApiVersion
-            })
-
         $files = [System.Collections.Generic.List[string]]::new()
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'policies'        -InputObject $policies  -AsArray))
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'named-locations' -InputObject $locations -AsArray))
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'auth-strengths'  -InputObject $strengths -AsArray))
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'auth-context'    -InputObject $contexts  -AsArray))
+        # A file an earlier export left under the same name (a run taken again into its folder, two runs in one minute
+        # under OutRoot) would be taken for this run's read: a file this run does not write goes.
+        $drop = { param([string] $Name) $stale = Join-Path $folder "$Name.json"; if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force } }
 
-        # 2. Resolve every referenced ID to a name and type.
-        $refs = Get-PostureCaReference -Policy $policies
-        $resolved = Invoke-PostureStep -Label 'Resolve names' -Folder $folder -Script {
-            Resolve-PostureCaName -Reference $refs -Location $locations -Strength $strengths -Context $contexts
+        # 1. Raw exports, untouched. A file is written only when its read succeeded. A refused or failed read is in
+        #    errors.txt and leaves no file, so no reader takes it for a tenant that has none: written as an empty list,
+        #    a refused policies read would compare as every policy removed. The step answers @{ items } so that a read
+        #    that found nothing (written, as []) is told apart from one that failed (no answer).
+        $readRaw = {
+            param([string] $Label, [string] $Uri, [string] $Name)
+            $answer = Invoke-PostureStep -Label $Label -Folder $folder -Script { @{ items = @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion $ApiVersion) } }
+            if ($null -eq $answer) { & $drop $Name; return $null }
+            $files.Add((Write-PostureEvidence -Folder $folder -Name $Name -InputObject $answer.items -AsArray))
+            return $answer
         }
-        if ($null -eq $resolved) { $resolved = [ordered]@{} }
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'resolved-names' -InputObject $resolved))
+        $policiesRead = & $readRaw 'CA policies' 'identity/conditionalAccess/policies' 'policies'
+        $locationsRead = & $readRaw 'Named locations' 'identity/conditionalAccess/namedLocations' 'named-locations'
+        $strengthsRead = & $readRaw 'Authentication strengths' 'policies/authenticationStrengthPolicies' 'auth-strengths'
+        $contextsRead = & $readRaw 'Authentication context' 'identity/conditionalAccess/authenticationContextClassReferences' 'auth-context'
+        $policies = @(if ($policiesRead) { $policiesRead.items })
+        $locations = @(if ($locationsRead) { $locationsRead.items })
+        $strengths = @(if ($strengthsRead) { $strengthsRead.items })
+        $contexts = @(if ($contextsRead) { $contextsRead.items })
 
-        # 3. Group scope: count and hash per referenced group, members only on request.
-        $groupScope = foreach ($groupId in ($refs['groups'] | Sort-Object)) {
-            $entry = Get-PostureValue $resolved $groupId
-            if ($entry -and $entry['deleted']) {
-                [ordered]@{ groupId = $groupId; deleted = $true; memberCount = $null; memberHash = $null }
-                continue
+        # 2 and 3 are built from the policies. With no policies read there is nothing to build them from, and written
+        # empty they would say the policies name no one.
+        $groupScope = @(); $resolved = $null
+        if ($policiesRead) {
+            # 2. Resolve every referenced ID to a name and type. Written only when it finished: an empty map would show
+            #    every user, group and app the policies name as deleted. Not attempted when the locations, strengths
+            #    or contexts were not read, for the same reason: every one the policies name would be marked deleted.
+            $refs = Get-PostureCaReference -Policy $policies
+            $resolveNeeds = [ordered]@{ 'Named locations' = 'the named locations were not read'; 'Authentication strengths' = 'the authentication strengths were not read'; 'Authentication context' = 'the authentication contexts were not read' }
+            $resolved = Invoke-PostureStep -Label 'Resolve names' -Folder $folder -DependsOn $resolveNeeds -Script {
+                Resolve-PostureCaName -Reference $refs -Location $locations -Strength $strengths -Context $contexts
             }
-            $scope = Invoke-PostureStep -Label "Group members $groupId" -Folder $folder -Script {
-                Get-PostureGroupScope -GroupId $groupId -IncludeMembers:$IncludeMembers -HashLargeGroups:$HashLargeGroups
-            }
-            if ($scope) { $scope } else { [ordered]@{ groupId = $groupId; error = $true; memberCount = $null; memberHash = $null } }
+            if ($null -ne $resolved) { $files.Add((Write-PostureEvidence -Folder $folder -Name 'resolved-names' -InputObject $resolved)) }
         }
-        $files.Add((Write-PostureEvidence -Folder $folder -Name 'group-scope' -InputObject @($groupScope) -AsArray))
+        # 3. Group scope: count and hash per referenced group, members only on request. A group whose members
+        #    could not be read is kept, marked error, with no count. Built from the names, which say which groups
+        #    are deleted: without them a deleted group's read would fail as if it were refused, so none is read.
+        if ($null -ne $resolved) {
+            $groupScope = foreach ($groupId in ($refs['groups'] | Sort-Object)) {
+                $entry = Get-PostureValue $resolved $groupId
+                if ($entry -and $entry['deleted']) {
+                    [ordered]@{ groupId = $groupId; deleted = $true; memberCount = $null; memberHash = $null }
+                    continue
+                }
+                $scope = Invoke-PostureStep -Label "Group members $groupId" -Folder $folder -Script {
+                    Get-PostureGroupScope -GroupId $groupId -IncludeMembers:$IncludeMembers -HashLargeGroups:$HashLargeGroups
+                }
+                if ($scope) { $scope } else { [ordered]@{ groupId = $groupId; error = $true; memberCount = $null; memberHash = $null } }
+            }
+            $files.Add((Write-PostureEvidence -Folder $folder -Name 'group-scope' -InputObject @($groupScope) -AsArray))
+        }
+        else { & $drop 'resolved-names'; & $drop 'group-scope' }
 
         # 4. Metadata.
         $errorsPath = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
@@ -136,11 +161,12 @@ function Export-PostureCaSnapshot {
             completedUtc    = [datetime]::UtcNow.ToString('o')
             graphApiVersions = @($script:GraphApiVersionsUsed | Sort-Object)
             modules         = (Get-PostureModuleVersionUsed)
-            policyCount     = $policies.Count
-            namedLocationCount = $locations.Count
-            authStrengthCount  = $strengths.Count
-            authContextCount   = $contexts.Count
-            groupCount      = @($groupScope).Count
+            # A count is null when its read failed: 0 would say the tenant has none.
+            policyCount     = $(if ($policiesRead) { $policies.Count } else { $null })
+            namedLocationCount = $(if ($locationsRead) { $locations.Count } else { $null })
+            authStrengthCount  = $(if ($strengthsRead) { $strengths.Count } else { $null })
+            authContextCount   = $(if ($contextsRead) { $contexts.Count } else { $null })
+            groupCount      = $(if ($null -ne $resolved) { @($groupScope).Count } else { $null })
             includeMembers  = [bool]$IncludeMembers
             hashLargeGroups = [bool]$HashLargeGroups
             errorCount      = $errorCount
@@ -154,8 +180,8 @@ function Export-PostureCaSnapshot {
         if ($PassThru) {
             return [pscustomobject]@{
                 Folder      = $folder
-                PolicyCount = $policies.Count
-                GroupCount  = @($groupScope).Count
+                PolicyCount = $metadata.policyCount
+                GroupCount  = $metadata.groupCount
                 Errors      = $errorCount
                 Files       = $files.ToArray()
                 Metadata    = $metadata

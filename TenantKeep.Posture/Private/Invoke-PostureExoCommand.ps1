@@ -65,6 +65,10 @@ function ConvertTo-PostureFlatObject {
     .SYNOPSIS
         Projects a rich cmdlet object to an ordered dictionary of scalar and scalar-list properties, so evidence stays
         small and predictable. -Property limits the set; otherwise every scalar property is kept.
+    .DESCRIPTION
+        A property the object does not have is left out of the row, never written as null: the file then tells a
+        property the cmdlet did not return from one it returned empty, and a check that needs it has no answer
+        (Test-PostureRowValue, the evidence contract). A property that is there and null is written as null.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -79,7 +83,7 @@ function ConvertTo-PostureFlatObject {
         $names = if ($Property) { $Property } else { @($InputObject.PSObject.Properties | Where-Object { $_.MemberType -in 'Property', 'NoteProperty', 'AliasProperty' } | ForEach-Object { $_.Name }) }
         foreach ($n in $names) {
             $prop = $InputObject.PSObject.Properties[$n]
-            if (-not $prop) { $out[$n] = $null; continue }
+            if (-not $prop) { continue }
             $val = $prop.Value
             if ($null -eq $val) { $out[$n] = $null }
             elseif ($val -is [string] -or $val -is [bool] -or $val -is [int] -or $val -is [long] -or $val -is [double] -or $val -is [datetime] -or $val -is [enum] -or $val -is [guid]) { $out[$n] = $(if ($val -is [enum] -or $val -is [guid]) { [string]$val } else { $val }) }

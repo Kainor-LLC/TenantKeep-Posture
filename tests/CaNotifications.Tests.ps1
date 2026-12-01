@@ -3,6 +3,8 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
+    Set-StrictMode -Version Latest
     . (Join-Path $PSScriptRoot 'Fixtures' 'CaDiffFixture.ps1')
     . (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'ca-notifications.ps1')
     $script:Sample = Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot'
@@ -30,6 +32,41 @@ Describe 'Get-CaChangeNotificationContent' {
         $c = Get-CaChangeNotificationContent -Comparison $same -BeforeName 'a' -AfterName 'b'
         $c.Subject | Should -Be 'Conditional Access: no risk-relevant changes'
         $c.Body | Should -Match 'No risk-relevant changes\.'
+    }
+}
+
+Describe 'Get-CaReadFailureNotificationContent' {
+    It 'says the policies could not be read and nothing was compared, and names what is missing and the next comparison' {
+        $c = Get-CaReadFailureNotificationContent -NotRead 'policies.json', 'resolved-names.json', 'group-scope.json' -SnapshotName '20261125-0200-ca' -PreviousName '20261124-0200-ca' -TenantLabel 'Contoso <Ltd>'
+        $c.Subject | Should -Be 'Conditional Access: could not read the policies (Contoso <Ltd>)'
+        $c.Title | Should -Be 'Conditional Access: could not read the policies'
+        $c.Text[0] | Should -Be 'The snapshot 20261125-0200-ca could not read the policies, so it was not compared with 20261124-0200-ca. This run reports no changes, and whether anything changed is unknown.'
+        $c.Text[1] | Should -Be "Missing from the snapshot: policies.json, resolved-names.json, group-scope.json. The snapshot folder's errors.txt says why."
+        $c.Text[2] | Should -Be 'The next run that reads the whole snapshot is compared with 20261124-0200-ca.'
+        $c.Body | Should -Match '<h2[^>]*>Conditional Access: could not read the policies \(Contoso &lt;Ltd&gt;\)</h2>'
+        $c.Body | Should -Not -Match '<Ltd>'
+        "$($c.Subject) $($c.Text -join ' ') $($c.Body)" | Should -Not -Match '[\u2014\u2013]' -Because 'user-facing text has no em or en dashes'
+    }
+
+    It 'speaks of the whole snapshot when the policies were read, and of no earlier one when there is none' {
+        $c = Get-CaReadFailureNotificationContent -NotRead 'named-locations.json' -SnapshotName '20261125-0200-ca'
+        $c.Subject | Should -Be 'Conditional Access: could not read the whole snapshot'
+        $c.Text[0] | Should -Match 'so it was not compared\. '
+        $c.Text[2] | Should -Be 'There is no earlier whole snapshot to compare with yet.'
+    }
+}
+
+Describe 'Send-CaTeamsNotice' {
+    It 'posts the title and one text block per line, and honours -WhatIf' {
+        Mock Invoke-RestMethod { $env:TKP_TEST_CARD = $Body; $null }
+        Send-CaTeamsNotice -WebhookUrl 'https://example.invalid/webhook' -Title 'T' -Text 'one', 'two'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -eq 'https://example.invalid/webhook' -and $ContentType -eq 'application/json' }
+        $card = $env:TKP_TEST_CARD | ConvertFrom-Json
+        $card.attachments[0].contentType | Should -Be 'application/vnd.microsoft.card.adaptive'
+        @($card.attachments[0].content.body | ForEach-Object { $_.text }) | Should -Be @('T', 'one', 'two')
+        Remove-Item Env:TKP_TEST_CARD -ErrorAction SilentlyContinue
+        Send-CaTeamsNotice -WebhookUrl 'https://example.invalid/webhook' -Title 'T' -Text 'one' -WhatIf
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly
     }
 }
 

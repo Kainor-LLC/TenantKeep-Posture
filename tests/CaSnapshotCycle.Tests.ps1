@@ -3,23 +3,17 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
+    Set-StrictMode -Version Latest
     . (Join-Path $PSScriptRoot 'Fixtures' 'CaDiffFixture.ps1')
     $script:Cycle = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'ca-snapshot-cycle.ps1'
     $script:Sample = Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot'
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-cycle-$([guid]::NewGuid().ToString('n'))"
     $script:Fx = Initialize-CaDiffFixture -Root $script:Root -Sample $script:Sample
 
-    # Export is the only Graph-touching step; it is replaced by a copy of the fixture's "after" snapshot.
     # Mock bodies run in the cycle script's scope, so values cross over through environment variables.
     $env:TKP_TEST_AFTER = $script:Fx.After
     $env:TKP_TEST_POSTED = Join-Path $script:Root 'posted.json'
-    Mock Export-PostureCaSnapshot {
-        $stamp = (Get-Date).ToString('yyyyMMdd-HHmm')
-        $folder = Join-Path $OutRoot "$stamp-ca"
-        if (Test-Path $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
-        Copy-Item -Path $env:TKP_TEST_AFTER -Destination $folder -Recurse
-        [pscustomobject]@{ Folder = $folder; PolicyCount = 8; Errors = 0 }
-    }
     Mock Invoke-RestMethod { Set-Content -LiteralPath $env:TKP_TEST_POSTED -Value $Body; $null }
 }
 
@@ -29,6 +23,17 @@ AfterAll {
 }
 
 Describe 'ca-snapshot-cycle.ps1' {
+    BeforeAll {
+        # Export is the only Graph-touching step; it is replaced by a copy of the fixture's "after" snapshot.
+        Mock Export-PostureCaSnapshot {
+            $stamp = (Get-Date).ToString('yyyyMMdd-HHmm')
+            $folder = Join-Path $OutRoot "$stamp-ca"
+            if (Test-Path $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            Copy-Item -Path $env:TKP_TEST_AFTER -Destination $folder -Recurse
+            [pscustomobject]@{ Folder = $folder; PolicyCount = 8; Errors = 0 }
+        }
+    }
+
     It 'takes a first snapshot with nothing to compare' {
         $out = Join-Path $script:Root 'first'
         $r = & $script:Cycle -OutRoot $out -InformationAction SilentlyContinue
@@ -107,5 +112,174 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.Pruned | Should -Be @('20250101-0000-ca', '20250102-0000-ca')
         (Get-ChildItem -Path $out -Directory).Count | Should -Be 2
         Join-Path $out '20250103-0000-ca' | Should -Exist
+    }
+
+    It 'compares with the last run that read the whole snapshot, never with a later one whose policies read failed' {
+        $out = Join-Path $script:Root 'after-a-refused-night'
+        New-Item -ItemType Directory -Path $out -Force | Out-Null
+        Copy-Item -Path $script:Fx.Before -Destination (Join-Path $out '20260101-0000-ca') -Recurse
+        # The night after, Graph refused the policies read: the export wrote neither the policies nor the two files
+        # built from them (tests/Export-PostureCaSnapshot.Tests.ps1, 'a refused read').
+        $refused = Join-Path $out '20260102-0000-ca'
+        Copy-Item -Path $script:Fx.Before -Destination $refused -Recurse
+        Remove-Item -LiteralPath (Join-Path $refused 'policies.json'), (Join-Path $refused 'resolved-names.json'), (Join-Path $refused 'group-scope.json')
+        $r = & $script:Cycle -OutRoot $out -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        $r.Previous | Should -Be (Join-Path $out '20260101-0000-ca')
+        $r.RiskRelevantCount | Should -Be 9
+        @($r.NotRead).Count | Should -Be 0
+    }
+}
+
+Describe 'ca-snapshot-cycle.ps1 when Graph refuses the policies read' {
+    BeforeAll {
+        # The export runs for real. Only the Graph wrapper is stood in for: it refuses the policies read with a 403,
+        # as Invoke-PostureGraphRequest reports one, and answers every other read with an empty list. The run before
+        # it is the fixture's "before" snapshot, eight policies.
+        Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = '00000000-aaaa-bbbb-cccc-000000000000'; Account = 'ca-monitor@contoso.example'; AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
+        Mock -ModuleName TenantKeep.Posture Start-Transcript { }
+        Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest { @() }
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest {
+            throw 'Response status code does not indicate success: Forbidden (Forbidden). [GET https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies] Insufficient privileges to complete the operation.'
+        } -ParameterFilter { $Uri -eq 'identity/conditionalAccess/policies' }
+        $script:NightAfter = {
+            param([string] $Name)
+            $out = Join-Path $script:Root $Name
+            New-Item -ItemType Directory -Path $out -Force | Out-Null
+            Copy-Item -Path $script:Fx.Before -Destination (Join-Path $out '20260101-0000-ca') -Recurse
+            $out
+        }
+    }
+
+    It 'posts the could-not-read notice to Teams, not every policy removed, and compares nothing' {
+        $out = & $script:NightAfter 'refused-teams'
+        Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
+        $r = & $script:Cycle -OutRoot $out -TeamsWebhookUrl 'https://example.invalid/webhook' -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -eq 'https://example.invalid/webhook' }
+        $posted = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED
+        $posted | Should -Not -Match 'enabledPolicyRemoved' -Because 'a refused read is not a tenant whose policies were deleted'
+        $card = $posted | ConvertFrom-Json
+        $card.attachments[0].content.body[0].text | Should -Be 'Conditional Access: could not read the policies'
+        $card.attachments[0].content.body[1].text | Should -Match 'was not compared'
+        Join-Path $r.Snapshot 'policies.json' | Should -Not -Exist
+        $r.NotRead | Should -Be @('policies.json', 'resolved-names.json', 'group-scope.json')
+        $r.Previous | Should -Be (Join-Path $out '20260101-0000-ca')
+        @($r.ChangeReports).Count | Should -Be 0
+        Join-Path $r.Snapshot 'ca-changes.html' | Should -Not -Exist
+        @($r.Documents).Count | Should -Be 0
+        $null -eq $r.HasRiskRelevantChanges | Should -BeTrue -Because 'whether anything changed is unknown'
+        $null -eq $r.RiskRelevantCount | Should -BeTrue
+        $r.Notified | Should -Be @('teams')
+        $r.CheckCounts.pass + $r.CheckCounts.fail | Should -Be 0 -Because 'with no policies read every Conditional Access check is not evaluated'
+    }
+
+    It 'emails the notice without -EmailAlways and fails the job with -FailOnRiskRelevantChange' {
+        $out = & $script:NightAfter 'refused-email'
+        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('Mail.Send') } }
+        Mock Invoke-MgGraphRequest { Set-Content -LiteralPath $env:TKP_TEST_POSTED -Value $Body; $null }
+        Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
+        { & $script:Cycle -OutRoot $out -EmailTo 'secops@contoso.example' -EmailFrom 'ca-monitor@contoso.example' -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
+            Should -Throw '*could not be read whole*nothing was compared*'
+        Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -like '*/users/ca-monitor%40contoso.example/sendMail' }
+        $payload = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
+        $payload.message.subject | Should -Be 'Conditional Access: could not read the policies (00000000-aaaa-bbbb-cccc-000000000000)'
+        $payload.message.body.content | Should -Match 'Missing from the snapshot: policies\.json, resolved-names\.json, group-scope\.json\.'
+        $payload.message.body.content | Should -Match '20260101-0000-ca'
+        @($payload.message.attachments).Count | Should -Be 0
+    }
+
+    It 'keeps the last whole snapshot through a refused night with -KeepRuns 1, so the next whole night is compared with it' {
+        $out = & $script:NightAfter 'refused-keep-one'
+        Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
+        $r = & $script:Cycle -OutRoot $out -KeepRuns 1 -TeamsWebhookUrl 'https://example.invalid/webhook' -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        (Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json).attachments[0].content.body[3].text | Should -Be 'The next run that reads the whole snapshot is compared with 20260101-0000-ca.'
+        @($r.Pruned).Count | Should -Be 0 -Because 'the notice the same run sent promises the next whole run is compared with it'
+        Join-Path $out '20260101-0000-ca' | Should -Exist
+        Join-Path $r.Snapshot 'metadata.json' | Should -Exist
+
+        # The night after reads the whole snapshot: the fixture's "after", nine risk-relevant changes from "before".
+        $next = (Get-Date).AddDays(1).ToString('yyyyMMdd-HHmm') + '-ca'
+        $env:TKP_TEST_NEXT = $next
+        Mock Export-PostureCaSnapshot {
+            $folder = Join-Path $OutRoot $env:TKP_TEST_NEXT
+            Copy-Item -Path $env:TKP_TEST_AFTER -Destination $folder -Recurse
+            [pscustomobject]@{ Folder = $folder; PolicyCount = 8; Errors = 0 }
+        }
+        try {
+            { & $script:Cycle -OutRoot $out -KeepRuns 1 -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
+                Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+        }
+        finally { Remove-Item Env:TKP_TEST_NEXT -ErrorAction SilentlyContinue }
+        @(Get-ChildItem -Path $out -Directory | ForEach-Object { $_.Name }) | Should -Be @($next) -Because 'a whole night prunes as before'
+    }
+
+    It 'posts and emails the notice with a brand that names no client, labelled with the tenant id' {
+        $out = & $script:NightAfter 'refused-brand'
+        $brand = Join-Path $script:Root 'brand-no-client.json'
+        @{ preparedBy = @{ name = 'Example MSP' } } | ConvertTo-Json | Set-Content -LiteralPath $brand
+        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('Mail.Send') } }
+        Mock Invoke-MgGraphRequest { Set-Content -LiteralPath $env:TKP_TEST_POSTED -Value $Body; $null }
+        $r = & $script:Cycle -OutRoot $out -Brand $brand -TeamsWebhookUrl 'https://example.invalid/webhook' -EmailTo 'secops@contoso.example' -EmailFrom 'ca-monitor@contoso.example' -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        $r.Notified | Should -Be @('teams', 'email:graph')
+        (Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json).message.subject | Should -Be 'Conditional Access: could not read the policies (00000000-aaaa-bbbb-cccc-000000000000)'
+
+        $named = Join-Path $script:Root 'brand-client.json'
+        @{ preparedBy = @{ name = 'Example MSP' }; client = @{ name = 'Contoso Ltd' } } | ConvertTo-Json | Set-Content -LiteralPath $named
+        $null = & $script:Cycle -OutRoot $out -Brand $named -EmailTo 'secops@contoso.example' -EmailFrom 'ca-monitor@contoso.example' -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        (Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json).message.subject | Should -Be 'Conditional Access: could not read the policies (Contoso Ltd)'
+    }
+}
+
+Describe 'automation-runbook.ps1 chooses the run to compare with' {
+    BeforeAll {
+        # The function the runbook picks the run to download with, loaded from the runbook's own text. The runbook
+        # itself signs in with the account's identity, so it is not run here.
+        $script:Runbook = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'automation-runbook.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Runbook, [ref]$null, [ref]$null)
+        foreach ($name in 'Select-CaPreviousRun', 'Get-CaResultNotRead', 'Select-CaRunToPrune') {
+            $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }.GetNewClosure(), $true)
+            $fn | Should -Not -BeNullOrEmpty -Because "the runbook defines $name"
+            . ([scriptblock]::Create($fn.Extent.Text))
+        }
+        $script:WholeRun = { param([string] $Run) foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { "$Run/$n.json" } }
+    }
+
+    It 'takes the newest run that holds a whole snapshot, not a later one whose policies read was refused' {
+        $refused = @(& $script:WholeRun '20260102-0000-ca' | Where-Object { $_ -notmatch '/(policies|resolved-names|group-scope)\.json$' }) + @('20260102-0000-ca/errors.txt')
+        Select-CaPreviousRun -BlobName (@(& $script:WholeRun '20260101-0000-ca') + $refused) | Should -Be '20260101-0000-ca'
+    }
+
+    It 'takes the newest of the whole runs, and none when no run is whole' {
+        Select-CaPreviousRun -BlobName (@(& $script:WholeRun '20260103-0000-ca') + @(& $script:WholeRun '20260101-0000-ca')) | Should -Be '20260103-0000-ca'
+        Select-CaPreviousRun -BlobName @('20260102-0000-ca/metadata.json', 'other/policies.json') | Should -BeNullOrEmpty
+        Select-CaPreviousRun -BlobName @() | Should -BeNullOrEmpty
+    }
+
+    It 'prunes beyond TENANTKEEP_KEEP_RUNS, but keeps the run it downloaded while its own run is not whole' {
+        $whole = [pscustomobject]@{ Snapshot = 'x'; NotRead = @() }
+        $refused = [pscustomobject]@{ Snapshot = 'x'; NotRead = @('policies.json', 'resolved-names.json', 'group-scope.json') }
+        $two = '20260101-0000-ca', '20260102-0000-ca'
+        Select-CaRunToPrune -RunName $two -KeepRuns 1 -Latest '20260101-0000-ca' -Result $whole | Should -Be '20260101-0000-ca'
+        @(Select-CaRunToPrune -RunName $two -KeepRuns 1 -Latest '20260101-0000-ca' -Result $refused).Count | Should -Be 0 -Because 'the next job downloads it, and the notice says so'
+        @(Select-CaRunToPrune -RunName $two -KeepRuns 1 -Latest '20260101-0000-ca' -Result $null).Count | Should -Be 0 -Because 'the cycle failed, so nothing newer was compared'
+        # Two refused nights with a count of 2: the older of them goes, the whole run they followed stays.
+        Select-CaRunToPrune -RunName '20260104-0000-ca', '20260101-0000-ca', '20260103-0000-ca', '20260102-0000-ca' -KeepRuns 2 -Latest '20260102-0000-ca' -Result $refused | Should -Be '20260101-0000-ca'
+        @(Select-CaRunToPrune -RunName $two -KeepRuns 1 -Latest '' -Result $refused) | Should -Be @('20260101-0000-ca') -Because 'no run was downloaded, so none is kept'
+        @(Select-CaRunToPrune -RunName $two -KeepRuns 0 -Latest '20260101-0000-ca' -Result $whole).Count | Should -Be 0
+    }
+
+    It 'reads NotRead from a cycle result that has it, and nothing from one that does not' {
+        Get-CaResultNotRead -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @('policies.json') }) | Should -Be 'policies.json'
+        @(Get-CaResultNotRead -Result ([pscustomobject]@{ Snapshot = 'x'; HasRiskRelevantChanges = $false })).Count | Should -Be 0 -Because 'a cycle script from before 0.4.1 returns no NotRead'
+        @(Get-CaResultNotRead -Result $null).Count | Should -Be 0
+    }
+
+    It 'downloads, prunes and fails the job through those functions' {
+        $text = Get-Content -Raw -LiteralPath $script:Runbook
+        $text | Should -Match '\$latest = Select-CaPreviousRun -BlobName'
+        $text | Should -Match 'foreach \(\$old in @\(Select-CaRunToPrune -RunName \$all -KeepRuns \$keepRuns -Latest \$latest -Result \$result\)\)'
+        $text | Should -Match '\$notRead = @\(Get-CaResultNotRead -Result \$result\)'
+        # Case-sensitive: the job's own variable is $result; Get-CaResultNotRead reads $Result.NotRead behind its guard.
+        $text | Should -Not -MatchExactly '\$result\.NotRead' -Because 'a result without the property would stop the job under strict mode'
     }
 }

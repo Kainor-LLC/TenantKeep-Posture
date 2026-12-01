@@ -9,7 +9,9 @@ function Invoke-PostureAzureCollection {
     .DESCRIPTION
         Needs a Connect-AzAccount session with Reader on the subscriptions (or the management group) and Security
         Reader; never connects. Resource Graph at tenant scope carries the fleet-wide reads; per-subscription REST reads
-        are capped at 200 subscriptions. Every call goes through the two Get-only entry points. API versions are pinned
+        go to every enabled subscription. Three lists are read further for their first items only (Limit-PostureList):
+        50 Sentinel workspaces for their connectors and their configuration, and 200 network resources for their
+        diagnostic settings; each summary says how many there are. Every call goes through the two Get-only entry points. API versions are pinned
         per call; items marked (verify) are confirmed against documentation only until the first live run.
     #>
     [CmdletBinding()]
@@ -24,6 +26,12 @@ function Invoke-PostureAzureCollection {
     $rest = { param([string] $Path) @(Invoke-PostureAzureRequest -Path $Path) }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $str = { param($x) [string]$x }
+    # A row property from what Azure sent: left out of the JSON row when the object does not have it, null when it
+    # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
+    # the column stays and the cell is empty, which the readers take for no value. A Resource Graph row carries
+    # every column its query projects, so those are read as they are.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
+    $asText = $str
 
     # ---------- 1. Subscriptions and management groups ----------
     $subs = @(Invoke-PostureStep -Label 'Azure subscriptions' -Folder $Folder -Script {
@@ -43,6 +51,9 @@ function Invoke-PostureAzureCollection {
             $flat
         })
     $subIds = @($subs | Where-Object { $_ -and $_.State -eq 'Enabled' } | ForEach-Object { $_.SubscriptionId })
+    # The per-subscription steps read the list above. When it was not read they are not attempted: run over no
+    # subscriptions, each would finish and save an empty file, as if the tenant had none.
+    $needsList = @{ 'Azure subscriptions' = 'the subscription list was not read' }
     # One read per subscription. A subscription that refuses costs its own rows, never the step's: the others are
     # read and written, the refusal is kept against the subscription, and the step is logged once with how many refused.
     $subErrors = @{}; $subFailures = @{}
@@ -70,15 +81,15 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
 
     # ---------- 2. Defender for Cloud ----------
-    Invoke-PostureStep -Label 'Defender for Cloud plans' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Defender for Cloud plans' -Folder $Folder -DependsOn $needsList -Script {
         $rows = & $eachSub 'Defender for Cloud plans' {
             param($s)
-            foreach ($p in @(& $rest "/subscriptions/$s/providers/Microsoft.Security/pricings?api-version=2024-01-01")) { [ordered]@{ SubscriptionId = $s; Plan = (& $v $p 'name'); Tier = (& $v $p 'properties.pricingTier'); SubPlan = (& $v $p 'properties.subPlan') } }
+            foreach ($p in @(& $rest "/subscriptions/$s/providers/Microsoft.Security/pricings?api-version=2024-01-01")) { [ordered]@{ SubscriptionId = $s; Plan = (& $given $p 'name'); Tier = (& $given $p 'properties.pricingTier'); SubPlan = (& $given $p 'properties.subPlan') } }
         }
         & $save @($rows) 'az-02-defender-pricings' $true
         & $refusals 'Defender for Cloud plans'
     } | Out-Null
-    Invoke-PostureStep -Label 'Defender for Cloud security contacts' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Defender for Cloud security contacts' -Folder $Folder -DependsOn $needsList -Script {
         # The 2023-12-01-preview shape carries notificationsSources (sourceType Alert with minimalSeverity) and isEnabled; older contacts carry alertNotifications. Both are read (live shape confirmed 2026-10-15).
         $rows = & $eachSub 'Defender for Cloud security contacts' {
             param($s)
@@ -88,7 +99,9 @@ function Invoke-PostureAzureCollection {
                 if (-not $minimal -and $alertSource.Count -gt 0) { $minimal = & $v $alertSource[0] 'minimalSeverity' }
                 $state = & $v $c 'properties.alertNotifications.state'
                 if (-not $state) { $state = $(if ($alertSource.Count -gt 0) { 'On' } elseif ((& $v $c 'properties.notificationsSources')) { 'Off' } else { $null }) }
-                [ordered]@{ SubscriptionId = $s; Name = (& $v $c 'name'); Emails = (& $v $c 'properties.emails'); AlertState = $state; MinimalSeverity = $minimal; NotifyRoles = @(@(& $v $c 'properties.notificationsByRole.roles') | ForEach-Object { [string]$_ }); IsEnabled = (& $v $c 'properties.isEnabled') }
+                # A contact without addresses, or of the older shape without the switch, is written as null for either, which
+                # AZ-005 reads as no address and as not switched off.
+                [ordered]@{ SubscriptionId = $s; Name = (& $given $c 'name'); Emails = (& $v $c 'properties.emails'); AlertState = $state; MinimalSeverity = $minimal; NotifyRoles = @(@(& $v $c 'properties.notificationsByRole.roles') | ForEach-Object { [string]$_ }); IsEnabled = (& $v $c 'properties.isEnabled') }
             }
         }
         & $save @($rows) 'az-02-security-contacts' $true
@@ -119,12 +132,15 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
 
     # ---------- 4. Activity log export ----------
-    Invoke-PostureStep -Label 'Activity log diagnostic settings' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Activity log diagnostic settings' -Folder $Folder -DependsOn $needsList -Script {
         $rows = & $eachSub 'Activity log diagnostic settings' {
             param($s)
             $settings = @(& $rest "/subscriptions/$s/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview")
             if ($settings.Count -eq 0) { [ordered]@{ SubscriptionId = $s; Name = $null; WorkspaceId = $null; EventHub = $null; StorageAccountId = $null; Categories = 0 } }
-            foreach ($d in $settings) { [ordered]@{ SubscriptionId = $s; Name = (& $v $d 'name'); WorkspaceId = (& $v $d 'properties.workspaceId'); EventHub = (& $v $d 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $d 'properties.storageAccountId'); Categories = @(@(& $v $d 'properties.logs') | Where-Object { (& $v $_ 'enabled') -eq $true }).Count } }
+            # A diagnostic setting names the destinations it sends to. One it does not name is none, whether Azure
+            # sends it as null or leaves it out (verify), so the destinations are written as null on every row, which
+            # AZ-006 reads as no such destination.
+            foreach ($d in $settings) { [ordered]@{ SubscriptionId = $s; Name = (& $given $d 'name'); WorkspaceId = (& $v $d 'properties.workspaceId'); EventHub = (& $v $d 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $d 'properties.storageAccountId'); Categories = @(@(& $v $d 'properties.logs') | Where-Object { (& $v $_ 'enabled') -eq $true }).Count } }
         }
         & $save @($rows) 'az-04-activity-log-exports' $true
         & $refusals 'Activity log diagnostic settings'
@@ -150,13 +166,13 @@ function Invoke-PostureAzureCollection {
             })
         & $save $flat 'az-05-role-assignments' $true
     } | Out-Null
-    Invoke-PostureStep -Label 'Classic administrators' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Classic administrators' -Folder $Folder -DependsOn $needsList -Script {
         # The classic administrators resource type is gone on tenants that completed the 2024 retirement (confirmed 2026-10-15: 404 InvalidResourceType);
         # that answer means none are left, which is the pass. Any other error is logged.
         $rows = & $eachSub 'Classic administrators' {
             param($s)
             $answer = $(try { @(& $rest "/subscriptions/$s/providers/Microsoft.Authorization/classicAdministrators?api-version=2015-06-01") } catch { if ($_.Exception.Message -match 'InvalidResourceType|404') { @() } else { throw } })
-            foreach ($a in $answer) { [ordered]@{ SubscriptionId = $s; EmailAddress = (& $v $a 'properties.emailAddress'); Role = (& $v $a 'properties.role') } }
+            foreach ($a in $answer) { [ordered]@{ SubscriptionId = $s; EmailAddress = (& $given $a 'properties.emailAddress'); Role = (& $given $a 'properties.role') } }
         }
         & $save @($rows) 'az-05-classic-administrators' $true
         & $refusals 'Classic administrators'
@@ -213,11 +229,12 @@ function Invoke-PostureAzureCollection {
     Invoke-PostureStep -Label 'Entra Connect Health' -Folder $Folder -Script {
         # (verify) the ADHybridHealthService endpoint and its fields; it answers only for tenants with the agent registered
         $services = @(& $rest '/providers/Microsoft.ADHybridHealthService/services?api-version=2014-01-01')
-        & $save @($services | ForEach-Object { [ordered]@{ Name = (& $v $_ 'serviceName'); Type = (& $v $_ 'type'); Health = (& $v $_ 'health'); ActiveAlerts = (& $v $_ 'activeAlerts'); MonitoringConfigurationsComputed = (& $v $_ 'monitoringConfigurationsComputed') } }) 'az-08-entra-connect-health' $true
+        & $save @($services | ForEach-Object { [ordered]@{ Name = (& $given $_ 'serviceName'); Type = (& $given $_ 'type'); Health = (& $given $_ 'health'); ActiveAlerts = (& $given $_ 'activeAlerts'); MonitoringConfigurationsComputed = (& $given $_ 'monitoringConfigurationsComputed') } }) 'az-08-entra-connect-health' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Entra diagnostic settings' -Folder $Folder -Script {
         $settings = @(& $rest '/providers/microsoft.aadiam/diagnosticSettings?api-version=2017-04-01-preview')
-        & $save @($settings | ForEach-Object { [ordered]@{ Name = (& $v $_ 'name'); WorkspaceId = (& $v $_ 'properties.workspaceId'); EventHub = (& $v $_ 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $_ 'properties.storageAccountId'); Categories = @(@(& $v $_ 'properties.logs') | Where-Object { (& $v $_ 'enabled') -eq $true } | ForEach-Object { [string](& $v $_ 'category') }) } }) 'az-09-entra-diagnostic-settings' $true
+        # The destinations as for the activity log: one a setting does not name is none, written as null (ID-014).
+        & $save @($settings | ForEach-Object { [ordered]@{ Name = (& $given $_ 'name'); WorkspaceId = (& $v $_ 'properties.workspaceId'); EventHub = (& $v $_ 'properties.eventHubAuthorizationRuleId'); StorageAccountId = (& $v $_ 'properties.storageAccountId'); Categories = @(@(& $v $_ 'properties.logs') | Where-Object { (& $v $_ 'enabled') -eq $true } | ForEach-Object { [string](& $v $_ 'category') }) } }) 'az-09-entra-diagnostic-settings' $true
     } | Out-Null
 
     # ---------- 5b. Exposure, cost guard rails, backup vaults, Sentinel, Entra Domain Services ----------
@@ -233,7 +250,7 @@ function Invoke-PostureAzureCollection {
         & $save @($hits) 'az-12-open-management-ports' $true
     } | Out-Null
     $budgetCount = @{}
-    Invoke-PostureStep -Label 'Subscription budgets' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Subscription budgets' -Folder $Folder -DependsOn $needsList -Script {
         # Read once here and kept by subscription: the pay-as-you-go step below asks the same question.
         $rows = & $eachSub 'Subscription budgets' {
             param($s)
@@ -251,18 +268,23 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'Microsoft Sentinel' -Folder $Folder -Script {
         # Workspaces with Sentinel, and which data connectors they have (verify: content hub connectors may report a different kind).
+        # The list is whole; the connectors are read for the first 50 workspaces, and the summary says how many there are.
         $ws = & $q "resources | where type =~ 'microsoft.operationsmanagement/solutions' and name startswith 'SecurityInsights' | project workspaceId = tostring(properties.workspaceResourceId), subscriptionId"
-        & $save @(@($ws | Where-Object { $_.workspaceId } | Select-Object -First 50) | ForEach-Object {
+        $cut = Limit-PostureList -InputObject @($ws | Where-Object { $_.workspaceId }) -Limit 50
+        & $save @($cut.Items | ForEach-Object {
                 $kinds = @(& $rest "$($_.workspaceId)/providers/Microsoft.SecurityInsights/dataConnectors?api-version=2024-03-01" | ForEach-Object { & $str (& $v $_ 'kind') } | Sort-Object -Unique)
                 [ordered]@{ Workspace = (Split-Path ([string]$_.workspaceId) -Leaf); SubscriptionId = (& $str $_.subscriptionId); Connectors = ($kinds -join ', ') }
             }) 'az-15-sentinel' $true
+        & $saveOne $cut.Coverage 'az-15-sentinel-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Microsoft Sentinel configuration' -Folder $Folder -Script {
         # What each Sentinel workspace is set up to do with what it receives: detect, respond, keep, and watch
         # itself. One row per workspace, holding counts and the names of settings, never a rule's query or an
         # indicator. A part that cannot be read is named in NotRead and its fields stay empty, so a check has no
-        # answer for it and never reads it as zero.
-        $ws = @(& $q "resources | where type =~ 'microsoft.operationsmanagement/solutions' and name startswith 'SecurityInsights' | project workspaceId = tostring(properties.workspaceResourceId), subscriptionId" | Where-Object { $_.workspaceId } | Select-Object -First 50)
+        # answer for it and never reads it as zero. The first 50 workspaces are read, and the summary says how many
+        # there are.
+        $cut = Limit-PostureList -InputObject @(& $q "resources | where type =~ 'microsoft.operationsmanagement/solutions' and name startswith 'SecurityInsights' | project workspaceId = tostring(properties.workspaceResourceId), subscriptionId" | Where-Object { $_.workspaceId }) -Limit 50
+        $ws = @($cut.Items)
         # Listed once for every workspace: the Sentinel workbooks, the data collection rules with where they send,
         # and which Logic Apps are turned on (a playbook is one).
         $shared = @{ workbooks = $null; rules = $null; logicApps = $null }
@@ -331,6 +353,7 @@ function Invoke-PostureAzureCollection {
                 $row.NotRead = ($notRead -join ', ')
                 $row
             }) 'az-22-sentinel-settings' $true
+        & $saveOne $cut.Coverage 'az-22-sentinel-settings-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Network security policies' -Folder $Folder -Script {
         # Azure Firewall policies and the two kinds of web application firewall policy: what each does with what it
@@ -393,7 +416,8 @@ function Invoke-PostureAzureCollection {
                 [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); ProtectionMode = $mode; AttachedTo = $(if ($kindName.ContainsKey($ownerType)) { $kindName[$ownerType] } else { $ownerType }); VirtualNetwork = $(if ($vnet -and $vnetName.ContainsKey($vnet)) { $vnetName[$vnet] } else { '' }); Protected = $protected }
             }) 'az-21-public-ip-ddos' $true
     } | Out-Null
-    Invoke-PostureStep -Label 'Network diagnostic settings' -Folder $Folder -Script {
+    # The protected addresses come from the step above: without them the list of what is read would leave them out.
+    Invoke-PostureStep -Label 'Network diagnostic settings' -Folder $Folder -DependsOn @{ 'Public IP DDoS protection' = 'the public IP addresses with DDoS protection were not read' } -Script {
         # Whether the things that see attacks write down what they see: each Azure Firewall, each Application Gateway
         # with a web application firewall, each Front Door profile and each public IP with DDoS protection, and whether
         # one of its diagnostic settings sends a log category to a workspace, a storage account or an event hub. One
@@ -412,8 +436,8 @@ function Invoke-PostureAzureCollection {
                 if ($what) { [pscustomobject]@{ id = (& $str $found.id); name = (& $str $found.name); subscriptionId = (& $str $found.subscriptionId); resourceGroup = (& $str $found.resourceGroup); kind = $what } }
             })
         $targets += @($protectedIps.ToArray())
-        $limit = 200
-        $rows = @($targets | Select-Object -First $limit | ForEach-Object {
+        $cut = Limit-PostureList -InputObject @($targets) -Limit 200
+        $rows = @($cut.Items | ForEach-Object {
                 $target = $_
                 $row = [ordered]@{ Kind = (& $str $target.kind); Name = (& $str $target.name); SubscriptionId = (& $str $target.subscriptionId); ResourceGroup = (& $str $target.resourceGroup); Read = $true; Settings = 0; LogsToDestination = $false; Destinations = '' }
                 try {
@@ -427,17 +451,17 @@ function Invoke-PostureAzureCollection {
                 $row
             })
         & $save $rows 'az-20-network-diagnostics' $true
-        & $saveOne ([ordered]@{ Resources = $targets.Count; Read = @($rows | Where-Object { $_.Read }).Count; NotRead = @($rows | Where-Object { -not $_.Read }).Count; BeyondLimit = [Math]::Max(0, $targets.Count - $limit) }) 'az-20-network-diagnostics-summary'
+        & $saveOne ([ordered]@{ Resources = $targets.Count; Read = @($rows | Where-Object { $_.Read }).Count; NotRead = @($rows | Where-Object { -not $_.Read }).Count; BeyondLimit = $cut.Coverage.Total - $cut.Coverage.Read }) 'az-20-network-diagnostics-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Entra Domain Services' -Folder $Folder -Script {
         $ds = & $q "resources | where type =~ 'microsoft.aad/domainservices' | project name, subscriptionId, s = properties.domainSecuritySettings"
-        & $save @($ds | ForEach-Object { [ordered]@{ Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); NtlmV1 = (& $str (& $v $_.s 'ntlmV1')); TlsV1 = (& $str (& $v $_.s 'tlsV1')); SyncNtlmPasswords = (& $str (& $v $_.s 'syncNtlmPasswords')); KerberosRc4Encryption = (& $str (& $v $_.s 'kerberosRc4Encryption')); KerberosArmoring = (& $str (& $v $_.s 'kerberosArmoring')); LdapSigning = (& $str (& $v $_.s 'ldapSigning')); ChannelBinding = (& $str (& $v $_.s 'channelBinding')) } }) 'az-16-entra-domain-services' $true
+        & $save @($ds | ForEach-Object { [ordered]@{ Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); NtlmV1 = (& $given $_.s 'ntlmV1' $str); TlsV1 = (& $given $_.s 'tlsV1' $str); SyncNtlmPasswords = (& $given $_.s 'syncNtlmPasswords' $str); KerberosRc4Encryption = (& $given $_.s 'kerberosRc4Encryption' $str); KerberosArmoring = (& $given $_.s 'kerberosArmoring' $str); LdapSigning = (& $given $_.s 'ldapSigning' $str); ChannelBinding = (& $given $_.s 'channelBinding' $str) } }) 'az-16-entra-domain-services' $true
     } | Out-Null
 
     # ---------- 6. Microsoft 365 pay-as-you-go and Backup ----------
     # What the spend step learns for the Backup step: whether every subscription answered, and whether one pays for Backup.
     $payg = @{ known = $false; backup = $false }
-    Invoke-PostureStep -Label 'Microsoft 365 pay-as-you-go spend' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Microsoft 365 pay-as-you-go spend' -Folder $Folder -DependsOn $needsList -Script {
         # Which subscriptions pay for Microsoft 365 pay-as-you-go services (Backup, Archive, SharePoint Premium, Copilot
         # messages) over the last 30 days, and whether each has a budget. Service names are Cost Management's (verify).
         $to = [datetime]::UtcNow.Date; $from = $to.AddDays(-30)
@@ -449,7 +473,7 @@ function Invoke-PostureAzureCollection {
             if ($m365.Count -eq 0) { return }
             # The budgets step already counted them; asked again only when that step did not reach this subscription.
             $budgets = $(if ($budgetCount.ContainsKey($s)) { $budgetCount[$s] } else { @(& $rest "/subscriptions/$s/providers/Microsoft.Consumption/budgets?api-version=2023-05-01").Count })
-            [ordered]@{ SubscriptionId = $s; Services = @($m365 | ForEach-Object { [ordered]@{ Name = [string](& $v $_ 'ServiceName'); Cost = [Math]::Round([double](& $v $_ 'Cost'), 2); Currency = [string](& $v $_ 'Currency') } }); Budgets = $budgets }
+            [ordered]@{ SubscriptionId = $s; Services = @($m365 | ForEach-Object { [ordered]@{ Name = (& $given $_ 'ServiceName' $asText); Cost = [Math]::Round([double](& $v $_ 'Cost'), 2); Currency = (& $given $_ 'Currency' $asText) } }); Budgets = $budgets }
         }
         & $save @($rows) 'az-10-m365-payg'
         & $refusals 'Microsoft 365 pay-as-you-go spend'
@@ -459,7 +483,7 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
 
     # Which subscriptions answered every per-subscription read: written into the list now that the reads are done.
-    Invoke-PostureStep -Label 'Azure subscriptions read in detail' -Folder $Folder -Script {
+    Invoke-PostureStep -Label 'Azure subscriptions read in detail' -Folder $Folder -DependsOn $needsList -Script {
         if ($subs.Count -eq 0) { return }
         $final = @($subs | ForEach-Object {
                 $row = [ordered]@{}; foreach ($k in $_.get_Keys()) { $row[$k] = $_[$k] }
@@ -499,7 +523,7 @@ function Invoke-PostureAzureCollection {
         }
         try {
             $svc = Invoke-PostureGraphRequest -Uri 'solutions/backupRestore' -ApiVersion 'v1.0' -Single
-            $row.ServiceStatus = (& $v $svc 'serviceStatus.status'); $row.ServiceStatusRead = $true
+            $row.ServiceStatus = (& $given $svc 'serviceStatus.status'); $row.ServiceStatusRead = $true
         }
         catch { if ((Get-PostureHttpStatus -ErrorRecord $_) -ne 403) { throw } }
         & $saveOne $row 'az-11-m365-backup'

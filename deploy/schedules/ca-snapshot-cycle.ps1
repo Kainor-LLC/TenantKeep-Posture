@@ -10,16 +10,22 @@
     Steps:
       1. Export-PostureCaSnapshot into <OutRoot>/<stamp>-ca
       2. New-PostureCaDocument for the new snapshot, with the Coverage findings page, and checks.json next to it
-      3. Compare-PostureCaSnapshot against the newest earlier <stamp>-ca folder, when one exists
+      3. Compare-PostureCaSnapshot against the newest earlier <stamp>-ca folder that holds a whole snapshot, when
+         one exists
       4. Notify, when there are risk-relevant changes (or always, with -EmailAlways):
            Teams Workflows webhook card, when -TeamsWebhookUrl is set
            email with ca-changes.html attached, when -EmailTo and -EmailFrom are set, through Graph sendMail
            (needs Mail.Send on the identity, opt-in) or an SMTP relay (-EmailMethod Smtp)
       5. Delete the oldest runs beyond -KeepRuns, when -KeepRuns is greater than 0
 
+    A snapshot with a file missing is one whose read failed (Export-PostureCaSnapshot writes no file for a failed
+    read). For it the cycle writes no document and compares nothing, and instead of a change notification it sends
+    a notice that the snapshot could not be read, to the same Teams and email as configured, -EmailAlways or not.
+    Such a folder is never the one a later run is compared with: that is the newest run that read the whole snapshot.
+
     Returns a summary object. With -FailOnRiskRelevantChange it throws at the end when the comparison found
-    risk-relevant changes, so the scheduler's job fails and its own alerting fires too. Every send goes to the
-    customer's own services; see ca-notifications.ps1.
+    risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the scheduler's
+    job fails and its own alerting fires too. Every send goes to the customer's own services; see ca-notifications.ps1.
 .EXAMPLE
     Connect-MgGraph -Identity -NoWelcome
     ./ca-snapshot-cycle.ps1 -OutRoot /mnt/snapshots -TeamsWebhookUrl $env:TEAMS_WEBHOOK -FailOnRiskRelevantChange
@@ -68,37 +74,83 @@ $checkInputs = @{ Baseline = $Baseline }
 if ($ProfilePath) { $checkInputs.ProfilePath = $ProfilePath }
 if ($Exceptions) { $checkInputs.Exceptions = $Exceptions }
 
+# The seven files of a snapshot (spec 5.1). Export-PostureCaSnapshot writes no file for a read that failed, so a
+# folder without all seven could not read the tenant: it is not compared, and no later run is compared with it.
+$snapshotFiles = 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata'
+$missingFrom = { param([string] $Folder) @($snapshotFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Folder "$_.json") -PathType Leaf) } | ForEach-Object { "$_.json" }) }
+# The client's name from brand.json when it has one, else the tenant id. A brand file may name only who prepared it.
+$tenantLabelFor = {
+    param([string] $TenantId)
+    $tenantLabel = $TenantId
+    if ($Brand) {
+        $brandData = Get-Content -Raw -LiteralPath $Brand | ConvertFrom-Json -AsHashtable
+        $client = $(if ($brandData -is [System.Collections.IDictionary]) { $brandData['client'] } else { $null })
+        if ($client -is [System.Collections.IDictionary] -and $client['name']) { $tenantLabel = [string]$client['name'] }
+    }
+    $tenantLabel
+}
+
 # 1. Snapshot
 $snapshot = Export-PostureCaSnapshot -OutRoot $OutRoot -IncludeMembers:$IncludeMembers -PassThru
 $newFolder = $snapshot.Folder
-Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) policies, $($snapshot.Errors) error(s))" -InformationAction Continue
+$notRead = @(& $missingFrom $newFolder)
+$unread = $notRead.Count -gt 0
+if ($unread) { Write-Warning "Snapshot: $newFolder could not be read whole ($($notRead -join ', ') missing, $($snapshot.Errors) error(s)). Nothing is compared; errors.txt there says why." }
+else { Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) policies, $($snapshot.Errors) error(s))" -InformationAction Continue }
 
-# 2. Document
-$docParams = @{ Snapshot = $newFolder } + $optional + $checkInputs
-if ($NamePattern) { $docParams.NamePattern = $NamePattern }
-$documents = @(New-PostureCaDocument @docParams)
+# 2. Document, for a whole snapshot. The checks run either way: on a snapshot with a file missing they are not evaluated, and say why.
+$documents = @()
+if (-not $unread) {
+    $docParams = @{ Snapshot = $newFolder } + $optional + $checkInputs
+    if ($NamePattern) { $docParams.NamePattern = $NamePattern }
+    $documents = @(New-PostureCaDocument @docParams)
+}
 $checks = Invoke-PostureChecks -Evidence $newFolder -Domain ca @checkInputs -PassThru
 Write-Information "Checks: pass $($checks.counts.pass), fail $($checks.counts.fail), not evaluated $($checks.counts.notEvaluated)" -InformationAction Continue
 
-# 3. Compare with the previous run
+# 3. Compare with the previous run that read the whole snapshot
 $previous = Get-ChildItem -Path $OutRoot -Directory |
-    Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' -and $_.FullName -ne $newFolder } |
+    Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' -and $_.FullName -ne $newFolder -and @(& $missingFrom $_.FullName).Count -eq 0 } |
     Sort-Object Name |
     Select-Object -Last 1
 $comparison = $null
-if ($previous) {
+if ($unread) {
+    Write-Information "Nothing compared: this snapshot could not be read whole. $(if ($previous) { "The next run that reads the whole snapshot is compared with $($previous.Name)." } else { 'There is no earlier whole snapshot to compare with yet.' })" -InformationAction Continue
+}
+elseif ($previous) {
     $cmpParams = @{ Before = $previous.FullName; After = $newFolder; PassThru = $true } + $optional
     if ($BreakGlass) { $cmpParams.BreakGlass = $BreakGlass }
     $comparison = Compare-PostureCaSnapshot @cmpParams
     Write-Information "Compared with $($previous.Name): $($comparison.RiskRelevantCount) risk-relevant change(s)" -InformationAction Continue
 }
 else {
-    Write-Information 'No earlier snapshot under OutRoot; nothing to compare. The next run will diff against this one.' -InformationAction Continue
+    Write-Information 'No earlier whole snapshot under OutRoot; nothing to compare. The next run will diff against this one.' -InformationAction Continue
 }
 
 # 4. Notify
 $notified = @()
-if ($comparison) {
+if ($unread) {
+    # Whatever the settings for changes: nothing was compared, so a quiet run would read as a night with no changes.
+    $metaPath = Join-Path $newFolder 'metadata.json'
+    $tenantId = $(if (Test-Path -LiteralPath $metaPath) { [string](Get-Content -Raw -LiteralPath $metaPath | ConvertFrom-Json -AsHashtable)['tenantId'] } else { '' })
+    $noticeParams = @{ NotRead = $notRead; SnapshotName = (Split-Path $newFolder -Leaf); TenantLabel = (& $tenantLabelFor $tenantId) }
+    if ($previous) { $noticeParams.PreviousName = $previous.Name }
+    $notice = Get-CaReadFailureNotificationContent @noticeParams
+    if ($TeamsWebhookUrl) {
+        Send-CaTeamsNotice -WebhookUrl $TeamsWebhookUrl -Title $notice.Title -Text $notice.Text
+        $notified += 'teams'
+        Write-Information 'Posted to Teams that the snapshot could not be read.' -InformationAction Continue
+    }
+    if ($EmailTo) {
+        $mailParams = @{ To = $EmailTo; From = $EmailFrom; Subject = $notice.Subject; HtmlBody = $notice.Body; Method = $EmailMethod; SmtpUseTls = $SmtpUseTls; SmtpPort = $SmtpPort }
+        if ($SmtpServer) { $mailParams.SmtpServer = $SmtpServer }
+        if ($SmtpCredential) { $mailParams.SmtpCredential = $SmtpCredential }
+        Send-CaChangeEmail @mailParams
+        $notified += "email:$($EmailMethod.ToLowerInvariant())"
+        Write-Information "Emailed $($EmailTo -join ', ') through $EmailMethod that the snapshot could not be read." -InformationAction Continue
+    }
+}
+elseif ($comparison) {
     $risky = $comparison.HasRiskRelevantChanges
     $beforeName = $previous.Name
     $afterName = Split-Path $newFolder -Leaf
@@ -108,8 +160,7 @@ if ($comparison) {
         Write-Information 'Posted the risk-relevant changes to Teams.' -InformationAction Continue
     }
     if ($EmailTo -and ($risky -or $EmailAlways)) {
-        $tenantLabel = [string]$comparison.Diff.after.tenantId
-        if ($Brand) { $clientName = (Get-Content -Raw -LiteralPath $Brand | ConvertFrom-Json).client.name; if ($clientName) { $tenantLabel = $clientName } }
+        $tenantLabel = & $tenantLabelFor ([string]$comparison.Diff.after.tenantId)
         $content = Get-CaChangeNotificationContent -Comparison $comparison -BeforeName $beforeName -AfterName $afterName -TenantLabel $tenantLabel
         $html = @($comparison.Files | Where-Object { $_ -like '*.html' })
         $mailParams = @{ To = $EmailTo; From = $EmailFrom; Subject = $content.Subject; HtmlBody = $content.Body; AttachmentPath = $html; Method = $EmailMethod; SmtpUseTls = $SmtpUseTls; SmtpPort = $SmtpPort }
@@ -121,30 +172,38 @@ if ($comparison) {
     }
 }
 
-# 5. Prune
+# 5. Prune. While this run could not read the whole snapshot, the last run that did stays, beyond -KeepRuns if need
+#    be: the next run is compared with it, and the notice said so.
 $pruned = @()
 if ($KeepRuns -gt 0) {
     $runs = Get-ChildItem -Path $OutRoot -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' } | Sort-Object Name
     $excess = $runs.Count - $KeepRuns
     if ($excess -gt 0) {
         foreach ($old in ($runs | Select-Object -First $excess)) {
+            if ($unread -and $previous -and $old.FullName -eq $previous.FullName) { continue }
             Remove-Item -LiteralPath $old.FullName -Recurse -Force
             $pruned += $old.Name
         }
     }
 }
 
+# A snapshot that could not be read whole was not compared: whether anything risk-relevant changed is unknown (null).
 $result = [pscustomobject]@{
     Snapshot               = $newFolder
     Previous               = $(if ($previous) { $previous.FullName } else { $null })
+    NotRead                = $notRead
     Documents              = $documents
     Checks                 = (Join-Path $newFolder 'checks.json')
     CheckCounts            = $checks.counts
     ChangeReports          = $(if ($comparison) { $comparison.Files } else { @() })
-    RiskRelevantCount      = $(if ($comparison) { $comparison.RiskRelevantCount } else { 0 })
-    HasRiskRelevantChanges = [bool]($comparison -and $comparison.HasRiskRelevantChanges)
+    RiskRelevantCount      = $(if ($comparison) { $comparison.RiskRelevantCount } elseif ($unread) { $null } else { 0 })
+    HasRiskRelevantChanges = $(if ($unread) { $null } else { [bool]($comparison -and $comparison.HasRiskRelevantChanges) })
     Notified               = $notified
     Pruned                 = $pruned
+}
+if ($FailOnRiskRelevantChange -and $unread) {
+    $result | Format-List | Out-String | Write-Information -InformationAction Continue
+    throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared and whether anything risk-relevant changed is unknown. errors.txt in $newFolder says why."
 }
 if ($FailOnRiskRelevantChange -and $result.HasRiskRelevantChanges) {
     $result | Format-List | Out-String | Write-Information -InformationAction Continue

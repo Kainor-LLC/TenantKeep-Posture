@@ -45,7 +45,7 @@ function Get-PostureCopilotFact {
 
     # C1 audit log
     if ($null -eq $audit) { $notEvaluated['CP-001'] = 'exo-01-audit-config.json was not collected (Exchange collector).' }
-    else { $facts.auditLogEnabled = (& $v $audit 'UnifiedAuditLogIngestionEnabled') -eq $true }
+    else { $facts.auditLogEnabled = Get-PostureFlag $audit 'UnifiedAuditLogIngestionEnabled' }
 
     # C2 SAM, C17 deployed ahead
     $facts.samLicensed = [bool](@($lic | Where-Object { $_ -eq 'SAM' }).Count -gt 0)
@@ -95,21 +95,23 @@ function Get-PostureCopilotFact {
         $notEvaluated['CP-009'] = "Graph does not report Restricted SharePoint Search. $adminRead"
     }
     else {
-        $facts.defaultLinkSpecificPeople = [string](& $v $spo 'DefaultSharingLinkType') -eq 'Direct'
-        $cap = [string](& $v $spo 'SharingCapability'); $days = & $v $spo 'RequireAnonymousLinksExpireInDays'
-        $facts.anonymousLinksControlled = ($cap -ne 'ExternalUserAndGuestSharing') -or ($null -ne $days -and [int]$days -ge 1 -and [int]$days -le [int]$t.anonymousLinkMaxDays)
+        # A setting that did not come back is no answer, never the safe value.
+        $linkType = Get-PostureText $spo 'DefaultSharingLinkType'
+        $facts.defaultLinkSpecificPeople = $(if ($null -eq $linkType) { $null } else { $linkType -eq 'Direct' })
+        $cap = Get-PostureText $spo 'SharingCapability'; $days = Get-PostureNumber $spo 'RequireAnonymousLinksExpireInDays'
+        $facts.anonymousLinksControlled = $(if ($null -eq $cap) { $null } elseif ($cap -ne 'ExternalUserAndGuestSharing') { $true } elseif ($null -eq $days) { $null } else { $days -ge 1 -and $days -le [int]$t.anonymousLinkMaxDays })
         $search = & $load 'spo-restricted-search'
         if ($null -eq $search) { $notEvaluated['CP-009'] = 'spo-restricted-search.json was not collected: run the SharePoint collector again, which now reads the restricted search mode.' }
         else {
             $mode = [string](& $v $search 'Mode')
             $facts.restrictedSearchMode = $mode
-            $facts.restrictedSearchAllowListSites = [int](& $v $search 'AllowedSites')
+            $facts.restrictedSearchAllowListSites = Get-PostureNumber $search 'AllowedSites'
             if ([string]::IsNullOrWhiteSpace($mode)) { $notEvaluated['CP-009'] = 'spo-restricted-search.json holds no mode: run the SharePoint collector again.' }
             else {
                 # PnP answers Disabled, Enabled, or on a tenant that never set it "Restricted search mode is currently not set.", which is off.
                 # Off is the end state; on with an allow list is the stopgap and passes; on with an empty list blocks search for everyone and is a finding.
                 $on = $mode -match '(?i)\b(enabled|on)\b'
-                $facts.restrictedSearchOk = (-not $on) -or $facts.restrictedSearchAllowListSites -gt 0
+                $facts.restrictedSearchOk = $(if (-not $on) { $true } elseif ($null -eq $facts.restrictedSearchAllowListSites) { $null } else { $facts.restrictedSearchAllowListSites -gt 0 })
             }
         }
     }
@@ -119,44 +121,51 @@ function Get-PostureCopilotFact {
     $sitesCollected = (Test-Path -LiteralPath (Join-Path $Evidence 'spo-sites.json')) -or (Test-Path -LiteralPath (Join-Path $Evidence 'spo-sites.csv')); $siteSummary = & $load 'spo-sites-summary'
     if ($null -eq $labels) { foreach ($id in 'CP-006', 'CP-007') { $notEvaluated[$id] = 'pv-01-sensitivity-labels.json was not collected (Purview collector).' } }
     else {
-        $l = @(& $rows $labels | Where-Object { $_.Disabled -ne $true })
+        $l = @(& $rows $labels | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true })
         $policies = & $load 'pv-01-label-policies'
         # No labels is not published; labels with the policies not collected is unknown.
-        $facts.labelsPublished = $(if ($l.Count -eq 0) { $false } elseif ($null -eq $policies) { $null } else { @(& $rows $policies | Where-Object { $_.Enabled -ne $false }).Count -gt 0 })
+        # A label that does not say whether it is off, or a policy whether it is on, has no answer.
+        $labelsKnown = Test-PostureRowValue @(& $rows $labels) 'Disabled'
+        $facts.labelsPublished = $(if (-not $labelsKnown) { $null } elseif ($l.Count -eq 0) { $false } elseif ($null -eq $policies -or -not (Test-PostureRowValue @(& $rows $policies) 'Enabled')) { $null } else { @(& $rows $policies | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }).Count -gt 0 })
         $settings = { param($x) (@(@(Get-PostureValue $x 'Settings') | ForEach-Object { [string]$_ }) -join ' ') }   # Settings is absent on older collections
-        $encrypting = @($l | Where-Object { $_.EncryptionEnabled -eq $true -or (& $settings $_) -match '(?i)\[encryptionenabled, ?true\]' })
-        $facts.encryptingLabels = $encrypting.Count
-        $facts.containerLabels = @($l | Where-Object { $_.SiteAndGroupProtectionEnabled -eq $true -or (& $settings $_) -match '(?i)\[siteandgroupprotectionenabled, ?true\]' -or [string](Get-PostureValue $_ 'ContentType') -match '(?i)Site|UnifiedGroup' }).Count
+        $encrypting = @($l | Where-Object { (Get-PostureValue $_ 'EncryptionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[encryptionenabled, ?true\]' })
+        # A label that does not carry its encryption switch (empty on older collections, which read the Settings
+        # text instead) has no answer on it.
+        $facts.encryptingLabels = $(if ($labelsKnown -and (Test-PostureRowPresent $l 'EncryptionEnabled')) { $encrypting.Count } else { $null })
+        $facts.containerLabels = @($l | Where-Object { (Get-PostureValue $_ 'SiteAndGroupProtectionEnabled') -eq $true -or (& $settings $_) -match '(?i)\[siteandgroupprotectionenabled, ?true\]' -or [string](Get-PostureValue $_ 'ContentType') -match '(?i)Site|UnifiedGroup' }).Count
         # Top tier: the encrypting label with the highest priority number (Purview orders them low to high).
-        $top = @($encrypting | Sort-Object { [int]$_.Priority } -Descending | Select-Object -First 1)
-        $facts.topTierLabel = $(if ($top.Count -gt 0) { [string]$top[0].DisplayName } else { $null })
+        $top = @($encrypting | Sort-Object { [int](Get-PostureValue $_ 'Priority') } -Descending | Select-Object -First 1)
+        $facts.topTierLabel = $(if ($top.Count -gt 0) { [string](Get-PostureValue $top[0] 'DisplayName') } else { $null })
         if (-not $sitesCollected) { $notEvaluated['CP-007'] = 'spo-sites.json was not collected (SharePoint collector without -SkipSiteEnumeration).' }
+        elseif (-not $labelsKnown -or -not (Test-PostureRowValue $encrypting 'Priority', 'Guid', 'DisplayName') -or -not (Test-PostureRowPresent $l 'EncryptionEnabled')) { $notEvaluated['CP-007'] = 'A label in pv-01-sensitivity-labels.json does not say whether it is turned off, whether it encrypts, its id or its priority, so the top tier is not known.' }
         elseif ($top.Count -eq 0) { $notEvaluated['CP-007'] = 'No encrypting sensitivity label defines a top tier yet (C6).' }
         else {
             # A row at a time: only the sites carrying the top-tier label are kept.
             $topSites = [System.Collections.Generic.List[object]]::new()
-            $null = Read-PostureEvidenceRow -Folder $Evidence -Name 'spo-sites' -OnRow { param($_row) if (-not (Test-PostureTrue $_row.IsOneDrive) -and ([string]$_row.SensitivityLabel -eq [string]$top[0].Guid -or [string]$_row.SensitivityLabel -eq [string]$top[0].DisplayName)) { $topSites.Add($_row) } }
+            $null = Read-PostureEvidenceRow -Folder $Evidence -Name 'spo-sites' -OnRow { param($_row) if (-not (Test-PostureTrue (Get-PostureValue $_row 'IsOneDrive')) -and ([string](Get-PostureValue $_row 'SensitivityLabel') -eq [string](Get-PostureValue $top[0] 'Guid') -or [string](Get-PostureValue $_row 'SensitivityLabel') -eq [string](Get-PostureValue $top[0] 'DisplayName'))) { $topSites.Add($_row) } }
             $facts.topTierSites = $topSites.Count
-            $noRac = @($topSites | Where-Object { -not (Test-PostureTrue $_.RestrictedAccessControl) })
+            $noRac = @($topSites | Where-Object { -not (Test-PostureTrue (Get-PostureValue $_ 'RestrictedAccessControl')) })
             $facts.topTierSitesWithoutRac = $noRac.Count
-            $affected.topTierSitesWithoutRac = @($noRac | ForEach-Object { [ordered]@{ name = [string]$_.Url; detail = "labeled $($top[0].DisplayName), restricted access control off" } })
+            $affected.topTierSitesWithoutRac = @($noRac | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Url'); detail = "labeled $((Get-PostureValue $top[0] 'DisplayName')), restricted access control off" } })
         }
     }
     if ($null -eq $siteSummary) { $notEvaluated['CP-018'] = 'spo-sites-summary.json was not collected (SharePoint collector).' }
-    else { $facts.ownerlessSites = [int](& $v $siteSummary 'Ownerless') }
+    else { $facts.ownerlessSites = Get-PostureNumber $siteSummary 'Ownerless' }
 
     # C11, C12 from governance evidence
     $reviews = & $load 'gov-01-access-reviews'
     if ($null -eq $reviews) { $notEvaluated['CP-011'] = 'gov-01-access-reviews.json was not collected (Entra collector; AccessReview.Read.All).' }
     else {
-        $active = @(& $rows $reviews | Where-Object { $_.Recurring -eq $true -and [string]$_.Status -notin @('Completed', 'Canceled') })
-        $facts.recurringRoleReviews = @($active | Where-Object { [string]$_.ScopeQuery -match 'roleManagement/directory|privilegedAccess|roleAssignment' }).Count
-        $facts.recurringGuestReviews = @($active | Where-Object { [string]$_.ScopeQuery -match "userType eq 'Guest'|userType eq ''Guest''|/guest" }).Count
-        $facts.recurringReviewsOk = $facts.recurringRoleReviews -gt 0 -and $facts.recurringGuestReviews -gt 0
+        $active = @(& $rows $reviews | Where-Object { (Get-PostureValue $_ 'Recurring') -eq $true -and [string](Get-PostureValue $_ 'Status') -notin @('Completed', 'Canceled') })
+        # A review that does not say whether it repeats, its state or what it covers could be the one asked for.
+        $reviewsKnown = Test-PostureRowValue @(& $rows $reviews) 'Recurring', 'Status', 'ScopeQuery'
+        $facts.recurringRoleReviews = $(if ($reviewsKnown) { @($active | Where-Object { [string](Get-PostureValue $_ 'ScopeQuery') -match 'roleManagement/directory|privilegedAccess|roleAssignment' }).Count } else { $null })
+        $facts.recurringGuestReviews = $(if ($reviewsKnown) { @($active | Where-Object { [string](Get-PostureValue $_ 'ScopeQuery') -match "userType eq 'Guest'|userType eq ''Guest''|/guest" }).Count } else { $null })
+        $facts.recurringReviewsOk = $(if ($reviewsKnown) { $facts.recurringRoleReviews -gt 0 -and $facts.recurringGuestReviews -gt 0 } else { $null })
     }
     $packages = & $load 'gov-02-access-packages-summary'
     if ($null -eq $packages) { $notEvaluated['CP-012'] = 'gov-02-access-packages-summary.json was not collected (Entra collector; EntitlementManagement.Read.All).' }
-    else { $facts.accessPackages = [int](& $v $packages 'Packages') }
+    else { $facts.accessPackages = Get-PostureNumber $packages 'Packages' }
 
     # C13 DLP for the Copilot location. (verify) how Get-DlpCompliancePolicy exposes the Microsoft 365 Copilot location
     $dlp = & $load 'pv-02-dlp-policies'
@@ -167,12 +176,12 @@ function Get-PostureCopilotFact {
         # the evidence carries them (verify that Get-DlpCompliancePolicy returns Locations and EnforcementPlanes); older
         # evidence falls back to the Applications workload, seen on a live tenant 2026-10-15, or a value naming Copilot.
         $copilotId = '470f2276-e011-4e9d-a6ec-20768be3a4b0'
-        $copilotDlp = @(& $rows $dlp | Where-Object { $_.Enabled -ne $false -and [string]$_.Mode -match '(?i)^Enable' } | Where-Object {
+        $copilotDlp = @(& $rows $dlp | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' } | Where-Object {
                 $located = (@(Get-PostureValue $_ 'Locations') -join ' ') + ' ' + (@(Get-PostureValue $_ 'EnforcementPlanes') -join ' ')
                 if ($located.Trim()) { $located -match "(?i)$copilotId|CopilotExperiences" }
-                else { [string]$_.Workload -match '(?i)Applications' -or (@($_.Values | ForEach-Object { [string]$_ }) -join ' ') -match '(?i)copilot' }
+                else { [string](Get-PostureValue $_ 'Workload') -match '(?i)Applications' -or (@($_.Values | ForEach-Object { [string]$_ }) -join ' ') -match '(?i)copilot' }
             })
-        $facts.dlpPoliciesForCopilot = $copilotDlp.Count
+        $facts.dlpPoliciesForCopilot = $(if ($copilotDlp.Count -gt 0 -or (Test-PostureRowValue @(& $rows $dlp) 'Enabled', 'Mode')) { $copilotDlp.Count } else { $null })
     }
 
     # C16 label inheritance test from the profile

@@ -146,7 +146,8 @@ Describe 'Start-PostureRun' {
         InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
             $script:Calls.Clear()
             $existing = Join-Path $script:TestOutRoot '20261022-1200'
-            Set-Content -LiteralPath (Join-Path $existing 'evidence' 'policies.json') -Value '[]'
+            # The whole snapshot: every one of its seven files.
+            foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Set-Content -LiteralPath (Join-Path $existing 'evidence' "$n.json") -Value '[]' }
             $result = Start-PostureRun -Client $client -Folder $existing -Collector Entra -NoBrowser -AllowSleep -PassThru 6>$null
             $result.Folder | Should -Be $existing
             Should -Invoke New-PostureRunFolder -Times 0 -Exactly -Scope It
@@ -154,6 +155,18 @@ Describe 'Start-PostureRun' {
             $plan = Get-Content -Raw (Join-Path $existing 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
             @($plan.resumes).Count | Should -BeGreaterOrEqual 1
             @($plan.resumes)[-1].collectors | Should -Be @('Entra')
+        }
+    }
+
+    It 'takes the Conditional Access snapshot again when the existing one has a file missing' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $existing = Join-Path $script:TestOutRoot '20261022-1300'
+            foreach ($part in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $existing $part) -Force | Out-Null }
+            # The named locations read was refused, so the snapshot has six of its seven files.
+            foreach ($n in 'policies', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Set-Content -LiteralPath (Join-Path $existing 'evidence' "$n.json") -Value '[]' }
+            $null = Start-PostureRun -Client $client -Folder $existing -Collector Entra -NoBrowser -AllowSleep -PassThru 6>$null
+            Should -Invoke Invoke-PostureCollection -Times 1 -Exactly -Scope It -ParameterFilter { -not $SkipCaSnapshot -and $OutputFolder -eq (Join-Path $existing 'evidence') }
         }
     }
 

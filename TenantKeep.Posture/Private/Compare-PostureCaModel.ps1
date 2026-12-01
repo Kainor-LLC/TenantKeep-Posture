@@ -72,10 +72,18 @@ function Compare-PostureCaModel {
     $strengths = & $collection $Before.AuthStrengths $After.AuthStrengths 'Authentication strengths'
     $contexts = & $collection $Before.AuthContexts $After.AuthContexts 'Authentication context'
 
-    # Scope drift
+    # Scope drift. A group whose members could not be read in either snapshot (group-scope marks it error, with no
+    # count) is not compared: an unknown count is not a change. It is listed apart, in scopeNotRead.
     $groupIds = @($Before.GroupScope.Keys) + @($After.GroupScope.Keys) | Sort-Object -Unique
+    $notRead = [System.Collections.Generic.List[object]]::new()
     $scope = @(foreach ($gid in $groupIds) {
             $bs = $Before.GroupScope[$gid]; $as = $After.GroupScope[$gid]
+            if (($bs -and (Get-PostureValue $bs 'error') -eq $true) -or ($as -and (Get-PostureValue $as 'error') -eq $true)) {
+                $ref = Resolve-PostureCaRef -Snapshot $After -Id $gid -ExpectedType 'group'
+                if ($ref.deleted -or $ref.type -eq 'unknown') { $ref = Resolve-PostureCaRef -Snapshot $Before -Id $gid -ExpectedType 'group' }
+                $notRead.Add([ordered]@{ groupId = $gid; name = $ref.name; before = [bool]($bs -and (Get-PostureValue $bs 'error') -eq $true); after = [bool]($as -and (Get-PostureValue $as 'error') -eq $true) })
+                continue
+            }
             $bCount = if ($bs) { Get-PostureValue $bs 'memberCount' } else { $null }
             $aCount = if ($as) { Get-PostureValue $as 'memberCount' } else { $null }
             $bHash = if ($bs) { Get-PostureValue $bs 'memberHash' } else { $null }
@@ -114,6 +122,7 @@ function Compare-PostureCaModel {
         strengths = $strengths
         contexts  = $contexts
         scope     = $scope
+        scopeNotRead = @($notRead)
         risk      = @()
     }
     $riskParams = @{ Diff = $result }

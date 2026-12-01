@@ -950,7 +950,11 @@
       ],
       "thresholds": {},
       "evidence": [
-        "gsa-07-private-apps.json"
+        "gsa-07-private-apps.json",
+        "gsa-07-private-apps-summary.json"
+      ],
+      "evidenceOptional": [
+        "gsa-07-private-apps-summary.json"
       ],
       "pass": "facts.privateAppsUnassigned == 0",
       "affected": "facts.privateAppsUnassigned",
@@ -1000,7 +1004,11 @@
       "thresholds": {},
       "evidence": [
         "gsa-07-private-apps.json",
-        "policies.json"
+        "policies.json",
+        "gsa-07-private-apps-summary.json"
+      ],
+      "evidenceOptional": [
+        "gsa-07-private-apps-summary.json"
       ],
       "pass": "facts.privateAppsWithoutStrongAuth == 0",
       "affected": "facts.privateAppsWithoutStrongAuth",
@@ -1198,7 +1206,11 @@
       "thresholds": {},
       "evidence": [
         "gsa-07-private-apps.json",
-        "policies.json"
+        "policies.json",
+        "gsa-07-private-apps-summary.json"
+      ],
+      "evidenceOptional": [
+        "gsa-07-private-apps-summary.json"
       ],
       "pass": "facts.privateAppsFromAnyDevice == 0",
       "affected": "facts.privateAppsFromAnyDevice",

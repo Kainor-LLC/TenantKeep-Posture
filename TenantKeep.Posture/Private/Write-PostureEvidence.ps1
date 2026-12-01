@@ -3,6 +3,42 @@
 # them when the file is complete, so a run that is killed part-way (sleep, a crash, the machine running out of
 # memory, a job stopped by its host) never leaves half a list under a name a check would read. Readers open only
 # the final names; a .part file is a list that was being written when the run stopped.
+#
+# A property a collector's row holds as not returned (Get-PostureReturnedValue: Microsoft's answer did not have it)
+# is left out of the JSON row, so the file tells it from a property returned as null. A CSV has no way to leave a
+# cell out: its column stays, every row has the same columns, and the cell is empty, the same as for null. The CSV
+# readers (Read-PostureEvidenceRow, Find-PostureEvidenceRow) read an empty cell as no value.
+
+function Select-PostureReturned {
+    <#
+    .SYNOPSIS
+        A copy of a collector's row, or of a list of rows, without the properties it holds as not returned, at any
+        depth, for the JSON file. What Microsoft sent as it came (a dictionary ConvertFrom-Json made) is never a
+        collector's row and is handed back as it is, without a walk through it.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()] [AllowNull()] [object] $InputObject)
+
+    # Inline, not through Test-PostureNotReturned: this runs for every row of a list of hundreds of thousands.
+    $marker = $script:PostureNotReturned
+    if ($InputObject -is [System.Collections.IDictionary] -and $InputObject -isnot [System.Management.Automation.OrderedHashtable]) {
+        $copy = $(if ($InputObject -is [System.Collections.Specialized.OrderedDictionary]) { [ordered]@{} } else { @{} })
+        foreach ($k in @($InputObject.get_Keys())) {
+            $val = $InputObject[$k]
+            if ([object]::ReferenceEquals($val, $marker)) { continue }
+            $copy[$k] = $(if (($val -is [System.Collections.IDictionary] -or $val -is [System.Collections.IList]) -and $val -isnot [string]) { Select-PostureReturned -InputObject $val } else { $val })
+        }
+        return , $copy
+    }
+    if ($InputObject -is [System.Collections.IList] -and $InputObject -isnot [string]) {
+        return , @(foreach ($item in $InputObject) {
+                if ([object]::ReferenceEquals($item, $marker)) { continue }
+                if ($item -is [System.Collections.IDictionary] -or $item -is [System.Collections.IList]) { Select-PostureReturned -InputObject $item } else { $item }
+            })
+    }
+    return , $InputObject
+}
 
 function Write-PostureEvidence {
     <#
@@ -38,7 +74,7 @@ function Write-PostureEvidence {
     $items = @(@($InputObject) | Where-Object { $null -ne $_ })
     $data = if ($AsArray) { , $items } else { $InputObject }
     if ($null -eq $data) { $data = @{} }
-    $json = ConvertTo-Json -InputObject $data -Depth 20
+    $json = ConvertTo-Json -InputObject (Select-PostureReturned -InputObject $data) -Depth 20
     $withCsv = [bool]($Csv -and $AsArray)
     try {
         [System.IO.File]::WriteAllText("$path.part", $json, $utf8)
@@ -46,11 +82,12 @@ function Write-PostureEvidence {
             if ($items.Count -eq 0) { [System.IO.File]::WriteAllText("$csvPath.part", '', $utf8) }
             else {
                 # Export-Csv wants objects with properties; dictionaries make it throw a null reference. Dates go in
-                # as ISO 8601 UTC text (ConvertTo-PostureCsvDate): Export-Csv would write them with no zone.
+                # as ISO 8601 UTC text (ConvertTo-PostureCsvDate): Export-Csv would write them with no zone. A
+                # property that was not returned keeps its column with an empty cell.
                 @(foreach ($item in $items) {
                         if ($item -isnot [System.Collections.IDictionary]) { $item; continue }
                         $copy = [ordered]@{}
-                        foreach ($k in $item.get_Keys()) { $val = $item[$k]; $copy[[string]$k] = $(if ($val -is [datetime] -or $val -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $val } else { $val }) }
+                        foreach ($k in $item.get_Keys()) { $val = $item[$k]; $copy[[string]$k] = $(if (Test-PostureNotReturned $val) { $null } elseif ($val -is [datetime] -or $val -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $val } else { $val }) }
                         [pscustomobject]$copy
                     }) | Export-Csv -Path "$csvPath.part"
             }
@@ -119,7 +156,8 @@ function ConvertTo-PostureCsvDate {
 function Add-PostureEvidenceRow {
     <#
     .SYNOPSIS
-        Appends one row (a dictionary) to an open evidence stream. The CSV columns are the first row's keys.
+        Appends one row (a dictionary) to an open evidence stream. The CSV columns are the first row's keys, a
+        property held as not returned among them: it is left out of the JSON row and is an empty cell in the CSV.
     #>
     [CmdletBinding()]
     param(
@@ -129,9 +167,10 @@ function Add-PostureEvidenceRow {
 
     if ($Stream.count -gt 0) { $Stream.json.Write(',') }
     $Stream.json.Write("`n")
-    $Stream.json.Write((ConvertTo-Json -InputObject $Row -Depth 20 -Compress))
+    $Stream.json.Write((ConvertTo-Json -InputObject (Select-PostureReturned -InputObject $Row) -Depth 20 -Compress))
     if ($Stream.csv) {
-        $quote = { param($value) $s = $(if ($null -eq $value) { '' } elseif ($value -is [bool]) { $(if ($value) { 'True' } else { 'False' }) } elseif ($value -is [datetime] -or $value -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $value } else { [string]$value }); '"' + $s.Replace('"', '""') + '"' }
+        # A property that was not returned is an empty cell, in the column every row has.
+        $quote = { param($value) $s = $(if ($null -eq $value -or (Test-PostureNotReturned $value)) { '' } elseif ($value -is [bool]) { $(if ($value) { 'True' } else { 'False' }) } elseif ($value -is [datetime] -or $value -is [System.DateTimeOffset]) { ConvertTo-PostureCsvDate -Value $value } else { [string]$value }); '"' + $s.Replace('"', '""') + '"' }
         if (-not $Stream.columns) {
             # get_Keys(), not .Keys: on a dictionary PowerShell answers .Keys with the entry named Keys when the row has one.
             $Stream.columns = @($Row.get_Keys())

@@ -63,6 +63,21 @@ Describe 'Who manages the Windows fleet' {
         @($r.by['DEV-020'].affected.name) | Should -Contain 'DESK-NOENTRA'
     }
 
+    It 'passes with a computer in AD that never reported an operating system, and has no answer for one that does not say what it is' {
+        # Active Directory leaves operatingSystem unset on an account no machine ever used (pre-staged, a cluster
+        # name): there and empty, it is not a Windows machine in use. A row without IsServer cannot be placed.
+        $d = Join-Path $TestDrive 'ad-no-os'
+        & $script:Write $d '08-entra-devices' @($script:Entra[2])
+        & $script:Write $d '09-intune-managed-devices' @($script:Managed[0])
+        & $script:Write $d 'ad-06-computers' @(@{ Name = 'PRESTAGED-1'; OperatingSystem = $null; IsServer = $false; IsDomainController = $false; Stale = $false })
+        $r = & $script:Checks $d
+        $r.by['DEV-020'].status | Should -Be 'pass' -Because $r.by['DEV-020'].reason
+        $r.run.domains['devices'].facts['adWorkstationsNotInEntra'] | Should -Be 0
+        & $script:Write $d 'ad-06-computers' @(@{ Name = 'WS-UNSURE'; OperatingSystem = 'Windows 11 Enterprise'; IsDomainController = $false; Stale = $false })
+        $r = & $script:Checks $d
+        $r.by['DEV-020'].status | Should -Be 'notEvaluated' -Because 'a computer that does not say whether it is a server could be a workstation Entra never heard of'
+    }
+
     It 'passes when Intune manages everything, and says plainly when the evidence predates the workload read' {
         $d = Join-Path $TestDrive 'clean'
         & $script:Write $d '08-entra-devices' @($script:Entra[2])

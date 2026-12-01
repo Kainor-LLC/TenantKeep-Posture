@@ -31,6 +31,8 @@ function Get-PostureAdminToolRestriction {
     $sps = Read-PostureEvidenceFile -Folder $Evidence -Name '10-service-principals'
     if ($null -eq $sps) { return $null }
     $byAppId = @{}; foreach ($sp in @($sps | Where-Object { $_ })) { $byAppId[[string](Get-PostureValue $sp 'AppId')] = $sp }
+    # A service principal that does not say which app it is could be any of the tools.
+    $nameless = -not (Test-PostureRowValue @($sps | Where-Object { $_ }) 'AppId')
     $pol = Read-PostureEvidenceFile -Folder $Evidence -Name 'policies'
     $items = @($(if ($pol -is [System.Collections.IDictionary] -and $pol.Contains('value')) { $pol['value'] } else { $pol }) | Where-Object { $_ })
     $blockedApps = @{}
@@ -46,11 +48,14 @@ function Get-PostureAdminToolRestriction {
                 elseif ($blockedApps.ContainsKey($id)) { "blocked by '$($blockedApps[$id])'" }
                 elseif ($id -in '04b07795-8ddb-461a-bbee-02f9e1bf7b46', '1950a258-227b-4e31-a9cf-717495945fc2' -and $blockedApps.ContainsKey($azureApi)) { "Azure management blocked by '$($blockedApps[$azureApi])'" }
                 else { '' })
+            # Unknown too when the app's row does not say whether assignment is required or whether it is on, or when
+            # it may be in the list under a row with no app id.
+            $vague = $(if ($sp) { -not (Test-PostureRowValue $sp 'AppRoleAssignmentRequired', 'AccountEnabled') } else { $nameless })
             [ordered]@{
                 # Closed by assignment, by being turned off or by a policy; open; or unknown ($null) when nothing on the
                 # app closes it and the Conditional Access snapshot, which could, was not collected.
-                appId = $id; name = $script:PostureAdminTools[$id]; restricted = $(if ($how) { $true } elseif ($null -eq $pol) { $null } else { $false }); how = $how
-                detail = $(if ($how) { $how } elseif ($null -eq $pol) { 'not closed on the app itself; whether a Conditional Access policy blocks it is unknown without the snapshot' } elseif ($sp) { 'anyone can sign in: assignment not required' } else { 'no enterprise app in the tenant yet: the first person to sign in creates it, open to everyone' })
+                appId = $id; name = $script:PostureAdminTools[$id]; restricted = $(if ($how) { $true } elseif ($null -eq $pol -or $vague) { $null } else { $false }); how = $how
+                detail = $(if ($how) { $how } elseif ($null -eq $pol) { 'not closed on the app itself; whether a Conditional Access policy blocks it is unknown without the snapshot' } elseif ($vague) { 'the service principal list does not say whether this app is closed' } elseif ($sp) { 'anyone can sign in: assignment not required' } else { 'no enterprise app in the tenant yet: the first person to sign in creates it, open to everyone' })
             }
         })
 }

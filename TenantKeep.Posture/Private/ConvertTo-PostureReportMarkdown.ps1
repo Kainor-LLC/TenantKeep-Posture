@@ -269,7 +269,9 @@ function ConvertTo-PostureReportMarkdown {
 
     & $line '## Conditional Access'
     & $line
-    if (-not $r.ca) { & $line 'No Conditional Access snapshot in the evidence folder.'; & $line }
+    $caMissing = @($(if ($r.Contains('caMissing')) { $r.caMissing }))
+    if (-not $r.ca -and $caMissing.Count) { & $line "The Conditional Access snapshot in this run is incomplete: $(& $esc ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; Resume-PostureRun -Collector Entra takes the snapshot again."; & $line }
+    elseif (-not $r.ca) { & $line 'No Conditional Access snapshot in the evidence folder.'; & $line }
     else {
         & $line "$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation is in ca-document.html next to the snapshot."
         & $line
@@ -331,6 +333,10 @@ function ConvertTo-PostureReportMarkdown {
         & $table @('Domain', 'Step', 'Why', 'What to do') @($rh.failures | ForEach-Object { , @($_.collector, $_.step, $_.causeLabel, $_.advice) })
         $approve = @($rh.failures | Where-Object { $_.Contains('approve') -and $_.approve } | ForEach-Object { [string]$_.approve } | Select-Object -Unique)
         if ($approve.Count -gt 0) { & $line; & $line "A Global Administrator approves the TenantKeep app again here: $(& $url $approve[0])" }
+        if ($rh.Contains('notAttemptedAfterFailure') -and @($rh.notAttemptedAfterFailure).Count) {
+            & $line; & $line "Not attempted, because a step they read from failed: $(@($rh.notAttemptedAfterFailure).Count) step(s). They are read when it is."; & $line
+            & $table @('Domain', 'Step not attempted', 'Why') @(foreach ($x in $rh.notAttemptedAfterFailure) { , @($x.collector, $x.step, $x.reason) })
+        }
     }
     if ($rh -and $rh.Contains('notFinished') -and (@($rh.notFinished).Count + @($rh.stoppedIn).Count + @($rh.stale).Count + @($rh.cutShort).Count) -gt 0) {
         & $line '### Where the collection stopped'

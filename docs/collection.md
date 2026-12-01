@@ -16,11 +16,34 @@ the report's memory about the same on a tenant of 300 users and one of 300,000. 
 8601 in UTC (`2026-11-15T02:03:22Z`), the same instant the JSON carries. CSV files written before 2026-11-21 carry
 dates with no zone (`11/15/2026 02:03:22`); those are UTC too, and are read as UTC.
 
+A property Microsoft did not return is left out of the JSON row, and one it returned empty is written as null, so
+the JSON tells the two apart. A CSV keeps every column on every row and writes both as an empty cell; an empty cell is
+read as no value, so a check that needs the property has no answer, except where Microsoft's empty value is an answer
+of its own (an account with no email address, a group that never synced, a device Entra does not know). Advanced
+hunting rows, the destinations of an Azure diagnostic setting and a Defender for Cloud security contact's addresses
+are written as null either way: the query names its columns, and a destination or an address that is not set is none.
+
 A list is written to `<name>.json.part` and `<name>.csv.part` and takes its name when it is finished, so nothing
 ever reads half a list. Collected again into the same run folder (`Resume-PostureRun`, or `-OutputFolder`), a long
 list that finished there less than a day ago is kept, and a Graph list that stopped part way carries on from its
 cursor in `logs/`. The run's journal, `logs/journal.jsonl`, records every step, file and domain as it happens; it is
 what says a list finished, and what says a file is left from an earlier attempt and must not be read.
+
+A step that reads many things (the settings of every assigned policy, the plans of every subscription) writes what it
+could read and then fails, saying what it could not. The journal has the file under that attempt and the failure after
+it, so the file is read in part: a check that needs it has no answer, with the step's message, unless what the check
+finds in part of the data stands (a weak setting seen in a policy that was read), and then it can still fail, never
+pass. A step that reads what an earlier step returned (the per-subscription reads, which need the subscription list)
+is not attempted when that step failed: it writes nothing, the journal records it as skipped with what was missing,
+and Run Health lists it under the failure it waits on.
+
+A few lists cost a request per item and are read further for their first items only: 50 Microsoft Sentinel
+workspaces, the diagnostic settings of 200 network resources, who is assigned to 500 Private Access applications. A
+few tallies stop counting at a ceiling, and the Defender device lists cover the last 7 days. Each writes what it
+covered into its summary: how many it read, how many there are where that is known, whether some were left out, and
+the cap or the days. A check judged on such a list fails on a gap among those read and says how many were judged,
+passes where one item is enough and says so, and otherwise has no answer. A list from a run before these summaries,
+with exactly as many rows as the cap, is taken as one that may have stopped there.
 
 ## What the Entra collector writes
 
@@ -58,7 +81,7 @@ what says a list finished, and what says a file is left from an earlier attempt 
 | `gsa-04-security-profiles` | networkAccess/filteringProfiles with their policy links and Conditional Access policies (beta) | Each security profile: state, priority, whether it is the baseline, how many Conditional Access policies hand it out, and each linked policy by kind (web filtering, threat intelligence, TLS inspection, file, prompt, cloud firewall) with the link's state. Feeds NET-005 to NET-009 and NET-012 to NET-015 |
 | `gsa-05-filtering-policies` | networkAccess/filteringPolicies with their rules (beta) | Each web filtering policy: action, kinds of rule and the web categories named. Host names in a rule are counted, never saved. Feeds NET-008 |
 | `gsa-06-tls-inspection` | networkAccess/tlsInspectionPolicies and the TLS certificates (beta) | Each TLS inspection policy: default action, when it was last changed, rules and bypass rules of its own counted. Each certificate by name, status and expiry; the certificate itself is never saved. Feeds NET-010, NET-011 |
-| `gsa-07-private-apps` (+csv) | servicePrincipals tagged for Private Access (beta) | Each Private Access application, Quick Access among them: on or off, whether it asks for an assignment, whether anyone is assigned (one row is read to answer it; who is not saved). The first 500. Feeds NET-020, NET-021. Private network connectors are not read: Graph lists them only with Directory.ReadWrite.All, a write permission |
+| `gsa-07-private-apps` (+csv) | servicePrincipals tagged for Private Access (beta) | Each Private Access application, Quick Access among them: on or off, whether it asks for an assignment, whether anyone is assigned (one row is read to answer it; who is not saved). Every application is listed; whether anyone is assigned is looked up for the first 500, is empty beyond them, and `gsa-07-private-apps-summary` says how many were looked up of how many. Feeds NET-020, NET-021, NET-025. Private network connectors are not read: Graph lists them only with Directory.ReadWrite.All, a write permission |
 | `policies`, `named-locations`, `auth-strengths`, `auth-context`, `resolved-names`, `group-scope`, `metadata` | Export-PostureCaSnapshot into the same folder | The CA checks and documents read these |
 | `collection` | run manifest: tenant, account, scopes, API versions, files, errors | `metadata.json` stays the CA snapshot's own |
 
@@ -114,7 +137,10 @@ Needs a connected Exchange Online PowerShell session (ExchangeOnlineManagement 3
 Global Reader, View-Only Organization Management or an equivalent read-only role. The module never connects; with no session the
 collector is skipped with a warning, or refused when `-Collector Exchange` was asked for by name. Every cmdlet goes
 through one `Get-` only entry point, so a write is impossible by construction. Rich cmdlet objects are projected to
-scalars and string lists before they are written.
+scalars and string lists before they are written. A property the cmdlet did not return is left out of the row, and
+one it returned empty is written empty, so the file tells the two apart; a check that needs a property that is not
+there has no answer. The mailbox and protocol lists keep every column and write a value Exchange did not give as
+empty, never as false; `exo-10-cas-summary` counts those mailboxes as `ProtocolsNotSaid`.
 
 | File | Source | Notes |
 |---|---|---|
@@ -146,7 +172,7 @@ and keeps counts, never the records. It needs AuditLog.Read.All and Entra ID P1.
 
 | File | Notes |
 |---|---|
-| `06-signins-summary` | Totals, by client app, by Conditional Access status, by day and country, failures by error code, what each report-only policy would have done, administrators' sign-ins, and the addresses many accounts failed from (`SprayAddresses`). `Scope` says what is counted: interactive user sign-ins |
+| `06-signins-summary` | Totals, by client app, by Conditional Access status, by day and country, failures by error code, what each report-only policy would have done, administrators' sign-ins, and the addresses many accounts failed from (`SprayAddresses`, the 50 with most accounts). `Scope` says what is counted: interactive user sign-ins. `Coverage` says, for each list and tally with a ceiling, how many it holds, how many there are where that is known, and whether the ceiling was reached |
 | `06-signins-legacy-users` (+csv) | The accounts that signed in with a legacy client app, most active first (500 at most; the summary's `LegacyUsers` is the number of different accounts) |
 
 While the read is under way a checkpoint, `.signins-checkpoint.json`, is saved every ten pages so a failure or a
@@ -183,8 +209,8 @@ answers DeviceInfo only).
 
 | File | Source | Notes |
 |---|---|---|
-| `def-01-devices` (+csv), `def-01-devices-summary` | DeviceInfo, last 7 days, latest row per device | Onboarding, sensor health, exposure; joined to Intune on the Entra device id for coverage |
-| `def-02-av-state` (+csv), `def-02-av-state-summary` | DeviceTvmInfoGathering | Antivirus mode and signature state (verify field names and mode values) |
+| `def-01-devices` (+csv), `def-01-devices-summary` | DeviceInfo, last 7 days (`WindowDays` in the summary), latest row per device: a device silent for longer is not in it | Onboarding, sensor health, exposure; joined to Intune on the Entra device id for coverage |
+| `def-02-av-state` (+csv), `def-02-av-state-summary` | DeviceTvmInfoGathering, last 7 days (`WindowDays`) | Antivirus mode and signature state (verify field names and mode values) |
 | `def-03-secure-config` (+csv) | DeviceTvmSecureConfigurationAssessment joined to its KB | Compliant and applicable device counts per configuration; the facts match on names and subcategory (verify) |
 | `def-04-vulnerabilities-summary`, `def-04-vulnerabilities-top` (+csv) | DeviceTvmSoftwareVulnerabilities joined to its KB | Critical CVEs, over 30 days since publication, top 50 by device count |
 | `def-05-incidents` (+csv), `def-05-incidents-summary` | security/incidents, active | Open over 7 days, unassigned |
@@ -240,7 +266,7 @@ how many automation rules are active and how many run a playbook that is turned 
 analytics is on and with which sources, threat intelligence connectors and the indicator count, whether Sentinel's
 health and audit events are kept, the workspace's retention with the total retention and plan of its security
 tables, saved hunting queries, bookmarks, workbooks, data collection rules that send to it, the names of the
-installed solutions, and what could not be read; counts and names of settings only), `az-16-entra-domain-services` (the managed domain's security settings), `az-18-firewall-policies` (each Azure
+installed solutions, and what could not be read; counts and names of settings only; the first 50 workspaces, in both files, with a summary each, `az-15-sentinel-summary` and `az-22-sentinel-settings-summary`, saying how many there are), `az-16-entra-domain-services` (the managed domain's security settings), `az-18-firewall-policies` (each Azure
 Firewall policy's tier, threat intelligence mode, intrusion detection mode and whether TLS inspection is set up) and
 `az-19-waf-policies` (each Application Gateway and Front Door WAF policy: whether it is attached, on and in Prevention,
 whether it reads request bodies, which of the default, bot and HTTP DDoS rule sets it has, and how many rate limit,

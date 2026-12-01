@@ -5,8 +5,9 @@
     Azure Automation runbook (PowerShell 7.6 runtime): nightly Conditional Access snapshot and diff with a managed identity.
 .DESCRIPTION
     Deployed by deploy/automation/deploy.ps1 (Bicep in deploy/automation/main.bicep). The sandbox disk is wiped
-    between jobs, so runs live in a blob container: the previous run is downloaded, the cycle runs on local disk,
-    the new run is uploaded, and runs beyond TENANTKEEP_KEEP_RUNS are deleted from the container.
+    between jobs, so runs live in a blob container: the newest run that read the whole snapshot is downloaded, the
+    cycle runs on local disk, the new run is uploaded, and runs beyond TENANTKEEP_KEEP_RUNS are deleted from the
+    container. A run whose snapshot could not be read whole fails the job after it is uploaded.
 
     Identity: the account's system-assigned managed identity, with Storage Blob Data Contributor on the storage
     account (Bicep) and the Graph application roles from Grant-ManagedIdentityGraphRole.ps1.
@@ -18,6 +19,62 @@ param()
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Select-CaPreviousRun {
+    <#
+    .SYNOPSIS
+        The newest '<stamp>-ca' run among the container's blob names that holds a whole snapshot, or nothing.
+    .DESCRIPTION
+        Export-PostureCaSnapshot writes no file for a read that failed, so a run with one of the seven files missing
+        could not read the tenant. ca-snapshot-cycle.ps1 compares nothing for such a run, and it is never the one
+        downloaded for the next run to compare with: the changes since the last whole snapshot are still reported.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $BlobName)
+
+    $snapshotFiles = 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata'
+    $present = [System.Collections.Generic.HashSet[string]]::new([string[]]@($BlobName))
+    $runs = @($BlobName | ForEach-Object { ($_ -split '/')[0] } | Where-Object { $_ -match '^\d{8}-\d{4}-ca$' } | Sort-Object -Unique)
+    @($runs | Where-Object { $run = $_; @($snapshotFiles | Where-Object { -not $present.Contains("$run/$_.json") }).Count -eq 0 }) | Select-Object -Last 1
+}
+
+function Get-CaResultNotRead {
+    <#
+    .SYNOPSIS
+        The snapshot files the cycle's result names as missing. A cycle script from before 0.4.1 returns no NotRead,
+        and strict mode stops at a property that is not there: none, then.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([object] $Result)
+
+    if ($null -eq $Result -or -not $Result.PSObject.Properties['NotRead']) { return }
+    @($Result.NotRead | Where-Object { $_ } | ForEach-Object { [string]$_ })
+}
+
+function Select-CaRunToPrune {
+    <#
+    .SYNOPSIS
+        The runs to delete from the container: the oldest beyond -KeepRuns.
+    .DESCRIPTION
+        While this job's run is not a whole snapshot, or the cycle failed, the run downloaded for it (-Latest) stays,
+        beyond the count if need be: the next job downloads it to compare with, and the notice said so.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $RunName,
+        [int] $KeepRuns,
+        [string] $Latest,
+        [object] $Result
+    )
+
+    if ($KeepRuns -le 0) { return }
+    $runs = @($RunName | Sort-Object -Unique)
+    $spare = $(if ($Latest -and ($null -eq $Result -or @(Get-CaResultNotRead -Result $Result).Count -gt 0)) { $Latest } else { '' })
+    @($runs | Select-Object -First ([Math]::Max(0, $runs.Count - $KeepRuns)) | Where-Object { $_ -ne $spare })
+}
 
 # Everything below runs inside one try so a failure reports where it happened: Automation only surfaces the message.
 try {
@@ -47,12 +104,12 @@ try {
     if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     New-Item -ItemType Directory -Path $work -Force | Out-Null
 
-    # Previous run: the newest '<stamp>-ca/' prefix in the container.
+    # Previous run: the newest '<stamp>-ca/' prefix in the container that holds a whole snapshot.
     Write-Output 'step: list previous runs'
     $blobs = @(Get-AzStorageBlob -Container $containerName -Context $storage)
     $runNames = @($blobs | ForEach-Object { ($_.Name -split '/')[0] } | Where-Object { $_ -match '^\d{8}-\d{4}-ca$' } | Sort-Object -Unique)
-    if ($runNames.Count -gt 0) {
-        $latest = $runNames[-1]
+    $latest = Select-CaPreviousRun -BlobName @($blobs | ForEach-Object { [string]$_.Name })
+    if ($latest) {
         $target = Join-Path $work $latest
         New-Item -ItemType Directory -Path $target -Force | Out-Null
         foreach ($b in ($blobs | Where-Object { $_.Name -like "$latest/*" })) {
@@ -83,16 +140,21 @@ try {
         Write-Output "Uploaded run $($folder.Name)"
     }
 
+    $notRead = @(Get-CaResultNotRead -Result $result)
     if ($keepRuns -gt 0) {
         # @( ) around the whole pipeline: Sort-Object -Unique hands back a scalar for a single run, and strict mode has no .Count on that.
         $all = @(@($runNames) + @(Get-ChildItem -Path $work -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' } | ForEach-Object { $_.Name }) | Sort-Object -Unique)
-        foreach ($old in ($all | Select-Object -First ([Math]::Max(0, $all.Count - $keepRuns)))) {
+        foreach ($old in @(Select-CaRunToPrune -RunName $all -KeepRuns $keepRuns -Latest $latest -Result $result)) {
             foreach ($b in ($blobs | Where-Object { $_.Name -like "$old/*" })) { Remove-AzStorageBlob -Blob $b.Name -Container $containerName -Context $storage -Force }
             Write-Output "Pruned run $old"
         }
     }
 
     if ($failure) { throw $failure }
+    # Not compared, so the job fails and the alert on a failed job fires: a quiet job would read as a night with no changes.
+    if ($notRead.Count -gt 0) {
+        throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared. Uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/; errors.txt there says why."
+    }
     if ($result -and $result.HasRiskRelevantChanges) {
         throw "$($result.RiskRelevantCount) risk-relevant Conditional Access change(s). Report uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/ca-changes.html"
     }

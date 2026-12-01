@@ -75,7 +75,9 @@ jobs:
 
       - name: Analyze and test
         shell: pwsh
-        run: ./build.ps1 -Task Analyze, Test -SkipInstall
+        # The property contract runs in a job of its own (property-contract below): on three runners at once it would
+        # add many minutes to each.
+        run: ./build.ps1 -Task Analyze, Test -SkipInstall -SkipPropertyContract
 
       - name: Upload test results
         if: always()
@@ -83,6 +85,47 @@ jobs:
         with:
           name: test-results-${{ matrix.os }}
           path: out/test-results.xml
+
+  property-contract:
+    name: Property contract (ubuntu)
+    # tests/PropertyContract.Tests.ps1 in full: every property the fact providers read on the demo tenant changed and
+    # then taken out (about two minutes on sixteen cores, longer here). The gate and the test matrix run only its
+    # static part.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Cache PowerShell modules
+        if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/powershell/Modules
+          # Keyed on this file, so a change to BUILD_DEPENDENCIES starts a fresh cache: one restored from before would
+          # hold other versions beside the listed ones, and build.ps1 loads the newest it finds.
+          key: psmodules-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          # Exact versions from BUILD_DEPENDENCIES at the top of this file; on the Monday run, the newest at or above each.
+          # The Gallery answers runners with an intermittent 404; retry before failing the run.
+          $pins = @{}
+          foreach ($entry in -split $env:BUILD_DEPENDENCIES) { $module, $exact = $entry -split '@', 2; $pins[$module] = $exact }
+          function Install-WithRetry([string] $Name) {
+            if (-not $pins.ContainsKey($Name)) { throw "$Name has no version in BUILD_DEPENDENCIES." }
+            $version = $(if ($env:GITHUB_EVENT_NAME -eq 'schedule') { "[$($pins[$Name]),)" } else { "[$($pins[$Name])]" })
+            for ($i = 1; $i -le 4; $i++) {
+              try { Install-PSResource -Name $Name -Version $version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
+              catch { if ($i -eq 4) { throw }; Write-Warning "Install of $Name failed (attempt $i, retrying in $(15 * $i)s): $($_.Exception.Message)"; Start-Sleep -Seconds (15 * $i) }
+            }
+          }
+          Install-WithRetry Pester
+          Install-WithRetry Microsoft.Graph.Authentication
+          Get-Module -ListAvailable Pester, Microsoft.Graph.Authentication | Format-Table Name, Version
+
+      - name: Property contract
+        shell: pwsh
+        run: ./build.ps1 -Task Test -SkipInstall -TestPath tests/PropertyContract.Tests.ps1
 
   build:
     name: Build (unsigned, no package)

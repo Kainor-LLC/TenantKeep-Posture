@@ -3,6 +3,8 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
+    Set-StrictMode -Version Latest
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-report-$([guid]::NewGuid().ToString('n'))"
@@ -209,6 +211,24 @@ Describe 'New-PostureReport' {
             Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.md' }) | Should -Match 'Role assignments were not collected'
         }
 
+        It 'leaves out the Conditional Access pages when a snapshot file is missing, and the CA checks say which' {
+            # Export-PostureCaSnapshot writes no file for a read that failed: here the named locations read was refused.
+            $snap = Join-Path $script:Root 'snap-incomplete'
+            Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $snap -Recurse
+            Remove-Item -LiteralPath (Join-Path $snap 'named-locations.json')
+            $r = New-PostureReport -Evidence $snap -OutputPath (Join-Path $script:Root 'snap-incomplete-out') -PassThru
+            $null -eq $r.Report.ca | Should -BeTrue
+            # The page says the snapshot is incomplete and names the file, never that there is no snapshot.
+            $page = 'The Conditional Access snapshot in this run is incomplete: named-locations\.json is missing, so its pages are left out\.'
+            Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' }) | Should -Match $page
+            Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.md' }) | Should -Match $page
+            Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' }) | Should -Not -Match 'No Conditional Access snapshot in the evidence folder'
+            $caResults = @($r.Report.results | Where-Object { $_.domain -eq 'ca' })
+            $caResults.Count | Should -BeGreaterThan 0
+            @($caResults | Where-Object { $_.status -ne 'notEvaluated' }).Count | Should -Be 0
+            $caResults[0].reason | Should -Match 'named-locations\.json missing'
+        }
+
         It 'says how many a check lists when it counted more, and promises no more than the CSV holds' {
             # 620 members whose sign-in name is not their email: the check counts all and lists 500.
             $ev = Join-Path $script:Root 'capped'
@@ -305,7 +325,7 @@ Describe 'Trend since a previous run' {
         @($tr.lostAnswer | ForEach-Object { $_.id } | Sort-Object) | Should -Be @($silent[0].id, $silent[1].id | Sort-Object)
         @($tr.resolved | ForEach-Object { $_.id }) | Should -Not -Contain $silent[0].id -Because 'a check that could not be judged this time was not fixed'
         $html = Get-Content -Raw -LiteralPath (Join-Path $script:Root 'trend-catalog' 'report.html')
-        $html | Should -Match 'The check catalog changed between these runs \(2026\.10\.0 to 2026\.11\.\d+\)'
+        $html | Should -Match "The check catalog changed between these runs \(2026\.10\.0 to $([regex]::Escape($r.Report.appendix.catalogVersion))\)"
         $html | Should -Match 'Changed with the catalog'
         $html | Should -Match 'No answer in this run'
         $md = Get-Content -Raw -LiteralPath (Join-Path $script:Root 'trend-catalog' 'report.md')

@@ -75,13 +75,21 @@ function Invoke-PostureExchangeCollection {
             try {
                 Invoke-PostureExoCommand -Name 'Get-EXOMailbox' -Parameters @{ ResultSize = 'Unlimited'; Properties = @('RecipientTypeDetails', 'LitigationHoldEnabled', 'InPlaceHolds', 'ArchiveStatus', 'ForwardingSmtpAddress', 'ForwardingAddress', 'DeliverToMailboxAndForward', 'AuditEnabled', 'WhenMailboxCreated', 'ExternalDirectoryObjectId') } -OnItem {
                     param($m)
+                    # Each column as the mailbox has it. One it does not have, or has empty, is written empty: never
+                    # cast to false or to text first, which would read as "off" (the evidence contract). Every row keeps
+                    # every column, as a CSV needs.
+                    $get = { param([string] $Name) $p = $m.PSObject.Properties[$Name]; if ($p) { $p.Value } else { $null } }
+                    $text = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [string]$x } }
+                    $flag = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [bool]$x } }
+                    $holds = & $get 'InPlaceHolds'
                     $row = [ordered]@{
-                        UserPrincipalName = [string]$m.UserPrincipalName; DisplayName = [string]$m.DisplayName; RecipientTypeDetails = [string]$m.RecipientTypeDetails; LitigationHoldEnabled = [bool]$m.LitigationHoldEnabled
-                        InPlaceHoldCount = @($m.InPlaceHolds | Where-Object { $_ }).Count; ArchiveStatus = [string]$m.ArchiveStatus; ForwardingSmtpAddress = [string]$m.ForwardingSmtpAddress; ForwardingAddress = [string]$m.ForwardingAddress
-                        DeliverToMailboxAndForward = [bool]$m.DeliverToMailboxAndForward; AuditEnabled = [bool]$m.AuditEnabled; WhenMailboxCreated = $m.WhenMailboxCreated; ExternalDirectoryObjectId = [string]$m.ExternalDirectoryObjectId
+                        UserPrincipalName = (& $text 'UserPrincipalName'); DisplayName = (& $text 'DisplayName'); RecipientTypeDetails = (& $text 'RecipientTypeDetails'); LitigationHoldEnabled = (& $flag 'LitigationHoldEnabled')
+                        InPlaceHoldCount = $(if ($null -eq $m.PSObject.Properties['InPlaceHolds']) { $null } else { @($holds | Where-Object { $_ }).Count }); ArchiveStatus = (& $text 'ArchiveStatus'); ForwardingSmtpAddress = (& $text 'ForwardingSmtpAddress'); ForwardingAddress = (& $text 'ForwardingAddress')
+                        DeliverToMailboxAndForward = (& $flag 'DeliverToMailboxAndForward'); AuditEnabled = (& $flag 'AuditEnabled'); WhenMailboxCreated = (& $get 'WhenMailboxCreated'); ExternalDirectoryObjectId = (& $text 'ExternalDirectoryObjectId')
                     }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
-                    $t = $row.RecipientTypeDetails; $byType[$t] = 1 + $(if ($byType.ContainsKey($t)) { $byType[$t] } else { 0 })
+                    # As text: a mailbox with no kind is counted under the empty name, never as a null key.
+                    $t = [string]$row.RecipientTypeDetails; $byType[$t] = 1 + $(if ($byType.ContainsKey($t)) { $byType[$t] } else { 0 })
                     if ($row.ForwardingSmtpAddress -or $row.ForwardingAddress) { $forwarding.Add($row) }
                 }
                 $files.Add((Close-PostureEvidenceStream -Stream $stream))
@@ -91,14 +99,19 @@ function Invoke-PostureExchangeCollection {
             & $save @($forwarding) 'exo-09-mailboxes-with-forwarding' $true
         } | Out-Null
         Invoke-PostureStep -Label 'CAS mailbox protocols' -Folder $Folder -KeepDone -WhenKept $keepFiles -Script {
-            $sum = [ordered]@{ Total = 0; ImapEnabled = 0; PopEnabled = 0; ActiveSyncEnabled = 0; SmtpAuthExplicitlyEnabled = 0 }
+            # ProtocolsNotSaid: the mailboxes that did not say one of the protocols, which the counts cannot include.
+            $sum = [ordered]@{ Total = 0; ImapEnabled = 0; PopEnabled = 0; ActiveSyncEnabled = 0; SmtpAuthExplicitlyEnabled = 0; ProtocolsNotSaid = 0 }
             $stream = Open-PostureEvidenceStream -Folder $Folder -Name 'exo-10-cas-mailboxes' -Csv -Confirm:$false
             try {
                 Invoke-PostureExoCommand -Name 'Get-EXOCASMailbox' -Parameters @{ ResultSize = 'Unlimited'; Properties = @('ActiveSyncEnabled', 'ImapEnabled', 'PopEnabled', 'SmtpClientAuthenticationDisabled', 'OWAEnabled', 'MAPIEnabled', 'EwsEnabled') } -OnItem {
                     param($c)
-                    $row = [ordered]@{ PrimarySmtpAddress = [string]$c.PrimarySmtpAddress; ActiveSyncEnabled = [bool]$c.ActiveSyncEnabled; ImapEnabled = [bool]$c.ImapEnabled; PopEnabled = [bool]$c.PopEnabled; SmtpClientAuthenticationDisabled = $c.SmtpClientAuthenticationDisabled; OWAEnabled = [bool]$c.OWAEnabled; MAPIEnabled = [bool]$c.MAPIEnabled; EwsEnabled = $c.EwsEnabled }
+                    # As for the mailboxes: a protocol the mailbox does not say is written empty, never as off.
+                    $get = { param([string] $Name) $p = $c.PSObject.Properties[$Name]; if ($p) { $p.Value } else { $null } }
+                    $flag = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [bool]$x } }
+                    $row = [ordered]@{ PrimarySmtpAddress = [string](& $get 'PrimarySmtpAddress'); ActiveSyncEnabled = (& $flag 'ActiveSyncEnabled'); ImapEnabled = (& $flag 'ImapEnabled'); PopEnabled = (& $flag 'PopEnabled'); SmtpClientAuthenticationDisabled = (& $get 'SmtpClientAuthenticationDisabled'); OWAEnabled = (& $flag 'OWAEnabled'); MAPIEnabled = (& $flag 'MAPIEnabled'); EwsEnabled = (& $get 'EwsEnabled') }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
                     $sum.Total++
+                    if ($null -eq $row.ImapEnabled -or $null -eq $row.PopEnabled) { $sum.ProtocolsNotSaid++ }
                     if ($row.ImapEnabled) { $sum.ImapEnabled++ }
                     if ($row.PopEnabled) { $sum.PopEnabled++ }
                     if ($row.ActiveSyncEnabled) { $sum.ActiveSyncEnabled++ }
@@ -126,6 +139,7 @@ function Invoke-PostureExchangeCollection {
             $adminsKnown = Test-Path -LiteralPath (Join-Path $Folder '04-role-assignments-active.json')
             $admins = $(if ($adminsKnown) { (Get-PostureRoleHolder -Folder $Folder).upns })
             $count = @{ Enabled = 0; NonAdmin = 0; Listed = 0 }
+            $maxListed = 500
             $stream = Open-PostureEvidenceStream -Folder $Folder -Name 'exo-12-remote-powershell-users' -Csv -Confirm:$false
             try {
                 Invoke-PostureExoCommand -Name 'Get-User' -Parameters @{ ResultSize = 'Unlimited'; Filter = "RemotePowerShellEnabled -eq 'True'" } -OnItem {
@@ -134,14 +148,14 @@ function Invoke-PostureExchangeCollection {
                     if ([string]$u.RecipientTypeDetails -match '^(SharedMailbox|RoomMailbox|EquipmentMailbox|SchedulingMailbox)$') { return }
                     if ($adminsKnown -and $admins.Contains([string]$u.UserPrincipalName)) { return }
                     $count.NonAdmin++
-                    if ($count.Listed -ge 500) { return }
+                    if ($count.Listed -ge $maxListed) { return }
                     Add-PostureEvidenceRow -Stream $stream -Row ([ordered]@{ UserPrincipalName = [string]$u.UserPrincipalName; RecipientTypeDetails = [string]$u.RecipientTypeDetails })
                     $count.Listed++
                 }
                 $files.Add((Close-PostureEvidenceStream -Stream $stream))
             }
             catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
-            & $saveOne ([ordered]@{ RemotePowerShellEnabled = $count.Enabled; NonAdmin = $count.NonAdmin; Listed = $count.Listed; AdminsExcluded = [bool]$adminsKnown }) 'exo-12-remote-powershell-summary'
+            & $saveOne ([ordered]@{ RemotePowerShellEnabled = $count.Enabled; NonAdmin = $count.NonAdmin; Listed = $count.Listed; AdminsExcluded = [bool]$adminsKnown; Coverage = (Get-PostureCoverage -Read $count.Listed -Total $count.NonAdmin -Limit $maxListed) }) 'exo-12-remote-powershell-summary'
         } | Out-Null
     }
 

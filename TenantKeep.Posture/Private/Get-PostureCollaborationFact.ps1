@@ -33,6 +33,12 @@ function Get-PostureCollaborationFact {
     }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
+    # Typed reads that keep a setting that did not come back as no value, never as off, zero or empty.
+    $flag = { param($o, [string] $p) Get-PostureFlag $o $p }
+    $num = { param($o, [string] $p) Get-PostureNumber $o $p }
+    $text = { param($o, [string] $p) Get-PostureText $o $p }
+    # A test of a value that is not there is no answer.
+    $isIn = { param($Value, [string[]] $Set) if ($null -eq $Value) { $null } else { [string]$Value -in $Set } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
     $missing = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector $Collector; check errors.txt)." } }
 
@@ -47,13 +53,13 @@ function Get-PostureCollaborationFact {
     # SharePoint tenant settings (CL-001 to CL-006, CL-008, CL-016)
     if ($null -eq $spo) { foreach ($id in 'CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-006', 'CL-008', 'CL-016', 'CL-021', 'CL-022', 'CL-025', 'CL-026') { $notEvaluated[$id] = 'No SharePoint settings were collected: the Entra collector reads them through Graph (SharePointTenantSettings.Read.All); check errors.txt.' } }
     else {
-        $cap = [string](& $v $spo 'SharingCapability')
+        $cap = & $text $spo 'SharingCapability'
         $facts.sharingCapability = $cap
-        $facts.anyoneLinksAllowed = $cap -eq 'ExternalUserAndGuestSharing'
-        $facts.tenantSharingLevelOk = $cap -in @('Disabled', 'ExternalUserSharingOnly', 'ExistingExternalUserSharingOnly')
-        $facts.sharingDomainRestrictionMode = [string](& $v $spo 'SharingDomainRestrictionMode')
-        $facts.sharingDomainRestricted = $facts.sharingDomainRestrictionMode -in @('AllowList', 'BlockList')
-        $facts.legacyAuthProtocolsEnabled = (& $v $spo 'LegacyAuthProtocolsEnabled') -eq $true
+        $facts.anyoneLinksAllowed = & $isIn $cap 'ExternalUserAndGuestSharing'
+        $facts.tenantSharingLevelOk = & $isIn $cap 'Disabled', 'ExternalUserSharingOnly', 'ExistingExternalUserSharingOnly'
+        $facts.sharingDomainRestrictionMode = & $text $spo 'SharingDomainRestrictionMode'
+        $facts.sharingDomainRestricted = & $isIn $facts.sharingDomainRestrictionMode 'AllowList', 'BlockList'
+        $facts.legacyAuthProtocolsEnabled = & $flag $spo 'LegacyAuthProtocolsEnabled'
         # CL-025: apps that sign in to SharePoint with a user name and password, which skip the second factor. Both
         # ways of reading carry it; a value that did not come back is no answer.
         if ($null -eq (& $v $spo 'LegacyAuthProtocolsEnabled')) { $notEvaluated['CL-025'] = 'The SharePoint settings that were read did not say whether legacy authentication is allowed.' }
@@ -61,7 +67,7 @@ function Get-PostureCollaborationFact {
         $reshare = & $v $spo 'PreventExternalUsersFromResharing'
         if ($null -eq $reshare) { $notEvaluated['CL-026'] = 'The SharePoint settings that were read did not say whether guests may share items they do not own.' }
         else { $facts.guestsCanReshare = [bool]($reshare -ne $true) }
-        $facts.externalSharingToNewPeople = $cap -in @('ExternalUserSharingOnly', 'ExternalUserAndGuestSharing')
+        $facts.externalSharingToNewPeople = & $isIn $cap 'ExternalUserSharingOnly', 'ExternalUserAndGuestSharing'
     }
     # CL-017 to CL-019: three settings Graph carries whichever way the rest was read. A departed user's OneDrive
     # (the admin read has that one too), sync limited to the organisation's own domain-joined computers, and
@@ -86,15 +92,17 @@ function Get-PostureCollaborationFact {
         if ($null -eq $idleOn) { $notEvaluated['CL-019'] = 'Graph did not return the idle session sign-out setting.' }
         else {
             $facts.idleSignOutEnabled = [bool]($idleOn -eq $true)
-            $facts.idleSignOutMinutes = $(if ($facts.idleSignOutEnabled) { [int][Math]::Round([double](& $v $idle 'signOutAfterInSeconds') / 60) } else { $null })
-            $facts.idleSignOutWithinLimit = [bool]($facts.idleSignOutEnabled -and $facts.idleSignOutMinutes -gt 0 -and $facts.idleSignOutMinutes -le [int]$t.maxIdleSignOutMinutes)
+            $seconds = & $num $idle 'signOutAfterInSeconds'
+            $facts.idleSignOutMinutes = $(if ($facts.idleSignOutEnabled -and $null -ne $seconds) { [int][Math]::Round($seconds / 60) } else { $null })
+            # On, and not saying after how long, has no answer.
+            $facts.idleSignOutWithinLimit = $(if (-not $facts.idleSignOutEnabled) { $false } elseif ($null -eq $facts.idleSignOutMinutes) { $null } else { [bool]($facts.idleSignOutMinutes -gt 0 -and $facts.idleSignOutMinutes -le [int]$t.maxIdleSignOutMinutes) })
         }
     }
 
     # With Graph alone: OneDrive and Anyone links still answer when the tenant level rules Anyone out, since neither
     # can be more open than the tenant. The rest needs the admin read.
     if ($graphOnly) {
-        if ($facts.anyoneLinksAllowed) { & $adminOnly 'CL-016' 'the OneDrive sharing level'; & $adminOnly 'CL-002' 'the Anyone link expiry' }
+        if ($facts.anyoneLinksAllowed -ne $false) { & $adminOnly 'CL-016' 'the OneDrive sharing level'; & $adminOnly 'CL-002' 'the Anyone link expiry' }
         else { $facts.oneDriveAnyoneLinks = $false; $facts.anonymousLinksControlled = $true }
         & $adminOnly 'CL-003' 'the default sharing link'
         & $adminOnly 'CL-005' 'the Everyone claims in the people picker'
@@ -105,20 +113,22 @@ function Get-PostureCollaborationFact {
     }
     elseif ($null -ne $spo) {
         # CL-016: OneDrive holds personal working files; Anyone links there are rarely deliberate.
-        $facts.oneDriveAnyoneLinks = [string](& $v $spo 'OneDriveSharingCapability') -eq 'ExternalUserAndGuestSharing'
-        $days = & $v $spo 'RequireAnonymousLinksExpireInDays'
-        $facts.anonymousLinkExpireDays = $(if ($null -ne $days) { [int]$days } else { -1 })
-        $facts.anonymousLinksControlled = (-not $facts.anyoneLinksAllowed) -or ($facts.anonymousLinkExpireDays -ge 1 -and $facts.anonymousLinkExpireDays -le [int]$t.maxAnonymousLinkDays)
-        $facts.defaultSharingLinkType = [string](& $v $spo 'DefaultSharingLinkType')
-        $facts.defaultLinkPermission = [string](& $v $spo 'DefaultLinkPermission')
-        $facts.defaultLinkSpecificPeopleView = $facts.defaultSharingLinkType -eq 'Direct' -and $facts.defaultLinkPermission -eq 'View'
-        $facts.everyoneClaimsHidden = (& $v $spo 'ShowEveryoneClaim') -ne $true -and (& $v $spo 'ShowEveryoneExceptExternalUsersClaim') -ne $true -and (& $v $spo 'ShowAllUsersClaim') -ne $true
+        $facts.oneDriveAnyoneLinks = & $isIn (& $text $spo 'OneDriveSharingCapability') 'ExternalUserAndGuestSharing'
+        # 0 is no expiry, which SharePoint writes; a setting that is not there is no answer.
+        $days = & $num $spo 'RequireAnonymousLinksExpireInDays'
+        $facts.anonymousLinkExpireDays = $(if ($null -ne $days) { [int]$days } else { $null })
+        $facts.anonymousLinksControlled = $(if ($facts.anyoneLinksAllowed -eq $false) { $true } elseif ($null -eq $facts.anyoneLinksAllowed -or $null -eq $days) { $null } else { $days -ge 1 -and $days -le [int]$t.maxAnonymousLinkDays })
+        $facts.defaultSharingLinkType = & $text $spo 'DefaultSharingLinkType'
+        $facts.defaultLinkPermission = & $text $spo 'DefaultLinkPermission'
+        $facts.defaultLinkSpecificPeopleView = $(if ($null -eq $facts.defaultSharingLinkType -or $null -eq $facts.defaultLinkPermission) { $null } else { $facts.defaultSharingLinkType -eq 'Direct' -and $facts.defaultLinkPermission -eq 'View' })
+        $claims = @((& $flag $spo 'ShowEveryoneClaim'), (& $flag $spo 'ShowEveryoneExceptExternalUsersClaim'), (& $flag $spo 'ShowAllUsersClaim'))
+        $facts.everyoneClaimsHidden = $(if ($claims -contains $true) { $false } elseif (@($claims | Where-Object { $null -eq $_ }).Count) { $null } else { $true })
         $affected.everyoneClaimsShown = @(@(@('Everyone', (& $v $spo 'ShowEveryoneClaim')), @('Everyone except external users', (& $v $spo 'ShowEveryoneExceptExternalUsersClaim')), @('All Users', (& $v $spo 'ShowAllUsersClaim'))) | Where-Object { $_[1] -eq $true } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'shown in the people picker' } })
-        $exp = & $v $spo 'ExternalUserExpireInDays'
-        $facts.guestExpirationRequired = (& $v $spo 'ExternalUserExpirationRequired') -eq $true
-        $facts.guestExpireDays = $(if ($null -ne $exp) { [int]$exp } else { -1 })
-        $facts.guestExpirationOk = $facts.guestExpirationRequired -and $facts.guestExpireDays -ge 1 -and $facts.guestExpireDays -le [int]$t.maxGuestExpireDays
-        $facts.restrictedAccessControlEnabled = (& $v $spo 'EnableRestrictedAccessControl') -eq $true
+        $exp = & $num $spo 'ExternalUserExpireInDays'
+        $facts.guestExpirationRequired = & $flag $spo 'ExternalUserExpirationRequired'
+        $facts.guestExpireDays = $(if ($null -ne $exp) { [int]$exp } else { $null })
+        $facts.guestExpirationOk = $(if ($facts.guestExpirationRequired -eq $false) { $false } elseif ($null -eq $facts.guestExpirationRequired -or $null -eq $exp) { $null } else { $exp -ge 1 -and $exp -le [int]$t.maxGuestExpireDays })
+        $facts.restrictedAccessControlEnabled = & $flag $spo 'EnableRestrictedAccessControl'
         # CL-021: an Anyone link that lets its holder edit. Only the links' types are read; no link is.
         $fileLink = [string](& $v $spo 'FileAnonymousLinkType'); $folderLink = [string](& $v $spo 'FolderAnonymousLinkType')
         if ($facts.anyoneLinksAllowed -and (-not $fileLink -or -not $folderLink)) { $notEvaluated['CL-021'] = 'The SharePoint settings that were read did not say what an Anyone link may do.' }
@@ -129,8 +139,9 @@ function Get-PostureCollaborationFact {
         if ($null -eq $codeRequired) { if ($facts.externalSharingToNewPeople) { $notEvaluated['CL-022'] = 'spo-tenant-settings.json was collected before TenantKeep read the verification code settings. Collect SharePoint again (Resume-PostureRun -Collector SharePoint).' } }
         else {
             $facts.verificationCodeReauthRequired = [bool]($codeRequired -eq $true)
-            $facts.verificationCodeReauthDays = $(if ($null -ne $codeDays) { [int]$codeDays } else { -1 })
-            $facts.verificationCodeReauthOk = [bool]($facts.verificationCodeReauthRequired -and $facts.verificationCodeReauthDays -ge 1 -and $facts.verificationCodeReauthDays -le [int]$t.maxVerificationCodeReauthDays)
+            $facts.verificationCodeReauthDays = $(if ($null -ne $codeDays) { [int]$codeDays } else { $null })
+            # Required, and not saying after how many days, has no answer.
+            $facts.verificationCodeReauthOk = $(if (-not $facts.verificationCodeReauthRequired) { $false } elseif ($null -eq $codeDays) { $null } else { [bool]($facts.verificationCodeReauthDays -ge 1 -and $facts.verificationCodeReauthDays -le [int]$t.maxVerificationCodeReauthDays) })
         }
     }
 
@@ -141,20 +152,22 @@ function Get-PostureCollaborationFact {
     else {
         # The ownerless sites, a row at a time from the site list.
         $ownerlessSites = [System.Collections.Generic.List[object]]::new()
-        $null = Read-PostureEvidenceRow -Folder $Evidence -Name 'spo-sites' -OnRow { param($_row) if (Test-PostureTrue $_row.Ownerless) { $ownerlessSites.Add($_row) } }
-        $facts.ownerlessSites = [int](& $v $sites 'Ownerless')
+        $null = Read-PostureEvidenceRow -Folder $Evidence -Name 'spo-sites' -OnRow { param($_row) if (Test-PostureTrue (Get-PostureValue $_row 'Ownerless')) { $ownerlessSites.Add($_row) } }
+        $facts.ownerlessSites = & $num $sites 'Ownerless'
         $facts.ownerlessGroups = @(& $rows $groups).Count
         $facts.unifiedGroups = $(if ($null -ne $groupSummary) { [int](& $v $groupSummary 'UnifiedGroups') } else { $null })
-        $affected.ownerless = @(@(@($ownerlessSites) | ForEach-Object { [ordered]@{ name = [string]$_.Url; detail = "site ($($_.Template)) with no owner" } }) +
-            @(& $rows $groups | ForEach-Object { [ordered]@{ name = [string]$_.DisplayName; detail = "Microsoft 365 group with no owner, created $([string]$_.CreatedDateTime)" } }))
-        $facts.sitesAnonymousSharingAllowed = [int](& $v $sites 'AnonymousSharingAllowed')
+        $affected.ownerless = @(@(@($ownerlessSites) | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Url'); detail = "site ($((Get-PostureValue $_ 'Template'))) with no owner" } }) +
+            @(& $rows $groups | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "Microsoft 365 group with no owner, created $([string](Get-PostureValue $_ 'CreatedDateTime'))" } }))
+        $facts.sitesAnonymousSharingAllowed = & $num $sites 'AnonymousSharingAllowed'
     }
 
     # Group expiration policy (CL-009)
     $lifecycle = & $load '02-group-lifecycle-policy'
     if ($null -eq $lifecycle) { & $missing @('CL-009') '02-group-lifecycle-policy' 'Entra' }
     else {
-        $facts.groupExpirationPolicy = (& $v $lifecycle 'Present') -eq $true -and [string](& $v $lifecycle 'ManagedGroupTypes') -in @('All', 'Selected')
+        # No policy at all is a no; a policy that does not say which groups it manages has no answer.
+        $present = & $flag $lifecycle 'Present'
+        $facts.groupExpirationPolicy = $(if ($present -eq $false) { $false } elseif ($null -eq $present) { $null } else { & $isIn (& $text $lifecycle 'ManagedGroupTypes') 'All', 'Selected' })
         $facts.groupExpirationDays = & $v $lifecycle 'GroupLifetimeInDays'
     }
 
@@ -177,30 +190,33 @@ function Get-PostureCollaborationFact {
     if ($null -eq $teamsFed) { & $missing @('CL-010', 'CL-011') 'teams-federation' 'Teams' }
     else {
         $allowed = [string](& $v $teamsFed 'AllowedDomains')
-        $facts.teamsFederationEnabled = (& $v $teamsFed 'AllowFederatedUsers') -eq $true
-        $facts.teamsFederationAllowList = $facts.teamsFederationEnabled -and $allowed -notmatch 'AllowAllKnownDomains' -and $allowed -ne ''
-        $facts.teamsFederationOpen = $facts.teamsFederationEnabled -and -not $facts.teamsFederationAllowList
-        $facts.teamsConsumerBlocked = (& $v $teamsFed 'AllowTeamsConsumer') -ne $true -and (& $v $teamsFed 'AllowPublicUsers') -ne $true
+        $facts.teamsFederationEnabled = & $flag $teamsFed 'AllowFederatedUsers'
+        # The allowed domains are empty when none is named; not there at all is no answer.
+        $listKnown = Test-PostureValuePresent $teamsFed 'AllowedDomains'
+        $facts.teamsFederationAllowList = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationEnabled -or -not $listKnown) { $null } else { $allowed -notmatch 'AllowAllKnownDomains' -and $allowed -ne '' })
+        $facts.teamsFederationOpen = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationAllowList) { $null } else { -not $facts.teamsFederationAllowList })
+        $consumer = & $flag $teamsFed 'AllowTeamsConsumer'; $public = & $flag $teamsFed 'AllowPublicUsers'
+        $facts.teamsConsumerBlocked = $(if ($consumer -eq $true -or $public -eq $true) { $false } elseif ($null -eq $consumer -or $null -eq $public) { $null } else { $true })
     }
     $client = & $load 'teams-client-config'
     if ($null -eq $client) { & $missing @('CL-012', 'CL-020') 'teams-client-config' 'Teams' }
     else {
-        $facts.teamsGuestAccess = (& $v $client 'AllowGuestUser') -eq $true
+        $facts.teamsGuestAccess = & $flag $client 'AllowGuestUser'
         # CL-020: a channel's email address, which lets anyone who learns it post into the channel.
         $channelMail = & $v $client 'AllowEmailIntoChannel'
         if ($null -eq $channelMail) { $notEvaluated['CL-020'] = 'The Teams client configuration did not say whether channels accept email.' }
         else { $facts.teamsEmailIntoChannel = [bool]($channelMail -eq $true) }
         # Guests off needs nothing more. Guests on is governed by guest expiry, which only the SharePoint admin read
         # reports: without it the answer is unknown, not "ungoverned".
-        $facts.teamsGuestAccessGoverned = $(if (-not $facts.teamsGuestAccess) { $true } elseif ($facts.Contains('guestExpirationOk')) { [bool]$facts.guestExpirationOk } else { $null })
+        $facts.teamsGuestAccessGoverned = $(if ($facts.teamsGuestAccess -eq $false) { $true } elseif ($null -eq $facts.teamsGuestAccess) { $null } elseif ($facts.Contains('guestExpirationOk') -and $null -ne $facts.guestExpirationOk) { [bool]$facts.guestExpirationOk } else { $null })
     }
     $meeting = & $load 'teams-meeting-policy-global'
     if ($null -eq $meeting) { & $missing @('CL-013', 'CL-023', 'CL-024', 'CL-027') 'teams-meeting-policy-global' 'Teams' }
     else {
-        $facts.anonymousMeetingJoin = (& $v $meeting 'AllowAnonymousUsersToJoinMeeting') -eq $true
-        $facts.anonymousCanStartMeeting = (& $v $meeting 'AllowAnonymousUsersToStartMeeting') -eq $true
-        $facts.autoAdmittedUsers = [string](& $v $meeting 'AutoAdmittedUsers')
-        $facts.lobbyForExternal = $facts.autoAdmittedUsers -in @('EveryoneInCompany', 'EveryoneInCompanyExcludingGuests', 'OrganizerOnly', 'InvitedUsers')
+        $facts.anonymousMeetingJoin = & $flag $meeting 'AllowAnonymousUsersToJoinMeeting'
+        $facts.anonymousCanStartMeeting = & $flag $meeting 'AllowAnonymousUsersToStartMeeting'
+        $facts.autoAdmittedUsers = & $text $meeting 'AutoAdmittedUsers'
+        $facts.lobbyForExternal = & $isIn $facts.autoAdmittedUsers 'EveryoneInCompany', 'EveryoneInCompanyExcludingGuests', 'OrganizerOnly', 'InvitedUsers'
         # CL-023 and CL-024: an outside participant taking control of a shared screen, and callers by phone walking
         # past the lobby. Each is one setting of the global meeting policy; one that did not come back is no answer.
         $control = & $v $meeting 'AllowExternalParticipantGiveRequestControl'
@@ -236,7 +252,12 @@ function Get-PostureCollaborationFact {
     if ($null -eq $appSettings) { $appSettingsFailed = @(Read-PostureRunFailure -Folder $Evidence | Where-Object { $_ -and [string]$_['step'] -eq 'Teams org-wide app settings' }).Count -gt 0 }
     $thirdParty = @($(if ($null -ne $appSettings) { & $rows $appSettings | Where-Object { [string](& $v $_ 'SettingName') -eq 'GlobalApp' } }) | Select-Object -First 1)
     $apps = & $load 'teams-app-permission-policies'
-    if ($thirdParty.Count -and [string](& $v $thirdParty[0] 'SettingValue')) {
+    # A setting row that does not say which setting it is could be the one asked for; the setting found and not
+    # saying its value is no answer either. Neither falls back to the old permission policy.
+    $settingsNamed = $null -eq $appSettings -or (Test-PostureRowValue @(& $rows $appSettings) 'SettingName')
+    if (-not $settingsNamed) { foreach ($id in 'CL-014', 'CL-029') { $notEvaluated[$id] = 'A row of teams-app-settings.json does not say which org-wide app setting it is.' } }
+    elseif ($thirdParty.Count -and -not [string](& $v $thirdParty[0] 'SettingValue')) { $notEvaluated['CL-014'] = 'The org-wide app setting for third-party apps did not say its value.' }
+    elseif ($thirdParty.Count -and [string](& $v $thirdParty[0] 'SettingValue')) {
         $default = [string](& $v $thirdParty[0] 'SettingValue')
         $facts.thirdPartyAppsRestricted = $default -ne 'All'
         $facts.thirdPartyAppsSource = 'app centric management'
@@ -252,7 +273,7 @@ function Get-PostureCollaborationFact {
     }
     elseif ($appSettingsFailed) { $notEvaluated['CL-014'] = 'The org-wide app settings could not be read in this run (Run Health says why), and the older app permission policy is not what a tenant on app centric management goes by.' }
     elseif ($null -ne $apps) {
-        $global = @(& $rows $apps | Where-Object { [string]$_.Identity -match 'Global$' } | Select-Object -First 1)
+        $global = @(& $rows $apps | Where-Object { [string](Get-PostureValue $_ 'Identity') -match 'Global$' } | Select-Object -First 1)
         $facts.thirdPartyAppsRestricted = [bool]($global.Count -gt 0 -and [string](& $v $global[0] 'GlobalCatalogAppsType') -eq 'AllowedAppList')
         $facts.thirdPartyAppsSource = 'app permission policy'
         $affected.thirdPartyAppsRestricted = @($(if (-not $facts.thirdPartyAppsRestricted) { [ordered]@{ name = 'Global app permission policy'; detail = "third-party apps: $(if ($global.Count) { [string](& $v $global[0] 'GlobalCatalogAppsType') } else { 'no global policy' })" } }))
@@ -263,13 +284,15 @@ function Get-PostureCollaborationFact {
     # GlobalApp and PrivateApp is which; PrivateCatalogApps named custom apps in the old permission policies), else the
     # global permission policy.
     $customApps = @($(if ($null -ne $appSettings) { & $rows $appSettings | Where-Object { [string](& $v $_ 'SettingName') -eq 'PrivateApp' } }) | Select-Object -First 1)
-    if ($customApps.Count -and [string](& $v $customApps[0] 'SettingValue')) {
+    if (-not $settingsNamed) { Write-Verbose 'CL-029 has no answer: a row of the org-wide app settings is not named.' }
+    elseif ($customApps.Count -and -not [string](& $v $customApps[0] 'SettingValue')) { $notEvaluated['CL-029'] = 'The org-wide app setting for custom apps did not say its value.' }
+    elseif ($customApps.Count -and [string](& $v $customApps[0] 'SettingValue')) {
         $facts.customAppsRestricted = [string](& $v $customApps[0] 'SettingValue') -ne 'All'
         $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = 'every custom app is available to everyone unless it is limited one by one' } }))
     }
     elseif ($appSettingsFailed) { $notEvaluated['CL-029'] = 'The org-wide app settings could not be read in this run (Run Health says why), and the older app permission policy is not what a tenant on app centric management goes by.' }
     elseif ($null -ne $apps) {
-        $globalApps = @(& $rows $apps | Where-Object { [string]$_.Identity -match 'Global$' } | Select-Object -First 1)
+        $globalApps = @(& $rows $apps | Where-Object { [string](Get-PostureValue $_ 'Identity') -match 'Global$' } | Select-Object -First 1)
         $customType = $(if ($globalApps.Count) { [string](& $v $globalApps[0] 'PrivateCatalogAppsType') } else { '' })
         if (-not $customType) { $notEvaluated['CL-029'] = 'The global app permission policy did not say how custom apps are treated.' }
         else {

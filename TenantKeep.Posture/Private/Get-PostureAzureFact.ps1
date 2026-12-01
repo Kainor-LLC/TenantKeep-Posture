@@ -40,7 +40,12 @@ function Get-PostureAzureFact {
 
     $subs = & $load 'az-01-subscriptions'
     if ($null -eq $subs) { return @{ available = $false; reason = 'No Azure evidence in the folder (Invoke-PostureCollection -Collector Azure needs a Connect-AzAccount session).' } }
-    $s = @(& $rows $subs | Where-Object { [string]$_.State -eq 'Enabled' })
+    # Every Azure check stands on the subscription list: a subscription that does not say its id, its name, its state
+    # or where it sits could be any of them, so nothing is judged.
+    if (-not (Test-PostureRowValue @(& $rows $subs) 'SubscriptionId', 'State')) {
+        return @{ available = $false; reason = 'A subscription in az-01-subscriptions.json does not say its id or state. Collect Azure again (Resume-PostureRun -Collector Azure).' }
+    }
+    $s = @(& $rows $subs | Where-Object { [string](Get-PostureValue $_ 'State') -eq 'Enabled' })
     $facts.subscriptions = $s.Count
     # Which subscriptions the per-subscription reads covered: the collector's DetailRead flag. Evidence from before
     # the flag read the first 200 enabled subscriptions, so up to 200 all were read; above that az-13-budgets, which
@@ -49,11 +54,12 @@ function Get-PostureAzureFact {
     # and is not a finding.
     $has = { param($o, [string] $k) if ($o -is [System.Collections.IDictionary]) { $o.Contains($k) } else { $null -ne $o.PSObject.Properties[$k] } }
     $read = $s
-    if (@($s | Where-Object { & $has $_ 'DetailRead' }).Count -gt 0) { $read = @($s | Where-Object { (& $v $_ 'DetailRead') -eq $true }) }
+    # DetailRead not there at all is evidence from before the flag, whose meaning is known (above): an answer of its own.
+    if (@($s | Where-Object { Test-PostureValuePresent $_ 'DetailRead' -AbsentIsAnswer }).Count -gt 0) { $read = @($s | Where-Object { (& $v $_ 'DetailRead') -eq $true }) }
     elseif ($s.Count -gt 200) {
         $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($row in @(& $rows (& $load 'az-13-budgets'))) { $null = $seen.Add([string](& $v $row 'SubscriptionId')) }
-        $read = @($s | Where-Object { $seen.Contains([string]$_.SubscriptionId) })
+        $read = @($s | Where-Object { $seen.Contains([string](Get-PostureValue $_ 'SubscriptionId')) })
     }
     $facts.subscriptionsRead = $read.Count
     # A gap that was seen is a finding, with how much was looked at. With no gap among those read and others unread,
@@ -65,29 +71,63 @@ function Get-PostureAzureFact {
         if ($Gaps -gt 0) { $notes[$Id] = "Judged on $($read.Count) of $($s.Count) subscriptions; the other $($s.Count - $read.Count) were not read." }
         else { $notEvaluated[$Id] = "No $What among the $($read.Count) subscriptions that were read; the other $($s.Count - $read.Count) were not read (errors.txt says why), so there is no answer for the tenant yet." }
     }
-    $subName = @{}; foreach ($x in $s) { $subName[[string]$x.SubscriptionId] = [string]$x.Name }
+    # The same rule for a list the collector reads only the first part of (Limit-PostureList), from the summary it
+    # writes beside the list: Total is how many there are, and the rows are the ones read. A file from before the
+    # summary was read up to $OldLimit rows, so one with fewer is whole and one with that many may have stopped there.
+    # Returns whether the rows are the whole list, and the two sentences for when they are not: the note a gap or a
+    # find among the rows read carries, and the reason there is no answer otherwise.
+    $coverage = {
+        param([object[]] $Rows, [string] $Summary, [int] $OldLimit, [string] $Noun)
+        $n = @($Rows).Count
+        $again = 'Collect Azure again (Resume-PostureRun -Collector Azure).'
+        $sum = & $load $Summary
+        # A Total that is not a number says nothing.
+        $said = $(if ($null -ne $sum) { Get-PostureValue $sum 'Total' })
+        $total = $(if ($null -ne $said) { $said -as [long] })
+        if ($null -ne $total) {
+            $t = [Math]::Max([long]$total, [long]$n)
+            if ($t -le $n) { return @{ whole = $true } }
+            $rest = "the other $($t - $n) were not read (TenantKeep reads the first $n)"
+            return @{ whole = $false; note = "Judged on $n of $t $Noun; $rest."; noAnswer = "The $n of $t $Noun that were read do not settle it; $rest, so there is no answer for the tenant yet." }
+        }
+        if ($null -eq $sum -and $n -lt $OldLimit) { return @{ whole = $true } }
+        $why = $(if ($null -eq $sum) { 'the file was collected before TenantKeep recorded how much it read' } else { "its summary ($Summary.json) does not say how many there are" })
+        @{ whole = $false; note = "Judged on the $n $Noun in the file; $why, so there may be more. $again"; noAnswer = "The $n $Noun in the file do not settle it: $why, so there may be more and there is no answer for the tenant yet. $again" }
+    }
+    # A check judged on such a list: a gap seen, or what one item is enough for found, is an answer with the note;
+    # anything else has no answer.
+    $onCoverage = {
+        param([string] $Id, [hashtable] $Cover, [bool] $Answered)
+        if ($Cover.whole -or $notEvaluated.ContainsKey($Id)) { return }
+        if ($Answered) { $notes[$Id] = (@($Cover.note, $notes[$Id]) | Where-Object { $_ }) -join ' ' }
+        else { $notEvaluated[$Id] = $Cover.noAnswer }
+    }
+    $subName = @{}; foreach ($x in $s) { $subName[[string](Get-PostureValue $x 'SubscriptionId')] = [string](Get-PostureValue $x 'Name') }
     $label = { param([string] $id) $(if ($subName.ContainsKey($id)) { "$($subName[$id]) ($id)" } else { $id }) }
 
     # AZ-001 management group hierarchy
     $mgs = & $load 'az-01-management-groups'
     $facts.managementGroups = $(if ($null -ne $mgs) { @(& $rows $mgs).Count } else { 0 })
-    $atRoot = @($s | Where-Object { $_.AtTenantRoot -eq $true })
-    $facts.subscriptionsAtTenantRoot = $atRoot.Count
-    $affected.subscriptionsAtTenantRoot = @($atRoot | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'sits directly under the tenant root group' } })
+    $atRoot = @($s | Where-Object { (Get-PostureValue $_ 'AtTenantRoot') -eq $true })
+    # A subscription that does not say whether it sits at the root could.
+    $facts.subscriptionsAtTenantRoot = $(if (Test-PostureRowValue $s 'AtTenantRoot') { $atRoot.Count } else { $null })
+    $affected.subscriptionsAtTenantRoot = @($atRoot | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'sits directly under the tenant root group' } })
 
     # AZ-002 MCSB assigned, AZ-008 policy coverage
     $pol = & $load 'az-03-policy-assignments'
     if ($null -eq $pol) { & $missing @('AZ-002', 'AZ-008') 'az-03-policy-assignments' }
     else {
         $p = @(& $rows $pol)
+        # An assignment that does not say its scope or whether it is the benchmark could be either.
+        $polKnown = (Test-PostureRowValue $p 'Scope', 'IsMcsb') -and (Test-PostureRowPresent $s 'ManagementGroupNames')
         # An assignment covers a subscription at root scope, at the subscription itself, or at a management group in the subscription's ancestor chain.
-        $covers = { param($assignment, $sub) $scope = [string]$assignment.Scope; if ($scope -eq '/') { return $true }; if ($scope -match "^/subscriptions/$([regex]::Escape([string]$sub.SubscriptionId))/?$") { return $true }; if ($scope -match '^/providers/Microsoft\.Management/managementGroups/([^/]+)/?$') { return (@($sub.ManagementGroupNames | ForEach-Object { [string]$_ }) -contains $Matches[1]) }; $false }
-        $noMcsb = @($s | Where-Object { $sub = $_; @($p | Where-Object { $_.IsMcsb -eq $true -and (& $covers $_ $sub) }).Count -eq 0 })
-        $facts.subscriptionsWithoutMcsb = $noMcsb.Count
-        $affected.subscriptionsWithoutMcsb = @($noMcsb | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'no Microsoft cloud security benchmark assignment at subscription, management group or root scope' } })
-        $noPolicy = @($s | Where-Object { $sub = $_; @($p | Where-Object { $_.IsMcsb -ne $true -and (& $covers $_ $sub) }).Count -eq 0 })
-        $facts.subscriptionsWithoutOwnPolicy = $noPolicy.Count
-        $affected.subscriptionsWithoutOwnPolicy = @($noPolicy | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'no policy assignment beyond the benchmark' } })
+        $covers = { param($assignment, $sub) $scope = [string](Get-PostureValue $assignment 'Scope'); if ($scope -eq '/') { return $true }; if ($scope -match "^/subscriptions/$([regex]::Escape([string](Get-PostureValue $sub 'SubscriptionId')))/?$") { return $true }; if ($scope -match '^/providers/Microsoft\.Management/managementGroups/([^/]+)/?$') { return (@((Get-PostureValue $sub 'ManagementGroupNames') | ForEach-Object { [string]$_ }) -contains $Matches[1]) }; $false }
+        $noMcsb = @($s | Where-Object { $sub = $_; @($p | Where-Object { (Get-PostureValue $_ 'IsMcsb') -eq $true -and (& $covers $_ $sub) }).Count -eq 0 })
+        $facts.subscriptionsWithoutMcsb = $(if ($polKnown) { $noMcsb.Count } else { $null })
+        $affected.subscriptionsWithoutMcsb = @($noMcsb | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no Microsoft cloud security benchmark assignment at subscription, management group or root scope' } })
+        $noPolicy = @($s | Where-Object { $sub = $_; @($p | Where-Object { (Get-PostureValue $_ 'IsMcsb') -ne $true -and (& $covers $_ $sub) }).Count -eq 0 })
+        $facts.subscriptionsWithoutOwnPolicy = $(if ($polKnown) { $noPolicy.Count } else { $null })
+        $affected.subscriptionsWithoutOwnPolicy = @($noPolicy | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no policy assignment beyond the benchmark' } })
     }
 
     # AZ-003 Defender plans where the resource types exist, AZ-004 Defender CSPM
@@ -100,12 +140,12 @@ function Get-PostureAzureFact {
         # Resource types and plan tiers by subscription, built once: asked per subscription from the lists themselves
         # this took minutes on a tenant of 1,500 subscriptions.
         $typesBySub = @{}
-        foreach ($row in @(& $rows $byType)) { $k = [string]$row.SubscriptionId; if (-not $typesBySub.ContainsKey($k)) { $typesBySub[$k] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }; $null = $typesBySub[$k].Add([string]$row.Type) }
+        foreach ($row in @(& $rows $byType)) { $k = [string](Get-PostureValue $row 'SubscriptionId'); if (-not $typesBySub.ContainsKey($k)) { $typesBySub[$k] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }; $null = $typesBySub[$k].Add([string](Get-PostureValue $row 'Type')) }
         $tiersBySubPlan = @{}
-        foreach ($row in $pr) { $k = "$([string]$row.SubscriptionId)|$([string]$row.Plan)"; if (-not $tiersBySubPlan.ContainsKey($k)) { $tiersBySubPlan[$k] = [System.Collections.Generic.List[string]]::new() }; $tiersBySubPlan[$k].Add([string]$row.Tier) }
+        foreach ($row in $pr) { $k = "$([string](Get-PostureValue $row 'SubscriptionId'))|$([string](Get-PostureValue $row 'Plan'))"; if (-not $tiersBySubPlan.ContainsKey($k)) { $tiersBySubPlan[$k] = [System.Collections.Generic.List[string]]::new() }; $tiersBySubPlan[$k].Add([string](Get-PostureValue $row 'Tier')) }
         $gaps = [System.Collections.Generic.List[object]]::new()
         foreach ($sub in $read) {
-            $id = [string]$sub.SubscriptionId
+            $id = [string](Get-PostureValue $sub 'SubscriptionId')
             $types = $typesBySub[$id]
             foreach ($plan in $planFor.Keys) {
                 if (-not $types -or -not $types.Contains($planFor[$plan])) { continue }
@@ -115,10 +155,12 @@ function Get-PostureAzureFact {
             $arm = @($(if ($tiersBySubPlan.ContainsKey("$id|Arm")) { $tiersBySubPlan["$id|Arm"] }))
             if ($arm -notcontains 'Standard') { $gaps.Add([ordered]@{ name = "$(& $label $id): Arm"; detail = 'Defender for Resource Manager off' }) }
         }
-        $facts.defenderPlanGaps = $gaps.Count
+        # A plan or a resource row that does not say its subscription, plan, tier or type could be the one asked for.
+        $plansKnown = (Test-PostureRowValue $pr 'SubscriptionId', 'Plan', 'Tier') -and (Test-PostureRowValue @(& $rows $byType) 'SubscriptionId', 'Type')
+        $facts.defenderPlanGaps = $(if ($plansKnown) { $gaps.Count } else { $null })
         $affected.defenderPlanGaps = @($gaps)
-        & $partial 'AZ-003' $gaps.Count 'Defender plan gap'
-        $facts.defenderCspmSubscriptions = @($pr | Where-Object { [string]$_.Plan -eq 'CloudPosture' -and [string]$_.Tier -eq 'Standard' } | ForEach-Object { $_.SubscriptionId } | Sort-Object -Unique).Count
+        if ($plansKnown) { & $partial 'AZ-003' $gaps.Count 'Defender plan gap' }
+        $facts.defenderCspmSubscriptions = @($pr | Where-Object { [string](Get-PostureValue $_ 'Plan') -eq 'CloudPosture' -and [string](Get-PostureValue $_ 'Tier') -eq 'Standard' } | ForEach-Object { (Get-PostureValue $_ 'SubscriptionId') } | Sort-Object -Unique).Count
         if ($facts.defenderCspmSubscriptions -eq 0) { $notEvaluated['AZ-004'] = $(if ($read.Count -lt $s.Count) { "Defender CSPM is on none of the $($read.Count) subscriptions that were read; the other $($s.Count - $read.Count) were not read." } else { 'Requires Defender CSPM on at least one subscription; attack paths, permissions creep and unused permissions come with it.' }) }
     }
 
@@ -129,11 +171,12 @@ function Get-PostureAzureFact {
         $c = @(& $rows $contacts)
         # The subscriptions that have a working contact, as a set: one pass over the contacts, one over the subscriptions.
         $withContact = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($row in $c) { if ($row.Emails -and [string]$row.AlertState -ne 'Off' -and $row.IsEnabled -ne $false) { $null = $withContact.Add([string]$row.SubscriptionId) } }
-        $noContact = @($read | Where-Object { -not $withContact.Contains([string]$_.SubscriptionId) })
-        $facts.subscriptionsWithoutSecurityContact = $noContact.Count
-        $affected.subscriptionsWithoutSecurityContact = @($noContact | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'no security contact with alert notifications on' } })
-        & $partial 'AZ-005' $noContact.Count 'subscription without a security contact'
+        foreach ($row in $c) { if ((Get-PostureValue $row 'Emails') -and [string](Get-PostureValue $row 'AlertState') -ne 'Off' -and (Get-PostureValue $row 'IsEnabled') -ne $false) { $null = $withContact.Add([string](Get-PostureValue $row 'SubscriptionId')) } }
+        $noContact = @($read | Where-Object { -not $withContact.Contains([string](Get-PostureValue $_ 'SubscriptionId')) })
+        # The emails are empty on a contact with none; a contact that does not carry them, its subscription or its state cannot say.
+        $facts.subscriptionsWithoutSecurityContact = $(if ((Test-PostureRowValue $c 'SubscriptionId') -and (Test-PostureRowPresent $c 'Emails', 'AlertState', 'IsEnabled')) { $noContact.Count } else { $null })
+        $affected.subscriptionsWithoutSecurityContact = @($noContact | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no security contact with alert notifications on' } })
+        if ($null -ne $facts.subscriptionsWithoutSecurityContact) { & $partial 'AZ-005' $noContact.Count 'subscription without a security contact' }
     }
 
     # AZ-006 activity log export
@@ -142,31 +185,33 @@ function Get-PostureAzureFact {
     else {
         $e = @(& $rows $exports)
         $withExport = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($row in $e) { if (($row.WorkspaceId -or $row.EventHub) -and [int]$row.Categories -gt 0) { $null = $withExport.Add([string]$row.SubscriptionId) } }
-        $noExport = @($read | Where-Object { -not $withExport.Contains([string]$_.SubscriptionId) })
-        $facts.subscriptionsWithoutActivityLogExport = $noExport.Count
-        $affected.subscriptionsWithoutActivityLogExport = @($noExport | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'no diagnostic setting sends the activity log to a workspace or event hub' } })
-        & $partial 'AZ-006' $noExport.Count 'subscription without an activity log export'
+        foreach ($row in $e) { if (((Get-PostureValue $row 'WorkspaceId') -or (Get-PostureValue $row 'EventHub')) -and [int](Get-PostureValue $row 'Categories') -gt 0) { $null = $withExport.Add([string](Get-PostureValue $row 'SubscriptionId')) } }
+        $noExport = @($read | Where-Object { -not $withExport.Contains([string](Get-PostureValue $_ 'SubscriptionId')) })
+        $facts.subscriptionsWithoutActivityLogExport = $(if ((Test-PostureRowValue $e 'SubscriptionId', 'Categories') -and (Test-PostureRowPresent $e 'WorkspaceId', 'EventHub')) { $noExport.Count } else { $null })
+        $affected.subscriptionsWithoutActivityLogExport = @($noExport | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no diagnostic setting sends the activity log to a workspace or event hub' } })
+        if ($null -ne $facts.subscriptionsWithoutActivityLogExport) { & $partial 'AZ-006' $noExport.Count 'subscription without an activity log export' }
     }
 
     # AZ-007 locks on vaults, AZ-009 tags, AZ-010 orphans
     $locks = & $load 'az-06-locks'; $vaults = & $load 'az-06-vaults'
     if ($null -eq $vaults) { & $missing @('AZ-007') 'az-06-vaults' }
     else {
-        $lockScopes = @(& $rows $locks | Where-Object { [string]$_.Level -eq 'CanNotDelete' } | ForEach-Object { ([string]$_.LockedScope).ToLowerInvariant() })
-        $unlocked = @(& $rows $vaults | Where-Object { $id = ([string]$_.Id).ToLowerInvariant(); @($lockScopes | Where-Object { $id.StartsWith($_) }).Count -eq 0 })
+        $lockScopes = @(& $rows $locks | Where-Object { [string](Get-PostureValue $_ 'Level') -eq 'CanNotDelete' } | ForEach-Object { ([string](Get-PostureValue $_ 'LockedScope')).ToLowerInvariant() })
+        $unlocked = @(& $rows $vaults | Where-Object { $id = ([string](Get-PostureValue $_ 'Id')).ToLowerInvariant(); @($lockScopes | Where-Object { $id.StartsWith($_) }).Count -eq 0 })
         $facts.vaults = @(& $rows $vaults).Count
-        $facts.vaultsWithoutDeleteLock = $unlocked.Count
-        $affected.vaultsWithoutDeleteLock = @($unlocked | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = "$($_.Type) with no CanNotDelete lock at any scope" } })
+        $facts.vaultsWithoutDeleteLock = $(if ((Test-PostureRowValue @(& $rows $vaults) 'Id') -and (Test-PostureRowValue @(& $rows $locks) 'Level', 'LockedScope')) { $unlocked.Count } else { $null })
+        $affected.vaultsWithoutDeleteLock = @($unlocked | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$((Get-PostureValue $_ 'Type')) with no CanNotDelete lock at any scope" } })
     }
     $summary = & $load 'az-06-resources-summary'
     if ($null -eq $summary) { & $missing @('AZ-009', 'AZ-010') 'az-06-resources-summary' }
     else {
-        $facts.resources = [int](& $v $summary 'Resources')
-        $facts.taggedPct = & $pct ([int](& $v $summary 'TaggedOwnerAndEnvironment')) $facts.resources
+        $facts.resources = Get-PostureNumber $summary 'Resources'
+        $tagged = Get-PostureNumber $summary 'TaggedOwnerAndEnvironment'
+        $facts.taggedPct = $(if ($null -ne $tagged -and $null -ne $facts.resources) { & $pct $tagged $facts.resources } else { $null })
         if ($facts.resources -eq 0) { $notEvaluated['AZ-009'] = 'No resources in the subscriptions.'; $notEvaluated['AZ-010'] = 'No resources in the subscriptions.' }
+        elseif ($null -eq $facts.resources) { foreach ($id in 'AZ-009', 'AZ-010') { $notEvaluated[$id] = 'az-06-resources-summary.json does not say how many resources there are.' } }
         $orphans = @(@(@('Unattached disks', [int](& $v $summary 'UnattachedDisks')), @('Unused public IPs', [int](& $v $summary 'UnusedPublicIps')), @('NICs without a VM', [int](& $v $summary 'NicsWithoutVm')), @('Empty resource groups', [int](& $v $summary 'EmptyResourceGroups'))) | Where-Object { $_[1] -gt 0 } | ForEach-Object { [ordered]@{ name = $_[0]; detail = "$($_[1])" } })
-        $facts.orphanedResources = @($orphans | ForEach-Object { [int]$_.detail } | Measure-Object -Sum).Sum
+        $facts.orphanedResources = $(if (Test-PostureRowValue $summary 'UnattachedDisks', 'UnusedPublicIps', 'NicsWithoutVm', 'EmptyResourceGroups') { [int](@($orphans | ForEach-Object { [int]$_.detail }) + 0 | Measure-Object -Sum).Sum } else { $null })
         $affected.orphanedResources = $orphans
     }
 
@@ -175,28 +220,32 @@ function Get-PostureAzureFact {
     if ($null -eq $ra) { & $missing @('AZ-011', 'AZ-012', 'AZ-013', 'AZ-014', 'AZ-015', 'AZ-018') 'az-05-role-assignments' }
     else {
         $a = @(& $rows $ra)
+        # An assignment that does not say who holds it, which role, how or where, could be any of them. SubscriptionId
+        # is empty on one at the root or a management group.
+        $raKnown = (Test-PostureRowValue $a 'PrincipalId', 'PrincipalType', 'RoleName', 'ScopeLevel', 'Scope') -and (Test-PostureRowPresent $a 'SubscriptionId')
+        if (-not $raKnown) { foreach ($id in 'AZ-011', 'AZ-012', 'AZ-013', 'AZ-014', 'AZ-015', 'AZ-018') { $notEvaluated[$id] = 'A role assignment in az-05-role-assignments.json does not say who holds it, which role, or at what scope. Collect Azure again (Resume-PostureRun -Collector Azure).' } }
         # Only the principals the assignments name, read a row at a time from each list, not every user, group and app.
-        $principalIds = @($a | ForEach-Object { [string]$_.PrincipalId } | Sort-Object -Unique)
+        $principalIds = @($a | ForEach-Object { [string](Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
         $users = Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value $principalIds
         $groups = Find-PostureEvidenceRow -Folder $Evidence -Name '07-groups' -Key 'Id' -Value $principalIds
         $sps = Find-PostureEvidenceRow -Folder $Evidence -Name '10-service-principals' -Key 'Id' -Value $principalIds
         $userById = $(if ($null -ne $users) { $users } else { @{} })
         $groupIds = $(if ($null -ne $groups) { $groups } else { @{} })
         $spById = $(if ($null -ne $sps) { $sps } else { @{} })
-        $who = { param($x) $id = [string]$x.PrincipalId; if ($userById.ContainsKey($id)) { [string]$userById[$id].UserPrincipalName } elseif ($spById.ContainsKey($id)) { [string]$spById[$id].DisplayName } elseif ($groupIds.ContainsKey($id)) { [string]$groupIds[$id].DisplayName } else { "$($x.PrincipalType) $id" } }
+        $who = { param($x) $id = [string](Get-PostureValue $x 'PrincipalId'); if ($userById.ContainsKey($id)) { [string](Get-PostureValue $userById[$id] 'UserPrincipalName') } elseif ($spById.ContainsKey($id)) { [string](Get-PostureValue $spById[$id] 'DisplayName') } elseif ($groupIds.ContainsKey($id)) { [string](Get-PostureValue $groupIds[$id] 'DisplayName') } else { "$((Get-PostureValue $x 'PrincipalType')) $id" } }
 
         # AZ-011 owners per subscription (direct plus inherited from management group and root)
-        $owners = @($a | Where-Object { [string]$_.RoleName -eq 'Owner' })
+        $owners = @($a | Where-Object { [string](Get-PostureValue $_ 'RoleName') -eq 'Owner' })
         $overLimit = @(); $syncedOwners = @()
         # Owners by subscription, built once; the ones at the root or a management group apply to every subscription.
-        $inheritedOwners = @($owners | Where-Object { [string]$_.ScopeLevel -in @('root', 'managementGroup') })
+        $inheritedOwners = @($owners | Where-Object { [string](Get-PostureValue $_ 'ScopeLevel') -in @('root', 'managementGroup') })
         $ownersBySub = @{}
-        foreach ($o in $owners) { if ([string]$o.ScopeLevel -ne 'subscription') { continue }; $k = [string]$o.SubscriptionId; if (-not $ownersBySub.ContainsKey($k)) { $ownersBySub[$k] = [System.Collections.Generic.List[object]]::new() }; $ownersBySub[$k].Add($o) }
+        foreach ($o in $owners) { if ([string](Get-PostureValue $o 'ScopeLevel') -ne 'subscription') { continue }; $k = [string](Get-PostureValue $o 'SubscriptionId'); if (-not $ownersBySub.ContainsKey($k)) { $ownersBySub[$k] = [System.Collections.Generic.List[object]]::new() }; $ownersBySub[$k].Add($o) }
         foreach ($sub in $s) {
-            $mine = @(@($(if ($ownersBySub.ContainsKey([string]$sub.SubscriptionId)) { $ownersBySub[[string]$sub.SubscriptionId] })) + @($inheritedOwners))
-            $principals = @($mine | ForEach-Object { $_.PrincipalId } | Sort-Object -Unique)
-            if ($principals.Count -gt [int]$t.maxOwnersPerSubscription) { $overLimit += , [ordered]@{ name = [string]$sub.Name; detail = "$($principals.Count) owners (limit $($t.maxOwnersPerSubscription)): $(@($mine | ForEach-Object { & $who $_ } | Sort-Object -Unique) -join ', ')" } }
-            foreach ($o in $mine) { $u = $userById[[string]$o.PrincipalId]; if ($u -and $u.OnPremisesSyncEnabled -eq $true) { $syncedOwners += , [ordered]@{ name = [string]$u.UserPrincipalName; detail = "Owner on $($sub.Name), synced from on-premises AD" } } }
+            $mine = @(@($(if ($ownersBySub.ContainsKey([string](Get-PostureValue $sub 'SubscriptionId'))) { $ownersBySub[[string](Get-PostureValue $sub 'SubscriptionId')] })) + @($inheritedOwners))
+            $principals = @($mine | ForEach-Object { (Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
+            if ($principals.Count -gt [int]$t.maxOwnersPerSubscription) { $overLimit += , [ordered]@{ name = [string](Get-PostureValue $sub 'Name'); detail = "$($principals.Count) owners (limit $($t.maxOwnersPerSubscription)): $(@($mine | ForEach-Object { & $who $_ } | Sort-Object -Unique) -join ', ')" } }
+            foreach ($o in $mine) { $u = $userById[[string](Get-PostureValue $o 'PrincipalId')]; if ($u -and (Get-PostureValue $u 'OnPremisesSyncEnabled') -eq $true) { $syncedOwners += , [ordered]@{ name = [string](Get-PostureValue $u 'UserPrincipalName'); detail = "Owner on $((Get-PostureValue $sub 'Name')), synced from on-premises AD" } } }
         }
         $facts.subscriptionsOverOwnerLimit = $overLimit.Count
         # Unknown without the user list: an owner cannot be told synced from cloud-only.
@@ -204,43 +253,43 @@ function Get-PostureAzureFact {
         $affected.ownerProblems = @($overLimit + $syncedOwners)
 
         # AZ-012 standing Owner or User Access Administrator at root or management group
-        $standing = @($a | Where-Object { [string]$_.RoleName -in @('Owner', 'User Access Administrator') -and [string]$_.ScopeLevel -in @('root', 'managementGroup') })
+        $standing = @($a | Where-Object { [string](Get-PostureValue $_ 'RoleName') -in @('Owner', 'User Access Administrator') -and [string](Get-PostureValue $_ 'ScopeLevel') -in @('root', 'managementGroup') })
         $facts.standingRootOrMgAdmins = $standing.Count
-        $affected.standingRootOrMgAdmins = @($standing | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$($_.RoleName) at $($_.Scope)" } })
+        $affected.standingRootOrMgAdmins = @($standing | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope'))" } })
 
         # AZ-013 guests, AZ-014 service principals with Owner or Contributor, AZ-015 orphaned, AZ-018 users at resource scope
         if ($null -eq $users) { $notEvaluated['AZ-013'] = '06-users.json was not collected; guests cannot be told from members.' }
         else {
-            $guest = @($a | Where-Object { $u = $userById[[string]$_.PrincipalId]; $u -and [string]$u.UserType -eq 'Guest' })
+            $guest = @($a | Where-Object { $u = $userById[[string](Get-PostureValue $_ 'PrincipalId')]; $u -and [string](Get-PostureValue $u 'UserType') -eq 'Guest' })
             $facts.guestRoleAssignments = $guest.Count
-            $affected.guestRoleAssignments = @($guest | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$($_.RoleName) at $($_.Scope)" } })
+            $affected.guestRoleAssignments = @($guest | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope'))" } })
         }
-        $spPriv = @($a | Where-Object { [string]$_.PrincipalType -eq 'ServicePrincipal' -and [string]$_.RoleName -in @('Owner', 'Contributor') })
+        $spPriv = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'ServicePrincipal' -and [string](Get-PostureValue $_ 'RoleName') -in @('Owner', 'Contributor') })
         $facts.servicePrincipalOwnersOrContributors = $spPriv.Count
-        $affected.servicePrincipalOwnersOrContributors = @($spPriv | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$($_.RoleName) at $($_.Scope)" } })
+        $affected.servicePrincipalOwnersOrContributors = @($spPriv | ForEach-Object { [ordered]@{ name = (& $who $_); detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope'))" } })
         $known = ($null -ne $users -and $null -ne $groups -and $null -ne $sps)
-        $orphan = @($a | Where-Object { [string]$_.PrincipalType -eq 'Unknown' -or ($known -and -not ($userById.ContainsKey([string]$_.PrincipalId) -or $groupIds.ContainsKey([string]$_.PrincipalId) -or $spById.ContainsKey([string]$_.PrincipalId))) })
+        $orphan = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'Unknown' -or ($known -and -not ($userById.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')) -or $groupIds.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')) -or $spById.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')))) })
         $facts.orphanedRoleAssignments = $orphan.Count
-        $affected.orphanedRoleAssignments = @($orphan | ForEach-Object { [ordered]@{ name = "$($_.PrincipalType) $($_.PrincipalId)"; detail = "$($_.RoleName) at $($_.Scope); principal not found$(if (-not $known) { ' (type Unknown)' })" } })
-        $facts.userAssignmentsAtResourceScope = @($a | Where-Object { [string]$_.PrincipalType -eq 'User' -and [string]$_.ScopeLevel -eq 'resource' }).Count
+        $affected.orphanedRoleAssignments = @($orphan | ForEach-Object { [ordered]@{ name = "$((Get-PostureValue $_ 'PrincipalType')) $((Get-PostureValue $_ 'PrincipalId'))"; detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope')); principal not found$(if (-not $known) { ' (type Unknown)' })" } })
+        $facts.userAssignmentsAtResourceScope = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'User' -and [string](Get-PostureValue $_ 'ScopeLevel') -eq 'resource' }).Count
     }
 
     # AZ-016 custom roles with wildcards
     $custom = & $load 'az-05-role-definitions-custom'
     if ($null -eq $custom) { & $missing @('AZ-016') 'az-05-role-definitions-custom' }
     else {
-        $wild = @(& $rows $custom | Where-Object { $_.Wildcard -eq $true })
-        $facts.customRolesWithWildcard = $wild.Count
-        $affected.customRolesWithWildcard = @($wild | ForEach-Object { [ordered]@{ name = [string]$_.RoleName; detail = 'custom role with * in Actions or DataActions' } })
+        $wild = @(& $rows $custom | Where-Object { (Get-PostureValue $_ 'Wildcard') -eq $true })
+        $facts.customRolesWithWildcard = $(if (Test-PostureRowValue @(& $rows $custom) 'Wildcard') { $wild.Count } else { $null })
+        $affected.customRolesWithWildcard = @($wild | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'RoleName'); detail = 'custom role with * in Actions or DataActions' } })
     }
 
     # AZ-017 classic administrators
     $classic = & $load 'az-05-classic-administrators'
     if ($null -eq $classic) { & $missing @('AZ-017') 'az-05-classic-administrators' }
     else {
-        $cl = @(& $rows $classic | Where-Object { [string]$_.Role -notmatch '(?i)^AccountAdministrator$' })
-        $facts.classicAdministrators = $cl.Count
-        $affected.classicAdministrators = @($cl | ForEach-Object { [ordered]@{ name = [string]$_.EmailAddress; detail = "$($_.Role) on $(& $label $_.SubscriptionId)" } })
+        $cl = @(& $rows $classic | Where-Object { [string](Get-PostureValue $_ 'Role') -notmatch '(?i)^AccountAdministrator$' })
+        $facts.classicAdministrators = $(if (Test-PostureRowValue @(& $rows $classic) 'Role') { $cl.Count } else { $null })
+        $affected.classicAdministrators = @($cl | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'EmailAddress'); detail = "$((Get-PostureValue $_ 'Role')) on $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
         & $partial 'AZ-017' $cl.Count 'classic administrator'
     }
 
@@ -248,26 +297,30 @@ function Get-PostureAzureFact {
     $kv = & $load 'az-07-keyvaults'
     if ($null -eq $kv) { & $missing @('AZ-019') 'az-07-keyvaults' }
     else {
-        $bad = @(& $rows $kv | Where-Object { $_.RbacAuthorization -ne $true -or $_.PurgeProtection -ne $true -or $_.SoftDelete -ne $true -or ([string]$_.PublicNetworkAccess -notmatch '(?i)disabled' -and [string]$_.DefaultAction -notmatch '(?i)deny') })
+        $bad = @(& $rows $kv | Where-Object { (Get-PostureValue $_ 'RbacAuthorization') -ne $true -or (Get-PostureValue $_ 'PurgeProtection') -ne $true -or (Get-PostureValue $_ 'SoftDelete') -ne $true -or ([string](Get-PostureValue $_ 'PublicNetworkAccess') -notmatch '(?i)disabled' -and [string](Get-PostureValue $_ 'DefaultAction') -notmatch '(?i)deny') })
         $facts.keyVaults = @(& $rows $kv).Count
-        $facts.keyVaultsOffModel = $bad.Count
-        $affected.keyVaultsOffModel = @($bad | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = (@($(if ($_.RbacAuthorization -ne $true) { 'access policies instead of RBAC' }), $(if ($_.PurgeProtection -ne $true) { 'no purge protection' }), $(if ($_.SoftDelete -ne $true) { 'soft delete off' }), $(if ([string]$_.PublicNetworkAccess -notmatch '(?i)disabled' -and [string]$_.DefaultAction -notmatch '(?i)deny') { 'public network access' })) | Where-Object { $_ }) -join ', ' } })
+        # PublicNetworkAccess and DefaultAction there and empty is a vault that sets neither: the collector's query
+        # writes tostring() of the property, which is empty when the vault does not have it. Key Vault then takes
+        # public network access as enabled and, with no network rules, allows every network (verify on Microsoft's
+        # Key Vault network security page), so empty reads as open. Not there at all is a row that cannot say.
+        $facts.keyVaultsOffModel = $(if ((Test-PostureRowValue @(& $rows $kv) 'RbacAuthorization', 'PurgeProtection', 'SoftDelete') -and (Test-PostureRowPresent @(& $rows $kv) 'PublicNetworkAccess', 'DefaultAction')) { $bad.Count } else { $null })
+        $affected.keyVaultsOffModel = @($bad | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = (@($(if ((Get-PostureValue $_ 'RbacAuthorization') -ne $true) { 'access policies instead of RBAC' }), $(if ((Get-PostureValue $_ 'PurgeProtection') -ne $true) { 'no purge protection' }), $(if ((Get-PostureValue $_ 'SoftDelete') -ne $true) { 'soft delete off' }), $(if ([string](Get-PostureValue $_ 'PublicNetworkAccess') -notmatch '(?i)disabled' -and [string](Get-PostureValue $_ 'DefaultAction') -notmatch '(?i)deny') { 'public network access' })) | Where-Object { $_ }) -join ', ' } })
     }
     $st = & $load 'az-07-storage'
     if ($null -eq $st) { & $missing @('AZ-020') 'az-07-storage' }
     else {
-        $bad = @(& $rows $st | Where-Object { $_.AllowSharedKeyAccess -ne $false -or $_.AllowBlobPublicAccess -eq $true -or $_.HttpsOnly -ne $true -or [string]$_.MinimumTlsVersion -ne 'TLS1_2' })
+        $bad = @(& $rows $st | Where-Object { (Get-PostureValue $_ 'AllowSharedKeyAccess') -ne $false -or (Get-PostureValue $_ 'AllowBlobPublicAccess') -eq $true -or (Get-PostureValue $_ 'HttpsOnly') -ne $true -or [string](Get-PostureValue $_ 'MinimumTlsVersion') -ne 'TLS1_2' })
         $facts.storageAccounts = @(& $rows $st).Count
-        $facts.storageAccountsOffModel = $bad.Count
-        $affected.storageAccountsOffModel = @($bad | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = (@($(if ($_.AllowSharedKeyAccess -ne $false) { 'shared key access on' }), $(if ($_.AllowBlobPublicAccess -eq $true) { 'anonymous blob access allowed' }), $(if ($_.HttpsOnly -ne $true) { 'HTTP allowed' }), $(if ([string]$_.MinimumTlsVersion -ne 'TLS1_2') { "TLS $($_.MinimumTlsVersion)" })) | Where-Object { $_ }) -join ', ' } })
+        $facts.storageAccountsOffModel = $(if (Test-PostureRowValue @(& $rows $st) 'AllowSharedKeyAccess', 'AllowBlobPublicAccess', 'HttpsOnly', 'MinimumTlsVersion') { $bad.Count } else { $null })
+        $affected.storageAccountsOffModel = @($bad | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = (@($(if ((Get-PostureValue $_ 'AllowSharedKeyAccess') -ne $false) { 'shared key access on' }), $(if ((Get-PostureValue $_ 'AllowBlobPublicAccess') -eq $true) { 'anonymous blob access allowed' }), $(if ((Get-PostureValue $_ 'HttpsOnly') -ne $true) { 'HTTP allowed' }), $(if ([string](Get-PostureValue $_ 'MinimumTlsVersion') -ne 'TLS1_2') { "TLS $((Get-PostureValue $_ 'MinimumTlsVersion'))" })) | Where-Object { $_ }) -join ', ' } })
     }
     $sql = & $load 'az-07-sql-servers'
     if ($null -eq $sql) { & $missing @('AZ-021') 'az-07-sql-servers' }
     else {
-        $bad = @(& $rows $sql | Where-Object { $_.EntraOnlyAuthentication -ne $true })
+        $bad = @(& $rows $sql | Where-Object { (Get-PostureValue $_ 'EntraOnlyAuthentication') -ne $true })
         $facts.sqlServers = @(& $rows $sql).Count
-        $facts.sqlServersWithLocalAuth = $bad.Count
-        $affected.sqlServersWithLocalAuth = @($bad | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = 'SQL authentication still enabled alongside Entra' } })
+        $facts.sqlServersWithLocalAuth = $(if (Test-PostureRowValue @(& $rows $sql) 'EntraOnlyAuthentication') { $bad.Count } else { $null })
+        $affected.sqlServersWithLocalAuth = @($bad | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'SQL authentication still enabled alongside Entra' } })
         if ($facts.sqlServers -eq 0) { $notEvaluated['AZ-021'] = 'No Azure SQL servers in the subscriptions.' }
     }
 
@@ -277,12 +330,13 @@ function Get-PostureAzureFact {
     else {
         $azureApp = '797f4846-ba00-4fd7-ba43-dac1f8f63013'
         $hit = @(& $rows $policies | Where-Object { [string](& $v $_ 'state') -eq 'enabled' } | Where-Object { $apps = @(& $v $_ 'conditions.applications.includeApplications') | ForEach-Object { [string]$_ }; $apps -contains $azureApp -or $apps -contains 'All' } | Where-Object { $g = & $v $_ 'grantControls'; $controls = @(& $v $g 'builtInControls') | ForEach-Object { [string]$_ }; ($controls -contains 'mfa') -or ($controls -contains 'compliantDevice') -or ($null -ne (& $v $g 'authenticationStrength')) })
-        $facts.azureManagementCaPolicies = $hit.Count
+        # A policy that does not say its state or which apps it covers could be the one asked for.
+        $facts.azureManagementCaPolicies = $(if ((Test-PostureRowValue @(& $rows $policies) 'state') -and (Test-PostureRowPresent @(& $rows $policies) 'conditions.applications.includeApplications')) { $hit.Count } else { $null })
     }
 
     # Microsoft's own numbers for the report, not grades.
     $scores = & $load 'az-02-secure-scores'
-    if ($null -ne $scores) { $facts.azureSecureScores = @(& $rows $scores | ForEach-Object { [ordered]@{ subscription = (& $label $_.SubscriptionId); current = $_.Current; max = $_.Max; percentage = $_.Percentage } }) }
+    if ($null -ne $scores) { $facts.azureSecureScores = @(& $rows $scores | ForEach-Object { [ordered]@{ subscription = (& $label (Get-PostureValue $_ 'SubscriptionId')); current = (Get-PostureValue $_ 'Current'); max = (Get-PostureValue $_ 'Max'); percentage = (Get-PostureValue $_ 'Percentage') } }) }
 
     # Microsoft 365 pay-as-you-go: every paying subscription has a budget (AZ-023).
     $payg = & $load 'az-10-m365-payg'
@@ -291,29 +345,31 @@ function Get-PostureAzureFact {
         $paying = @($payg | Where-Object { $_ })
         $noBudget = @($paying | Where-Object { [int](& $v $_ 'Budgets') -eq 0 })
         $facts.m365PaygSubscriptions = $paying.Count
-        $facts.m365PaygWithoutBudget = $noBudget.Count
+        $facts.m365PaygWithoutBudget = $(if (Test-PostureRowValue $paying 'Budgets') { $noBudget.Count } else { $null })
         $affected.m365PaygWithoutBudget = @($noBudget | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'SubscriptionId'); detail = (@(& $v $_ 'Services' | ForEach-Object { "$(& $v $_ 'Name') $(& $v $_ 'Cost') $(& $v $_ 'Currency')" }) -join '; ') } })
-        & $partial 'AZ-023' $noBudget.Count 'pay-as-you-go spend without a budget'
+        if ($null -ne $facts.m365PaygWithoutBudget) { & $partial 'AZ-023' $noBudget.Count 'pay-as-you-go spend without a budget' }
     }
     # AZ-024: management ports (SSH, RDP, WinRM) open to the internet on a network security group in use.
     $ports = & $load 'az-12-open-management-ports'
     if ($null -eq $ports) { & $missing @('AZ-024') 'az-12-open-management-ports' }
-    else { $open = @(& $rows $ports); $facts.managementPortsOpen = $open.Count; $affected.managementPortsOpen = @($open | ForEach-Object { [ordered]@{ name = "$($_.Nsg) / $($_.Rule)"; detail = "ports $($_.Ports) open to the internet, $(& $label $_.SubscriptionId)" } }) }
+    else { $open = @(& $rows $ports); $facts.managementPortsOpen = $open.Count; $affected.managementPortsOpen = @($open | ForEach-Object { [ordered]@{ name = "$((Get-PostureValue $_ 'Nsg')) / $((Get-PostureValue $_ 'Rule'))"; detail = "ports $((Get-PostureValue $_ 'Ports')) open to the internet, $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } }) }
 
     # AZ-025: a budget with an alert on every subscription (a spike in spend is often the first sign of misuse).
     $budgets = & $load 'az-13-budgets'
     if ($null -eq $budgets) { & $missing @('AZ-025') 'az-13-budgets' }
-    else { $none = @(& $rows $budgets | Where-Object { [int]$_.Budgets -eq 0 }); $facts.subscriptionsWithoutBudget = $none.Count; $affected.subscriptionsWithoutBudget = @($none | ForEach-Object { [ordered]@{ name = (& $label $_.SubscriptionId); detail = 'no budget' } }); & $partial 'AZ-025' $none.Count 'subscription without a budget' }
+    elseif (-not (Test-PostureRowValue @(& $rows $budgets) 'SubscriptionId', 'Budgets')) { $notEvaluated['AZ-025'] = 'A row of az-13-budgets.json does not say its subscription or how many budgets it has.' }
+    else { $none = @(& $rows $budgets | Where-Object { [int](Get-PostureValue $_ 'Budgets') -eq 0 }); $facts.subscriptionsWithoutBudget = $none.Count; $affected.subscriptionsWithoutBudget = @($none | ForEach-Object { [ordered]@{ name = (& $label (Get-PostureValue $_ 'SubscriptionId')); detail = 'no budget' } }); & $partial 'AZ-025' $none.Count 'subscription without a budget' }
 
     # AZ-026: backup vaults keep deleted backups (soft delete) and refuse to shorten or remove them (immutability).
     $bv = & $load 'az-14-backup-vaults'
     if ($null -eq $bv) { & $missing @('AZ-026') 'az-14-backup-vaults' }
     else {
-        $weak = @(& $rows $bv | Where-Object { [string]$_.SoftDelete -notin 'Enabled', 'AlwaysON', 'On' -or [string]$_.Immutability -notin 'Unlocked', 'Locked' })
-        $facts.backupVaultsUnprotected = $weak.Count
+        $weak = @(& $rows $bv | Where-Object { [string](Get-PostureValue $_ 'SoftDelete') -notin 'Enabled', 'AlwaysON', 'On' -or [string](Get-PostureValue $_ 'Immutability') -notin 'Unlocked', 'Locked' })
+        # Soft delete and immutability are empty on a vault where they are off; a vault without them cannot say.
+        $facts.backupVaultsUnprotected = $(if (Test-PostureRowPresent @(& $rows $bv) 'SoftDelete', 'Immutability') { $weak.Count } else { $null })
         # Nothing to protect is not a pass: say so, as AZ-021 does for SQL.
         if (@(& $rows $bv).Count -eq 0) { $notEvaluated['AZ-026'] = 'No backup vaults in the subscriptions.' }
-        $affected.backupVaultsUnprotected = @($weak | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = "soft delete $(if ($_.SoftDelete) { $_.SoftDelete } else { 'off' }), immutability $(if ($_.Immutability) { $_.Immutability } else { 'off' })" } })
+        $affected.backupVaultsUnprotected = @($weak | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "soft delete $(if ((Get-PostureValue $_ 'SoftDelete')) { (Get-PostureValue $_ 'SoftDelete') } else { 'off' }), immutability $(if ((Get-PostureValue $_ 'Immutability')) { (Get-PostureValue $_ 'Immutability') } else { 'off' })" } })
     }
 
     # AZ-031, AZ-032: Azure Firewall policies. Threat intelligence and, on Premium, intrusion detection can alert or
@@ -321,20 +377,22 @@ function Get-PostureAzureFact {
     $fwPolicies = & $load 'az-18-firewall-policies'
     if ($null -eq $fwPolicies) { & $missing @('AZ-031', 'AZ-032') 'az-18-firewall-policies' }
     else {
-        $fw = @(& $rows $fwPolicies | Where-Object { [string]$_.Tier -in 'Standard', 'Premium' })
-        $premium = @($fw | Where-Object { [string]$_.Tier -eq 'Premium' })
+        $fw = @(& $rows $fwPolicies | Where-Object { [string](Get-PostureValue $_ 'Tier') -in 'Standard', 'Premium' })
+        $premium = @($fw | Where-Object { [string](Get-PostureValue $_ 'Tier') -eq 'Premium' })
         $facts.firewallPolicies = $fw.Count
         if ($fw.Count -eq 0) { $notEvaluated['AZ-031'] = 'No Azure Firewall policy (Standard or Premium) in the subscriptions.' }
         $soft = foreach ($p in $fw) {
-            $issues = @($(if ([string]$p.ThreatIntelMode -ne 'Deny') { "threat intelligence: $(if ($p.ThreatIntelMode) { $p.ThreatIntelMode } else { 'off' })" }), $(if ([string]$p.Tier -eq 'Premium' -and [string]$p.IdpsMode -ne 'Deny') { "intrusion detection: $(if ($p.IdpsMode) { $p.IdpsMode } else { 'off' })" })) | Where-Object { $_ }
-            if (@($issues).Count -gt 0) { [ordered]@{ name = [string]$p.Name; detail = "$(@($issues) -join '; '), $(& $label $p.SubscriptionId)" } }
+            $issues = @($(if ([string](Get-PostureValue $p 'ThreatIntelMode') -ne 'Deny') { "threat intelligence: $(if ((Get-PostureValue $p 'ThreatIntelMode')) { (Get-PostureValue $p 'ThreatIntelMode') } else { 'off' })" }), $(if ([string](Get-PostureValue $p 'Tier') -eq 'Premium' -and [string](Get-PostureValue $p 'IdpsMode') -ne 'Deny') { "intrusion detection: $(if ((Get-PostureValue $p 'IdpsMode')) { (Get-PostureValue $p 'IdpsMode') } else { 'off' })" })) | Where-Object { $_ }
+            if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
         }
-        $facts.firewallPoliciesNotDenying = @($soft).Count
+        # The modes are empty when off; a policy that does not carry them, or its tier, cannot say.
+        $fwKnown = (Test-PostureRowPresent @(& $rows $fwPolicies) 'Tier', 'ThreatIntelMode') -and (Test-PostureRowPresent $premium 'IdpsMode')
+        $facts.firewallPoliciesNotDenying = $(if ($fwKnown) { @($soft).Count } else { $null })
         $affected.firewallPoliciesNotDenying = @($soft)
         if ($premium.Count -eq 0) { $notEvaluated['AZ-032'] = 'No Azure Firewall Premium policy in the subscriptions; TLS inspection is a Premium feature.' }
-        $blind = @($premium | Where-Object { $_.TlsInspection -ne $true })
-        $facts.firewallPoliciesWithoutTlsInspection = $blind.Count
-        $affected.firewallPoliciesWithoutTlsInspection = @($blind | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = "no TLS inspection certificate, $(& $label $_.SubscriptionId)" } })
+        $blind = @($premium | Where-Object { (Get-PostureValue $_ 'TlsInspection') -ne $true })
+        $facts.firewallPoliciesWithoutTlsInspection = $(if ($fwKnown -and (Test-PostureRowValue $premium 'TlsInspection')) { $blind.Count } else { $null })
+        $affected.firewallPoliciesWithoutTlsInspection = @($blind | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "no TLS inspection certificate, $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
     }
 
     # AZ-033 to AZ-036: web application firewall policies that are attached to something. For each kind, one check on
@@ -343,23 +401,28 @@ function Get-PostureAzureFact {
     if ($null -eq $wafPolicies) { & $missing @('AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') 'az-19-waf-policies' }
     else {
         foreach ($kind in @(@{ name = 'ApplicationGateway'; label = 'Application Gateway'; basics = 'AZ-033'; floods = 'AZ-034'; fact = 'appGatewayWaf' }, @{ name = 'FrontDoor'; label = 'Front Door'; basics = 'AZ-035'; floods = 'AZ-036'; fact = 'frontDoorWaf' })) {
-            $inUse = @(& $rows $wafPolicies | Where-Object { [string]$_.Kind -eq $kind.name -and [int]$_.Attached -ge 1 })
+            $inUse = @(& $rows $wafPolicies | Where-Object { [string](Get-PostureValue $_ 'Kind') -eq $kind.name -and [int](Get-PostureValue $_ 'Attached') -ge 1 })
+            # A policy that does not say its kind or what it is attached to could be one in use; one in use that does not
+            # say a setting these checks read has no answer on it.
+            $wafKnown = Test-PostureRowValue @(& $rows $wafPolicies) 'Kind', 'Attached'
+            $basicsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'State', 'RequestBodyCheck', 'DefaultRuleSet') -and (Test-PostureRowPresent $inUse 'Mode')
+            $floodsKnown = $wafKnown -and (Test-PostureRowValue $inUse 'HttpDdosRuleSet', 'RateLimitRules', 'ChallengeRules') -and (Test-PostureRowPresent $inUse 'Sku', 'BotRuleSet') -and ($kind.name -ne 'FrontDoor' -or (Test-PostureRowValue $inUse 'CaptchaRules'))
             $facts["$($kind.fact)Policies"] = $inUse.Count
             if ($inUse.Count -eq 0) { foreach ($id in $kind.basics, $kind.floods) { $notEvaluated[$id] = "No $($kind.label) WAF policy in use in the subscriptions." } }
             $weak = foreach ($p in $inUse) {
-                $issues = @($(if ([string]$p.State -ne 'Enabled') { 'the policy is off' }), $(if ([string]$p.Mode -ne 'Prevention') { "mode $(if ($p.Mode) { $p.Mode } else { 'not set' })" }), $(if ($p.RequestBodyCheck -ne $true) { 'request bodies are not inspected' }), $(if ($p.DefaultRuleSet -ne $true) { 'no default rule set' })) | Where-Object { $_ }
-                if (@($issues).Count -gt 0) { [ordered]@{ name = [string]$p.Name; detail = "$(@($issues) -join '; '), $(& $label $p.SubscriptionId)" } }
+                $issues = @($(if ([string](Get-PostureValue $p 'State') -ne 'Enabled') { 'the policy is off' }), $(if ([string](Get-PostureValue $p 'Mode') -ne 'Prevention') { "mode $(if ((Get-PostureValue $p 'Mode')) { (Get-PostureValue $p 'Mode') } else { 'not set' })" }), $(if ((Get-PostureValue $p 'RequestBodyCheck') -ne $true) { 'request bodies are not inspected' }), $(if ((Get-PostureValue $p 'DefaultRuleSet') -ne $true) { 'no default rule set' })) | Where-Object { $_ }
+                if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
-            $facts["$($kind.fact)BasicGaps"] = @($weak).Count
+            $facts["$($kind.fact)BasicGaps"] = $(if ($basicsKnown) { @($weak).Count } else { $null })
             $affected["$($kind.fact)BasicGaps"] = @($weak)
             $open = foreach ($p in $inUse) {
                 # Front Door's bot rule set comes with the Premium tier only, and its CAPTCHA challenge has no Application Gateway twin.
-                $botApplies = $kind.name -eq 'ApplicationGateway' -or [string]$p.Sku -eq 'Premium_AzureFrontDoor'
-                $issues = @($(if ($botApplies -and $p.BotRuleSet -ne $true) { 'no bot protection rule set' }), $(if ($p.HttpDdosRuleSet -ne $true) { 'no HTTP DDoS rule set' }), $(if ([int]$p.RateLimitRules -eq 0) { 'no rate limit rule' }),
-                    $(if ([int]$p.ChallengeRules -eq 0) { 'no JavaScript challenge rule' }), $(if ($kind.name -eq 'FrontDoor' -and [int]$p.CaptchaRules -eq 0) { 'no CAPTCHA rule' })) | Where-Object { $_ }
-                if (@($issues).Count -gt 0) { [ordered]@{ name = [string]$p.Name; detail = "$(@($issues) -join '; '), $(& $label $p.SubscriptionId)" } }
+                $botApplies = $kind.name -eq 'ApplicationGateway' -or [string](Get-PostureValue $p 'Sku') -eq 'Premium_AzureFrontDoor'
+                $issues = @($(if ($botApplies -and (Get-PostureValue $p 'BotRuleSet') -ne $true) { 'no bot protection rule set' }), $(if ((Get-PostureValue $p 'HttpDdosRuleSet') -ne $true) { 'no HTTP DDoS rule set' }), $(if ([int](Get-PostureValue $p 'RateLimitRules') -eq 0) { 'no rate limit rule' }),
+                    $(if ([int](Get-PostureValue $p 'ChallengeRules') -eq 0) { 'no JavaScript challenge rule' }), $(if ($kind.name -eq 'FrontDoor' -and [int](Get-PostureValue $p 'CaptchaRules') -eq 0) { 'no CAPTCHA rule' })) | Where-Object { $_ }
+                if (@($issues).Count -gt 0) { [ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$(@($issues) -join '; '), $(& $label (Get-PostureValue $p 'SubscriptionId'))" } }
             }
-            $facts["$($kind.fact)FloodGaps"] = @($open).Count
+            $facts["$($kind.fact)FloodGaps"] = $(if ($floodsKnown) { @($open).Count } else { $null })
             $affected["$($kind.fact)FloodGaps"] = @($open)
         }
     }
@@ -369,16 +432,21 @@ function Get-PostureAzureFact {
     $diag = & $load 'az-20-network-diagnostics'
     if ($null -eq $diag) { & $missing @('AZ-037') 'az-20-network-diagnostics' }
     else {
-        $seen = @(& $rows $diag | Where-Object { $_.Read -ne $false })
+        $seen = @(& $rows $diag | Where-Object { (Get-PostureValue $_ 'Read') -ne $false })
         $facts.networkResourcesWithLogsRead = $seen.Count
         if (@(& $rows $diag).Count -eq 0) { $notEvaluated['AZ-037'] = 'No Azure Firewall, Application Gateway WAF, Front Door profile or DDoS-protected public IP in the subscriptions.' }
         elseif ($seen.Count -eq 0) { $notEvaluated['AZ-037'] = 'The diagnostic settings of the network resources could not be read (Monitoring Reader or Reader on the subscriptions).' }
-        $silent = @($seen | Where-Object { $_.LogsToDestination -ne $true })
+        $silent = @($seen | Where-Object { (Get-PostureValue $_ 'LogsToDestination') -ne $true })
         $facts.networkResourcesWithoutLogs = $silent.Count
-        $affected.networkResourcesWithoutLogs = @($silent | ForEach-Object { [ordered]@{ name = "$([string]$_.Kind): $([string]$_.Name)"; detail = "$(if ([int]$_.Settings -eq 0) { 'no diagnostic setting' } else { 'no log category sent to a workspace, storage account or event hub' }), $(& $label $_.SubscriptionId)" } })
+        $affected.networkResourcesWithoutLogs = @($silent | ForEach-Object { [ordered]@{ name = "$([string](Get-PostureValue $_ 'Kind')): $([string](Get-PostureValue $_ 'Name'))"; detail = "$(if ([int](Get-PostureValue $_ 'Settings') -eq 0) { 'no diagnostic setting' } else { 'no log category sent to a workspace, storage account or event hub' }), $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
         $diagSummary = & $load 'az-20-network-diagnostics-summary'
         $left = $(if ($null -ne $diagSummary) { [int](& $v $diagSummary 'NotRead') + [int](& $v $diagSummary 'BeyondLimit') } else { 0 })
-        if ($left -gt 0 -and -not $notEvaluated.ContainsKey('AZ-037')) { $notes['AZ-037'] = "$left more resource(s) were not read (refused, or beyond the first 200) and are not judged." }
+        # Resources not read (refused, or past the first 200): a gap among those read is a finding, and with none
+        # there is no answer.
+        if ($left -gt 0 -and -not $notEvaluated.ContainsKey('AZ-037')) {
+            if ($silent.Count -gt 0) { $notes['AZ-037'] = "$left more resource(s) were not read (refused, or beyond the first 200) and are not judged." }
+            else { $notEvaluated['AZ-037'] = "Every one of the $($seen.Count) resources whose settings were read sends its logs; $left more were not read (refused, or beyond the first 200), so there is no answer for the tenant yet." }
+        }
     }
 
     # AZ-038: public IP addresses in use without DDoS protection, their own or their virtual network's. An address
@@ -387,14 +455,14 @@ function Get-PostureAzureFact {
     if ($null -eq $ddos) { & $missing @('AZ-038') 'az-21-public-ip-ddos' }
     else {
         $ipRows = @(& $rows $ddos)
-        $known = @($ipRows | Where-Object { $null -ne $_.Protected })
+        $known = @($ipRows | Where-Object { $null -ne (Get-PostureValue $_ 'Protected') })
         $facts.publicIpsInUse = $ipRows.Count
         $facts.publicIpsDdosUnknown = $ipRows.Count - $known.Count
         if ($ipRows.Count -eq 0) { $notEvaluated['AZ-038'] = 'No public IP address attached to anything in the subscriptions.' }
         elseif ($known.Count -eq 0) { $notEvaluated['AZ-038'] = 'None of the public IP addresses could be matched to a virtual network, so whether they inherit DDoS protection is not known.' }
-        $bare = @($known | Where-Object { $_.Protected -ne $true })
+        $bare = @($known | Where-Object { (Get-PostureValue $_ 'Protected') -ne $true })
         $facts.publicIpsUnprotected = $bare.Count
-        $affected.publicIpsUnprotected = @($bare | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string]$_.Name; detail = "$(if ([string]$_.ProtectionMode -eq 'VirtualNetworkInherited') { "inherits from $(if ($_.VirtualNetwork) { $_.VirtualNetwork } else { 'its virtual network' }), which has no DDoS protection plan" } else { 'DDoS protection is off for this address' }), attached to a $([string]$_.AttachedTo), $(& $label $_.SubscriptionId)" } })
+        $affected.publicIpsUnprotected = @($bare | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$(if ([string](Get-PostureValue $_ 'ProtectionMode') -eq 'VirtualNetworkInherited') { "inherits from $(if ((Get-PostureValue $_ 'VirtualNetwork')) { (Get-PostureValue $_ 'VirtualNetwork') } else { 'its virtual network' }), which has no DDoS protection plan" } else { 'DDoS protection is off for this address' }), attached to a $([string](Get-PostureValue $_ 'AttachedTo')), $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
     }
 
     # AZ-027: a Sentinel workspace receives Entra, Microsoft 365 and Defender XDR.
@@ -403,11 +471,14 @@ function Get-PostureAzureFact {
     else {
         $ws = @(& $rows $sentinel)
         $core = @('AzureActiveDirectory', 'Office365', 'MicrosoftThreatProtection')
-        $complete = @($ws | Where-Object { $have = @(([string]$_.Connectors) -split ',\s*'); @($core | Where-Object { $_ -notin $have }).Count -eq 0 })
+        $complete = @($ws | Where-Object { $have = @(([string](Get-PostureValue $_ 'Connectors')) -split ',\s*'); @($core | Where-Object { $_ -notin $have }).Count -eq 0 })
         $facts.sentinelWorkspaces = $ws.Count
-        $facts.sentinelWithCoreConnectors = $complete.Count
+        # The connectors are empty on a workspace with none; one without the field cannot say.
+        $facts.sentinelWithCoreConnectors = $(if ($complete.Count -gt 0 -or (Test-PostureRowPresent $ws 'Connectors')) { $complete.Count } else { $null })
         if ($ws.Count -eq 0) { $notEvaluated['AZ-027'] = 'No Microsoft Sentinel workspace in the subscriptions; OP-001 asks whether a SIEM receives these logs.' }
-        $affected.sentinelWithCoreConnectors = @($ws | Where-Object { $_ -notin $complete } | ForEach-Object { $have = @(([string]$_.Connectors) -split ',\s*'); [ordered]@{ name = [string]$_.Workspace; detail = "missing $(@($core | Where-Object { $_ -notin $have }) -join ', ')" } })
+        $affected.sentinelWithCoreConnectors = @($ws | Where-Object { $_ -notin $complete } | ForEach-Object { $have = @(([string](Get-PostureValue $_ 'Connectors')) -split ',\s*'); [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = "missing $(@($core | Where-Object { $_ -notin $have }) -join ', ')" } })
+        # The connectors are read for the first 50 workspaces: one of those with all three answers for the tenant.
+        & $onCoverage 'AZ-027' (& $coverage $ws 'az-15-sentinel-summary' 50 'Sentinel workspaces') ($facts.sentinelWithCoreConnectors -ge 1)
     }
 
     # AZ-039 to AZ-050: how each Microsoft Sentinel workspace is set up, one row per workspace in
@@ -427,7 +498,7 @@ function Get-PostureAzureFact {
             # $one: true when a workspace has it, false when all were read and none has it, otherwise unknown.
             $one = {
                 param([string[]] $Field, [scriptblock] $Has)
-                $known = @($sw | Where-Object { $w = $_; @($Field | Where-Object { $null -eq $w.$_ }).Count -eq 0 })
+                $known = @($sw | Where-Object { $w = $_; @($Field | Where-Object { $null -eq (Get-PostureValue $w $_) }).Count -eq 0 })
                 if (@($known | Where-Object $Has).Count -gt 0) { return $true }
                 if ($known.Count -lt $sw.Count) { return $null }
                 return $false
@@ -435,7 +506,7 @@ function Get-PostureAzureFact {
             # $lacking: the workspaces known to lack it, and how many could not be read for it.
             $lacking = {
                 param([string[]] $Field, [scriptblock] $Has)
-                $known = @($sw | Where-Object { $w = $_; @($Field | Where-Object { $null -eq $w.$_ }).Count -eq 0 })
+                $known = @($sw | Where-Object { $w = $_; @($Field | Where-Object { $null -eq (Get-PostureValue $w $_) }).Count -eq 0 })
                 # $with, never $has: PowerShell variables ignore case, and that would overwrite the parameter.
                 $with = @($known | Where-Object $Has)
                 @{ rows = @($known | Where-Object { $_ -notin $with }); unread = $sw.Count - $known.Count }
@@ -446,45 +517,55 @@ function Get-PostureAzureFact {
                 param([string] $Fact, [string[]] $Field, [scriptblock] $Has, [scriptblock] $Detail)
                 $l = & $lacking $Field $Has
                 $facts[$Fact] = $(if ($l.rows.Count -gt 0) { $l.rows.Count } elseif ($l.unread -gt 0) { $null } else { 0 })
-                $affected[$Fact] = @($l.rows | ForEach-Object { [ordered]@{ name = [string]$_.Workspace; detail = [string](& $Detail $_) } })
+                $affected[$Fact] = @($l.rows | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = [string](& $Detail $_) } })
             }
             $pairs = { param([string] $Text) $map = [ordered]@{}; foreach ($p in @(([string]$Text) -split ';\s*' | Where-Object { $_ -match '=' })) { $k, $val = $p -split '=', 2; $map[$k.Trim()] = $val.Trim() }; $map }
             $substantive = @('Scheduled', 'NRT', 'MicrosoftSecurityIncidentCreation')
 
             # AZ-039: detection rules beyond Fusion, which is on by default and detects little by itself.
-            $facts.sentinelDetectionRules = & $one @('RulesEnabled', 'RuleKinds') { [int]$_.RulesEnabled -gt 0 -and @(([string]$_.RuleKinds) -split ',\s*' | Where-Object { $_ -in $substantive }).Count -gt 0 }
-            $affected.sentinelDetectionRules = @($sw | Where-Object { $null -ne $_.RulesEnabled } | ForEach-Object { [ordered]@{ name = [string]$_.Workspace; detail = "$([int]$_.RulesEnabled) rule(s) on$(if ([string]$_.RuleKinds) { ": $([string]$_.RuleKinds)" })" } })
+            $facts.sentinelDetectionRules = & $one @('RulesEnabled', 'RuleKinds') { [int](Get-PostureValue $_ 'RulesEnabled') -gt 0 -and @(([string](Get-PostureValue $_ 'RuleKinds')) -split ',\s*' | Where-Object { $_ -in $substantive }).Count -gt 0 }
+            $affected.sentinelDetectionRules = @($sw | Where-Object { $null -ne (Get-PostureValue $_ 'RulesEnabled') } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = "$([int](Get-PostureValue $_ 'RulesEnabled')) rule(s) on$(if ([string](Get-PostureValue $_ 'RuleKinds')) { ": $([string](Get-PostureValue $_ 'RuleKinds'))" })" } })
             # AZ-040 and AZ-041: an automation rule that is on, and one that runs a playbook that is on.
-            $facts.sentinelAutomationRule = & $one @('AutomationActive') { [int]$_.AutomationActive -ge 1 }
-            $withPlaybooks = @($sw | Where-Object { $null -ne $_.PlaybookRules })
-            $facts.sentinelPlaybookRules = $(if (@($withPlaybooks | Where-Object { [int]$_.PlaybookRules -ge 1 }).Count -gt 0 -or $withPlaybooks.Count -eq $sw.Count) { [int](@($withPlaybooks | ForEach-Object { [int]$_.PlaybookRules } | Measure-Object -Sum).Sum) } else { $null })
-            $offKnown = @($withPlaybooks | Where-Object { $null -ne $_.PlaybooksOff })
-            $facts.sentinelPlaybooksOff = $(if (@($offKnown | Where-Object { [int]$_.PlaybooksOff -ge 1 }).Count -gt 0 -or $offKnown.Count -eq $sw.Count) { [int](@($offKnown | ForEach-Object { [int]$_.PlaybooksOff } | Measure-Object -Sum).Sum) } else { $null })
-            $affected.sentinelPlaybooksOff = @($offKnown | Where-Object { [int]$_.PlaybooksOff -ge 1 } | ForEach-Object { [ordered]@{ name = [string]$_.Workspace; detail = "$([int]$_.PlaybooksOff) playbook(s) an automation rule runs are turned off" } })
+            $facts.sentinelAutomationRule = & $one @('AutomationActive') { [int](Get-PostureValue $_ 'AutomationActive') -ge 1 }
+            $withPlaybooks = @($sw | Where-Object { $null -ne (Get-PostureValue $_ 'PlaybookRules') })
+            $facts.sentinelPlaybookRules = $(if (@($withPlaybooks | Where-Object { [int](Get-PostureValue $_ 'PlaybookRules') -ge 1 }).Count -gt 0 -or $withPlaybooks.Count -eq $sw.Count) { [int](@($withPlaybooks | ForEach-Object { [int](Get-PostureValue $_ 'PlaybookRules') } | Measure-Object -Sum).Sum) } else { $null })
+            $offKnown = @($withPlaybooks | Where-Object { $null -ne (Get-PostureValue $_ 'PlaybooksOff') })
+            $facts.sentinelPlaybooksOff = $(if (@($offKnown | Where-Object { [int](Get-PostureValue $_ 'PlaybooksOff') -ge 1 }).Count -gt 0 -or $offKnown.Count -eq $sw.Count) { [int](@($offKnown | ForEach-Object { [int](Get-PostureValue $_ 'PlaybooksOff') } | Measure-Object -Sum).Sum) } else { $null })
+            $affected.sentinelPlaybooksOff = @($offKnown | Where-Object { [int](Get-PostureValue $_ 'PlaybooksOff') -ge 1 } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = "$([int](Get-PostureValue $_ 'PlaybooksOff')) playbook(s) an automation rule runs are turned off" } })
             # AZ-042: behaviour analytics on, with something to analyse, in every workspace.
-            & $every 'sentinelWithoutUeba' @('Ueba') { [string]$_.Ueba -eq 'on' -and [string]$_.UebaSources } { $(if ([string]$_.Ueba -eq 'on') { 'on, with no data source chosen' } else { 'off' }) }
+            & $every 'sentinelWithoutUeba' @('Ueba') { [string](Get-PostureValue $_ 'Ueba') -eq 'on' -and [string](Get-PostureValue $_ 'UebaSources') } { $(if ([string](Get-PostureValue $_ 'Ueba') -eq 'on') { 'on, with no data source chosen' } else { 'off' }) }
             # AZ-043: threat intelligence indicators in a workspace.
-            $facts.sentinelThreatIntel = & $one @('ThreatIndicators') { [int]$_.ThreatIndicators -gt 0 }
+            $facts.sentinelThreatIntel = & $one @('ThreatIndicators') { [int](Get-PostureValue $_ 'ThreatIndicators') -gt 0 }
             # AZ-044: Sentinel's own health and audit events are kept.
-            $facts.sentinelHealthLogs = & $one @('HealthLogs') { [string]$_.HealthLogs -eq 'on' }
+            $facts.sentinelHealthLogs = & $one @('HealthLogs') { [string](Get-PostureValue $_ 'HealthLogs') -eq 'on' }
             # AZ-045: how long each workspace keeps security logs to hand, and in total.
             & $every 'sentinelShortRetention' @('RetentionDays', 'TableRetention') {
-                [int]$_.RetentionDays -ge [int]$t.sentinelInteractiveDays -and @((& $pairs $_.TableRetention).get_Values() | Where-Object { [int]$_ -lt [int]$t.sentinelTotalDays }).Count -eq 0
+                [int](Get-PostureValue $_ 'RetentionDays') -ge [int]$t.sentinelInteractiveDays -and @((& $pairs (Get-PostureValue $_ 'TableRetention')).get_Values() | Where-Object { [int]$_ -lt [int]$t.sentinelTotalDays }).Count -eq 0
             } {
-                $short = & $pairs $_.TableRetention
+                $short = & $pairs (Get-PostureValue $_ 'TableRetention')
                 $names = @($short.get_Keys() | Where-Object { [int]$short[$_] -lt [int]$t.sentinelTotalDays } | ForEach-Object { "$_ $($short[$_]) days" })
-                (@($(if ([int]$_.RetentionDays -lt [int]$t.sentinelInteractiveDays) { "to hand for $([int]$_.RetentionDays) days" }), $(if ($names.Count) { "kept in total: $($names -join ', ')" })) | Where-Object { $_ }) -join '; '
+                (@($(if ([int](Get-PostureValue $_ 'RetentionDays') -lt [int]$t.sentinelInteractiveDays) { "to hand for $([int](Get-PostureValue $_ 'RetentionDays')) days" }), $(if ($names.Count) { "kept in total: $($names -join ', ')" })) | Where-Object { $_ }) -join '; '
             }
             # AZ-046 and AZ-047: a watchlist, and hunting in use.
-            $facts.sentinelWatchlist = & $one @('Watchlists') { [int]$_.Watchlists -ge 1 }
-            $facts.sentinelHunting = & $one @('HuntingQueries', 'Bookmarks') { [int]$_.HuntingQueries -ge 1 -or [int]$_.Bookmarks -ge 1 }
+            $facts.sentinelWatchlist = & $one @('Watchlists') { [int](Get-PostureValue $_ 'Watchlists') -ge 1 }
+            $facts.sentinelHunting = & $one @('HuntingQueries', 'Bookmarks') { [int](Get-PostureValue $_ 'HuntingQueries') -ge 1 -or [int](Get-PostureValue $_ 'Bookmarks') -ge 1 }
             # AZ-048 and AZ-049: every workspace has a workbook, and a data collection rule that sends to it.
-            & $every 'sentinelWithoutWorkbook' @('Workbooks') { [int]$_.Workbooks -ge 1 } { 'no workbook' }
-            & $every 'sentinelWithoutCollectionRule' @('CollectionRules') { [int]$_.CollectionRules -ge 1 } { 'no data collection rule sends to it' }
+            & $every 'sentinelWithoutWorkbook' @('Workbooks') { [int](Get-PostureValue $_ 'Workbooks') -ge 1 } { 'no workbook' }
+            & $every 'sentinelWithoutCollectionRule' @('CollectionRules') { [int](Get-PostureValue $_ 'CollectionRules') -ge 1 } { 'no data collection rule sends to it' }
             # AZ-050: the tables detection reads are on the Analytics plan.
-            & $every 'sentinelOffPlanTables' @('TablePlans') { @((& $pairs $_.TablePlans).get_Values() | Where-Object { $_ -ne 'Analytics' }).Count -eq 0 } { $plans = & $pairs $_.TablePlans; @($plans.get_Keys() | Where-Object { $plans[$_] -ne 'Analytics' } | ForEach-Object { "$_ on $($plans[$_])" }) -join ', ' }
-            $unread = @($sw | Where-Object { [string]$_.NotRead })
-            if ($unread.Count -gt 0) { foreach ($id in $sentinelChecks) { $notes[$id] = "Not everything could be read in $($unread.Count) of $($sw.Count) workspace(s): $(@($unread | ForEach-Object { "$([string]$_.Workspace) ($([string]$_.NotRead))" }) -join '; ')." } }
+            & $every 'sentinelOffPlanTables' @('TablePlans') { @((& $pairs (Get-PostureValue $_ 'TablePlans')).get_Values() | Where-Object { $_ -ne 'Analytics' }).Count -eq 0 } { $plans = & $pairs (Get-PostureValue $_ 'TablePlans'); @($plans.get_Keys() | Where-Object { $plans[$_] -ne 'Analytics' } | ForEach-Object { "$_ on $($plans[$_])" }) -join ', ' }
+            $unread = @($sw | Where-Object { [string](Get-PostureValue $_ 'NotRead') })
+            if ($unread.Count -gt 0) { foreach ($id in $sentinelChecks) { $notes[$id] = "Not everything could be read in $($unread.Count) of $($sw.Count) workspace(s): $(@($unread | ForEach-Object { "$([string](Get-PostureValue $_ 'Workspace')) ($([string](Get-PostureValue $_ 'NotRead')))" }) -join '; ')." } }
+            # The first 50 workspaces are read. Beyond them, a check that asks for one workspace answers when one of
+            # those read has it, and one that asks it of every workspace when one of those read lacks it.
+            $swCover = & $coverage $sw 'az-22-sentinel-settings-summary' 50 'Sentinel workspaces'
+            $answered = [ordered]@{
+                'AZ-039' = ($facts.sentinelDetectionRules -eq $true); 'AZ-040' = ($facts.sentinelAutomationRule -eq $true); 'AZ-041' = ($facts.sentinelPlaybooksOff -ge 1)
+                'AZ-042' = ($facts.sentinelWithoutUeba -ge 1); 'AZ-043' = ($facts.sentinelThreatIntel -eq $true); 'AZ-044' = ($facts.sentinelHealthLogs -eq $true)
+                'AZ-045' = ($facts.sentinelShortRetention -ge 1); 'AZ-046' = ($facts.sentinelWatchlist -eq $true); 'AZ-047' = ($facts.sentinelHunting -eq $true)
+                'AZ-048' = ($facts.sentinelWithoutWorkbook -ge 1); 'AZ-049' = ($facts.sentinelWithoutCollectionRule -ge 1); 'AZ-050' = ($facts.sentinelOffPlanTables -ge 1)
+            }
+            foreach ($id in $sentinelChecks) { & $onCoverage $id $swCover ([bool]$answered[$id]) }
         }
     }
 
@@ -494,9 +575,9 @@ function Get-PostureAzureFact {
     else {
         $weakDs = @(& $rows $ds | ForEach-Object {
                 $x = $_; $why = @(@(@('NTLMv1', 'NtlmV1'), @('TLS 1.0', 'TlsV1'), @('Kerberos RC4', 'KerberosRc4Encryption'), @('NTLM password sync', 'SyncNtlmPasswords')) | Where-Object { [string](& $v $x $_[1]) -eq 'Enabled' } | ForEach-Object { $_[0] })
-                if ($why.Count) { [ordered]@{ name = [string]$x.Name; detail = "$($why -join ', ') on" } }
+                if ($why.Count) { [ordered]@{ name = [string](Get-PostureValue $x 'Name'); detail = "$($why -join ', ') on" } }
             })
-        $facts.entraDomainServicesWeak = $weakDs.Count
+        $facts.entraDomainServicesWeak = $(if (Test-PostureRowValue @(& $rows $ds) 'NtlmV1', 'TlsV1', 'KerberosRc4Encryption', 'SyncNtlmPasswords') { $weakDs.Count } else { $null })
         if (@(& $rows $ds).Count -eq 0) { $notEvaluated['AZ-028'] = 'No Entra Domain Services in the subscriptions.' }
         $affected.entraDomainServicesWeak = @($weakDs)
     }
@@ -509,9 +590,12 @@ function Get-PostureAzureFact {
     else {
         $evaluated = [long](@(& $rows $compliance | ForEach-Object { [long](& $v $_ 'Resources') } | Measure-Object -Sum).Sum)
         $breaking = [long](@(& $rows $compliance | ForEach-Object { [long](& $v $_ 'NonCompliant') } | Measure-Object -Sum).Sum)
+        # A row that does not say how many resources were evaluated, or how many break a policy, has no answer.
+        if (-not (Test-PostureRowValue @(& $rows $compliance) 'Resources', 'NonCompliant')) { $evaluated = 0; $breaking = 0; $notEvaluated['AZ-029'] = 'A row of az-03-policy-compliance.json does not say how many resources were evaluated, or how many are not compliant.' }
         $facts.policyEvaluatedResources = $evaluated
         $facts.policyNonCompliantResources = $breaking
-        if ($evaluated -eq 0) { $notEvaluated['AZ-029'] = 'Azure Policy has evaluated no resources in the subscriptions that were read: nothing is assigned, or the first evaluation has not run.' }
+        if ($notEvaluated.ContainsKey('AZ-029')) { $facts.policyNonCompliantResources = $null }
+        elseif ($evaluated -eq 0) { $notEvaluated['AZ-029'] = 'Azure Policy has evaluated no resources in the subscriptions that were read: nothing is assigned, or the first evaluation has not run.' }
         else {
             $facts.policyCompliancePct = [Math]::Round(100.0 * ($evaluated - $breaking) / $evaluated, 1)
             $names = @{}; foreach ($a in @(& $rows (& $load 'az-03-policy-assignments'))) { $names[([string](& $v $a 'Id')).ToLowerInvariant()] = [string](& $v $a 'DisplayName') }

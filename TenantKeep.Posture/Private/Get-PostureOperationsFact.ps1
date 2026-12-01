@@ -81,7 +81,7 @@ function Get-PostureOperationsFact {
         }
         else {
             $facts.m365BackupEnabled = $(if ($backupStatus) { $backupStatus -eq 'enabled' } else { $null })
-            $facts.m365BackupWorkloadsProtected = @('SharePointPolicies', 'OneDrivePolicies', 'ExchangePolicies' | Where-Object { [int](& $v $mb $_) -gt 0 }).Count
+            $facts.m365BackupWorkloadsProtected = $(if (Test-PostureRowValue $mb 'SharePointPolicies', 'OneDrivePolicies', 'ExchangePolicies') { @('SharePointPolicies', 'OneDrivePolicies', 'ExchangePolicies' | Where-Object { [int](& $v $mb $_) -gt 0 }).Count } else { $null })
         }
     }
 
@@ -89,14 +89,18 @@ function Get-PostureOperationsFact {
     $ss = & $load 'def-06-secure-score'
     if ($null -eq $ss -or (& $v $ss 'Present') -ne $true) { $notEvaluated['OP-005'] = 'def-06-secure-score.json was not collected (Invoke-PostureCollection -Collector Defender; needs SecurityEvents.Read.All).' }
     else {
-        $facts.secureScore = [double](& $v $ss 'CurrentScore'); $facts.secureScoreMax = [double](& $v $ss 'MaxScore')
-        $facts.secureScorePct = $(if ($facts.secureScoreMax -gt 0) { [Math]::Round(100.0 * $facts.secureScore / $facts.secureScoreMax, 1) } else { $null })
-        $avg = @(& $rows (& $v $ss 'AverageComparativeScores') | Where-Object { [string]$_.Basis -eq 'AllTenants' } | Select-Object -First 1)
-        $facts.secureScoreAllTenantsAverage = $(if ($avg.Count -gt 0) { [double]$avg[0].AverageScore } else { $null })
+        $facts.secureScore = Get-PostureNumber $ss 'CurrentScore'; $facts.secureScoreMax = Get-PostureNumber $ss 'MaxScore'
+        $facts.secureScorePct = $(if ($null -ne $facts.secureScore -and $facts.secureScoreMax -gt 0) { [Math]::Round(100.0 * $facts.secureScore / $facts.secureScoreMax, 1) } else { $null })
+        # An average that does not say what it averages could be the one asked for.
+        $averages = @(& $rows (& $v $ss 'AverageComparativeScores'))
+        $avg = @($averages | Where-Object { [string](Get-PostureValue $_ 'Basis') -eq 'AllTenants' } | Select-Object -First 1)
+        $facts.secureScoreAllTenantsAverage = $(if ($avg.Count -gt 0) { Get-PostureNumber $avg[0] 'AverageScore' } else { $null })
         # Microsoft's comparative averages read as a percentage of the maximum (54.04 against a score of 1,033 of
         # 1,226 points on a live tenant), so the tenant's percentage is what compares (verify against Graph docs).
-        $facts.secureScoreAtOrAboveAverage = [bool]($null -ne $facts.secureScoreAllTenantsAverage -and $null -ne $facts.secureScorePct -and $facts.secureScorePct -ge $facts.secureScoreAllTenantsAverage)
-        if ($null -eq $facts.secureScoreAllTenantsAverage) { $notEvaluated['OP-005'] = 'Secure Score carries no all-tenant comparative average.' }
+        $facts.secureScoreAtOrAboveAverage = $(if ($null -ne $facts.secureScoreAllTenantsAverage -and $null -ne $facts.secureScorePct) { $facts.secureScorePct -ge $facts.secureScoreAllTenantsAverage } else { $null })
+        if ($null -eq $facts.secureScorePct) { $notEvaluated['OP-005'] = 'def-06-secure-score.json does not carry the score and its maximum.' }
+        elseif ($null -eq $facts.secureScoreAllTenantsAverage -and -not (Test-PostureRowValue $averages 'Basis')) { $notEvaluated['OP-005'] = 'A comparative average in def-06-secure-score.json does not say what it averages.' }
+        elseif ($null -eq $facts.secureScoreAllTenantsAverage) { $notEvaluated['OP-005'] = 'Secure Score carries no all-tenant comparative average.' }
     }
 
     # Secure Score over the days Microsoft keeps (OP-009): how far the score has fallen from its highest point in
@@ -123,9 +127,11 @@ function Get-PostureOperationsFact {
     else {
         $allSubs = @(& $rows $subs | Where-Object { [string](& $v $_ 'Status') -ne 'Deleted' })
         $pastTerm = @($allSubs | Where-Object { [string](& $v $_ 'Status') -in 'Warning', 'Suspended', 'LockedOut' })
-        $facts.subscriptions = $allSubs.Count
-        $facts.trialSubscriptions = @($allSubs | Where-Object { (& $v $_ 'IsTrial') -eq $true -and [string](& $v $_ 'Status') -eq 'Enabled' }).Count
-        $facts.subscriptionsPastTerm = $pastTerm.Count
+        # A subscription that does not say its state could be past its term.
+        $stated = Test-PostureRowValue @(& $rows $subs) 'Status'
+        $facts.subscriptions = $(if ($stated) { $allSubs.Count } else { $null })
+        $facts.trialSubscriptions = $(if ($stated -and (Test-PostureRowValue $allSubs 'IsTrial')) { @($allSubs | Where-Object { (& $v $_ 'IsTrial') -eq $true -and [string](& $v $_ 'Status') -eq 'Enabled' }).Count } else { $null })
+        $facts.subscriptionsPastTerm = $(if ($stated) { $pastTerm.Count } else { $null })
         $stateWords = @{ Warning = 'in its grace period'; Suspended = 'suspended'; LockedOut = 'locked out' }
         $affected.subscriptionsPastTerm = @($pastTerm | ForEach-Object {
                 $next = ConvertTo-PostureUtcDateTime (& $v $_ 'NextLifecycleDateTime')
@@ -138,13 +144,13 @@ function Get-PostureOperationsFact {
     $add = { param([string] $Kind, [string] $Name, $When) $d = ConvertTo-PostureUtcDateTime $When; if ($d) { $calendar.Add([ordered]@{ kind = $Kind; name = $Name; expiresUtc = $d.ToString('o'); days = [int][Math]::Floor(($d - $AsOf).TotalDays) }) } }
     $sources = 0
     $apps = & $load '10-app-registrations'
-    if ($null -ne $apps) { $sources++; foreach ($a in @(& $rows $apps)) { & $add 'Application credential' ([string]$a.DisplayName) $a.EarliestExpiry } }
+    if ($null -ne $apps) { $sources++; foreach ($a in @(& $rows $apps)) { & $add 'Application credential' ([string](Get-PostureValue $a 'DisplayName')) (Get-PostureValue $a 'EarliestExpiry') } }
     $sps = & $load '10-service-principals'
-    if ($null -ne $sps) { $sources++; foreach ($s in @(& $rows $sps | Where-Object { $_.SamlCertExpiry -and [string]$_.PreferredSingleSignOnMode -eq 'saml' })) { & $add 'SAML signing certificate' ([string]$s.DisplayName) $s.SamlCertExpiry } }
+    if ($null -ne $sps) { $sources++; foreach ($s in @(& $rows $sps | Where-Object { (Get-PostureValue $_ 'SamlCertExpiry') -and [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' })) { & $add 'SAML signing certificate' ([string](Get-PostureValue $s 'DisplayName')) (Get-PostureValue $s 'SamlCertExpiry') } }
     $apns = & $load '09-apple-push-cert'
     if ($null -ne $apns) { $sources++; if ((& $v $apns 'Present') -eq $true) { & $add 'Apple push certificate' ([string](& $v $apns 'AppleIdentifier')) (& $v $apns 'ExpirationDateTime') } }
     $vpp = & $load '09-apple-vpp-tokens'
-    if ($null -ne $vpp) { $sources++; foreach ($x in @(& $rows $vpp)) { & $add 'Apple VPP token' ([string]$x.OrganizationName) $x.ExpirationDateTime } }
+    if ($null -ne $vpp) { $sources++; foreach ($x in @(& $rows $vpp)) { & $add 'Apple VPP token' ([string](Get-PostureValue $x 'OrganizationName')) (Get-PostureValue $x 'ExpirationDateTime') } }
     $ade = & $load '09-apple-ade-tokens'
     if ($null -ne $ade) { $sources++; foreach ($x in @(& $rows $ade)) { & $add 'Apple ADE token' ([string](& $v $x 'TokenName')) (& $v $x 'TokenExpirationDateTime') } }
     # A trial ends on its date, and a subscription in its grace period is suspended on its date. A paid
@@ -192,7 +198,9 @@ function Get-PostureOperationsFact {
                 $by = ConvertTo-PostureUtcDateTime (& $v $_ 'ActionRequiredByDateTime')
                 if ($by) { $days = [int][Math]::Floor(($by - $AsOf).TotalDays); if ($days -ge 0 -and $days -le [int]$t.messageCenterWarningDays) { [ordered]@{ name = "$([string](& $v $_ 'Id')): $([string](& $v $_ 'Title'))"; detail = "act by $($by.ToString('yyyy-MM-dd')), in $days day(s)$(if ([string](& $v $_ 'Services')) { "; $(([string](& $v $_ 'Services')) -replace ';', ', ')" })"; days = $days } } }
             } | Sort-Object { $_.days })
-        $facts.messageCenterActionsDue = $due.Count
+        # A post with no date to act by asks for nothing by a day: Graph leaves actionRequiredByDateTime empty then.
+        # A post that does not carry the property at all cannot say.
+        $facts.messageCenterActionsDue = $(if (Test-PostureRowPresent @(& $rows $posts) 'ActionRequiredByDateTime') { $due.Count } else { $null })
         $affected.messageCenterActionsDue = @($due | ForEach-Object { [ordered]@{ name = $_.name; detail = $_.detail } })
     }
 
@@ -209,7 +217,8 @@ function Get-PostureOperationsFact {
     else {
         $services = @(& $rows $health)
         $facts.entraConnectHealthServices = $services.Count
-        $facts.entraConnectHealthActiveAlerts = @($services | ForEach-Object { [int]$(if ($null -ne $_.ActiveAlerts) { $_.ActiveAlerts } else { 0 }) } | Measure-Object -Sum).Sum
+        # The collector writes ActiveAlerts empty for a service whose alerts it found none of; not there is unknown.
+        $facts.entraConnectHealthActiveAlerts = $(if (Test-PostureRowPresent $services 'ActiveAlerts') { [int](@($services | ForEach-Object { [int]$(if ($null -ne (Get-PostureValue $_ 'ActiveAlerts')) { (Get-PostureValue $_ 'ActiveAlerts') } else { 0 }) }) | Measure-Object -Sum).Sum } else { $null })
         $facts.entraConnectHealthEnabled = $services.Count -gt 0
     }
 

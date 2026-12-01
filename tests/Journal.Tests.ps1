@@ -125,12 +125,87 @@ Describe 'A file left from an earlier attempt' {
         }
     }
 
+    It 'names the file a step wrote and then failed as read in part, with the step''s own message, and only that one' {
+        InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Run } {
+            param($F)
+            $partial = @(Get-PosturePartialEvidence -Folder $F)
+            @($partial | ForEach-Object { $_.name }) | Should -Be @('p') -Because 'e is stale, u was written by a step that finished'
+            $partial[0].step | Should -Be 'Partial later'
+            $partial[0].collector | Should -Be 'Test'
+            $partial[0].why | Should -Be 'one subscription refused'
+        }
+    }
+
+    It 'still names it as read in part when the step is later skipped because the sign-in ended' {
+        # A resume reaches the step after the sign-in ended: it is not attempted, so what it wrote and failed stands.
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
+            param($Root)
+            $f = Join-Path $Root 'partial-then-skipped'; New-Item -ItemType Directory -Path $f | Out-Null
+            $script:PostureJournalFolder = $f; $script:PostureCurrentCollector = 'Test'
+            try {
+                $null = Invoke-PostureStep -Label 'Partial later' -Folder $f -Script { $null = Write-PostureEvidence -Folder $f -Name 'p' -InputObject @(@{ attempt = 1 }) -AsArray -Quiet; throw 'one subscription refused' } -WarningAction SilentlyContinue
+                $script:PostureSessionEnded['main'] = @{ utc = [datetime]::UtcNow; reason = 'the test ended it' }
+                $null = Invoke-PostureStep -Label 'Partial later' -Folder $f -Script { throw 'not run: the sign-in had ended' }
+            }
+            finally { $script:PostureSessionEnded.Remove('main'); $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+            (Get-PostureJournalState -Folder $f).steps['Test|Partial later'].state | Should -Be 'skipped'
+            $partial = @(Get-PosturePartialEvidence -Folder $f)
+            @($partial | ForEach-Object { $_.name }) | Should -Be @('p')
+            $partial[0].why | Should -Be 'one subscription refused'
+            @(Get-PostureStaleEvidence -Folder $f) | Should -BeNullOrEmpty -Because 'the skip was no attempt, so the file is this run''s'
+        }
+    }
+
     It 'is nothing at all in a folder with no journal' {
         InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
             param($Root)
             $f = Join-Path $Root 'nojournal'; New-Item -ItemType Directory -Path $f | Out-Null
             @(Get-PostureStaleEvidence -Folder $f).Count | Should -Be 0
+            @(Get-PosturePartialEvidence -Folder $f).Count | Should -Be 0
             (Get-PostureJournalState -Folder $f).present | Should -BeFalse
+        }
+    }
+}
+
+Describe 'A step that reads what an earlier step returned' {
+    It 'is not attempted when that step failed, says so in the journal, and leaves an earlier attempt''s file unread' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
+            param($Root)
+            $f = Join-Path $Root 'depends'; New-Item -ItemType Directory -Path $f | Out-Null
+            $script:PostureJournalFolder = $f; $script:PostureCurrentCollector = 'Azure'
+            $needs = @{ 'List' = 'the list was not read' }
+            try {
+                # First attempt: the list is read and the step that reads it writes its file.
+                $list = @(Invoke-PostureStep -Label 'List' -Folder $f -Script { @('a', 'b') })
+                $null = Invoke-PostureStep -Label 'Per item' -Folder $f -DependsOn $needs -Script { $null = Write-PostureEvidence -Folder $f -Name 'per-item' -InputObject @($list) -AsArray -Quiet }
+                (Get-PostureJournalState -Folder $f).steps['Azure|Per item'].state | Should -Be 'done'
+                # Second attempt: the list is refused. Run over nothing, the next step would write an empty file.
+                $list = @(Invoke-PostureStep -Label 'List' -Folder $f -Script { throw 'Authorization_RequestDenied: Insufficient privileges' } -WarningAction SilentlyContinue)
+                $ran = @{ n = 0 }
+                $null = Invoke-PostureStep -Label 'Per item' -Folder $f -DependsOn $needs -Script { $ran.n++; $null = Write-PostureEvidence -Folder $f -Name 'per-item' -InputObject @($list) -AsArray -Quiet }
+                $ran.n | Should -Be 0 -Because 'the step is not run'
+            }
+            finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+            $step = (Get-PostureJournalState -Folder $f).steps['Azure|Per item']
+            $step.state | Should -Be 'skipped'
+            $step.cause | Should -Be 'dependency'
+            $step.message | Should -Be 'Not attempted: the list was not read.'
+            @(Get-PostureStaleEvidence -Folder $f) | Should -Be @('per-item') -Because 'the file is the first attempt''s, and this attempt did not write it'
+            @(Get-Content -LiteralPath (Join-Path $f 'errors.txt')) | Should -Be @('List :: Authorization_RequestDenied: Insufficient privileges') -Because 'the step that failed is the one to grant or collect again'
+        }
+    }
+
+    It 'runs when the step it reads from finished, and when a step names no dependency it runs as before' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
+            param($Root)
+            $f = Join-Path $Root 'depends-ok'; New-Item -ItemType Directory -Path $f | Out-Null
+            $script:PostureCurrentCollector = 'Azure'
+            try {
+                $null = Invoke-PostureStep -Label 'List' -Folder $f -Script { 1 }
+                Invoke-PostureStep -Label 'Per item' -Folder $f -DependsOn @{ 'List' = 'the list was not read' } -Script { 'ran' } | Should -Be 'ran'
+                Invoke-PostureStep -Label 'Other' -Folder $f -DependsOn @{ 'Never run' = 'that was not read' } -Script { 'ran' } | Should -BeNullOrEmpty -Because 'a step that never ran did not finish'
+            }
+            finally { $script:PostureCurrentCollector = $null }
         }
     }
 }

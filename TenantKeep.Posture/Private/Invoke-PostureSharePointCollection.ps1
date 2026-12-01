@@ -24,6 +24,11 @@ function Invoke-PostureSharePointCollection {
     $saveOne = { param($Data, [string] $Name) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data)) }
     $pnp = { param([string] $Name, [hashtable] $Params = @{}) @(Invoke-PosturePnpCommand -Name $Name -Parameters $Params) }
     $prop = { param($o, [string] $n) if ($o.PSObject.Properties[$n]) { $o.$n } else { $null } }
+    # A property some versions of PnP.PowerShell do not have: left out of the JSON row when the site object does not
+    # have it, never written empty (Get-PostureReturnedValue); in the CSV its cell is empty, which the readers take
+    # for no value. -Then turns one that is there into what the row holds.
+    $given = { param($o, [string] $n, [scriptblock] $Then) if ($o.PSObject.Properties[$n]) { if ($Then) { & $Then $o.$n } else { $o.$n } } else { $script:PostureNotReturned } }
+    $asText = { param($x) [string]$x }
     $groupId = { param($o) $g = [string](& $prop $o 'GroupId'); if ($g -and $g -ne [guid]::Empty.ToString()) { $g } else { '' } }
 
     Invoke-PostureStep -Label 'SharePoint tenant settings' -Folder $Folder -Script {
@@ -62,14 +67,15 @@ function Invoke-PostureSharePointCollection {
                     if (-not $site) { return }
                     $row = [ordered]@{
                         Url = [string]$site.Url; Title = [string]$site.Title; Template = [string]$site.Template; SharingCapability = [string]$site.SharingCapability; StorageUsageCurrent = $site.StorageUsageCurrent
-                        LastContentModifiedDate = $site.LastContentModifiedDate; Owner = [string]$site.Owner; OwnerEmail = [string](& $prop $site 'OwnerEmail'); OwnerLoginName = [string](& $prop $site 'OwnerLoginName'); OwnerName = [string](& $prop $site 'OwnerName')
+                        LastContentModifiedDate = $site.LastContentModifiedDate; Owner = [string]$site.Owner; OwnerEmail = (& $given $site 'OwnerEmail' $asText); OwnerLoginName = (& $given $site 'OwnerLoginName' $asText); OwnerName = (& $given $site 'OwnerName' $asText)
                         GroupId = (& $groupId $site); SensitivityLabel = [string]$site.SensitivityLabel; LockState = [string]$site.LockState
-                        RestrictedAccessControl = $site.RestrictedAccessControl; RestrictContentOrgWideSearch = (& $prop $site 'RestrictContentOrgWideSearch'); DenyAddAndCustomizePages = [string]$site.DenyAddAndCustomizePages; IsOneDrive = ([string]$site.Template -like 'SPSPERS*')
+                        RestrictedAccessControl = $site.RestrictedAccessControl; RestrictContentOrgWideSearch = (& $given $site 'RestrictContentOrgWideSearch'); DenyAddAndCustomizePages = [string]$site.DenyAddAndCustomizePages; IsOneDrive = ([string]$site.Template -like 'SPSPERS*')
                         IsSystem = ([string]$site.Template -match '^(SRCHCEN|SPSMSITEHOST|APPCATALOG|POINTPUBLISHINGHUB|POINTPUBLISHINGTOPIC|EDISC|REDIRECTSITE|TEAMCHANNEL|SPSPERS|BDR|OFFILE|STS#-1)')
                     }
                     # Ownerless: a site that is not group-connected (the group's owners decide those), not a system site, and
                     # reports no owner in any of the four owner properties. (verify) which of the four Get-PnPTenantSite fills for modern sites.
-                    $row.Ownerless = (-not $row.IsOneDrive -and -not $row.IsSystem -and -not $row.GroupId -and -not ($row.Owner -or $row.OwnerEmail -or $row.OwnerLoginName -or $row.OwnerName))
+                    # Read back through Get-PostureValue: an owner field the site object does not have is no owner, as before.
+                    $row.Ownerless = (-not $row.IsOneDrive -and -not $row.IsSystem -and -not $row.GroupId -and -not ($row.Owner -or (Get-PostureValue $row 'OwnerEmail') -or (Get-PostureValue $row 'OwnerLoginName') -or (Get-PostureValue $row 'OwnerName')))
                     Add-PostureEvidenceRow -Stream $stream -Row $row
                     $sum.Total++
                     if ($row.IsOneDrive) { $sum.OneDrives = 1 + [int]$sum.OneDrives; return }

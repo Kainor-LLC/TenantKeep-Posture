@@ -28,7 +28,7 @@ function Initialize-CollectionFixture {
         @{ Id = 'g2'; UserPrincipalName = 'new_guest#EXT#@contoso.example'; DisplayName = 'New Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = '2026-10-10T00:00:00Z' }
         @{ Id = 'g3'; UserPrincipalName = 'never_guest#EXT#@contoso.example'; DisplayName = 'Never Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = $null }
     )
-    & $w '06-users-summary' @{ Total = 7; Members = 4; Guests = 3; SignInActivityAvailable = $true; StaleDays = 90 }
+    & $w '06-users-summary' @{ Total = 7; Members = 4; Guests = 3; EnabledInactiveMembers = 0; SignInActivityAvailable = $true; StaleDays = 90 }
     & $w '02-authorization-policy' @{ id = 'authorizationPolicy'; defaultUserRolePermissions = @{ permissionGrantPoliciesAssigned = @('ManagePermissionGrantsForSelf.microsoft-user-default-legacy') } }
     & $w '02-admin-consent-request-policy' @{ isEnabled = $false; reviewers = @() }
     & $w '02-cross-tenant-access-defaults' @{ b2bCollaborationInbound = @{ usersAndGroups = @{ accessType = 'allowed'; targets = @(@{ target = 'AllUsers'; targetType = 'user' }) }; applications = @{ accessType = 'allowed'; targets = @(@{ target = 'AllApplications'; targetType = 'application' }) } }; inboundTrust = @{ isMfaAccepted = $false } }

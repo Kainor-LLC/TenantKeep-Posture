@@ -101,10 +101,10 @@ Describe 'The Power BI and Power Platform collectors' {
             $script:Sent.Add([pscustomobject]@{ Service = $Service; Method = $Method; Uri = $Uri })
             if ($env:TKP_TEST_POWERBI -eq 'unlicensed' -and $Service -eq 'powerbi') { throw 'Power BI answered 401 to GET v1/admin/tenantsettings: UserNotLicensed: User is not licensed' }
             switch -Regex ($Uri) {
-                'continuationToken=page2' { return @{ value = @(@{ settingName = 'RScriptVisual'; title = 'R and Python'; enabled = $true; canSpecifySecurityGroups = $false; tenantSettingGroup = 'R and Python visuals settings' }) } }
+                'continuationToken=page2' { return @{ value = @(@{ settingName = 'RScriptVisual'; title = 'R and Python'; enabled = $true; canSpecifySecurityGroups = $false }) } }
                 '/v1/admin/tenantsettings$' { return @{ value = @(@{ settingName = 'PublishToWeb'; title = 'Publish to web'; enabled = $true; canSpecifySecurityGroups = $true; tenantSettingGroup = 'Export and sharing settings'; enabledSecurityGroups = @(@{ graphId = '1'; name = 'SG-Publishers' }) }); continuationUri = 'https://api.fabric.microsoft.com/v1/admin/tenantsettings?continuationToken=page2' } }
                 'listTenantSettings' { return @{ disableEnvironmentCreationByNonAdminUsers = $true; powerPlatform = @{ powerApps = @{ disableShareWithEveryone = $false } } } }
-                'scopes/admin/environments' { return @{ value = @(@{ name = 'Default-1'; location = 'unitedstates'; properties = @{ displayName = 'Contoso (default)'; isDefault = $true; environmentSku = 'Default'; createdTime = '2024-01-02T03:04:05Z' } }) } }
+                'scopes/admin/environments' { return @{ value = @(@{ name = 'Default-1'; location = 'unitedstates'; properties = @{ displayName = 'Contoso (default)'; isDefault = $true; environmentSku = 'Default'; createdTime = '2024-01-02T03:04:05Z' } }, @{ name = 'Dev-2'; properties = @{ displayName = 'Developers'; isDefault = $false } }) } }
                 'scopes/admin/apiPolicies' { return @{ value = @(@{ name = 'p-all'; properties = @{ displayName = 'Everything'; definition = @{ constraints = @{} } } }, @{ name = 'p-only'; properties = @{ displayName = 'Named'; definition = @{ constraints = @{ environmentFilter1 = @{ parameters = @{ filterType = 'include'; environments = @(@{ name = 'Default-1' }) } } } } } }) } }
                 'tenantIsolationPolicy' { return @{ properties = @{ tenantId = 't'; isDisabled = $false; allowedTenants = @(@{ tenantId = 'other-1' }, @{ tenantId = 'other-2' }) } } }
                 default { throw "No answer in the test for $Uri" }
@@ -142,6 +142,20 @@ Describe 'The Power BI and Power Platform collectors' {
         @($rows.SettingName) | Should -Be @('PublishToWeb', 'RScriptVisual') -Because 'the second page is followed'
         $rows[0].EnabledSecurityGroups | Should -Be @('SG-Publishers')
         $rows[0].Enabled | Should -BeTrue
+    }
+
+    It 'leaves out of a row what Power BI and Power Platform did not return' {
+        # The R and Python setting came without its group, and the Developers environment without a location, a SKU
+        # or a creation date: the rows do not say them, rather than say them empty.
+        $folder = & $script:NewFolder
+        $null = InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder } { Invoke-PosturePowerBICollection -Folder $Folder; Invoke-PosturePowerPlatformCollection -Folder $Folder -TenantId '33333333-3333-3333-3333-333333333333' }
+        $settings = @(& $script:Read $folder 'pbi-01-tenant-settings')
+        $settings[1].Contains('Group') | Should -BeFalse
+        $settings[0]['Group'] | Should -Be 'Export and sharing settings'
+        $dev = @(& $script:Read $folder 'pp-02-environments')[1]
+        $dev['Name'] | Should -Be 'Dev-2'
+        $dev['IsDefault'] | Should -BeFalse
+        foreach ($p in 'Location', 'Sku', 'CreatedTime') { $dev.Contains($p) | Should -BeFalse -Because "$p was not returned" }
     }
 
     It 'says in plain words that the account needs a Power BI or Fabric licence' {

@@ -24,11 +24,15 @@ function Import-PostureCaSnapshot {
         throw "Not a CA snapshot folder (missing $($missing -join '.json, ').json): $folder"
     }
 
+    # Through the evidence reader, as every fact provider reads: one parse per file and evaluation, and a property
+    # contract test (tests/PropertyContract.Tests.ps1) that sees the snapshot as it sees the rest. An empty file is
+    # nothing, as before.
     $read = {
         param([string] $Name)
-        $text = Get-Content -LiteralPath (Join-Path $folder "$Name.json") -Raw
-        if ([string]::IsNullOrWhiteSpace($text)) { return $null }
-        ConvertFrom-Json -InputObject $text -AsHashtable -Depth 30
+        $parsed = Read-PostureEvidenceFile -Folder $folder -Name $Name
+        if ($null -eq $parsed -or ($parsed -is [array] -and $parsed.Count -eq 0)) { return $null }
+        # A list goes out a row at a time, as ConvertFrom-Json sent it.
+        return $parsed
     }
 
     $metadata = & $read 'metadata'
@@ -37,13 +41,13 @@ function Import-PostureCaSnapshot {
     }
 
     $groupScope = @{}
-    foreach ($g in @(& $read 'group-scope')) { if ($g) { $groupScope[[string]$g.groupId] = $g } }
+    foreach ($g in @(& $read 'group-scope')) { if ($g) { $groupScope[[string](Get-PostureValue $g 'groupId')] = $g } }
 
     $errorsPath = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
     $errors = if (Test-Path -LiteralPath $errorsPath) { @(Get-Content -LiteralPath $errorsPath) } else { @() }
 
     $resolved = & $read 'resolved-names'
-    if ($null -eq $resolved) { $resolved = @{} }
+    if ($resolved -isnot [System.Collections.IDictionary]) { $resolved = @{} }
 
     return [ordered]@{
         Path           = $folder

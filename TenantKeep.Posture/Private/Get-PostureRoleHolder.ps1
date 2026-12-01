@@ -19,7 +19,9 @@ function Get-PostureRoleHolder {
     .OUTPUTS
         Hashtable: available (false when no role file is in the folder), source ('holders' or 'assignments'),
         people (ordered, by user principal name in lower case: upn, id, name, synced, enabled, roles = list of role,
-        held, assignmentType, groupId, groupName, membership), upns (a case-insensitive set of the names), unread
+        held, assignmentType, groupId, groupName, membership), upns (a case-insensitive set of the names), incomplete
+        (how many rows of 04-role-holders lack the holder, the role or how it is held; Get-PostureRoleHolderGap
+        names them), unread
         (one entry per group whose people are not all known: name, missing = 'members' or 'eligible', roles = list
         of role and assignmentType), servicePrincipals and groups (the assignment rows of those principal types).
     #>
@@ -32,10 +34,15 @@ function Get-PostureRoleHolder {
     $ErrorActionPreference = 'Stop'
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
+    # Whether an account is synced from on-premises AD: Graph's onPremisesSyncEnabled is "null if this object has never
+    # been synced from an on-premises directory (default)", so there and null is false. Not there at all is unknown.
+    $synced = { param($Row, [string] $Name) if (Test-PostureValuePresent $Row $Name) { (& $v $Row $Name) -eq $true } else { $null } }
     $out = @{
         available = $false; source = $null
         people = [ordered]@{}; upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         unread = @(); servicePrincipals = @(); groups = @()
+        # Rows of 04-role-holders that do not say who holds which role, or how: who they are is unknown.
+        incomplete = 0
     }
     $add = {
         param([string] $Upn, [string] $Id, [string] $Name, $Synced, $Enabled, [hashtable] $Role)
@@ -68,7 +75,8 @@ function Get-PostureRoleHolder {
     if ($null -ne $holders) {
         $out.source = 'holders'
         foreach ($h in @(& $rows $holders)) {
-            & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $v $h 'Synced') (& $v $h 'AccountEnabled') @{
+            if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType')) { $out.incomplete++; continue }
+            & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $synced $h 'Synced') (& $v $h 'AccountEnabled') @{
                 role = [string](& $v $h 'Role'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType')
                 groupId = [string](& $v $h 'GroupId'); groupName = [string](& $v $h 'GroupName'); membership = [string](& $v $h 'Membership')
             }
@@ -87,7 +95,7 @@ function Get-PostureRoleHolder {
         # A row with a sign-in name is a person, whether or not it says so (older rows carry no PrincipalType).
         if ([string](& $v $a 'PrincipalType') -notin 'user', '' -or -not (& $v $a 'PrincipalUpn')) { continue }
         $type = [string](& $v $a 'AssignmentType')
-        & $add ([string](& $v $a 'PrincipalUpn')) ([string](& $v $a 'PrincipalId')) ([string](& $v $a 'PrincipalName')) (& $v $a 'PrincipalSynced') $null @{
+        & $add ([string](& $v $a 'PrincipalUpn')) ([string](& $v $a 'PrincipalId')) ([string](& $v $a 'PrincipalName')) (& $synced $a 'PrincipalSynced') $null @{
             role = [string](& $v $a 'Role'); held = $(if ($type -eq 'Eligible') { 'Eligible' } else { 'Direct' }); assignmentType = $type; groupId = ''; groupName = ''; membership = ''
         }
     }
@@ -122,7 +130,8 @@ function Get-PostureRoleHolderGap {
             # A group the summary names with no assignment row beside it still counts when no role is asked for.
             if ($roles.Count -gt 0 -or ($Role.Count -eq 0 -and -not $Standing -and @($u.roles).Count -eq 0)) { $u }
         })
-    if ($relevant.Count -eq 0) { return $null }
+    $incomplete = $(if ($Holder.Contains('incomplete')) { [int]$Holder['incomplete'] } else { 0 })
+    if ($relevant.Count -eq 0 -and $incomplete -eq 0) { return $null }
     $what = $(if ($Role.Count -eq 1) { $Role[0] } else { 'a role' })
     $names = { param($list) $n = @($list | ForEach-Object { [string]$_.name }); "$(@($n | Select-Object -First 5) -join ', ')$(if ($n.Count -gt 5) { " and $($n.Count - 5) more" })" }
     $members = @($relevant | Where-Object { $_.missing -eq 'members' }); $eligible = @($relevant | Where-Object { $_.missing -eq 'eligible' })
@@ -130,6 +139,7 @@ function Get-PostureRoleHolderGap {
         $(if ($members.Count -gt 0 -and $Holder.source -eq 'assignments') { "$($members.Count) group(s) hold $what and this evidence is from before their members were read ($(& $names $members))" })
         $(if ($members.Count -gt 0 -and $Holder.source -ne 'assignments') { "the members of $($members.Count) group(s) that hold $what were not read ($(& $names $members))" })
         $(if ($eligible.Count -gt 0) { "who can join $($eligible.Count) group(s) that hold $what through PIM for Groups was not read ($(& $names $eligible))" })
+        $(if ($incomplete -gt 0) { "$incomplete row(s) of 04-role-holders.json do not say who holds which role, or how" })
     ) | Where-Object { $_ }
     return (@($parts) -join '; ')
 }

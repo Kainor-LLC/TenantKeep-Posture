@@ -431,7 +431,9 @@ function ConvertTo-PostureReportHtml {
 
     # Conditional Access
     & $w '<section class="view" id="ca"><h2>Conditional Access</h2>'
-    if (-not $r.ca) { & $w '<p class="na-panel">No Conditional Access snapshot in the evidence folder.</p>' }
+    $caMissing = @($(if ($r.Contains('caMissing')) { $r.caMissing }))
+    if (-not $r.ca -and $caMissing.Count) { & $w "<p class=`"na-panel`">The Conditional Access snapshot in this run is incomplete: $(& $h ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; Resume-PostureRun -Collector Entra takes the snapshot again.</p>" }
+    elseif (-not $r.ca) { & $w '<p class="na-panel">No Conditional Access snapshot in the evidence folder.</p>' }
     else {
         & $w "<p>$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation with a page per policy is <code>ca-document.html</code> next to the snapshot.</p>"
         $cols = @($r.ca.matrix.columns)
@@ -791,6 +793,13 @@ function ConvertTo-PostureReportHtml {
             & $w "<tr class=`"cause-$(& $h $f.cause)`"><td>$(& $h $(if ($f.collector) { $f.collector } else { 'Run' }))</td><td>$(& $h $f.step)</td><td><span class=`"status fail`">$(& $h $f.causeLabel)</span></td><td>$(& $h $f.advice)$(if ($f.Contains('approve') -and [string]$f.approve -match '^https://login\.microsoftonline\.com/') { ' <a href="' + (& $h $f.approve) + '" target="_blank" rel="noopener">Approve the app again</a>' })<details class=`"tech`"><summary>The message</summary><code>$(& $h $f.message)</code></details></td></tr>"
         }
         & $w '</tbody></table>'
+        # Steps that read what a failed step returns were not attempted: they say so here, and never as read.
+        $after = @($(if ($rh.Contains('notAttemptedAfterFailure')) { $rh.notAttemptedAfterFailure }))
+        if ($after.Count) {
+            & $w "<p>$($after.Count) step(s) were not attempted, because a step they read from failed. They are read when it is:</p><table><thead><tr><th>Domain</th><th>Step</th><th>Why</th></tr></thead><tbody>"
+            foreach ($x in $after) { & $w "<tr><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td><td>$(& $h $x.reason)</td></tr>" }
+            & $w '</tbody></table>'
+        }
         # For support: each failure as text with the tenant's names taken out, one at a time or all together.
         $supportBlocks = @($rh.failures | Where-Object { $_.Contains('support') -and $_.support } | ForEach-Object { [string]$_.support })
         if ($supportBlocks.Count) {

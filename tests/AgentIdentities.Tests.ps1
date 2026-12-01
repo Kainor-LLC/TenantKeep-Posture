@@ -154,6 +154,17 @@ Describe 'The agent part of the Entra collection' {
         Join-Path $script:Run.folder '10-agent-identities.csv' | Should -Exist
     }
 
+    It 'leaves out of a row what Graph did not return' {
+        # The old agent came without createdByAppId or disabledByMicrosoftStatus: its row does not say them, rather
+        # than say null. In the CSV the column stays, with an empty cell.
+        $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:Run.folder '10-agent-identities.json') | ConvertFrom-Json -AsHashtable)
+        $old = @($rows | Where-Object { $_['Id'] -eq 'ag2' })[0]
+        $old.Contains('CreatedByAppId') | Should -BeFalse
+        $old.Contains('DisabledByMicrosoft') | Should -BeFalse
+        @($rows | Where-Object { $_['Id'] -eq 'ag1' })[0]['CreatedByAppId'] | Should -Be 'bp-app-1'
+        @((Import-Csv -LiteralPath (Join-Path $script:Run.folder '10-agent-identities.csv'))[0].PSObject.Properties.Name) | Should -Contain 'CreatedByAppId'
+    }
+
     It 'saves each blueprint service principal with whose blueprint it is and whether its roles are open to any caller' {
         $rows = @(& $script:Read $script:Run.folder '10-agent-blueprint-principals')
         @($rows | ForEach-Object { "$($_.DisplayName): home $($_.HomeTenant), roles $($_.EnabledAppRoles), assignment $($_.AppRoleAssignmentRequired), owners $($_.Owners), sponsors $($_.Sponsors)" }) | Should -Be @(

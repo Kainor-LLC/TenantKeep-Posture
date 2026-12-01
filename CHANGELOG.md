@@ -70,6 +70,97 @@ work landed on main.
   the licence must name, or to be told the licence is only being shown (`Get-PostureLicense` without a tenant,
   `Initialize-PostureClient` without `-TenantId`). The tier was already granted only against the tenant in the
   evidence, and that is unchanged.
+- A Conditional Access read that fails is no longer written as an empty list (2026-11-25). A refused policies read
+  wrote `[]` to `policies.json`, so the nightly cycle compared it as every policy removed and sent that as
+  risk-relevant changes, and the CA checks judged a tenant with no policies. The snapshot now writes a file only when
+  its read succeeded, leaves out `resolved-names.json` and `group-scope.json` when the policies were not read, and
+  counts a read that failed as null in `metadata.json`. For a snapshot with a file missing, `ca-snapshot-cycle.ps1`
+  writes no document and compares nothing; it sends a notice that the snapshot could not be read to the Teams and
+  email that are set up, with or without `-EmailAlways`, and fails the job with `-FailOnRiskRelevantChange`. Its
+  result names the missing files in `NotRead`, and `HasRiskRelevantChanges` and `RiskRelevantCount` are null. A later
+  run is compared with the newest run that read the whole snapshot: the cycle skips the others, and the Automation
+  runbook downloads that run and fails the job when a run could not be read whole. Neither `-KeepRuns` nor the
+  runbook's `TENANTKEEP_KEEP_RUNS` deletes that run while the runs after it could not be read. A second export into
+  the same folder removes the file an earlier one left there for a read that fails this time. A brand.json that names
+  no client labels the cycle's email with the tenant id, where it used to stop the cycle. The report leaves out the
+  Conditional Access pages for such a folder, and the CA checks say which file is missing.
+- A read that failed is never judged as an answer, and a file a step wrote before it failed is never judged whole
+  (2026-11-26, catalog 2026.12.0). A step that reads what an earlier step returned is not attempted when that step
+  failed: when the Azure subscription list is refused, the seven per-subscription steps no longer each finish over
+  no subscriptions and save an empty file, and the same holds for the Intune policy settings, Windows Hello, the PIM
+  role policies, the federation settings, the network diagnostic settings, and the Conditional Access names and
+  group counts, which a snapshot now leaves out when its locations, strengths or contexts were not read. Run Health
+  lists them as not attempted because a step they read from failed, with what was missing, and the journal records
+  them so. A file written by a step that then failed (the settings of the policies that could be read, the plans of
+  the subscriptions that answered) is read in part: every check that needs it has no answer, with the step's message,
+  unless the check says its findings stand on part of the data (`evidencePartial: "findingsStand"`, on eight
+  checks), and then a gap it finds still fails it and finding none is no answer. EP-002 to EP-017 and EP-026 to
+  EP-031 no longer say a setting is in no assigned policy when some policies' settings were refused. The users step
+  writes no administrator list when the roles were not read, and no plan counts without the licences. A
+  Conditional Access exclusion group whose members could not be read is unknown to CA-001 and CA-007, never under
+  the threshold, and the diff lists it as not compared instead of as a membership change. A run collected into an
+  existing folder takes the Conditional Access snapshot again when a file of it is missing, and the report's
+  Conditional Access page names the missing file instead of saying there is no snapshot. `tests/FailedReads.Tests.ps1`
+  refuses the reads of every step of nine collectors and marks each demo file as read in part, and fails on any of
+  this.
+- A property that is not in a file that was collected no longer reads as a setting that is off, a count of zero or
+  empty text (2026-11-27, catalog 2026.12.0). The evidence contract held for a missing file and not one level down:
+  a file that lacked a property was judged on the default, so ID-020 and ID-021 passed without the guest settings,
+  EM-019 without the audit switch, CL-002 and the other SharePoint checks without the sharing level, and ID-008
+  failed without the consent policies; about forty checks in all, in both directions. Every fact provider now reads
+  each row property through `Get-PostureValue` and the typed reads beside it, which give no value for a property
+  that is not there, and a fact judged on one is unknown: the check is not evaluated, names the fact, and says the
+  value is not known from the files that were read. A gap seen in the rows that carry the property still fails, judged on
+  part of the data. Where a property's absence or empty value has a meaning of its own (an account that never synced,
+  a guest who never signed in, a Conditional Access policy part that is not set up), the read says so. The Exchange
+  collector leaves out of a row a property the cmdlet did not return, instead of writing it empty, and the mailbox
+  and protocol lists no longer write a value they did not get as false; the PIM role policies no longer write a rule
+  Graph did not return as "not required". One row without a name no longer takes every email check to "Fact
+  provider failed". `tests/PropertyContract.Tests.ps1` changes and then removes each property every provider reads
+  on the demo tenant, and removes every property none reads through the helper, and fails on any of this; it also
+  fails on a provider that reads by index a property named in the demo's evidence or the sample Conditional Access
+  snapshot, or by member access one the collectors write with a capital (member access by Graph's camel-case names
+  is held only where the demo's data reaches it). Its first part runs
+  under `build.ps1 -Task Test` and in a CI job of its own; `-SkipPropertyContract` leaves it out, as CI's test
+  matrix does.
+- The collectors for Entra, Intune, Defender, Azure, agents, Global Secure Access, Power BI, Power Platform, Teams
+  and SharePoint leave out of a row a property Microsoft did not return, instead of writing it as null, and an empty
+  cell in a CSV is no value (2026-11-28). The JSON files now tell "not sent" from "sent empty": a property returned
+  as null is still written as null. A CSV keeps every column on every row and writes a property that was not
+  returned as an empty cell, as it writes null; the readers that take the long lists a row at a time from their CSV
+  (users, guests, groups, devices, mailboxes, sites, risky users) read an empty cell as no value, so a check that
+  needs it has no answer, where before an empty cell counted as a value. Where Microsoft's empty value is an answer
+  of its own, the read says so and keeps it: an account with no email address, a group that never synced, a device
+  Entra does not know. Three exceptions are written as null on purpose: an advanced hunting row's cell, which the
+  query names; an Azure diagnostic setting's destination that is not set; and a security contact's addresses and
+  switch. DEV-020 no longer counts a computer from Active Directory whose row does not say whether it is a server, a
+  domain controller or still in use as a workstation in use (a computer that never reported an operating system
+  is still not one), EP-020 no longer counts an onboarded device that does not say how its sensor is as healthy, and
+  UX-009 no longer counts a user whose row does not say its email address as one that matches. The admins table
+  reads every row property through the helper, since a role held by a group or a service principal now has a row
+  without a sign-in name, and ID-003 takes a service principal, which has no sync flag in Graph, as never synced. A run collected before this release reads as it did, except that an
+  empty cell in one of those CSVs is now no value. `tests/PropertyContract.Tests.ps1` gives every list a reader
+  takes from its CSV a CSV of the demo's rows, and removes each property it reads both as an empty cell and as a
+  column the file does not have; each collector's test checks a row written from an answer that lacked a property.
+- A collector that stops at a fixed number says so, and the checks judge what it read as part of the data
+  (2026-11-28, catalog 2026.12.0). AZ-027 and AZ-039 to AZ-050 judged the first 50 Microsoft Sentinel workspaces as
+  if they were all there are, NET-020, NET-021 and NET-025 the first 500 Private Access applications, and AZ-037
+  passed on the first 200 network resources with a note. Every such cap now goes through one helper that writes how
+  many were read, how many there are and whether some were left out into a summary beside the list
+  (`az-15-sentinel-summary`, `az-22-sentinel-settings-summary`, `gsa-07-private-apps-summary`, and the existing
+  `az-20-network-diagnostics-summary`). A gap among those read fails and says "judged on 50 of 63"; a check that one
+  workspace can answer passes on it and says the same; otherwise the check has no answer. The private applications
+  are now all listed, from the one paged read the collector already made, and only the lookup of who is assigned
+  stops at 500, so NET-021 and NET-025 judge every application and NET-020 has no answer for the ones not looked up.
+  A file from an earlier run with exactly 50 workspaces or 500 applications is taken as one that may have stopped
+  there; one with fewer reads as before. The sign-in summary says, under `Coverage`, how much each capped tally and
+  list holds (accounts per report-only policy, the 50 spray addresses listed, the legacy users listed), and each
+  report-only policy says when its account count reached the ceiling; ID-016 counts every legacy user, not only the
+  500 listed. The Defender device summaries say the 7 days they cover (`WindowDays`), and EP-019 names it for each
+  device without a record. `tests/Caps.Tests.ps1` scans the collectors and the readers they use and fails on any
+  cap outside the helper (a `Select-Object -First`, a fixed `$top`, a `take` or `top` in a query, a fixed
+  `ago()` window, a ceiling not recorded), with each page size and each list kept only for display allowed by name
+  and reason.
 
 ## 0.4.0-alpha (2026-11-24)
 

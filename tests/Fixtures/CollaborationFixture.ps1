@@ -42,7 +42,7 @@ function Get-CollaborationFixtureObject {
         }
         'Get-AllM365TeamsApps' {
             & $o @{ Id = 'app-planner'; AppName = 'Planner'; IsBlocked = 'Unblocked'; AvailableTo = [pscustomobject]@{ AssignmentType = 'Everyone'; LastUpdatedTimestamp = '2026-10-01T00:00:00Z' }; InstalledFor = [pscustomobject]@{ AppInstallType = 'Noone' } }
-            & $o @{ Id = 'app-polls'; AppName = 'Quick Polls'; IsBlocked = 'Unblocked'; AvailableTo = [pscustomobject]@{ AssignmentType = 'Everyone'; LastUpdatedTimestamp = '2026-10-01T00:00:00Z' }; InstalledFor = [pscustomobject]@{ AppInstallType = 'Noone' } }
+            & $o @{ Id = 'app-polls'; AppName = 'Quick Polls'; IsBlocked = 'Unblocked'; AvailableTo = [pscustomobject]@{ AssignmentType = 'Everyone' }; InstalledFor = [pscustomobject]@{ AppInstallType = 'Noone' } }
             & $o @{ Id = 'app-crm'; AppName = 'Sales CRM'; IsBlocked = 'Unblocked'; AvailableTo = [pscustomobject]@{ AssignmentType = 'UsersandGroups'; LastUpdatedTimestamp = '2026-11-01T00:00:00Z' }; InstalledFor = [pscustomobject]@{ AppInstallType = 'UsersandGroups' } }
             & $o @{ Id = 'app-games'; AppName = 'Office Games'; IsBlocked = 'Blocked'; AvailableTo = [pscustomobject]@{ AssignmentType = 'Noone'; LastUpdatedTimestamp = '2026-09-01T00:00:00Z' }; InstalledFor = [pscustomobject]@{ AppInstallType = 'Noone' } }
         }

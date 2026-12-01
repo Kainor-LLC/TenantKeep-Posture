@@ -8,12 +8,15 @@
 #     ran it died before it wrote collection.json.
 #   - The evidence readers: a file left from an earlier attempt, whose step ran again and did not write it, is not
 #     read as this attempt's evidence (Get-PostureStaleEvidence).
-#   - Run Health: what was started and never finished.
+#   - The check engine: a file a step wrote and then failed is read in part (Get-PosturePartialEvidence), so the
+#     checks that need it have no answer, or can only fail where their findings stand on part of the data.
+#   - Run Health: what was started and never finished, and what was not attempted.
 # A run folder without a journal (made before 2026-11-21, or by a collector run on its own outside
 # Invoke-PostureCollection) is read as before: every file in it is taken as it is.
 $script:PostureJournalFolder = $null
 $script:PostureCurrentStep = $null
 $script:PostureStaleCache = @{}
+$script:PosturePartialCache = @{}
 # Invoke-PostureCollection -StepCompleted: the caller's block, the files written since the last call to it, and
 # whether a failure of the block has been said (it is said once).
 $script:PostureStepCompleted = $null
@@ -116,6 +119,8 @@ function Get-PostureJournalState {
     .SYNOPSIS
         What the journal adds up to: present, the latest state of every step (state, attempt start, cause), the
         collectors that finished, and for every evidence file the step that wrote it last and when in the order.
+        A step's attempt and attemptMessage say how its latest attempt ended (started, done, failed, or skipped
+        because a step it reads from failed); a skip for an ended sign-in is no attempt and leaves them as they were.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -130,14 +135,21 @@ function Get-PostureJournalState {
         switch ([string]$e['kind']) {
             'step' {
                 $key = "$([string]$e['collector'])|$([string]$e['step'])"
-                if (-not $state.steps.ContainsKey($key)) { $state.steps[$key] = @{ collector = [string]$e['collector']; step = [string]$e['step']; state = $null; started = -1; cause = $null; message = $null; doneUtc = $null; key = $null; files = [System.Collections.Generic.List[object]]::new() } }
+                if (-not $state.steps.ContainsKey($key)) { $state.steps[$key] = @{ collector = [string]$e['collector']; step = [string]$e['step']; state = $null; started = -1; cause = $null; message = $null; doneUtc = $null; key = $null; attempt = $null; attemptMessage = $null; files = [System.Collections.Generic.List[object]]::new() } }
                 $s = $state.steps[$key]
                 # A step that was kept (done in an earlier attempt, its files as it left them) is still done, when it was done.
                 if ([string]$e['state'] -eq 'kept') { continue }
                 $s.state = [string]$e['state']
-                if ($s.state -eq 'started') { $s.started = $i; $s.cause = $null; $s.message = $null; $s.doneUtc = $null; $s.key = $null; $s.files = [System.Collections.Generic.List[object]]::new() }
-                elseif ($s.state -eq 'failed') { $s.cause = [string]$e['cause']; $s.message = [string]$e['message'] }
+                # A step not attempted because an earlier step it reads from failed is an attempt that wrote
+                # nothing: what an attempt before it wrote is left from then, as when a step runs and writes nothing.
+                $attempt = $s.state -eq 'started' -or ($s.state -eq 'skipped' -and [string]$e['cause'] -eq 'dependency')
+                if ($attempt) { $s.started = $i; $s.cause = $null; $s.message = $null; $s.doneUtc = $null; $s.key = $null; $s.attempt = $s.state; $s.attemptMessage = $null; $s.files = [System.Collections.Generic.List[object]]::new() }
+                if ($s.state -in 'failed', 'skipped') { $s.cause = [string]$e['cause']; $s.message = [string]$e['message'] }
                 elseif ($s.state -eq 'done') { $s.doneUtc = [string]$e['timeUtc']; $s.key = [string]$e['key'] }
+                # How the latest attempt ended, apart from the latest entry: a step skipped because the sign-in had
+                # ended was not attempted, and what its last attempt wrote and failed is still read in part.
+                if ($s.state -in 'done', 'failed') { $s.attempt = $s.state; $s.attemptMessage = $(if ($s.state -eq 'failed') { [string]$e['message'] }) }
+                elseif ($attempt -and $s.state -eq 'skipped') { $s.attemptMessage = [string]$e['message'] }
             }
             'collector' { $state.collectors[[string]$e['collector']] = @{ state = [string]$e['state']; at = $i; timeUtc = [string]$e['timeUtc'] } }
             'file' {
@@ -248,5 +260,50 @@ function Get-PostureStaleEvidence {
     $result = [string[]]@($stale | Sort-Object -Unique)
     $script:PostureStaleCache.Clear()
     $script:PostureStaleCache[$key] = $result
+    return $result
+}
+
+function Get-PosturePartialEvidence {
+    <#
+    .SYNOPSIS
+        The evidence files in the folder that hold part of what their step set out to read: one entry for each, with
+        name (no extension), collector, step and why (the step's own message). Empty for a run with no journal.
+    .DESCRIPTION
+        A step that reads many things (the settings of every assigned policy, the plans of every subscription) writes
+        what it could read and then fails, saying what it could not. The file is this attempt's evidence, and the
+        readers read it, but it is part of the answer: a policy whose settings were refused is not in it. A file is
+        read in part when it was written during the latest attempt of its step and that attempt did not finish:
+        it failed, or the run stopped before it ended. The journal is the record of both, in that order, so a run
+        collected before this function existed reads the same way.
+
+        Invoke-PostureCheckEvaluation makes every check that needs such a file not evaluated with the step's message,
+        unless the check says its findings stand on part of the data (evidencePartial "findingsStand" in the
+        catalog): then a gap it finds in what was read fails it, and finding none is no answer. Cached by the
+        journal's size and time, like Get-PostureStaleEvidence.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)] [string] $Folder)
+
+    $layout = Get-PostureRunLayout -Folder $Folder
+    $path = Join-Path $layout.logs 'journal.jsonl'
+    $item = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    if (-not $item) { return @() }
+    $key = "$($item.FullName)|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)"
+    if ($script:PosturePartialCache.ContainsKey($key)) { return $script:PosturePartialCache[$key] }
+    $state = Get-PostureJournalState -Folder $Folder
+    $partial = [System.Collections.Generic.List[object]]::new()
+    foreach ($name in @($state.files.get_Keys() | Sort-Object)) {
+        $file = $state.files[$name]
+        if (-not $file.step) { continue }
+        $step = $state.steps["$($file.collector)|$($file.step)"]
+        # How the attempt that wrote it ended, not the latest entry: a later skip for an ended sign-in leaves it so.
+        if (-not $step -or $step.started -gt $file.at -or $step.attempt -notin 'failed', 'started') { continue }
+        $why = $(if ($step.attempt -eq 'failed') { $(if ($step.attemptMessage) { [string]$step.attemptMessage } else { 'the step failed' }) } else { 'the run stopped before the step finished' })
+        $partial.Add([ordered]@{ name = ($name -replace '\.(json|csv)$', ''); collector = [string]$file.collector; step = [string]$file.step; why = $why })
+    }
+    $result = $partial.ToArray()
+    $script:PosturePartialCache.Clear()
+    $script:PosturePartialCache[$key] = $result
     return $result
 }

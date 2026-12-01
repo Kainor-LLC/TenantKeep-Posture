@@ -47,6 +47,10 @@ function Invoke-PostureAgentIdentityCollection {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $date = { param($s) ConvertTo-PostureUtcDateTime $s }
     $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }) }
+    # A row property from what Graph sent: left out of the JSON row when the object does not have it, null when it
+    # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
+    # the column stays and the cell is empty, which the readers take for no value.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
     # Graph says 400 to a form of a request it does not support. Only that falls back to a lesser read: a refusal
     # (403), throttling or a server error is the step's own failure, with its cause in Run Health.
     $unsupported = { param($e) (Get-PostureHttpStatus -ErrorRecord $e) -eq 400 -or [string]$e.Exception.Message -match '(?i)BadRequest|Request_UnsupportedQuery|Unsupported query' }
@@ -92,8 +96,8 @@ function Invoke-PostureAgentIdentityCollection {
         $items = & $listOf 'servicePrincipals/microsoft.graph.agentIdentity' 'id,appId,displayName,accountEnabled,createdDateTime,agentIdentityBlueprintId,createdByAppId,disabledByMicrosoftStatus' 'agent identities'
         & $save @($items | ForEach-Object {
                 [ordered]@{
-                    Id = (& $v $_ 'id'); AppId = (& $v $_ 'appId'); DisplayName = (& $v $_ 'displayName'); AccountEnabled = (& $v $_ 'accountEnabled'); CreatedDateTime = (& $utc (& $v $_ 'createdDateTime'))
-                    BlueprintAppId = (& $v $_ 'agentIdentityBlueprintId'); CreatedByAppId = (& $v $_ 'createdByAppId'); DisabledByMicrosoft = (& $v $_ 'disabledByMicrosoftStatus')
+                    Id = (& $given $_ 'id'); AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName'); AccountEnabled = (& $given $_ 'accountEnabled'); CreatedDateTime = (& $given $_ 'createdDateTime' $utc)
+                    BlueprintAppId = (& $given $_ 'agentIdentityBlueprintId'); CreatedByAppId = (& $given $_ 'createdByAppId'); DisabledByMicrosoft = (& $given $_ 'disabledByMicrosoftStatus')
                     Owners = $_['__owners']; Sponsors = $_['__sponsors']
                 }
             }) '10-agent-identities'
@@ -106,9 +110,9 @@ function Invoke-PostureAgentIdentityCollection {
         & $save @($items | ForEach-Object {
                 $ownerTenant = [string](& $v $_ 'appOwnerOrganizationId')
                 [ordered]@{
-                    Id = (& $v $_ 'id'); AppId = (& $v $_ 'appId'); DisplayName = (& $v $_ 'displayName'); AccountEnabled = (& $v $_ 'accountEnabled')
-                    AppOwnerOrganizationId = $ownerTenant; HomeTenant = $(if ($ownerTenant -and $tenantId) { $ownerTenant -eq $tenantId } else { $null })
-                    AppRoleAssignmentRequired = (& $v $_ 'appRoleAssignmentRequired'); EnabledAppRoles = @(@(& $v $_ 'appRoles') | Where-Object { $_ -and (& $v $_ 'isEnabled') -eq $true }).Count
+                    Id = (& $given $_ 'id'); AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName'); AccountEnabled = (& $given $_ 'accountEnabled')
+                    AppOwnerOrganizationId = (& $given $_ 'appOwnerOrganizationId' { param($x) [string]$x }); HomeTenant = $(if ($ownerTenant -and $tenantId) { $ownerTenant -eq $tenantId } else { $null })
+                    AppRoleAssignmentRequired = (& $given $_ 'appRoleAssignmentRequired'); EnabledAppRoles = @(@(& $v $_ 'appRoles') | Where-Object { $_ -and (& $v $_ 'isEnabled') -eq $true }).Count
                     Owners = $_['__owners']; Sponsors = $_['__sponsors']
                 }
             }) '10-agent-blueprint-principals'
@@ -150,7 +154,7 @@ function Invoke-PostureAgentIdentityCollection {
                     catch { Write-Verbose "Federated credentials of agent blueprints not read: $($_.Exception.Message)"; $federatedRead = $false; $state.notRead.Add('federated credentials of agent blueprints') }
                 }
                 [ordered]@{
-                    Id = $id; AppId = (& $v $item 'appId'); DisplayName = (& $v $item 'displayName'); CreatedDateTime = (& $utc (& $v $item 'createdDateTime')); SignInAudience = (& $v $item 'signInAudience')
+                    Id = $id; AppId = (& $given $item 'appId'); DisplayName = (& $given $item 'displayName'); CreatedDateTime = (& $given $item 'createdDateTime' $utc); SignInAudience = (& $given $item 'signInAudience')
                     ActiveSecrets = $active; Certs = $certs.Count
                     ExpiredCredentials = @($spans | Where-Object { $_.to -and $_.to -lt $AsOf }).Count
                     # The longest any secret or certificate is valid for, start to end, in days; 0 with none.
@@ -170,7 +174,7 @@ function Invoke-PostureAgentIdentityCollection {
         try { $items = & $get "users/microsoft.graph.agentUser?$select" }
         catch { if (-not (& $unsupported $_)) { throw }; $items = & $get "users/microsoft.graph.AgentUser?$select" }
         $items = @($items | Where-Object { $_ })
-        & $save @($items | ForEach-Object { [ordered]@{ Id = (& $v $_ 'id'); DisplayName = (& $v $_ 'displayName'); UserPrincipalName = (& $v $_ 'userPrincipalName'); AccountEnabled = (& $v $_ 'accountEnabled'); ParentId = (& $v $_ 'identityParentId') } }) '10-agent-users'
+        & $save @($items | ForEach-Object { [ordered]@{ Id = (& $given $_ 'id'); DisplayName = (& $given $_ 'displayName'); UserPrincipalName = (& $given $_ 'userPrincipalName'); AccountEnabled = (& $given $_ 'accountEnabled'); ParentId = (& $given $_ 'identityParentId') } }) '10-agent-users'
         $state.counts.AgentUsers = $items.Count
     } | Out-Null
 
@@ -184,7 +188,7 @@ function Invoke-PostureAgentIdentityCollection {
                 $risk = @(@(& $v $_ 'conditions.agentIdRiskLevels') | Where-Object { $_ } | ForEach-Object { ([string]$_) -split '\s*,\s*' } | Where-Object { $_ -and $_ -ne 'none' })
                 if ($include.Count -eq 0 -and -not $filter -and -not $users -and $risk.Count -eq 0) { return }
                 [ordered]@{
-                    Name = (& $v $_ 'displayName'); State = (& $v $_ 'state')
+                    Name = (& $given $_ 'displayName'); State = (& $given $_ 'state')
                     AgentIdentities = ($include.Count -gt 0 -or [bool]$filter); AllAgentIdentities = ($include -contains 'All' -and $exclude.Count -eq 0 -and -not $filter)
                     AgentUsers = $users; RiskLevels = ($risk -join ','); Blocks = (@(& $v $_ 'grantControls.builtInControls') -contains 'block')
                 }

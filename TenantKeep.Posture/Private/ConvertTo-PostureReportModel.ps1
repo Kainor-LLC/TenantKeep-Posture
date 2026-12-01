@@ -276,8 +276,10 @@ function ConvertTo-PostureReportModel {
     # out of the full lists a row at a time (Get-PostureAdminRow).
     $reg = Get-PostureAdminRow -Folder $Evidence -List Registration
     $users = Get-PostureAdminRow -Folder $Evidence -List Users
-    $regByUpn = @{}; foreach ($r in @($reg | Where-Object { $_ })) { $regByUpn[[string]$r.UserPrincipalName] = $r }
-    $userByUpn = @{}; foreach ($u in @($users | Where-Object { $_ })) { $userByUpn[[string]$u.UserPrincipalName] = $u }
+    # Every row property through $v: the collectors leave out of a row what Microsoft did not return, and member
+    # access on a property that is not there throws under strict mode.
+    $regByUpn = @{}; foreach ($r in @($reg | Where-Object { $_ })) { $regByUpn[[string](& $v $r 'UserPrincipalName')] = $r }
+    $userByUpn = @{}; foreach ($u in @($users | Where-Object { $_ })) { $userByUpn[[string](& $v $u 'UserPrincipalName')] = $u }
     $strongest = {
         param([string] $methods)
         $m = @($methods -split ';' | Where-Object { $_ })
@@ -292,21 +294,23 @@ function ConvertTo-PostureReportModel {
     }
     $adminRows = @{}
     foreach ($a in @(@($active | Where-Object { $_ }) + @($eligible | Where-Object { $_ }))) {
-        $key = "$($a.PrincipalType)|$($a.PrincipalId)"
+        $type = & $v $a 'PrincipalType'
+        $key = "$type|$(& $v $a 'PrincipalId')"
         if (-not $adminRows.ContainsKey($key)) {
-            $upn = [string]$a.PrincipalUpn
+            $upn = [string](& $v $a 'PrincipalUpn')
             $u = $userByUpn[$upn]; $rg = $regByUpn[$upn]
             $adminRows[$key] = [ordered]@{
-                name = $a.PrincipalName; upn = $upn; type = $a.PrincipalType; roles = @(); permanent = @(); eligible = @()
-                strongestMethod = $(if ($rg) { & $strongest ([string]$rg.MethodsRegistered) } elseif ($a.PrincipalType -eq 'user') { 'Unknown' } else { 'n/a' })
+                name = (& $v $a 'PrincipalName'); upn = $upn; type = $type; roles = @(); permanent = @(); eligible = @()
+                strongestMethod = $(if ($rg) { & $strongest ([string](& $v $rg 'MethodsRegistered')) } elseif ($type -eq 'user') { 'Unknown' } else { 'n/a' })
                 lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd') } else { $null })
-                synced = [bool]($a.PrincipalSynced -eq $true)
+                synced = [bool]((& $v $a 'PrincipalSynced') -eq $true)
                 licenses = $(if ($u -and $null -ne (& $v $u 'LicenseCount')) { [int](& $v $u 'LicenseCount') } else { $null })
             }
         }
         $row = $adminRows[$key]
-        $row.roles = @($row.roles + $a.Role | Select-Object -Unique)
-        if ($a.AssignmentType -eq 'Eligible') { $row.eligible = @($row.eligible + $a.Role | Select-Object -Unique) } else { $row.permanent = @($row.permanent + $a.Role | Select-Object -Unique) }
+        $role = & $v $a 'Role'
+        $row.roles = @($row.roles + $role | Select-Object -Unique)
+        if ((& $v $a 'AssignmentType') -eq 'Eligible') { $row.eligible = @($row.eligible + $role | Select-Object -Unique) } else { $row.permanent = @($row.permanent + $role | Select-Object -Unique) }
     }
     # People who hold a role through a group get a row of their own beside the group's: the group's row says what
     # was assigned, theirs says who can use it. "Role (through Group)" keeps the two apart in the same columns.
@@ -332,9 +336,14 @@ function ConvertTo-PostureReportModel {
     }
     $adminsTable = @($adminRows.Values | Sort-Object { -(@($_.permanent | Where-Object { $_ -like 'Global Administrator*' }).Count -gt 0) }, { $_.name })
 
-    # Conditional Access pages from the snapshot in the same folder, when present.
+    # Conditional Access pages from the snapshot in the same folder, when it is whole. Export-PostureCaSnapshot writes
+    # no file for a read that failed; the CA checks then say which is missing, and the pages are left out.
+    # A snapshot with some of its files is incomplete, and the page names what is missing.
     $ca = $null
-    if (Test-Path -LiteralPath (Join-Path $Evidence 'policies.json')) {
+    $caFiles = 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata'
+    $caAbsent = @($caFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Evidence "$_.json")) })
+    $caMissing = @($(if ($caAbsent.Count -gt 0 -and $caAbsent.Count -lt $caFiles.Count) { $caAbsent | ForEach-Object { "$_.json" } }))
+    if ($caAbsent.Count -eq 0) {
         $snap = Import-PostureCaSnapshot -Path $Evidence
         $thr = $OrgProfile.thresholds
         $mp = @{ Snapshot = $snap }
@@ -490,7 +499,10 @@ function ConvertTo-PostureReportModel {
     $runHealth.stoppedIn = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'started' } | Sort-Object { $_.started } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step } })
     $finished = @($(try { Get-PostureFinishedCollector -Folder $Evidence -Manifest @($(if ($collection) { & $v $collection 'collectors' })) } catch { @($(if ($collection) { & $v $collection 'collectors' })) }))
     # Steps that were not attempted because the sign-in they depend on had ended.
-    $runHealth.notAttempted = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step } })
+    $runHealth.notAttempted = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' -and [string]$_.cause -ne 'dependency' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step } })
+    # Steps that were not attempted because a step they read from failed (Invoke-PostureStep -DependsOn), each with
+    # what was missing. The failure of that step is in the list above; these are read when it is.
+    $runHealth.notAttemptedAfterFailure = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' -and [string]$_.cause -eq 'dependency' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; reason = [string]$_.message } })
     $expected = @(@($(if ($plan) { Get-PostureValue $plan 'planned' })) + @($journal.collectors.get_Keys()) | Where-Object { $_ } | Select-Object -Unique)
     $runHealth.notFinished = @($expected | Where-Object { $_ -notin $finished })
     $staleNames = @($(try { Get-PostureStaleEvidence -Folder $Evidence } catch { @() }))
@@ -581,6 +593,7 @@ function ConvertTo-PostureReportModel {
         charts          = $charts
         admins       = @(if ($fullTier) { $adminsTable })
         ca           = $ca
+        caMissing    = $caMissing
         copilot      = $(if ($fullTier) { $copilot } else { $null })
         trend        = $trend
         crosswalk    = $crosswalk

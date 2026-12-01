@@ -348,7 +348,10 @@ with a banner, and its Run Health view lists each step with the role, delegated 
 permission and for a missing role, so the run records which of the step's permissions the sign-in carried. A step
 that lacked one reads "Needs a permission" and links to where a Global Administrator approves the app again; a step
 that had them all is told which roles to grant. Checks that depend on a failed step say not evaluated, never pass
-or fail.
+or fail. That holds for a step that read part of what it set out to (some policies' settings were refused): its file
+is read in part, and a check that needs it has no answer, unless what it found in the part that was read is a finding
+whatever the rest holds. A step that needs what a failed step returns is not attempted, and Run Health says which
+failure it waits on.
 
 After granting what was missing, collect only what failed, into the same run:
 

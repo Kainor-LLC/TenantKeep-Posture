@@ -18,6 +18,10 @@ function Invoke-PostureTeamsCollection {
     $save = { param($Data, [string] $Name, [bool] $Csv = $false) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data -AsArray -Csv:$Csv)) }
     $saveOne = { param($Data, [string] $Name) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data)) }
     $teams = { param([string] $Name, [hashtable] $Params = @{}) @(Invoke-PostureTeamsCommand -Name $Name -Parameters $Params) }
+    # A row property from what the Teams module sent, as text: left out of the JSON row when the object does not
+    # have it (Get-PostureReturnedValue), and in a CSV an empty cell, which the readers take for no value. The
+    # policies are flattened by ConvertTo-PostureFlatObject, which leaves out the same way.
+    $text = { param($o, [string] $p) Get-PostureReturnedValue -Object $o -Path $p -Then { param($x) [string]$x } }
 
     $steps = @(
         ('Teams federation', 'Get-CsTenantFederationConfiguration', @{}, 'teams-federation', $true),
@@ -60,16 +64,16 @@ function Invoke-PostureTeamsCollection {
     }
     Invoke-PostureStep -Label 'Teams org-wide app settings' -Folder $Folder -Script {
         $rows = @(& $appRead 'Get-M365UnifiedTenantSettings' | Where-Object { $_ } | ForEach-Object {
-                [ordered]@{ SettingName = [string](Get-PostureValue $_ 'SettingName'); SettingValue = [string](Get-PostureValue $_ 'SettingValue'); Users = (@(Get-PostureValue $_ 'Users') -join ';'); Groups = (@(Get-PostureValue $_ 'Groups') -join ';') }
+                [ordered]@{ SettingName = (& $text $_ 'SettingName'); SettingValue = (& $text $_ 'SettingValue'); Users = (@(Get-PostureValue $_ 'Users') -join ';'); Groups = (@(Get-PostureValue $_ 'Groups') -join ';') }
             })
         & $save $rows 'teams-app-settings' $false
     } | Out-Null
     Invoke-PostureStep -Label 'Teams app availability' -Folder $Folder -Script {
         $rows = @(& $appRead 'Get-AllM365TeamsApps' | Where-Object { $_ } | ForEach-Object {
                 [ordered]@{
-                    Id = [string](Get-PostureValue $_ 'Id'); AppName = [string](Get-PostureValue $_ 'AppName'); IsBlocked = [string](Get-PostureValue $_ 'IsBlocked')
-                    AvailableTo = [string](Get-PostureValue $_ 'AvailableTo.AssignmentType'); AvailableToChangedUtc = [string](Get-PostureValue $_ 'AvailableTo.LastUpdatedTimestamp')
-                    InstalledFor = [string](Get-PostureValue $_ 'InstalledFor.AppInstallType')
+                    Id = (& $text $_ 'Id'); AppName = (& $text $_ 'AppName'); IsBlocked = (& $text $_ 'IsBlocked')
+                    AvailableTo = (& $text $_ 'AvailableTo.AssignmentType'); AvailableToChangedUtc = (& $text $_ 'AvailableTo.LastUpdatedTimestamp')
+                    InstalledFor = (& $text $_ 'InstalledFor.AppInstallType')
                 }
             })
         & $save $rows 'teams-app-availability' $true

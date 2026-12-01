@@ -29,7 +29,24 @@ function Get-PostureCaFact {
     if ($absent.Count -gt 0) {
         return @{ available = $false; reason = "The Conditional Access snapshot is incomplete: $(@($absent | ForEach-Object { "$_.json" }) -join ', ') missing. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot)." }
     }
-    $snap = Import-PostureCaSnapshot -Path $Evidence
+    # A snapshot whose files do not say what they are is no snapshot: no answer, never a provider that fails.
+    try { $snap = Import-PostureCaSnapshot -Path $Evidence }
+    catch {
+        Write-Verbose "Import-PostureCaSnapshot: $($_.Exception.Message)"
+        return @{ available = $false; reason = 'The Conditional Access snapshot could not be read as one: its metadata.json does not say it is a Conditional Access snapshot. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
+    }
+    # A policy that does not say its id, name or state, a named location its id or kind (or, for an IP range,
+    # whether it is trusted: a country location has no such property), a group its id, or the snapshot when it was
+    # taken, cannot be read: nothing is judged. The rest of a policy is read as Graph sends it, where a part that is
+    # not there is not set up (ConvertTo-PostureCaPolicyModel).
+    # A policies file saved as Graph's page ({ value = [...] }) holds its policies under value.
+    $listed = @($snap.Policies | ForEach-Object { if ($_ -is [System.Collections.IDictionary] -and $_.Contains('value') -and -not $_.Contains('id')) { $_['value'] } else { $_ } } | Where-Object { $_ })
+    $vague = @($listed | Where-Object { -not (Test-PostureRowValue $_ 'id', 'displayName', 'state') })
+    $locationsVague = @($snap.NamedLocations | Where-Object { -not (Test-PostureRowValue $_ 'id', '@odata.type') -or ([string](Get-PostureValue $_ '@odata.type') -match 'ipNamedLocation' -and -not (Test-PostureValuePresent $_ 'isTrusted')) })
+    $scopeVague = @($snap.GroupScope.get_Values() | Where-Object { -not (Test-PostureRowValue $_ 'groupId') })
+    if ($vague.Count -gt 0 -or $locationsVague.Count -gt 0 -or $scopeVague.Count -gt 0 -or -not (Test-PostureRowValue $snap.Metadata 'timestampUtc')) {
+        return @{ available = $false; reason = 'A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
+    }
     $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     $namePattern = $t.namePattern
@@ -58,6 +75,12 @@ function Get-PostureCaFact {
     $blocks = { param($p) @($p.grant.builtInControls) -contains 'block' }
     $mfaLevel = { param($p) Get-PostureCaStrengthLevel -Policy $p }
     $groupsNarrow = { param($p) @(@($p.assignments.excludeGroups) | Where-Object { $null -ne $_.memberCount -and $_.memberCount -gt [int]$t.maxExclusionGroupMembers }).Count -eq 0 }
+    # An excluded group whose members could not be read has no count. It is not known to be under the threshold: a
+    # check that counts members judges the groups that were read, and has no answer where only that group could
+    # fail it.
+    $unread = { param($g) $g -is [System.Collections.IDictionary] -and $g.Contains('membersUnread') -and $g['membersUnread'] -eq $true }
+    $unreadIn = { param($p) @(@($p.assignments.excludeGroups) | Where-Object { & $unread $_ }) }
+    $again = 'Take the snapshot again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).'
     $breakGlassOnly = {
         param($p)
         $users = @($p.assignments.excludeUsers); $groups = @($p.assignments.excludeGroups)
@@ -73,8 +96,13 @@ function Get-PostureCaFact {
 
     # CA-001 legacy auth
     $legacyBlock = @($enabled | Where-Object { (& $blocks $_) -and (& $legacyOnly $_) -and (& $allUsers $_) })
-    $facts.legacyAuthBlockPolicies = @($legacyBlock | Where-Object { & $groupsNarrow $_ }).Count
+    $facts.legacyAuthBlockPolicies = @($legacyBlock | Where-Object { (& $groupsNarrow $_) -and @(& $unreadIn $_).Count -eq 0 }).Count
     $affected.legacyAuthBroadExclusions = @($legacyBlock | Where-Object { -not (& $groupsNarrow $_) } | ForEach-Object { & $label $_ 'blocks legacy auth but excludes a group over the threshold' })
+    $legacyUnknown = @($legacyBlock | Where-Object { (& $groupsNarrow $_) -and @(& $unreadIn $_).Count -gt 0 })
+    if ($facts.legacyAuthBlockPolicies -eq 0 -and $legacyUnknown.Count -gt 0) {
+        $names = @($legacyUnknown | ForEach-Object { & $unreadIn $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
+        $notEvaluated['CA-001'] = "Legacy authentication is blocked by $($legacyUnknown.Count) policy(ies) that exclude a group whose members could not be read ($($names -join ', ')), so whether the exclusions stay under the threshold is not known. $again"
+    }
 
     # CA-002 MFA for all users
     $mfaAll = @($enabled | Where-Object { (& $allUsers $_) -and (& $allApps $_) -and (& $mfaLevel $_) -ge 1 })
@@ -126,9 +154,17 @@ function Get-PostureCaFact {
     }
     $affected.exclusionGroupsOverThreshold = @($big.Values | ForEach-Object { $_.detail = "$($_.memberCount) members, excluded from: $($_.policies -join ', ')"; $_ } | Sort-Object { $_.name })
     $facts.exclusionGroupsOverThreshold = $affected.exclusionGroupsOverThreshold.Count
+    $notCounted = @($policies | ForEach-Object { & $unreadIn $_ } | ForEach-Object { [string]$_.name } | Sort-Object -Unique)
+    $partial = @{}
+    if ($notCounted.Count -gt 0) {
+        $partial['CA-007'] = @{
+            note     = "Judged on the excluded groups whose members were read; the members of $($notCounted.Count) could not be read: $($notCounted -join ', ')."
+            noAnswer = "No excluded group over the threshold among those whose members were read, but the members of $($notCounted.Count) could not be read: $($notCounted -join ', '). $again"
+        }
+    }
 
     # CA-008 trusted-location bypass on MFA policies
-    $trustedIds = @($snap.NamedLocations | Where-Object { Get-PostureValue $_ 'isTrusted' } | ForEach-Object { [string]$_.id })
+    $trustedIds = @((Get-PostureValue $snap 'NamedLocations') | Where-Object { Get-PostureValue $_ 'isTrusted' } | ForEach-Object { [string](Get-PostureValue $_ 'id') })
     # CA-028: a named location marked as trusted, which ID Protection also uses to judge sign-in risk.
     $facts.trustedNamedLocations = $trustedIds.Count
     $bypass = @($enabled | Where-Object { (& $mfaLevel $_) -ge 1 -and @(@($_.conditions.excludeLocations) | Where-Object { $_.id -eq 'AllTrusted' -or $_.id -in $trustedIds }).Count -gt 0 })
@@ -137,12 +173,12 @@ function Get-PostureCaFact {
 
     # CA-009 admin session controls
     $facts.adminSessionControlPolicies = @($enabled | Where-Object {
-            @($_.assignments.includeRoles).Count -gt 0 -and $_.session.signInFrequency -and (Get-PostureValue $_.session.signInFrequency 'isEnabled') -and
-            $_.session.persistentBrowser -and (Get-PostureValue $_.session.persistentBrowser 'isEnabled') -and (Get-PostureValue $_.session.persistentBrowser 'mode') -eq 'never'
+            @($_.assignments.includeRoles).Count -gt 0 -and $_.session.signInFrequency -and (Get-PostureValue $_.session.signInFrequency 'isEnabled' -AbsentIsAnswer) -and
+            $_.session.persistentBrowser -and (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -and (Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never'
         }).Count
 
     # CA-010 token protection
-    $facts.tokenProtectionPolicies = @($policies | Where-Object { $_.state -in @('enabled', 'reportOnly') -and $_.session.secureSignInSession -and (Get-PostureValue $_.session.secureSignInSession 'isEnabled') }).Count
+    $facts.tokenProtectionPolicies = @($policies | Where-Object { $_.state -in @('enabled', 'reportOnly') -and $_.session.secureSignInSession -and (Get-PostureValue $_.session.secureSignInSession 'isEnabled' -AbsentIsAnswer) }).Count
 
     # CA-011 Microsoft-managed policies
     $managed = @($policies | Where-Object { $_.name -like 'Microsoft-managed:*' })
@@ -197,19 +233,19 @@ function Get-PostureCaFact {
     # authentication flows out. A snapshot whose API version does not return them at all cannot say (verify v1.0).
     $raw = Read-PostureEvidenceFile -Folder $Evidence -Name 'policies'
     $rawItems = @($(if ($raw -is [System.Collections.IDictionary] -and $raw.Contains('value')) { $raw['value'] } else { $raw }) | Where-Object { $_ })
-    $carriesFlows = @($rawItems | Where-Object { $c = Get-PostureValue $_ 'conditions'; $c -is [System.Collections.IDictionary] -and $c.Contains('authenticationFlows') }).Count -gt 0
+    $carriesFlows = @($rawItems | Where-Object { $c = Get-PostureValue $_ 'conditions' -AbsentIsAnswer; $c -is [System.Collections.IDictionary] -and $c.Contains('authenticationFlows') }).Count -gt 0
     if ($rawItems.Count -gt 0 -and -not $carriesFlows) { $notEvaluated['CA-016'] = 'The Conditional Access snapshot carries no authentication flows, so a device code block cannot be read from it. Take the snapshot again (Export-PostureCaSnapshot -ApiVersion beta) and check the policy in the portal.' }
     else {
         $deviceCode = @($rawItems | Where-Object {
-                [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'block' -and
-                @(Get-PostureValue $_ 'conditions.users.includeUsers') -contains 'All' -and [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods') -match 'deviceCodeFlow'
+                [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' -and
+                @(Get-PostureValue $_ 'conditions.users.includeUsers' -AbsentIsAnswer) -contains 'All' -and [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods' -AbsentIsAnswer) -match 'deviceCodeFlow'
             })
         $facts.deviceCodeFlowBlockPolicies = $deviceCode.Count
         # CA-018: authentication transfer, the QR code that carries a signed-in session from a computer to a phone. The
         # same condition of the same snapshot as the device code block.
         $facts.authTransferBlockPolicies = @($rawItems | Where-Object {
-                [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'block' -and
-                @(Get-PostureValue $_ 'conditions.users.includeUsers') -contains 'All' -and [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods') -match 'authenticationTransfer'
+                [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' -and
+                @(Get-PostureValue $_ 'conditions.users.includeUsers' -AbsentIsAnswer) -contains 'All' -and [string](Get-PostureValue $_ 'conditions.authenticationFlows.transferMethods' -AbsentIsAnswer) -match 'authenticationTransfer'
             }).Count
     }
     if ($notEvaluated.ContainsKey('CA-016')) { $notEvaluated['CA-018'] = 'The Conditional Access snapshot carries no authentication flows, so a block on authentication transfer cannot be read from it. Take the snapshot again (Export-PostureCaSnapshot -ApiVersion beta) and check the policy in the portal.' }
@@ -235,16 +271,16 @@ function Get-PostureCaFact {
     $unmanaged = {
         param($p)
         $filter = $p.conditions.deviceFilter
-        $mode = [string](Get-PostureValue $filter 'mode'); $rule = [string](Get-PostureValue $filter 'rule')
+        $mode = [string](Get-PostureValue $filter 'mode' -AbsentIsAnswer); $rule = [string](Get-PostureValue $filter 'rule' -AbsentIsAnswer)
         ($mode -eq 'include' -and $rule -match '(?i)device\.isCompliant\s+-ne\s+True') -or ($mode -eq 'exclude' -and $rule -match '(?i)device\.isCompliant\s+-eq\s+True')
     }
     $forUnmanaged = @($enabled | Where-Object { & $unmanaged $_ })
-    $facts.unmanagedNonPersistentPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.persistentBrowser 'isEnabled') -eq $true -and [string](Get-PostureValue $_.session.persistentBrowser 'mode') -eq 'never' }).Count
-    $facts.unmanagedSignInFrequencyPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.signInFrequency 'isEnabled') -eq $true }).Count
+    $facts.unmanagedNonPersistentPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -eq $true -and [string](Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never' }).Count
+    $facts.unmanagedSignInFrequencyPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.signInFrequency 'isEnabled' -AbsentIsAnswer) -eq $true }).Count
 
     # CA-023: Office 365 told to apply its own limits on a device that is not managed (no download, no sync), which
     # SharePoint and Exchange then enforce.
-    $facts.appEnforcedRestrictionPolicies = @($enabled | Where-Object { (& $allUsers $_) -and (& $office365OrAll $_) -and (Get-PostureValue $_.session.applicationEnforcedRestrictions 'isEnabled') -eq $true }).Count
+    $facts.appEnforcedRestrictionPolicies = @($enabled | Where-Object { (& $allUsers $_) -and (& $office365OrAll $_) -and (Get-PostureValue $_.session.applicationEnforcedRestrictions 'isEnabled' -AbsentIsAnswer) -eq $true }).Count
 
     # CA-024: an enabled policy that names no application, no user action and no authentication context applies to
     # nothing, whatever its name promises.
@@ -258,34 +294,34 @@ function Get-PostureCaFact {
     # CA-025 to CA-027, read from the snapshot as Graph sent it: the policy model above leaves out guest targeting by
     # kind, session lengths and workload identities.
     $rawOn = @($rawItems | Where-Object { [string](Get-PostureValue $_ 'state') -eq 'enabled' })
-    $hasAny = { param($policy, [string] $path) @(Get-PostureValue $policy $path | Where-Object { $_ }).Count -gt 0 }
+    $hasAny = { param($policy, [string] $path) @(Get-PostureValue $policy $path -AbsentIsAnswer | Where-Object { $_ }).Count -gt 0 }
     # CA-025: guests sign in again within a day. A policy counts when it names guests, or names all users without
     # leaving guests out, and sets a sign-in frequency of at most the threshold.
     $reachesGuests = {
         param($policy)
-        $include = @(Get-PostureValue $policy 'conditions.users.includeUsers' | ForEach-Object { [string]$_ })
-        $exclude = @(Get-PostureValue $policy 'conditions.users.excludeUsers' | ForEach-Object { [string]$_ })
-        ($null -ne (Get-PostureValue $policy 'conditions.users.includeGuestsOrExternalUsers')) -or ($include -contains 'GuestsOrExternalUsers') -or
-        ($include -contains 'All' -and $null -eq (Get-PostureValue $policy 'conditions.users.excludeGuestsOrExternalUsers') -and $exclude -notcontains 'GuestsOrExternalUsers')
+        $include = @(Get-PostureValue $policy 'conditions.users.includeUsers' -AbsentIsAnswer | ForEach-Object { [string]$_ })
+        $exclude = @(Get-PostureValue $policy 'conditions.users.excludeUsers' -AbsentIsAnswer | ForEach-Object { [string]$_ })
+        ($null -ne (Get-PostureValue $policy 'conditions.users.includeGuestsOrExternalUsers' -AbsentIsAnswer)) -or ($include -contains 'GuestsOrExternalUsers') -or
+        ($include -contains 'All' -and $null -eq (Get-PostureValue $policy 'conditions.users.excludeGuestsOrExternalUsers' -AbsentIsAnswer) -and $exclude -notcontains 'GuestsOrExternalUsers')
     }
     $shortSession = {
         param($policy)
-        $f = Get-PostureValue $policy 'sessionControls.signInFrequency'
-        if (-not $f -or (Get-PostureValue $f 'isEnabled') -ne $true) { return $false }
-        if ([string](Get-PostureValue $f 'frequencyInterval') -eq 'everyTime') { return $true }
-        $hours = [double](Get-PostureValue $f 'value') * $(if ([string](Get-PostureValue $f 'type') -eq 'days') { 24 } else { 1 })
+        $f = Get-PostureValue $policy 'sessionControls.signInFrequency' -AbsentIsAnswer
+        if (-not $f -or (Get-PostureValue $f 'isEnabled' -AbsentIsAnswer) -ne $true) { return $false }
+        if ([string](Get-PostureValue $f 'frequencyInterval' -AbsentIsAnswer) -eq 'everyTime') { return $true }
+        $hours = [double](Get-PostureValue $f 'value' -AbsentIsAnswer) * $(if ([string](Get-PostureValue $f 'type' -AbsentIsAnswer) -eq 'days') { 24 } else { 1 })
         return ($hours -gt 0 -and $hours -le [double]$t.maxGuestSessionHours)
     }
     $facts.guestSessionPolicies = @($rawOn | Where-Object { (& $reachesGuests $_) -and (& $shortSession $_) }).Count
     # CA-026 and CA-027: service principals under Conditional Access. One policy blocks them when Microsoft rates them
     # risky; another holds them to the networks they are known to call from.
-    $forWorkloads = @($rawOn | Where-Object { (& $hasAny $_ 'conditions.clientApplications.includeServicePrincipals') -and @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'block' })
+    $forWorkloads = @($rawOn | Where-Object { (& $hasAny $_ 'conditions.clientApplications.includeServicePrincipals') -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' })
     $facts.workloadRiskPolicies = @($forWorkloads | Where-Object { & $hasAny $_ 'conditions.servicePrincipalRiskLevels' }).Count
     $facts.workloadLocationPolicies = @($forWorkloads | Where-Object { (& $hasAny $_ 'conditions.locations.includeLocations') -or (& $hasAny $_ 'conditions.locations.excludeLocations') }).Count
     # CA-029: phones and tablets reach the organisation's data only through apps under an app protection policy. One
     # policy with no platform condition covers both; otherwise iOS and Android each need to be named by a policy.
-    $protectedApps = @($rawOn | Where-Object { @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'compliantApplication' })
-    $names = { param($policy) @(Get-PostureValue $policy 'conditions.platforms.includePlatforms' | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $protectedApps = @($rawOn | Where-Object { @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'compliantApplication' })
+    $names = { param($policy) @(Get-PostureValue $policy 'conditions.platforms.includePlatforms' -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
     $covers = { param([string] $platform) @($protectedApps | Where-Object { $n = @(& $names $_); $n.Count -eq 0 -or $n -contains 'all' -or $n -contains $platform }).Count -gt 0 }
     $facts.appProtectionPolicies = $protectedApps.Count
     $facts.appProtectionForIos = & $covers 'iOS'
@@ -312,6 +348,7 @@ function Get-PostureCaFact {
         facts        = $facts
         affected     = $affected
         notEvaluated = $notEvaluated
+        partial      = $partial
         evidence     = @('policies.json', 'named-locations.json', 'auth-strengths.json', 'resolved-names.json', 'group-scope.json', '10-agent-ca-policies.json', '10-agent-summary.json')
     }
 }

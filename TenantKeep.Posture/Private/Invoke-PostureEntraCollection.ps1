@@ -50,6 +50,13 @@ function Invoke-PostureEntraCollection {
     $refusal = { param($e) (Get-PostureHttpStatus -ErrorRecord $e) -eq 403 -or [string]$e.Exception.Message -match '(?i)Authorization_RequestDenied|Forbidden|AccessDenied|insufficient privileges|PermissionScopeNotGranted|licen[cs]e|not licensed|premium|RequestFromNonPremiumTenant' }
     $one = { param([string] $Uri, [string] $Api = 'v1.0') Invoke-PostureGraphRequest -Uri $Uri -ApiVersion $Api -Single }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
+    # A row property from what Graph sent: left out of the JSON row when the object does not have it, null when it
+    # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
+    # the column stays and the cell is empty, which the readers take for no value. A row still held here is read
+    # back through $v, which answers a property that was not returned as not there.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
+    $asFlag = { param($x) [bool]$x }
+    $asText = { param($x) [string]$x }
     $cutoff = $AsOf.AddDays(-$StaleDays)
     $date = { param($s) ConvertTo-PostureUtcDateTime $s }
     $load = { param([string] $Name) $f = Join-Path $Folder "$Name.json"; if (Test-Path -LiteralPath $f) { ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $f) -AsHashtable -Depth 20 } }
@@ -62,9 +69,11 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'Domains' -Folder $Folder -Script {
         # Federated domains say ADFS or another federation is in play; the profile discovery reads this for the identity model.
         $domains = & $get 'domains?$select=id,isDefault,isInitial,isVerified,authenticationType,passwordValidityPeriodInDays,passwordNotificationWindowInDays'
-        & $save @($domains | ForEach-Object { [ordered]@{ Id = $_.id; IsDefault = (& $v $_ 'isDefault'); IsInitial = (& $v $_ 'isInitial'); IsVerified = (& $v $_ 'isVerified'); AuthenticationType = (& $v $_ 'authenticationType'); PasswordValidityPeriodInDays = (& $v $_ 'passwordValidityPeriodInDays'); PasswordNotificationWindowInDays = (& $v $_ 'passwordNotificationWindowInDays') } }) '01-domains' $true
+        & $save @($domains | ForEach-Object { [ordered]@{ Id = $_.id; IsDefault = (& $given $_ 'isDefault'); IsInitial = (& $given $_ 'isInitial'); IsVerified = (& $given $_ 'isVerified'); AuthenticationType = (& $given $_ 'authenticationType'); PasswordValidityPeriodInDays = (& $given $_ 'passwordValidityPeriodInDays'); PasswordNotificationWindowInDays = (& $given $_ 'passwordNotificationWindowInDays') } }) '01-domains' $true
     } | Out-Null
-    Invoke-PostureStep -Label 'Federation settings' -Folder $Folder -Script {
+    # The federated domains come from the domain list above. Without it the step would find none and write an
+    # empty list, which says no domain is federated.
+    Invoke-PostureStep -Label 'Federation settings' -Folder $Folder -DependsOn @{ 'Domains' = 'the domain list was not read' } -Script {
         # For each federated domain: when the token-signing certificate Entra trusts runs out, whether a next one is
         # staged, and how the last automatic renewal went. The day it lapses, everyone in the domain stops signing
         # in. Only the dates and the thumbprint are kept, never the certificate. A tenant with no federated domain
@@ -80,11 +89,11 @@ function Invoke-PostureEntraCollection {
             foreach ($f in @(& $get "domains/$([uri]::EscapeDataString([string]$domain.Id))/federationConfiguration")) {
                 $current = & $certificate ([string](& $v $f 'signingCertificate')); $next = & $certificate ([string](& $v $f 'nextSigningCertificate'))
                 [ordered]@{
-                    Domain = [string]$domain.Id; DisplayName = (& $v $f 'displayName'); IssuerUri = (& $v $f 'issuerUri')
+                    Domain = [string]$domain.Id; DisplayName = (& $given $f 'displayName'); IssuerUri = (& $given $f 'issuerUri')
                     SigningCertificateExpiry = $(if ($current) { $current.notAfter }); SigningCertificateThumbprint = $(if ($current) { $current.thumbprint }); SigningCertificateRead = ($null -ne $current)
                     NextSigningCertificateExpiry = $(if ($next) { $next.notAfter })
-                    LastCertificateUpdateResult = (& $v $f 'signingCertificateUpdateStatus.certificateUpdateResult'); LastCertificateUpdateRun = (& $v $f 'signingCertificateUpdateStatus.lastRunDateTime')
-                    FederatedIdpMfaBehavior = (& $v $f 'federatedIdpMfaBehavior'); IsSignedAuthenticationRequestRequired = (& $v $f 'isSignedAuthenticationRequestRequired'); PreferredAuthenticationProtocol = (& $v $f 'preferredAuthenticationProtocol')
+                    LastCertificateUpdateResult = (& $given $f 'signingCertificateUpdateStatus.certificateUpdateResult'); LastCertificateUpdateRun = (& $given $f 'signingCertificateUpdateStatus.lastRunDateTime')
+                    FederatedIdpMfaBehavior = (& $given $f 'federatedIdpMfaBehavior'); IsSignedAuthenticationRequestRequired = (& $given $f 'isSignedAuthenticationRequestRequired'); PreferredAuthenticationProtocol = (& $given $f 'preferredAuthenticationProtocol')
                 }
             }
         }
@@ -133,6 +142,8 @@ function Invoke-PostureEntraCollection {
         $skus = & $get 'subscribedSkus'
         $flat = @($skus | ForEach-Object {
                 [ordered]@{
+                    # A table for people to open; the JSON beside it is the list as Graph sent it, so this is read
+                    # with $v and a property Graph did not send is an empty cell.
                     SkuPartNumber = $_.skuPartNumber; SkuId = $_.skuId; CapabilityStatus = (& $v $_ 'capabilityStatus'); ConsumedUnits = (& $v $_ 'consumedUnits')
                     Enabled = (& $v $_ 'prepaidUnits.enabled'); Suspended = (& $v $_ 'prepaidUnits.suspended'); Warning = (& $v $_ 'prepaidUnits.warning')
                     ServicePlans = (@(& $v $_ 'servicePlans' | Where-Object { (& $v $_ 'provisioningStatus') -eq 'Success' } | ForEach-Object { $_.servicePlanName }) -join ';')
@@ -148,7 +159,7 @@ function Invoke-PostureEntraCollection {
         # (Enabled, Warning for the grace period, Suspended, LockedOut, Deleted) and the date it moves to the next
         # state if nothing is done. For a paid subscription that renews by itself that date is the next renewal.
         $subs = & $get 'directory/subscriptions'
-        & $save @($subs | ForEach-Object { [ordered]@{ SkuPartNumber = (& $v $_ 'skuPartNumber'); SkuId = (& $v $_ 'skuId'); Status = (& $v $_ 'status'); IsTrial = (& $v $_ 'isTrial'); TotalLicenses = (& $v $_ 'totalLicenses'); CreatedDateTime = (& $v $_ 'createdDateTime'); NextLifecycleDateTime = (& $v $_ 'nextLifecycleDateTime') } }) '01-subscriptions' $true
+        & $save @($subs | ForEach-Object { [ordered]@{ SkuPartNumber = (& $given $_ 'skuPartNumber'); SkuId = (& $given $_ 'skuId'); Status = (& $given $_ 'status'); IsTrial = (& $given $_ 'isTrial'); TotalLicenses = (& $given $_ 'totalLicenses'); CreatedDateTime = (& $given $_ 'createdDateTime'); NextLifecycleDateTime = (& $given $_ 'nextLifecycleDateTime') } }) '01-subscriptions' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Hybrid sync features' -Folder $Folder -Script {
         & $save (& $get 'directory/onPremisesSynchronization') '01-onprem-sync-features'
@@ -179,9 +190,9 @@ function Invoke-PostureEntraCollection {
         # The same answer carries Report suspicious activity (AU-010), which the v1.0 policy may leave out (verify).
         $p = & $one 'policies/authenticationMethodsPolicy' 'beta'
         & $saveOne ([ordered]@{
-                State = (& $v $p 'systemCredentialPreferences.state')
-                ReportSuspiciousActivityState = (& $v $p 'reportSuspiciousActivitySettings.state')
-                ReportSuspiciousActivityTarget = (& $v $p 'reportSuspiciousActivitySettings.includeTarget.id')
+                State = (& $given $p 'systemCredentialPreferences.state')
+                ReportSuspiciousActivityState = (& $given $p 'reportSuspiciousActivitySettings.state')
+                ReportSuspiciousActivityTarget = (& $given $p 'reportSuspiciousActivitySettings.includeTarget.id')
             }) '02-auth-system-preferred'
     } | Out-Null
 
@@ -192,7 +203,7 @@ function Invoke-PostureEntraCollection {
         & $save @($settings | ForEach-Object {
                 $vals = [ordered]@{}
                 foreach ($x in @(& $v $_ 'values')) { $n = [string](& $v $x 'name'); $val = [string](& $v $x 'value'); if ($n -eq 'BannedPasswordList') { $vals.BannedPasswordCount = @($val -split "[`t,;`r`n]+" | Where-Object { $_.Trim() }).Count } else { $vals[$n] = $val } }
-                [ordered]@{ DisplayName = (& $v $_ 'displayName'); TemplateId = (& $v $_ 'templateId'); Values = $vals }
+                [ordered]@{ DisplayName = (& $given $_ 'displayName'); TemplateId = (& $given $_ 'templateId'); Values = $vals }
             }) '02-directory-settings'
     } | Out-Null
 
@@ -217,11 +228,11 @@ function Invoke-PostureEntraCollection {
             @($rows | ForEach-Object {
                     $p = & $v $_ 'principal'
                     [ordered]@{
-                        Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; RoleDefinitionId = (& $v $_ 'roleDefinitionId')
-                        AssignmentType = $(if ($eligible) { 'Eligible' } else { [string](& $v $_ 'assignmentType') }); MemberType = (& $v $_ 'memberType')
-                        DirectoryScopeId = (& $v $_ 'directoryScopeId'); StartDateTime = (& $v $_ 'startDateTime'); EndDateTime = (& $v $_ 'endDateTime')
-                        PrincipalType = $(if ($p) { [string]$p['@odata.type'] -replace '^#microsoft\.graph\.', '' } else { '' }); PrincipalName = (& $v $p 'displayName')
-                        PrincipalUpn = (& $v $p 'userPrincipalName'); PrincipalSynced = (& $v $p 'onPremisesSyncEnabled'); PrincipalId = (& $v $_ 'principalId')
+                        Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; RoleDefinitionId = (& $given $_ 'roleDefinitionId')
+                        AssignmentType = $(if ($eligible) { 'Eligible' } else { [string](& $v $_ 'assignmentType') }); MemberType = (& $given $_ 'memberType')
+                        DirectoryScopeId = (& $given $_ 'directoryScopeId'); StartDateTime = (& $given $_ 'startDateTime'); EndDateTime = (& $given $_ 'endDateTime')
+                        PrincipalType = $(if ($p) { [string]$p['@odata.type'] -replace '^#microsoft\.graph\.', '' } else { '' }); PrincipalName = (& $given $p 'displayName')
+                        PrincipalUpn = (& $given $p 'userPrincipalName'); PrincipalSynced = (& $given $p 'onPremisesSyncEnabled'); PrincipalId = (& $given $_ 'principalId')
                     }
                 })
         }
@@ -288,8 +299,8 @@ function Invoke-PostureEntraCollection {
             param($User, $Assignment, [string] $Held, [string] $Membership, $Group)
             if (-not (& $v $User 'userPrincipalName')) { return }
             $rows.Add([ordered]@{
-                    UserId = [string](& $v $User 'id'); UserPrincipalName = (& $v $User 'userPrincipalName'); DisplayName = (& $v $User 'displayName')
-                    AccountEnabled = (& $v $User 'accountEnabled'); Synced = (& $v $User 'onPremisesSyncEnabled')
+                    UserId = (& $given $User 'id' $asText); UserPrincipalName = (& $given $User 'userPrincipalName'); DisplayName = (& $given $User 'displayName')
+                    AccountEnabled = (& $given $User 'accountEnabled'); Synced = (& $given $User 'onPremisesSyncEnabled')
                     Role = $Assignment['Role']; RoleDefinitionId = $Assignment['RoleDefinitionId']; DirectoryScopeId = $Assignment['DirectoryScopeId']; AssignmentType = $Assignment['AssignmentType']
                     Held = $Held; GroupId = $(if ($Group) { [string]$Group.id }); GroupName = $(if ($Group) { [string]$Group.name }); Membership = $Membership
                 })
@@ -297,7 +308,13 @@ function Invoke-PostureEntraCollection {
         foreach ($a in $assignments) {
             $eligible = [string]$a['AssignmentType'] -eq 'Eligible'
             switch ([string]$a['PrincipalType']) {
-                'user' { & $holder @{ id = $a['PrincipalId']; userPrincipalName = $a['PrincipalUpn']; displayName = $a['PrincipalName']; onPremisesSyncEnabled = $a['PrincipalSynced'] } $a $(if ($eligible) { 'Eligible' } else { 'Direct' }) '' $null }
+                'user' {
+                    # The person as the assignment row has them: a property the row does not carry (Graph did not return
+                    # it with the principal) is not carried here either, so the holder row does not say it.
+                    $person = @{}
+                    foreach ($pair in @(@('id', 'PrincipalId'), @('userPrincipalName', 'PrincipalUpn'), @('displayName', 'PrincipalName'), @('onPremisesSyncEnabled', 'PrincipalSynced'))) { if ($a.Contains($pair[1])) { $person[$pair[0]] = $a[$pair[1]] } }
+                    & $holder $person $a $(if ($eligible) { 'Eligible' } else { 'Direct' }) '' $null
+                }
                 'group' {
                     $g = $groups[[string]$a['PrincipalId']]
                     if ($g -and $null -ne $g.people) { foreach ($m in $g.people) { & $holder $m.user $a $(if ($eligible -or $m.membership -ne 'Member') { 'EligibleGroup' } else { 'Group' }) $m.membership $g } }
@@ -320,7 +337,8 @@ function Invoke-PostureEntraCollection {
     } | Out-Null
 
     # ---------- 4b. PIM role management policies (ID-006) ----------
-    Invoke-PostureStep -Label 'PIM role policies' -Folder $Folder -Script {
+    # The policies are named by the role definitions the step above wrote; without them every row would have no role.
+    Invoke-PostureStep -Label 'PIM role policies' -Folder $Folder -DependsOn @{ 'Role assignments' = 'the role definitions were not read' } -Script {
         # Policy assignments map a role to its policy; the rules carry activation MFA, justification, duration and approval. (verify) scope: RoleManagement.Read.Directory
         $assignments = & $get "policies/roleManagementPolicyAssignments?`$filter=scopeId eq '/' and scopeType eq 'DirectoryRole'&`$expand=policy(`$expand=rules)"
         $defs = @(& $load '04-role-definitions')
@@ -343,11 +361,14 @@ function Invoke-PostureEntraCollection {
                     @{ admins = [bool]((& $v $r 'isDefaultRecipientsEnabled') -eq $true); others = @(& $v $r 'notificationRecipients' | Where-Object { $_ }).Count }
                 }
                 $nEligible = & $notice 'Notification_Admin_Admin_Eligibility'; $nActive = & $notice 'Notification_Admin_Admin_Assignment'; $nActivation = & $notice 'Notification_Admin_EndUser_Assignment'
+                # A rule Graph did not return is written as no value, never as "not required".
+                $isOn = { param($Rule, [string] $Name) if ($null -eq $Rule) { $null } else { $enabled -contains $Name } }
+                $flag = { param($x) if ($null -eq $x) { $null } else { [bool]($x -eq $true) } }
                 [ordered]@{
-                    RoleDefinitionId = (& $v $_ 'roleDefinitionId'); Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; PolicyId = (& $v $_ 'policyId')
-                    MaxActivationHours = $hours; ActivationExpirationRequired = [bool](& $v $exp 'isExpirationRequired')
-                    ActivationMfaRequired = ($enabled -contains 'MultiFactorAuthentication'); ActivationJustificationRequired = ($enabled -contains 'Justification'); ActivationTicketRequired = ($enabled -contains 'Ticketing')
-                    ApprovalRequired = [bool](& $v $ap 'setting.isApprovalRequired')
+                    RoleDefinitionId = (& $given $_ 'roleDefinitionId'); Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; PolicyId = (& $given $_ 'policyId')
+                    MaxActivationHours = $hours; ActivationExpirationRequired = (& $flag (& $v $exp 'isExpirationRequired'))
+                    ActivationMfaRequired = (& $isOn $en 'MultiFactorAuthentication'); ActivationJustificationRequired = (& $isOn $en 'Justification'); ActivationTicketRequired = (& $isOn $en 'Ticketing')
+                    ApprovalRequired = (& $flag (& $v $ap 'setting.isApprovalRequired'))
                     EligibleAlertToAdmins = $nEligible.admins; EligibleAlertOtherRecipients = $nEligible.others
                     ActiveAlertToAdmins = $nActive.admins; ActiveAlertOtherRecipients = $nActive.others
                     ActivationAlertToAdmins = $nActivation.admins; ActivationAlertOtherRecipients = $nActivation.others
@@ -359,12 +380,16 @@ function Invoke-PostureEntraCollection {
     # Admins: everyone who holds a role, directly, as eligible or through a group (04-role-holders). The
     # registration and users passes write admin-only files from the set, so the report and the facts never reload
     # the full lists to find admins.
-    $adminUpns = (Get-PostureRoleHolder -Folder $Folder).upns
+    $roleHolders = Get-PostureRoleHolder -Folder $Folder
+    $adminUpns = $roleHolders.upns
+    # Whether the role step wrote its file: without it there is no admin set, and the admin files below say nothing
+    # rather than "no administrators".
+    $adminsKnown = [bool]$roleHolders.available
     # The long lists below are hours of reading in a large tenant. Each carries on from a cursor when a read stopped
     # part way (Invoke-PostureListRead), and each that finished in this run is kept when the run is resumed
     # (Invoke-PostureStep -KeepDone). What a list's files depend on besides the tenant goes in its key: a list
     # read under other inputs (other role holders, another -StaleDays) is read again.
-    $adminKey = "admins $(Get-PostureSetKey -Value $adminUpns)"
+    $adminKey = $(if ($adminsKnown) { "admins $(Get-PostureSetKey -Value $adminUpns)" } else { 'admins unknown' })
     $keepFiles = { param($kept) foreach ($f in @($kept.files)) { $files.Add((Join-Path $Folder "$([string]$f.name).json")) } }
 
     # ---------- 5. Authentication method registration ----------
@@ -381,24 +406,27 @@ function Invoke-PostureEntraCollection {
             foreach ($r in $page) {
                 $methods = @($r['methodsRegistered'] | Where-Object { $_ })
                 $row = [ordered]@{
-                    UserPrincipalName = $r['userPrincipalName']; UserDisplayName = $r['userDisplayName']; UserType = $r['userType']; IsAdmin = $r['isAdmin']
-                    IsMfaRegistered = $r['isMfaRegistered']; IsMfaCapable = $r['isMfaCapable']; IsPasswordlessCapable = $r['isPasswordlessCapable']
-                    IsSsprRegistered = $r['isSsprRegistered']; IsSsprEnabled = $r['isSsprEnabled']; IsSsprCapable = $r['isSsprCapable']
-                    IsSystemPreferredAuthenticationMethodEnabled = $r['isSystemPreferredAuthenticationMethodEnabled']
+                    UserPrincipalName = (& $given $r 'userPrincipalName'); UserDisplayName = (& $given $r 'userDisplayName'); UserType = (& $given $r 'userType'); IsAdmin = (& $given $r 'isAdmin')
+                    IsMfaRegistered = (& $given $r 'isMfaRegistered'); IsMfaCapable = (& $given $r 'isMfaCapable'); IsPasswordlessCapable = (& $given $r 'isPasswordlessCapable')
+                    IsSsprRegistered = (& $given $r 'isSsprRegistered'); IsSsprEnabled = (& $given $r 'isSsprEnabled'); IsSsprCapable = (& $given $r 'isSsprCapable')
+                    IsSystemPreferredAuthenticationMethodEnabled = (& $given $r 'isSystemPreferredAuthenticationMethodEnabled')
                     SystemPreferredAuthenticationMethods = (@($r['systemPreferredAuthenticationMethods']) -join ';')
-                    UserPreferredMethodForSecondaryAuthentication = $r['userPreferredMethodForSecondaryAuthentication']; LastUpdatedDateTime = $r['lastUpdatedDateTime']
+                    UserPreferredMethodForSecondaryAuthentication = (& $given $r 'userPreferredMethodForSecondaryAuthentication'); LastUpdatedDateTime = (& $given $r 'lastUpdatedDateTime')
                     MethodsRegistered = ($methods -join ';')
                 }
                 Add-PostureEvidenceRow -Stream $stream -Row $row
                 Add-PostureRegistrationTally -Tally $tally -Row $row -AdminUpns $adminUpns
-                $isAdmin = [bool]$row.IsAdmin -or $adminUpns.Contains([string]$row.UserPrincipalName)
+                # Counted from what Graph sent, as before: a flag it did not return counts as not set.
+                $upn = [string](& $v $row 'UserPrincipalName'); $isAdminFlag = [bool](& $v $row 'IsAdmin')
+                $isAdmin = $isAdminFlag -or $adminUpns.Contains($upn)
                 if ($isAdmin) { $adminRows.Add($row) }
-                if ($row.UserType -ne 'member') { continue }
+                if ((& $v $row 'UserType') -ne 'member') { continue }
                 $c.members++
-                if ($row.IsMfaRegistered) { $c.mfa++ }
-                if ($row.IsPasswordlessCapable) { $c.passwordless++ }
-                if ($row.IsSsprRegistered) { $c.sspr++ }
-                if ($row.IsAdmin) { $c.admins++; if (-not $row.IsPasswordlessCapable) { $c.adminsNotPasswordless++ }; if (-not $row.IsMfaRegistered) { $c.adminsNoMfa++ } }
+                $mfa = [bool](& $v $row 'IsMfaRegistered'); $passwordless = [bool](& $v $row 'IsPasswordlessCapable')
+                if ($mfa) { $c.mfa++ }
+                if ($passwordless) { $c.passwordless++ }
+                if ((& $v $row 'IsSsprRegistered')) { $c.sspr++ }
+                if ($isAdminFlag) { $c.admins++; if (-not $passwordless) { $c.adminsNotPasswordless++ }; if (-not $mfa) { $c.adminsNoMfa++ } }
                 if ($methods -contains 'mobilePhone') { $c.sms++ }
                 $joined = $row.MethodsRegistered
                 if ($joined -match 'fido2|passKey') { $c.fido++ }
@@ -444,7 +472,10 @@ function Invoke-PostureEntraCollection {
         # Which service plans each enabled user actually has: a licence's plans minus the ones switched off for that
         # user, so a feature bought but disabled for most people shows as partial. Counts only, from the SKU file.
         $skuPlans = @{}
-        foreach ($s in @(& $load '01-subscribed-skus' | Where-Object { $_ })) {
+        # Without the SKU file the plans are not known, and the plan counts are not written: "no plan in use" would be
+        # wrong. Read through the evidence reader, which leaves out a file an earlier attempt wrote and this one did not.
+        $skus = Read-PostureEvidenceFile -Folder $Folder -Name '01-subscribed-skus'
+        foreach ($s in @($skus | Where-Object { $_ })) {
             $skuPlans[[string](& $v $s 'skuId')] = @(& $v $s 'servicePlans' | Where-Object { $_ -and (& $v $_ 'provisioningStatus') -ne 'Disabled' } | ForEach-Object { @{ id = [string](& $v $_ 'servicePlanId'); name = [string](& $v $_ 'servicePlanName') } })
         }
         # A hashtable, like $c: the page handler runs in a child scope, where a plain counter would not stick.
@@ -460,14 +491,18 @@ function Invoke-PostureEntraCollection {
                     $sia = $(if ($u.ContainsKey('signInActivity')) { $u['signInActivity'] } else { $null })
                     $last = $(if ($sia) { $sia['lastSignInDateTime'] } else { $null })
                     $licences = $(if ($u.ContainsKey('assignedLicenses')) { @($u['assignedLicenses']).Count } else { 0 })
+                    # LicenseCount and the two sign-in dates are worked out, not read: a user without signInActivity
+                    # has none on record, and the summary says whether the list was read with it at all.
                     $row = [ordered]@{
-                        Id = $u['id']; UserPrincipalName = $u['userPrincipalName']; DisplayName = $u['displayName']; GivenName = $u['givenName']; Surname = $u['surname']; Mail = $u['mail']; AccountEnabled = $u['accountEnabled']; UserType = $u['userType']
-                        OnPremisesSyncEnabled = [bool]$u['onPremisesSyncEnabled']; Source = (Get-PostureObjectSource -Object $u); CreatedDateTime = $u['createdDateTime']; Department = $u['department']; JobTitle = $u['jobTitle']
-                        CompanyName = $u['companyName']; UsageLocation = $u['usageLocation']; CreationType = $u['creationType']; ExternalUserState = $u['externalUserState']
+                        Id = (& $given $u 'id'); UserPrincipalName = (& $given $u 'userPrincipalName'); DisplayName = (& $given $u 'displayName'); GivenName = (& $given $u 'givenName'); Surname = (& $given $u 'surname'); Mail = (& $given $u 'mail'); AccountEnabled = (& $given $u 'accountEnabled'); UserType = (& $given $u 'userType')
+                        OnPremisesSyncEnabled = (& $given $u 'onPremisesSyncEnabled' $asFlag); Source = (Get-PostureObjectSource -Object $u); CreatedDateTime = (& $given $u 'createdDateTime'); Department = (& $given $u 'department'); JobTitle = (& $given $u 'jobTitle')
+                        CompanyName = (& $given $u 'companyName'); UsageLocation = (& $given $u 'usageLocation'); CreationType = (& $given $u 'creationType'); ExternalUserState = (& $given $u 'externalUserState')
                         LicenseCount = $licences; LastInteractiveSignIn = $last; LastNonInteractiveSignIn = $(if ($sia) { $sia['lastNonInteractiveSignInDateTime'] } else { $null })
                     }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
-                    if ($licences -gt 0 -and $row.AccountEnabled) {
+                    # Read back through $v: what Graph did not return is not there, and counts as it did before.
+                    $upn = [string](& $v $row 'UserPrincipalName'); $userType = & $v $row 'UserType'; $enabled = [bool](& $v $row 'AccountEnabled')
+                    if ($licences -gt 0 -and $enabled) {
                         $licensing.enabled++
                         $userPlans = [System.Collections.Generic.HashSet[string]]::new()
                         foreach ($al in @($u['assignedLicenses'])) {
@@ -476,21 +511,22 @@ function Invoke-PostureEntraCollection {
                         }
                         foreach ($n in $userPlans) { $planUse[$n] = 1 + $(if ($planUse.ContainsKey($n)) { $planUse[$n] } else { 0 }) }
                     }
-                    $isAdmin = $adminUpns.Contains([string]$row.UserPrincipalName)
+                    $isAdmin = $adminUpns.Contains($upn)
                     if ($isAdmin) { $adminUsers.Add($row) }
-                    if ($isAdmin -or [string]$row.UserPrincipalName -match '(?i)break.?glass|emergency' -or [string]$row.DisplayName -match '(?i)break.?glass|emergency') { $breakGlass.Add($row) }
-                    if ($row.UserType -eq 'Guest') { Add-PostureEvidenceRow -Stream $guestStream -Row ([ordered]@{ Id = $row.Id; UserPrincipalName = $row.UserPrincipalName; DisplayName = $row.DisplayName; AccountEnabled = $row.AccountEnabled; CreatedDateTime = $row.CreatedDateTime; ExternalUserState = $row.ExternalUserState; LastInteractiveSignIn = $row.LastInteractiveSignIn }) }
-                    $member = $row.UserType -eq 'Member'; $guest = $row.UserType -eq 'Guest'; $enabled = [bool]$row.AccountEnabled
+                    if ($isAdmin -or $upn -match '(?i)break.?glass|emergency' -or [string](& $v $row 'DisplayName') -match '(?i)break.?glass|emergency') { $breakGlass.Add($row) }
+                    # The guest row is copied from the user row as it stands, a property not returned included.
+                    if ($userType -eq 'Guest') { $guestRow = [ordered]@{}; foreach ($k in 'Id', 'UserPrincipalName', 'DisplayName', 'AccountEnabled', 'CreatedDateTime', 'ExternalUserState', 'LastInteractiveSignIn') { $guestRow[$k] = $row[$k] }; Add-PostureEvidenceRow -Stream $guestStream -Row $guestRow }
+                    $member = $userType -eq 'Member'; $guest = $userType -eq 'Guest'
                     $old = $(if ($last) { (& $date $last) -lt $cutoff } else { $false })
                     $c.Total++
                     if ($member) { $c.Members++ }
                     if ($guest) { $c.Guests++ }
-                    if ($row.OnPremisesSyncEnabled) { $c.Synced++ } elseif ($member) { $c.CloudOnlyMembers++ }
+                    if ((& $v $row 'OnPremisesSyncEnabled')) { $c.Synced++ } elseif ($member) { $c.CloudOnlyMembers++ }
                     if ($member -and $row.Source -eq 'EntraFromAD') { $c.EntraManagedFromAd++ }
                     if (-not $enabled) { $c.Disabled++; if ($licences -gt 0) { $c.DisabledWithLicenses++ } }
                     if ($enabled -and $member) { if (-not $last) { $c.EnabledNeverSignedIn++ } elseif ($old) { $c.EnabledInactiveMembers++ } }
                     if ($guest -and (-not $last -or $old)) { $c.InactiveGuests++ }
-                    if ($row.ExternalUserState -eq 'PendingAcceptance') { $c.PendingGuestInvites++ }
+                    if ((& $v $row 'ExternalUserState') -eq 'PendingAcceptance') { $c.PendingGuestInvites++ }
                     if ($last) { $c.WithSignIn++ }
                 }
             }
@@ -511,15 +547,17 @@ function Invoke-PostureEntraCollection {
                 & $read $base
             }
         }
-        & $save @($adminUsers) '06-users-admins'
-        & $save @($breakGlass) '06-users-breakglass-candidates'
+        if ($adminsKnown) {
+            & $save @($adminUsers) '06-users-admins'
+            & $save @($breakGlass) '06-users-breakglass-candidates'
+        }
         $summary = [ordered]@{}
         foreach ($k in 'Total', 'Members', 'Guests', 'Synced', 'CloudOnlyMembers', 'Disabled', 'DisabledWithLicenses', 'EnabledInactiveMembers', 'EnabledNeverSignedIn', 'InactiveGuests', 'PendingGuestInvites') { $summary[$k] = $c[$k] }
         $summary.SignInActivityAvailable = $c.WithSignIn -gt 0
         $summary.StaleDays = $StaleDays
         & $saveOne $summary '06-users-summary'
         $planRows = [ordered]@{}; foreach ($k in @($planUse.Keys | Sort-Object)) { $planRows[$k] = $planUse[$k] }
-        & $saveOne ([ordered]@{ LicensedEnabledUsers = $licensing.enabled; UsersByServicePlan = $planRows }) '06-users-license-plans'
+        if ($null -ne $skus) { & $saveOne ([ordered]@{ LicensedEnabledUsers = $licensing.enabled; UsersByServicePlan = $planRows }) '06-users-license-plans' }
     } | Out-Null
 
     # ---------- 6b. Legacy per-user MFA state (AU-009) ----------
@@ -552,11 +590,11 @@ function Invoke-PostureEntraCollection {
                                 $ra = 0; if ([int]::TryParse([string](& $v $resp 'headers.Retry-After'), [ref]$ra)) { $wait = [Math]::Max($wait, $ra) }
                                 continue
                             }
-                            $row = [ordered]@{ UserPrincipalName = $m.UserPrincipalName; Status = $status; PerUserMfaState = (& $v $resp 'body.perUserMfaState'); Error = (& $v $resp 'body.error.message') }
+                            $row = [ordered]@{ UserPrincipalName = $m.UserPrincipalName; Status = $status; PerUserMfaState = (& $given $resp 'body.perUserMfaState'); Error = (& $given $resp 'body.error.message') }
                             Add-PostureEvidenceRow -Stream $stream -Row $row
                             $tally.rows++
-                            if ($status -ge 400) { $tally.errors++; if (-not $tally.firstError) { $tally.firstError = "$status $($row.Error)" } }
-                            switch ([string]$row.PerUserMfaState) { 'enforced' { $tally.enforced++ } 'enabled' { $tally.enabled++ } 'disabled' { $tally.disabled++ } }
+                            if ($status -ge 400) { $tally.errors++; if (-not $tally.firstError) { $tally.firstError = "$status $(& $v $row 'Error')" } }
+                            switch ([string](& $v $row 'PerUserMfaState')) { 'enforced' { $tally.enforced++ } 'enabled' { $tally.enabled++ } 'disabled' { $tally.disabled++ } }
                         }
                         $pending = @($again)
                         if ($pending.Count -gt 0) {
@@ -610,7 +648,7 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'Group lifecycle policy' -Folder $Folder -Script {
         # Spec 4.6: the Microsoft 365 group expiration policy. One policy per tenant, or none.
         $p = @(& $get 'groupLifecyclePolicies')
-        & $saveOne $(if ($p.Count -gt 0) { [ordered]@{ Present = $true; GroupLifetimeInDays = (& $v $p[0] 'groupLifetimeInDays'); ManagedGroupTypes = (& $v $p[0] 'managedGroupTypes'); AlternateNotificationEmails = (& $v $p[0] 'alternateNotificationEmails') } } else { [ordered]@{ Present = $false } }) '02-group-lifecycle-policy'
+        & $saveOne $(if ($p.Count -gt 0) { [ordered]@{ Present = $true; GroupLifetimeInDays = (& $given $p[0] 'groupLifetimeInDays'); ManagedGroupTypes = (& $given $p[0] 'managedGroupTypes'); AlternateNotificationEmails = (& $given $p[0] 'alternateNotificationEmails') } } else { [ordered]@{ Present = $false } }) '02-group-lifecycle-policy'
     } | Out-Null
 
     Invoke-PostureStep -Label 'Ownerless Microsoft 365 groups' -Folder $Folder -Script {
@@ -619,7 +657,7 @@ function Invoke-PostureEntraCollection {
         $seen = @{ unified = 0 }
         $ownerless = & $streamed 'groups?$filter=groupTypes/any(c:c eq ''Unified'')&$select=id,displayName,createdDateTime,visibility&$expand=owners($select=id)' '07-groups-ownerless' {
             $seen.unified++
-            if (@(& $v $_ 'owners').Count -eq 0) { [ordered]@{ Id = $_.id; DisplayName = (& $v $_ 'displayName'); CreatedDateTime = (& $v $_ 'createdDateTime'); Visibility = (& $v $_ 'visibility') } }
+            if (@(& $v $_ 'owners').Count -eq 0) { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); CreatedDateTime = (& $given $_ 'createdDateTime'); Visibility = (& $given $_ 'visibility') } }
         }
         & $saveOne ([ordered]@{ UnifiedGroups = $seen.unified; Ownerless = $ownerless }) '07-groups-ownerless-summary'
     } | Out-Null
@@ -635,15 +673,15 @@ function Invoke-PostureEntraCollection {
                 $types = @($g['groupTypes'])
                 $kind = if ($types -contains 'Unified') { 'M365' } elseif ($types -contains 'DynamicMembership') { 'DynamicSecurity' } elseif ($g['mailEnabled'] -and $g['securityEnabled']) { 'MailEnabledSecurity' } elseif ($g['mailEnabled']) { 'Distribution' } else { 'Security' }
                 $row = [ordered]@{
-                    Id = $g['id']; DisplayName = $g['displayName']; OnPremisesSyncEnabled = [bool]$g['onPremisesSyncEnabled']; Source = (Get-PostureObjectSource -Object $g); Licensed = (@($g['assignedLicenses'] | Where-Object { $_ }).Count -gt 0); CreatedDateTime = $g['createdDateTime']
-                    Visibility = $g['visibility']; IsAssignableToRole = [bool]$g['isAssignableToRole']; ExpirationDateTime = $g['expirationDateTime']; MembershipRule = $g['membershipRule']
+                    Id = (& $given $g 'id'); DisplayName = (& $given $g 'displayName'); OnPremisesSyncEnabled = (& $given $g 'onPremisesSyncEnabled' $asFlag); Source = (Get-PostureObjectSource -Object $g); Licensed = (@($g['assignedLicenses'] | Where-Object { $_ }).Count -gt 0); CreatedDateTime = (& $given $g 'createdDateTime')
+                    Visibility = (& $given $g 'visibility'); IsAssignableToRole = (& $given $g 'isAssignableToRole' $asFlag); ExpirationDateTime = (& $given $g 'expirationDateTime'); MembershipRule = (& $given $g 'membershipRule')
                     Kind = $kind; Dynamic = ($types -contains 'DynamicMembership')
                 }
                 Add-PostureEvidenceRow -Stream $stream -Row $row
-                if ($row.IsAssignableToRole) { $tally.roleAssignable++ }
+                if ((& $v $row 'IsAssignableToRole')) { $tally.roleAssignable++ }
                 $tally.groups++
                 $tally.byKind[$kind] = 1 + $(if ($tally.byKind.Contains($kind)) { $tally.byKind[$kind] } else { 0 })
-                if ($row.OnPremisesSyncEnabled) { $tally.synced++ }
+                if ((& $v $row 'OnPremisesSyncEnabled')) { $tally.synced++ }
                 if ($row.Licensed) { $tally.licensed++ }
                 if ($row.Dynamic) { $tally.dynamic++ }
             }
@@ -664,13 +702,13 @@ function Invoke-PostureEntraCollection {
                 $join = switch ([string]$d['trustType']) { 'AzureAd' { 'EntraJoined' } 'ServerAd' { 'HybridJoined' } 'Workplace' { 'Registered' } default { [string]$d['trustType'] } }
                 $stale = (-not $last -or $last -lt $cutoff)
                 $row = [ordered]@{
-                    Id = $d['id']; DeviceId = $d['deviceId']; DisplayName = $d['displayName']; OperatingSystem = $d['operatingSystem']; OperatingSystemVersion = $d['operatingSystemVersion']
-                    AccountEnabled = $d['accountEnabled']; IsCompliant = $d['isCompliant']; IsManaged = $d['isManaged']; ApproximateLastSignInDateTime = $d['approximateLastSignInDateTime']
-                    RegistrationDateTime = $d['registrationDateTime']; ProfileType = $d['profileType']; ManagementType = $d['managementType']; EnrollmentType = $d['enrollmentType']; TrustType = $d['trustType']
+                    Id = (& $given $d 'id'); DeviceId = (& $given $d 'deviceId'); DisplayName = (& $given $d 'displayName'); OperatingSystem = (& $given $d 'operatingSystem'); OperatingSystemVersion = (& $given $d 'operatingSystemVersion')
+                    AccountEnabled = (& $given $d 'accountEnabled'); IsCompliant = (& $given $d 'isCompliant'); IsManaged = (& $given $d 'isManaged'); ApproximateLastSignInDateTime = (& $given $d 'approximateLastSignInDateTime')
+                    RegistrationDateTime = (& $given $d 'registrationDateTime'); ProfileType = (& $given $d 'profileType'); ManagementType = (& $given $d 'managementType'); EnrollmentType = (& $given $d 'enrollmentType'); TrustType = (& $given $d 'trustType')
                     JoinType = $join; Stale = $stale
                 }
                 Add-PostureEvidenceRow -Stream $stream -Row $row
-                $k1 = "$join, $($row.OperatingSystem)"; $byJoinOs[$k1] = 1 + $(if ($byJoinOs.ContainsKey($k1)) { $byJoinOs[$k1] } else { 0 })
+                $k1 = "$join, $(& $v $row 'OperatingSystem')"; $byJoinOs[$k1] = 1 + $(if ($byJoinOs.ContainsKey($k1)) { $byJoinOs[$k1] } else { 0 })
                 $k2 = "$join, $stale"; $byJoinStale[$k2] = 1 + $(if ($byJoinStale.ContainsKey($k2)) { $byJoinStale[$k2] } else { 0 })
             }
         }
@@ -686,7 +724,7 @@ function Invoke-PostureEntraCollection {
         $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain&$top=999' '10-app-registrations' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             [ordered]@{
-                Id = $_.id; AppId = $_.appId; DisplayName = (& $v $_ 'displayName'); SignInAudience = (& $v $_ 'signInAudience'); PublisherDomain = (& $v $_ 'publisherDomain'); CreatedDateTime = (& $v $_ 'createdDateTime')
+                Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); SignInAudience = (& $given $_ 'signInAudience'); PublisherDomain = (& $given $_ 'publisherDomain'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 Secrets = @(& $v $_ 'passwordCredentials').Count; Certs = @(& $v $_ 'keyCredentials').Count
                 EarliestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
                 ExpiredCredentials = @($ends | Where-Object { $_ -lt $AsOf }).Count
@@ -701,9 +739,9 @@ function Invoke-PostureEntraCollection {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             $saml = @(@(& $v $_ 'keyCredentials') | Where-Object { (& $v $_ 'usage') -eq 'Verify' } | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
             [ordered]@{
-                Id = $_.id; AppId = $_.appId; DisplayName = (& $v $_ 'displayName'); AccountEnabled = (& $v $_ 'accountEnabled'); ServicePrincipalType = (& $v $_ 'servicePrincipalType')
-                AppOwnerOrganizationId = (& $v $_ 'appOwnerOrganizationId'); PreferredSingleSignOnMode = (& $v $_ 'preferredSingleSignOnMode'); SignInAudience = (& $v $_ 'signInAudience')
-                AppRoleAssignmentRequired = (& $v $_ 'appRoleAssignmentRequired'); CreatedDateTime = (& $v $_ 'createdDateTime')
+                Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); AccountEnabled = (& $given $_ 'accountEnabled'); ServicePrincipalType = (& $given $_ 'servicePrincipalType')
+                AppOwnerOrganizationId = (& $given $_ 'appOwnerOrganizationId'); PreferredSingleSignOnMode = (& $given $_ 'preferredSingleSignOnMode'); SignInAudience = (& $given $_ 'signInAudience')
+                AppRoleAssignmentRequired = (& $given $_ 'appRoleAssignmentRequired'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 HomeTenantApp = ([string](& $v $_ 'appOwnerOrganizationId') -eq $tenantId); IsEnterpriseAppListed = (@(& $v $_ 'tags') -contains 'WindowsAzureActiveDirectoryIntegratedApp')
                 SamlCertExpiry = $(if ($saml.Count -gt 0) { $saml[0].ToString('o') } else { $null }); HasExpiredCreds = (@($ends | Where-Object { $_ -lt $AsOf }).Count -gt 0)
                 # Credentials added to the service principal itself: secrets, and certificates other than the ones a SAML
@@ -717,7 +755,7 @@ function Invoke-PostureEntraCollection {
         $graphSp = @(& $get "servicePrincipals?`$filter=appId eq '00000003-0000-0000-c000-000000000000'&`$select=id,appRoles")[0]
         $roleMap = @{}; foreach ($r in @(& $v $graphSp 'appRoles')) { $roleMap[[string]$r.id] = [string]$r.value }
         $grants = & $get "servicePrincipals/$($graphSp.id)/appRoleAssignedTo?`$top=999"
-        $flat = @($grants | ForEach-Object { [ordered]@{ PrincipalDisplayName = (& $v $_ 'principalDisplayName'); PrincipalId = (& $v $_ 'principalId'); PrincipalType = (& $v $_ 'principalType'); Permission = $roleMap[[string](& $v $_ 'appRoleId')]; CreatedDateTime = (& $v $_ 'createdDateTime') } } | Sort-Object { $_.Permission })
+        $flat = @($grants | ForEach-Object { [ordered]@{ PrincipalDisplayName = (& $given $_ 'principalDisplayName'); PrincipalId = (& $given $_ 'principalId'); PrincipalType = (& $given $_ 'principalType'); Permission = $roleMap[[string](& $v $_ 'appRoleId')]; CreatedDateTime = (& $given $_ 'createdDateTime') } } | Sort-Object { $_.Permission })
         & $save $flat '10-graph-app-permissions' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Application sign-in activity' -Folder $Folder -Script {
@@ -731,12 +769,12 @@ function Invoke-PostureEntraCollection {
                 $when = & $date (& $v $_ "$kind.lastSignInDateTime")
                 if ($when -and (-not $last -or $when -gt $last)) { $last = $when }
             }
-            [ordered]@{ AppId = (& $v $_ 'appId'); LastSignIn = $(if ($last) { $last.ToString('o') } else { $null }) }
+            [ordered]@{ AppId = (& $given $_ 'appId'); LastSignIn = $(if ($last) { $last.ToString('o') } else { $null }) }
         } 'beta'
     } | Out-Null
     Invoke-PostureStep -Label 'Delegated OAuth2 grants' -Folder $Folder -Script {
         # Every delegated grant, hundreds of thousands where user consent was ever open: written as the pages arrive.
-        $null = & $streamed 'oauth2PermissionGrants?$top=999' '10-oauth2-delegated-grants' { [ordered]@{ ClientId = (& $v $_ 'clientId'); ConsentType = (& $v $_ 'consentType'); PrincipalId = (& $v $_ 'principalId'); ResourceId = (& $v $_ 'resourceId'); Scope = (& $v $_ 'scope') } }
+        $null = & $streamed 'oauth2PermissionGrants?$top=999' '10-oauth2-delegated-grants' { [ordered]@{ ClientId = (& $given $_ 'clientId'); ConsentType = (& $given $_ 'consentType'); PrincipalId = (& $given $_ 'principalId'); ResourceId = (& $given $_ 'resourceId'); Scope = (& $given $_ 'scope') } }
     } | Out-Null
 
     # ---------- 10a. Agent identities ----------
@@ -748,11 +786,11 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'Risky users' -Folder $Folder -Script {
         # The users at risk now, not everyone who ever had a risk: the list is the open cases, which is what ID-015
         # and the chart read. Remediated and dismissed users stay out of it.
-        $null = & $streamed "identityProtection/riskyUsers?`$filter=riskState eq 'atRisk' or riskState eq 'confirmedCompromised'&`$top=500" '11-risky-users' { [ordered]@{ UserPrincipalName = (& $v $_ 'userPrincipalName'); RiskLevel = (& $v $_ 'riskLevel'); RiskState = (& $v $_ 'riskState'); RiskDetail = (& $v $_ 'riskDetail'); RiskLastUpdatedDateTime = (& $v $_ 'riskLastUpdatedDateTime'); IsDeleted = (& $v $_ 'isDeleted'); IsProcessing = (& $v $_ 'isProcessing') } }
+        $null = & $streamed "identityProtection/riskyUsers?`$filter=riskState eq 'atRisk' or riskState eq 'confirmedCompromised'&`$top=500" '11-risky-users' { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime'); IsDeleted = (& $given $_ 'isDeleted'); IsProcessing = (& $given $_ 'isProcessing') } }
     } | Out-Null
     Invoke-PostureStep -Label 'Risk detections' -Folder $Folder -Script {
         $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
-        $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $v $_ 'userPrincipalName'); RiskEventType = (& $v $_ 'riskEventType'); RiskLevel = (& $v $_ 'riskLevel'); RiskState = (& $v $_ 'riskState'); RiskDetail = (& $v $_ 'riskDetail'); DetectionTimingType = (& $v $_ 'detectionTimingType'); ActivityDateTime = (& $v $_ 'activityDateTime'); IPAddress = (& $v $_ 'ipAddress'); Country = (& $v $_ 'location.countryOrRegion') } }
+        $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskEventType = (& $given $_ 'riskEventType'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); DetectionTimingType = (& $given $_ 'detectionTimingType'); ActivityDateTime = (& $given $_ 'activityDateTime'); IPAddress = (& $given $_ 'ipAddress'); Country = (& $given $_ 'location.countryOrRegion') } }
     } | Out-Null
 
     $errorsPath = Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt'
@@ -764,9 +802,9 @@ function Invoke-PostureEntraCollection {
                 $scope = & $v $_ 'scope'
                 $queries = @(@(& $v $scope 'query') + @(@(& $v $scope 'principalScopes') | ForEach-Object { & $v $_ 'query' }) + @(@(& $v $scope 'resourceScopes') | ForEach-Object { & $v $_ 'query' }) | Where-Object { $_ })
                 [ordered]@{
-                    Id = $_.id; DisplayName = (& $v $_ 'displayName'); Status = (& $v $_ 'status'); ScopeType = ([string]$(if ($scope -is [System.Collections.IDictionary]) { $scope['@odata.type'] })) -replace '^#microsoft\.graph\.', ''
-                    ScopeQuery = ($queries -join ' | '); Recurring = [bool](& $v $_ 'settings.recurrence.pattern.type'); RecurrencePattern = (& $v $_ 'settings.recurrence.pattern.type')
-                    RecurrenceInterval = (& $v $_ 'settings.recurrence.pattern.interval'); CreatedDateTime = (& $v $_ 'createdDateTime'); LastModifiedDateTime = (& $v $_ 'lastModifiedDateTime')
+                    Id = $_.id; DisplayName = (& $given $_ 'displayName'); Status = (& $given $_ 'status'); ScopeType = ([string]$(if ($scope -is [System.Collections.IDictionary]) { $scope['@odata.type'] })) -replace '^#microsoft\.graph\.', ''
+                    ScopeQuery = ($queries -join ' | '); Recurring = [bool](& $v $_ 'settings.recurrence.pattern.type'); RecurrencePattern = (& $given $_ 'settings.recurrence.pattern.type')
+                    RecurrenceInterval = (& $given $_ 'settings.recurrence.pattern.interval'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime')
                 }
             }) 'gov-01-access-reviews' $true
     } | Out-Null
@@ -775,7 +813,7 @@ function Invoke-PostureEntraCollection {
         $packages = & $get 'identityGovernance/entitlementManagement/accessPackages?$select=id,displayName,isHidden,createdDateTime'
         $catalogs = & $get 'identityGovernance/entitlementManagement/catalogs?$select=id,displayName,state,isExternallyVisible'
         $orgs = & $get 'identityGovernance/entitlementManagement/connectedOrganizations?$select=id,displayName,state'
-        & $save @($packages | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $v $_ 'displayName'); IsHidden = (& $v $_ 'isHidden'); CreatedDateTime = (& $v $_ 'createdDateTime') } }) 'gov-02-access-packages' $true
+        & $save @($packages | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); IsHidden = (& $given $_ 'isHidden'); CreatedDateTime = (& $given $_ 'createdDateTime') } }) 'gov-02-access-packages' $true
         & $saveOne ([ordered]@{ Packages = @($packages).Count; Catalogs = @($catalogs).Count; ConnectedOrganizations = @($orgs).Count }) 'gov-02-access-packages-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Lifecycle workflows' -Folder $Folder -Script {
@@ -786,7 +824,7 @@ function Invoke-PostureEntraCollection {
             if ($_.Exception.Message -match 'Forbidden') { throw "Forbidden: Entra ID Governance (Entra Suite) is not licensed in this tenant, or LifecycleWorkflows.Read.All was not consented. GV-005 needs that licence." }
             throw
         }
-        & $save @($wf | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $v $_ 'displayName'); Category = (& $v $_ 'category'); IsEnabled = (& $v $_ 'isEnabled'); IsSchedulingEnabled = (& $v $_ 'isSchedulingEnabled'); LastModifiedDateTime = (& $v $_ 'lastModifiedDateTime') } }) 'gov-03-lifecycle-workflows' $true
+        & $save @($wf | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Category = (& $given $_ 'category'); IsEnabled = (& $given $_ 'isEnabled'); IsSchedulingEnabled = (& $given $_ 'isSchedulingEnabled'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime') } }) 'gov-03-lifecycle-workflows' $true
     } | Out-Null
     Invoke-PostureStep -Label 'PIM for Groups' -Folder $Folder -Script {
         # PrivilegedEligibilitySchedule.Read.AzureADGroup. The endpoint needs a groupId or principalId filter (confirmed 2026-10-15: unfiltered is BadRequest),
@@ -803,15 +841,15 @@ function Invoke-PostureEntraCollection {
         $answers = @(Invoke-PostureGraphBatch -Url @($candidates | ForEach-Object { "identityGovernance/privilegedAccess/group/eligibilitySchedules?`$filter=groupId eq '$($_.Id)'&`$select=id,groupId,accessId,principalId,status,memberType" }) -ApiVersion 'v1.0' -Label 'PIM for Groups')
         $refused = @($answers | Where-Object { $_.status -ge 400 -or $_.status -eq 0 })
         $sched = @($answers | Where-Object { $_.status -gt 0 -and $_.status -lt 400 } | ForEach-Object { @(Get-PostureValue $_.body 'value') } | Where-Object { $_ })
-        $rows = @($sched | ForEach-Object { [ordered]@{ Id = $_.id; GroupId = (& $v $_ 'groupId'); AccessId = (& $v $_ 'accessId'); PrincipalId = (& $v $_ 'principalId'); Status = (& $v $_ 'status'); MemberType = (& $v $_ 'memberType') } })
+        $rows = @($sched | ForEach-Object { [ordered]@{ Id = $_.id; GroupId = (& $given $_ 'groupId'); AccessId = (& $given $_ 'accessId'); PrincipalId = (& $given $_ 'principalId'); Status = (& $given $_ 'status'); MemberType = (& $given $_ 'memberType') } })
         & $save $rows 'gov-04-pim-groups' $true
-        & $saveOne ([ordered]@{ EligibleAssignments = $rows.Count; Groups = @($rows | ForEach-Object { $_.GroupId } | Where-Object { $_ } | Sort-Object -Unique).Count; RoleAssignableGroups = $candidates.Count; GroupsRead = $candidates.Count - $refused.Count }) 'gov-04-pim-groups-summary'
+        & $saveOne ([ordered]@{ EligibleAssignments = $rows.Count; Groups = @($rows | ForEach-Object { & $v $_ 'GroupId' } | Where-Object { $_ } | Sort-Object -Unique).Count; RoleAssignableGroups = $candidates.Count; GroupsRead = $candidates.Count - $refused.Count }) 'gov-04-pim-groups-summary'
         if ($refused.Count -gt 0) { throw "PIM for Groups could not be read for $($refused.Count) of $($candidates.Count) role-assignable groups: $($refused[0].status) $($refused[0].error)" }
     } | Out-Null
     Invoke-PostureStep -Label 'Administrative units' -Folder $Folder -Script {
         # AdministrativeUnit.Read.All
         $aus = & $get 'directory/administrativeUnits?$select=id,displayName,membershipType,isMemberManagementRestricted'
-        & $save @($aus | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $v $_ 'displayName'); MembershipType = (& $v $_ 'membershipType'); IsMemberManagementRestricted = (& $v $_ 'isMemberManagementRestricted') } }) 'gov-05-administrative-units' $true
+        & $save @($aus | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); MembershipType = (& $given $_ 'membershipType'); IsMemberManagementRestricted = (& $given $_ 'isMemberManagementRestricted') } }) 'gov-05-administrative-units' $true
     } | Out-Null
 
     # ---------- 12. Microsoft's own notices: service health and the Message Center ----------
@@ -821,7 +859,7 @@ function Invoke-PostureEntraCollection {
         # ServiceHealth.Read.All.
         # Asked for the open ones; when Graph will not take the filter, every issue is read and the open ones kept.
         $issues = $(try { & $get 'admin/serviceAnnouncement/issues?$filter=isResolved eq false' } catch { if ((Get-PostureHttpStatus -ErrorRecord $_) -ne 400) { throw }; & $get 'admin/serviceAnnouncement/issues' })
-        & $save @($issues | Where-Object { (& $v $_ 'isResolved') -ne $true } | ForEach-Object { [ordered]@{ Id = $_.id; Title = (& $v $_ 'title'); Service = (& $v $_ 'service'); Feature = (& $v $_ 'feature'); Classification = (& $v $_ 'classification'); Status = (& $v $_ 'status'); StartDateTime = (& $v $_ 'startDateTime'); LastModifiedDateTime = (& $v $_ 'lastModifiedDateTime') } }) '12-service-health' $true
+        & $save @($issues | Where-Object { (& $v $_ 'isResolved') -ne $true } | ForEach-Object { [ordered]@{ Id = $_.id; Title = (& $given $_ 'title'); Service = (& $given $_ 'service'); Feature = (& $given $_ 'feature'); Classification = (& $given $_ 'classification'); Status = (& $given $_ 'status'); StartDateTime = (& $given $_ 'startDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime') } }) '12-service-health' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Message Center' -Folder $Folder -Script {
         # The Message Center posts that carry a date to act by. Every post is read (a few hundred, a hundred to a
@@ -837,7 +875,7 @@ function Invoke-PostureEntraCollection {
                 if ((& $v $m 'isMajorChange') -eq $true) { $seen.major++ }
                 $by = & $date (& $v $m 'actionRequiredByDateTime')
                 if (-not $by -or $by -lt $keepFrom) { continue }
-                $due.Add([ordered]@{ Id = $m['id']; Title = (& $v $m 'title'); Category = (& $v $m 'category'); Severity = (& $v $m 'severity'); IsMajorChange = (& $v $m 'isMajorChange'); ActionRequiredByDateTime = $by.ToString('o'); Services = (@(& $v $m 'services' | Where-Object { $_ }) -join ';'); LastModifiedDateTime = (& $v $m 'lastModifiedDateTime') })
+                $due.Add([ordered]@{ Id = $m['id']; Title = (& $given $m 'title'); Category = (& $given $m 'category'); Severity = (& $given $m 'severity'); IsMajorChange = (& $given $m 'isMajorChange'); ActionRequiredByDateTime = $by.ToString('o'); Services = (@(& $v $m 'services' | Where-Object { $_ }) -join ';'); LastModifiedDateTime = (& $given $m 'lastModifiedDateTime') })
             }
         }
         & $save @($due | Sort-Object { $_.ActionRequiredByDateTime }) '12-message-center' $true
@@ -852,7 +890,7 @@ function Invoke-PostureEntraCollection {
     if ($syncs) {
         Invoke-PostureStep -Label 'Defender for Identity health' -Folder $Folder -Script {
             $open = & $get "security/identities/healthIssues?`$filter=status eq 'open'"
-            & $save @($open | Where-Object { [string](& $v $_ 'status') -eq 'open' } | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $v $_ 'displayName'); HealthIssueType = (& $v $_ 'healthIssueType'); Severity = (& $v $_ 'severity'); Status = (& $v $_ 'status'); CreatedDateTime = (& $v $_ 'createdDateTime'); LastModifiedDateTime = (& $v $_ 'lastModifiedDateTime'); Domains = (@(& $v $_ 'domainNames' | Where-Object { $_ }) -join ';'); Sensors = (@(& $v $_ 'sensorDNSNames' | Where-Object { $_ }) -join ';') } }) '13-mdi-health-issues' $true
+            & $save @($open | Where-Object { [string](& $v $_ 'status') -eq 'open' } | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); HealthIssueType = (& $given $_ 'healthIssueType'); Severity = (& $given $_ 'severity'); Status = (& $given $_ 'status'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Domains = (@(& $v $_ 'domainNames' | Where-Object { $_ }) -join ';'); Sensors = (@(& $v $_ 'sensorDNSNames' | Where-Object { $_ }) -join ';') } }) '13-mdi-health-issues' $true
         } | Out-Null
     }
 

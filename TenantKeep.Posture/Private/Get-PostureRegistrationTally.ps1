@@ -45,7 +45,7 @@ function Get-PostureRegistrationTally {
     $summary = Read-PostureEvidenceFile -Folder $Folder -Name '05-auth-registration-summary'
     $written = Get-PostureValue $summary 'Tally'
     if ($written) {
-        return @{ Users = [int](Get-PostureValue $written 'Users'); SsprEnabled = [int](Get-PostureValue $written 'SsprEnabled'); Phishable = [int](Get-PostureValue $written 'Phishable'); PhishableAdmins = [int](Get-PostureValue $written 'PhishableAdmins'); source = 'summary' }
+        return @{ Users = [int](Get-PostureValue $written 'Users'); SsprEnabled = (Get-PostureNumber $written 'SsprEnabled'); Phishable = [int](Get-PostureValue $written 'Phishable'); PhishableAdmins = [int](Get-PostureValue $written 'PhishableAdmins'); source = 'summary' }
     }
     $tally = @{ Users = 0; SsprEnabled = 0; Phishable = 0; PhishableAdmins = 0; source = 'list' }
     $admins = (Get-PostureRoleHolder -Folder $Folder).upns

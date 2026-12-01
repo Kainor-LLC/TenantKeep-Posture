@@ -199,7 +199,11 @@ Describe 'Invoke-PostureExoCommand' {
             @($flat.Tags) | Should -Be @('a', 'b')
             $flat.Nested | Should -BeOfType [string]
             $flat.Id | Should -Be '00000000-0000-0000-0000-000000000000'
-            ($obj | ConvertTo-PostureFlatObject -Property Name, Missing).Keys | Should -Be @('Name', 'Missing')
+            # A property the object does not have is left out, so the file tells it from one returned empty.
+            ($obj | ConvertTo-PostureFlatObject -Property Name, Missing).Keys | Should -Be @('Name')
+            $empty = [pscustomobject]@{ Name = 'x'; Blank = $null } | ConvertTo-PostureFlatObject -Property Name, Blank
+            $empty.Keys | Should -Be @('Name', 'Blank')
+            $empty['Blank'] | Should -BeNullOrEmpty
         }
     }
 }

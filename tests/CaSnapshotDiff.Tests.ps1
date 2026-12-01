@@ -150,6 +150,27 @@ Describe 'Get-PostureCaRiskChange' {
         }
     }
 
+    It 'does not compare a group whose members could not be read, and says it was not compared' {
+        # The after snapshot could not read the members of the group that grew by 9: kept, marked error, no count.
+        $unread = Join-Path $script:Root 'after-unread'
+        Copy-Item -Path $script:AfterDir -Destination $unread -Recurse
+        $scopeFile = Join-Path $unread 'group-scope.json'
+        $scope = @(Get-Content -Raw $scopeFile | ConvertFrom-Json -AsHashtable)
+        foreach ($g in $scope) { if ($g.groupId -eq '22222222-2222-2222-2222-222222222202') { $g.memberCount = $null; $g.memberHash = $null; $g.error = $true } }
+        ConvertTo-Json -InputObject $scope -Depth 5 | Set-Content $scopeFile
+        InModuleScope TenantKeep.Posture -Parameters @{ B = $script:BeforeDir; A = $unread } {
+            $d = Compare-PostureCaModel -Before (Import-PostureCaSnapshot -Path $B) -After (Import-PostureCaSnapshot -Path $A)
+            @($d.scope | Where-Object name -eq 'CA-Exclude-MFA-Legacy') | Should -BeNullOrEmpty -Because 'a count that was not read is not a change'
+            @($d.scopeNotRead).name | Should -Be @('CA-Exclude-MFA-Legacy')
+            $d.scopeNotRead[0].after | Should -BeTrue
+            $d.scopeNotRead[0].before | Should -BeFalse
+        }
+        $out = Join-Path $script:Root 'unread-out'
+        $r = Compare-PostureCaSnapshot -Before $script:BeforeDir -After $unread -OutputPath $out -PassThru -WarningAction SilentlyContinue
+        foreach ($f in @($r.Files)) { Get-Content -Raw -LiteralPath $f | Should -Match 'Not compared, because their members could not be read in one of the snapshots: CA-Exclude-MFA-Legacy\.' }
+        @($r.Files).Count | Should -Be 2
+    }
+
     It 'returns nothing when both snapshots are the same' {
         InModuleScope TenantKeep.Posture -Parameters @{ B = $script:BeforeDir } {
             $same = Compare-PostureCaModel -Before (Import-PostureCaSnapshot -Path $B) -After (Import-PostureCaSnapshot -Path $B)

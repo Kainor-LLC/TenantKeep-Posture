@@ -169,7 +169,7 @@ BeforeAll {
 Describe 'Reading the workflow files' {
     It 'finds the jobs and the steps each file holds, so no test below passes by reading nothing' {
         @($script:Release.Jobs.Keys) | Should -Be @('draft', 'package')
-        @($script:Ci.Jobs.Keys) | Should -Be @('test', 'build')
+        @($script:Ci.Jobs.Keys) | Should -Be @('test', 'property-contract', 'build')
         @($script:Upkeep.Jobs.Keys) | Should -Be @('upkeep')
 
         $draft = @($script:Release.Jobs['draft'].Steps.Name)
@@ -311,6 +311,31 @@ Describe 'The release notes' {
     }
 }
 
+Describe 'The property contract' {
+    # tests/PropertyContract.Tests.ps1 changes every property the fact providers read: too slow for the gate and for
+    # CI's test matrix, which leave it out with build.ps1 -SkipPropertyContract. It must still run somewhere: in CI's
+    # job of its own, before a release, and before a push.
+    It 'runs in a CI job of its own, on that file, without the switch that leaves it out' {
+        $run = [string](Get-WorkflowStep -Workflow $script:Ci -Job 'property-contract' -Name 'Property contract').Run
+        $run | Should -Match '\./build\.ps1 -Task Test\b'
+        $run | Should -Match '-TestPath tests/PropertyContract\.Tests\.ps1'
+        $run | Should -Not -Match 'SkipPropertyContract'
+    }
+
+    It 'is left out of the test matrix only' {
+        [string](Get-WorkflowStep -Workflow $script:Ci -Job 'test' -Name 'Analyze and test').Run | Should -Match '-SkipPropertyContract'
+    }
+
+    It 'runs before a release and before a push: neither leaves it out' {
+        $tested = @($script:Scripts | Where-Object { $_.File -eq 'release.yml' -and $_.Text -match 'build\.ps1 -Task[^\r\n]*\bTest\b' })
+        $tested.Count | Should -BeGreaterThan 0 -Because 'the release workflow runs the tests'
+        foreach ($t in $tested) { $t.Text | Should -Not -Match 'SkipPropertyContract' }
+        $prePush = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' '.githooks' 'pre-push')
+        $prePush | Should -Match 'build\.ps1 -Task Analyze, Test'
+        $prePush | Should -Not -Match 'SkipPropertyContract'
+    }
+}
+
 Describe 'The build dependencies' {
     It 'are one list of exact versions, the same in the release workflow and in CI' {
         $release = Get-BuildDependency $script:Release
@@ -319,7 +344,7 @@ Describe 'The build dependencies' {
         (Get-BuildDependency $script:Ci | ConvertTo-Json -Compress) | Should -Be ($release | ConvertTo-Json -Compress)
         # No script installs a module some other way, or names a version of its own.
         $installs = @($script:Scripts | Where-Object { $_.Text -match 'Install-Module|Install-PSResource|Save-PSResource|Save-Module' })
-        $installs.Count | Should -Be 4
+        $installs.Count | Should -Be 5
         foreach ($s in $installs) {
             ([regex]::Matches($s.Text, 'Install-PSResource')).Count | Should -Be 1 -Because "$($s.File) line $($s.Line) installs through its one helper"
             $s.Text | Should -Match 'Install-PSResource -Name \$Name -Version \$version '
@@ -332,6 +357,7 @@ Describe 'The build dependencies' {
         @{ File = 'release.yml'; Job = 'package'; Modules = @('Microsoft.Graph.Authentication', 'Microsoft.PowerShell.PSResourceGet') }
         @{ File = 'ci.yml'; Job = 'test'; Modules = @('PSScriptAnalyzer', 'Pester', 'Microsoft.Graph.Authentication') }
         @{ File = 'ci.yml'; Job = 'build'; Modules = @('Microsoft.Graph.Authentication') }
+        @{ File = 'ci.yml'; Job = 'property-contract'; Modules = @('Pester', 'Microsoft.Graph.Authentication') }
     ) {
         $wf = Read-Workflow $File
         $pins = Get-BuildDependency $wf
@@ -356,7 +382,7 @@ Describe 'The build dependencies' {
     }
 
     It 'are cached by CI under a key that changes with the list, so a cached older or newer module never stands in' {
-        foreach ($job in 'test', 'build') {
+        foreach ($job in 'test', 'build', 'property-contract') {
             $cache = @($script:Ci.Jobs[$job].Steps | Where-Object Uses -Like 'actions/cache@*')
             $cache.Count | Should -Be 1
             $cache[0].With['key'] | Should -Be 'psmodules-${{ runner.os }}-${{ hashFiles(''.github/workflows/ci.yml'') }}'

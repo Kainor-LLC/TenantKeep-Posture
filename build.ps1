@@ -51,6 +51,14 @@ param(
 
     [switch] $SkipInstall,
 
+    # Test task: leave out the dynamic part of tests/PropertyContract.Tests.ps1, which changes every property the
+    # fact providers read on the demo tenant (about two minutes on sixteen cores, more on fewer). CI's test matrix
+    # leaves it out and runs it in a job of its own; the pre-push hook and a release run it.
+    [switch] $SkipPropertyContract,
+
+    # Test task: the test files to run instead of the whole tests folder.
+    [string[]] $TestPath,
+
     # Catalog task only: where catalog.md and catalog.html land. Default: out/.
     [string] $CatalogPath,
 
@@ -736,7 +744,9 @@ function Invoke-Test {
     New-Item -ItemType Directory -Path $OutRoot -Force | Out-Null
 
     $config = New-PesterConfiguration
-    $config.Run.Path = Join-Path $Root 'tests'
+    $config.Run.Path = $(if ($TestPath) { @($TestPath | ForEach-Object { Join-Path $Root $_ }) } else { Join-Path $Root 'tests' })
+    # tests/PropertyContract.Tests.ps1 runs its dynamic part only when this says so.
+    $env:TKP_PROPERTY_CONTRACT = $(if ($SkipPropertyContract) { '0' } else { '1' })
     $config.Run.Exit = $false
     $config.Run.PassThru = $true
     $config.Output.Verbosity = 'Detailed'

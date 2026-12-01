@@ -54,6 +54,7 @@
       "evidence": [
         "09-intune-policy-settings.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.edgeSignInDisabledPolicies == 0",
       "affected": "facts.edgeSignInDisabledPolicies",
       "remediation": [

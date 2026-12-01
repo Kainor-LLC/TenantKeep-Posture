@@ -53,7 +53,12 @@ function Get-PosturePowerPlatformFact {
             param([string] $Id, [string] $Name)
             $s = $byName[$Name.ToLowerInvariant()]
             if ($null -eq $s) { $notEvaluated[$Id] = "Power BI did not return the tenant setting $Name. Microsoft may have renamed it; check it in the Fabric admin portal."; return $null }
-            @{ on = [bool]((& $v $s 'Enabled') -eq $true); groups = @(@(& $v $s 'EnabledSecurityGroups') | Where-Object { $_ }) }
+            # A setting that does not say whether it is on, or (on) which groups it is held to, has no answer. The
+            # collector writes the groups on every setting, empty when there are none.
+            $on = Get-PostureFlag $s 'Enabled'
+            if ($null -eq $on) { $notEvaluated[$Id] = "Power BI returned the tenant setting $Name without saying whether it is on."; return $null }
+            if ($on -and -not (Test-PostureValuePresent $s 'EnabledSecurityGroups')) { $notEvaluated[$Id] = "The tenant setting $Name is on, and the evidence does not say which security groups it is held to."; return $null }
+            @{ on = $on; groups = @(@(& $v $s 'EnabledSecurityGroups') | Where-Object { $_ }) }
         }
         # On for everyone: on, with no security group to hold it to. On for named groups is the restricted state.
         $open = { param($s) [bool]($s.on -and @($s.groups).Count -eq 0) }
@@ -111,7 +116,11 @@ function Get-PosturePowerPlatformFact {
         $facts.powerPlatformEnvironments = $envRows.Count
         $facts.powerPlatformDlpPolicies = $policyRows.Count
         $default = @($envRows | Where-Object { (& $v $_ 'IsDefault') -eq $true })
-        if ($default.Count -eq 0) { $notEvaluated['PP-003'] = 'The environment list that was read has no default environment in it, so the list is not whole.' }
+        # An environment that does not say its name or whether it is the default, or a policy that does not say which
+        # environments it reaches, leaves coverage unknown.
+        $named = (Test-PostureRowValue $envRows 'Name', 'IsDefault') -and (Test-PostureRowValue $policyRows 'EnvironmentType') -and (Test-PostureRowPresent $policyRows 'Environments')
+        if (-not $named) { foreach ($id in 'PP-003', 'PP-004') { $notEvaluated[$id] = 'An environment or a DLP policy in the Power Platform evidence does not say its name, whether it is the default, or which environments it reaches.' } }
+        elseif ($default.Count -eq 0) { $notEvaluated['PP-003'] = 'The environment list that was read has no default environment in it, so the list is not whole.' }
         else { $facts.defaultEnvironmentHasDlp = [bool](& $covers ([string](& $v $default[0] 'Name'))) }
         $others = @($envRows | Where-Object { (& $v $_ 'IsDefault') -ne $true })
         $bare = @($others | Where-Object { -not (& $covers ([string](& $v $_ 'Name'))) })
@@ -125,7 +134,7 @@ function Get-PosturePowerPlatformFact {
     elseif ($null -eq (& $v $isolation 'IsDisabled')) { $notEvaluated['PP-005'] = 'The tenant isolation policy did not say whether it is on.' }
     else {
         $facts.tenantIsolationOn = [bool]((& $v $isolation 'IsDisabled') -eq $false)
-        $facts.tenantIsolationAllowedTenants = [int](& $v $isolation 'AllowedTenants')
+        $facts.tenantIsolationAllowedTenants = Get-PostureNumber $isolation 'AllowedTenants'
     }
 
     return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; evidence = @('pbi-01-tenant-settings.json', 'pp-01-tenant-settings.json') }

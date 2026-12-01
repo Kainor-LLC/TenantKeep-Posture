@@ -149,3 +149,35 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         ($r.results | Where-Object id -eq 'CA-007').status | Should -Be 'acceptedRisk'
     }
 }
+
+Describe 'An excluded group whose members could not be read' {
+    BeforeAll {
+        # Export-PostureCaSnapshot keeps a group whose member read failed, marked error, with no count.
+        $script:Unread = {
+            param([string] $Name, [string[]] $Groups)
+            $snap = Join-Path $script:Root $Name
+            Copy-Item -Path $script:Sample -Destination $snap -Recurse
+            $scope = @(Get-Content -Raw (Join-Path $snap 'group-scope.json') | ConvertFrom-Json -AsHashtable)
+            foreach ($g in $scope) { if ($g.groupId -in $Groups) { $g.memberCount = $null; $g.memberHash = $null; $g.error = $true } }
+            ConvertTo-Json -InputObject $scope -Depth 5 | Set-Content (Join-Path $snap 'group-scope.json')
+            $run = Invoke-PostureChecks -Evidence $snap -Domain ca -OutputPath (Join-Path $script:Root "$Name-out") -PassThru
+            $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }; $by
+        }
+    }
+
+    It 'is not under the threshold: a check that only it could fail has no answer' {
+        # 203 is the one group the legacy block excludes; 202 is the group over the threshold.
+        $by = & $script:Unread 'unread-both' @('22222222-2222-2222-2222-222222222203', '22222222-2222-2222-2222-222222222202')
+        $by['CA-001'].status | Should -Be 'notEvaluated' -Because 'the only legacy block excludes a group of unknown size'
+        $by['CA-001'].reason | Should -Match 'exclude a group whose members could not be read \(CA-Exclude-LegacyAuth-Printers\)'
+        $by['CA-007'].status | Should -Be 'notEvaluated' -Because 'no group read is over the threshold, and two were not read'
+        $by['CA-007'].reason | Should -Match '^No excluded group over the threshold among those whose members were read, but the members of 2 could not be read'
+    }
+
+    It 'leaves a group over the threshold that was read a finding, judged on part of the groups' {
+        $by = & $script:Unread 'unread-one' @('22222222-2222-2222-2222-222222222203')
+        $by['CA-007'].status | Should -Be 'fail'
+        $by['CA-007'].affected[0].name | Should -Be 'CA-Exclude-MFA-Legacy'
+        $by['CA-007'].judgedOnPart | Should -Match 'the members of 1 could not be read: CA-Exclude-LegacyAuth-Printers'
+    }
+}

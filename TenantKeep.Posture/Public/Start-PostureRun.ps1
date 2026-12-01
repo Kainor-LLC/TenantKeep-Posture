@@ -236,8 +236,9 @@ function Start-PostureRun {
         catch { $skipped[$svc] = Get-PosturePowerSkipReason -Collector $svc -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) }
     }
     if ($main.Count -eq 0 -and -not $into) { $main = @('Entra') }
-    # Into an existing run, the Conditional Access snapshot is kept when it is there.
-    $caDone = [bool]($into -and @(Get-ChildItem -LiteralPath (Get-PostureRunLayout -Folder $into).evidence -Filter 'policies.json' -File -ErrorAction SilentlyContinue).Count -gt 0)
+    # Into an existing run, the Conditional Access snapshot is kept when it is whole. One with a file missing (a read
+    # that failed writes none) is taken again: the CA checks and the report tell the admin to collect it again.
+    $caDone = [bool]($into -and @('policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata' | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $into).evidence "$_.json")) }).Count -eq 0)
     # The SharePoint admin read has its own app, granted to named admins only. Graph says first whether this admin
     # holds it, so a tenant that never set it up sees no second browser window; the SharePoint checks then use what
     # Graph returns (the Entra collector reads it).

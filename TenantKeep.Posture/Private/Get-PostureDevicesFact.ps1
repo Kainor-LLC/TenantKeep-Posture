@@ -33,6 +33,8 @@ function Get-PostureDevicesFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $pct = { param([double] $n, [double] $d) if ($d -le 0) { $null } else { [Math]::Round(100.0 * $n / $d, 1) } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
+    $partialOf = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are when the list is cut.
     $affectedCounts = @{}
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Intune; check errors.txt and the scopes)." } }
@@ -41,7 +43,7 @@ function Get-PostureDevicesFact {
     # Recovery keys by device, read a row at a time into a lookup by device id (the list has a row per Windows device).
     $withKey = @{}
     $haveKeys = Read-PostureEvidenceRow -Folder $Evidence -Name '08-bitlocker-keys-by-device' -OnRow { param($k) $withKey[[string](& $v $k 'DeviceId')] = [int](& $v $k 'Keys') }
-    $e = @{ enabled = 0; entraJoined = 0; hybridJoined = 0; registered = 0; windows = 0; escrowed = 0 }
+    $e = @{ enabled = 0; entraJoined = 0; hybridJoined = 0; registered = 0; windows = 0; escrowed = 0; vague = 0 }
     $staleList = [System.Collections.Generic.List[object]]::new(); $noKey = [System.Collections.Generic.List[object]]::new()
     # Hybrid-joined Windows devices in use that nothing in the cloud manages (DEV-020); the Intune pass below takes out
     # the ones Configuration Manager reports through tenant attach.
@@ -53,25 +55,29 @@ function Get-PostureDevicesFact {
     $haveEntra = Read-PostureEvidenceRow -Folder $Evidence -Name '08-entra-devices' -OnRow {
         param($_row)
         $row = $_row
-        if ([string]$row.AccountEnabled -eq 'False') { return }
+        # A device that does not say whether it is on, stale, what it runs or how it is joined could be any of them.
+        $rowOs = [string](Get-PostureValue $row 'OperatingSystem')
+        if (-not (Test-PostureRowValue $row 'AccountEnabled', 'Stale', 'OperatingSystem', 'DeviceId') -or -not (Test-PostureRowPresent $row 'JoinType') -or ($rowOs -match '(?i)^mac' -and -not (Test-PostureRowPresent $row 'IsCompliant')) -or ($rowOs -eq 'Windows' -and -not (Test-PostureRowPresent $row 'IsManaged'))) { $e.vague++; return }
+        if ([string](Get-PostureValue $row 'AccountEnabled') -eq 'False') { return }
         $e.enabled++
-        switch ([string]$row.JoinType) { 'EntraJoined' { $e.entraJoined++ } 'HybridJoined' { $e.hybridJoined++ } 'Registered' { $e.registered++ } }
-        if (Test-PostureTrue $row.Stale) { $staleList.Add([ordered]@{ name = $row.DisplayName; detail = "$($row.JoinType), $($row.OperatingSystem), last sign-in $(if ($row.ApproximateLastSignInDateTime) { (ConvertTo-PostureUtcDateTime $row.ApproximateLastSignInDateTime).ToString('yyyy-MM-dd') } else { 'never' })" }) }
-        if ([string]$row.OperatingSystem -eq 'Windows') { $null = $entraWindowsNames.Add([string]$row.DisplayName) }
-        if ([string]$row.OperatingSystem -match '(?i)^mac' -and -not (Test-PostureTrue $row.Stale)) {
+        switch ([string](Get-PostureValue $row 'JoinType')) { 'EntraJoined' { $e.entraJoined++ } 'HybridJoined' { $e.hybridJoined++ } 'Registered' { $e.registered++ } }
+        if (Test-PostureTrue (Get-PostureValue $row 'Stale')) { $staleList.Add([ordered]@{ name = (Get-PostureValue $row 'DisplayName'); detail = "$((Get-PostureValue $row 'JoinType')), $((Get-PostureValue $row 'OperatingSystem')), last sign-in $(if ((Get-PostureValue $row 'ApproximateLastSignInDateTime')) { (ConvertTo-PostureUtcDateTime (Get-PostureValue $row 'ApproximateLastSignInDateTime')).ToString('yyyy-MM-dd') } else { 'never' })" }) }
+        if ([string](Get-PostureValue $row 'OperatingSystem') -eq 'Windows') { $null = $entraWindowsNames.Add([string](Get-PostureValue $row 'DisplayName')) }
+        if ([string](Get-PostureValue $row 'OperatingSystem') -match '(?i)^mac' -and -not (Test-PostureTrue (Get-PostureValue $row 'Stale'))) {
             $macs.inUse++
-            if (Test-PostureTrue (& $v $row 'IsCompliant')) { $macs.compliant++ } elseif ($macsNotCompliant.Count -lt 500) { $macsNotCompliant.Add([ordered]@{ name = [string]$row.DisplayName; detail = 'Mac not reported compliant in Entra' }) }
+            if (Test-PostureTrue (& $v $row 'IsCompliant')) { $macs.compliant++ } elseif ($macsNotCompliant.Count -lt 500) { $macsNotCompliant.Add([ordered]@{ name = [string](Get-PostureValue $row 'DisplayName'); detail = 'Mac not reported compliant in Entra' }) }
         }
-        if ([string]$row.OperatingSystem -eq 'Windows' -and [string]$row.JoinType -eq 'HybridJoined' -and -not (Test-PostureTrue $row.Stale)) {
+        if ([string](Get-PostureValue $row 'OperatingSystem') -eq 'Windows' -and [string](Get-PostureValue $row 'JoinType') -eq 'HybridJoined' -and -not (Test-PostureTrue (Get-PostureValue $row 'Stale'))) {
             $hybridActive.count++
-            if (-not (Test-PostureTrue (& $v $row 'IsManaged'))) { $unmanagedHybrid.Add([ordered]@{ id = [string](& $v $row 'DeviceId'); name = [string]$row.DisplayName }) }
+            if (-not (Test-PostureTrue (& $v $row 'IsManaged'))) { $unmanagedHybrid.Add([ordered]@{ id = [string](& $v $row 'DeviceId'); name = [string](Get-PostureValue $row 'DisplayName') }) }
         }
-        if ([string]$row.OperatingSystem -eq 'Windows' -and [string]$row.JoinType -in @('EntraJoined', 'HybridJoined')) {
+        if ([string](Get-PostureValue $row 'OperatingSystem') -eq 'Windows' -and [string](Get-PostureValue $row 'JoinType') -in @('EntraJoined', 'HybridJoined')) {
             $e.windows++
-            if ($withKey.ContainsKey([string]$row.DeviceId)) { $e.escrowed++ } else { $noKey.Add([ordered]@{ name = $row.DisplayName; detail = 'no BitLocker recovery key in Entra' }) }
+            if ($withKey.ContainsKey([string](Get-PostureValue $row 'DeviceId'))) { $e.escrowed++ } else { $noKey.Add([ordered]@{ name = (Get-PostureValue $row 'DisplayName'); detail = 'no BitLocker recovery key in Entra' }) }
         }
     }
     if (-not $haveEntra) { & $missing @('DEV-002', 'DEV-003', 'DEV-005') '08-entra-devices' }
+    elseif ($e.vague -gt 0) { foreach ($id in 'DEV-002', 'DEV-003', 'DEV-005', 'DEV-020', 'DEV-023') { $notEvaluated[$id] = "$($e.vague) row(s) of 08-entra-devices do not say whether the device is on, stale, what it runs or how it is joined. Collect Entra again (Resume-PostureRun -Collector Entra)." } }
     else {
         $facts.entraDevices = $e.enabled
         $facts.entraJoined = $e.entraJoined; $facts.hybridJoined = $e.hybridJoined; $facts.registered = $e.registered
@@ -90,7 +96,7 @@ function Get-PostureDevicesFact {
     }
 
     # Intune managed devices (09): one pass as well.
-    $i = @{ total = 0; known = 0; compliant = 0; windows = 0; autopilot = 0; macs = 0; macsEncrypted = 0; linux = 0; partnerMacs = 0 }
+    $i = @{ total = 0; known = 0; compliant = 0; windows = 0; autopilot = 0; macs = 0; macsEncrypted = 0; linux = 0; partnerMacs = 0; vague = 0 }
     $plat = @{}
     $noncompliant = [System.Collections.Generic.List[object]]::new(); $macsOpen = [System.Collections.Generic.List[object]]::new(); $win10 = [System.Collections.Generic.List[object]]::new()
     $states = @('compliant', 'noncompliant', 'inGracePeriod', 'conflict', 'error')
@@ -105,37 +111,43 @@ function Get-PostureDevicesFact {
         param($_row)
         $row = $_row
         $i.total++
-        $os = [string]$row.OperatingSystem
+        # A device that does not say what it runs, whether it is compliant, what manages it, or the state the checks
+        # read for its platform, has no answer on any of them.
+        if (-not (Test-PostureRowValue $row 'OperatingSystem', 'ComplianceState', 'ManagementAgent') -or -not (Test-PostureRowPresent $row 'AzureAdDeviceId', 'OSVersion', 'DeviceName')) { $i.vague++ }
+        elseif ([string](Get-PostureValue $row 'OperatingSystem') -eq 'Windows' -and -not (Test-PostureRowValue $row 'AutopilotEnrolled')) { $i.vague++ }
+        elseif ([string](Get-PostureValue $row 'OperatingSystem') -eq 'macOS' -and -not (Test-PostureRowValue $row 'IsEncrypted')) { $i.vague++ }
+        $os = [string](Get-PostureValue $row 'OperatingSystem')
         if (-not $plat.ContainsKey($os)) { $plat[$os] = @{ known = 0; compliant = 0 } }
-        $state = [string]$row.ComplianceState
+        $state = [string](Get-PostureValue $row 'ComplianceState')
         if ($state -in $states) {
             $i.known++; $plat[$os].known++
             if ($state -eq 'compliant') { $i.compliant++; $plat[$os].compliant++ }
-            else { $noncompliant.Add([ordered]@{ name = $row.DeviceName; detail = "$($row.OperatingSystem) $($row.OSVersion), $($row.ComplianceState), user $($row.UserPrincipalName)" }) }
+            else { $noncompliant.Add([ordered]@{ name = (Get-PostureValue $row 'DeviceName'); detail = "$((Get-PostureValue $row 'OperatingSystem')) $((Get-PostureValue $row 'OSVersion')), $((Get-PostureValue $row 'ComplianceState')), user $((Get-PostureValue $row 'UserPrincipalName'))" }) }
         }
         if ($os -eq 'Windows') {
             $agent = [string](& $v $row 'ManagementAgent')
             $group = switch -Regex ($agent) { '^configurationManagerClient$' { 'configMgr' } '^configurationManagerClientMdm' { 'coManaged' } '^msSense$' { 'securityOnly' } '^(mdm|easMdm|intuneClient|microsoft365ManagedMdm)$' { 'intune' } default { 'other' } }
             $agents[$group]++
             $aadId = [string](& $v $row 'AzureAdDeviceId'); if ($aadId) { $null = $inIntune.Add($aadId) }
-            if ($group -eq 'configMgr') { $configMgrOnly.Add([ordered]@{ name = $row.DeviceName; detail = "Configuration Manager only, user $($row.UserPrincipalName)" }) }
+            if ($group -eq 'configMgr') { $configMgrOnly.Add([ordered]@{ name = (Get-PostureValue $row 'DeviceName'); detail = "Configuration Manager only, user $((Get-PostureValue $row 'UserPrincipalName'))" }) }
             # Rows collected before the workloads were read have no IntuneWorkloads column at all.
             $hasWorkloads = $(if ($row -is [System.Collections.IDictionary]) { $row.Contains('IntuneWorkloads') } else { $null -ne $row.PSObject.Properties['IntuneWorkloads'] })
             if ($group -eq 'coManaged' -and $hasWorkloads) {
                 $co.known = $true
-                $onIntune = @(([string]$row.IntuneWorkloads) -split ';' | Where-Object { $_ })
+                $onIntune = @(([string](Get-PostureValue $row 'IntuneWorkloads')) -split ';' | Where-Object { $_ })
                 $left = @($keyWorkloads | Where-Object { $_ -notin $onIntune })
-                if ($left.Count) { $co.behind++; if ($coBehind.Count -lt 500) { $coBehind.Add([ordered]@{ name = $row.DeviceName; detail = "on Configuration Manager: $(@($left | ForEach-Object { $workloadLabel[$_] }) -join ', ')" }) } }
+                if ($left.Count) { $co.behind++; if ($coBehind.Count -lt 500) { $coBehind.Add([ordered]@{ name = (Get-PostureValue $row 'DeviceName'); detail = "on Configuration Manager: $(@($left | ForEach-Object { $workloadLabel[$_] }) -join ', ')" }) } }
             }
             $i.windows++
-            if (Test-PostureTrue $row.AutopilotEnrolled) { $i.autopilot++ }
-            if ([string]$row.OSVersion -match '^10\.0\.1\d{4}') { $win10.Add([ordered]@{ name = $row.DeviceName; detail = "Windows build $($row.OSVersion)" }) }
+            if (Test-PostureTrue (Get-PostureValue $row 'AutopilotEnrolled')) { $i.autopilot++ }
+            if ([string](Get-PostureValue $row 'OSVersion') -match '^10\.0\.1\d{4}') { $win10.Add([ordered]@{ name = (Get-PostureValue $row 'DeviceName'); detail = "Windows build $((Get-PostureValue $row 'OSVersion'))" }) }
         }
-        if ($os -eq 'macOS') { $i.macs++; if (Test-PostureTrue $row.IsEncrypted) { $i.macsEncrypted++ } else { $macsOpen.Add([ordered]@{ name = $row.DeviceName; detail = 'FileVault not reported as enabled' }) } }
+        if ($os -eq 'macOS') { $i.macs++; if (Test-PostureTrue (Get-PostureValue $row 'IsEncrypted')) { $i.macsEncrypted++ } else { $macsOpen.Add([ordered]@{ name = (Get-PostureValue $row 'DeviceName'); detail = 'FileVault not reported as enabled' }) } }
         if ($os -match '(?i)linux|ubuntu') { $i.linux++ }
         if ($os -eq 'macOS' -and [string](& $v $row 'ManagementAgent') -eq 'jamf') { $i.partnerMacs++ }
     }
     if (-not $haveManaged) { & $missing @('DEV-001', 'DEV-004', 'DEV-006', 'DEV-007', 'DEV-014', 'DEV-019', 'DEV-021') '09-intune-managed-devices' }
+    elseif ($i.vague -gt 0) { foreach ($id in 'DEV-001', 'DEV-004', 'DEV-006', 'DEV-007', 'DEV-014', 'DEV-019', 'DEV-020', 'DEV-021', 'DEV-022', 'DEV-023', 'DEV-027') { $notEvaluated[$id] = "$($i.vague) row(s) of 09-intune-managed-devices do not say what the device runs, whether it is compliant, what manages it, or the setting this check reads. Collect Intune again (Resume-PostureRun -Collector Intune)." } }
     else {
         $facts.managedDevices = $i.total
         $facts.intuneCompliancePct = $(if ($i.known -gt 0) { & $pct $i.compliant $i.known } else { $null })
@@ -183,17 +195,25 @@ function Get-PostureDevicesFact {
         # With the AD collector's files: workstations in use in AD (not servers, not domain controllers) that Entra
         # does not know at all, matched by name. Invisible from the cloud, so Group Policy is all they get.
         $notInEntra = [System.Collections.Generic.List[object]]::new()
+        $ad = @{ vague = 0 }
         $haveAd = Read-PostureEvidenceRow -Folder $Evidence -Name 'ad-06-computers' -OnRow {
             param($_row)
+            # A computer whose row does not say whether it is a server or a domain controller, or whether it signed in
+            # lately, cannot be placed: never a workstation by default. OperatingSystem there and empty is Active
+            # Directory's own answer for a computer that never reported one (a pre-staged account, a cluster name),
+            # which is not a Windows machine in use; not there at all cannot say.
+            if (-not (Test-PostureRowValue $_row 'Name', 'IsDomainController', 'IsServer', 'Stale') -or -not (Test-PostureRowPresent $_row 'OperatingSystem')) { $ad.vague++; return }
             if ((Test-PostureTrue (& $v $_row 'IsDomainController')) -or (Test-PostureTrue (& $v $_row 'IsServer')) -or (Test-PostureTrue (& $v $_row 'Stale'))) { return }
             if ([string](& $v $_row 'OperatingSystem') -notmatch 'Windows') { return }
             if (-not $entraWindowsNames.Contains([string](& $v $_row 'Name'))) { $notInEntra.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = 'in Active Directory, signed in recently, not registered in Entra' }) }
         }
         $facts.hybridWindowsInUse = $hybridActive.count
         $facts.hybridUnmanagedWindows = $adOnly.Count
-        $facts.adWorkstationsNotInEntra = $(if ($haveAd) { $notInEntra.Count } else { $null })
+        $facts.adWorkstationsNotInEntra = $(if ($haveAd -and $ad.vague -eq 0) { $notInEntra.Count } else { $null })
         $facts.adOnlyWindowsDevices = $adOnly.Count + $notInEntra.Count
         $facts.adOnlyWindowsPct = $(if (($hybridActive.count + $notInEntra.Count) -gt 0) { & $pct ($adOnly.Count + $notInEntra.Count) ($hybridActive.count + $notInEntra.Count) } else { 0 })
+        # Judged on the computers whose rows can say: a gap among them fails, and none is no answer.
+        if ($haveAd -and $ad.vague -gt 0) { $partialOf['DEV-020'] = @{ note = "Judged on the computers in Active Directory whose rows say what they are; $($ad.vague) do not."; noAnswer = "$($ad.vague) row(s) of ad-06-computers do not say whether the computer is a server or a domain controller, what it runs, or whether it signed in lately, so the devices only Active Directory manages are not all known. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." } }
         $affected.adOnlyWindowsDevices = @(@($adOnly | ForEach-Object { [ordered]@{ name = $_.name; detail = 'hybrid joined, signed in recently, not managed by Intune' } }) + @($notInEntra) | Select-Object -First 500)
         $affectedCounts.adOnlyWindowsDevices = $adOnly.Count + $notInEntra.Count
     }
@@ -203,34 +223,41 @@ function Get-PostureDevicesFact {
     $vpp = & $load '09-apple-vpp-tokens'
     if ($null -eq $apns) { & $missing @('DEV-008') '09-apple-push-cert' }
     else {
-        $facts.applePushCertPresent = [bool](& $v $apns 'Present')
+        $facts.applePushCertPresent = Get-PostureFlag $apns 'Present'
         $exp = ConvertTo-PostureUtcDateTime (& $v $apns 'ExpirationDateTime')
-        $facts.applePushCertDays = $(if ($exp) { [Math]::Floor(($exp - $AsOf).TotalDays) } else { 0 })
-        $soon = @(@($vpp | Where-Object { $_ }) | Where-Object { $e = ConvertTo-PostureUtcDateTime $_.ExpirationDateTime; $e -and [Math]::Floor(($e - $AsOf).TotalDays) -lt [int]$t.minAppleCertDays })
+        # A certificate that is there and does not say when it expires has no answer.
+        $facts.applePushCertDays = $(if ($exp) { [Math]::Floor(($exp - $AsOf).TotalDays) } elseif ($facts.applePushCertPresent -eq $false) { 0 } else { $null })
+        $soon = @(@($vpp | Where-Object { $_ }) | Where-Object { $e = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime'); $e -and [Math]::Floor(($e - $AsOf).TotalDays) -lt [int]$t.minAppleCertDays })
         # The token list not collected is unknown, not "no tokens".
         $facts.vppTokens = $(if ($null -eq $vpp) { $null } else { @($vpp | Where-Object { $_ }).Count })
-        $facts.vppTokensExpiringSoon = $(if ($null -eq $vpp) { $null } else { $soon.Count })
-        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $($facts.applePushCertDays) day(s)" } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $($_.OrganizationName)"; detail = "expires $((ConvertTo-PostureUtcDateTime $_.ExpirationDateTime).ToString('yyyy-MM-dd'))" } }))
+        $facts.vppTokensExpiringSoon = $(if ($null -eq $vpp -or ($soon.Count -eq 0 -and -not (Test-PostureRowValue @($vpp | Where-Object { $_ }) 'ExpirationDateTime'))) { $null } else { $soon.Count })
+        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $($facts.applePushCertDays) day(s)" } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }))
     }
 
     # Enrollment restrictions
     $restrict = & $load '09-intune-enrollment-restrictions'
     if ($null -eq $restrict) { & $missing @('DEV-009', 'DEV-016') '09-intune-enrollment-restrictions' }
     else {
-        $facts.windowsPersonalEnrollmentBlocked = [bool](@($restrict | Where-Object { $_ -and ($_.Contains('windowsPersonalBlocked') -and $_.windowsPersonalBlocked -eq $true) }).Count -gt 0)
+        # The platform restrictions carry the personal-device switches. A restriction without them, or a row that does
+        # not say what kind it is, has no answer.
+        $platformRows = @($restrict | Where-Object { $_ -and [string](Get-PostureValue $_ 'Type') -match 'PlatformRestriction' })
+        $restrictTyped = Test-PostureRowValue @($restrict | Where-Object { $_ }) 'Type'
+        $blocked = @($restrict | Where-Object { $_ -and (Get-PostureValue $_ 'windowsPersonalBlocked') -eq $true }).Count -gt 0
+        $facts.windowsPersonalEnrollmentBlocked = $(if ($blocked) { $true } elseif ($restrictTyped -and $platformRows.Count -gt 0 -and (Test-PostureRowValue $platformRows 'windowsPersonalBlocked')) { $false } elseif ($restrictTyped -and $platformRows.Count -eq 0) { $false } else { $null })
         # DEV-016: personal phones and Macs enrol only when the profile's BYOD stance is full management.
         $byod = $(if ($OrgProfile.Contains('byod')) { [string]$OrgProfile['byod'] } else { 'mam' })
         $inScope = @($(if ($OrgProfile.Contains('platforms')) { $OrgProfile['platforms'] } else { @('iOS', 'android', 'macOS') }))
         $open = @()
         if ($byod -ne 'mdm') {
-            $default = @($restrict | Where-Object { $_ -and [string]$_.Type -eq 'deviceEnrollmentPlatformRestrictionsConfiguration' })
+            $default = @($restrict | Where-Object { $_ -and [string](Get-PostureValue $_ 'Type') -eq 'deviceEnrollmentPlatformRestrictionsConfiguration' })
             foreach ($pair in @(@('iOS', 'ios'), @('android', 'android'), @('macOS', 'macOS'))) {
                 if ($pair[0] -notin $inScope) { continue }
                 $key = "$($pair[1])PersonalBlocked"
-                if (@($default | Where-Object { $_.Contains($key) -and $_[$key] -eq $true }).Count -eq 0) { $open += [ordered]@{ name = $pair[0]; detail = "personal devices can enrol; the profile's BYOD stance is $byod" } }
+                if (@($default | Where-Object { (Get-PostureValue $_ $key) -eq $true }).Count -eq 0) { $open += [ordered]@{ name = $pair[0]; detail = "personal devices can enrol; the profile's BYOD stance is $byod" } }
             }
         }
-        $facts.personalPlatformsOpen = $open.Count
+        $personalKnown = $byod -eq 'mdm' -or ($restrictTyped -and (Test-PostureRowValue $default @(foreach ($pair in @(@('iOS', 'ios'), @('android', 'android'), @('macOS', 'macOS'))) { if ($pair[0] -in $inScope) { "$($pair[1])PersonalBlocked" } })))
+        $facts.personalPlatformsOpen = $(if ($personalKnown) { $open.Count } else { $null })
         $affected.personalPlatformsOpen = $open
     }
     # DEV-018: Group Policy analysed for the move to Intune (hybrid tenants).
@@ -246,25 +273,30 @@ function Get-PostureDevicesFact {
     # DEV-017: a device with no compliance policy counts as noncompliant, so CA-005 cannot be passed by omission.
     $ims = & $load '09-intune-settings'
     if ($null -eq $ims) { & $missing @('DEV-017') '09-intune-settings' }
-    else { $facts.noPolicyMeansNoncompliant = (& $v $ims 'SecureByDefault') -eq $true }
+    else { $facts.noPolicyMeansNoncompliant = Get-PostureFlag $ims 'SecureByDefault' }
 
     # Endpoint security policies by template family, and LAPS
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
     if ($null -eq $catalog) { & $missing @('DEV-010', 'DEV-011') '09-intune-config-profiles-settings-catalog' }
     else {
-        $assigned = @($catalog | Where-Object { $_ -and [int]$_.Assignments -gt 0 })
+        $assigned = @($catalog | Where-Object { $_ -and [int](Get-PostureValue $_ 'Assignments') -gt 0 })
         # Template family values as Graph returns them (confirmed 2026-10-14): attack surface reduction has no 'Rules' suffix.
         $families = [ordered]@{ antivirus = 'endpointSecurityAntivirus'; diskEncryption = 'endpointSecurityDiskEncryption'; firewall = 'endpointSecurityFirewall'; attackSurfaceReduction = 'endpointSecurityAttackSurfaceReduction'; endpointDetectionAndResponse = 'endpointSecurityEndpointDetectionAndResponse' }
-        $present = @($families.Keys | Where-Object { $fam = $families[$_]; @($assigned | Where-Object { [string]$_.TemplateFamily -like "$fam*" }).Count -gt 0 })
+        $present = @($families.Keys | Where-Object { $fam = $families[$_]; @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -like "$fam*" }).Count -gt 0 })
+        # A policy that does not say how often it is assigned, or its template family, could be any of them.
+        $catalogKnown = (Test-PostureRowValue @($catalog | Where-Object { $_ }) 'Assignments') -and (Test-PostureRowPresent @($catalog | Where-Object { $_ }) 'TemplateFamily', 'TemplateDisplayName', 'Name')
         $facts.endpointSecurityFamiliesRequired = $families.Count
-        $facts.endpointSecurityFamiliesAssigned = $present.Count
+        $facts.endpointSecurityFamiliesAssigned = $(if ($catalogKnown) { $present.Count } else { $null })
         $affected.endpointSecurityFamiliesMissing = @($families.Keys | Where-Object { $_ -notin $present } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned endpoint security policy of this type' } })
-        $facts.lapsPoliciesAssigned = @($assigned | Where-Object { [string]$_.TemplateFamily -eq 'endpointSecurityAccountProtection' -and ([string]$_.TemplateDisplayName -match '(?i)LAPS|local admin' -or [string]$_.Name -match '(?i)LAPS') }).Count
+        $facts.lapsPoliciesAssigned = $(if (-not $catalogKnown) { $null } else { @($assigned | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityAccountProtection' -and ([string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)LAPS|local admin' -or [string](Get-PostureValue $_ 'Name') -match '(?i)LAPS') }).Count })
     }
 
     $mde = & $load '09-intune-mde-connector'
     if ($null -eq $mde) { & $missing @('DEV-012') '09-intune-mde-connector' }
-    else { $facts.mdeConnectorEnabled = [bool](@($mde | Where-Object { $_ -and $_.PartnerState -in @('available', 'enabled') -and ($_.WindowsEnabled -eq $true -or $_.MacEnabled -eq $true -or $_.MicrosoftDefenderForEndpointAttachEnabled -eq $true) }).Count -gt 0) }
+    else {
+        $on = @($mde | Where-Object { $_ -and (Get-PostureValue $_ 'PartnerState') -in @('available', 'enabled') -and ((Get-PostureValue $_ 'WindowsEnabled') -eq $true -or (Get-PostureValue $_ 'MacEnabled') -eq $true -or (Get-PostureValue $_ 'MicrosoftDefenderForEndpointAttachEnabled') -eq $true) })
+        $facts.mdeConnectorEnabled = $(if ($on.Count -gt 0) { $true } elseif (Test-PostureRowValue @($mde | Where-Object { $_ }) 'PartnerState', 'WindowsEnabled', 'MacEnabled', 'MicrosoftDefenderForEndpointAttachEnabled') { $false } else { $null })
+    }
 
     # Compliance on device risk (DEV-015): on every platform with an assigned compliance policy, one of them asks
     # Defender for a risk level, so a device under attack stops counting as compliant. Files collected before the
@@ -280,7 +312,7 @@ function Get-PostureDevicesFact {
         $fleet = @($plat.get_Keys() | ForEach-Object { & $family ([string]$_) } | Where-Object { $_ } | Sort-Object -Unique)
         $bare = @($fleet | Where-Object { $_ -notin $withPolicy })
         $facts.fleetPlatforms = $fleet.Count
-        $facts.platformsWithoutCompliancePolicy = $bare.Count
+        $facts.platformsWithoutCompliancePolicy = $(if (Test-PostureRowValue @($cp | Where-Object { $_ }) 'Type', 'Assignments') { $bare.Count } else { $null })
         $affected.platformsWithoutCompliancePolicy = @($bare | ForEach-Object { [ordered]@{ name = $_; detail = 'devices of this platform are managed, and no assigned compliance policy covers them' } })
         if ($fleet.Count -eq 0) { $notEvaluated['DEV-027'] = 'No managed Windows, macOS, iOS or Android device.' }
     }
@@ -297,7 +329,8 @@ function Get-PostureDevicesFact {
             if (-not $byPlatform.Contains($pl)) { $byPlatform[$pl] = $false }
             if ((& $v $p 'DeviceThreatProtectionEnabled') -eq $true -and [string](& $v $p 'DeviceThreatProtectionRequiredSecurityLevel') -notin @('', 'unavailable', 'notSet')) { $byPlatform[$pl] = $true }
         }
-        $facts.compliancePlatforms = $byPlatform.Count
+        $facts.compliancePlatforms = $(if (Test-PostureRowValue @($cp | Where-Object { $_ }) 'Type', 'Assignments') { $byPlatform.Count } else { $null })
+        if ($null -eq $facts.compliancePlatforms) { $notEvaluated['DEV-015'] = 'A compliance policy in 09-intune-compliance-policies.json does not say its platform or how often it is assigned.' }
         $affected.compliancePlatformsWithoutDeviceRisk = @($byPlatform.Keys | Where-Object { -not $byPlatform[$_] } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned compliance policy requires a Defender device risk level' } })
         $facts.compliancePlatformsWithoutDeviceRisk = @($affected.compliancePlatformsWithoutDeviceRisk).Count
     }
@@ -305,7 +338,7 @@ function Get-PostureDevicesFact {
     $cleanup = & $load '09-intune-device-cleanup'
     # Not collected: unknown. DEV-002 passes without it only when there are no stale devices to clean up.
     if ($null -eq $cleanup) { & $missing @('DEV-013') '09-intune-device-cleanup'; $facts.deviceCleanupRuleEnabled = $null }
-    else { $facts.deviceCleanupRuleEnabled = [bool](& $v $cleanup 'Enabled'); $facts.deviceCleanupDays = & $v $cleanup 'DeviceInactivityBeforeRetirementInDays' }
+    else { $facts.deviceCleanupRuleEnabled = Get-PostureFlag $cleanup 'Enabled'; $facts.deviceCleanupDays = & $v $cleanup 'DeviceInactivityBeforeRetirementInDays' }
 
     # DEV-022 and DEV-023: Macs on a partner MDM (Jamf, Kandji, Mosyle). One is expected when the profile names it,
     # when Intune shows a partner onboarded for Macs, or when Intune lists Macs that Jamf reports.
@@ -355,7 +388,8 @@ function Get-PostureDevicesFact {
         $roleList = @($intuneRoles | Where-Object { $_ })
         $orgWide = @($roleList | Where-Object { [string](Get-PostureValue $_ 'ScopeType') -in 'allDevices', 'allLicensedUsers', 'allDevicesAndLicensedUsers' -and [string](Get-PostureValue $_ 'RoleName') -notmatch '(?i)read.?only' })
         $facts.intuneRoleAssignments = $roleList.Count
-        $facts.intuneRolesOrgWide = $orgWide.Count
+        # An assignment that does not say its scope or its role could be one over everything.
+        $facts.intuneRolesOrgWide = $(if (Test-PostureRowValue $roleList 'ScopeType', 'RoleName') { $orgWide.Count } else { $null })
         $tags = & $load '09-intune-scope-tags'
         $facts.intuneScopeTags = $(if ($null -ne $tags) { @($tags | Where-Object { $_ -and (Get-PostureValue $_ 'IsBuiltIn') -ne $true }).Count } else { $null })
         $scopeWords = @{ allDevices = 'every device'; allLicensedUsers = 'every user'; allDevicesAndLicensedUsers = 'every device and every user' }
@@ -375,12 +409,14 @@ function Get-PostureDevicesFact {
                 [string](Get-PostureValue $_ 'State') -eq 'inactive' -or $null -eq $days -or "$days" -eq '' -or [int]$days -gt [int]$t.maxConnectorSilentDays
             })
         $facts.certificateConnectors = $connectorList.Count
-        $facts.certificateConnectorsSilent = $silent.Count
+        # The collector writes DaysSinceLastConnection empty for a connector never heard from; a row without it, or
+        # without its state, cannot say.
+        $facts.certificateConnectorsSilent = $(if ((Test-PostureRowValue $connectorList 'State') -and (Test-PostureRowPresent $connectorList 'DaysSinceLastConnection')) { $silent.Count } else { $null })
         $affected.certificateConnectorsSilent = @($silent | ForEach-Object {
                 $heard = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastConnectionDateTime')
                 [ordered]@{ name = "$([string](Get-PostureValue $_ 'DisplayName'))$(if (Get-PostureValue $_ 'MachineName') { " on $([string](Get-PostureValue $_ 'MachineName'))" })"; detail = $(if ($heard) { "last heard from $($heard.ToString('yyyy-MM-dd'))" } else { 'never heard from' }) + $(if ([string](Get-PostureValue $_ 'State') -eq 'inactive') { ', inactive' } else { '' }) }
             })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
 }

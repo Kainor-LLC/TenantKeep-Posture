@@ -456,6 +456,7 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.asrExclusions == 0",
       "affected": "facts.asrExclusions",
       "remediation": "Remove exclusions that are no longer needed and record the rest as object-level exceptions with an owner and a reason.",
@@ -954,7 +955,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/onboarding",
       "deepLink": "https://security.microsoft.com/machines",
-      "narrative": "Policy state said every device gets the EDR policy; this is the share that actually reports to Defender. The gap between the two is the finding the spec asks for. Joined on the Entra device id.",
+      "narrative": "Policy state said every device gets the EDR policy; this is the share that actually reports to Defender. The gap between the two is the finding the spec asks for. Joined on the Entra device id. Defender's list holds the devices that reported in the last seven days, so a device silent for longer counts as not onboarded.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -1054,7 +1055,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/microsoft-defender-antivirus-compatibility",
       "deepLink": "https://security.microsoft.com/machines",
-      "narrative": "Passive mode means another product is the antivirus and Defender only observes. Disabled means nothing is. Both are invisible in policy state, which says the antivirus settings are configured.",
+      "narrative": "Passive mode means another product is the antivirus and Defender only observes. Disabled means nothing is. Both are invisible in policy state, which says the antivirus settings are configured. Judged on the devices that reported their antivirus state to Defender in the last seven days.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",

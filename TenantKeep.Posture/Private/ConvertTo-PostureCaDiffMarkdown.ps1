@@ -101,6 +101,9 @@ function ConvertTo-PostureCaDiffMarkdown {
         }
         & $table @('Group', 'Before', 'After', 'Delta', 'Members added', 'Members removed') $rows.ToArray()
     }
+    # Groups whose members could not be read in one of the two snapshots: not compared, and said so.
+    $notRead = @($(if ($d.Contains('scopeNotRead')) { $d.scopeNotRead }))
+    if ($notRead.Count -gt 0) { & $line "Not compared, because their members could not be read in one of the snapshots: $(& $esc (@($notRead | ForEach-Object { [string]$_.name }) -join ', '))."; & $line }
 
     & $line '## Appendix'
     & $line

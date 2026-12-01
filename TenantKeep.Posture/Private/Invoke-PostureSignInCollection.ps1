@@ -78,7 +78,9 @@ function Invoke-PostureSignInCollection {
         foreach ($id in @($state.reportOnly.get_Keys())) { $keys = @{}; foreach ($name in @($state.reportOnly[$id]['users'].get_Keys())) { $keys[(& $accountKey ([string]$name))] = 1 }; $state.reportOnly[$id]['users'] = $keys }
         foreach ($name in @($state.legacyUsers.get_Keys())) { $state.legacyKeys[(& $accountKey ([string]$name))] = 1 }
     }
-    # Every tally has a ceiling: addresses, accounts per address, accounts per policy, legacy accounts listed and counted.
+    # Every tally has a ceiling: addresses, accounts per address, accounts per policy, legacy accounts listed and
+    # counted. Each is recorded in the summary's Coverage with whether it was reached (Get-PostureCoverage), so a
+    # count at its ceiling is never read as the whole count.
     $maxIps = 20000; $maxAccountsPerIp = 200; $maxPolicyUsers = 5000; $maxLegacyListed = 5000; $maxLegacyKeys = 500000
     $saveCheckpoint = { Save-PostureJsonFile -Path $checkpointPath -InputObject $state -Confirm:$false }
     $select = 'id,createdDateTime,userPrincipalName,appDisplayName,clientAppUsed,isInteractive,conditionalAccessStatus,status,authenticationRequirement,riskLevelDuringSignIn,location,ipAddress,appliedConditionalAccessPolicies,deviceDetail'
@@ -201,7 +203,12 @@ function Invoke-PostureSignInCollection {
     }
 
     # Results: the tallies, the legacy users (most active first, capped), and the checkpoint removed.
-    $legacyRows = @($state.legacyUsers.get_Keys() | ForEach-Object { $u = $state.legacyUsers[$_]; [ordered]@{ UserPrincipalName = $_; SignIns = [long]$u['count']; ClientApps = (@($u['apps'].get_Keys() | Sort-Object { - [long]$u['apps'][$_] }) -join ';'); LastSignIn = $u['last'] } } | Sort-Object { - $_.SignIns } | Select-Object -First $TopUsers)
+    $legacyCut = Limit-PostureList -InputObject @($state.legacyUsers.get_Keys() | ForEach-Object { $u = $state.legacyUsers[$_]; [ordered]@{ UserPrincipalName = $_; SignIns = [long]$u['count']; ClientApps = (@($u['apps'].get_Keys() | Sort-Object { - [long]$u['apps'][$_] }) -join ';'); LastSignIn = $u['last'] } } | Sort-Object { - $_.SignIns }) -Limit $TopUsers
+    $legacyRows = @($legacyCut.Items)
+    # The addresses where at least ten accounts failed, most first; the first 50 are listed.
+    $sprayCut = Limit-PostureList -InputObject @($state.failedByIp.get_Keys() | Where-Object { $state.failedByIp[$_].get_Count() -ge 10 } | ForEach-Object { $n = $state.failedByIp[$_].get_Count(); [ordered]@{ IpAddress = $_; AccountsFailed = $n; AccountsFailedOrMore = ($n -ge $maxAccountsPerIp) } } | Sort-Object { - $_.AccountsFailed }) -Limit 50
+    $policyMost = [long]@(@($state.reportOnly.get_Values() | ForEach-Object { $_.users.get_Count() }) + @(0) | Measure-Object -Maximum).Maximum
+    $ipMost = [long]@(@($state.failedByIp.get_Values() | ForEach-Object { $_.get_Count() }) + @(0) | Measure-Object -Maximum).Maximum
     $sorted = { param([hashtable] $Map) $o = [ordered]@{}; foreach ($k in @($Map.get_Keys() | Sort-Object { - [long]$Map[$_] })) { $o[$k] = [long]$Map[$k] }; $o }
     $byKey = { param([hashtable] $Map) $o = [ordered]@{}; foreach ($k in @($Map.get_Keys() | Sort-Object)) { $o[$k] = [long]$Map[$k] }; $o }
     $summary = [ordered]@{
@@ -215,11 +222,22 @@ function Invoke-PostureSignInCollection {
         ByDay = (& $byKey $state.byDay)
         ByCountry = (& $sorted $state.byCountry)
         FailuresByErrorCode = (& $sorted $state.errorCodes)
-        ReportOnlyPolicies = @($state.reportOnly.get_Keys() | ForEach-Object { $ro = $state.reportOnly[$_]; [ordered]@{ Id = $_; Name = $ro.name; WouldBlock = [long]$ro.wouldBlock; WouldInterrupt = [long]$ro.wouldInterrupt; WouldPass = [long]$ro.wouldPass; UsersAffected = $ro.users.get_Count() } } | Sort-Object { - ($_.WouldBlock + $_.WouldInterrupt) })
+        # UsersAffected stops at the ceiling; UsersAffectedOrMore says it was reached.
+        ReportOnlyPolicies = @($state.reportOnly.get_Keys() | ForEach-Object { $ro = $state.reportOnly[$_]; [ordered]@{ Id = $_; Name = $ro.name; WouldBlock = [long]$ro.wouldBlock; WouldInterrupt = [long]$ro.wouldInterrupt; WouldPass = [long]$ro.wouldPass; UsersAffected = $ro.users.get_Count(); UsersAffectedOrMore = ($ro.users.get_Count() -ge $maxPolicyUsers) } } | Sort-Object { - ($_.WouldBlock + $_.WouldInterrupt) })
         AdminSignIns = @($state.admins.get_Keys() | ForEach-Object { $ad = $state.admins[$_]; [ordered]@{ UserPrincipalName = $_; SignIns = [long]$ad.signIns; SingleFactor = [long]$ad.singleFactor; Failures = [long]$ad.failures; LastSignIn = $ad.last } } | Sort-Object { - $_.SingleFactor }, { - $_.SignIns })
         # AccountsFailed is how many different accounts failed from the address; at the ceiling it means that many or more.
-        SprayAddresses = @($state.failedByIp.get_Keys() | Where-Object { $state.failedByIp[$_].get_Count() -ge 10 } | ForEach-Object { $n = $state.failedByIp[$_].get_Count(); [ordered]@{ IpAddress = $_; AccountsFailed = $n; AccountsFailedOrMore = ($n -ge $maxAccountsPerIp) } } | Sort-Object { - $_.AccountsFailed } | Select-Object -First 50)
+        SprayAddresses = @($sprayCut.Items)
         SprayTrackingCapped = [bool]$state.ipCapReached
+        # How much each capped list and tally covered: Read, Total where it is known, Truncated, Limit.
+        Coverage = [ordered]@{
+            LegacyUsersListed = $legacyCut.Coverage
+            LegacyAccountsCounted = (Get-PostureCoverage -Read $state.legacyKeys.get_Count() -Limit $maxLegacyKeys -Truncated ([bool]$state.legacyCapped))
+            LegacyAccountsTallied = (Get-PostureCoverage -Read $state.legacyUsers.get_Count() -Limit $maxLegacyListed -Truncated ($state.legacyUsers.get_Count() -ge $maxLegacyListed))
+            SprayAddressesListed = $sprayCut.Coverage
+            SprayAddressesTracked = (Get-PostureCoverage -Read $state.failedByIp.get_Count() -Limit $maxIps -Truncated ([bool]$state.ipCapReached))
+            AccountsPerSprayAddress = (Get-PostureCoverage -Read $ipMost -Limit $maxAccountsPerIp -Truncated ($ipMost -ge $maxAccountsPerIp))
+            AccountsPerReportOnlyPolicy = (Get-PostureCoverage -Read $policyMost -Limit $maxPolicyUsers -Truncated ($policyMost -ge $maxPolicyUsers))
+        }
         # Successful sign-ins only. CaByMfa keys: caApplied or noCa, then mfa or singleFactor ("caApplied|mfa").
         CaByMfa = (& $byKey $state.caByMfa)
         DeviceTrust = (& $byKey $state.deviceTrust)

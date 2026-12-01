@@ -29,7 +29,7 @@ BeforeAll {
                 '^networkAccess/filteringPolicies\?' { return @(@{ id = 'wf-1'; name = 'Block bad sites'; action = 'block'; policyRules = @(@{ ruleType = 'webCategory'; destinations = @(@{ name = 'Hacking' }, @{ name = 'CriminalActivity' }) }, @{ ruleType = 'fqdn'; destinations = @(@{ value = 'internal-secret-host.contoso.example' }) }) }) }
                 '^networkAccess/tlsInspectionPolicies\?' { return @(@{ id = 'tls-1'; name = 'Inspect'; lastModifiedDateTime = '2026-06-01T08:00:00Z'; settings = @{ defaultAction = 'inspect' }; policyRules = @(@{ action = 'bypass'; priority = 100 }, @{ action = 'bypass'; priority = 65000 }, @{ action = 'inspect'; priority = 200 }) }) }
                 '^networkAccess/tls/externalCertificateAuthorityCertificates' { return @(@{ name = 'ca-2026'; status = 'active'; validity = @{ endDateTime = '2027-03-01T00:00:00Z' }; certificate = 'MIIB-not-to-be-saved' }) }
-                '^servicePrincipals\?\$filter=tags/any' { return @(@{ id = 'pa-1'; appId = 'app-qa'; displayName = 'Quick Access'; accountEnabled = $true; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient', 'NetworkAccessQuickAccessApplication') }, @{ id = 'pa-2'; appId = 'app-pay'; displayName = 'Payroll'; accountEnabled = $true; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient') }) }
+                '^servicePrincipals\?\$filter=tags/any' { return @(@{ id = 'pa-1'; appId = 'app-qa'; displayName = 'Quick Access'; accountEnabled = $true; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient', 'NetworkAccessQuickAccessApplication') }, @{ id = 'pa-2'; appId = 'app-pay'; displayName = 'Payroll'; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient') }) }
                 '^servicePrincipals/pa-1/appRoleAssignedTo' { return @{ value = @() } }
                 '^servicePrincipals/pa-2/appRoleAssignedTo' { throw 'Graph answered 403 Forbidden' }
                 '^networkAccess/connectivity/remoteNetworks' { return @(@{ name = 'Branch 1' }) }
@@ -49,14 +49,14 @@ BeforeAll {
 AfterAll { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'The Global Secure Access collection' {
-    It 'asks Graph beta for settings only, at addresses it names, and writes the seven files' {
+    It 'asks Graph beta for settings only, at addresses it names, and writes the seven files and the summary of the private applications' {
         InModuleScope TenantKeep.Posture {
             @($script:Asked | Where-Object { $_.ApiVersion -ne 'beta' }).Count | Should -Be 0 -Because 'the API version is pinned on every call'
             $known = '^(networkAccess/(forwardingProfiles|filteringProfiles|filteringPolicies|tlsInspectionPolicies|tls/externalCertificateAuthorityCertificates|connectivity/remoteNetworks|settings/conditionalAccess|settings/crossTenantAccess|privateNetworks|deployments|reports/getDeviceUsageSummary\()|servicePrincipals(\?|/[a-z0-9-]+(\?|/appRoleAssignedTo\?))|identity/conditionalAccess/namedLocations\?)'
             foreach ($call in $script:Asked) { $call.Uri | Should -Match $known }
             @($script:Asked | Where-Object { $_.Uri -match 'onPremisesPublishingProfiles' }).Count | Should -Be 0 -Because 'connectors are listed only with a write permission, which this sign-in does not hold'
             @($script:Asked | Where-Object { $_.Uri -match 'appRoleAssignedTo' -and $_.Uri -notmatch '\$top=1' }).Count | Should -Be 0 -Because 'whether anyone is assigned takes one row, and the list of people is never read'
-            @($script:Result['files'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json')
+            @($script:Result['files'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps-summary.json', 'gsa-07-private-apps.json')
             Join-Path $script:Folder 'gsa-07-private-apps.csv' | Should -Exist -Because 'the application list is also written as a table'
         }
     }
@@ -111,6 +111,15 @@ Describe 'The Global Secure Access collection' {
         $apps[0].Assigned | Should -BeFalse -Because 'the read worked and found nobody'
         $apps[1].Name | Should -Be 'Payroll'
         $apps[1].Assigned | Should -BeNullOrEmpty -Because 'a read that was refused is not an answer'
+    }
+
+    It 'leaves out of a row what Graph did not return' {
+        # Payroll came without accountEnabled: its row does not say it, rather than say null.
+        $apps = @(Get-Content -Raw -LiteralPath (Join-Path $script:Root 'gsa-07-private-apps.json') | ConvertFrom-Json -AsHashtable)
+        $apps[1]['Name'] | Should -Be 'Payroll'
+        $apps[1].Contains('Enabled') | Should -BeFalse
+        $apps[0]['Enabled'] | Should -BeTrue
+        $apps[1]['AssignmentRequired'] | Should -BeTrue
     }
 
     It 'saves the settings one by one: a setting that could not be read is empty, and the others are there' {

@@ -43,17 +43,22 @@ function Get-PostureExperienceFact {
     else {
         $assigned = @{}; foreach ($p in & $rows $catalog) { if ([int](& $v $p 'Assignments') -gt 0) { $assigned[[string](& $v $p 'Id')] = $true } }
         $live = @(& $rows $settings | Where-Object { $assigned.ContainsKey([string](& $v $_ 'PolicyId')) })
-        $on = { param([string] $pattern) @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match $pattern -and [string](& $v $_ 'Value') -match '_1$' }).Count -gt 0 }
+        # A setting row that does not say its policy, its definition or its value, or a policy that does not say its id
+        # or how often it is assigned, leaves every setting with no answer: the one asked for could be that row.
+        # The collector writes Value on every row, empty for a kind of setting it does not read.
+        $settingsKnown = (Test-PostureRowValue @(& $rows $settings) 'PolicyId', 'SettingDefinitionId') -and (Test-PostureRowPresent @(& $rows $settings) 'Value') -and (Test-PostureRowValue @(& $rows $catalog) 'Id', 'Assignments')
+        $on = { param([string] $pattern) if (-not $settingsKnown) { return $null }; @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match $pattern -and [string](& $v $_ 'Value') -match '_1$' }).Count -gt 0 }
         $facts.onedriveSilentSignIn = & $on 'onedrivengsc_silentaccountconfig$'
         $facts.onedriveSilentFolderMove = & $on 'onedrivengsc_(kfmsilentoptin|kfmoptinnowizard)$'
         $disabledEdge = @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match 'microsoft_edge.*_browsersignin$' -and [string](& $v $_ 'Value') -match '_0$' })
-        $facts.edgeSignInDisabledPolicies = $disabledEdge.Count
+        $facts.edgeSignInDisabledPolicies = $(if ($settingsKnown) { $disabledEdge.Count } else { $null })
         $affected.edgeSignInDisabledPolicies = @($disabledEdge | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PolicyName'); detail = 'Browser sign-in is disabled' } })
     }
 
     # The Enrollment Status Page and Windows settings restore, from the enrollment configurations.
     $enroll = & $load '09-intune-enrollment-restrictions'
     if ($null -eq $enroll) { & $missing @('UX-003', 'UX-004') '09-intune-enrollment-restrictions' 'Intune' }
+    elseif (-not (Test-PostureRowValue @(& $rows $enroll) 'Type', 'Assignments')) { foreach ($id in 'UX-003', 'UX-004') { $notEvaluated[$id] = 'An enrollment configuration in 09-intune-enrollment-restrictions.json does not say what kind it is, or how often it is assigned.' } }
     else {
         $esp = @(& $rows $enroll | Where-Object { [string](& $v $_ 'Type') -eq 'windows10EnrollmentCompletionPageConfiguration' -and [int](& $v $_ 'Assignments') -gt 0 })
         if ($esp.Count -and -not (& $has $esp[0] 'ShowInstallationProgress')) { & $before @('UX-003') '09-intune-enrollment-restrictions' 'Intune' }
@@ -68,14 +73,21 @@ function Get-PostureExperienceFact {
     if ($null -eq $ap) { & $missing @('UX-005') '09-autopilot-profiles' 'Intune' }
     else {
         $noName = @(& $rows $ap | Where-Object { [int](& $v $_ 'Assignments') -gt 0 -and -not [string](& $v $_ 'DeviceNameTemplate') })
-        $facts.autopilotProfilesWithoutNameTemplate = $noName.Count
+        # There and empty is a profile with no template; not there is a row that cannot say.
+        $facts.autopilotProfilesWithoutNameTemplate = $(if ((Test-PostureRowValue @(& $rows $ap) 'Assignments') -and @(& $rows $ap | Where-Object { -not (Test-PostureValuePresent $_ 'DeviceNameTemplate') }).Count -eq 0) { $noName.Count } else { $null })
         $affected.autopilotProfilesWithoutNameTemplate = @($noName | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'no device name template' } })
     }
 
     # Company branding: the logo and a line of text on the sign-in page.
     $brand = & $load '01-company-branding'
     if ($null -eq $brand) { & $missing @('UX-006') '01-company-branding' 'Entra' }
-    else { $facts.signInPageBranded = [bool]((& $v $brand 'Present') -eq $true -and ((& $v $brand 'HasBannerLogo') -eq $true -or (& $v $brand 'HasSquareLogo') -eq $true) -and (& $v $brand 'HasSignInText') -eq $true) }
+    else {
+        # Either logo will do. Not said is no answer, unless what was said already decides it.
+        $banner = Get-PostureFlag $brand 'HasBannerLogo'; $square = Get-PostureFlag $brand 'HasSquareLogo'
+        $logo = $(if ($banner -eq $true -or $square -eq $true) { $true } elseif ($banner -eq $false -and $square -eq $false) { $false } else { $null })
+        $present = Get-PostureFlag $brand 'Present'; $text = Get-PostureFlag $brand 'HasSignInText'
+        $facts.signInPageBranded = $(if ($present -eq $false -or $logo -eq $false -or $text -eq $false) { $false } elseif ($null -eq $present -or $null -eq $logo -or $null -eq $text) { $null } else { $true })
+    }
 
     # Sign-in frequency on policies for everyone, all the time, for every app: shorter than a working day means
     # prompts all day. Left out because short is right there: admin roles, sign-in and user risk (Microsoft recommends
@@ -103,17 +115,21 @@ function Get-PostureExperienceFact {
     $reg = Get-PostureRegistrationTally -Folder $Evidence
     if ($null -eq $reg) { & $missing @('UX-008') '05-auth-registration' 'Entra' }
     else {
-        $facts.ssprEnabledPct = $(if ($reg.Users) { [Math]::Round(100.0 * $reg.SsprEnabled / $reg.Users, 1) } else { $null })
-        if (-not $reg.Users) { $notEvaluated['UX-008'] = 'The registration report lists no members, so there is no rate to judge.' }
+        $facts.ssprEnabledPct = $(if ((Get-PostureValue $reg 'Users') -and $null -ne (Get-PostureValue $reg 'SsprEnabled')) { [Math]::Round(100.0 * (Get-PostureValue $reg 'SsprEnabled') / (Get-PostureValue $reg 'Users'), 1) } else { $null })
+        if (-not (Get-PostureValue $reg 'Users')) { $notEvaluated['UX-008'] = 'The registration report lists no members, so there is no rate to judge.' }
     }
 
     # The directory as people read it: sign-in name and email the same, display names First Last. A row at a time.
     $upn = [System.Collections.Generic.List[object]]::new(); $lastFirst = [System.Collections.Generic.List[object]]::new()
-    $state = @{ hasMail = $null; members = 0; upnCount = 0; nameCount = 0; profileComplete = 0; hasProfile = $null }
+    $state = @{ hasMail = $null; members = 0; upnCount = 0; nameCount = 0; profileComplete = 0; hasProfile = $null; vague = 0 }
     $read = Read-PostureEvidenceRow -Folder $Evidence -Name '06-users' -OnRow {
         param($u)
         if ($null -eq $state.hasMail) { $state.hasMail = (& $has $u 'Mail') }
         if (-not $state.hasMail) { return }
+        # A row that does not say who it is, or what kind of account, cannot be judged either way. Mail there and
+        # empty is an account with no email address (Graph's mail is null for a user without a mailbox; verify), which
+        # has no address to differ from its sign-in name; not there at all cannot say.
+        if (-not (Test-PostureRowValue $u 'UserPrincipalName', 'UserType', 'AccountEnabled', 'DisplayName') -or -not (Test-PostureValuePresent $u 'Mail')) { $state.vague++; return }
         if ([string](& $v $u 'UserType') -ne 'Member' -or -not (Test-PostureTrue (& $v $u 'AccountEnabled'))) { return }
         $state.members++
         if ($null -eq $state.hasProfile) { $state.hasProfile = (& $has $u 'JobTitle') }
@@ -126,6 +142,7 @@ function Get-PostureExperienceFact {
     }
     if (-not $read) { & $missing @('UX-009', 'UX-010') '06-users' 'Entra' }
     elseif ($state.hasMail -eq $false) { & $before @('UX-009', 'UX-010', 'UX-020') '06-users' 'Entra' }
+    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$($state.vague) row(s) of 06-users.json do not say who the account is, what kind it is, or its email address. Collect Entra again (Resume-PostureRun -Collector Entra)." } }
     else {
         $facts.upnEmailMismatches = $state.upnCount; $affected.upnEmailMismatches = @($upn); $affectedCounts.upnEmailMismatches = $state.upnCount
         $facts.lastFirstDisplayNames = $state.nameCount; $affected.lastFirstDisplayNames = @($lastFirst); $affectedCounts.lastFirstDisplayNames = $state.nameCount
@@ -138,37 +155,45 @@ function Get-PostureExperienceFact {
     $amp = & $load '02-authentication-methods-policy'
     if ($null -eq $amp) { & $missing @('UX-011', 'UX-013') '02-authentication-methods-policy' 'Entra' }
     else {
-        $a = @(@(& $v $amp 'authenticationMethodConfigurations') | Where-Object { [string](& $v $_ 'id') -eq 'MicrosoftAuthenticator' })
-        $facts.phoneSignInAvailable = [bool]($a.Count -and [string](& $v $a[0] 'state') -eq 'enabled' -and @(@(& $v $a[0] 'includeTargets') | Where-Object { [string](& $v $_ 'authenticationMode') -in 'any', 'deviceBasedPush' }).Count -gt 0)
+        $methods = @(@(& $v $amp 'authenticationMethodConfigurations') | Where-Object { $_ })
+        $a = @($methods | Where-Object { [string](& $v $_ 'id') -eq 'MicrosoftAuthenticator' })
+        # A policy with no methods, a method that does not say which it is, or Authenticator on with targets that do
+        # not say their mode, has no answer.
+        $known = $methods.Count -gt 0 -and (Test-PostureRowValue $methods 'id', 'state') -and -not ($a.Count -and [string](& $v $a[0] 'state') -eq 'enabled' -and -not ((Test-PostureRowValue $a[0] 'includeTargets') -and (Test-PostureRowValue @(& $v $a[0] 'includeTargets') 'authenticationMode')))
+        $facts.phoneSignInAvailable = $(if ($known) { [bool]($a.Count -and [string](& $v $a[0] 'state') -eq 'enabled' -and @(@(& $v $a[0] 'includeTargets') | Where-Object { [string](& $v $_ 'authenticationMode') -in 'any', 'deviceBasedPush' }).Count -gt 0) } else { $null })
         # Microsoft-managed (default) counts as on: Microsoft runs the campaign for people still on SMS or voice (verify).
-        $facts.registrationCampaignOn = [string](& $v $amp 'registrationEnforcement.authenticationMethodsRegistrationCampaign.state') -in 'enabled', 'default'
+        $campaign = & $v $amp 'registrationEnforcement.authenticationMethodsRegistrationCampaign.state'
+        $facts.registrationCampaignOn = $(if ($null -eq $campaign) { $null } else { [string]$campaign -in 'enabled', 'default' })
     }
     $spm = & $load '02-auth-system-preferred'
     if ($null -eq $spm) { & $missing @('UX-012') '02-auth-system-preferred' 'Entra' }
-    else { $facts.systemPreferredMfaOn = [string](& $v $spm 'State') -in 'enabled', 'default' }
+    else { $facts.systemPreferredMfaOn = $(if ($null -eq (& $v $spm 'State')) { $null } else { [string](& $v $spm 'State') -in 'enabled', 'default' }) }
 
     # Windows sign-in and reset (UX-014, UX-015), and the Apple single sign-on extension (UX-016), from the settings catalog.
     if ($null -ne $settings -and $null -ne $catalog) {
         $facts.windowsPasswordlessExperience = & $on 'authentication_enablepasswordlessexperience$'
         $facts.passwordResetFromSignInScreen = & $on 'authentication_allowaadpasswordreset$'
         $sso = @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match 'extensiblesso.*extensionidentifier$' -and [string](& $v $_ 'Value') -match '(?i)com\.microsoft\.(azureauthenticator|companyportalmac)\.ssoextension' })
-        $facts.appleSsoExtension = $sso.Count -gt 0
+        $facts.appleSsoExtension = $(if ($settingsKnown) { $sso.Count -gt 0 } else { $null })
     }
     else { & $missing @('UX-014', 'UX-015', 'UX-016') '09-intune-policy-settings' 'Intune' }
     $syncFeatures = & $load '01-onprem-sync-features'
     $hybridModel = [string]$(if ($OrgProfile.Contains('identityModel')) { $OrgProfile['identityModel'] }) -like 'hybrid*'
     $facts.passwordWritebackNeeded = $hybridModel
     # Unknown when the sync features were not collected; it only matters to a hybrid tenant.
-    $facts.passwordWritebackOn = $(if ($null -eq $syncFeatures) { $null } else { @(& $rows $syncFeatures | Where-Object { (& $v $_ 'features.passwordWritebackEnabled') -eq $true }).Count -gt 0 })
+    $facts.passwordWritebackOn = $(if ($null -eq $syncFeatures -or -not (Test-PostureRowValue @(& $rows $syncFeatures) 'features.passwordWritebackEnabled')) { $null } else { @(& $rows $syncFeatures | Where-Object { (& $v $_ 'features.passwordWritebackEnabled') -eq $true }).Count -gt 0 })
 
     # Restarts people can plan around (UX-017): every update ring gives at least a day's grace after the deadline.
     $cfgRows = & $load '09-intune-config-profile-settings'
     if ($null -eq $cfgRows) { & $missing @('UX-017') '09-intune-config-profile-settings' 'Intune' }
+    elseif (-not (Test-PostureRowValue @(& $rows $cfgRows) 'Type', 'PolicyId', 'Setting')) { $notEvaluated['UX-017'] = 'A row of 09-intune-config-profile-settings.json does not say its profile, its kind or its setting.' }
     else {
         $rings = @(& $rows $cfgRows | Where-Object { [string](& $v $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
         $ringIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
-        $short = @($ringIds | Where-Object { $id = $_; $g = @($rings | Where-Object { [string](& $v $_ 'PolicyId') -eq $id -and [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' }); -not $g.Count -or [int](& $v $g[0] 'Value') -lt [int]$t.minUpdateGraceDays })
-        $facts.updateRingsWithoutGrace = $short.Count
+        $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' })
+        $short = @($ringIds | Where-Object { $id = $_; $g = @($grace | Where-Object { [string](& $v $_ 'PolicyId') -eq $id }); -not $g.Count -or [int](& $v $g[0] 'Value') -lt [int]$t.minUpdateGraceDays })
+        # A grace period that does not say how long has no answer.
+        $facts.updateRingsWithoutGrace = $(if (Test-PostureRowValue $grace 'Value') { $short.Count } else { $null })
         $affected.updateRingsWithoutGrace = @($short | ForEach-Object { $id = $_; $nm = @($rings | Where-Object { [string](& $v $_ 'PolicyId') -eq $id } | ForEach-Object { [string](& $v $_ 'PolicyName') } | Where-Object { $_ } | Select-Object -First 1); [ordered]@{ name = $(if ($nm.Count) { $nm[0] } else { $id }); detail = 'grace period after the deadline under a day' } })
     }
 
@@ -180,7 +205,9 @@ function Get-PostureExperienceFact {
         if ($mobile.Count -and -not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
         else {
             $typed = @($mobile | Where-Object { (& $v $_ 'PinRequired') -eq $true -and ((& $v $_ 'FingerprintBlocked') -eq $true -or (& $v $_ 'FaceIdBlocked') -eq $true) })
-            $facts.appProtectionWithoutBiometrics = $typed.Count
+            # Android has no Face ID setting; iOS has both.
+            $said = (Test-PostureRowValue $mobile 'PinRequired', 'FingerprintBlocked') -and (Test-PostureRowValue @($mobile | Where-Object { [string](& $v $_ 'Type') -match '(?i)ios' }) 'FaceIdBlocked')
+            $facts.appProtectionWithoutBiometrics = $(if ($said -or $typed.Count -gt 0) { $typed.Count } else { $null })
             $affected.appProtectionWithoutBiometrics = @($typed | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'PIN required, Face ID or fingerprint blocked' } })
         }
     }
@@ -195,16 +222,20 @@ function Get-PostureExperienceFact {
     # Mail that helps people decide (UX-021 to UX-024), from Exchange Online.
     $ext = & $load 'exo-13-external-in-outlook'
     if ($null -eq $ext) { & $missing @('UX-021') 'exo-13-external-in-outlook' 'Exchange' }
-    else { $facts.externalSenderTagOn = @(& $rows $ext | Where-Object { (& $v $_ 'Enabled') -eq $true }).Count -gt 0 }
+    else { $facts.externalSenderTagOn = $(if (Test-PostureRowValue @(& $rows $ext) 'Enabled') { @(& $rows $ext | Where-Object { (& $v $_ 'Enabled') -eq $true }).Count -gt 0 } else { $null }) }
     $org = & $load 'exo-01-orgconfig'; $org1 = @(& $rows $org | Select-Object -First 1)
     if ($org1.Count -eq 0) { & $missing @('UX-022', 'UX-024') 'exo-01-orgconfig' 'Exchange' }
     else {
-        if (& $has $org1[0] 'MailTipsExternalRecipientsTipsEnabled') { $facts.mailTipsExternalOn = (& $v $org1[0] 'MailTipsAllTipsEnabled') -eq $true -and (& $v $org1[0] 'MailTipsExternalRecipientsTipsEnabled') -eq $true } else { & $before @('UX-022') 'exo-01-orgconfig' 'Exchange' }
-        if (& $has $org1[0] 'AutoExpandingArchiveEnabled') { $facts.autoExpandingArchiveOn = (& $v $org1[0] 'AutoExpandingArchiveEnabled') -eq $true } else { & $before @('UX-024') 'exo-01-orgconfig' 'Exchange' }
+        if (Test-PostureRowValue $org1[0] 'MailTipsExternalRecipientsTipsEnabled', 'MailTipsAllTipsEnabled') { $facts.mailTipsExternalOn = (& $v $org1[0] 'MailTipsAllTipsEnabled') -eq $true -and (& $v $org1[0] 'MailTipsExternalRecipientsTipsEnabled') -eq $true } else { & $before @('UX-022') 'exo-01-orgconfig' 'Exchange' }
+        if (Test-PostureRowValue $org1[0] 'AutoExpandingArchiveEnabled') { $facts.autoExpandingArchiveOn = (& $v $org1[0] 'AutoExpandingArchiveEnabled') -eq $true } else { & $before @('UX-024') 'exo-01-orgconfig' 'Exchange' }
     }
     $rsp = & $load 'exo-13-report-submission'
     if ($null -eq $rsp) { & $missing @('UX-023') 'exo-13-report-submission' 'Exchange' }
-    else { $facts.reportButtonOn = @(& $rows $rsp | Where-Object { (& $v $_ 'EnableReportToMicrosoft') -eq $true -or (& $v $_ 'ReportPhishToCustomizedAddress') -eq $true -or (& $v $_ 'ReportJunkToCustomizedAddress') -eq $true }).Count -gt 0 }
+    else {
+        $on = @(& $rows $rsp | Where-Object { (& $v $_ 'EnableReportToMicrosoft') -eq $true -or (& $v $_ 'ReportPhishToCustomizedAddress') -eq $true -or (& $v $_ 'ReportJunkToCustomizedAddress') -eq $true })
+        # Any one of the three on is enough; with none seen on, a row that does not say all three has no answer.
+        $facts.reportButtonOn = $(if ($on.Count -gt 0) { $true } elseif (Test-PostureRowValue @(& $rows $rsp) 'EnableReportToMicrosoft', 'ReportPhishToCustomizedAddress', 'ReportJunkToCustomizedAddress') { $false } else { $null })
+    }
 
     return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }
 }

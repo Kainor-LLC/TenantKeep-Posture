@@ -25,13 +25,17 @@ function Read-PostureEvidenceFile {
     $item = Get-Item -LiteralPath $f -ErrorAction SilentlyContinue
     if (-not $item) { return $null }
     $key = "$($item.FullName)|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)"
-    if ($script:PostureEvidenceCache.ContainsKey($key)) { return , $script:PostureEvidenceCache[$key] }
+    if ($script:PostureEvidenceCache.ContainsKey($key)) {
+        if ($null -ne $script:PostureReadRecorder) { & $script:PostureReadRecorder.file $Name $script:PostureEvidenceCache[$key] }
+        return , $script:PostureEvidenceCache[$key]
+    }
     $text = [System.IO.File]::ReadAllText($item.FullName)
     $parsed = $(if ([string]::IsNullOrWhiteSpace($text)) { $null } else { ConvertFrom-Json -InputObject $text -AsHashtable -Depth 20 })
     $text = $null
     # An empty JSON array parses to nothing; keep it distinct from a missing file.
     if ($null -eq $parsed) { $parsed = @() }
     if ($item.Length -le $script:PostureEvidenceCacheLimit) { $script:PostureEvidenceCache[$key] = $parsed }
+    if ($null -ne $script:PostureReadRecorder) { & $script:PostureReadRecorder.file $Name $parsed }
     return , $parsed
 }
 
@@ -84,9 +88,13 @@ function Find-PostureEvidenceRow {
                 if ($at -ge $fields.Count) { continue }
                 $k = $fields[$at]
                 if (-not $k -or -not $want.Contains($k)) { continue }
+                # An empty cell is no value: a CSV writes null and a property Microsoft did not return alike (see
+                # Read-PostureEvidenceRow). A row cut short has no cell at all for the columns past its end.
                 $row = [ordered]@{}
-                for ($i = 0; $i -lt $columns.Count; $i++) { $row[$columns[$i]] = $(if ($i -lt $fields.Count) { $fields[$i] } else { '' }) }
+                for ($i = 0; $i -lt $columns.Count -and $i -lt $fields.Count; $i++) { $row[$columns[$i]] = $(if ($fields[$i].Length -gt 0) { $fields[$i] } else { $null }) }
                 $out[$k] = [pscustomobject]$row
+                # The row is found by its key: a read of that property, as Get-PostureValue's would be.
+                if ($null -ne $script:PostureReadRecorder) { & $script:PostureReadRecorder.row $Name $out[$k]; & $script:PostureReadRecorder.value $out[$k] $Key $false $false }
             }
         }
         finally { $parser.Dispose() }
@@ -94,7 +102,7 @@ function Find-PostureEvidenceRow {
     }
     # Assigned first: the reader returns the array wrapped so an empty one survives, and @( ) around it would keep the wrapper.
     $all = Read-PostureEvidenceFile -Folder $Folder -Name $Name
-    foreach ($row in $all) { if ($row -is [System.Collections.IDictionary]) { $k = [string]$row[$Key]; if ($k -and $want.Contains($k)) { $out[$k] = $row } } }
+    foreach ($row in $all) { if ($row -is [System.Collections.IDictionary]) { $k = [string](Get-PostureValue $row $Key); if ($k -and $want.Contains($k)) { $out[$k] = $row } } }
     return $out
 }
 
@@ -104,6 +112,12 @@ function Read-PostureEvidenceRow {
         Hands every row of an evidence list to -OnRow, a row at a time from its CSV, so a check over hundreds of
         thousands of devices or users keeps memory flat; through the cached JSON when there is no CSV. Returns
         $false when the file was not collected. CSV values are text: test booleans with Test-PostureTrue.
+    .DESCRIPTION
+        An empty cell reads as null, a property that is there with no value. A CSV has no way to leave a cell out, so
+        the collectors write null and a property Microsoft did not return the same way (Write-PostureEvidence.ps1),
+        and an empty cell is never a value: Test-PostureRowValue says no, and a typed read gives none. A read that
+        takes null as an answer of its own (Test-PostureValuePresent, with Microsoft's meaning in a comment) takes an
+        empty cell for it too. A column the file does not have is a property that is not there.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -117,8 +131,14 @@ function Read-PostureEvidenceRow {
     $csv = Join-Path $Folder "$Name.csv"
     if (Test-Path -LiteralPath $csv) {
         # An empty list writes an empty CSV, which Import-Csv reads as no rows. A process block, not ForEach-Object:
-        # the same rows for a fifth less time, which is seconds on a list of hundreds of thousands.
-        Import-Csv -LiteralPath $csv | & { process { & $OnRow $_ } }
+        # the same rows for a fifth less time, which is seconds on a list of hundreds of thousands. Each empty cell
+        # becomes null before the row is handed on.
+        $recorder = $script:PostureReadRecorder
+        Import-Csv -LiteralPath $csv | & { process {
+                foreach ($cell in $_.PSObject.Properties) { if ($cell.Value -is [string] -and $cell.Value.Length -eq 0) { $cell.Value = $null } }
+                if ($null -ne $recorder) { & $recorder.row $Name $_ }
+                & $OnRow $_
+            } }
         return $true
     }
     $all = Read-PostureEvidenceFile -Folder $Folder -Name $Name

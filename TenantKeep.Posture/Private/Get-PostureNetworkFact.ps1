@@ -33,7 +33,7 @@ function Get-PostureNetworkFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $fp = & $load 'gsa-01-forwarding-profiles'
     if ($null -eq $fp) { return @{ available = $false; reason = 'Global Secure Access was not read: the tenant holds no Internet Access or Private Access licence, or NetworkAccess.Read.All was not consented.' } }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
     $again = 'Collect Entra again with this version (Resume-PostureRun -Collector Entra) and check errors.txt.'
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected. $again" } }
     $unread = { param([string[]] $Ids, [string] $What) foreach ($id in $Ids) { $notEvaluated[$id] = "$What could not be read. $again" } }
@@ -167,7 +167,7 @@ function Get-PostureNetworkFact {
         # through a script block would turn it into nothing, which here means "not read".
         $compliant = $null; $compliantRead = $false
         if ($st -is [System.Collections.IDictionary]) { if ($st.Contains('CompliantNetworkLocations')) { $compliant = $st['CompliantNetworkLocations'] } }
-        elseif ($st -and $st.PSObject.Properties['CompliantNetworkLocations']) { $compliant = $st.CompliantNetworkLocations }
+        elseif ($st -and $st.PSObject.Properties['CompliantNetworkLocations']) { $compliant = (Get-PostureValue $st 'CompliantNetworkLocations') }
         if ($null -ne $compliant) { $compliantRead = $true }
         if (-not $compliantRead) { & $unread @('NET-018') 'The compliant network location' }
         else {
@@ -186,15 +186,30 @@ function Get-PostureNetworkFact {
     $apps = & $load 'gsa-07-private-apps'
     if ($null -eq $apps) { & $missing @('NET-020', 'NET-021', 'NET-025') 'gsa-07-private-apps' }
     else {
-        $pa = @($apps | Where-Object { $_ -and (& $v $_ 'Enabled') -ne $false })
+        $listed = @($apps | Where-Object { $_ })
+        $pa = @($listed | Where-Object { (& $v $_ 'Enabled') -ne $false })
         $facts.privateApps = $pa.Count
+        # The collector lists every application and looks up who is assigned for the first 500; the summary beside
+        # the list says how many it looked up (Read) of how many (Total). A file from before the summary held the
+        # first 500 applications and nothing beyond, so one with 500 rows may have stopped there; one with fewer is
+        # whole.
+        $paSummary = & $load 'gsa-07-private-apps-summary'
+        $oldCap = ($null -eq $paSummary -and $listed.Count -ge 500)
         if ($pa.Count -eq 0) { foreach ($id in 'NET-020', 'NET-021', 'NET-025') { $notEvaluated[$id] = 'No Private Access application is published; NET-003 asks whether private apps are reached this way.' } }
         else {
             $known = @($pa | Where-Object { $null -ne (& $v $_ 'Assigned') })
             $nobody = @($known | Where-Object { (& $v $_ 'Assigned') -ne $true })
             $facts.privateAppsUnassigned = $(if ($nobody.Count -gt 0) { $nobody.Count } elseif ($known.Count -lt $pa.Count) { $null } else { 0 })
             $affected.privateAppsUnassigned = @($nobody | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = $(if ((& $v $_ 'QuickAccess') -eq $true) { 'Quick Access, with nobody assigned' } else { 'nobody assigned' }) } })
-            if ($null -eq $facts.privateAppsUnassigned) { $notEvaluated['NET-020'] = "Who the Private Access applications are assigned to could not be read. $again" }
+            # Who is assigned is not known for some: refused, or past the lookups. An application seen with nobody
+            # is a finding that says how many were judged; with none seen there is no answer.
+            $unknown = $pa.Count - $known.Count
+            if ($unknown -gt 0) {
+                $lookedUp = $(if ($null -ne $paSummary) { (Get-PostureValue $paSummary 'Read') -as [long] })
+                $why = $(if ($null -ne $lookedUp -and $lookedUp -lt $listed.Count) { "TenantKeep looks up who is assigned for the first $lookedUp of the $($listed.Count) applications, and errors.txt names any lookup that was refused" } else { "the lookup was refused; $again" })
+                if ($nobody.Count -gt 0) { $notes['NET-020'] = "Judged on $($known.Count) of $($pa.Count) applications: who is assigned to the other $unknown is not known ($why)." }
+                else { $notEvaluated['NET-020'] = "No application without an assignment among the $($known.Count) of $($pa.Count) whose assignments are known; who is assigned to the other $unknown is not known ($why), so there is no answer for the tenant yet." }
+            }
             if ($null -ne $caPolicies) {
                 # Strong authentication: multifactor authentication or an authentication strength, asked of this application or of all.
                 $strong = @($caPolicies | Where-Object { @(& $list $_ 'grantControls.builtInControls') -contains 'mfa' -or (& $v $_ 'grantControls.authenticationStrength.id') })
@@ -206,6 +221,19 @@ function Get-PostureNetworkFact {
                 $facts.privateAppsFromAnyDevice = $anyDevice.Count
                 $affected.privateAppsFromAnyDevice = @($anyDevice | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'no enabled Conditional Access policy asks for a managed device for it' } })
                 $affected.privateAppsWithoutStrongAuth = @($bare | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'no enabled Conditional Access policy asks for multifactor authentication for it' } })
+            }
+            # A file from before the summary, at the old cap: a gap among the applications in it is a finding, and
+            # with none there is no answer.
+            if ($oldCap) {
+                $why = "which was collected before TenantKeep recorded how much it read, so there may be more. Collect Entra again with this version (Resume-PostureRun -Collector Entra)."
+                foreach ($id in 'NET-020', 'NET-021', 'NET-025') {
+                    if ($notEvaluated.ContainsKey($id)) { continue }
+                    $gaps = switch ($id) { 'NET-020' { $facts.privateAppsUnassigned } 'NET-021' { $facts.privateAppsWithoutStrongAuth } 'NET-025' { $facts.privateAppsFromAnyDevice } }
+                    # Not judged at all (no Conditional Access policies to judge against): the engine says why.
+                    if ($null -eq $gaps) { continue }
+                    if ($gaps -ge 1) { $notes[$id] = (@("Judged on the $($listed.Count) Private Access applications in the file, $why", $notes[$id]) | Where-Object { $_ }) -join ' ' }
+                    else { $notEvaluated[$id] = "Every one of the $($listed.Count) Private Access applications in the file passes, and the file was collected before TenantKeep recorded how much it read, so there may be more and there is no answer for the tenant yet. Collect Entra again with this version (Resume-PostureRun -Collector Entra)." }
+                }
             }
         }
     }
@@ -221,5 +249,5 @@ function Get-PostureNetworkFact {
         $affected.networkLogCategoriesMissing = @($lost | ForEach-Object { [ordered]@{ name = $_; detail = 'not sent to a workspace or an event hub' } })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json') }
 }

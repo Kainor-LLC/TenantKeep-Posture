@@ -3,6 +3,8 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
+    Set-StrictMode -Version Latest
     function script:New-FakeJwt([hashtable] $Claims) {
         $b64 = { param($o) [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Compress))).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
         return "$(& $b64 @{ alg = 'none' }).$(& $b64 $Claims).sig"
@@ -172,7 +174,12 @@ Describe 'The loopback listener' {
             $job = Start-ThreadJob -ScriptBlock { Start-Sleep -Milliseconds 300; (Invoke-WebRequest -Uri "http://localhost:$using:port/?code=abc123&state=st-1" -UseBasicParsing).Content }
             $code = Wait-PostureAuthCode -Loopback $loopback -State 'st-1' -TimeoutSeconds 20
             $code | Should -Be 'abc123'
-            (Receive-Job -Job $job -Wait -AutoRemoveJob) | Should -Match 'Signed in'
+            # Received, then removed on its own. Receive-Job -Wait -AutoRemoveJob can remove a job twice when the job
+            # ends while it is being received (once on this thread, once from the job's state change), and the
+            # second removal fails with "Job repository does not contain an item with ID". Seen on PowerShell 7.7.
+            $page = Receive-Job -Job $job -Wait
+            Remove-Job -Job $job -Force
+            $page | Should -Match 'Signed in'
         }
     }
 
@@ -182,7 +189,8 @@ Describe 'The loopback listener' {
             $port = $loopback.port
             $job = Start-ThreadJob -ScriptBlock { Start-Sleep -Milliseconds 300; try { Invoke-WebRequest -Uri "http://localhost:$using:port/?code=abc123&state=wrong" -UseBasicParsing | Out-Null } catch { Write-Verbose 'expected' } }
             { Wait-PostureAuthCode -Loopback $loopback -State 'st-1' -TimeoutSeconds 20 } | Should -Throw '*unexpected state*'
-            Receive-Job -Job $job -Wait -AutoRemoveJob | Out-Null
+            Receive-Job -Job $job -Wait | Out-Null
+            Remove-Job -Job $job -Force   # on its own, as in the test above
         }
     }
 }

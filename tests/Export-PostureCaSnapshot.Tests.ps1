@@ -3,6 +3,8 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
+    Set-StrictMode -Version Latest
 
     # Synthetic tenant. Every id below is made up.
     $script:Ids = @{
@@ -214,14 +216,85 @@ Describe 'Export-PostureCaSnapshot' {
     }
 
     Context 'partial failure' {
-        It 'logs a failing endpoint to errors.txt and still writes every file' {
+        It 'logs a failing endpoint to errors.txt and writes no file for it' {
             Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest { throw 'Insufficient privileges to complete the operation.' } -ParameterFilter { $Uri -like '*/identity/conditionalAccess/namedLocations' }
-            $r = Export-PostureCaSnapshot -OutRoot $script:OutRoot -PassThru -WarningAction SilentlyContinue
+            # A root of its own: errors.txt belongs to the run folder and every step that writes into it, and runs in the
+            # same minute share a folder, so the count below would include an earlier run's failures.
+            $r = Export-PostureCaSnapshot -OutRoot (Join-Path $script:OutRoot 'locations-refused') -PassThru -WarningAction SilentlyContinue
             $r.Errors | Should -Be 1
             Get-Content -LiteralPath (Join-Path $r.Folder 'errors.txt') | Should -Match '^Named locations :: Insufficient'
-            (Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'named-locations.json')).Trim() | Should -Be '[]'
-            $names = Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'resolved-names.json') | ConvertFrom-Json -AsHashtable
-            $names[$script:Ids.HqLocation].deleted | Should -BeTrue -Because 'the location list was unavailable, so the reference cannot be confirmed'
+            Join-Path $r.Folder 'named-locations.json' | Should -Not -Exist -Because 'an empty list would say the tenant has no named locations'
+            foreach ($name in 'policies', 'auth-strengths', 'auth-context', 'metadata') { Join-Path $r.Folder "$name.json" | Should -Exist }
+            # The names are built from the locations: written without them, every location the policies name would
+            # be marked deleted. Not attempted, and the group scope, which reads the names to know a deleted group,
+            # is left out with them. The snapshot is incomplete and says so; it never says a location was deleted.
+            Join-Path $r.Folder 'resolved-names.json' | Should -Not -Exist
+            Join-Path $r.Folder 'group-scope.json' | Should -Not -Exist
+            $m = Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'metadata.json') | ConvertFrom-Json -AsHashtable
+            $null -eq $m.groupCount | Should -BeTrue -Because 'the groups were not counted'
+            $m.Contains('namedLocationCount') | Should -BeTrue
+            $null -eq $m.namedLocationCount | Should -BeTrue -Because 'a count of 0 would say the tenant has none'
+            $m.policyCount | Should -Be 2
+        }
+    }
+
+    Context 'a refused read' {
+        BeforeAll {
+            # What the Graph SDK throws for a 403: the status in the message, Graph's own error in the response body.
+            # The wrapper (Invoke-PostureGraphRequest) runs for real on it.
+            $script:Refuse = {
+                $ex = [System.Exception]::new('Response status code does not indicate success: Forbidden (Forbidden).')
+                $rec = [System.Management.Automation.ErrorRecord]::new($ex, 'Forbidden', 'PermissionDenied', $null)
+                $rec.ErrorDetails = [System.Management.Automation.ErrorDetails]::new("GET https://graph.microsoft.com/v1.0/x HTTP/1.1 403 Forbidden`n`n" + '{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}')
+                throw $rec
+            }
+        }
+
+        It 'writes no policies.json, and nothing built from the policies, when Graph refuses the policies read' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/identity/conditionalAccess/policies' }
+            # A root of its own, for the error count, as above.
+            $r = Export-PostureCaSnapshot -OutRoot (Join-Path $script:OutRoot 'policies-refused') -PassThru -WarningAction SilentlyContinue
+            Join-Path $r.Folder 'policies.json' | Should -Not -Exist -Because 'an empty list would read as a tenant with no policies, and compare as every policy removed'
+            Join-Path $r.Folder 'resolved-names.json' | Should -Not -Exist -Because 'it is built from the policies'
+            Join-Path $r.Folder 'group-scope.json' | Should -Not -Exist -Because 'it is built from the policies'
+            foreach ($name in 'named-locations', 'auth-strengths', 'auth-context', 'metadata') { Join-Path $r.Folder "$name.json" | Should -Exist }
+            (Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'errors.txt')) | Should -Match '(?m)^CA policies :: Response status code does not indicate success: Forbidden'
+            $m = Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'metadata.json') | ConvertFrom-Json -AsHashtable
+            $m.Contains('policyCount') | Should -BeTrue
+            $null -eq $m.policyCount | Should -BeTrue -Because 'a count of 0 would say the tenant has none'
+            $null -eq $m.groupCount | Should -BeTrue
+            $m.errorCount | Should -Be 1
+            $null -eq $r.PolicyCount | Should -BeTrue
+            @($r.Files | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('named-locations.json', 'auth-strengths.json', 'auth-context.json', 'metadata.json')
+        }
+
+        It 'writes no resolved-names.json when Graph refuses the name lookup' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/directoryObjects/getByIds' }
+            $r = Export-PostureCaSnapshot -OutRoot $script:OutRoot -PassThru -WarningAction SilentlyContinue
+            Join-Path $r.Folder 'resolved-names.json' | Should -Not -Exist -Because 'an empty map would show every user, group and app the policies name as deleted'
+            Join-Path $r.Folder 'policies.json' | Should -Exist
+            (Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'errors.txt')) | Should -Match '(?m)^Resolve names :: Response status code does not indicate success: Forbidden'
+        }
+
+        It 'takes away what an earlier export left in the folder when the policies read is refused this time' {
+            # A second export into one folder: a run taken again, or two runs in the same minute under OutRoot.
+            $folder = Join-Path $script:OutRoot 'taken-again'
+            $null = Export-PostureCaSnapshot -OutputFolder $folder
+            foreach ($name in 'policies', 'resolved-names', 'group-scope') { Join-Path $folder "$name.json" | Should -Exist }
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/identity/conditionalAccess/policies' }
+            $null = Export-PostureCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            foreach ($name in 'policies', 'resolved-names', 'group-scope') { Join-Path $folder "$name.json" | Should -Not -Exist -Because 'the earlier file would be taken for this read' }
+            $null -eq (Get-Content -Raw -LiteralPath (Join-Path $folder 'metadata.json') | ConvertFrom-Json -AsHashtable).policyCount | Should -BeTrue
+        }
+
+        It 'takes away an earlier named-locations.json and resolved-names.json when this run cannot read them' {
+            $folder = Join-Path $script:OutRoot 'taken-again-siblings'
+            $null = Export-PostureCaSnapshot -OutputFolder $folder
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/identity/conditionalAccess/namedLocations' -or $Uri -like '*/directoryObjects/getByIds' }
+            $null = Export-PostureCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            Join-Path $folder 'named-locations.json' | Should -Not -Exist
+            Join-Path $folder 'resolved-names.json' | Should -Not -Exist
+            Join-Path $folder 'policies.json' | Should -Exist
         }
     }
 

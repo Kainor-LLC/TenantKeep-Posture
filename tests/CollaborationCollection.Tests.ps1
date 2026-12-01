@@ -89,6 +89,21 @@ Describe 'Invoke-PostureCollection -Collector SharePoint, Teams' {
             (@(& $script:Read 'teams-app-settings') | Where-Object SettingName -eq 'GlobalApp').SettingValue | Should -Be 'All'
         }
 
+        It 'leaves out of a row what SharePoint and Teams did not return' {
+            # The search centre came without the owner's address, login and name, or the search restriction; Quick
+            # Polls without the date its availability changed. The rows do not say them, rather than say them empty.
+            $search = @(& $script:Read 'spo-sites' | Where-Object { $_['Url'] -like '*/search' })[0]
+            foreach ($p in 'OwnerEmail', 'OwnerLoginName', 'OwnerName', 'RestrictContentOrgWideSearch') { $search.Contains($p) | Should -BeFalse -Because "$p was not returned" }
+            $search['Owner'] | Should -Be ''
+            $search['Ownerless'] | Should -BeFalse -Because 'a system site is never ownerless'
+            $finance = @(& $script:Read 'spo-sites' | Where-Object { $_['Url'] -like '*/Finance' })[0]
+            $finance['OwnerEmail'] | Should -Be '' -Because 'returned empty stays empty'
+            @((Import-Csv -LiteralPath (Join-Path $script:Folder 'spo-sites.csv'))[0].PSObject.Properties.Name) | Should -Contain 'OwnerEmail'
+            $polls = @(& $script:Read 'teams-app-availability' | Where-Object { $_['Id'] -eq 'app-polls' })[0]
+            $polls.Contains('AvailableToChangedUtc') | Should -BeFalse
+            $polls['AvailableTo'] | Should -Be 'Everyone'
+        }
+
         It 'feeds the collaboration checks, with the Entra files for groups' {
             '[]' | Set-Content -LiteralPath (Join-Path $script:Folder '07-groups-ownerless.json')
             '{ "Present": true, "GroupLifetimeInDays": 365, "ManagedGroupTypes": "All" }' | Set-Content -LiteralPath (Join-Path $script:Folder '02-group-lifecycle-policy.json')

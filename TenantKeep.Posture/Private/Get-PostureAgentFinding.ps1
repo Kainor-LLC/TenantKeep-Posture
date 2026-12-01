@@ -43,7 +43,7 @@ function Get-PostureAgentFinding {
         if ($null -eq $parsed) { return $null }
         return , @(@($parsed) | Where-Object { $_ })
     }
-    $name = { param($row) $n = [string]$row['DisplayName']; if ($n) { $n } else { "(no name) $([string]$row['Id'])" } }
+    $name = { param($row) $n = [string](Get-PostureValue $row 'DisplayName'); if ($n) { $n } else { "(no name) $([string](Get-PostureValue $row 'Id'))" } }
     $agents = & $load '10-agent-identities'
     $blueprints = & $load '10-agent-blueprints'
     $principals = & $load '10-agent-blueprint-principals'
@@ -62,8 +62,8 @@ function Get-PostureAgentFinding {
         $unread = [System.Collections.Generic.List[string]]::new(); $without = [System.Collections.Generic.List[object]]::new()
         foreach ($k in $kinds) {
             $rows = @($k.rows)
-            if ($rows.Count -gt 0 -and @($rows | Where-Object { $null -ne $_[$part.column] }).Count -eq 0) { $unread.Add($k.many); continue }
-            foreach ($row in @($rows | Where-Object { $null -ne $_[$part.column] -and [int]$_[$part.column] -eq 0 })) { $without.Add([ordered]@{ name = (& $name $row); detail = "$($k.kind) with no $($part.word)" }) }
+            if ($rows.Count -gt 0 -and @($rows | Where-Object { $null -ne (Get-PostureValue $_ $part.column) }).Count -eq 0) { $unread.Add($k.many); continue }
+            foreach ($row in @($rows | Where-Object { $null -ne (Get-PostureValue $_ $part.column) -and [int](Get-PostureValue $_ $part.column) -eq 0 })) { $without.Add([ordered]@{ name = (& $name $row); detail = "$($k.kind) with no $($part.word)" }) }
         }
         if ($unread.Count -gt 0) {
             $facts[$part.fact] = $null
@@ -74,8 +74,9 @@ function Get-PostureAgentFinding {
 
     # ID-049: an agent, or a blueprint's service principal, that was turned off and left where it is.
     if ($null -ne $agents -and $null -ne $principals) {
-        $off = @(@($agents | ForEach-Object { @{ row = $_; kind = 'agent identity' } }) + @($principals | ForEach-Object { @{ row = $_; kind = 'agent blueprint principal' } }) | Where-Object { $_.row['AccountEnabled'] -eq $false })
-        $facts.disabledAgentObjects = $off.Count
+        $off = @(@($agents | ForEach-Object { @{ row = $_; kind = 'agent identity' } }) + @($principals | ForEach-Object { @{ row = $_; kind = 'agent blueprint principal' } }) | Where-Object { (Get-PostureValue $_.row 'AccountEnabled') -eq $false })
+        # A row that does not say whether the object is on has no answer.
+        $facts.disabledAgentObjects = $(if (Test-PostureRowValue (@($agents) + @($principals)) 'AccountEnabled') { $off.Count } else { $null })
         $affected.disabledAgentObjects = @($off | ForEach-Object { [ordered]@{ name = (& $name $_.row); detail = "$($_.kind), disabled" } })
     }
 
@@ -84,14 +85,28 @@ function Get-PostureAgentFinding {
     # has the blueprint itself beside it. A principal for a blueprint another organisation publishes has none here,
     # and is not judged.
     if ($allThree -and $null -ne $agentUsers) {
-        $principalApps = @{}; foreach ($p in $principals) { if ($p['AppId']) { $principalApps[[string]$p['AppId']] = $true } }
-        $blueprintApps = @{}; foreach ($b in $blueprints) { if ($b['AppId']) { $blueprintApps[[string]$b['AppId']] = $true } }
-        $agentIds = @{}; foreach ($a in $agents) { if ($a['Id']) { $agentIds[[string]$a['Id']] = $true } }
+        $principalApps = @{}; foreach ($p in $principals) { if ((Get-PostureValue $p 'AppId')) { $principalApps[[string](Get-PostureValue $p 'AppId')] = $true } }
+        $blueprintApps = @{}; foreach ($b in $blueprints) { if ((Get-PostureValue $b 'AppId')) { $blueprintApps[[string](Get-PostureValue $b 'AppId')] = $true } }
+        $agentIds = @{}; foreach ($a in $agents) { if ((Get-PostureValue $a 'Id')) { $agentIds[[string](Get-PostureValue $a 'Id')] = $true } }
         $orphans = [System.Collections.Generic.List[object]]::new()
-        foreach ($a in $agents) { if (-not $a['BlueprintAppId'] -or -not $principalApps.ContainsKey([string]$a['BlueprintAppId'])) { $orphans.Add([ordered]@{ name = (& $name $a); detail = 'agent identity whose blueprint is not in this tenant' }) } }
-        foreach ($p in $principals) { if ($p['HomeTenant'] -eq $true -and -not $blueprintApps.ContainsKey([string]$p['AppId'])) { $orphans.Add([ordered]@{ name = (& $name $p); detail = 'agent blueprint principal whose blueprint has been deleted' }) } }
-        foreach ($u in $agentUsers) { if (-not $u['ParentId'] -or -not $agentIds.ContainsKey([string]$u['ParentId'])) { $orphans.Add([ordered]@{ name = $(if ($u['UserPrincipalName']) { [string]$u['UserPrincipalName'] } else { & $name $u }); detail = 'agent user whose agent identity is gone' }) } }
-        $facts.orphanedAgentObjects = $orphans.Count
+        # A row that does not carry the ids that tie it to its parent, or a principal whose home is unknown, cannot be
+        # judged an orphan or not one: an orphan found among the others stands, none found is no answer.
+        $untied = 0
+        foreach ($a in $agents) {
+            if (-not (Test-PostureValuePresent $a 'BlueprintAppId')) { $untied++; continue }
+            if (-not (Get-PostureValue $a 'BlueprintAppId') -or -not $principalApps.ContainsKey([string](Get-PostureValue $a 'BlueprintAppId'))) { $orphans.Add([ordered]@{ name = (& $name $a); detail = 'agent identity whose blueprint is not in this tenant' }) }
+        }
+        foreach ($p in $principals) {
+            if (-not (Test-PostureRowValue $p 'AppId', 'HomeTenant')) { $untied++; continue }
+            if ((Get-PostureValue $p 'HomeTenant') -eq $true -and -not $blueprintApps.ContainsKey([string](Get-PostureValue $p 'AppId'))) { $orphans.Add([ordered]@{ name = (& $name $p); detail = 'agent blueprint principal whose blueprint has been deleted' }) }
+        }
+        foreach ($u in $agentUsers) {
+            if (-not (Test-PostureValuePresent $u 'ParentId')) { $untied++; continue }
+            if (-not (Get-PostureValue $u 'ParentId') -or -not $agentIds.ContainsKey([string](Get-PostureValue $u 'ParentId'))) { $orphans.Add([ordered]@{ name = $(if ((Get-PostureValue $u 'UserPrincipalName')) { [string](Get-PostureValue $u 'UserPrincipalName') } else { & $name $u }); detail = 'agent user whose agent identity is gone' }) }
+        }
+        # A parent is only known to be gone when every parent row says its id: otherwise nothing here is judged.
+        $parentsWhole = (Test-PostureRowValue $principals 'AppId') -and (Test-PostureRowValue $blueprints 'AppId') -and (Test-PostureRowValue $agents 'Id')
+        $facts.orphanedAgentObjects = $(if ($parentsWhole -and ($orphans.Count -gt 0 -or $untied -eq 0)) { $orphans.Count } else { $null })
         $affected.orphanedAgentObjects = $orphans.ToArray()
     }
 
@@ -101,9 +116,9 @@ function Get-PostureAgentFinding {
     $active = & $load '04-role-assignments-active'
     if ($null -ne $active -and $null -ne $agents -and $null -ne $principals -and $null -ne $agentUsers) {
         $who = @{}
-        foreach ($a in $agents) { $who[[string]$a['Id']] = @{ name = (& $name $a); kind = 'agent identity' } }
-        foreach ($p in $principals) { $who[[string]$p['Id']] = @{ name = (& $name $p); kind = $(if ($p['HomeTenant'] -eq $false) { 'agent blueprint principal published by another organisation' } else { 'agent blueprint principal' }) } }
-        foreach ($u in $agentUsers) { $who[[string]$u['Id']] = @{ name = $(if ($u['UserPrincipalName']) { [string]$u['UserPrincipalName'] } else { & $name $u }); kind = 'agent user' } }
+        foreach ($a in $agents) { $who[[string](Get-PostureValue $a 'Id')] = @{ name = (& $name $a); kind = 'agent identity' } }
+        foreach ($p in $principals) { $who[[string](Get-PostureValue $p 'Id')] = @{ name = (& $name $p); kind = $(if ((Get-PostureValue $p 'HomeTenant') -eq $false) { 'agent blueprint principal published by another organisation' } else { 'agent blueprint principal' }) } }
+        foreach ($u in $agentUsers) { $who[[string](Get-PostureValue $u 'Id')] = @{ name = $(if ((Get-PostureValue $u 'UserPrincipalName')) { [string](Get-PostureValue $u 'UserPrincipalName') } else { & $name $u }); kind = 'agent user' } }
         $agentTypes = @{ agentIdentity = 'agent identity'; agentIdentityBlueprintPrincipal = 'agent blueprint principal'; agentUser = 'agent user' }
         $held = [System.Collections.Generic.List[object]]::new(); $seen = @{}
         $note = {
@@ -120,10 +135,12 @@ function Get-PostureAgentFinding {
         # are there; a run without them is judged on the assignments.
         $eligible = & $load '04-role-assignments-pim-eligible'
         $throughGroups = & $load '04-role-holders'
-        foreach ($row in $active) { & $note ([string]$row['PrincipalId']) ([string]$row['PrincipalType']) ([string]$row['PrincipalName']) ([string]$row['Role']) 'assigned' }
-        foreach ($row in @($eligible | Where-Object { $_ })) { & $note ([string]$row['PrincipalId']) ([string]$row['PrincipalType']) ([string]$row['PrincipalName']) ([string]$row['Role']) 'eligible' }
-        foreach ($row in @($throughGroups | Where-Object { $_ -and [string]$_['Held'] -in 'Group', 'EligibleGroup' })) { & $note ([string]$row['UserId']) '' ([string]$row['UserPrincipalName']) ([string]$row['Role']) "through the group $([string]$row['GroupName'])" }
-        $facts.agentsWithPrivilegedRoles = $held.Count
+        foreach ($row in $active) { & $note ([string](Get-PostureValue $row 'PrincipalId')) ([string](Get-PostureValue $row 'PrincipalType')) ([string](Get-PostureValue $row 'PrincipalName')) ([string](Get-PostureValue $row 'Role')) 'assigned' }
+        foreach ($row in @($eligible | Where-Object { $_ })) { & $note ([string](Get-PostureValue $row 'PrincipalId')) ([string](Get-PostureValue $row 'PrincipalType')) ([string](Get-PostureValue $row 'PrincipalName')) ([string](Get-PostureValue $row 'Role')) 'eligible' }
+        foreach ($row in @($throughGroups | Where-Object { $_ -and [string](Get-PostureValue $_ 'Held') -in 'Group', 'EligibleGroup' })) { & $note ([string](Get-PostureValue $row 'UserId')) '' ([string](Get-PostureValue $row 'UserPrincipalName')) ([string](Get-PostureValue $row 'Role')) "through the group $([string](Get-PostureValue $row 'GroupName'))" }
+        # A row that does not say who holds which role could be an agent's.
+        $named = (Test-PostureRowValue $active 'PrincipalId', 'Role') -and (Test-PostureRowValue @($eligible | Where-Object { $_ }) 'PrincipalId', 'Role') -and (Test-PostureRowValue (@($agents) + @($principals) + @($agentUsers)) 'Id')
+        $facts.agentsWithPrivilegedRoles = $(if ($named) { $held.Count } else { $null })
         $affected.agentsWithPrivilegedRoles = $held.ToArray()
     }
 
@@ -132,46 +149,52 @@ function Get-PostureAgentFinding {
     $perms = & $load '10-graph-app-permissions'
     if ($null -ne $perms -and $null -ne $agents -and $null -ne $principals) {
         $holders = @{}
-        foreach ($a in $agents) { $holders[[string]$a['Id']] = 'agent identity' }
-        foreach ($p in $principals) { $holders[[string]$p['Id']] = 'agent blueprint principal' }
-        $hits = @($perms | Where-Object { $holders.ContainsKey([string]$_['PrincipalId']) -and [string]$_['Permission'] -in $HighPrivilegePermission })
-        $facts.agentsWithHighPrivilegeGraphPermissions = $hits.Count
-        $affected.agentsWithHighPrivilegeGraphPermissions = @($hits | ForEach-Object { [ordered]@{ name = "$([string]$_['PrincipalDisplayName']): $([string]$_['Permission'])"; detail = "$($holders[[string]$_['PrincipalId']]), application permission" } })
+        foreach ($a in $agents) { $holders[[string](Get-PostureValue $a 'Id')] = 'agent identity' }
+        foreach ($p in $principals) { $holders[[string](Get-PostureValue $p 'Id')] = 'agent blueprint principal' }
+        $hits = @($perms | Where-Object { $holders.ContainsKey([string](Get-PostureValue $_ 'PrincipalId')) -and [string](Get-PostureValue $_ 'Permission') -in $HighPrivilegePermission })
+        $facts.agentsWithHighPrivilegeGraphPermissions = $(if ((Test-PostureRowValue @($perms) 'PrincipalId', 'Permission') -and (Test-PostureRowValue (@($agents) + @($principals)) 'Id')) { $hits.Count } else { $null })
+        $affected.agentsWithHighPrivilegeGraphPermissions = @($hits | ForEach-Object { [ordered]@{ name = "$([string](Get-PostureValue $_ 'PrincipalDisplayName')): $([string](Get-PostureValue $_ 'Permission'))"; detail = "$($holders[[string](Get-PostureValue $_ 'PrincipalId')]), application permission" } })
     }
 
     if ($null -ne $blueprints) {
         # ID-053: a blueprint that passes on every permission it holds on an API, now and later, to every agent made
         # from it. Empty on every row when the collector could not read what blueprints pass on.
-        if ($blueprints.Count -gt 0 -and @($blueprints | Where-Object { $null -ne $_['InheritAllScopes'] -or $null -ne $_['InheritAllRoles'] }).Count -eq 0) {
+        if ($blueprints.Count -gt 0 -and @($blueprints | Where-Object { $null -ne (Get-PostureValue $_ 'InheritAllScopes') -or $null -ne (Get-PostureValue $_ 'InheritAllRoles') }).Count -eq 0) {
             $facts.agentBlueprintsPassingOnEverything = $null
             $notEvaluated['ID-053'] = 'What the agent blueprints pass on to their agents could not be read (inheritable permissions; needs AgentIdentityBlueprint.Read.All).'
         }
         else {
-            $all = @($blueprints | Where-Object { [int]$_['InheritAllScopes'] + [int]$_['InheritAllRoles'] -gt 0 })
-            $facts.agentBlueprintsPassingOnEverything = $all.Count
-            $affected.agentBlueprintsPassingOnEverything = @($all | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "passes on everything it holds on $([int]$_['InheritAllScopes']) API(s) as delegated permissions and on $([int]$_['InheritAllRoles']) as application permissions" } })
+            $all = @($blueprints | Where-Object { [int](Get-PostureValue $_ 'InheritAllScopes') + [int](Get-PostureValue $_ 'InheritAllRoles') -gt 0 })
+            $facts.agentBlueprintsPassingOnEverything = $(if (Test-PostureRowValue $blueprints 'InheritAllScopes', 'InheritAllRoles') { $all.Count } else { $null })
+            $affected.agentBlueprintsPassingOnEverything = @($all | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "passes on everything it holds on $([int](Get-PostureValue $_ 'InheritAllScopes')) API(s) as delegated permissions and on $([int](Get-PostureValue $_ 'InheritAllRoles')) as application permissions" } })
         }
 
         # ID-055: a redirect address with a wildcard, or plain http to another machine.
-        $unsafe = @($blueprints | Where-Object { [int]$_['WildcardRedirects'] + [int]$_['HttpRedirects'] -gt 0 })
-        $facts.agentBlueprintsWithUnsafeRedirects = $unsafe.Count
-        $affected.agentBlueprintsWithUnsafeRedirects = @($unsafe | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "$([int]$_['WildcardRedirects']) redirect address(es) with a wildcard, $([int]$_['HttpRedirects']) over plain http" } })
+        $unsafe = @($blueprints | Where-Object { [int](Get-PostureValue $_ 'WildcardRedirects') + [int](Get-PostureValue $_ 'HttpRedirects') -gt 0 })
+        $facts.agentBlueprintsWithUnsafeRedirects = $(if (Test-PostureRowValue $blueprints 'WildcardRedirects', 'HttpRedirects') { $unsafe.Count } else { $null })
+        $affected.agentBlueprintsWithUnsafeRedirects = @($unsafe | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "$([int](Get-PostureValue $_ 'WildcardRedirects')) redirect address(es) with a wildcard, $([int](Get-PostureValue $_ 'HttpRedirects')) over plain http" } })
 
         # ID-056: credentials on a blueprint: none expired, none valid for longer than the threshold, no more working
         # secrets than the threshold, and no secret kept beside a federated credential.
         $problems = [System.Collections.Generic.List[object]]::new(); $unknownFederated = 0
         foreach ($b in $blueprints) {
             $why = [System.Collections.Generic.List[string]]::new()
-            if ([int]$b['ExpiredCredentials'] -gt 0) { $why.Add("$([int]$b['ExpiredCredentials']) expired credential(s)") }
-            if ([int]$b['LongestCredentialDays'] -gt [int]$t.maxAgentCredentialDays) { $why.Add("a credential valid for $([int]$b['LongestCredentialDays']) days") }
-            if ([int]$b['ActiveSecrets'] -gt [int]$t.maxAgentActiveSecrets) { $why.Add("$([int]$b['ActiveSecrets']) working secrets") }
-            if ([int]$b['ActiveSecrets'] -gt 0) {
-                if ($null -eq $b['FederatedCredentials']) { $unknownFederated++ }
-                elseif ([int]$b['FederatedCredentials'] -gt 0) { $why.Add('a secret kept beside a federated credential') }
+            if ([int](Get-PostureValue $b 'ExpiredCredentials') -gt 0) { $why.Add("$([int](Get-PostureValue $b 'ExpiredCredentials')) expired credential(s)") }
+            if ([int](Get-PostureValue $b 'LongestCredentialDays') -gt [int]$t.maxAgentCredentialDays) { $why.Add("a credential valid for $([int](Get-PostureValue $b 'LongestCredentialDays')) days") }
+            if ([int](Get-PostureValue $b 'ActiveSecrets') -gt [int]$t.maxAgentActiveSecrets) { $why.Add("$([int](Get-PostureValue $b 'ActiveSecrets')) working secrets") }
+            if ([int](Get-PostureValue $b 'ActiveSecrets') -gt 0) {
+                if ($null -eq (Get-PostureValue $b 'FederatedCredentials')) { $unknownFederated++ }
+                elseif ([int](Get-PostureValue $b 'FederatedCredentials') -gt 0) { $why.Add('a secret kept beside a federated credential') }
             }
             if ($why.Count -gt 0) { $problems.Add([ordered]@{ name = (& $name $b); detail = ($why -join '; ') }) }
         }
-        if ($problems.Count -eq 0 -and $unknownFederated -gt 0) {
+        # A blueprint that does not say how many credentials it has, or how old they are, has no answer.
+        $counted = Test-PostureRowValue $blueprints 'ExpiredCredentials', 'LongestCredentialDays', 'ActiveSecrets'
+        if ($problems.Count -eq 0 -and -not $counted) {
+            $facts.agentBlueprintsWithCredentialProblems = $null
+            $notEvaluated['ID-056'] = 'An agent blueprint in 10-agent-blueprints.json does not say how many credentials it holds or how long they last. Collect Entra again (Resume-PostureRun -Collector Entra).'
+        }
+        elseif ($problems.Count -eq 0 -and $unknownFederated -gt 0) {
             $facts.agentBlueprintsWithCredentialProblems = $null
             $notEvaluated['ID-056'] = "Whether $unknownFederated agent blueprint(s) with a working secret also have a federated credential could not be read; nothing else is wrong with their credentials."
         }
@@ -180,9 +203,9 @@ function Get-PostureAgentFinding {
 
     # ID-054: a blueprint's service principal that exposes application roles and hands them to any caller.
     if ($null -ne $principals) {
-        $open = @($principals | Where-Object { [int]$_['EnabledAppRoles'] -gt 0 -and $_['AppRoleAssignmentRequired'] -eq $false })
-        $facts.agentBlueprintsOpenToAnyCaller = $open.Count
-        $affected.agentBlueprintsOpenToAnyCaller = @($open | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "exposes $([int]$_['EnabledAppRoles']) application role(s) and does not require assignment" } })
+        $open = @($principals | Where-Object { [int](Get-PostureValue $_ 'EnabledAppRoles') -gt 0 -and (Get-PostureValue $_ 'AppRoleAssignmentRequired') -eq $false })
+        $facts.agentBlueprintsOpenToAnyCaller = $(if (Test-PostureRowValue $principals 'EnabledAppRoles', 'AppRoleAssignmentRequired') { $open.Count } else { $null })
+        $affected.agentBlueprintsOpenToAnyCaller = @($open | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "exposes $([int](Get-PostureValue $_ 'EnabledAppRoles')) application role(s) and does not require assignment" } })
     }
 
     return @{ facts = $facts; affected = $affected; notEvaluated = $notEvaluated }

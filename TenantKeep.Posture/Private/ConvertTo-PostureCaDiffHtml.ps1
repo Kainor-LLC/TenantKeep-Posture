@@ -110,6 +110,9 @@ function ConvertTo-PostureCaDiffHtml {
         }
         & $w '</tbody></table>'
     }
+    # Groups whose members could not be read in one of the two snapshots: not compared, and said so.
+    $notRead = @($(if ($d.Contains('scopeNotRead')) { $d.scopeNotRead }))
+    if ($notRead.Count -gt 0) { & $w "<p>Not compared, because their members could not be read in one of the snapshots: $(& $h (@($notRead | ForEach-Object { $_.name }) -join ', ')).</p>" }
     & $w '</section>'
 
     & $w '<section id="appendix"><h2>Appendix</h2><table class="kv"><tbody>'

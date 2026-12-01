@@ -35,6 +35,10 @@ function Invoke-PostureNetworkAccessCollection {
     $get = { param([string] $Uri) @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion beta) }
     $one = { param([string] $Uri) Invoke-PostureGraphRequest -Uri $Uri -ApiVersion beta -Single }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
+    # A row property from what Graph sent: left out of the JSON row when the object does not have it, null when it
+    # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
+    # the column stays and the cell is empty, which the readers take for no value.
+    $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
     # The type of a linked policy is in a property whose name has a dot in it, which a path cannot name.
     $typeOf = { param($o) [string]$(if ($o -is [System.Collections.IDictionary]) { $o['@odata.type'] } elseif ($o) { $o.'@odata.type' }) }
     $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }) }
@@ -55,12 +59,12 @@ function Invoke-PostureNetworkAccessCollection {
                     $required = & $try "assignment switch of $(& $v $item 'name')" { & $v (& $one "servicePrincipals/$($spId)?`$select=id,appRoleAssignmentRequired") 'appRoleAssignmentRequired' }
                     $assigned = & $try "assignments of $(& $v $item 'name')" { & $anyAssigned $spId }
                 }
-                [ordered]@{ Name = (& $v $item 'name'); TrafficForwardingType = (& $v $item 'trafficForwardingType'); State = (& $v $item 'state'); AssignmentRequired = $required; Assigned = $assigned }
+                [ordered]@{ Name = (& $given $item 'name'); TrafficForwardingType = (& $given $item 'trafficForwardingType'); State = (& $given $item 'state'); AssignmentRequired = $required; Assigned = $assigned }
             }) 'gsa-01-forwarding-profiles'
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access filtering' -Folder $Folder -Script {
         $prof = & $get 'networkAccess/filteringProfiles?$expand=policies'
-        & $save @($prof | ForEach-Object { [ordered]@{ Name = (& $v $_ 'name'); State = (& $v $_ 'state'); Priority = (& $v $_ 'priority'); Policies = @(& $v $_ 'policies').Count } }) 'gsa-02-filtering-profiles'
+        & $save @($prof | ForEach-Object { [ordered]@{ Name = (& $given $_ 'name'); State = (& $given $_ 'state'); Priority = (& $given $_ 'priority'); Policies = @(& $v $_ 'policies').Count } }) 'gsa-02-filtering-profiles'
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access security profiles' -Folder $Folder -Script {
         # Each security profile with what is linked to it: which kinds of policy (web filtering, threat
@@ -82,9 +86,9 @@ function Invoke-PostureNetworkAccessCollection {
         $prof = & $get 'networkAccess/filteringProfiles?$expand=policies($expand=policy),conditionalAccessPolicies'
         & $save @($prof | ForEach-Object {
                 [ordered]@{
-                    Name = (& $v $_ 'name'); State = (& $v $_ 'state'); Priority = (& $v $_ 'priority'); Baseline = ([string](& $v $_ 'priority') -eq '65000')
+                    Name = (& $given $_ 'name'); State = (& $given $_ 'state'); Priority = (& $given $_ 'priority'); Baseline = ([string](& $v $_ 'priority') -eq '65000')
                     ConditionalAccessPolicies = @(@(& $v $_ 'conditionalAccessPolicies') | Where-Object { $_ }).Count
-                    Links = @(@(& $v $_ 'policies') | Where-Object { $_ } | ForEach-Object { [ordered]@{ Kind = (& $kind (& $typeOf $_)); State = (& $v $_ 'state'); Priority = (& $v $_ 'priority'); PolicyId = (& $v $_ 'policy.id'); Policy = (& $v $_ 'policy.name'); Action = (& $v $_ 'policy.action') } })
+                    Links = @(@(& $v $_ 'policies') | Where-Object { $_ } | ForEach-Object { [ordered]@{ Kind = (& $kind (& $typeOf $_)); State = (& $given $_ 'state'); Priority = (& $given $_ 'priority'); PolicyId = (& $given $_ 'policy.id'); Policy = (& $given $_ 'policy.name'); Action = (& $given $_ 'policy.action') } })
                 }
             }) 'gsa-04-security-profiles'
     } | Out-Null
@@ -95,7 +99,7 @@ function Invoke-PostureNetworkAccessCollection {
         & $save @($pol | ForEach-Object {
                 $rules = @(@(& $v $_ 'policyRules') | Where-Object { $_ })
                 $categories = @($rules | Where-Object { [string](& $v $_ 'ruleType') -eq 'webCategory' } | ForEach-Object { @(& $v $_ 'destinations') } | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'name') } | Where-Object { $_ } | Sort-Object -Unique)
-                [ordered]@{ Id = (& $v $_ 'id'); Name = (& $v $_ 'name'); Action = (& $v $_ 'action'); RuleTypes = @($rules | ForEach-Object { [string](& $v $_ 'ruleType') } | Where-Object { $_ } | Sort-Object -Unique); WebCategories = $categories; HostRules = @($rules | Where-Object { [string](& $v $_ 'ruleType') -ne 'webCategory' }).Count }
+                [ordered]@{ Id = (& $given $_ 'id'); Name = (& $given $_ 'name'); Action = (& $given $_ 'action'); RuleTypes = @($rules | ForEach-Object { [string](& $v $_ 'ruleType') } | Where-Object { $_ } | Sort-Object -Unique); WebCategories = $categories; HostRules = @($rules | Where-Object { [string](& $v $_ 'ruleType') -ne 'webCategory' }).Count }
             }) 'gsa-05-filtering-policies'
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access TLS inspection' -Folder $Folder -Script {
@@ -107,23 +111,30 @@ function Invoke-PostureNetworkAccessCollection {
         & $saveOne ([ordered]@{
                 Policies         = @($tls | ForEach-Object {
                         $rules = @(@(& $v $_ 'policyRules') | Where-Object { $_ })
-                        [ordered]@{ Id = (& $v $_ 'id'); Name = (& $v $_ 'name'); DefaultAction = (& $v $_ 'settings.defaultAction'); LastModifiedUtc = (& $utc (& $v $_ 'lastModifiedDateTime')); Rules = $rules.Count; BypassRules = @($rules | Where-Object { [string](& $v $_ 'action') -eq 'bypass' -and [string](& $v $_ 'priority') -ne '65000' }).Count }
+                        [ordered]@{ Id = (& $given $_ 'id'); Name = (& $given $_ 'name'); DefaultAction = (& $given $_ 'settings.defaultAction'); LastModifiedUtc = (& $given $_ 'lastModifiedDateTime' $utc); Rules = $rules.Count; BypassRules = @($rules | Where-Object { [string](& $v $_ 'action') -eq 'bypass' -and [string](& $v $_ 'priority') -ne '65000' }).Count }
                     })
                 CertificatesRead = ($null -ne $certs)
-                Certificates     = @($certs | Where-Object { $_ } | ForEach-Object { [ordered]@{ Name = (& $v $_ 'name'); Status = (& $v $_ 'status'); ExpiresUtc = (& $utc (& $v $_ 'validity.endDateTime')) } })
+                Certificates     = @($certs | Where-Object { $_ } | ForEach-Object { [ordered]@{ Name = (& $given $_ 'name'); Status = (& $given $_ 'status'); ExpiresUtc = (& $given $_ 'validity.endDateTime' $utc) } })
             }) 'gsa-06-tls-inspection'
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access private applications' -Folder $Folder -Script {
         # The applications reached through Private Access, Quick Access among them: whether each is on, whether it
-        # asks for an assignment, and whether anyone is assigned. Who is assigned is not saved. The first 500.
-        $apps = & $get "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&`$select=id,appId,displayName,accountEnabled,appRoleAssignmentRequired,tags"
-        & $save @($apps | Select-Object -First 500 | ForEach-Object {
-                $item = $_
+        # asks for an assignment, and whether anyone is assigned. Who is assigned is not saved. Every application is
+        # listed, from the one paged read; whether anyone is assigned takes a request per application and is asked
+        # for the first 500. Beyond them Assigned is empty, which is not known, never nobody, and the summary
+        # (gsa-07-private-apps-summary: Read is how many were looked up, Total how many there are) says so.
+        $apps = @(& $get "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&`$select=id,appId,displayName,accountEnabled,appRoleAssignmentRequired,tags")
+        $cut = Limit-PostureList -InputObject $apps -Limit 500
+        # The first ones in the list are the ones looked up, by position.
+        $place = @{ n = 0; looked = @($cut.Items).Count }
+        & $save @($apps | ForEach-Object {
+                $item = $_; $looked = $place.n -lt $place.looked; $place.n++
                 [ordered]@{
-                    Name = (& $v $item 'displayName'); AppId = (& $v $item 'appId'); QuickAccess = (@(& $v $item 'tags') -contains 'NetworkAccessQuickAccessApplication'); Enabled = (& $v $item 'accountEnabled')
-                    AssignmentRequired = (& $v $item 'appRoleAssignmentRequired'); Assigned = (& $try "assignments of $(& $v $item 'displayName')" { & $anyAssigned ([string](& $v $item 'id')) })
+                    Name = (& $given $item 'displayName'); AppId = (& $given $item 'appId'); QuickAccess = (@(& $v $item 'tags') -contains 'NetworkAccessQuickAccessApplication'); Enabled = (& $given $item 'accountEnabled')
+                    AssignmentRequired = (& $given $item 'appRoleAssignmentRequired'); Assigned = $(if ($looked) { & $try "assignments of $(& $v $item 'displayName')" { & $anyAssigned ([string](& $v $item 'id')) } })
                 }
             }) 'gsa-07-private-apps' $true
+        & $saveOne $cut.Coverage 'gsa-07-private-apps-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access remote networks and signaling' -Folder $Folder -Script {
         $rn = @(& $get 'networkAccess/connectivity/remoteNetworks')
@@ -136,7 +147,7 @@ function Invoke-PostureNetworkAccessCollection {
         $devices = & $try 'device usage' { & $v (& $one "networkAccess/reports/getDeviceUsageSummary(startDateTime=$(& $stamp $AsOf.AddDays(-7)),endDateTime=$(& $stamp $AsOf),activityPivotDateTime=$(& $stamp $AsOf.AddDays(-1)))") 'totalDeviceCount' }
         & $saveOne ([ordered]@{
                 RemoteNetworks            = $rn.Count
-                SignalingStatus           = (& $v $sig 'signalingStatus')
+                SignalingStatus           = (& $given $sig 'signalingStatus')
                 Licensed                  = @($Licensed)
                 # Universal tenant restrictions: whether traffic is tagged with the tenant's restrictions policy.
                 TenantRestrictionsTagging = (& $try 'tenant restrictions setting' { [string](& $v (& $one 'networkAccess/settings/crossTenantAccess') 'networkPacketTaggingStatus') })

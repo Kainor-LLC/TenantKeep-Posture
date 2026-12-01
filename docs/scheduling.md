@@ -17,7 +17,8 @@ Two methods, both customer-side. The module itself stays read-only; sending live
 | `-EmailMethod Smtp` | `-SmtpServer`, `-SmtpPort` (587), `-SmtpCredential` from the scheduler's secret store, STARTTLS on by default | No Graph permission at all. Uses the customer's existing relay. |
 
 The message carries the summary counts and the risk table in the body and `ca-changes.html` as an attachment.
-By default it is sent only when a risk-relevant change exists; `-EmailAlways` turns it into a daily digest.
+By default it is sent only when a risk-relevant change exists; `-EmailAlways` turns it into a daily digest. A run
+whose snapshot could not be read whole sends a notice instead, with or without `-EmailAlways` (see below).
 
 ## Alerts on an administrator's phone
 
@@ -29,7 +30,7 @@ services: Teams and email, above. A deployment that had the Automation variables
 
 | Scheduler | Identity | Snapshots live in | Alert path | Sample |
 |---|---|---|---|---|
-| Azure Automation runbook | System-assigned managed identity with application permissions | Blob container; the runbook downloads the previous run and uploads the new one | Teams webhook or email, plus an alert rule on job failure | `deploy/automation/` (Bicep, deploy.ps1, grant script) and `deploy/schedules/automation-runbook.ps1` |
+| Azure Automation runbook | System-assigned managed identity with application permissions | Blob container; the runbook downloads the newest run that read the whole snapshot and uploads the new one | Teams webhook or email, plus an alert rule on job failure | `deploy/automation/` (Bicep, deploy.ps1, grant script) and `deploy/schedules/automation-runbook.ps1` |
 | GitHub Action | App registration with a federated credential (OIDC), no secret | A private repo, one commit per run | Teams webhook, plus GitHub's failed-workflow notification | `deploy/schedules/github-action.yml` |
 | macOS launchd | The admin's own delegated sign-in, token cache reused | `~/tenantkeep/evidence` | Teams webhook, plus the `.err` log | `deploy/schedules/launchd/` |
 
@@ -181,7 +182,7 @@ lines named until 2026-11-24, is no longer needed.
 
 | Parameter | Purpose |
 |---|---|
-| `-OutRoot` | Durable folder holding `<yyyyMMdd-HHmm>-ca` runs. The previous run is the newest other folder in it. |
+| `-OutRoot` | Durable folder holding `<yyyyMMdd-HHmm>-ca` runs. The previous run is the newest other folder in it that holds the whole snapshot. |
 | `-Brand` | brand.json for the document and the change report. |
 | `-BreakGlass` | UPNs or names of the break-glass accounts; default is the name heuristic. |
 | `-NamePattern` | Naming convention regex for the document and the naming check. |
@@ -191,8 +192,8 @@ lines named until 2026-11-24, is no longer needed.
 | `-EmailTo`, `-EmailFrom` | Recipients and the sender mailbox. Turns email on. |
 | `-EmailMethod`, `-SmtpServer`, `-SmtpPort`, `-SmtpCredential`, `-SmtpUseTls` | Graph (default) or Smtp, and the relay settings for Smtp. |
 | `-EmailAlways` | Send the email on every run, not only when something is risk-relevant. |
-| `-KeepRuns` | Delete the oldest runs beyond this count. 0 keeps everything. |
-| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, so the job fails. |
+| `-KeepRuns` | Delete the oldest runs beyond this count. 0 keeps everything. A run that could not read the whole snapshot never deletes the last run that did, even beyond the count, because the next run is compared with it; the Automation runbook's `TENANTKEEP_KEEP_RUNS` keeps it the same way. |
+| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the job fails. |
 
 ## What a risky night looks like
 
@@ -200,6 +201,23 @@ lines named until 2026-11-24, is no longer needed.
 2. `ca-changes.md` and `ca-changes.html` land in the new run folder with the risk-relevant changes at the top.
 3. Teams gets a card and email goes out with the report attached, whichever are configured.
 4. With `-FailOnRiskRelevantChange`, the job fails and the scheduler's own notification goes out too.
+
+## A night the snapshot could not be read
+
+A read that Graph refuses, or that fails, leaves its file out of the snapshot. Written as an empty list, a refused
+policies read would say the tenant has no policies, and the comparison would report every policy as removed. When
+a file is missing:
+
+1. The run folder holds what was read, `metadata.json`, and `errors.txt`, which says why each read failed. No
+   document is written, and `checks.json` marks the Conditional Access checks not evaluated.
+2. Nothing is compared, so no change is reported.
+3. Teams gets a card and email goes out, whichever are configured and with or without `-EmailAlways`, saying that
+   the snapshot could not read the policies (or the whole snapshot) and which files are missing.
+4. With `-FailOnRiskRelevantChange`, the job fails. The Automation runbook fails the job in any case, after it has
+   uploaded the folder.
+5. The next run is compared with the newest earlier run that holds the whole snapshot, never with this one, so a
+   change made in between is still reported. The Automation runbook downloads that run, not simply the newest, and
+   neither `-KeepRuns` nor `TENANTKEEP_KEEP_RUNS` deletes it while the runs after it could not be read.
 
 ## After granting the identity's Graph roles
 

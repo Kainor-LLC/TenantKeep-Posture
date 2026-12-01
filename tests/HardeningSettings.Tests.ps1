@@ -22,7 +22,7 @@ BeforeAll {
     # Rows as a collection saves them: every property the provider reads is there.
     $script:ContentFilter = { param($Allowed) @(@{ Name = 'Default'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; AllowedSenderDomains = @($Allowed) }) }
     $script:AntiPhish = { param([bool] $Tips, [bool] $FirstContact = $Tips) @(@{ Name = 'Office365 AntiPhish Default'; Enabled = $true; EnableSpoofIntelligence = $true; HonorDmarcPolicy = $true; EnableTargetedUserProtection = $true; TargetedUsersToProtect = @('x'); EnableOrganizationDomainsProtection = $true; EnableMailboxIntelligence = $true; EnableFirstContactSafetyTips = $FirstContact; EnableSimilarUsersSafetyTips = $Tips; EnableSimilarDomainsSafetyTips = $Tips; EnableUnusualCharactersSafetyTips = $Tips }) }
-    $script:SafeLinks = { param([string] $Name, [bool] $Track, $ClickThrough = $false, [bool] $BuiltIn = $false) @{ Name = $Name; IsBuiltInProtection = $BuiltIn; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; ScanUrls = $true; DeliverMessageAfterScan = $true; TrackClicks = $Track; AllowClickThrough = $ClickThrough } }
+    $script:SafeLinks = { param([string] $Name, [bool] $Track, $ClickThrough = $false, [bool] $BuiltIn = $false) @{ Name = $Name; IsBuiltInProtection = $BuiltIn; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; ScanUrls = $true; DeliverMessageAfterScan = $true; TrackClicks = $Track; AllowClickThrough = $ClickThrough; EnableForInternalSenders = $true } }
     $script:Spo = { param([hashtable] $Set) $row = @{ SharingCapability = 'ExternalUserAndGuestSharing'; FileAnonymousLinkType = 'View'; FolderAnonymousLinkType = 'View'; LegacyAuthProtocolsEnabled = $false; PreventExternalUsersFromResharing = $true; EmailAttestationRequired = $true; EmailAttestationReAuthDays = 30 }; foreach ($k in $Set.Keys) { if ($null -eq $Set[$k] -and $k -like 'Remove:*') { $row.Remove($k.Substring(7)) } else { $row[$k] = $Set[$k] } }; $row }
     $script:Teams = { param([hashtable] $Client, [hashtable] $Meeting) @{ 'teams-federation' = @{ AllowFederatedUsers = $false; AllowedDomains = ''; AllowTeamsConsumer = $false; AllowPublicUsers = $false }; 'teams-client-config' = (@{ AllowGuestUser = $false } + $Client); 'teams-meeting-policy-global' = (@{ AllowAnonymousUsersToJoinMeeting = $false; AllowAnonymousUsersToStartMeeting = $false; AutoAdmittedUsers = 'EveryoneInCompany' } + $Meeting) } }
 }
@@ -341,7 +341,8 @@ Describe 'Directory and sign-in settings (catalog 2026.11.3)' {
 
     It 'ID-035 fails when either place allows risky consent, and needs both files' {
         (& $script:Judge 'identity' (& $script:Identity (& $script:Authz)))['ID-035'].status | Should -Be 'pass'
-        (& $script:Judge 'identity' (& $script:Identity (& $script:Authz @{ allowUserConsentForRiskyApps = 'absent' })))['ID-035'].status | Should -Be 'pass' -Because 'with neither place saying anything Microsoft''s default applies, which blocks'
+        (& $script:Judge 'identity' (& $script:Identity (& $script:Authz @{ allowUserConsentForRiskyApps = $null })))['ID-035'].status | Should -Be 'pass' -Because 'with neither place saying anything Microsoft''s default applies, which blocks'
+        (& $script:Judge 'identity' (& $script:Identity (& $script:Authz @{ allowUserConsentForRiskyApps = 'absent' })))['ID-035'].status | Should -Be 'notEvaluated' -Because 'a policy that does not carry the setting at all says nothing about it'
         (& $script:Judge 'identity' (& $script:Identity (& $script:Authz @{ allowUserConsentForRiskyApps = $true })))['ID-035'].status | Should -Be 'fail'
         (& $script:Judge 'identity' (& $script:Identity (& $script:Authz) @((& $script:Consent @{ BlockUserConsentForRiskyApps = 'false'; EnableGroupSpecificConsent = 'false' }))))['ID-035'].status | Should -Be 'fail' -Because 'the consent settings object says it is not blocked'
         $half = (& $script:Judge 'identity' @{ '02-authorization-policy' = (& $script:Authz) })['ID-035']
@@ -415,6 +416,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $script:Spam = {
             param([hashtable] $Set = @{})
             $p = @{ Name = 'Default'; IsDefault = $true; RecommendedPolicyType = 'Custom'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; AllowedSenderDomains = @(); AllowedSenders = @(); BulkThreshold = 6; MarkAsSpamBulkMail = 'On'; SpamAction = 'MoveToJmf'; BulkSpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; QuarantineRetentionPeriod = 30; InlineSafetyTipsEnabled = $true; MarkAsSpamNdrBackscatter = 'Off' }
+            foreach ($k in 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamSpfRecordHardFail') { $p[$k] = 'Off' }
             foreach ($k in $Set.Keys) { $p[$k] = $Set[$k] }
             $p
         }
@@ -506,7 +508,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
     }
 
     It 'EM-030 also fails a Safe Links policy that leaves mail between colleagues unchecked' {
-        $policy = (& $script:SafeLinks 'Standard' $true) + @{ EnableForInternalSenders = $false }
+        $policy = & $script:SafeLinks 'Standard' $true; $policy['EnableForInternalSenders'] = $false
         $r = (& $script:Judge 'email' @{ 'exo-05-mdo-safelinks' = @($policy) })['EM-030']
         $r.status | Should -Be 'fail'
         $r.affected[0].detail | Should -Match 'mail between colleagues checked False'

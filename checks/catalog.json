@@ -1,11 +1,20 @@
 {
-  "version": "2026.11.3",
+  "version": "2026.12.0",
   "attack": {
     "version": "20.1",
     "domain": "enterprise-attack"
   },
   "description": "TenantKeep Posture check catalog. One file per domain. Copyright (c) 2026 Kainor LLC; the catalog text, logic and framework mappings are the protected part of the product (LICENSE.md). domains: every domain in report order with its label; the report, the findings export and the public catalog page read it, so a new domain is data only. attack: the MITRE ATT&CK release the checks' technique ids are checked against; build.ps1 -Task AttackData writes checks/attack.json from that release and refuses any other. changes: one entry per catalog version whose checks changed meaning, with the checks that can move for a tenant that did not change and why; the trend reads it so a result that moved with the catalog is not called a new failure or a fix.",
   "changes": [
+    {
+      "version": "2026.12.0",
+      "date": "2026-11-26",
+      "summary": "A file a collection step wrote and then failed is read in part: a check that needs it has no answer, unless what it finds in part of the data stands (a weak setting seen in a policy that was read), and then it can still fail, never pass. A step that reads what an earlier step returned is not attempted when that step failed, so no check is judged on what it made of nothing. A Conditional Access exclusion group whose members could not be read is unknown, never under the threshold. Every check that changes this way goes from an answer to no answer, which the trend already shows as no answer in this run, with the reason, so none is listed here: a check that starts failing in the tenant is still shown as failing. A property that is not in a file that was collected is no answer for a check judged on it, never a setting that is off or a count of zero; a gap seen in the rows that carry it still fails. A list the collector reads only the first part of (50 Microsoft Sentinel workspaces, the diagnostic settings of 200 network resources, who is assigned to 500 Private Access applications) is judged the same way: a gap among those read still fails and says how many were judged, a check that one item can answer passes on it and says so, and otherwise there is no answer.",
+      "checks": {
+        "NET-021": "Judged on every Private Access application, where an earlier collection kept the first 500: a tenant with more can start failing. Needs an Entra collection made with this version or later.",
+        "NET-025": "Judged on every Private Access application, where an earlier collection kept the first 500: a tenant with more can start failing. Needs an Entra collection made with this version or later."
+      }
+    },
     {
       "version": "2026.11.3",
       "date": "2026-11-23",

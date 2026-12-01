@@ -190,7 +190,9 @@ function Invoke-PostureListRead {
         $listMarks = @(foreach ($listOne in $ListStream) { Get-PostureEvidenceStreamMark -Stream $listStreams[$listOne] })
         Save-PostureJsonFile -Path $listCursorPath -Confirm:$false -InputObject ([ordered]@{
                 list = $ListName; uri = $ListUri; api = $ListApi; key = $ListKey; savedUtc = [datetime]::UtcNow.ToString('o'); pages = $listRun.pages
-                nextLink = $listNext; streams = $listMarks; state = $ListState
+                # A row a tally keeps (the admin users) holds a property Graph did not return as not returned; the
+                # cursor leaves it out, as the evidence file does, so the row put back still lacks it.
+                nextLink = $listNext; streams = $listMarks; state = (Select-PostureReturned -InputObject $ListState)
             })
         $listRun.sinceSave = 0; $listRun.lastSave = [datetime]::UtcNow; $listRun.saved = $true
     }
