@@ -45,6 +45,16 @@ Describe 'Gap checks from existing evidence' {
         $mdm['DEV-016'].status | Should -Be 'pass' -Because 'a full-management stance means personal enrollment is intended'
     }
 
+    It 'has no answer on the no-policy compliance default when Microsoft sent no Intune settings, and says so' {
+        # The file the collector writes when the deviceManagement answer carries no settings: every property left out.
+        $d = Join-Path $script:Root 'dev-nosettings'
+        & $script:Write $d '09-intune-settings' @{}
+        $r = (& $script:Checks $d 'devices')['DEV-017']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'Microsoft sent no Intune compliance settings'
+        $r.reason | Should -Not -Match 'older version'
+    }
+
     It 'passes DEV-018 for a hybrid tenant once GPOs are analysed, and lists them in the inventory lowest support first' {
         $d = Join-Path $script:Root 'gpo'
         & $script:Write $d '09-intune-gpo-analytics' @(@{ DisplayName = 'Browser'; MigrationReadiness = 'complete'; TotalSettings = 10; SupportedSettings = 10; SupportedPercent = 100; TargetedInActiveDirectory = $true }, @{ DisplayName = 'Legacy drive maps'; MigrationReadiness = 'none'; TotalSettings = 8; SupportedSettings = 0; SupportedPercent = 0; TargetedInActiveDirectory = $true })

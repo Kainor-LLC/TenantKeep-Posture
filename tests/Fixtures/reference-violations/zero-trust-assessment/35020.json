@@ -1,0 +1,14 @@
+{
+  "item": "35020",
+  "breaks": "The auto-labeling policy runs as a simulation, not in enforcement.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-autolabel-policies.json",
+      "path": [
+        0,
+        "Mode"
+      ],
+      "set": "TestWithNotifications"
+    }
+  ]
+}

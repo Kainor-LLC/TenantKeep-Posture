@@ -139,7 +139,16 @@ function Get-PostureAuthFact {
         elseif ($null -eq $otp) { $notEvaluated['AU-014'] = 'The authentication methods policy did not say whether Microsoft Authenticator one-time codes are allowed.' }
         else { $facts.authenticatorOtpAllowed = [bool]$otp }
 
+        # AU-004. Microsoft documents three states (premigration, migrationInProgress, migrationComplete) and no
+        # meaning for an empty one, before or after the legacy policies stopped managing methods on 30 September 2025
+        # (authenticationMethodsPolicy resource and "Manage authentication methods", read 2026-11-29). So an empty
+        # state is no answer, and the reason says what Microsoft sent, not that the run is old.
         $facts.policyMigrationState = Get-PostureText $policy 'policyMigrationState'
+        if (-not $facts.policyMigrationState) {
+            $facts.policyMigrationState = $null
+            $after = 'so whether the legacy MFA and SSPR policies still apply is not known. Check Manage migration in the authentication methods policy in the Entra admin center.'
+            $notEvaluated['AU-004'] = $(if (Test-PostureValuePresent $policy 'policyMigrationState') { "Microsoft returned the migration state of the authentication methods policy empty, and documents no meaning for that, $after" } else { "Microsoft's answer for the authentication methods policy has no migration state, $after" })
+        }
 
         $tap = & $cfg 'TemporaryAccessPass'
         $facts.tapEnabled = & $enabled $tap

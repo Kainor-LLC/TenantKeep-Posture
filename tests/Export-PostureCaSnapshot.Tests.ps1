@@ -210,6 +210,9 @@ Describe 'Export-PostureCaSnapshot' {
             $r.Folder | Should -Exist
             $r.PolicyCount | Should -Be 2
             $r.Files.Count | Should -Be 7
+            $r.Complete | Should -BeTrue
+            @($r.NotRead).Count | Should -Be 0
+            @($r.ReadInPart).Count | Should -Be 0
             $r.Metadata.graphApiVersions | Should -Be @('beta', 'v1.0')
             Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -eq 'https://graph.microsoft.com/beta/identity/conditionalAccess/policies' }
         }
@@ -235,6 +238,17 @@ Describe 'Export-PostureCaSnapshot' {
             $m.Contains('namedLocationCount') | Should -BeTrue
             $null -eq $m.namedLocationCount | Should -BeTrue -Because 'a count of 0 would say the tenant has none'
             $m.policyCount | Should -Be 2
+            $r.Complete | Should -BeFalse
+            $r.NotRead | Should -Be @('named-locations.json', 'resolved-names.json', 'group-scope.json')
+        }
+
+        It 'says group-scope.json was read in part when a group''s members could not be read' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest { throw 'Insufficient privileges to complete the operation.' } -ParameterFilter { $Uri -like '*/transitiveMembers*' }
+            $r = Export-PostureCaSnapshot -OutRoot (Join-Path $script:OutRoot 'members-refused') -PassThru -WarningAction SilentlyContinue
+            Join-Path $r.Folder 'group-scope.json' | Should -Exist
+            @($r.NotRead).Count | Should -Be 0
+            $r.ReadInPart | Should -Be @('group-scope.json')
+            $r.Complete | Should -BeFalse -Because 'the members of a group the policies name were not read'
         }
     }
 

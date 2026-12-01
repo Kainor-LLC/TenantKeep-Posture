@@ -506,6 +506,14 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
             $r.reason | Should -Match ([regex]::Escape($case.Why))
             (& $scuba (& $files $case.Skus 0 @($risk))).status | Should -Be 'pass' -Because "$($case.Why), and the policy is there"
         }
+        # Licences read in part: the rows not read could hold Agent 365, so a list without it is no answer, never
+        # not applicable; the policy, where it is there, still passes.
+        Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '01-subscribed-skus'; collector = 'Entra'; step = 'Subscribed SKUs'; why = 'Authorization_RequestDenied' }) }
+        $r = & $scuba (& $files @((& $sku 'SPE_E5')))
+        $r.status | Should -Be 'notEvaluated' -Because 'a list read in part cannot say the tenant holds neither Agent 365 nor Microsoft 365 E7'
+        $r.reason | Should -Match '01-subscribed-skus\.json was read in part'
+        (& $scuba (& $files @((& $sku 'SPE_E5')) 0 @($risk))).status | Should -Be 'pass' -Because 'ScubaGear passes a tenant that has the policy, however much of the licence list was read'
+        Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @() }
         # Without the file of policies that name agents: no answer, and the rest of the domain still answers.
         $noPolicies = & $files @((& $sku 'AGENT_365')); $noPolicies.Remove('10-agent-ca-policies')
         $by = & $script:Judge 'ca' $noPolicies -WithPolicies -Baseline 'cisa-scuba'

@@ -96,6 +96,56 @@ Describe 'Paths in the report' {
     }
 }
 
+Describe 'A failed step''s message cut at 600 characters' {
+    # The recorded message is cut at 600 characters. A cut inside the home folder, or just after it, leaves a path
+    # the report cannot write as ~ (it starts no path that goes on from the home folder), and what is left of the
+    # folder names the operator's account.
+    It 'is never cut inside the home folder or between it and its separator (<Where>)' -ForEach @(
+        @{ Where = 'the 600th character inside the folder'; Into = 3 }
+        @{ Where = 'the folder ending at the 600th character'; Into = 0 }
+    ) {
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:FakeHome 'tenantkeep' 'evidence' "run-cut-$Into")
+        Copy-Item -LiteralPath (Join-Path $script:Ev 'collection.json') -Destination $ev
+        $h = $script:FakeHome
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        # The folder ends $Into characters after the 600th.
+        $message = ('x' * (600 - $h.Length + $Into)) + "$h$($sep)tenantkeep$($sep)x.json could not be read. " + ('y' * 80)
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Message = $message } {
+            $null = Invoke-PostureStep -Label 'Long message' -Folder $Ev -Script { throw $Message } 3>$null
+        }
+        $errors = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { Join-Path (Get-PostureRunLayout -Folder $Ev).errors 'errors.txt' }
+        $recorded = @(Get-Content -LiteralPath $errors | Where-Object { $_ -like 'Long message :: *' })
+        $recorded.Count | Should -Be 1
+        $recorded[0] | Should -BeLike 'Long message :: xxx*...' -Because 'the message is still cut, and says so'
+        $recorded[0].Length | Should -BeLessOrEqual ('Long message :: '.Length + 603)
+        # What is left of the folder: all of it but its last four characters is enough to name the account.
+        $part = [regex]::Escape($h.Substring(0, $h.Length - 4))
+        $recorded[0] | Should -Not -Match $part
+        $page = Get-Content -Raw -LiteralPath (@((New-PostureReport -Evidence $ev -Format Html -OutputPath (Join-Path $script:Root "out-cut-$Into") -PassThru).Files) -like '*report.html')[0]
+        $page | Should -Not -Match $part -Because 'the page and its blocks for support show the message'
+    }
+
+    It 'finds a Windows home folder however the message spells it (<Spelled>)' -ForEach @(
+        @{ Spelled = 'C:\Users\Fern' }
+        @{ Spelled = 'C:\\Users\\Fern' }
+        @{ Spelled = 'c:/users/fern' }
+    ) {
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { 'C:\Users\Fern' }
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'windows-cut' ([guid]::NewGuid().ToString('n')))
+        Copy-Item -LiteralPath (Join-Path $script:Ev 'collection.json') -Destination $ev
+        # The 600th character falls on the second-to-last letter of the folder.
+        $message = ('x' * (600 - $Spelled.Length + 2)) + $Spelled + '\tenantkeep\x.json could not be read. ' + ('y' * 80)
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Message = $message } {
+            $null = Invoke-PostureStep -Label 'Long message' -Folder $Ev -Script { throw $Message } 3>$null
+        }
+        $errors = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { Join-Path (Get-PostureRunLayout -Folder $Ev).errors 'errors.txt' }
+        $recorded = @(Get-Content -LiteralPath $errors | Where-Object { $_ -like 'Long message :: *' })
+        $recorded.Count | Should -Be 1
+        $recorded[0] | Should -BeLike 'Long message :: xxx*...'
+        $recorded[0] | Should -Not -Match '(?i)C:(?:\\\\|\\|/)Users(?:\\\\|\\|/)F'
+    }
+}
+
 Describe 'ConvertTo-PostureTildePath' {
     It 'writes <Text> as <Shown> under <Folder>' -ForEach @(
         @{ Folder = '/Users/connor'; Text = '/Users/connor/tenantkeep/evidence/run'; Shown = '~/tenantkeep/evidence/run' }

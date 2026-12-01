@@ -2,15 +2,27 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 BeforeDiscovery {
-    # Every item a violation fixture is owed or has: each covered CISA SCuBA policy, and each Maester test with a
-    # fixture (Maester's are added over the next releases; tests/Fixtures/ReferenceViolationFixture.ps1 says how).
+    # Every item a violation fixture is owed or has: each covered CISA SCuBA policy, each covered Zero Trust
+    # Assessment test but those on the written list below, and each Maester test with a fixture (Maester's are added
+    # over the next releases; tests/Fixtures/ReferenceViolationFixture.ps1 says how).
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     $fixtures = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
     $coverage = & (Get-Module TenantKeep.Posture) { Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) }
-    $script:ViolationCases = foreach ($reference in @($coverage | Where-Object { $_.name -in 'cisa-scuba', 'maester' })) {
+    # The covered Zero Trust Assessment tests still owed a fixture. Each reads evidence the demo tenant does not have:
+    # Azure (AZ-012, the firewall, WAF and Sentinel checks), Global Secure Access (NET-*), Defender for Identity
+    # (HY-034) and a Workload ID licence (CA-026). A fixture for one takes its id off this list; the cases below fail
+    # on an id here that has a fixture, or that no check covers.
+    $zeroTrustPending = @('21788', '21883', '25370', '25371', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26887',
+        '26888', '27001', '27002', '41018', '41020', '41204', '41205', '41206', '41207', '41209', '41210', '41211', '41212', '41213', '41217')
+    $zeroTrust = @($coverage | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
+    $script:ZeroTrustPendingCases = foreach ($id in $zeroTrustPending) {
+        @{ Id = $id; Covered = [bool]@($zeroTrust.items | Where-Object { $_.id -eq $id -and $_.checks.Count -gt 0 }); File = (Join-Path $fixtures 'zero-trust-assessment' "$id.json") }
+    }
+    $script:ViolationCases = foreach ($reference in @($coverage | Where-Object { $_.name -in 'cisa-scuba', 'maester', 'zero-trust-assessment' })) {
         foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) {
             $file = Join-Path $fixtures $reference.name "$($item.id).json"
-            if ($reference.name -eq 'cisa-scuba' -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', '); Case = '' } }
+            $owed = $reference.name -eq 'cisa-scuba' -or ($reference.name -eq 'zero-trust-assessment' -and $item.id -notin $zeroTrustPending)
+            if ($owed -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', '); Case = '' } }
             # A second way to break the same item, where one fixture cannot show every reading: <item id>__<case>.json
             # (no item id holds two underscores; Maester's hold hyphens).
             foreach ($more in @(Get-ChildItem -LiteralPath (Join-Path $fixtures $reference.name) -Filter "$($item.id)__*.json" -ErrorAction SilentlyContinue | Sort-Object Name)) {
@@ -46,6 +58,11 @@ Describe 'Public references the catalog is measured against' {
             @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.5.1v1' })[0].checks | Should -Be @('EM-019', 'PV-001')
             @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.3.1v1' })[0].checks | Should -Be @('PV-014') -Because 'the sensitive information types of a DLP rule are collected, and PV-014 judges them'
             @($scuba.items | Where-Object { $_.id -eq 'MS.EXO.4.3v1' })[0].reason | Should -Be 'outOfScope'
+            # MS.TEAMS.5.1: ScubaGear's code and CISA's instructions disagree, and which to hold a tenant to is not
+            # decided. The reason and the note say the same: out of scope until that decision.
+            $teams51 = @($scuba.items | Where-Object { $_.id -eq 'MS.TEAMS.5.1v2' })[0]
+            $teams51.reason | Should -Be 'outOfScope'
+            $teams51.note | Should -Match '^Out of scope until the publisher decides which reading of the policy to hold a tenant to' -Because 'a note that says a check could be filed, under a reason that says the report does not judge it, contradicts itself'
         }
     }
 
@@ -160,9 +177,101 @@ Describe 'Public references the catalog is measured against' {
             $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
             $zta.version | Should -Be '3.1.0'
             $zta.counts.total | Should -Be 364
-            $zta.counts.covered | Should -BeGreaterOrEqual 110
-            @($zta.items | Where-Object { $_.id -eq '21796' })[0].checks | Should -Be @('CA-001')
-            @($zta.items | Where-Object { $_.id -eq '41033' })[0].checks | Should -Be @('EM-003', 'EM-004') -Because 'one test can be covered by two checks'
+            $zta.counts.covered | Should -Be 70 -Because 'a covered test is one whose checks fail when it fails (the violation fixtures below); read against release 3.1.0, the rest of the 202 once named are weak, placeholders or never fail. Change this number and the changelog says why'
+            $item = @{}
+            foreach ($i in @($zta.items)) { $item[$i.id] = $i }
+            $item['21808'].checks | Should -Be @('CA-016')
+            $item['21796'].reason | Should -Be 'planned' -Because 'CA-001 passes the two legacy client types blocked by two policies, and Microsoft asks for one policy that blocks both'
+            $item['21796'].note | Should -Match 'one enabled policy for all users that blocks both'
+            $item['41033'].reason | Should -Be 'planned' -Because 'EM-003 and EM-004 judge a few of the anti-phishing settings Microsoft judges'
+            $item['61014'].reason | Should -Be 'planned' -Because 'ID-047 and ID-049 each judge half of the test, so each passes a tenant that fails it on the other half'
+        }
+    }
+
+    It 'files each Zero Trust Assessment placeholder as judging nothing, with no check naming it' {
+        # In release 3.1.0 these tests are always skipped as under construction (Add-ZtTestResultDetail -SkippedBecause
+        # UnderConstruction, with nothing before it that reads the tenant), so no tenant fails one and none can be covered.
+        $placeholders = '21778', '21779', '21781', '21789', '21795', '21798', '21800', '21821', '21831', '21832', '21833', '21834', '21843', '21851', '21854',
+        '21855', '21857', '21859', '21864', '21870', '21876', '21881', '21882', '21887', '21890', '21891', '21893', '21894', '21895', '21897', '21898', '21899',
+        '21912', '21983', '21984', '21985', '22072'
+        InModuleScope TenantKeep.Posture -Parameters @{ Placeholders = $placeholders } {
+            param($Placeholders)
+            $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
+            @($Placeholders).Count | Should -Be 37
+            foreach ($id in $Placeholders) {
+                $item = @($zta.items | Where-Object { $_.id -eq $id })[0]
+                $item.checks.Count | Should -Be 0 -Because "$id judges nothing"
+                $item.reason | Should -Be 'outOfScope' -Because "$id is a placeholder, not a test a check is planned for"
+                $item.note | Should -Match '^Microsoft''s test is a placeholder in release 3\.1\.0' -Because "the note on $id says so"
+            }
+            @($zta.items | Where-Object { $_.note -match 'placeholder' -and $_.id -notin $Placeholders }) | Should -BeNullOrEmpty -Because 'only the tests that are placeholders upstream are called one'
+        }
+    }
+
+    It 'files each Zero Trust Assessment test that never fails as judging nothing' {
+        # These four report Investigate wherever they do not pass (Add-ZtTestResultDetail gets CustomStatus Investigate
+        # whenever Status is false), so no tenant fails one, and a check filed under one would promise nothing.
+        InModuleScope TenantKeep.Posture {
+            $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
+            foreach ($id in '21774', '21896', '21964', '41202') {
+                $item = @($zta.items | Where-Object { $_.id -eq $id })[0]
+                $item.checks.Count | Should -Be 0 -Because "$id never fails"
+                $item.reason | Should -Be 'outOfScope'
+                $item.note | Should -Match '^Microsoft''s test never fails: where it does not pass it reports Investigate'
+            }
+        }
+    }
+
+    It 'names, in a Zero Trust Assessment note that says something is collected, evidence a collector writes' {
+        # The second review found Maester notes saying "already collected" of data no collector read. Here every file a
+        # note names as collected is one a collector, or the Conditional Access snapshot, writes: its name is quoted in
+        # one of them (a name with * is a family of files whose name the collector builds, matched up to the *).
+        $writers = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Invoke-Posture*Collection.ps1') + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Public' 'Export-PostureCaSnapshot.ps1')) + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'collectors') -Recurse -Filter '*.ps1')
+        $sources = @($writers | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
+        $zta = InModuleScope TenantKeep.Posture { @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0] }
+        $claims = @($zta.items | Where-Object { $_.note -match 'collected \(' })
+        $claims.Count | Should -BeGreaterThan 40
+        foreach ($item in $claims) {
+            $named = @([regex]::Matches($item.note, 'collected \(([^)]*)\)') | ForEach-Object { [regex]::Matches($_.Groups[1].Value, '([a-z0-9][a-z0-9-]*)(\*)?\.json') } | ForEach-Object { @{ name = $_.Groups[1].Value; family = $_.Groups[2].Success } })
+            $named.Count | Should -BeGreaterThan 0 -Because "the note on $($item.id) says what is collected by its file name"
+            foreach ($n in $named) {
+                $quoted = $(if ($n.family) { "['""]$([regex]::Escape($n.name))" } else { "['""]$([regex]::Escape($n.name))['""]" })
+                $sources | Should -Match $quoted -Because "$($item.id) names $($n.name).json as collected, so a collector writes it"
+            }
+        }
+    }
+
+    It 'says, for each Zero Trust Assessment test whose data no collector reads, that it is not read' {
+        # Each of these needs a request no collector makes (decision D5: no new request, no new permission), so it stays
+        # planned, its note says no collector reads it, and none does. A collector that starts to makes the test due a check.
+        $needs = [ordered]@{
+            '21777' = 'servicePrincipalLockConfiguration'; '21780' = 'directory/recommendations'; '21866' = 'directory/recommendations'; '22124' = 'directory/recommendations'
+            '21810' = 'RscConfiguration'; '21823' = 'authenticationFlowsPolicy'; '21837' = 'deviceRegistrationPolicy'; '21953' = 'deviceRegistrationPolicy'
+            '21862' = 'riskyServicePrincipals'; '22659' = 'servicePrincipalRiskDetections'; '21875' = 'assignmentPolicies'; '21878' = 'assignmentPolicies'
+            '21879' = 'assignmentPolicies'; '21929' = 'assignmentPolicies'; '21822' = 'B2BManagementPolicy'; '21874' = 'B2BManagementPolicy'; '21886' = 'synchronization/jobs'
+            '24576' = 'userExperienceAnalytics'; '24794' = 'termsAndConditions'; '35006' = 'EnableSensitivityLabelforPDF'; '35007' = 'IrmEnabled'
+            '35009' = 'Get-PolicyConfig'; '35011' = 'Get-AipService'; '35022' = 'Get-SensitiveInformationScan'; '35023' = 'Get-OcrConfiguration'
+            '35024' = 'Get-IRMConfiguration'; '35025' = 'Get-IRMConfiguration'; '35026' = 'Get-IRMConfiguration'; '35027' = 'Get-OMEConfiguration'
+            '35033' = 'Get-DlpSensitiveInformationType'; '35034' = 'Get-DlpEdmSchema'; '35039' = 'Get-SupervisoryReviewRule'; '35040' = 'Get-SupervisoryReviewRule'
+            '41002' = 'identities/sensors'; '41003' = 'identities/sensors'; '41019' = 'alerts_v2'; '41022' = 'alerts_v2'; '41062' = 'alerts_v2'; '41081' = 'alerts_v2'
+            '41121' = 'alerts_v2'; '41040' = 'Get-TenantAllowBlockListItems'; '41114' = 'Get-TeamsProtectionPolicy'; '41203' = 'dataConnectorDefinitions'
+        }
+        InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
+            param($Needs)
+            $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
+            foreach ($id in @($Needs.get_Keys())) {
+                $item = @($zta.items | Where-Object { $_.id -eq $id })[0]
+                $item.reason | Should -Be 'planned' -Because "$id needs a read no collector makes"
+                $item.note | Should -Not -Match 'already collected' -Because "the data $id needs is not collected"
+                $item.note | Should -Match 'no collector reads' -Because "the note on $id says the read is not made"
+            }
+        }
+        # Every file a run reads the tenant from: the collectors, the Conditional Access snapshot (which also reads the
+        # authentication contexts) and the two Windows collectors.
+        $collectors = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Invoke-Posture*Collection.ps1') + @(Get-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Public' 'Export-PostureCaSnapshot.ps1')) + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'collectors') -Recurse -Filter '*.ps1')
+        $collectors.Count | Should -BeGreaterThan 5
+        foreach ($name in @($needs.get_Values() | Sort-Object -Unique)) {
+            @($collectors | Select-String -SimpleMatch $name).Count | Should -Be 0 -Because "a collector that reads $name makes its Zero Trust Assessment test due a check"
         }
     }
 
@@ -239,13 +348,16 @@ Describe 'Public references the catalog is measured against' {
 
 Describe 'A covered reference item fails its checks when it fails' {
     # "Covered" means more than a check naming the item: break the item on purpose in the demo tenant's evidence and
-    # every check that names it fails. Each covered CISA SCuBA policy has a violation fixture, and so does each
-    # Maester test that has one so far. A fixture is the smallest change that breaks the item, made to a base that
+    # every check that names it fails. Each covered CISA SCuBA policy has a violation fixture, so does each covered
+    # Zero Trust Assessment test but those on the written list in BeforeDiscovery, and so does each Maester test that
+    # has one so far. A Zero Trust Assessment test is covered only when no tenant fails it and passes its checks, as
+    # the test reads the tenant in release 3.1.0; where the check's licence or the profile leaves the tenant out, or
+    # its evidence is missing, it gives no answer, never a pass. A fixture is the smallest change that breaks the item, made to a base that
     # first brings the demo tenant up to every item (tests/Fixtures/ReferenceViolationFixture.ps1).
     BeforeAll {
         . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationFixture.ps1')
         $script:FixtureRoot = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
-        $script:FixtureBaseline = @{ 'cisa-scuba' = 'cisa-scuba'; maester = 'standard' }
+        $script:FixtureBaseline = @{ 'cisa-scuba' = 'cisa-scuba'; maester = 'standard'; 'zero-trust-assessment' = 'standard' }
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
         $catalog = InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog }
         $script:CheckDomain = @{}
@@ -306,6 +418,27 @@ Describe 'A covered reference item fails its checks when it fails' {
         $status = & $script:Evaluate $run $Reference $Checks
         $notFailing = @($Checks | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'fail' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']) $($status[$_]['reason'])".Trim() } else { 'not in the baseline' })" })
         $notFailing | Should -BeNullOrEmpty -Because "$($fixture['breaks']) A check that names $Id and still passes holds a lower bar than the item"
+    }
+
+    It 'breaks MS.SECURITYSUITE.3.1 where ScubaGear looks, so ScubaGear fails the fixture too' {
+        # ScubaGear v2.0.0 (SecuritySuiteConfig.rego, MS.SECURITYSUITE.3.1v1) counts every rule that is not disabled
+        # in a policy that is on with Mode Enable, whether or not it blocks, and fails the policy only for a type no
+        # such rule names. A fixture that leaves a type in a rule that only reports breaks PV-014's bar, not
+        # ScubaGear's, so it would not show that PV-014 fails where the item fails.
+        $run = Join-Path $TestDrive 'cisa-scuba-ss31-scubagear'
+        Copy-Item -LiteralPath $script:BaseRun['cisa-scuba'] -Destination $run -Recurse
+        Set-ReferenceViolationEdit -RunFolder $run -Fixture (Read-ReferenceViolationFixture -Path (Join-Path $script:FixtureRoot 'cisa-scuba' 'MS.SECURITYSUITE.3.1v1.json')) -Name 'cisa-scuba/MS.SECURITYSUITE.3.1v1.json' -Confirm:$false
+        $policies = @(Get-Content -Raw (Join-Path $run 'evidence' 'pv-02-dlp-policies.json') | ConvertFrom-Json -AsHashtable)
+        $enforced = @($policies | Where-Object { $_['Enabled'] -eq $true -and $_['Mode'] -eq 'Enable' } | ForEach-Object { [string]$_['Name'] })
+        $counted = @(Get-Content -Raw (Join-Path $run 'evidence' 'pv-02-dlp-rules.json') | ConvertFrom-Json -AsHashtable | Where-Object { $_['Disabled'] -eq $false -and [string]$_['ParentPolicyName'] -in $enforced })
+        $named = @($counted | ForEach-Object { @($_['SensitiveInformationTypes']) | ForEach-Object { [string]$_['Name'] } } | Sort-Object -Unique)
+        $missing = @('U.S. Social Security Number (SSN)', 'U.S. Individual Taxpayer Identification Number (ITIN)', 'Credit Card Number' | Where-Object { $_ -notin $named })
+        $missing | Should -Not -BeNullOrEmpty -Because 'ScubaGear passes 3.1 when every type is named by some rule of an enforced policy, blocking or not'
+    }
+
+    It 'owes Zero Trust Assessment <Id> a fixture: it is covered and has none yet' -ForEach $script:ZeroTrustPendingCases {
+        $Covered | Should -BeTrue -Because "an id on the list of tests owed a fixture is one a check covers ($Id)"
+        Test-Path -LiteralPath $File | Should -BeFalse -Because "$Id has its fixture now, so it comes off the list in BeforeDiscovery"
     }
 
     It 'keeps the Maester tests with a fixture at or above the floor' {

@@ -315,10 +315,12 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
             param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Text)
             (@($Text.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join ' ')
         }
-        # A submodule as the index holds it: a commit id under a name, with no file behind it.
+        # A submodule as the index holds it: a commit id under a name, with no file behind it. By default the
+        # repository's own HEAD; a real submodule's commit is in the submodule's repository, not this one, which
+        # -Commit with an id of no object here stands for.
         function Add-ThrowawaySubmodule {
-            param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Name)
-            $commit = (& git -C $Repo rev-parse HEAD).Trim()
+            param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Name, [string] $Commit)
+            $commit = $(if ($Commit) { $Commit } else { (& git -C $Repo rev-parse HEAD).Trim() })
             Invoke-ThrowawayGit $Repo @('update-index', '--add', '--cacheinfo', "160000,$commit,$Name")
         }
     }
@@ -578,5 +580,365 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
             Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Logo')
             Get-OutgoingFinding $repo | Should -BeNullOrEmpty
         }
+
+        It 'reads a commit in which a binary file became a submodule, which has no file to read, and holds its name to the rules' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-binary-to-submodule'
+            New-Item -ItemType Directory -Path (Join-Path $repo 'evidence') | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'evidence' 'thing'), [byte[]](0x61, 0, 0x62))
+            Invoke-ThrowawayGit $repo @('add', '--force', 'evidence/thing')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Binary')
+            Add-ThrowawaySubmodule $repo 'evidence/thing' -Commit '1234567890abcdef1234567890abcdef12345678'
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Now a submodule')
+            & git -C $repo cat-file -t '1234567890abcdef1234567890abcdef12345678' 2>&1 | Out-Null
+            $LASTEXITCODE | Should -Not -Be 0 -Because 'the submodule''s commit is not in this repository, as with a real submodule'
+            @(& git -C $repo show --format= --numstat HEAD) | Should -Contain "-`t-`tevidence/thing" -Because 'git takes the change of type for binary, the case under test'
+            $short = (& git -C $repo rev-parse HEAD).Substring(0, 7)
+            $found = @(Get-OutgoingFinding $repo | ForEach-Object { "$($_.Path) [$($_.Rule)]" } | Sort-Object -Unique)
+            ($found -join "`n") | Should -BeExactly "$short evidence/thing [tenant evidence folder]"
+        }
+
+        It 'scans a message line that starts with #, which git keeps in a commit made with -m' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-hash-line'
+            Set-Content -LiteralPath (Join-Path $repo 'b.txt') -Value 'more'
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', "Second`n`n# Seen live on Woodgrove Bank")
+            ((& git -C $repo log -1 --format=%B) -join "`n") | Should -Match '(?m)^# Seen live' -Because 'git published the line, the case under test'
+            $hits = Get-OutgoingFinding $repo
+            @($hits | Where-Object { $_.Path -like '* message' -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1
+            ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
+        }
+    }
+
+    Context 'text in other encodings: UTF-16 without a byte order mark, and UTF-32' {
+        BeforeAll {
+            # A made-up token of the form the rules catch, built here so that no line of this file holds one.
+            $script:FakeToken = 'ghp_' + ('Z' * 36)   # posture:allow-secret
+        }
+
+        It 'refuses a staged file in <Name> that holds a token, by its line' -ForEach @(
+            @{ Name = 'UTF-16 little endian without a mark'; Encoding = [System.Text.UnicodeEncoding]::new($false, $false) }
+            @{ Name = 'UTF-16 big endian without a mark'; Encoding = [System.Text.UnicodeEncoding]::new($true, $false) }
+            @{ Name = 'UTF-16 little endian without a mark, with accented letters'; Encoding = [System.Text.UnicodeEncoding]::new($false, $false); Accented = $true }
+            @{ Name = 'UTF-32 little endian with a mark'; Encoding = [System.Text.UTF32Encoding]::new($false, $true) }
+            @{ Name = 'UTF-32 big endian with a mark'; Encoding = [System.Text.UTF32Encoding]::new($true, $true) }
+            @{ Name = 'UTF-32 little endian without a mark'; Encoding = [System.Text.UTF32Encoding]::new($false, $false) }
+            @{ Name = 'UTF-32 big endian without a mark'; Encoding = [System.Text.UTF32Encoding]::new($true, $false) }
+        ) {
+            $first = $(if ($_['Accented']) { "Caf$([char]0xE9) na$([char]0xEF)ve $([char]0x0100)" } else { 'Name,Token' })
+            $repo = Initialize-ThrowawayRepo "staged-enc-$($Name -replace '\W', '')"
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'tokens.csv'), (ConvertTo-EncodedByte -Encoding $Encoding -Text "$first`r`ndana,$script:FakeToken`r`n"))
+            Invoke-ThrowawayGit $repo @('add', 'tokens.csv')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tokens\.csv:2\s+\[GitHub token\]'
+        }
+
+        It 'refuses a staged file in UTF-16 without a mark that ends with one stray byte, by its line' {
+            $repo = Initialize-ThrowawayRepo 'staged-enc-odd'
+            $bytes = [byte[]](@([System.Text.UnicodeEncoding]::new($false, $false).GetBytes("Name,Token`r`ndana,$script:FakeToken`r`n")) + 0x41)
+            $bytes.Length % 2 | Should -Be 1 -Because 'an odd byte count is the case under test'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'tokens.csv'), $bytes)
+            Invoke-ThrowawayGit $repo @('add', 'tokens.csv')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tokens\.csv:2\s+\[GitHub token\]'
+        }
+
+        It 'refuses a commit about to be pushed that adds a file in <Name> holding a token, by its line' -ForEach @(
+            @{ Name = 'UTF-16 little endian without a mark'; Encoding = [System.Text.UnicodeEncoding]::new($false, $false) }
+            @{ Name = 'UTF-16 big endian without a mark'; Encoding = [System.Text.UnicodeEncoding]::new($true, $false) }
+            @{ Name = 'UTF-32 little endian with a mark'; Encoding = [System.Text.UTF32Encoding]::new($false, $true) }
+            @{ Name = 'UTF-32 big endian without a mark'; Encoding = [System.Text.UTF32Encoding]::new($true, $false) }
+        ) {
+            $repo = Initialize-ThrowawayRepo "outgoing-enc-$($Name -replace '\W', '')"
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'tokens.csv'), (ConvertTo-EncodedByte -Encoding $Encoding -Text "Name,Token`r`ndana,$script:FakeToken`r`n"))
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Export')
+            @(& git -C $repo show --format= --numstat HEAD) | Should -Match '^-\s+-\s' -Because 'git takes it for binary, the case under test'
+            $hits = @(Get-OutgoingFinding $repo)
+            @($hits | Where-Object { $_.Path -like '* tokens.csv' -and $_.Line -eq 2 -and $_.Rule -eq 'GitHub token' }).Count | Should -Be 1
+        }
+
+        It 'reads a binary file as binary, a token inside it or not: <Name>' -ForEach @(
+            @{ Name = 'the PNG the report carries'; Kind = 'png' }
+            @{ Name = 'a zip that stores a file holding a token'; Kind = 'zip' }
+            @{ Name = 'random bytes'; Kind = 'random' }
+            @{ Name = 'random bytes with every other byte zero'; Kind = 'sparse' }
+        ) {
+            $bytes = switch ($Kind) {
+                'png' { , [System.IO.File]::ReadAllBytes((Join-Path $PSScriptRoot '..' 'templates' 'tenantkeep-mark.png')) }
+                'zip' {
+                    $stream = [System.IO.MemoryStream]::new()
+                    $zip = [System.IO.Compression.ZipArchive]::new($stream, [System.IO.Compression.ZipArchiveMode]::Create, $true)
+                    $writer = [System.IO.StreamWriter]::new($zip.CreateEntry('notes.txt', [System.IO.Compression.CompressionLevel]::NoCompression).Open())
+                    $writer.Write("token $script:FakeToken`n")
+                    $writer.Dispose(); $zip.Dispose()
+                    , $stream.ToArray()
+                }
+                'random' { $b = [byte[]]::new(65536); [System.Random]::new(7).NextBytes($b); , $b }
+                'sparse' { $b = [byte[]]::new(65536); [System.Random]::new(11).NextBytes($b); for ($i = 1; $i -lt $b.Length; $i += 2) { $b[$i] = 0 }; , $b }
+            }
+            [Array]::IndexOf($bytes, [byte]0) | Should -BeGreaterOrEqual 0 -Because 'a file with a NUL byte is the case under test'
+            $text = ConvertFrom-PostureFileByte -Byte $bytes
+            $text.Contains([char]0) | Should -BeTrue -Because 'the scan takes it for binary and checks only its name'
+            @(Test-PostureStagedContent -Path "file.$Kind" -Content $text -Deny $script:MadeUpDeny) | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'a file that changes type, a symlink and a regular file (T)' {
+        BeforeAll {
+            # A symlink as git holds it, written to the index alone, so the test needs no symlink support on disk.
+            function Add-ThrowawaySymlink {
+                param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Name, [Parameter(Mandatory)] [string] $Target)
+                $file = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+                [System.IO.File]::WriteAllBytes($file, [System.Text.Encoding]::UTF8.GetBytes($Target))
+                $blob = (& git -C $Repo hash-object -w -- $file).Trim()
+                Invoke-ThrowawayGit $Repo @('update-index', '--add', '--cacheinfo', "120000,$blob,$Name")
+            }
+            # A symlink committed, then replaced in the index by a regular file holding a token.
+            function Initialize-SymlinkToFileRepo {
+                param([Parameter(Mandatory)] [string] $Name)
+                $repo = Initialize-ThrowawayRepo $Name
+                Add-ThrowawaySymlink $repo 'link' 'docs/guide.md'
+                Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Link')
+                Set-Content -LiteralPath (Join-Path $repo 'link') -Value @('line one', "token $script:FakeToken")
+                Invoke-ThrowawayGit $repo @('add', 'link')
+                @(& git -C $repo diff --cached --name-status) | Should -Match '^T\s+link$' -Because 'git takes it for a change of type, the case under test'
+                $repo
+            }
+            # A regular file committed, then replaced in the index by a symlink whose target names a customer.
+            function Initialize-FileToSymlinkRepo {
+                param([Parameter(Mandatory)] [string] $Name)
+                $repo = Initialize-ThrowawayRepo $Name
+                Set-Content -LiteralPath (Join-Path $repo 'shared') -Value 'clean'
+                Invoke-ThrowawayGit $repo @('add', 'shared')
+                Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Shared')
+                Add-ThrowawaySymlink $repo 'shared' '../clients/woodgrove-bank/profile.json'
+                @(& git -C $repo diff --cached --name-status) | Should -Match '^T\s+shared$' -Because 'git takes it for a change of type, the case under test'
+                $repo
+            }
+        }
+
+        It 'refuses a staged symlink that became a file holding a token' {
+            $repo = Initialize-SymlinkToFileRepo 'type-staged-file'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'link:2\s+\[GitHub token\]'
+        }
+
+        It 'refuses a staged file that became a symlink whose target names a customer, without printing it' {
+            $repo = Initialize-FileToSymlinkRepo 'type-staged-link'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'shared:1\s+\[company information \(local deny list\)\]'
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'refuses a commit about to be pushed in which a symlink became a file holding a token' {
+            $repo = Initialize-SymlinkToFileRepo 'type-outgoing-file'
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Now a file')
+            $hits = @(Get-OutgoingFinding $repo)
+            @($hits | Where-Object { $_.Path -like '* link' -and $_.Line -eq 2 -and $_.Rule -eq 'GitHub token' }).Count | Should -Be 1
+        }
+
+        It 'refuses a commit about to be pushed in which a file became a symlink whose target names a customer' {
+            $repo = Initialize-FileToSymlinkRepo 'type-outgoing-link'
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Now a link')
+            $hits = @(Get-OutgoingFinding $repo)
+            @($hits | Where-Object { $_.Path -like '* shared' -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1
+            ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
+        }
+    }
+
+    Context 'a .gitattributes entry that changes how git shows a file' {
+        It 'reads a file checked out in UTF-16 by working-tree-encoding as the UTF-8 git holds, before a commit and before a push' {
+            $repo = Initialize-ThrowawayRepo 'attr-encoding'
+            Set-Content -LiteralPath (Join-Path $repo '.gitattributes') -Value '*.csv working-tree-encoding=UTF-16LE-BOM'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'tokens.csv'), (ConvertTo-EncodedByte -Encoding ([System.Text.UnicodeEncoding]::new($false, $true)) -Text "Name,Token`ndana,$script:FakeToken`n"))
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Push-Location -LiteralPath $repo
+            try { $held = Get-PostureGitBlob -Object ':tokens.csv' } finally { Pop-Location }
+            $held[0] | Should -Be ([byte][char]'N') -Because 'git holds the file in UTF-8 and checks it out in UTF-16, the case under test'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tokens\.csv:2\s+\[GitHub token\]'
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Export')
+            @(Get-OutgoingFinding $repo | Where-Object { $_.Path -like '* tokens.csv' -and $_.Line -eq 2 -and $_.Rule -eq 'GitHub token' }).Count | Should -Be 1
+        }
+
+        It 'reads a text file marked -diff, which git shows no lines for, whole before a push' {
+            $repo = Initialize-ThrowawayRepo 'attr-nodiff'
+            Set-Content -LiteralPath (Join-Path $repo '.gitattributes') -Value '*.dat -diff'
+            Set-Content -LiteralPath (Join-Path $repo 'tokens.dat') -Value @('Name,Token', "dana,$script:FakeToken")
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Export')
+            @(& git -C $repo show --format= --numstat HEAD) | Should -Contain "-`t-`ttokens.dat" -Because 'git takes it for binary, the case under test'
+            @(Get-OutgoingFinding $repo | Where-Object { $_.Path -like '* tokens.dat' -and $_.Line -eq 2 -and $_.Rule -eq 'GitHub token' }).Count | Should -Be 1
+        }
+
+        It 'reads a file by what git holds, not by what a diff driver''s textconv shows of it, before a push' {
+            $repo = Initialize-ThrowawayRepo 'attr-textconv'
+            Set-Content -LiteralPath (Join-Path $repo '.gitattributes') -Value '*.txt diff=hide'
+            # A conversion that shows nothing, as one for images or documents shows something else than the bytes.
+            Invoke-ThrowawayGit $repo @('config', 'diff.hide.textconv', 'true')
+            Set-Content -LiteralPath (Join-Path $repo 'tokens.txt') -Value @('Name,Token', "dana,$script:FakeToken")
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Export')
+            ((& git -C $repo show --format= --unified=0 HEAD) -join "`n") | Should -Not -Match 'ghp_' -Because 'the conversion hides the file from git show, the case under test'
+            @(Get-OutgoingFinding $repo | Where-Object { $_.Path -like '* tokens.txt' -and $_.Line -eq 2 -and $_.Rule -eq 'GitHub token' }).Count | Should -Be 1
+        }
+    }
+
+    Context 'annotated tags (pre-push)' {
+        BeforeAll {
+            # A repository whose branch is already on the remote, as a remote-tracking ref says, so that a tag on it
+            # publishes no commit of its own.
+            function Initialize-PushedRepo {
+                param([Parameter(Mandatory)] [string] $Name)
+                $repo = Initialize-ThrowawayRepo $Name
+                Invoke-ThrowawayGit $repo @('update-ref', 'refs/remotes/origin/main', 'HEAD')
+                $repo
+            }
+            # The scan pre-push runs for a new ref: the range it builds and the object the ref points to.
+            function Invoke-TagPushScan {
+                param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Tag)
+                $script:TagObject = (& git -C $Repo rev-parse "refs/tags/$Tag").Trim()
+                @(& git -C $Repo rev-list $script:TagObject --not --remotes) | Should -BeNullOrEmpty -Because 'the tag publishes no commit, the case under test'
+                Invoke-HookScan $Repo { Invoke-PostureOutgoingScan -Range "$script:TagObject --not --remotes" -PushedObject $script:TagObject }
+            }
+        }
+
+        It 'scans the message of a tag that points at a commit already on the remote' {
+            $repo = Initialize-PushedRepo 'tag-message'
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '-m', "Release`n`ntoken $script:FakeToken")
+            $r = Invoke-TagPushScan $repo 'v1.0.0'
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tag message:3\s+\[GitHub token\]'
+        }
+
+        It 'scans a message line that starts with #, as the tag carries it' {
+            $repo = Initialize-PushedRepo 'tag-hash-line'
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '--cleanup=verbatim', '-m', "Release`n# token $script:FakeToken")
+            $r = Invoke-TagPushScan $repo 'v1.0.0'
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tag message:2\s+\[GitHub token\]'
+        }
+
+        It 'scans past a line that looks like the start of a signature, in a tag that is not signed' {
+            $repo = Initialize-PushedRepo 'tag-fake-signature'
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '-m', "Release`n-----BEGIN PGP SIGNATURE-----`ntoken $script:FakeToken")
+            $r = Invoke-TagPushScan $repo 'v1.0.0'
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tag message:3\s+\[GitHub token\]'
+        }
+
+        It 'holds the tag''s name, its tagger and its message to the deny list, without printing them' {
+            $repo = Initialize-PushedRepo 'tag-deny'
+            Invoke-ThrowawayGit $repo @('-c', 'user.name=Dana', '-c', "user.email=$script:Address", 'tag', '-a', 'woodgrove-bank-v1', '-m', 'Built for Woodgrove Bank')
+            $object = (& git -C $repo rev-parse 'refs/tags/woodgrove-bank-v1').Trim()
+            Push-Location -LiteralPath $repo
+            try { $hits = @(Test-PostureOutgoingTag -Object $object -Deny $script:MadeUpDeny) } finally { Pop-Location }
+            foreach ($what in 'tag name', 'tagger', 'tag message') {
+                @($hits | Where-Object { $_.Path -like "* $what" -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1 -Because "the $what is published with the tag"
+            }
+            ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'refuses a tagger whose name carries the allow marker, since the marker is for fixture lines' {
+            $repo = Initialize-PushedRepo 'tag-tagger-marker'
+            Invoke-ThrowawayGit $repo @('-c', 'user.name=Dana posture:allow-secret', '-c', ('user.email=dana@northwind' + '-traders.com'), 'tag', '-a', 'v1.0.0', '-m', 'Release')   # posture:allow-secret
+            $r = Invoke-TagPushScan $repo 'v1.0.0'
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tagger:1\s+\[mail domain not on the allow list\]'
+        }
+
+        It 'scans every tag in a chain, a clean tag on a tag that carries a token' {
+            $repo = Initialize-PushedRepo 'tag-chain'
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'inner', '-m', "token $script:FakeToken")
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'outer', 'inner', '-m', 'Clean')
+            $r = Invoke-TagPushScan $repo 'outer'
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'tag message:1\s+\[GitHub token\]'
+        }
+
+        It 'passes a clean annotated tag and a lightweight one' {
+            $repo = Initialize-PushedRepo 'tag-clean'
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '-m', 'Release 1.0.0')
+            Invoke-ThrowawayGit $repo @('tag', 'v1.0.1')
+            (Invoke-TagPushScan $repo 'v1.0.0').Code | Should -Be 0
+            (Invoke-TagPushScan $repo 'v1.0.1').Code | Should -Be 0
+        }
+
+        It 'is handed the object of every ref by the pre-push hook, so a tag pushed alone is scanned' -Skip:(-not (Get-Command sh -ErrorAction SilentlyContinue)) {
+            $repo = Initialize-PushedRepo 'tag-hook'
+            # The hook and the scanner as a clone has them. The scan runs in a process of its own, and only that
+            # process is given a home folder with nothing in it, so it builds no deny list from this machine; this
+            # session's home folder is never changed (tests/HomeRoot.Tests.ps1). TENANTKEEP_SKIP_PREPUSH stops the
+            # hook after the scan: the analyzer and the tests are this repository's, not the throwaway one's.
+            $hooks = New-Item -ItemType Directory -Path (Join-Path $repo '.githooks')
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' '.githooks' 'pre-push'), (Join-Path $PSScriptRoot '..' '.githooks' 'Test-StagedSecrets.ps1') -Destination $hooks
+            $emptyHome = (New-Item -ItemType Directory -Path (Join-Path $TestDrive 'tag-hook-home')).FullName
+            Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '-m', "token $script:FakeToken")
+            Invoke-ThrowawayGit $repo @('tag', 'v1.0.1')
+            $zero = '0' * 40
+            $inChild = 'HOME="$1" USERPROFILE="$1" TENANTKEEP_SKIP_PREPUSH=1 exec sh ./.githooks/pre-push origin https://example.invalid/repo.git'
+            Push-Location -LiteralPath $repo
+            try {
+                $results = foreach ($tag in 'v1.0.0', 'v1.0.1') {
+                    $object = (& git rev-parse "refs/tags/$tag").Trim()
+                    $printed = ("refs/tags/$tag $object refs/tags/$tag $zero" | & sh -c $inChild sh $emptyHome 2>&1) -join "`n"
+                    [pscustomobject]@{ Tag = $tag; Code = $LASTEXITCODE; Printed = $printed }
+                }
+            }
+            finally { Pop-Location }
+            $results[0].Code | Should -Be 1
+            $results[0].Printed | Should -Match 'tag message:1\s+\[GitHub token\]'
+            $results[1].Code | Should -Be 0 -Because "a lightweight tag on a commit already on the remote publishes nothing: $($results[1].Printed)"
+        }
+    }
+
+    Context 'the identity carries no allow marker' {
+        It 'refuses an author whose name carries the marker, in commit-msg' {
+            $repo = Initialize-ThrowawayRepo 'identity-marker-msg'
+            Invoke-ThrowawayGit $repo @('config', 'user.name', 'Dana posture:allow-secret')
+            Invoke-ThrowawayGit $repo @('config', 'user.email', ('dana@northwind' + '-traders.com'))   # posture:allow-secret
+            $script:MarkerMessage = Join-Path $TestDrive 'MARKER_MSG'
+            Set-Content -LiteralPath $script:MarkerMessage -Value 'An ordinary message'
+            $r = Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $script:MarkerMessage }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'commit author:1\s+\[mail domain not on the allow list\]'
+        }
+
+        It 'refuses an author whose name carries the marker, before a push' {
+            $repo = Initialize-ThrowawayRepo 'identity-marker-push'
+            Set-Content -LiteralPath (Join-Path $repo 'b.txt') -Value 'more'
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('-c', 'user.name=Dana posture:allow-secret', '-c', ('user.email=dana@northwind' + '-traders.com'), 'commit', '--quiet', '-m', 'Second')   # posture:allow-secret
+            Push-Location -LiteralPath $repo
+            try { $hits = @(Test-PostureOutgoingCommit -Range 'HEAD~1..HEAD' -Deny $null) } finally { Pop-Location }
+            @($hits | Where-Object { $_.Path -like '* author' -and $_.Rule -eq 'mail domain not on the allow list' }).Count | Should -Be 1
+            @($hits | Where-Object { $_.Path -like '* committer' -and $_.Rule -eq 'mail domain not on the allow list' }).Count | Should -Be 1
+        }
+    }
+}
+
+Describe 'What the guard says to do about a finding' {
+    It 'offers the allow marker only for a finding the marker lets through: <Why>' -ForEach @(
+        @{ Why = 'a line of a file'; Finding = @{ Path = 'tests/x.ps1'; Line = 3; Rule = 'GitHub token'; Text = 'x' }; Offered = $true }
+        @{ Why = 'a line of a commit message'; Finding = @{ Path = 'abc1234 message'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }; Offered = $true }
+        @{ Why = 'not for a file name rule'; Finding = @{ Path = 'signing.pfx'; Line = 0; Rule = 'certificate or key file'; Text = '(file name)' }; Offered = $false }
+        @{ Why = 'not for an author'; Finding = @{ Path = 'commit author'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }; Offered = $false }
+        @{ Why = 'not for a committer before a push'; Finding = @{ Path = 'abc1234 committer'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }; Offered = $false }
+        @{ Why = 'not for a tagger'; Finding = @{ Path = 'abc1234 tagger'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }; Offered = $false }
+        @{ Why = 'not for a tag name'; Finding = @{ Path = 'abc1234 tag name'; Line = 1; Rule = 'tenant name not on the allow list'; Text = 'x' }; Offered = $false }
+        @{ Why = 'not for the deny list'; Finding = @{ Path = 'docs/x.md'; Line = 2; Rule = 'company information (local deny list)'; Text = '(text withheld)' }; Offered = $false }
+    ) {
+        $printed = (@(Write-PostureScanFinding -Hook 'pre-commit' -What 'test' -Finding @([pscustomobject]$Finding) 6>&1) | ForEach-Object { "$_" }) -join "`n"
+        if ($Offered) { $printed | Should -Match 'posture:allow-secret' } else { $printed | Should -Not -Match 'posture:allow-secret' }
+    }
+
+    It 'says where a tagger comes from' {
+        $printed = (@(Write-PostureScanFinding -Hook 'pre-push' -What 'test' -Finding @([pscustomobject]@{ Path = 'abc1234 tagger'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }) 6>&1) | ForEach-Object { "$_" }) -join "`n"
+        $printed | Should -Match 'tagger comes from'
     }
 }

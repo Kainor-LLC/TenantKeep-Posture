@@ -1,0 +1,17 @@
+{
+  "item": "21840",
+  "breaks": "Passkeys are on and their attestation is not enforced.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Fido2"
+        },
+        "isAttestationEnforced"
+      ],
+      "set": false
+    }
+  ]
+}

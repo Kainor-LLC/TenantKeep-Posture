@@ -1,0 +1,14 @@
+{
+  "item": "21954",
+  "breaks": "People may read the BitLocker recovery keys of the devices they own.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToReadBitlockerKeysForOwnedDevice"
+      ],
+      "set": true
+    }
+  ]
+}

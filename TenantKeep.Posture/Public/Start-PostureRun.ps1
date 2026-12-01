@@ -58,7 +58,9 @@ function Start-PostureRun {
         Which collectors to run. Default: all of them.
     .PARAMETER Folder
         Collect into this existing run folder instead of a new one, keeping what is already there. Resume-PostureRun
-        uses it to collect only what failed; the Conditional Access snapshot is not taken again when the folder has one.
+        uses it to collect only what failed. The Conditional Access snapshot is not taken again when the folder has a
+        whole one; it is taken again when it has a file missing, was read in part, or did not finish, even when no
+        collector is named (-Collector @()).
     .PARAMETER DeviceCode
         Sign in with a device code instead of a browser window.
     .PARAMETER NoBrowser
@@ -242,8 +244,9 @@ function Start-PostureRun {
     }
     if ($main.Count -eq 0 -and -not $into) { $main = @('Entra') }
     # Into an existing run, the Conditional Access snapshot is kept when it is whole. One with a file missing (a read
-    # that failed writes none) is taken again: the CA checks and the report tell the admin to collect it again.
-    $caDone = [bool]($into -and @('policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata' | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $into).evidence "$_.json")) }).Count -eq 0)
+    # that failed writes none), one the journal says was read in part (a group's members unread) and one the process
+    # stopped in are taken again: the CA checks and the report tell the admin to collect it again.
+    $caDone = [bool]($into -and (Get-PostureCaSnapshotState -Folder $into) -eq 'done')
     # The SharePoint admin read has its own app, granted to named admins only. Graph says first whether this admin
     # holds it, so a tenant that never set it up sees no second browser window; the SharePoint checks then use what
     # Graph returns (the Entra collector reads it).
@@ -302,7 +305,7 @@ function Start-PostureRun {
         $runAs = [ordered]@{ account = [string]$session.account; roles = @($heldRoles); checkedUtc = [datetime]::UtcNow.ToString('o'); coverage = @($coverage | ForEach-Object { [ordered]@{ collector = $_.Collector; status = $_.Status; detail = $_.Detail } }) }
         Write-PostureRunPlan -Folder $runLayout.root -TenantId ([string]$session.tenantId) -Client $Client -Collector (@($main) + @($localPlan) + @($child)) -Skipped $skipped -RunAs $runAs -Resume:([bool]$into) -Confirm:$false
         $estimates = Get-PostureRunEstimate -OutRoot $OutRoot -TenantId ([string]$session.tenantId)
-        $phases = @(@($(if (-not $caDone -and ($main.Count -gt 0 -or -not $into)) { 'ConditionalAccess' })) + $main + @($localPlan) + @($(if ($child.Count -gt 0) { 'Second' })) + @($(if (-not $SkipReport) { 'Report' })) | Where-Object { $_ })
+        $phases = @(@($(if (-not $caDone) { 'ConditionalAccess' })) + $main + @($localPlan) + @($(if ($child.Count -gt 0) { 'Second' })) + @($(if (-not $SkipReport) { 'Report' })) | Where-Object { $_ })
         $childFile = $(if ($child.Count -gt 0) { Join-Path $runLayout.logs '.progress-child.json' } else { $null })
         Start-PostureProgress -Phase $phases -Estimate $estimates -ChildFile $childFile -Activity "TenantKeep Posture: $(if ($session.tenantDisplayName) { $session.tenantDisplayName } else { $session.tenantId })" -Confirm:$false
 
@@ -341,7 +344,9 @@ function Start-PostureRun {
 
         # 4. Graph-based collectors and Azure in this process, then SharePoint and Teams (PnP.PowerShell loads an
         # older Microsoft.Graph.Core, so it comes after every Graph read).
-        if ($main.Count -gt 0) { $null = Invoke-PostureCollection -OutputFolder $folder -Collector $main -SkipCaSnapshot:$caDone -SignInDays $SignInDays -FullPerUserMfa:$FullPerUserMfa -PassThru @profileParam }
+        # Into an existing run with no Graph collector named (Resume-PostureRun when the snapshot is all that is
+        # left, or Exchange alone), the snapshot is still taken when it is not whole.
+        if ($main.Count -gt 0 -or -not $caDone) { $null = Invoke-PostureCollection -OutputFolder $folder -Collector $main -SkipCaSnapshot:$caDone -SignInDays $SignInDays -FullPerUserMfa:$FullPerUserMfa -PassThru @profileParam }
         $local = [System.Collections.Generic.List[string]]::new()
         foreach ($svc in $localPlan) {
             try { Connect-PostureService -Name $svc.ToLowerInvariant(); $local.Add($svc) }
@@ -457,8 +462,12 @@ function Start-PostureRun {
         # Only when collecting again can change something: a licence the tenant does not have, or a read Microsoft
         # does not give this sign-in, says the same the second time.
         if (@($failures | Where-Object { [string]$_['cause'] -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) {
+            # The client's name is the shorter command, and only right when it finds this very run: Resume-PostureRun
+            # -Client looks for the newest run under the client's own output root, so a run made under another
+            # -OutRoot, or one that is not the newest, is named by its folder.
             $defaultClients = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients'
-            $resume = $(if ((Split-Path $Client -Parent) -eq $defaultClients) { "Resume-PostureRun -Client $(Split-Path $Client -Leaf)" } else { "Resume-PostureRun -Path '$($runLayout.root -replace "'", "''")'" })
+            $byName = (Split-Path $Client -Parent) -eq $defaultClients -and $(try { (Find-PostureLatestRun -Client (Split-Path $Client -Leaf)) -eq $runLayout.root } catch { $false })
+            $resume = $(if ($byName) { "Resume-PostureRun -Client $(Split-Path $Client -Leaf)" } else { "Resume-PostureRun -Path '$($runLayout.root -replace "'", "''")'" })
             Write-Host "  Then collect only what failed, into this run: $resume" -ForegroundColor Cyan
         }
         elseif (@($failures | Where-Object { Test-PostureTeamsSignInOffer -Failure $_ }).Count -gt 0) { Write-Host '  None of these is fixed by collecting again the same way. A step that can be read another way says how, above.' }

@@ -294,9 +294,14 @@ work landed on main.
   the Purview Suite are offered on Office 365 E3 only beside Enterprise Mobility + Security E3, never on Office 365
   E3 alone. Agent 365 is offered only on Microsoft 365 E5, Business Premium, or the Defender Suite and Purview Suite
   together, the prerequisite Microsoft announced for it in July 2026 (verify: two of Microsoft's pages say otherwise).
-  The suites sold without Teams (Microsoft 365 E3, E5 and Business Premium, Office 365 E3 and E5, with their EEA
-  versions) are recognised: a tenant on one gets the E3, E5 or Business Premium licence token, is told what to add
-  to its own suite, and is the only kind of tenant offered a move to another suite without Teams. The 300-seat
+  The suites sold without Teams are recognised: Microsoft 365 E3, E5 and Business Premium and Office 365 E3, each in
+  its worldwide and its EEA version, and Office 365 E5 in its EEA version only (verify whether Microsoft's licensing
+  list has a worldwide one). A tenant on one gets the E3, E5 or Business Premium licence token, is told what to add
+  to its own suite, and is the only kind of tenant offered a move to another suite without Teams, and then only to
+  one of its own region: the EEA and worldwide versions of a suite are one product, so a tenant on an EEA suite is
+  never offered a worldwide suite without Teams, or the reverse (verify that Microsoft sells each version only in
+  its own region). The note a licence carries in the data for whoever keeps it is no longer printed beside the
+  licence in the report, its page data or findings.json; the report used to show it after "verify:". The 300-seat
   limit is written down as one limit across Microsoft's Business plans together. The Copilot Studio trial carries
   its new name in the seat count, and Communications Credits, which come with a purchase of credits, are no longer
   left out of it. In the data, a base an add-on needs can now be two licences together, which both advisors read.
@@ -386,6 +391,86 @@ work landed on main.
   with the subscriptions not read whole it has no answer, whatever the profile says its licences came from. CA-033 has no answer when the eligible role assignments may
   be incomplete (PIM refused, a summary that does not say it read PIM, or the list read in part), unless a policy
   leaves in a sync account that was read.
+- `Initialize-PostureClient -TenantId` takes a domain with a licence, and a failed step's message no longer keeps
+  part of the home folder (2026-11-29). With a licence, a domain such as contoso.onmicrosoft.com was compared with the tenant id
+  the licence names and refused; now it is matched to the id through the session's sign-in where there is one
+  (nothing is asked of Microsoft), and otherwise the folder is for the licence's tenant, with a warning. A folder
+  whose profile names the tenant by id is no longer refused for its domain, and the profile records a tenant id
+  only, never a domain, since Start-PostureRun compares it with the id it signs in to. A failed step's message is
+  cut at 600 characters, and a cut inside the home folder, or just after it, left a path the report could not write
+  as `~`, naming the operator's account in errors.txt, Run Health and the blocks for support; the cut now moves to
+  where the home folder starts.
+- The Markdown files show the tenant's text as text (2026-11-29). A policy, group or display name holding Markdown
+  became a link, an image, struck-through text or code when report.md, ca-document.md or ca-changes.md was opened in
+  a viewer that renders Markdown, and an image there is fetched from someone else's site as soon as the file is
+  opened. All three now write every value through one encoder, which escapes Markdown's own characters, writes <, >
+  and & as entities and keeps a bare address from becoming a link; the Learn and portal links the module writes stay
+  links. ca-document.md and ca-changes.md had escaped nothing but the table separator: a deleted group, written
+  `<deleted group ...>`, vanished as a tag in viewers that pass HTML through, and the snapshot folder was shown with
+  the operator's home folder in it, which is now `~`. What each file says is unchanged.
+- A scheduled run says what it did with the Conditional Access snapshot (2026-11-29). The run's journal recorded the
+  snapshot as finished whatever it read, so a posture job that carried on in a run never took again a snapshot whose
+  policies read failed or that was read in part; it is now finished only when it was read whole, and the posture
+  runbook no longer keeps a snapshot because policies.json is there. The snapshot's steps and failures are recorded
+  under its own name, ConditionalAccess, where they had none, or the name of the collector an earlier collection in
+  the same session ran last. The nightly cycle no longer stops on the first run with `-KeepRuns`, when it finds a
+  single run. With `-FailOnRiskRelevantChange` a night that could not read the policies, or whose snapshot could not
+  start because the sign-in failed, still fails the job, now with "Nothing was read tonight" and never as a
+  risk-relevant change; the Automation runbook says the same. A night that read the policies and found no change
+  ends normally, as before.
+- Run Health no longer says a run stopped because its Conditional Access snapshot was read in part, and the command
+  it offers for that works (2026-11-29). A snapshot that ran to its end with a read refused, a group's members say,
+  was listed with the domains whose process stopped, and its checks were said to be not evaluated when they were;
+  its failed reads are now listed with the other failures. `Resume-PostureRun` takes the snapshot again when one of
+  them can be fixed by a second attempt, or when the process stopped in it, with no other domain collected, where it
+  answered "Nothing to collect again". Start-PostureRun into an existing run takes a snapshot again whenever its
+  journal says it was read in part, not only when a file is missing. In the nightly cycle, a snapshot that stopped
+  part way now says it did not finish, not that it did not start, and starts with "Nothing was read tonight" only
+  when the policies were not read. A sign-in to Graph that fails in the Automation runbook, or in the GitHub
+  Action's sign-in step, fails the job with "Nothing was read tonight: the sign-in to Microsoft Graph failed" and
+  the sign-in's own error in brackets, where it failed with that error alone.
+- The GitHub Action sample runs `actions/checkout` at a pinned commit, v7.0.1, the one this repository's workflows
+  run, where it took whatever the v4 tag pointed to (2026-11-29). A test holds the sample to the same pinning as the
+  workflows. The commit guards close six more ways past them, and nothing they refused before passes now. A file
+  in UTF-16 without a byte order mark, or in UTF-32, is read as text instead of being passed over as binary. A file
+  that changed type, a symlink that became a file or the reverse, is scanned; a symlink is read as the path it
+  points to. Before a push, an annotated tag's name, tagger and message are scanned, also when its commit is already
+  on the remote; a commit or tag message is scanned whole, a line that starts with # too; and a file is read as git
+  holds it, not through a diff driver's conversion. An author, committer or tagger whose name carries the allow
+  marker is no longer let through by it, and the guard offers the marker only for a finding it would let through.
+- A Microsoft Zero Trust Assessment test counts as covered only when no tenant fails it and passes the checks filed
+  under it (2026-11-29). Each of the 202 tests a check named was read against release 3.1.0, a result Microsoft
+  reports as Investigate not counted as a fail. Eleven are placeholders that Microsoft always skips, two never fail
+  (they report Investigate instead), and 119 ask for more than their check judges; each is now not covered, with a
+  note saying what the check judges and what the test asks. The 37 placeholders and the four tests that never fail
+  are filed as judging nothing. The notes on the tests no check covers say what each test reads and, where TenantKeep
+  collects it, in which file; a test holds every file a note calls collected to a name a collector or the
+  Conditional Access snapshot writes. 39 of the 70 still covered are broken on purpose in the demo tenant's evidence
+  under `tests/Fixtures/reference-violations/zero-trust-assessment/`; the other 31, the Azure, Global Secure Access,
+  Defender for Identity and Workload ID ones the demo has no evidence for, are on a written list in the test until
+  each has one. No check judges anything differently, and the list of test ids read from the release is unchanged.
+- The SharePoint chart of sites by sharing level no longer says "0 site(s) allow Anyone links" when the sites'
+  sharing level was not read (2026-11-29). After `Get-SpoBaseline.ps1 -SkipSiteDetails` it says the number is not
+  known, and when some sites could not be read it gives the count as a floor and says how many were not read; the
+  label grid says those sites are left out. RUN-ME.txt for the SharePoint collector now says the default order (the
+  site list, then each site on its own) before the two switches, with a line for what each leaves out.
+- The DLP rules table (`pv-02-dlp-rules.csv`) shows each rule's sensitive information types as names and ids, and
+  PV-014 reads a type an advanced rule lists straight under its condition (2026-11-29). The CSV column held a .NET
+  type name; the JSON PV-014 reads is unchanged. An advanced rule's types were read only from inside a group, so a
+  type listed without one was missed and PV-014 could fail a rule that blocks it (verify which shapes Microsoft
+  sends). The note for MS.TEAMS.5.1 now says it is out of scope until the publisher decides between ScubaGear's
+  reading and CISA's instructions.
+- Four things the first live run of the night showed (2026-11-29). ID-003 no longer has no answer on a cloud-only
+  tenant: when an administrator's role rows do not say whether the account is synced (Graph sends
+  `onPremisesSyncEnabled` only when asked for by name, and the role assignments do not ask), the answer comes from
+  the administrator's row in `06-users-admins`, whose users read does ask; a flag Graph sent empty still reads as not
+  synced, and one sent nowhere still has no answer. The Intune compliance defaults (DEV-017) are read from
+  `deviceManagement` as a whole on v1.0, since asked with `$select=settings` the tenant sent no settings (verify that
+  the whole object carries them); when Microsoft sends none, DEV-017 says so. AU-004 says when Microsoft returned no
+  migration state for the authentication methods policy, instead of suggesting the run is old, and its remediation
+  says the legacy policies stopped managing methods on 30 September 2025. After a run under another `-OutRoot`, the
+  console prints `Resume-PostureRun -Path '<run folder>'`, since `-Client` looks only under the client's own root and
+  threw "No run to resume".
 
 ## 0.4.0-alpha (2026-11-24)
 

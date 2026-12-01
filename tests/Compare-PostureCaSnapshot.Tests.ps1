@@ -54,7 +54,7 @@ Describe 'Compare-PostureCaSnapshot' {
         }
 
         It 'lists added and removed policies with their summaries' {
-            $script:Md | Should -Match '\| CA-009-Users-Require MFA for admin portals \| Enabled \| Require MFA for all users, members of <deleted group [0-9-]+>, Microsoft admin portals'
+            $script:Md | Should -Match '\| CA-009-Users-Require MFA for admin portals \| Enabled \| Require MFA for all users, members of &lt;deleted group [0-9-]+&gt;, Microsoft admin portals' -Because 'the angle brackets are written as entities, so no viewer reads them as a tag'
             $script:Md | Should -Match '\| Sign-in risk: require MFA \(report-only pilot\) \| Report-only \| Report-only: Require MFA'
         }
 
@@ -78,6 +78,67 @@ Describe 'Compare-PostureCaSnapshot' {
             ([regex]::Matches($script:Html, '<table class="risk">')).Count | Should -Be 1
             $script:Html | Should -Match '<td class="before">BreakGlass-01; BreakGlass-02</td><td class="after">BreakGlass-01</td>'
             $script:Html | Should -Match '<td class="before">compliantDevice</td><td class="after">mfa</td>'
+        }
+    }
+
+    Context 'Markdown in the tenant''s names, and snapshots under the home folder' {
+        # A policy name and a group name are the tenant's text. Rendered through Markdig, the renderer PowerShell
+        # carries (ConvertFrom-Markdown), which makes links, images, struck-through text and code of them when they
+        # are not escaped. Both snapshots sit under a made-up home folder, which the file names as ~.
+        BeforeAll {
+            $script:HostileName = 'Pwn [click](https://evil.example/a) ![t](https://tracker.example/p.png) <https://auto.example/b> https://bare.example/c www.wwwbare.example ~~struck~~ `tick` **loud** \[x]'
+            $script:FakeHome = Join-Path $script:Root 'operator'
+            $before = Join-Path $script:FakeHome 'snaps' 'before'
+            $after = Join-Path $script:FakeHome 'snaps' 'after'
+            New-Item -ItemType Directory -Path (Split-Path $before) -Force | Out-Null
+            Copy-Item -Path $script:Fx.Before -Destination $before -Recurse
+            Copy-Item -Path $script:Fx.After -Destination $after -Recurse
+            # The added policy (p-009) gets the name, and so does a group whose membership drifted: both reach tables.
+            $policiesPath = Join-Path $after 'policies.json'
+            $policies = @(Get-Content -Raw -LiteralPath $policiesPath | ConvertFrom-Json -AsHashtable -Depth 30)
+            @($policies | Where-Object { $_['id'] -eq 'p-009' })[0]['displayName'] = $script:HostileName
+            ConvertTo-Json -InputObject $policies -Depth 30 | Set-Content -LiteralPath $policiesPath
+            foreach ($dir in $before, $after) {
+                $namesPath = Join-Path $dir 'resolved-names.json'
+                $names = Get-Content -Raw -LiteralPath $namesPath | ConvertFrom-Json -AsHashtable -Depth 30
+                $names['22222222-2222-2222-2222-222222222202']['displayName'] = "Group $($script:HostileName)"
+                ConvertTo-Json -InputObject $names -Depth 30 | Set-Content -LiteralPath $namesPath
+            }
+            Mock Get-PostureHomeRoot -ModuleName TenantKeep.Posture { $script:FakeHome }
+            $script:HostileResult = Compare-PostureCaSnapshot -Before $before -After $after -OutputPath (Join-Path $script:Root 'hostile') -Format Markdown -PassThru -WarningAction SilentlyContinue
+            $script:HostileMd = Get-Content -Raw -LiteralPath $script:HostileResult.Files[0]
+            $script:HostileHtml = (ConvertFrom-Markdown -InputObject $script:HostileMd).Html
+        }
+
+        It 'finds the same changes as with the plain names' {
+            $script:HostileResult.RiskRelevantCount | Should -Be $script:R.RiskRelevantCount
+            foreach ($k in 'added', 'removed', 'renamed', 'stateChanged', 'modified', 'scope') { $script:HostileResult.Counts[$k] | Should -Be $script:R.Counts[$k] -Because "the $k count" }
+        }
+
+        It 'makes no link, image, struck-through text or code out of the names' {
+            ([regex]::Matches($script:HostileHtml, '<img')).Count | Should -Be 0 -Because 'an image would be fetched when the file is opened'
+            ([regex]::Matches($script:HostileHtml, '<del>')).Count | Should -Be 0
+            ([regex]::Matches($script:HostileHtml, '<strong>loud')).Count | Should -Be 0
+            ([regex]::Matches($script:HostileHtml, '<code>tick')).Count | Should -Be 0
+            ([regex]::Matches($script:HostileHtml, '<a href=')).Count | Should -Be 0 -Because 'this file writes no link of its own'
+        }
+
+        It 'shows the names as the text they are, in the added policies and the scope drift' {
+            $shown = [regex]::Escape([System.Net.WebUtility]::HtmlEncode($script:HostileName))
+            $script:HostileHtml | Should -Match "<td>$shown</td>\s*<td>Enabled</td>" -Because 'the added policy'
+            $script:HostileHtml | Should -Match "<td>Group $shown</td>\s*<td>341</td>" -Because 'the group that grew'
+        }
+
+        It 'writes a reference to a deleted object as text, not as a tag' {
+            $script:HostileMd | Should -Not -Match '<deleted'
+            $script:HostileMd | Should -Match '&lt;deleted group [0-9a-f-]+&gt;'
+        }
+
+        It 'shows both snapshot folders as ~, not the home folder' {
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $script:HostileMd | Should -Not -Match ([regex]::Escape($script:FakeHome))
+            $script:HostileHtml | Should -Match ('<td>Before snapshot</td>\s*<td>' + [regex]::Escape("~$($sep)snaps$($sep)before") + '</td>')
+            $script:HostileHtml | Should -Match ('<td>After snapshot</td>\s*<td>' + [regex]::Escape("~$($sep)snaps$($sep)after") + '</td>')
         }
     }
 

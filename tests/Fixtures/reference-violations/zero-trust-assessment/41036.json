@@ -1,0 +1,22 @@
+{
+  "item": "41036",
+  "breaks": "The last attack simulation finished more than a year ago.",
+  "edits": [
+    {
+      "file": "evidence/exo-11-attack-simulations.json",
+      "path": [
+        0,
+        "LaunchDateTime"
+      ],
+      "set": "2025-06-02T09:00:00Z"
+    },
+    {
+      "file": "evidence/exo-11-attack-simulations.json",
+      "path": [
+        0,
+        "CompletionDateTime"
+      ],
+      "set": "2025-06-16T09:00:00Z"
+    }
+  ]
+}

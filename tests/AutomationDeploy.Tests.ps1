@@ -251,6 +251,9 @@ Describe 'posture-runbook.ps1 carries on in a run an earlier job began' {
         $script:Source | Should -Match 'StepCompleted = \$onStep'
         $script:Source | Should -Match '-StepCompleted \$onStep -SkipFinished:\(\[bool\]\$continue\)'
         $script:Source | Should -Match '\$collectParams\.OutputFolder = \$folder; \$collectParams\.SkipFinished = \$true'
+        # The run's journal says whether the snapshot finished whole; policies.json alone is there after a night
+        # that read the policies and not the named locations, and such a snapshot is taken again.
+        $script:Source | Should -Not -Match 'SkipCaSnapshot = \$true' -Because '-SkipFinished takes an unfinished snapshot again'
         $script:Source | Should -Match 'Get-ChildItem -Path \$folder -File -Recurse' -Because 'the report points to affected/<check>.csv'
         $script:Source | Should -Not -Match 'Remove-Item[^\n]*\$postureContainer' -Because 'a run in the container is only ever pruned by the keep-runs rule'
     }

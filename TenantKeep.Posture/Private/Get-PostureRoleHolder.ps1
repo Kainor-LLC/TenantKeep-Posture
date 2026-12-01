@@ -34,9 +34,32 @@ function Get-PostureRoleHolder {
     $ErrorActionPreference = 'Stop'
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
-    # Whether an account is synced from on-premises AD: Graph's onPremisesSyncEnabled is "null if this object has never
-    # been synced from an on-premises directory (default)", so there and null is false. Not there at all is unknown.
+    # Whether an account is synced from on-premises AD. Graph's user resource (read 2026-11-29): onPremisesSyncEnabled
+    # is "true if this user object is currently being synced from an on-premises Active Directory (AD); otherwise the
+    # user isn't being synced", and the group and organization pages say null is "never synced (default)". So there
+    # and null is false. Not there at all is unknown.
     $synced = { param($Row, [string] $Name) if (Test-PostureValuePresent $Row $Name) { (& $v $Row $Name) -eq $true } else { $null } }
+    # The same read on a role row, where not there is not the end of it: the person's row in 06-users-admins answers
+    # instead ($fromUsers, below), and only when that row does not say either is the person unknown. Marked
+    # -AbsentIsAnswer for tests/PropertyContract.Tests.ps1, which names this read.
+    $roleSynced = { param($Row, [string] $Name) if (Test-PostureValuePresent $Row $Name -AbsentIsAnswer) { (& $v $Row $Name) -eq $true } else { $null } }
+    # The same page says the property "requires $select to retrieve", and the role assignments expand their principal
+    # without one, so a person's role rows may not carry it (a cloud-only tenant's had none, 2026-11-29). The users
+    # read asks for it by name and writes each role holder's row to 06-users-admins, whose OnPremisesSyncEnabled is
+    # what Graph returned there (null written as false). That row answers for a person the role rows leave unknown.
+    # A run from before 06-users-admins keeps them unknown: the full user list is not read for this.
+    $fromUsers = {
+        $unknown = @($out.people.get_Values() | Where-Object { $null -eq $_.synced })
+        if ($unknown.Count -eq 0) { return }
+        $users = Read-PostureEvidenceFile -Folder $Folder -Name '06-users-admins'
+        if ($null -eq $users) { return }
+        $byUpn = @{}
+        foreach ($u in @($users | Where-Object { $_ })) { $upn = [string](& $v $u 'UserPrincipalName'); if ($upn) { $byUpn[$upn.ToLowerInvariant()] = $u } }
+        foreach ($person in $unknown) {
+            $key = ([string]$person.upn).ToLowerInvariant()
+            if ($byUpn.ContainsKey($key)) { $person.synced = & $synced $byUpn[$key] 'OnPremisesSyncEnabled' }
+        }
+    }
     $out = @{
         available = $false; source = $null
         people = [ordered]@{}; upns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -76,7 +99,7 @@ function Get-PostureRoleHolder {
         $out.source = 'holders'
         foreach ($h in @(& $rows $holders)) {
             if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType')) { $out.incomplete++; continue }
-            & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $synced $h 'Synced') (& $v $h 'AccountEnabled') @{
+            & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $roleSynced $h 'Synced') (& $v $h 'AccountEnabled') @{
                 role = [string](& $v $h 'Role'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType')
                 groupId = [string](& $v $h 'GroupId'); groupName = [string](& $v $h 'GroupName'); membership = [string](& $v $h 'Membership')
             }
@@ -86,6 +109,7 @@ function Get-PostureRoleHolder {
             @(& $v $summary 'GroupsNotRead' | Where-Object { $_ } | ForEach-Object { & $unread ([string]$_) 'members' }) +
             @(& $v $summary 'EligibleMembersNotRead' | Where-Object { $_ } | ForEach-Object { & $unread ([string]$_) 'eligible' })
         )
+        & $fromUsers
         return $out
     }
 
@@ -95,11 +119,12 @@ function Get-PostureRoleHolder {
         # A row with a sign-in name is a person, whether or not it says so (older rows carry no PrincipalType).
         if ([string](& $v $a 'PrincipalType') -notin 'user', '' -or -not (& $v $a 'PrincipalUpn')) { continue }
         $type = [string](& $v $a 'AssignmentType')
-        & $add ([string](& $v $a 'PrincipalUpn')) ([string](& $v $a 'PrincipalId')) ([string](& $v $a 'PrincipalName')) (& $synced $a 'PrincipalSynced') $null @{
+        & $add ([string](& $v $a 'PrincipalUpn')) ([string](& $v $a 'PrincipalId')) ([string](& $v $a 'PrincipalName')) (& $roleSynced $a 'PrincipalSynced') $null @{
             role = [string](& $v $a 'Role'); held = $(if ($type -eq 'Eligible') { 'Eligible' } else { 'Direct' }); assignmentType = $type; groupId = ''; groupName = ''; membership = ''
         }
     }
     $out.unread = @($held.get_Keys() | Sort-Object | ForEach-Object { & $unread ([string]$_) 'members' })
+    & $fromUsers
     return $out
 }
 

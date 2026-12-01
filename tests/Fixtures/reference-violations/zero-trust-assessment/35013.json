@@ -1,0 +1,14 @@
+{
+  "item": "35013",
+  "breaks": "No label encrypts.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-sensitivity-labels.json",
+      "path": [
+        "*",
+        "EncryptionEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

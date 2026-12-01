@@ -275,7 +275,11 @@ function Get-PostureDevicesFact {
     # DEV-017: a device with no compliance policy counts as noncompliant, so CA-005 cannot be passed by omission.
     $ims = & $load '09-intune-settings'
     if ($null -eq $ims) { & $missing @('DEV-017') '09-intune-settings' }
-    else { $facts.noPolicyMeansNoncompliant = Get-PostureFlag $ims 'SecureByDefault' }
+    else {
+        $facts.noPolicyMeansNoncompliant = Get-PostureFlag $ims 'SecureByDefault'
+        # Not there, or no value: Microsoft's answer carried no settings (the collector leaves out what it did not get).
+        if ($null -eq $facts.noPolicyMeansNoncompliant) { $notEvaluated['DEV-017'] = 'Microsoft sent no Intune compliance settings with the deviceManagement object, so whether a device with no compliance policy counts as compliant is not known. Collect Intune again (Resume-PostureRun -Collector Intune), or check the compliance policy settings in the Intune admin center.' }
+    }
 
     # Endpoint security policies by template family, and LAPS
     $catalog = & $load '09-intune-config-profiles-settings-catalog'

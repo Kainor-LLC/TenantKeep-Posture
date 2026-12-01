@@ -199,5 +199,31 @@ Describe 'Report charts' {
         }
         finally { Remove-Item -LiteralPath $ev -Recurse -Force }
     }
+
+    It 'says how many sites allow Anyone links only when each site''s sharing level was read' {
+        # Get-SpoBaseline -SkipSiteDetails, or a site that could not be read on its own, leaves SharingCapability
+        # empty in spo-sites: the count of Anyone sites is then unknown, or a floor, never a plain 0.
+        $chart = {
+            param([string] $Sites)
+            $ev = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-sharing-$([guid]::NewGuid().ToString('n'))"
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            try {
+                $Sites | Set-Content (Join-Path $ev 'spo-sites.json')
+                InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache; Get-PostureChartData -Evidence $Ev }
+            }
+            finally { Remove-Item -LiteralPath $ev -Recurse -Force }
+        }
+        $read = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "Disabled" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "ExternalUserSharingOnly" } ]'
+        $read.siteSharing.takeaway | Should -Be '0 site(s) allow Anyone links.' -Because 'every site was read and none allows Anyone links'
+
+        $notRead = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "OD", "IsOneDrive": true, "SharingCapability": "ExternalUserAndGuestSharing" } ]'
+        $notRead.siteSharing.takeaway | Should -Not -Match '\b0 site' -Because 'a count of 0 would read as a fact'
+        $notRead.siteSharing.takeaway | Should -Be 'The sharing level of the sites was not read, so how many allow Anyone links is not known.'
+        $notRead.Contains('sensitivityExposure') | Should -BeFalse -Because 'no site has a sharing level to place on the grid'
+
+        $part = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "ExternalUserAndGuestSharing" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" } ]'
+        $part.siteSharing.takeaway | Should -Be 'At least 1 site(s) allow Anyone links; the sharing level of 1 site(s) was not read.'
+        $part.sensitivityExposure.takeaway | Should -Be '0 labelled site(s) allow Anyone links; 1 site(s) carry no label. Sites whose sharing level was not read are left out.'
+    }
 }
 

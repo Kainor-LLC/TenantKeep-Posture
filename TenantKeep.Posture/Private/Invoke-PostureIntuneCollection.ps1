@@ -110,7 +110,12 @@ function Invoke-PostureIntuneCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'Intune tenant settings' -Folder $Folder -Script {
         # Compliance defaults: whether a device with no compliance policy counts as compliant (secureByDefault).
-        $dm = Invoke-PostureGraphRequest -Uri 'deviceManagement?$select=settings' -ApiVersion 'v1.0' -Single
+        # settings (deviceManagementSettings) is a property of the deviceManagement object in Graph's v1.0 schema
+        # ($metadata, read 2026-11-29), and "Get deviceManagement" takes DeviceManagementConfiguration.Read.All or
+        # DeviceManagementServiceConfig.Read.All. The object is read whole: asked with $select=settings, a live tenant
+        # sent no settings at all (2026-11-29), which left DEV-017 with no answer. That the whole object carries
+        # settings on a live tenant is (verify). When it does not, the file says nothing and DEV-017 stays unknown.
+        $dm = Invoke-PostureGraphRequest -Uri 'deviceManagement' -ApiVersion 'v1.0' -Single
         & $saveOne ([ordered]@{ SecureByDefault = (& $given $dm 'settings.secureByDefault'); ComplianceCheckinThresholdDays = (& $given $dm 'settings.deviceComplianceCheckinThresholdDays'); IsScheduledActionEnabled = (& $given $dm 'settings.isScheduledActionEnabled') }) '09-intune-settings'
     } | Out-Null
     Invoke-PostureStep -Label 'Autopilot profiles' -Folder $Folder -Script {

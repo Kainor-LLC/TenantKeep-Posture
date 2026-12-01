@@ -1,0 +1,13 @@
+{
+  "item": "21842",
+  "breaks": "Administrators may reset their own password by self-service.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "allowedToUseSSPR"
+      ],
+      "set": true
+    }
+  ]
+}

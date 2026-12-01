@@ -53,6 +53,28 @@ function Get-CaResultNotRead {
     @($Result.NotRead | Where-Object { $_ } | ForEach-Object { [string]$_ })
 }
 
+function Get-CaNotReadMessage {
+    <#
+    .SYNOPSIS
+        Why the job fails when the snapshot could not be read whole. A night that could not read the policies read
+        nothing to compare, and says so in words of its own: it is never reported as a risk-relevant change. Nor is
+        a night whose sign-in to Graph failed (-SignInFailed, with Graph's own error), which read nothing at all.
+    #>
+    [CmdletBinding(DefaultParameterSetName = 'NotRead')]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory, ParameterSetName = 'NotRead')] [string[]] $NotRead,
+        [Parameter(Mandatory, ParameterSetName = 'NotRead')] [string] $Where,
+        [Parameter(Mandatory, ParameterSetName = 'SignIn')] [string] $SignInFailed
+    )
+
+    if ($PSCmdlet.ParameterSetName -eq 'SignIn') {
+        return "Nothing was read tonight: the sign-in to Microsoft Graph failed ($((($SignInFailed -replace '\s*[\r\n]+\s*', ' ').Trim()).TrimEnd('.'))), so there is no new snapshot to compare."
+    }
+    if ('policies.json' -in $NotRead) { return "Nothing was read tonight: the Conditional Access policies could not be read ($($NotRead -join ', ') missing), so there is no new snapshot to compare. Uploaded to $Where; errors.txt there says why." }
+    "The Conditional Access snapshot could not be read whole ($($NotRead -join ', ') missing), so nothing was compared. Uploaded to $Where; errors.txt there says why."
+}
+
 function Select-CaRunToPrune {
     <#
     .SYNOPSIS
@@ -94,7 +116,10 @@ try {
 
     Write-Output "step: sign in (account $accountName, container $containerName)"
     $null = Connect-AzAccount -Identity
-    Connect-MgGraph -Identity -NoWelcome
+    # A sign-in that fails reads nothing: the job fails with the same words as any night that read nothing, and
+    # Graph's own error in brackets.
+    try { Connect-MgGraph -Identity -NoWelcome }
+    catch { throw (Get-CaNotReadMessage -SignInFailed ([string]$_.Exception.Message)) }
     Write-Output "step: import module"
     Import-Module TenantKeep.Posture
     Write-Output "module $((Get-Module TenantKeep.Posture).Version) from $((Get-Module TenantKeep.Posture).Path)"
@@ -153,7 +178,7 @@ try {
     if ($failure) { throw $failure }
     # Not compared, so the job fails and the alert on a failed job fires: a quiet job would read as a night with no changes.
     if ($notRead.Count -gt 0) {
-        throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared. Uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/; errors.txt there says why."
+        throw (Get-CaNotReadMessage -NotRead $notRead -Where "$containerName/$(Split-Path $result.Snapshot -Leaf)/")
     }
     if ($result -and $result.HasRiskRelevantChanges) {
         throw "$($result.RiskRelevantCount) risk-relevant Conditional Access change(s). Report uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/ca-changes.html"

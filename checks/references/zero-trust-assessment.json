@@ -374,325 +374,605 @@
     "61024": "Microsoft Defender XDR (unified) data connector is enabled on the Microsoft Sentinel workspace"
   },
   "notCovered": {
+    "21770": {
+      "reason": "planned",
+      "note": "ID-024 judges the Microsoft Graph application permissions of applications that have not signed in for 90 days, leaving out applications made in that time. Microsoft's test fails an application with no sign-in on record that holds a high-risk permission, delegated or application, however new it is."
+    },
     "21771": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test fails an application with no recent sign-in that holds a privileged built-in role. The role assignments and the applications' last sign-ins are already collected (04-role-assignments-active.json, 10-app-signin-activity.json); no check judges the two together yet."
+    },
+    "21772": {
+      "reason": "planned",
+      "note": "ID-043 judges client secrets on app registrations. Microsoft's test also fails a client secret on any service principal, Microsoft's own included."
+    },
+    "21773": {
+      "reason": "planned",
+      "note": "ID-044 judges the certificates of app registrations by how long each was issued for. Microsoft's test fails any certificate, on an app registration or on a service principal, that is still valid more than 180 days from the day it runs; a SAML application's token signing certificate on its service principal is one (verify)."
+    },
+    "21774": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test never fails: where it does not pass it reports Investigate, so no tenant fails it and no check can be held to it. ID-046 judges credentials added to Microsoft's own service principals."
     },
     "21777": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "Microsoft's test reads the app instance property lock of each multitenant app registration, which no collector reads."
     },
     "21778": {
-      "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21779": {
-      "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21780": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test reads Entra's recommendations (directory/recommendations), which no collector reads."
+    },
+    "21781": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. CA-003 judges phishing-resistant authentication for the administrator roles."
+    },
+    "21782": {
+      "reason": "planned",
+      "note": "AU-008 counts a passkey, Windows Hello for Business or a certificate as phishing-resistant. Microsoft's test counts a device-bound passkey, a passkey in Microsoft Authenticator and Windows Hello for Business only, so a role holder with a certificate alone fails it and passes AU-008."
+    },
+    "21783": {
+      "reason": "planned",
+      "note": "CA-003 judges the fourteen administrator roles Microsoft recommends protecting. Microsoft's test asks a phishing-resistant authentication strength for every built-in role Entra marks as privileged, a longer list."
     },
     "21784": {
       "reason": "planned",
-      "note": "A tenant identity setting not yet judged."
+      "note": "Microsoft's test asks for an enabled Conditional Access policy for all users that requires a phishing-resistant authentication strength. The policies are already collected (policies.json); CA-032 judges phishing-resistant MFA for all users and is not mapped to this test (verify that its bar is the same)."
+    },
+    "21786": {
+      "reason": "planned",
+      "note": "CA-010 passes any enabled policy with token protection. Microsoft's test asks for one on Windows desktop clients that includes both Exchange Online and SharePoint Online."
     },
     "21789": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21790": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "ID-022 fails only an outbound default that lets every user reach every application. Microsoft's test asks that B2B collaboration and B2B direct connect are both blocked outbound for all users and all applications by default."
+    },
+    "21792": {
+      "reason": "planned",
+      "note": "ID-021 fails only guests with the same access as members. Microsoft's test asks for the most restricted guest role, so the default, limited access, fails it and passes ID-021."
+    },
+    "21795": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. ID-016 judges legacy sign-ins in the sign-in log."
+    },
+    "21796": {
+      "reason": "planned",
+      "note": "CA-001 passes legacy authentication blocked for all users and all cloud apps by one policy or two, one for each legacy client type. Microsoft's test asks for one enabled policy for all users that blocks both Exchange ActiveSync and other clients."
+    },
+    "21797": {
+      "reason": "planned",
+      "note": "CA-004 under the standard baseline counts a user risk policy at any level that asks for multifactor authentication. Microsoft's test asks for an enabled policy on high user risk that blocks, or asks for a password change where no passwordless method is on."
     },
     "21798": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21799": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "CA-004 under the standard baseline counts a sign-in risk policy at any level that asks for multifactor authentication. Microsoft's test asks for an enabled policy for all users that blocks high-risk sign-ins."
     },
     "21800": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21801": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "AU-006 judges registration for multifactor authentication. Microsoft's test asks that every user has a phishing-resistant method registered."
+    },
+    "21802": {
+      "reason": "planned",
+      "note": "AU-002 judges the app name and location shown in Microsoft Authenticator for all users. Microsoft's test also fails a setting that leaves a group out."
+    },
+    "21804": {
+      "reason": "planned",
+      "note": "AU-001 under the standard baseline passes SMS or voice kept on for a group while it moves. Microsoft's test fails either method on for anyone."
     },
     "21810": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "Microsoft's test reads the Teams resource-specific consent settings, which no collector reads."
+    },
+    "21811": {
+      "reason": "planned",
+      "note": "ID-017 judges the verified domains that are not federated. Microsoft's test fails any domain whose password validity is not set to never, a federated or unverified one included."
+    },
+    "21812": {
+      "reason": "planned",
+      "note": "ID-001 counts the Global Administrators who hold the role now, directly or through a group. Microsoft's test counts the eligible ones as well, so a tenant with five standing and four eligible fails it and passes ID-001."
     },
     "21813": {
       "reason": "planned",
-      "note": "A privileged access setting or alert."
+      "note": "Microsoft's test compares the number of Global Administrators with the holders of other privileged roles. The role holders are already collected (04-role-holders.json), and ID-057 makes the same comparison under the CISA SCuBA baseline."
+    },
+    "21814": {
+      "reason": "planned",
+      "note": "ID-003 under the standard baseline judges the accounts that hold a role now. Microsoft's test also fails a synced account eligible for a privileged role."
+    },
+    "21815": {
+      "reason": "planned",
+      "note": "ID-002 judges permanent assignments to sixteen privileged roles. Microsoft's test judges every role Entra marks as privileged, a longer list, and counts only the emergency accounts configured for it as exceptions."
+    },
+    "21816": {
+      "reason": "planned",
+      "note": "ID-002 judges permanent assignments to sixteen privileged roles. Microsoft's test asks that every role Entra marks as privileged, a longer list, is held through PIM, groups that hold a role included."
+    },
+    "21817": {
+      "reason": "planned",
+      "note": "ID-006 judges that activating Global Administrator needs approval. Microsoft's test also asks that the approval names at least one approver, which 04-pim-role-policies.json does not record."
+    },
+    "21818": {
+      "reason": "planned",
+      "note": "ID-026 judges two alerts, someone made eligible and someone made active, on sixteen privileged roles. Microsoft's test judges the six assignment notification rules on every role Entra marks as privileged."
+    },
+    "21820": {
+      "reason": "planned",
+      "note": "ID-027 judges the activation alert on sixteen privileged roles. Microsoft's test judges it on every role Entra marks as privileged, a longer list."
+    },
+    "21821": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. ID-021 judges what guests can see of the directory."
+    },
+    "21822": {
+      "reason": "planned",
+      "note": "ID-013 judges the cross-tenant access inbound default. Microsoft's test asks for a list of allowed domains in the external collaboration settings (the B2B management policy), which no collector reads."
     },
     "21823": {
       "reason": "planned",
-      "note": "A guest or cross-tenant setting."
+      "note": "Microsoft's test reads the authentication flows policy (guest self-service sign-up), which no collector reads."
+    },
+    "21824": {
+      "reason": "planned",
+      "note": "CA-025 passes one policy that holds guests to a sign-in within a day. Microsoft's test asks it of every enabled or report-only policy that names guests, terms of use policies apart."
+    },
+    "21825": {
+      "reason": "planned",
+      "note": "CA-009 passes one policy for administrator roles with a sign-in frequency and no persistent browser. Microsoft's test asks, for each role Entra marks as privileged, an enabled policy that includes the role with a sign-in frequency of four hours or less (24 hours without Entra ID P2)."
+    },
+    "21828": {
+      "reason": "planned",
+      "note": "CA-018 passes a block on authentication transfer for all users on any applications. Microsoft's test asks the block for all users and all applications."
     },
     "21830": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test asks for Conditional Access policies that hold privileged roles to privileged access workstations. The policies are already collected (policies.json); no check judges it yet."
     },
     "21831": {
-      "reason": "planned",
-      "note": "A privileged access setting or alert."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21832": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21833": {
-      "reason": "planned",
-      "note": "A privileged access setting or alert."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21834": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21835": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "ID-005 judges that break-glass accounts exist, are cloud-only and enabled. Microsoft's test asks for at least two cloud-only Global Administrators with only phishing-resistant methods, left out of every enabled Conditional Access policy."
+    },
+    "21836": {
+      "reason": "planned",
+      "note": "ID-007 judges service principals that hold Global Administrator. Microsoft's test fails a service principal or managed identity that holds, or is eligible for, any role Entra marks as privileged."
     },
     "21837": {
       "reason": "planned",
-      "note": "A tenant identity setting not yet judged."
+      "note": "Microsoft's test reads the device registration policy, which no collector reads."
+    },
+    "21839": {
+      "reason": "planned",
+      "note": "AU-003 asks that passkeys are on. Microsoft's test also asks that the method names whom it is for, so one on with no target fails it and passes AU-003 (verify that Entra keeps that state)."
+    },
+    "21841": {
+      "reason": "planned",
+      "note": "AU-010 passes the setting on with a target that is there and empty. Microsoft's test asks the target to be all users, so that state fails it and passes AU-010 (verify that Entra keeps that state)."
+    },
+    "21843": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. ID-040 judges the block on the MSOnline PowerShell module."
     },
     "21844": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "Microsoft's test reads the service principal of the legacy Azure AD PowerShell module. The service principals are already collected (10-service-principals.json); no check judges this one yet."
+    },
+    "21845": {
+      "reason": "planned",
+      "note": "AU-005 judges that the Temporary Access Pass is on and usable once by default. Microsoft's test asks that it is on for all users and that a Conditional Access policy on registering security information asks for an authentication strength that accepts it."
+    },
+    "21850": {
+      "reason": "planned",
+      "note": "ID-038 reads a tenant with no Password Rule Settings object as Microsoft's default threshold of ten, which passes. Microsoft's test fails a tenant without that object or without the threshold in it."
+    },
+    "21851": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. CA-002 judges multifactor authentication for all users."
     },
     "21854": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21855": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. GV-002 judges recurring access reviews on the privileged roles."
+    },
+    "21857": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. GV-003 judges recurring access reviews on guests."
+    },
+    "21858": {
       "reason": "planned",
-      "note": "A privileged access setting or alert."
+      "note": "ID-012 reads each guest's last interactive sign-in attempt, which Graph records whether or not it succeeded (verify). Microsoft's test reads the last successful sign-in, so a guest whose recent attempts all failed fails it and passes ID-012."
     },
     "21859": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21860": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "ID-014 asks that the sign-in and audit logs leave Entra. Microsoft's test asks the same of fifteen log categories, the service principal, managed identity, provisioning and risk logs among them."
+    },
+    "21861": {
+      "reason": "planned",
+      "note": "ID-015 fails a high-risk user left unaddressed for more than seven days. Microsoft's test fails any user at high risk, however recent."
     },
     "21862": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "Microsoft's test reads risky service principals and their risk detections, which no collector reads."
     },
     "21863": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "Microsoft's test fails a high-risk sign-in that was not triaged. The risk detections of the last days are already collected (11-risk-detections-*.json); no check judges them yet."
     },
     "21864": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21866": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "Microsoft's test reads Entra's recommendations (directory/recommendations), which no collector reads."
+    },
+    "21867": {
+      "reason": "planned",
+      "note": "GV-010 fails an enterprise application with no owner. Microsoft's test fails an application with high-privilege permissions that has fewer than two owners."
     },
     "21868": {
       "reason": "planned",
-      "note": "A guest or cross-tenant setting."
+      "note": "Microsoft's test fails a guest who owns an app registration or a service principal. The owners of app registrations are not collected, and those of service principals are kept as a count (10-service-principals.json), not by who they are."
     },
     "21869": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test asks enterprise applications to require assignment or scoped provisioning. Whether each service principal requires assignment is already collected (10-service-principals.json); no check judges it yet."
+    },
+    "21870": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. UX-008 judges how many members can reset their own password."
     },
     "21872": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "Microsoft's test asks for multifactor authentication on device join and registration, in Conditional Access or in the device registration policy. The policies are collected (policies.json); the device registration policy is not."
+    },
+    "21874": {
+      "reason": "planned",
+      "note": "ID-013 judges the cross-tenant access inbound default. Microsoft's test asks for a list of allowed domains in the external collaboration settings (the B2B management policy), which no collector reads."
     },
     "21875": {
       "reason": "planned",
-      "note": "A guest or cross-tenant setting."
+      "note": "Microsoft's test reads the entitlement management assignment policies, which no collector reads."
+    },
+    "21876": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. ID-002 judges permanent privileged assignments."
     },
     "21877": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test fails a guest with no sponsor. Guests' sponsors are not collected."
     },
     "21878": {
       "reason": "planned",
-      "note": "Entitlement management and access reviews."
+      "note": "Microsoft's test reads the entitlement management assignment policies, which no collector reads."
     },
     "21879": {
       "reason": "planned",
-      "note": "A guest or cross-tenant setting."
+      "note": "Microsoft's test reads the entitlement management assignment policies, which no collector reads."
     },
     "21881": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21882": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21884": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "CA-027 passes one enabled policy that blocks named service principals from every location but the named ones. Microsoft's test asks that every service principal of the tenant that holds a credential is under such a policy."
     },
     "21885": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test reads the redirect URIs of app registrations, which no collector reads."
     },
     "21886": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test reads the provisioning jobs of enterprise applications, which no collector reads."
     },
     "21887": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21888": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test reads the redirect URIs of app registrations, which no collector reads."
     },
     "21889": {
       "reason": "planned",
-      "note": "A tenant identity setting not yet judged."
+      "note": "Microsoft's test reads the authentication methods policy for the methods that keep a password in use. The policy is already collected (02-authentication-methods-policy.json); no check judges this yet."
     },
     "21890": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21891": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21892": {
       "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "note": "CA-005 under the standard baseline asks for a compliant device for Office 365 on Windows and macOS. Microsoft's test asks for an enabled policy for all users and all applications that requires a compliant or hybrid joined device."
+    },
+    "21893": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. AU-006 judges how many members have registered for multifactor authentication."
     },
     "21894": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21895": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21896": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test never fails: where it does not pass it reports Investigate, so no tenant fails it and no check can be held to it. ID-045 judges credentials on the tenant's other service principals."
     },
     "21897": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
+    },
+    "21898": {
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. GV-004 judges whether access packages are in use."
     },
     "21899": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21912": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21929": {
       "reason": "planned",
-      "note": "Entitlement management and access reviews."
+      "note": "Microsoft's test reads the entitlement management assignment policies, which no collector reads."
+    },
+    "21941": {
+      "reason": "planned",
+      "note": "CA-010 passes any enabled policy with token protection. Microsoft's test asks that the policy includes users and both Exchange Online and SharePoint Online."
+    },
+    "21953": {
+      "reason": "planned",
+      "note": "EP-004 judges the Windows LAPS settings an Intune policy assigns. Microsoft's test reads the Entra switch for local administrator password solution in the device registration policy, which no collector reads."
     },
     "21955": {
       "reason": "planned",
-      "note": "A tenant identity setting not yet judged."
+      "note": "Microsoft's test asks who holds the role that makes a person a local administrator on Entra joined devices. The role holders are already collected (04-role-holders.json); no check judges this yet."
     },
     "21964": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test never fails: where it does not pass it reports Investigate, so no tenant fails it and no check can be held to it. The authentication contexts it reads are collected (auth-context.json); the protected action settings are not."
     },
     "21983": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21984": {
-      "reason": "planned",
-      "note": "A Conditional Access or tenant access setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21985": {
-      "reason": "planned",
-      "note": "An authentication method or password setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "21992": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test asks that application certificates are rotated regularly. The collected app registrations keep the longest lifetime of a certificate and the earliest expiry (10-app-registrations.json), not when each was issued, so this is not judged."
     },
     "22072": {
-      "reason": "planned",
-      "note": "An authentication method or password setting."
+      "reason": "outOfScope",
+      "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing."
     },
     "22124": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "Microsoft's test reads Entra's recommendations (directory/recommendations), which no collector reads."
     },
     "22128": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test fails a guest who holds a highly privileged role. The role holders and the users are already collected (04-role-holders.json, 06-users.json); no check judges this yet."
     },
     "22659": {
       "reason": "planned",
-      "note": "Triage of risk detections and of Entra recommendations."
+      "note": "Microsoft's test reads the risk detections of service principals, which no collector reads."
     },
     "23183": {
       "reason": "planned",
-      "note": "A property of the app registrations and enterprise applications, which are already collected."
+      "note": "Microsoft's test reads the redirect URIs of service principals, which no collector reads."
+    },
+    "24518": {
+      "reason": "planned",
+      "note": "GV-010 fails an enterprise application with no owner. Microsoft's test fails an application with permissions that has fewer than two owners."
+    },
+    "24540": {
+      "reason": "planned",
+      "note": "EP-003 asks that an assigned policy turns the firewall on for the domain, private and public profiles, from any kind of policy. Microsoft's test asks for an assigned endpoint security firewall policy."
+    },
+    "24541": {
+      "reason": "planned",
+      "note": "DEV-027 asks for a compliance policy on each platform Intune has devices of. Microsoft's test fails a tenant with no assigned Windows compliance policy whether it has Windows devices or not."
+    },
+    "24542": {
+      "reason": "planned",
+      "note": "DEV-027 asks for a compliance policy on each platform Intune has devices of. Microsoft's test fails a tenant with no assigned macOS compliance policy whether it has Macs or not."
+    },
+    "24543": {
+      "reason": "planned",
+      "note": "DEV-027 asks for a compliance policy on each platform Intune has devices of. Microsoft's test fails a tenant with no assigned iOS compliance policy whether it has iPhones or not."
     },
     "24545": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned compliance policy for fully managed and corporate-owned Android devices. The assigned compliance policies are already collected (09-intune-compliance-policies.json); no check judges this platform yet."
     },
     "24546": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks that Windows automatic enrollment is enforced, from the mobility settings, which no collector reads (verify)."
     },
     "24547": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned compliance policy for personally owned Android devices. The assigned compliance policies are already collected (09-intune-compliance-policies.json); no check judges this platform yet."
+    },
+    "24551": {
+      "reason": "planned",
+      "note": "EP-012 passes Windows Hello for Business on in the tenant setting or in any assigned policy. Microsoft's test counts a policy only when it is assigned to a group, so one assigned to all devices fails it."
     },
     "24554": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned iOS and iPadOS update policy. The assigned settings catalog policies are already collected (09-intune-config-profiles-settings-catalog.json); no check judges this yet."
     },
     "24555": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for scope tags in use for delegated administration. The scope tags are already collected (09-intune-scope-tags.json); no check judges them yet."
+    },
+    "24560": {
+      "reason": "planned",
+      "note": "EP-004 asks for backup to Entra and a password reset after use. Microsoft's test asks for an assigned account protection policy that backs the password up and turns on automatic account management."
     },
     "24561": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks how macOS enrollment protects the local administrator account. No check judges it yet."
     },
     "24564": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned Windows policy that restricts local accounts. The assigned settings catalog policies are already collected (09-intune-policy-settings.json); no check judges this yet."
+    },
+    "24568": {
+      "reason": "planned",
+      "note": "EP-017 passes any Platform SSO setting. Microsoft's test asks for an assigned macOS policy whose single sign-on extension is Microsoft's Company Portal extension."
     },
     "24570": {
       "reason": "planned",
-      "note": "A tenant identity setting not yet judged."
+      "note": "Microsoft's test asks whether Entra Connect signs in with a service principal. No check judges it yet."
     },
     "24572": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for enrollment notifications. No check judges it yet."
+    },
+    "24573": {
+      "reason": "planned",
+      "note": "EP-001 reads security baselines from the settings catalog. Microsoft's test reads the older template baselines (deviceManagement/intents), so a tenant on the newer baselines alone fails it."
+    },
+    "24575": {
+      "reason": "planned",
+      "note": "EP-005 asks that assigned policies set five antivirus settings, from any kind of policy. Microsoft's test asks for an assigned endpoint security antivirus policy."
     },
     "24576": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for Endpoint analytics, which no collector reads."
     },
     "24690": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned macOS update policy. The assigned settings catalog policies are already collected (09-intune-config-profiles-settings-catalog.json); no check judges this yet."
     },
     "24784": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned antivirus policy for macOS. The assigned settings catalog policies are already collected (09-intune-policy-settings.json); no check judges macOS antivirus yet."
     },
     "24794": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for Intune terms and conditions, which no collector reads."
     },
     "24823": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads the Company Portal branding, which no collector reads."
+    },
+    "24824": {
+      "reason": "planned",
+      "note": "CA-005 under the standard baseline asks for a compliant device on Windows and macOS. Microsoft's test asks that enabled policies requiring a compliant device cover every platform, or Android, iOS, macOS and Windows each."
+    },
+    "24827": {
+      "reason": "planned",
+      "note": "CA-029 counts a policy with no platform condition as covering phones. Microsoft's test reads only the enabled policies that name iOS or Android and asks for app protection on each."
     },
     "24839": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads Wi-Fi profiles for iOS, which no collector reads (verify)."
     },
     "24840": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads Wi-Fi profiles for Android, which no collector reads (verify)."
     },
     "24870": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads Wi-Fi profiles for macOS, which no collector reads (verify)."
     },
     "24871": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks that devices onboard to Defender for Endpoint automatically through Intune. No check judges it yet."
     },
     "25372": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test compares the devices that use Global Secure Access with the managed devices. The device usage of the last seven days is already collected (gsa-03-settings.json); no check judges it yet."
     },
     "25375": {
       "reason": "outOfScope",
       "note": "Whether a licence is held is shown in the Licensing view and is not judged as a check."
     },
+    "25376": {
+      "reason": "planned",
+      "note": "NET-001 asks that the Microsoft 365 traffic profile is on. Microsoft's test also asks that Microsoft 365 traffic was seen passing through Global Secure Access in its reporting window."
+    },
+    "25377": {
+      "reason": "planned",
+      "note": "NET-017 asks that the tenant restrictions default blocks users and applications. Microsoft's test asks that it blocks all users and all applications by name, as ID-042 does."
+    },
+    "25379": {
+      "reason": "planned",
+      "note": "NET-018 counts any enabled policy that names the compliant network. Microsoft's test asks for one that blocks every location except it, and fails some other forms of policy that NET-018 counts."
+    },
+    "25381": {
+      "reason": "planned",
+      "note": "NET-001 asks that the Microsoft 365 traffic profile is on. Microsoft's test asks that every traffic forwarding profile, Microsoft 365, Private Access and Internet Access, is on."
+    },
     "25383": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test asks that Global Secure Access administration is held by few. The role holders are already collected (04-role-holders.json); no check judges this yet."
     },
     "25384": {
       "reason": "planned",
-      "note": "A network access setting."
+      "note": "Microsoft's test asks that application administrator roles are scoped to Private Access applications. The role assignments, with their scope, are already collected (04-role-assignments-active.json); no check judges this yet."
     },
     "25391": {
       "reason": "noReadApi",
@@ -706,37 +986,137 @@
       "reason": "noReadApi",
       "note": "Microsoft Graph lists private network connectors and connector groups only with Directory.ReadWrite.All, a write permission. The app this report signs in to holds read-only permissions only."
     },
+    "25394": {
+      "reason": "planned",
+      "note": "NET-021 leaves out a Private Access application that is turned off. Microsoft's test judges the Quick Access application whether it is on or not, so a Quick Access application that is off with no strong authentication policy fails it and passes NET-021."
+    },
+    "25395": {
+      "reason": "planned",
+      "note": "NET-003 asks that the Private Access profile is on. Microsoft's test asks that per-app Private Access applications have narrow network segments and custom security attributes."
+    },
+    "25396": {
+      "reason": "planned",
+      "note": "NET-021 judges the Private Access applications that are on. Microsoft's test judges every Private Access and Quick Access application, one that is turned off included."
+    },
     "25398": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test asks for a phishing-resistant authentication strength on domain controller access through Private Access. The policies and authentication strengths are collected (policies.json, auth-strengths.json); the applications that publish domain controllers are not told apart."
     },
     "25399": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test reads the private DNS settings of the Quick Access application, which no collector reads."
     },
     "25400": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test reads the private DNS settings of the Quick Access application, which no collector reads."
     },
     "25401": {
       "reason": "planned",
-      "note": "A network access setting."
+      "note": "Microsoft's test reads the Application Proxy settings of applications, which no collector reads."
     },
     "25403": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test reads the Private Access sensors, which no collector reads."
+    },
+    "25406": {
+      "reason": "planned",
+      "note": "NET-002 asks that the Internet Access profile is on with web filtering. Microsoft's test asks that the profile is on and reaches someone, which NET-002 does not judge."
+    },
+    "25407": {
+      "reason": "planned",
+      "note": "NET-006 counts a profile with any Conditional Access policy beside it, as the security profile lists them (verify whether that list holds only enabled policies). Microsoft's test asks for an enabled Conditional Access policy that hands out a profile."
+    },
+    "25408": {
+      "reason": "planned",
+      "note": "NET-002 counts the web filtering policies linked to a profile that applies, as the security profile says, and that may include Microsoft's 'All websites' policy (verify). Microsoft's test leaves that policy out and counts a profile handed out by Conditional Access only where the policy is enabled."
+    },
+    "25409": {
+      "reason": "planned",
+      "note": "NET-008 counts a profile handed out by any Conditional Access policy the security profile lists (verify whether only enabled ones). Microsoft's test counts one only where an enabled policy hands it out."
+    },
+    "25411": {
+      "reason": "planned",
+      "note": "NET-009 counts a profile handed out by any Conditional Access policy the security profile lists (verify whether only enabled ones). Microsoft's test counts one only where an enabled policy hands it out."
+    },
+    "25413": {
+      "reason": "planned",
+      "note": "NET-013 counts a profile handed out by any Conditional Access policy the security profile lists (verify whether only enabled ones). Microsoft's test counts one only where an enabled policy hands it out."
+    },
+    "25415": {
+      "reason": "planned",
+      "note": "NET-014 counts a profile handed out by any Conditional Access policy the security profile lists (verify whether only enabled ones). Microsoft's test counts one only where an enabled policy hands it out."
+    },
+    "25416": {
+      "reason": "planned",
+      "note": "NET-015 asks for a cloud firewall policy linked to the baseline profile. Microsoft's test also asks that the policy has a rule that is on."
+    },
+    "25419": {
+      "reason": "planned",
+      "note": "NET-024 asks for four network access log categories sent to a workspace or an event hub. Microsoft's test asks for six, NetworkAccessConnectionEvents and NetworkAccessGenerativeAIInsights among them, sent to a workspace by one setting."
+    },
+    "25420": {
+      "reason": "planned",
+      "note": "NET-024 asks where the network access logs go. Microsoft's test also asks that the workspace keeps them at least 90 days."
     },
     "25466": {
       "reason": "noReadApi",
       "note": "Microsoft Graph lists private network connectors and connector groups only with Directory.ReadWrite.All, a write permission. The app this report signs in to holds read-only permissions only."
     },
+    "25480": {
+      "reason": "planned",
+      "note": "NET-020 leaves out a Private Access application that is turned off. Microsoft's test judges the Quick Access application whether it is on or not, so a Quick Access application that is off, asks for assignment and has nobody assigned fails it and passes NET-020."
+    },
+    "25481": {
+      "reason": "planned",
+      "note": "NET-020 reads whether each application is assigned, and leaves out one that is off. Microsoft's test fails every Private Access application with no assignment, one that does not ask for assignment or is off included."
+    },
+    "25533": {
+      "reason": "planned",
+      "note": "AZ-038 judges the public IP addresses attached to something. Microsoft's test judges every public IP address, an unattached one included, and fails one whose protection it cannot work out."
+    },
     "25535": {
       "reason": "noReadApi",
       "note": "Azure works out the effective routes of a network interface through a long-running POST per interface. The module sends no such request, and there is no GET that answers it."
     },
+    "25541": {
+      "reason": "planned",
+      "note": "AZ-033 judges the Application Gateway WAF policies attached to a gateway. Microsoft's test asks every Application Gateway WAF policy, an unattached one included, to be on and in Prevention mode."
+    },
+    "25543": {
+      "reason": "planned",
+      "note": "AZ-035 judges the Front Door WAF policies attached to Front Door. Microsoft's test asks every Front Door WAF policy, an unattached one included, to be on and in Prevention mode."
+    },
+    "25550": {
+      "reason": "planned",
+      "note": "AZ-032 asks that every Premium firewall policy has a TLS inspection certificate. Microsoft's test asks for a Premium policy attached to a firewall that also has an application rule that inspects TLS."
+    },
+    "26882": {
+      "reason": "planned",
+      "note": "AZ-034 asks for the bot protection rule set. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-033 judges."
+    },
+    "26883": {
+      "reason": "planned",
+      "note": "AZ-035 does not ask a Standard tier policy for the default rule set. Microsoft's test asks every attached policy for it, so a Standard policy without it fails the test and passes AZ-035."
+    },
+    "26884": {
+      "reason": "planned",
+      "note": "AZ-036 asks a Premium Front Door policy for the bot protection rule set. Microsoft's test also asks that the policy is on, in Prevention mode, and has a rule of the set left on."
+    },
     "26885": {
       "reason": "planned",
-      "note": "Metrics on DDoS-protected public IPs: the diagnostic settings are read for AZ-037, which judges the log categories; the metrics half is still to be judged."
+      "note": "Microsoft's test asks that DDoS-protected public IPs send their metrics to a destination. The collector reads their diagnostic settings for AZ-037 and keeps whether logs are sent (az-20-network-diagnostics.json), not whether metrics are."
+    },
+    "26886": {
+      "reason": "planned",
+      "note": "AZ-037 asks that a DDoS-protected address sends a log category to a destination. Microsoft's test asks for all three DDoS categories."
+    },
+    "26889": {
+      "reason": "planned",
+      "note": "AZ-037 asks that a Front Door profile sends a log category to a destination. Microsoft's test asks for the access, web application firewall and health probe logs."
+    },
+    "27000": {
+      "reason": "planned",
+      "note": "NET-008 counts a profile handed out by any Conditional Access policy the security profile lists (verify whether only enabled ones). Microsoft's test counts a category as blocked only on the baseline profile or on a profile an enabled policy hands out."
     },
     "27003": {
       "reason": "outOfScope",
@@ -744,215 +1124,323 @@
     },
     "27004": {
       "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
+      "note": "Microsoft's test compares the custom TLS bypass rules with the system ones. The TLS inspection policies are collected as counts (gsa-06-tls-inspection.json), not rule by rule."
+    },
+    "27015": {
+      "reason": "planned",
+      "note": "AZ-034 asks for the HTTP DDoS rule set. Microsoft's test also asks that the policy is on and in Prevention mode, and that a rule of the set is left on."
+    },
+    "27016": {
+      "reason": "planned",
+      "note": "AZ-034 asks for a rate limit rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-033 judges."
+    },
+    "27017": {
+      "reason": "planned",
+      "note": "AZ-034 asks for a JavaScript challenge rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-033 judges."
+    },
+    "27018": {
+      "reason": "planned",
+      "note": "AZ-036 asks for a rate limit rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-035 judges."
+    },
+    "27019": {
+      "reason": "planned",
+      "note": "AZ-036 asks for a JavaScript challenge rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-035 judges."
+    },
+    "27020": {
+      "reason": "planned",
+      "note": "AZ-036 asks for a CAPTCHA rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-035 judges."
+    },
+    "27024": {
+      "reason": "planned",
+      "note": "AZ-036 does not ask a Front Door policy for the HTTP DDoS rule set, which Microsoft's pages, read 2026-11-24, give to Application Gateway only. Microsoft's test asks an attached Premium Front Door policy for it (verify)."
+    },
+    "27028": {
+      "reason": "planned",
+      "note": "NET-007 counts any web filtering link on the baseline profile that is on. Microsoft's test leaves out a link to Microsoft's 'All websites' policy, so a baseline profile with that link alone fails it and passes NET-007 (verify whether a baseline profile carries that link by default)."
     },
     "35001": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test fails a Conditional Access policy that leaves the Rights Management service out. The policies are already collected (policies.json); no check judges this yet."
     },
     "35005": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads EnableAIPIntegration from the SharePoint tenant settings, which spo-tenant-settings.json already carries; no check judges it yet."
     },
     "35006": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads EnableSensitivityLabelforPDF from the SharePoint tenant settings, which no collector reads."
     },
     "35007": {
       "reason": "planned",
-      "note": "A tenant setting not yet judged."
+      "note": "Microsoft's test reads IrmEnabled from the SharePoint tenant settings, which no collector reads."
     },
     "35008": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the default sensitivity label of SharePoint document libraries, which no collector reads."
     },
     "35009": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test reads the Purview policy configuration for co-authoring of encrypted files, which no collector reads."
     },
     "35010": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks for a Double Key Encryption label. The collected labels (pv-01-sensitivity-labels.json) carry the encryption settings (verify that they show Double Key Encryption); no check judges this yet."
     },
     "35011": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the Azure Rights Management super user settings, which no collector reads."
+    },
+    "35012": {
+      "reason": "planned",
+      "note": "PV-004 counts a label for sites or groups. Microsoft's test asks for a label that applies to both sites and Microsoft 365 groups."
     },
     "35015": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test counts the labels a policy publishes to everyone. The label policies are already collected (pv-01-label-policies.json); no check judges this yet."
     },
     "35016": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks label policies for mandatory labeling. The label policies are already collected (pv-01-label-policies.json); no check judges this yet."
     },
     "35017": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks label policies for a default label. The label policies are already collected (pv-01-label-policies.json); no check judges this yet."
     },
     "35018": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test asks label policies for a justification to lower a label. The label policies are already collected (pv-01-label-policies.json); no check judges this yet."
+    },
+    "35021": {
+      "reason": "planned",
+      "note": "PV-003 asks for an auto-labeling policy in enforcement on any workload. Microsoft's test asks for one on SharePoint or OneDrive."
     },
     "35022": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads on-demand sensitive information scans, which no collector reads."
     },
     "35023": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the OCR configuration, which no collector reads."
     },
     "35024": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the IRM configuration of Exchange Online, which no collector reads."
     },
     "35025": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the IRM configuration of Exchange Online, which no collector reads."
     },
     "35026": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test reads the IRM configuration of Exchange Online, which no collector reads."
     },
     "35027": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test reads the Message Encryption branding templates, which no collector reads."
+    },
+    "35028": {
+      "reason": "planned",
+      "note": "PV-006 counts a policy for Exchange by its workload or its Exchange locations. Microsoft's test asks for an enabled policy with Exchange locations, so an Exchange policy on an adaptive scope, which names no locations, fails it and passes PV-006 (verify)."
     },
     "35029": {
       "reason": "planned",
-      "note": "A Microsoft Purview or message encryption setting."
+      "note": "Microsoft's test asks for mail flow rules that apply rights protection. The transport rules are already collected (exo-03-transport-rules.json); no check judges this yet."
     },
     "35032": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks DLP rules for Adaptive Protection. The DLP rules are already collected (pv-02-dlp-rules.json); no check judges this yet."
     },
     "35033": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the custom sensitive information types, which no collector reads."
     },
     "35034": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads the Exact Data Match schemas, which no collector reads."
     },
     "35035": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks for named entity information types in DLP and auto-labeling rules. The auto-labeling rules and the list of information types are not collected."
     },
     "35036": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks for trainable classifiers in DLP and auto-labeling rules. The auto-labeling rules are not collected."
+    },
+    "35038": {
+      "reason": "planned",
+      "note": "PV-007 asks for an Insider Risk Management policy that is on. Microsoft's test asks for one with Adaptive Protection turned on."
     },
     "35039": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads communication compliance rules, which no collector reads."
     },
     "35040": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test reads communication compliance rules, which no collector reads."
     },
     "35041": {
       "reason": "planned",
-      "note": "A Microsoft Purview setting; label and DLP policies are already collected."
+      "note": "Microsoft's test asks for a browser DLP policy for AI apps in Edge. The DLP policies and rules are already collected (pv-02-dlp-policies.json, pv-02-dlp-rules.json); no check judges this yet."
     },
     "41002": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads the Defender for Identity sensors, which no collector reads."
     },
     "41003": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads the Defender for Identity sensors, which no collector reads."
+    },
+    "41004": {
+      "reason": "planned",
+      "note": "HY-013 judges the admin accounts the Active Directory collector reads. Microsoft's test reads Defender for Identity's Secure Score control for privileged accounts that allow delegation. The run's Secure Score controls are collected (def-06-secure-score-controls.json)."
+    },
+    "41008": {
+      "reason": "planned",
+      "note": "HY-020 passes 95 percent of member computers with Windows LAPS. Microsoft's test reads Defender for Identity's Secure Score control for it, which is short of full marks for any computer without it. The run's Secure Score controls are collected (def-06-secure-score-controls.json)."
     },
     "41009": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads a Defender for Identity Secure Score control. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them; no check judges this one."
     },
     "41011": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads a Defender for Identity Secure Score control. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them; no check judges this one."
     },
     "41012": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads a Defender for Identity Secure Score control. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them; no check judges this one."
     },
     "41019": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads Defender for Identity alerts (security/alerts_v2), which no collector reads."
     },
     "41022": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test reads Defender for Identity alerts (security/alerts_v2), which no collector reads."
+    },
+    "41029": {
+      "reason": "planned",
+      "note": "EM-023 judges the common attachment filter. Microsoft's test also fails an in-scope anti-malware policy with zero-hour auto purge off; a policy whose quarantine policy is not the admin-only one is Investigate, not a fail."
+    },
+    "41031": {
+      "reason": "planned",
+      "note": "EM-005 asks that Safe Attachments is on. Microsoft's test also asks for the Block action and the admin-only quarantine policy."
+    },
+    "41032": {
+      "reason": "planned",
+      "note": "EM-005 asks that Safe Links covers mail, Teams and Office. Microsoft's test also judges URL scanning, internal senders, delivery after scan, rewriting, click-through and click tracking."
+    },
+    "41033": {
+      "reason": "planned",
+      "note": "EM-003 judges spoof intelligence and DMARC, EM-004 impersonation protection. Microsoft's test fails many more settings of each anti-phishing policy (mailbox intelligence, safety tips, the actions taken), so a tenant fails it and passes both checks."
     },
     "41034": {
       "reason": "planned",
-      "note": "A Defender for Office 365 setting or review."
+      "note": "Microsoft's test judges the anti-spam policies, with their rules, against Microsoft's recommended settings. The policies are already collected (exo-04-eop-content-filter.json); their rules are not."
     },
     "41040": {
       "reason": "planned",
-      "note": "A Defender for Office 365 setting or review."
+      "note": "Microsoft's test reads the Tenant Allow/Block List, which no collector reads."
     },
     "41041": {
       "reason": "planned",
-      "note": "A Defender for Office 365 setting or review."
+      "note": "Microsoft's test asks that automated investigation recommendations in incidents are reviewed. The incidents are collected (def-05-incidents.json); no check judges this yet."
+    },
+    "41045": {
+      "reason": "planned",
+      "note": "EP-019 compares the Intune fleet with Defender's device list. Microsoft's test also fails a device Defender discovered on the network that can be onboarded and is not, whether Intune manages it or not."
     },
     "41049": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test asks an assigned policy to hide the antivirus interface. The assigned settings catalog policies are already collected (09-intune-policy-settings.json); no check judges this setting yet."
+    },
+    "41050": {
+      "reason": "planned",
+      "note": "EP-008 judges the attack surface reduction rules the assigned policies set. Microsoft's test reads Microsoft Secure Score for those controls, which scores what the devices report. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them."
     },
     "41051": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test asks for assigned device control policies. The assigned settings catalog policies are already collected (09-intune-policy-settings.json); no check judges them yet."
     },
     "41052": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test asks for an assigned App Control for Business policy. The assigned settings catalog policies are already collected (09-intune-policy-settings.json); no check judges it yet."
+    },
+    "41053": {
+      "reason": "planned",
+      "note": "EP-007 judges network protection in the assigned policies. Microsoft's test reads Microsoft Secure Score for it, which scores what the devices report. The run's Secure Score controls are collected (def-06-secure-score-controls.json)."
     },
     "41054": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test reads the Secure Score control for controlled folder access. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them; no check judges this one."
+    },
+    "41055": {
+      "reason": "planned",
+      "note": "EP-005 judges the antivirus settings the assigned policies set. Microsoft's test reads Microsoft Secure Score for the real-time, behaviour and heuristic controls, which scores what the devices report. The run's Secure Score controls are collected (def-06-secure-score-controls.json)."
     },
     "41059": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test reads the Secure Score control for EDR in block mode. The run's Secure Score controls are collected (def-06-secure-score-controls.json) and shown as Microsoft scores them; no check judges this one."
+    },
+    "41060": {
+      "reason": "planned",
+      "note": "EP-005 judges the antivirus settings the assigned policies set. Microsoft's test reads Microsoft Secure Score for cloud-delivered protection, which scores what the devices report. The run's Secure Score controls are collected (def-06-secure-score-controls.json)."
+    },
+    "41061": {
+      "reason": "planned",
+      "note": "EP-025 fails an incident open more than seven days without an owner. Microsoft's test fails any unassigned incident, a high-severity one open more than four hours, and one resolved with an unknown classification."
     },
     "41062": {
       "reason": "planned",
-      "note": "Triage of Defender alerts and automated investigations."
+      "note": "Microsoft's test reads Defender alerts (security/alerts_v2), which no collector reads."
     },
     "41080": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test asks for Conditional Access App Control session policies. The policies are already collected (policies.json); no check judges this yet."
     },
     "41081": {
       "reason": "planned",
-      "note": "A security operations setting or review."
+      "note": "Microsoft's test reads Defender for Cloud Apps alerts (security/alerts_v2), which no collector reads."
     },
     "41083": {
       "reason": "planned",
-      "note": "Defender for Identity posture or triage."
+      "note": "Microsoft's test asks for step-up authentication on a risky in-session action through an authentication context. The authentication contexts and the policies are already collected (auth-context.json, policies.json); no check judges this yet."
     },
     "41114": {
       "reason": "planned",
-      "note": "A Defender for Office 365 setting or review."
+      "note": "Microsoft's test reads the Teams protection policy and its rules, which no collector reads."
     },
     "41116": {
       "reason": "planned",
-      "note": "A Defender for Office 365 setting or review."
+      "note": "Microsoft's test runs advanced hunting queries on the email and collaboration tables, which no collector runs."
     },
     "41119": {
       "reason": "planned",
-      "note": "A Defender for Endpoint or antivirus policy setting."
+      "note": "Microsoft's test asks an assigned policy to stop local changes to the antivirus policy. EP-030 judges the local admin merge setting of the assigned policies; it is not mapped to this test (verify that the test reads the same setting)."
     },
     "41121": {
       "reason": "planned",
-      "note": "A security operations setting or review."
+      "note": "Microsoft's test reads Defender alerts (security/alerts_v2), which no collector reads."
+    },
+    "41201": {
+      "reason": "planned",
+      "note": "AZ-027 passes when one Sentinel workspace receives Entra, Microsoft 365 and Defender XDR. Microsoft's test asks that every workspace with Sentinel has at least one Microsoft data connector."
     },
     "41202": {
-      "reason": "planned",
-      "note": "Microsoft Sentinel workspace configuration."
+      "reason": "outOfScope",
+      "note": "Microsoft's test never fails: where it does not pass it reports Investigate, so no tenant fails it and no check can be held to it. The connectors of each Sentinel workspace are collected (az-15-sentinel.json)."
     },
     "41203": {
       "reason": "planned",
-      "note": "Microsoft Sentinel workspace configuration."
+      "note": "Microsoft's test reads the custom data connector definitions of Sentinel, which no collector reads."
+    },
+    "41208": {
+      "reason": "planned",
+      "note": "AZ-046 counts every watchlist a workspace lists. Microsoft's test leaves out a deleted one, so a workspace whose only watchlist is marked deleted fails it and passes AZ-046 (verify that Sentinel lists deleted watchlists)."
+    },
+    "41214": {
+      "reason": "planned",
+      "note": "AZ-041 passes when one automation rule in any workspace runs a playbook and none it runs is turned off. Microsoft's test asks it of every Sentinel workspace, and also fails a playbook that is missing."
     },
     "41215": {
       "reason": "outOfScope",
@@ -964,63 +1452,103 @@
     },
     "50001": {
       "reason": "planned",
-      "note": "Defender for Cloud recommendations, which the report already lists without judging them one by one."
+      "note": "Microsoft's test judges the Defender for Cloud recommendations. The report lists them (az-02-assessments-summary.json, az-02-assessments-top.json) without judging them one by one."
     },
     "51001": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned Endpoint Privilege Management policy. The settings catalog policies are already collected (09-intune-config-profiles-settings-catalog.json); no check judges this yet."
     },
     "51013": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads the re-authentication settings of iOS and Android app protection policies, which the collected app protection policies do not carry."
+    },
+    "51014": {
+      "reason": "planned",
+      "note": "EP-018 asks for compliance policies that block jailbroken and rooted devices. Microsoft's test asks app protection policies to require a compliant device on iOS and device attestation on Android, with an action that blocks or wipes."
+    },
+    "51015": {
+      "reason": "planned",
+      "note": "DEV-025 counts every multi-admin approval policy. Microsoft's test asks for one that names an approver group, so a policy with none fails it and passes DEV-025, though the collected policies carry the count of approver groups (09-intune-approval-policies.json) (verify that Intune keeps a policy with no approver group)."
+    },
+    "51016": {
+      "reason": "planned",
+      "note": "ID-002 fails a permanent Intune Administrator outside break-glass. Microsoft's test also asks the role's PIM settings for multifactor authentication, a justification and an activation of eight hours at most, which ID-006 judges for four other roles only."
     },
     "51018": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test asks for an assigned App Control for Business policy. The settings catalog policies are already collected (09-intune-config-profiles-settings-catalog.json); no check judges this yet."
     },
     "51019": {
       "reason": "planned",
-      "note": "An Intune policy or tenant setting."
+      "note": "Microsoft's test reads the access timeout settings of iOS and Android app protection policies, which the collected app protection policies do not carry."
+    },
+    "61002": {
+      "reason": "planned",
+      "note": "OP-001 asks the profile whether a SIEM receives the logs, Sentinel or another. Microsoft's test asks for Microsoft Sentinel on a workspace."
+    },
+    "61004": {
+      "reason": "planned",
+      "note": "AZ-004 passes Defender CSPM on one subscription. Microsoft's test asks for it on every enabled subscription."
     },
     "61005": {
       "reason": "planned",
-      "note": "The Microsoft 365 agent registry (Copilot admin catalog), which needs a permission the app does not hold."
+      "note": "Microsoft's test reads the Microsoft 365 agent registry, which no collector reads."
     },
     "61006": {
       "reason": "planned",
-      "note": "Whether the roles that administer AI and agents have anyone in them; the role assignments are already collected."
+      "note": "Microsoft's test asks whether the roles that administer AI and agents have anyone in them. The role holders are already collected (04-role-holders.json); no check judges this yet."
     },
     "61008": {
       "reason": "planned",
-      "note": "Custom security attributes on agents take a further permission (CustomSecAttributeAssignment.Read.All) that the app does not hold."
+      "note": "Microsoft's test reads custom security attributes on agents, which needs a further permission (CustomSecAttributeAssignment.Read.All) that the app does not hold."
+    },
+    "61009": {
+      "reason": "planned",
+      "note": "CA-030 passes a tenant with no agents. Microsoft's test asks for enabled policies that block agent identities and agent users whether there are agents or not."
     },
     "61011": {
       "reason": "outOfScope",
       "note": "Judged from the sign-in log of the last 30 days, agent by agent, which is a log query and not a setting."
     },
+    "61012": {
+      "reason": "planned",
+      "note": "CA-031 under the standard baseline passes a tenant with no agent identities. Microsoft's test asks for an enabled policy that blocks high-risk agent identities whether there are agents or not."
+    },
     "61013": {
       "reason": "planned",
       "note": "Sponsors are judged by ID-048. The other two parts of this test, an access package that agents can be assigned and a lifecycle workflow with agent sponsor tasks, are not read yet."
     },
+    "61014": {
+      "reason": "planned",
+      "note": "Microsoft's test fails an agent identity or blueprint principal that has no owner or is turned off. ID-047 judges the owners and ID-049 the ones turned off, so a tenant that fails the test on one of the two passes the other check."
+    },
     "61016": {
       "reason": "planned",
-      "note": "Agent identities, AI services and their Microsoft Sentinel connectors."
+      "note": "Microsoft's test asks that ID Protection risk events reach Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
     },
     "61017": {
       "reason": "planned",
-      "note": "Agent identities, AI services and their Microsoft Sentinel connectors."
+      "note": "Microsoft's test asks that Defender for AI Services alerts reach Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
     },
     "61018": {
       "reason": "planned",
-      "note": "Agent identities, AI services and their Microsoft Sentinel connectors."
+      "note": "Microsoft's test asks for the Purview Information Protection connector in Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
     },
     "61021": {
       "reason": "planned",
-      "note": "Agent identities, AI services and their Microsoft Sentinel connectors."
+      "note": "Microsoft's test asks for the Microsoft 365 Copilot solution in Sentinel. The solutions installed in each workspace are already collected (az-22-sentinel-settings.json); no check judges this one."
+    },
+    "61022": {
+      "reason": "planned",
+      "note": "AZ-003 judges seven Defender plans against the resource types present. Microsoft's test asks for the Defender for AI Services plan on every subscription with an Azure OpenAI or AI Services account, a plan AZ-003 does not read."
     },
     "61023": {
       "reason": "planned",
-      "note": "Agent identities, AI services and their Microsoft Sentinel connectors."
+      "note": "Microsoft's test asks for the Agent 365 connector in Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
+    },
+    "61024": {
+      "reason": "planned",
+      "note": "AZ-027 reads the data connectors of each Sentinel workspace. Microsoft's test reads the Content hub solutions installed and asks for Defender XDR among them."
     }
   }
 }

@@ -317,6 +317,53 @@ Describe 'Run Health for a collection that stopped' {
         @($needUsers | Where-Object { $_.status -ne 'notEvaluated' }).Count | Should -Be 0 -Because 'a file left from an earlier attempt answers no check'
     }
 
+    It 'leaves a snapshot that ran to its end and read in part to the failed steps, with a command that takes it again' {
+        . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'ca-in-part')
+        Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' '*.json') -Destination $ev
+        @{ tenantId = '11111111-1111-1111-1111-111111111111'; client = $script:Root; planned = @('Entra'); skipped = @{}; resumes = @() } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $ev 'run.json')
+        $lines = @(
+            @{ kind = 'run'; state = 'started'; collectors = @('Entra') }
+            @{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' }
+            @{ kind = 'step'; state = 'started'; collector = 'ConditionalAccess'; step = 'Group members g1' }, @{ kind = 'step'; state = 'failed'; collector = 'ConditionalAccess'; step = 'Group members g1'; cause = 'permission'; message = 'Insufficient privileges to complete the operation.' }
+            @{ kind = 'collector'; state = 'failed'; collector = 'ConditionalAccess'; notRead = @(); readInPart = @('group-scope.json') }
+            @{ kind = 'collector'; state = 'started'; collector = 'Entra' }, @{ kind = 'collector'; state = 'done'; collector = 'Entra' }
+        ) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 }
+        Set-Content -LiteralPath (Join-Path $ev 'journal.jsonl') -Value $lines
+        Set-Content -LiteralPath (Join-Path $ev 'errors.jsonl') -Value (@{ collector = 'ConditionalAccess'; step = 'Group members g1'; cause = 'permission'; message = 'Insufficient privileges to complete the operation.' } | ConvertTo-Json -Compress)
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+
+        $r = New-PostureReport -Evidence $ev -PassThru
+        $rh = $r.Report.runHealth
+        @($rh.notFinished).Count | Should -Be 0 -Because 'no process stopped: the snapshot ran to its end and one read failed'
+        @($rh.failures | ForEach-Object { "$($_.collector): $($_.step)" }) | Should -Contain 'ConditionalAccess: Group members g1'
+        $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+        $html | Should -Not -Match 'The collection stopped before the end'
+        $html | Should -Not -Match 'The process stopped before the end'
+        $html | Should -Match 'id="cmd-resume">Resume-PostureRun -Path ' -Because 'the failure is one a second attempt can fix, and Resume-PostureRun now takes the snapshot again'
+        $md = Get-Content -Raw (@($r.Files) -like '*.md')[0]
+        $md | Should -Not -Match 'Did not finish'
+    }
+
+    It 'says the snapshot did not finish when the process stopped in it' {
+        . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'ca-stopped')
+        @{ tenantId = '11111111-1111-1111-1111-111111111111'; client = $script:Root; planned = @('Entra'); skipped = @{}; resumes = @() } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $ev 'run.json')
+        $lines = @(
+            @{ kind = 'run'; state = 'started'; collectors = @('Entra') }
+            @{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' }
+            @{ kind = 'step'; state = 'started'; collector = 'ConditionalAccess'; step = 'Named locations' }
+        ) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 }
+        Set-Content -LiteralPath (Join-Path $ev 'journal.jsonl') -Value $lines
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+
+        $r = New-PostureReport -Evidence $ev -PassThru
+        @($r.Report.runHealth.notFinished) | Should -Contain 'ConditionalAccess'
+        $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+        $html | Should -Match 'The collection stopped before the end\.</strong> [^<]*ConditionalAccess[^<]* did not finish'
+        $html | Should -Match 'id="cmd-resume-stopped">Resume-PostureRun -Path '
+    }
+
     It 'lists the checks judged on part of the data, each with how much was read' {
         . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
         $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'part-run')

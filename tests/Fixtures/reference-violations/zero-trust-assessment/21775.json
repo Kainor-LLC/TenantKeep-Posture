@@ -1,0 +1,13 @@
+{
+  "item": "21775",
+  "breaks": "The app management policy is off, so no secret or certificate is held to a lifetime.",
+  "edits": [
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

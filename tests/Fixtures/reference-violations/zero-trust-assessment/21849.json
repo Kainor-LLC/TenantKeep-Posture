@@ -1,0 +1,17 @@
+{
+  "item": "21849",
+  "breaks": "Smart lockout holds an account for 30 seconds.",
+  "edits": [
+    {
+      "file": "evidence/02-directory-settings.json",
+      "path": [
+        {
+          "TemplateId": "5cf42378-d67d-4f36-ba46-e8b86229381d"
+        },
+        "Values",
+        "LockoutDurationInSeconds"
+      ],
+      "set": "30"
+    }
+  ]
+}

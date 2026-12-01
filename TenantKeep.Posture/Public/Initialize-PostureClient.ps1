@@ -15,8 +15,12 @@ function Initialize-PostureClient {
     .PARAMETER LicensePath
         The licence file to verify and copy into the folder as tenantkeep.lic.
     .PARAMETER TenantId
-        The tenant this folder is for. The licence must name it; Start-PostureRun -Client refuses a sign-in to any other.
-        Default: the tenant the licence names.
+        The tenant this folder is for, by its id or a domain. The licence must name it; Start-PostureRun -Client refuses
+        a sign-in to any other. Default: the tenant the licence names. A licence and the profile hold the tenant's id,
+        so a domain is matched to an id from the sign-in this session already holds (Connect-PostureSession), by the
+        tenant's initial domain (<name>.onmicrosoft.com). Nothing is asked of Microsoft. A domain that cannot be matched
+        that way is taken to be the tenant the licence names, with a warning; without a licence the profile then
+        records no tenant, and the first Start-PostureRun records the id it signs in to.
     .PARAMETER ClientName
         How the report names the customer. Default: the customer named in the licence.
     .PARAMETER PassThru
@@ -42,17 +46,34 @@ function Initialize-PostureClient {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
 
+    # A tenant id as it is, a domain as the id of the tenant it belongs to, or nothing when that is not known here.
+    # Only from what the module already holds: the signed-in session's tenant id and its initial domain.
+    $isId = { param([string] $Id) $Id -match '^[0-9a-fA-F-]{36}$' }
+    $toId = {
+        param([string] $Id)
+        if (-not $Id -or (& $isId $Id)) { return $Id }
+        $s = $script:PostureSession
+        if ($s -is [System.Collections.IDictionary] -and $s['tenantId'] -and $s['tenantName'] -and $Id -ieq "$($s['tenantName']).onmicrosoft.com") { return [string]$s['tenantId'] }
+        return $null
+    }
+    $domain = $(if ($TenantId -and -not (& $isId $TenantId)) { $TenantId })
+    if ($domain) { $known = & $toId $domain; if ($known) { $TenantId = $known } }
+
     # 1. The licence, verified before anything is written.
     $licence = $null
     if ($LicensePath) {
         $LicensePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LicensePath)
         if (-not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) { throw "No licence file at $LicensePath." }
-        # Without -TenantId the folder is for the tenant the licence names. The tier is granted later, against the
-        # tenant in each run's evidence (Get-PostureEntitlement).
-        $r = $(if ($TenantId) { Test-PostureLicense -Path $LicensePath -TenantId $TenantId } else { Test-PostureLicense -Path $LicensePath -AnyTenant })
+        # Without a tenant id the folder is for the tenant the licence names. The tier is granted later, against the
+        # tenant in each run's evidence (Get-PostureEntitlement), and Start-PostureRun -Client refuses a sign-in to a
+        # tenant other than the one the profile records, so a domain taken on trust here grants nothing.
+        $r = $(if (& $isId $TenantId) { Test-PostureLicense -Path $LicensePath -TenantId $TenantId } else { Test-PostureLicense -Path $LicensePath -AnyTenant })
         if (-not $r.valid) { throw "The licence at $LicensePath is not usable: $($r.reason)" }
         $licence = $r.licence
-        if (-not $TenantId) { $TenantId = [string]$licence.tenantId }
+        if ($TenantId -and -not (& $isId $TenantId)) {
+            Write-Warning "No sign-in in this session says which tenant $TenantId is, so the folder is for the tenant the licence names, $($licence.tenantId). Start-PostureRun refuses a sign-in to any other tenant."
+        }
+        if (-not (& $isId $TenantId)) { $TenantId = [string]$licence.tenantId }
         if (-not $ClientName) { $ClientName = [string]$licence.customer }
     }
 
@@ -76,19 +97,36 @@ function Initialize-PostureClient {
     }
     $profilePath = Join-Path $Path 'profile.json'
     if (-not (Test-Path -LiteralPath $profilePath)) {
+        # The profile records a tenant id only: Start-PostureRun compares it with the id it signs in to.
         $seed = [ordered]@{}
-        if ($TenantId) { $seed['tenantId'] = $TenantId }
+        if (& $isId $TenantId) { $seed['tenantId'] = $TenantId }
         if ($ClientName) { $seed['clientName'] = $ClientName }
         if ($seed.Count -gt 0) { Save-PostureJsonFile -Path $profilePath -InputObject $seed -Confirm:$false }
     }
     elseif ($TenantId) {
         $existing = Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json -AsHashtable -Depth 10
         $recorded = [string]$(if ($existing.Contains('tenantId')) { $existing['tenantId'] })
-        if ($recorded -and $recorded -ne $TenantId) { throw "$profilePath already belongs to tenant $recorded, not $TenantId. Use another folder." }
+        # Both sides as ids where that is known, a domain against a domain otherwise. An id against a domain no
+        # sign-in matches cannot be compared: the profile is left as it is, and the first run's sign-in decides.
+        $recordedId = & $toId $recorded
+        if ($recordedId -and (& $isId $TenantId)) { $same = $recordedId -eq $TenantId }
+        elseif ($recorded -and -not (& $isId $recorded) -and -not (& $isId $TenantId)) { $same = $recorded -eq $TenantId }
+        else { $same = $null }
+        if ($recorded -and $same -eq $false) { throw "$profilePath already belongs to tenant $recorded, not $TenantId. Use another folder." }
+        if ($recorded -and $null -eq $same) { Write-Warning "$profilePath belongs to tenant $recorded, and no sign-in in this session says whether $TenantId is that tenant. The profile is left as it is; Start-PostureRun refuses a sign-in to any other tenant." }
     }
 
-    # 4. What the admin has now.
-    $status = Get-PostureLicense -Path $(if (Test-Path -LiteralPath $licenceTarget) { $licenceTarget } else { [System.IO.Path]::Combine($Path, 'no-licence') }) -TenantId $TenantId
+    # 4. What the admin has now. The licence is shown against a tenant id, never a domain, which it would take for
+    # another tenant: the id given or matched, else the one the profile records, else none, and then it is shown for
+    # the tenant it names. Showing it grants nothing.
+    $shownFor = $(if (& $isId $TenantId) { $TenantId } elseif (Test-Path -LiteralPath $profilePath) {
+            $p = Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json -AsHashtable -Depth 10
+            $id = [string]$(if ($p -is [System.Collections.IDictionary] -and $p.Contains('tenantId')) { $p['tenantId'] })
+            if (& $isId $id) { $id }
+        })
+    $statusArgs = @{ Path = $(if (Test-Path -LiteralPath $licenceTarget) { $licenceTarget } else { [System.IO.Path]::Combine($Path, 'no-licence') }) }
+    if ($shownFor) { $statusArgs.TenantId = $shownFor }
+    $status = Get-PostureLicense @statusArgs
     $tierLine = $(if ($status.Valid) { "$($status.Tier) tier for $($status.Customer), expires $(([datetime]$status.ExpiresUtc).ToString('yyyy-MM-dd'))" } else { 'no licence: the Conditional Access domain runs without one, everything else needs the Full tier (https://tenantkeep.app/licensing/)' })
     $next = "Start-PostureRun -Client '$Path'$(if ($TenantId) { " -TenantId $TenantId" })"
     if ($PassThru) {

@@ -1,0 +1,20 @@
+{
+  "item": "24802",
+  "breaks": "There is no device cleanup rule.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-device-cleanup.json",
+      "path": [
+        "Rules"
+      ],
+      "set": []
+    },
+    {
+      "file": "evidence/09-intune-device-cleanup.json",
+      "path": [
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

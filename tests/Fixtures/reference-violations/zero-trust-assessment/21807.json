@@ -1,0 +1,14 @@
+{
+  "item": "21807",
+  "breaks": "Any user may register an application.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToCreateApps"
+      ],
+      "set": true
+    }
+  ]
+}

@@ -54,6 +54,51 @@ Describe 'Resume-PostureRun' {
         $r.Recollected | Should -Be @('Defender') -Because 'four collectors finished, which the journal says; hours of collection are not done again for the one that did not'
     }
 
+    Context 'the Conditional Access snapshot' {
+        BeforeAll {
+            # A run whose one planned collector finished, with the snapshot as -Snapshot says: 'readInPart' (it ran to
+            # its end, a group's members unread, all seven files there) or 'stopped' (the process died in it).
+            $script:CaRun = {
+                param([string] $Name, [string] $Snapshot, [string] $Cause = 'permission')
+                $f = Join-Path $script:Root 'evidence' $Name; New-Item -ItemType Directory -Path $f | Out-Null
+                @{ tenantId = $script:Tid; client = $script:Client; planned = @('Entra'); skipped = @{}; resumes = @() } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $f 'run.json')
+                @{ tenantId = $script:Tid; collectors = @('Entra') } | ConvertTo-Json | Set-Content (Join-Path $f 'collection.json')
+                $lines = @(@{ kind = 'run'; state = 'started'; collectors = @('Entra') }, @{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' })
+                if ($Snapshot -eq 'readInPart') {
+                    foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Set-Content -LiteralPath (Join-Path $f "$n.json") -Value '[]' }
+                    $lines += @{ kind = 'collector'; state = 'failed'; collector = 'ConditionalAccess'; notRead = @(); readInPart = @('group-scope.json') }
+                    Set-Content -LiteralPath (Join-Path $f 'errors.jsonl') -Value (@{ collector = 'ConditionalAccess'; step = 'Group members g1'; cause = $Cause; message = $(if ($Cause -eq 'licence') { 'You do not have the required license to perform this operation.' } else { 'Insufficient privileges to complete the operation.' }) } | ConvertTo-Json -Compress)
+                    $lines += @{ kind = 'collector'; state = 'started'; collector = 'Entra' }, @{ kind = 'collector'; state = 'done'; collector = 'Entra' }
+                }
+                Set-Content -LiteralPath (Join-Path $f 'journal.jsonl') -Value @($lines | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
+                $f
+            }
+        }
+
+        It 'takes the snapshot again when it alone was read in part, with no domain collected again, and moves its failure out' {
+            $f = & $script:CaRun '20261110-0900' 'readInPart'
+            $r = Resume-PostureRun -Path $f -PassThru -Confirm:$false
+            $r | Should -Not -BeNullOrEmpty -Because 'Run Health offers this command for the failure, so it must not answer "Nothing to collect again"'
+            $r.Recollected | Should -Be @('ConditionalAccess')
+            Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -ParameterFilter { $Folder -eq $f -and @($Collector).Count -eq 0 }
+            @(Get-Content (Join-Path $f 'errors-previous.jsonl') | ForEach-Object { ($_ | ConvertFrom-Json).step }) | Should -Be @('Group members g1')
+            @(Get-Content (Join-Path $f 'errors.jsonl') | Where-Object { $_.Trim() }).Count | Should -Be 0
+        }
+
+        It 'takes the snapshot again when the process stopped in it' {
+            $f = & $script:CaRun '20261110-1000' 'stopped'
+            $r = Resume-PostureRun -Path $f -PassThru -Confirm:$false
+            @($r.Recollected) | Should -Contain 'ConditionalAccess'
+            Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -ParameterFilter { $Folder -eq $f -and 'ConditionalAccess' -notin @($Collector) }
+        }
+
+        It 'leaves a snapshot read in part only for a reason a second attempt would not change' {
+            $f = & $script:CaRun '20261110-1100' 'readInPart' 'licence'
+            Resume-PostureRun -Path $f -Confirm:$false | Should -BeNullOrEmpty
+            Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 0 -Exactly -ParameterFilter { $Folder -eq $f }
+        }
+    }
+
     It 'moves the retried failures out of the live files and keeps the rest' {
         $f = & $script:NewRun '20261120-1000'
         $null = Resume-PostureRun -Path $f -Confirm:$false

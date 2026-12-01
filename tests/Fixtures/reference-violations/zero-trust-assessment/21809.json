@@ -1,0 +1,13 @@
+{
+  "item": "21809",
+  "breaks": "The admin consent workflow is off.",
+  "edits": [
+    {
+      "file": "evidence/02-admin-consent-request-policy.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -209,6 +209,24 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         $script:AuFacts = { param([string] $Dir, [hashtable] $Thresholds) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; T = $Thresholds } { Get-PostureAuthFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds $T } }
     }
 
+    It 'AU-004 has no answer when Microsoft returns the migration state empty or not at all, and says which' {
+        $sms = @(@{ id = 'Sms'; state = 'disabled'; includeTargets = @() })
+        $files = & $script:Methods $sms
+        $files['02-authentication-methods-policy']['policyMigrationState'] = $null
+        $f = & $script:AuFacts (& $script:Folder 'au004-null' $files) @{}
+        $f.facts.policyMigrationState | Should -BeNullOrEmpty
+        $f.notEvaluated['AU-004'] | Should -Match '^Microsoft returned the migration state of the authentication methods policy empty'
+        $f.notEvaluated['AU-004'] | Should -Not -Match 'older version'
+        $files['02-authentication-methods-policy'].Remove('policyMigrationState')
+        $f = & $script:AuFacts (& $script:Folder 'au004-absent' $files) @{}
+        $f.notEvaluated['AU-004'] | Should -Match '^Microsoft''s answer for the authentication methods policy has no migration state'
+        $f.notEvaluated['AU-004'] | Should -Not -Match 'older version'
+        $files['02-authentication-methods-policy']['policyMigrationState'] = 'migrationInProgress'
+        $f = & $script:AuFacts (& $script:Folder 'au004-set' $files) @{}
+        $f.facts.policyMigrationState | Should -Be 'migrationInProgress'
+        $f.notEvaluated.Contains('AU-004') | Should -BeFalse
+    }
+
     It 'AU-001 passes SMS for one group by default, and fails it, or email codes for anyone, under weakMethodsScope any' {
         $group = @(@{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = 'g-1'; targetType = 'group' }) }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'disabled'; includeTargets = @() })
         $dir = & $script:Folder 'au-group' (& $script:Methods $group)
@@ -267,6 +285,39 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         $holders[1].Remove('Synced'); $files['04-role-holders'] = $holders; $eligible[0].Remove('PrincipalSynced'); $files['04-role-assignments-pim-eligible'] = $eligible
         $dir = & $script:Folder 'id003-unsaid' $files
         $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
+        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+    }
+
+    It 'ID-003 on a cloud-only tenant: a sync flag Graph sent empty is not synced, and one it did not send is taken from the admin''s user row' {
+        $ga = '62e90394-69f5-4237-9190-012177145e10'
+        $assignment = @{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; PrincipalType = 'user'; PrincipalName = 'Cloud Admin'; PrincipalUpn = 'cloud@contoso.example'; PrincipalId = 'u-1' }
+        $holder = @{ UserId = 'u-1'; UserPrincipalName = 'cloud@contoso.example'; DisplayName = 'Cloud Admin'; AccountEnabled = $true; Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; Held = 'Direct'; GroupId = $null; GroupName = $null; Membership = '' }
+        $user = @{ Id = 'u-1'; UserPrincipalName = 'cloud@contoso.example'; DisplayName = 'Cloud Admin'; AccountEnabled = $true; UserType = 'Member'; LicenseCount = 1 }
+        $files = {
+            param($Synced, $UserSynced)
+            $a = $assignment.Clone(); $h = $holder.Clone(); $u = $user.Clone()
+            # 'absent' leaves the property out, as the collector does for one Graph did not send (the string on the left,
+            # so a flag is compared as text, not 'absent' as a flag).
+            if ('absent' -ne $Synced) { $a['PrincipalSynced'] = $Synced; $h['Synced'] = $Synced }
+            if ('absent' -ne $UserSynced) { $u['OnPremisesSyncEnabled'] = $UserSynced }
+            @{ '04-role-assignments-active' = @($a); '04-role-assignments-pim-eligible' = @(); '04-role-holders' = @($h); '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() }; '06-users-admins' = @($u) }
+        }
+
+        # Graph sent onPremisesSyncEnabled with the principal, null: never synced.
+        $f = & $script:IdFacts (& $script:Folder 'id003-null' (& $files $null 'absent')) @{}
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 0
+        $f.notEvaluated.Contains('ID-003') | Should -BeFalse -Because "$($f.notEvaluated['ID-003'])"
+
+        # Graph did not send it with the principal; the users read, which asks for it by name, did.
+        $f = & $script:IdFacts (& $script:Folder 'id003-fromusers' (& $files 'absent' $false)) @{}
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 0
+        $f.notEvaluated.Contains('ID-003') | Should -BeFalse -Because "$($f.notEvaluated['ID-003'])"
+        $f = & $script:IdFacts (& $script:Folder 'id003-fromusers-synced' (& $files 'absent' $true)) @{}
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 1
+        $f.affected.adminsSyncedFromOnPrem[0].name | Should -Be 'Cloud Admin: Global Administrator'
+
+        # Neither says: no answer.
+        $f = & $script:IdFacts (& $script:Folder 'id003-nowhere' (& $files 'absent' 'absent')) @{}
         $f.notEvaluated['ID-003'] | Should -Match 'do not say'
     }
 

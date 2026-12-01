@@ -1,0 +1,18 @@
+{
+  "item": "35014",
+  "breaks": "No label policy gives an email the label of its attachment.",
+  "edits": [
+    {
+      "file": "evidence/pv-01-label-policies.json",
+      "path": [
+        0,
+        "Settings"
+      ],
+      "set": [
+        "[mandatory, true]",
+        "[defaultlabelid, b7a3c0de-0000-4000-8000-000000000001]",
+        "[requiredowngradejustification, true]"
+      ]
+    }
+  ]
+}

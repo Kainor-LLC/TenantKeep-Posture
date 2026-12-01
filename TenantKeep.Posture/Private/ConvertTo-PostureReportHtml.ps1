@@ -653,7 +653,7 @@ function ConvertTo-PostureReportHtml {
                         param($rec, [bool] $Recommended)
                         $parts = '<div class="advice-card' + $(if ($Recommended) { ' advice-rec' }) + '"><h4><span class="chip">' + $(if ($Recommended) { 'Recommended' } else { 'Also Covers Them' }) + '</span> ' + (& $h $rec.title) + '</h4><ul class="advice-skus">'
                         foreach ($l in @($rec.licences)) {
-                            $parts += '<li><strong>' + (& $h $l.name) + '</strong> <code class="tech">' + (& $h $l.sku) + '</code>' + $(if ($l.verify) { ' <span class="tech">(verify: ' + (& $h $l.verify) + ')</span>' })
+                            $parts += '<li><strong>' + (& $h $l.name) + '</strong> <code class="tech">' + (& $h $l.sku) + '</code>'
                             if (@($l.covers).Count) { $parts += '<br><span class="adv-why">Covers: ' + (& $h (@($l.covers) -join '; ')) + '.</span>' }
                             if (@($l.neededBy).Count) { $parts += '<br><span class="adv-why">Needed first by ' + (& $h (@($l.neededBy) -join ', ')) + '.</span>' }
                             if (@($l.brings).Count) { $parts += '<br><span class="muted">Brings ' + (& $h (@($l.brings) -join ', ')) + '.</span>' }

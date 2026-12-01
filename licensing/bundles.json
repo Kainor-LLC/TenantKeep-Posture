@@ -212,17 +212,12 @@
         "windowsEnterprise"
       ],
       "token": "E3",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
         "Microsoft_365_E3_(no_Teams)",
-        "O365_w/o Teams Bundle_M3",
         "Microsoft_365_E5_(no_Teams)",
-        "O365_w/o_Teams_Bundle_M5",
         "Microsoft_365_ Business_ Premium_(no Teams)",
-        "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
-        "O365_w/o_Teams_Bundle_E3",
-        "Office_365_w/o_Teams_Bundle_E5"
+        "Office_365_E3_(no_Teams)"
       ],
       "addsNote": "As Microsoft 365 E3, which this suite is without Teams: From 1 July 2026 Enterprise Mobility + Security E3, and so Microsoft 365 E3, includes Intune Plan 2, Remote Help and Advanced Analytics (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list shows none of these plans on this SKU as of 2026-11-23 (verify on a tenant that holds it)."
     },
@@ -239,15 +234,11 @@
         "windowsEnterprise"
       ],
       "token": "E3",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams. The CSV writes this part number with no-break spaces; a tenant may report it otherwise (verify).",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide. The CSV writes this part number with no-break spaces; a tenant may report it otherwise (verify).",
       "requiresBase": [
-        "Microsoft_365_E3_(no_Teams)",
         "O365_w/o Teams Bundle_M3",
-        "Microsoft_365_E5_(no_Teams)",
         "O365_w/o_Teams_Bundle_M5",
-        "Microsoft_365_ Business_ Premium_(no Teams)",
         "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
         "O365_w/o_Teams_Bundle_E3",
         "Office_365_w/o_Teams_Bundle_E5"
       ],
@@ -284,17 +275,12 @@
         "windowsEnterprise"
       ],
       "token": "E5",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
         "Microsoft_365_E3_(no_Teams)",
-        "O365_w/o Teams Bundle_M3",
         "Microsoft_365_E5_(no_Teams)",
-        "O365_w/o_Teams_Bundle_M5",
         "Microsoft_365_ Business_ Premium_(no Teams)",
-        "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
-        "O365_w/o_Teams_Bundle_E3",
-        "Office_365_w/o_Teams_Bundle_E5"
+        "Office_365_E3_(no_Teams)"
       ],
       "addsNote": "As Microsoft 365 E5, which this suite is without Teams: From 1 July 2026 Microsoft 365 E5 includes what E3 gained plus Endpoint Privilege Management, Enterprise App Management and Cloud PKI (Microsoft Intune blog, 2026-06-30). Microsoft's service plan list carries Enterprise App Management and Cloud PKI on a companion SKU, M365_E5_SUITE_COMPONENTS, and none of the others on this SKU as of 2026-11-23 (verify on a tenant that holds it).",
       "madeOf": [
@@ -334,15 +320,11 @@
         "windowsEnterprise"
       ],
       "token": "E5",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
-        "Microsoft_365_E3_(no_Teams)",
         "O365_w/o Teams Bundle_M3",
-        "Microsoft_365_E5_(no_Teams)",
         "O365_w/o_Teams_Bundle_M5",
-        "Microsoft_365_ Business_ Premium_(no Teams)",
         "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
         "O365_w/o_Teams_Bundle_E3",
         "Office_365_w/o_Teams_Bundle_E5"
       ],
@@ -367,17 +349,12 @@
       ],
       "token": "BusinessPremium",
       "seatCap": 300,
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams. The CSV writes this part number with spaces; a tenant may report it otherwise (verify).",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide. The CSV writes this part number with spaces; a tenant may report it otherwise (verify).",
       "requiresBase": [
         "Microsoft_365_E3_(no_Teams)",
-        "O365_w/o Teams Bundle_M3",
         "Microsoft_365_E5_(no_Teams)",
-        "O365_w/o_Teams_Bundle_M5",
         "Microsoft_365_ Business_ Premium_(no Teams)",
-        "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
-        "O365_w/o_Teams_Bundle_E3",
-        "Office_365_w/o_Teams_Bundle_E5"
+        "Office_365_E3_(no_Teams)"
       ]
     },
     {
@@ -394,15 +371,11 @@
       ],
       "token": "BusinessPremium",
       "seatCap": 300,
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
-        "Microsoft_365_E3_(no_Teams)",
         "O365_w/o Teams Bundle_M3",
-        "Microsoft_365_E5_(no_Teams)",
         "O365_w/o_Teams_Bundle_M5",
-        "Microsoft_365_ Business_ Premium_(no Teams)",
         "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
         "O365_w/o_Teams_Bundle_E3",
         "Office_365_w/o_Teams_Bundle_E5"
       ]
@@ -415,17 +388,12 @@
         "labels"
       ],
       "token": "E3",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
         "Microsoft_365_E3_(no_Teams)",
-        "O365_w/o Teams Bundle_M3",
         "Microsoft_365_E5_(no_Teams)",
-        "O365_w/o_Teams_Bundle_M5",
         "Microsoft_365_ Business_ Premium_(no Teams)",
-        "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
-        "O365_w/o_Teams_Bundle_E3",
-        "Office_365_w/o_Teams_Bundle_E5"
+        "Office_365_E3_(no_Teams)"
       ]
     },
     {
@@ -436,15 +404,11 @@
         "labels"
       ],
       "token": "E3",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
-        "Microsoft_365_E3_(no_Teams)",
         "O365_w/o Teams Bundle_M3",
-        "Microsoft_365_E5_(no_Teams)",
         "O365_w/o_Teams_Bundle_M5",
-        "Microsoft_365_ Business_ Premium_(no Teams)",
         "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
         "O365_w/o_Teams_Bundle_E3",
         "Office_365_w/o_Teams_Bundle_E5"
       ]
@@ -468,15 +432,11 @@
         "audioConferencing"
       ],
       "token": "E5",
-      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams.",
+      "verify": "Part number and plans from Microsoft's licensing CSV, read 2026-11-28. Sold without Teams, so a tenant on it is offered a move only to another suite without Teams of the same region: EEA to EEA, worldwide to worldwide.",
       "requiresBase": [
-        "Microsoft_365_E3_(no_Teams)",
         "O365_w/o Teams Bundle_M3",
-        "Microsoft_365_E5_(no_Teams)",
         "O365_w/o_Teams_Bundle_M5",
-        "Microsoft_365_ Business_ Premium_(no Teams)",
         "Office_365_w/o_Teams_Bundle_Business_Premium",
-        "Office_365_E3_(no_Teams)",
         "O365_w/o_Teams_Bundle_E3",
         "Office_365_w/o_Teams_Bundle_E5"
       ]

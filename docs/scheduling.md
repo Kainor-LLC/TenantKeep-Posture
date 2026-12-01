@@ -115,7 +115,8 @@ the top, up to three times (verify the number of restarts for the PowerShell 7 r
 A job that starts and finds a run in the container that began less than a day ago, with a journal and no report,
 downloads it and continues in it: the domains that finished are left alone, and a long list that finished (users,
 devices, mailboxes, sites) is kept and not read again. A list that was part way through is read again from its
-start. Three hours for each of four starts is what a run in the sandbox has.
+start. The Conditional Access snapshot is finished only when it was read whole: one with a read that failed, or a
+group whose members could not be read, is taken again. Three hours for each of four starts is what a run in the sandbox has.
 
 The size line. The sandbox also has 400 MB of memory and 1 GB of disk. The report for 300,000
 users peaks near 520 MB and its evidence is over 1 GB, so a tenant of that size does not fit whatever the time.
@@ -193,7 +194,7 @@ lines named until 2026-11-24, is no longer needed.
 | `-EmailMethod`, `-SmtpServer`, `-SmtpPort`, `-SmtpCredential`, `-SmtpUseTls` | Graph (default) or Smtp, and the relay settings for Smtp. |
 | `-EmailAlways` | Send the email on every run, not only when something is risk-relevant. |
 | `-KeepRuns` | Delete the oldest runs beyond this count. 0 keeps everything. A run that could not read the whole snapshot never deletes the last run that did, even beyond the count, because the next run is compared with it; the Automation runbook's `TENANTKEEP_KEEP_RUNS` keeps it the same way. |
-| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the job fails. |
+| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the job fails. Each has its own message, and a night that read nothing is never called a risk-relevant change. A night that read the whole snapshot and found nothing risk-relevant ends normally. |
 
 ## What a risky night looks like
 
@@ -213,8 +214,16 @@ a file is missing:
 2. Nothing is compared, so no change is reported.
 3. Teams gets a card and email goes out, whichever are configured and with or without `-EmailAlways`, saying that
    the snapshot could not read the policies (or the whole snapshot) and which files are missing.
-4. With `-FailOnRiskRelevantChange`, the job fails. The Automation runbook fails the job in any case, after it has
-   uploaded the folder.
+4. With `-FailOnRiskRelevantChange`, the job fails. When the policies could not be read, the message starts
+   "Nothing was read tonight" and names the missing files; when the policies were read and another file was not, it
+   says the snapshot could not be read whole. Neither is reported as a risk-relevant change. A snapshot that cannot
+   start at all (no Graph session because the sign-in failed, or a scope missing) writes no folder and fails the job
+   with "Nothing was read tonight" too, with or without the switch. A snapshot that starts and then stops part way
+   leaves a folder with what it read and also fails the job with or without the switch, saying it did not finish: with "Nothing was
+   read tonight" when it had not read the policies, and otherwise that nothing was compared. When the sign-in to
+   Graph itself fails, in the Automation runbook or in the GitHub Action's sign-in step, the job fails with
+   "Nothing was read tonight: the sign-in to Microsoft Graph failed", and the sign-in's own error in brackets. The
+   Automation runbook fails the job in any case, with the same messages, after it has uploaded the folder.
 5. The next run is compared with the newest earlier run that holds the whole snapshot, never with this one, so a
    change made in between is still reported. The Automation runbook downloads that run, not simply the newest, and
    neither `-KeepRuns` nor `TENANTKEEP_KEEP_RUNS` deletes it while the runs after it could not be read.

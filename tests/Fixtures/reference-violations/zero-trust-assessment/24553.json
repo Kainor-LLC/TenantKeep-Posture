@@ -1,0 +1,15 @@
+{
+  "item": "24553",
+  "breaks": "No Windows Update ring is assigned.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profile-settings.json",
+      "path": [
+        {
+          "Type": "windowsUpdateForBusinessConfiguration"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

@@ -47,9 +47,6 @@
         "maester": [
           "MT.1009",
           "MT.1010"
-        ],
-        "zeroTrust": [
-          "21796"
         ]
       },
       "attack": [
@@ -108,9 +105,6 @@
           "MT.1006",
           "MT.1007",
           "MT.1016"
-        ],
-        "zeroTrust": [
-          "21851"
         ]
       },
       "attack": [
@@ -163,10 +157,6 @@
       "references": {
         "secureScore": [
           "aad_phishing_MFA_strength"
-        ],
-        "zeroTrust": [
-          "21781",
-          "21783"
         ]
       },
       "attack": [
@@ -225,10 +215,6 @@
         "maester": [
           "MT.1012",
           "MT.1013"
-        ],
-        "zeroTrust": [
-          "21797",
-          "21799"
         ]
       },
       "attack": [
@@ -284,10 +270,6 @@
       "references": {
         "maester": [
           "MT.1001"
-        ],
-        "zeroTrust": [
-          "21892",
-          "24824"
         ]
       },
       "attack": [
@@ -451,9 +433,6 @@
       "references": {
         "secureScore": [
           "aad_sign_in_freq_session_timeout"
-        ],
-        "zeroTrust": [
-          "21825"
         ]
       },
       "attack": [
@@ -499,12 +478,6 @@
         "iso27001": "A.8.5",
         "cmmc": "",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "21786",
-          "21941"
-        ]
       },
       "attack": [
         "T1528",
@@ -846,11 +819,6 @@
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "21828"
-        ]
-      },
       "attack": [
         "T1528"
       ]
@@ -1157,11 +1125,6 @@
         "cmmc": "AC.L2-3.1.11",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "21824"
-        ]
-      },
       "attack": [
         "T1550.004"
       ]
@@ -1244,11 +1207,6 @@
         "iso27001": "A.8.5",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "21884"
-        ]
       },
       "attack": [
         "T1078.004"
@@ -1338,11 +1296,6 @@
         "cmmc": "AC.L2-3.1.18",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "24827"
-        ]
-      },
       "attack": [
         "T1078.004"
       ]
@@ -1385,11 +1338,6 @@
         "iso27001": "A.8.5",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "61009"
-        ]
       },
       "attack": [
         "T1078.004"
@@ -1439,9 +1387,6 @@
         "cisa-scuba": "MS.AAD.9.1v1"
       },
       "references": {
-        "zeroTrust": [
-          "61012"
-        ],
         "maester": [
           "MT.1181"
         ]

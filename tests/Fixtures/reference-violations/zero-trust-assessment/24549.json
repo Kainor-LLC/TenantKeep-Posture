@@ -1,0 +1,16 @@
+{
+  "item": "24549",
+  "breaks": "The Android app protection policy is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-policies.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "IsAssigned"
+      ],
+      "set": false
+    }
+  ]
+}

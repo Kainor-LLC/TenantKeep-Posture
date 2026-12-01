@@ -376,6 +376,15 @@ Describe 'Invoke-PostureCollection' {
             ($csv | Where-Object Id -eq 'u1').Mail | Should -Be ''
         }
 
+        It 'reads the Intune compliance defaults from the deviceManagement object itself, on v1.0' {
+            @($script:GraphAsked | Where-Object { $_ -match '/deviceManagement(\?|$)' }) | Should -Be @('https://graph.microsoft.com/v1.0/deviceManagement')
+            $s = Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '09-intune-settings.json') | ConvertFrom-Json -AsHashtable
+            $s['SecureByDefault'] | Should -BeFalse
+            $s.Contains('SecureByDefault') | Should -BeTrue
+            $s['ComplianceCheckinThresholdDays'] | Should -Be 30
+            $s['IsScheduledActionEnabled'] | Should -BeTrue
+        }
+
         It 'leaves out of an Intune row what Graph did not return' {
             $rows = { param([string] $Name) @(Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder "$Name.json") | ConvertFrom-Json -AsHashtable) }
             $byKey = { param($List, [string] $Key, [string] $Value) @($List | Where-Object { [string]$_[$Key] -eq $Value })[0] }

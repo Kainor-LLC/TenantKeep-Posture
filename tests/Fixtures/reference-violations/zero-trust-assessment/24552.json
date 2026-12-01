@@ -1,0 +1,16 @@
+{
+  "item": "24552",
+  "breaks": "The assigned macOS policy turns the firewall off.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "com.apple.security.firewall_enablefirewall"
+        },
+        "Value"
+      ],
+      "set": "com.apple.security.firewall_enablefirewall_false"
+    }
+  ]
+}

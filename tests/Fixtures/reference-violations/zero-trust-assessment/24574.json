@@ -1,0 +1,16 @@
+{
+  "item": "24574",
+  "breaks": "The rule against obfuscated scripts only audits.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutionofpotentiallyobfuscatedscripts"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutionofpotentiallyobfuscatedscripts_audit"
+    }
+  ]
+}

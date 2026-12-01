@@ -359,9 +359,6 @@
         "maester": [
           "AD-SPN-12",
           "AD-SPN-13"
-        ],
-        "zeroTrust": [
-          "41004"
         ]
       },
       "attack": [
@@ -678,9 +675,6 @@
         ],
         "maester": [
           "AD-SCH-05"
-        ],
-        "zeroTrust": [
-          "41008"
         ]
       },
       "attack": [

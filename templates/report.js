@@ -129,7 +129,7 @@
   function recommendationHtml(rec, other) {
     var parts = '<div class="advice-card' + (other ? '' : ' advice-rec') + '"><h4><span class="chip">' + (other ? 'Also Covers Them' : 'Recommended') + '</span> ' + esc(rec.title) + '</h4><ul class="advice-skus">';
     rec.licences.forEach(function (l) {
-      parts += '<li><strong>' + esc(l.name) + '</strong> <code class="tech">' + esc(l.sku) + '</code>' + (l.verify ? ' <span class="tech">(verify: ' + esc(l.verify) + ')</span>' : '');
+      parts += '<li><strong>' + esc(l.name) + '</strong> <code class="tech">' + esc(l.sku) + '</code>';
       if (l.covers.length) { parts += '<br><span class="adv-why">Covers: ' + esc(l.covers.join('; ')) + '.</span>'; }
       if (l.neededBy.length) { parts += '<br><span class="adv-why">Needed first by ' + esc(l.neededBy.join(', ')) + '.</span>'; }
       if (l.brings.length) { parts += '<br><span class="muted">Brings ' + esc(l.brings.join(', ')) + '.</span>'; }

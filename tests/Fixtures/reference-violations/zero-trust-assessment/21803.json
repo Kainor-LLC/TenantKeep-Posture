@@ -1,0 +1,13 @@
+{
+  "item": "21803",
+  "breaks": "The move from the legacy MFA and SSPR policies is not finished.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "policyMigrationState"
+      ],
+      "set": "migrationInProgress"
+    }
+  ]
+}

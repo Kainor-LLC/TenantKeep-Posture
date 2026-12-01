@@ -366,7 +366,12 @@ After granting what was missing, collect only what failed, into the same run:
 ```powershell
 Resume-PostureRun                      # the newest run
 Resume-PostureRun -Client contoso      # the newest run of one client, when there are several
+Resume-PostureRun -Path '<run folder>' # a run made under another -OutRoot, or one that is not the newest
 ```
+
+`-Client` looks only under the client's own output root (its profile's `outputRoot`, else `~/tenantkeep/evidence`).
+At the end of a run the console prints the command that finds that run: the client's name when it would, else the
+run folder.
 
 It reads the run's plan (run.json), collects again each domain that did not finish or had a failure a second attempt
 can fix, leaves the facts about the tenant (not licensed, not set up) alone, and rebuilds the report in the same

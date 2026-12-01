@@ -13,11 +13,17 @@ function ConvertTo-PostureCaDiffMarkdown {
     $ErrorActionPreference = 'Stop'
     $sb = [System.Text.StringBuilder]::new()
     $line = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
-    $esc = { param([object] $Text) ([string]$Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ') }
+    # Every value is written through ConvertTo-PostureMarkdownText: names and summaries come from the tenant, so each
+    # shows as the text it is, never as a tag, link, image or other Markdown, and the operator's home folder (in the
+    # snapshot paths) is written as ~. $esc keeps a value on one line and inside its table cell, $enc is text over
+    # several lines, $code is an id as code.
+    $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
+    $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
+    $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
     $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
-        & $line "| $($Headers -join ' | ') |"
+        & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
         & $line "|$(@($Headers | ForEach-Object { '---' }) -join '|')|"
         foreach ($r in $Rows) { & $line "| $(@($r | ForEach-Object { & $esc $_ }) -join ' | ') |" }
         & $line
@@ -27,12 +33,12 @@ function ConvertTo-PostureCaDiffMarkdown {
     $blank = { param($v) if ([string]::IsNullOrEmpty([string]$v)) { '(empty)' } else { [string]$v } }
 
     $r = $Report; $d = $r.diff; $b = $r.brand
-    & $line "# $($r.title)"
+    & $line "# $(& $esc $r.title)"
     & $line
-    $prepared = [string]$b.preparedBy.name
-    if ($b.client.name) { $prepared += " for $($b.client.name)" }
-    & $line "Prepared by $prepared. Before: $(& $fmtDate $d.before.timestampUtc) ($($d.before.policyCount) policies). After: $(& $fmtDate $d.after.timestampUtc) ($($d.after.policyCount) policies). Tenant ``$($d.after.tenantId)``. Generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $($r.moduleVersion)."
-    if ($b.confidentiality) { & $line; & $line "*$($b.confidentiality)*" }
+    $prepared = & $esc $b.preparedBy.name
+    if ($b.client.name) { $prepared += " for $(& $esc $b.client.name)" }
+    & $line "Prepared by $prepared. Before: $(& $fmtDate $d.before.timestampUtc) ($($d.before.policyCount) policies). After: $(& $fmtDate $d.after.timestampUtc) ($($d.after.policyCount) policies). Tenant $(& $code $d.after.tenantId). Generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $(& $esc $r.moduleVersion)."
+    if ($b.confidentiality) { & $line; & $line "*$(& $enc $b.confidentiality)*" }
     & $line
 
     & $line '## Risk-relevant changes'
@@ -67,7 +73,7 @@ function ConvertTo-PostureCaDiffMarkdown {
         & $line "### $(& $esc $p.name)"
         & $line
         if ($p.renamed) { & $line "- Renamed from **$(& $esc $p.nameBefore)**" }
-        if ($p.stateChanged) { & $line "- State: **$(& $st $p.stateBefore)** to **$(& $st $p.stateAfter)**" }
+        if ($p.stateChanged) { & $line "- State: **$(& $esc (& $st $p.stateBefore))** to **$(& $esc (& $st $p.stateAfter))**" }
         & $line "- Last modified: $(& $fmtDate $p.modifiedBefore) to $(& $fmtDate $p.modifiedAfter)"
         & $line "- Now: $(& $esc $p.after.summary)"
         & $line
@@ -75,7 +81,7 @@ function ConvertTo-PostureCaDiffMarkdown {
     }
 
     foreach ($coll in @($d.locations, $d.strengths, $d.contexts)) {
-        & $line "## $($coll.label)"
+        & $line "## $(& $esc $coll.label)"
         & $line
         if (@($coll.added).Count + @($coll.removed).Count + @($coll.changed).Count -eq 0) { & $line 'No changes.'; & $line; continue }
         if (@($coll.added).Count -gt 0) { & $line "Added: $(@($coll.added | ForEach-Object { & $esc $_.name }) -join ', ')"; & $line }
@@ -108,6 +114,6 @@ function ConvertTo-PostureCaDiffMarkdown {
     & $line '## Appendix'
     & $line
     & $table @('Field', 'Value') @(@('Before snapshot', $d.before.path), @('After snapshot', $d.after.path), @('Break-glass accounts', $(if ($r.breakGlass) { $r.breakGlass -join ', ' } else { 'name heuristic (break-glass, emergency)' })))
-    if ($b.footer) { & $line '---'; & $line; & $line $b.footer }
+    if ($b.footer) { & $line '---'; & $line; & $line (& $enc $b.footer) }
     return $sb.ToString()
 }

@@ -70,6 +70,70 @@ Describe 'Initialize-PostureClient' {
         { Initialize-PostureClient -Path $target -TenantId 'bbbbbbbb-1111-2222-3333-444444444444' } | Should -Throw '*already belongs to tenant*'
     }
 
+    Context 'a tenant given by its domain' {
+        # -TenantId takes a domain as well as an id, but the licence and the profile hold the tenant's id. The module
+        # can match the two only from what it already has: the signed-in session's tenant id and initial domain.
+        BeforeEach { InModuleScope TenantKeep.Posture { $script:PostureSession = $null } }
+        AfterAll { InModuleScope TenantKeep.Posture { $script:PostureSession = $null } }
+
+        It 'takes the licence''s tenant when no sign-in says which tenant the domain is, and says so' {
+            $target = Join-Path $script:Root 'clients' 'domain-licence'
+            $r = Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId 'contoso.onmicrosoft.com' -PassThru -WarningVariable said 3>$null
+            $r.Licence.Valid | Should -BeTrue -Because $r.Licence.Reason
+            $r.TenantId | Should -Be $script:Tenant
+            $r.Next | Should -Be "Start-PostureRun -Client '$target' -TenantId $($script:Tenant)"
+            (Get-Content -Raw (Join-Path $target 'profile.json') | ConvertFrom-Json -AsHashtable).tenantId | Should -Be $script:Tenant
+            "$said" | Should -Match ([regex]::Escape($script:Tenant)) -Because 'the admin is told which tenant the folder is now for, since the domain could not be matched'
+        }
+
+        It 'matches the domain to the signed-in tenant, in any case, and then refuses a licence for another tenant' {
+            InModuleScope TenantKeep.Posture -Parameters @{ T = $script:Tenant } { $script:PostureSession = @{ tenantId = $T; tenantName = 'contoso' } }
+            $target = Join-Path $script:Root 'clients' 'domain-signed-in'
+            $r = Initialize-PostureClient -Path $target -LicensePath $script:Lic -TenantId 'Contoso.OnMicrosoft.com' -PassThru -WarningVariable said
+            $r.TenantId | Should -Be $script:Tenant
+            $r.Licence.Valid | Should -BeTrue -Because $r.Licence.Reason
+            $said | Should -BeNullOrEmpty -Because 'the sign-in says which tenant the domain is'
+
+            InModuleScope TenantKeep.Posture { $script:PostureSession = @{ tenantId = 'bbbbbbbb-1111-2222-3333-444444444444'; tenantName = 'contoso' } }
+            $other = Join-Path $script:Root 'clients' 'domain-other-tenant'
+            { Initialize-PostureClient -Path $other -LicensePath $script:Lic -TenantId 'contoso.onmicrosoft.com' } | Should -Throw '*not usable*'
+            $other | Should -Not -Exist
+        }
+
+        It 'without a licence, records the tenant id the sign-in gives for the domain, and never the domain itself' {
+            $target = Join-Path $script:Root 'clients' 'domain-free'
+            $r = Initialize-PostureClient -Path $target -ClientName 'Domain Co' -TenantId 'contoso.onmicrosoft.com' -PassThru
+            $r.Next | Should -Be "Start-PostureRun -Client '$target' -TenantId contoso.onmicrosoft.com" -Because 'the first run signs in to the tenant named, and records its id'
+            (Get-Content -Raw (Join-Path $target 'profile.json') | ConvertFrom-Json -AsHashtable).Contains('tenantId') | Should -BeFalse -Because 'Start-PostureRun compares the profile''s tenant with the id it signs in to'
+
+            InModuleScope TenantKeep.Posture -Parameters @{ T = $script:Tenant } { $script:PostureSession = @{ tenantId = $T; tenantName = 'contoso' } }
+            $signed = Join-Path $script:Root 'clients' 'domain-free-signed-in'
+            $null = Initialize-PostureClient -Path $signed -ClientName 'Domain Co' -TenantId 'contoso.onmicrosoft.com' -PassThru
+            (Get-Content -Raw (Join-Path $signed 'profile.json') | ConvertFrom-Json -AsHashtable).tenantId | Should -Be $script:Tenant
+        }
+
+        It 'shows a licensed folder''s licence as valid when it is set up again by a domain no sign-in matches' {
+            $target = Join-Path $script:Root 'clients' 'domain-licensed-again'
+            $null = Initialize-PostureClient -Path $target -LicensePath $script:Lic -PassThru
+            $r = Initialize-PostureClient -Path $target -TenantId 'contoso.onmicrosoft.com' -PassThru 3>$null
+            $r.Licence.Valid | Should -BeTrue -Because "the folder's licence is not compared with a domain ($($r.Licence.Reason))"
+            $r.Licence.Tier | Should -Be 'full'
+        }
+
+        It 'keeps a folder whose profile names the tenant by id, and refuses it only for a domain that is another tenant' {
+            $target = Join-Path $script:Root 'clients' 'domain-existing'
+            $null = Initialize-PostureClient -Path $target -ClientName 'Existing Co' -TenantId $script:Tenant -PassThru
+            { Initialize-PostureClient -Path $target -TenantId 'contoso.onmicrosoft.com' -PassThru 3>$null } | Should -Not -Throw -Because 'without a sign-in the domain cannot be told apart from the id'
+
+            InModuleScope TenantKeep.Posture -Parameters @{ T = $script:Tenant } { $script:PostureSession = @{ tenantId = $T; tenantName = 'contoso' } }
+            { Initialize-PostureClient -Path $target -TenantId 'contoso.onmicrosoft.com' -PassThru } | Should -Not -Throw -Because 'the domain is the tenant the profile names'
+
+            InModuleScope TenantKeep.Posture { $script:PostureSession = @{ tenantId = 'bbbbbbbb-1111-2222-3333-444444444444'; tenantName = 'contoso' } }
+            { Initialize-PostureClient -Path $target -TenantId 'contoso.onmicrosoft.com' -PassThru } | Should -Throw '*already belongs to tenant*'
+            (Get-Content -Raw (Join-Path $target 'profile.json') | ConvertFrom-Json -AsHashtable).tenantId | Should -Be $script:Tenant
+        }
+    }
+
     It 'supports -WhatIf without creating the folder' {
         $target = Join-Path $script:Root 'clients' 'whatif'
         Initialize-PostureClient -Path $target -ClientName 'X' -WhatIf

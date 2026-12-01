@@ -49,7 +49,11 @@ function Export-PostureCaSnapshot {
         refuses before it reads anything while another collection is writing into the folder, naming the process,
         its machine and when it started. A lock whose process has ended is taken over with a warning.
     .PARAMETER PassThru
-        Return a summary object (Folder, PolicyCount, Files, Errors) instead of the folder path.
+        Return a summary object instead of the folder path: Folder, PolicyCount, GroupCount, Files, Errors, Metadata,
+        and what this export could not read. NotRead names the files it did not write, ReadInPart the ones it wrote
+        with part of the answer missing (group-scope.json when a group's members could not be read), and Complete is
+        true only when both are empty. Errors counts every line in the folder's errors.txt, which an earlier
+        collection into the same folder may have written; NotRead and ReadInPart are this export's alone.
     .EXAMPLE
         Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All -NoWelcome
         Export-PostureCaSnapshot
@@ -92,10 +96,17 @@ function Export-PostureCaSnapshot {
     Write-Verbose "Writing CA snapshot to $folder"
 
     $runLock = $null
+    # Every step, file and failure of the snapshot is recorded under its own name, never under the collector that
+    # ran before it in the same session.
+    $collectorBefore = $script:PostureCurrentCollector
+    $script:PostureCurrentCollector = 'ConditionalAccess'
     try {
         # One collection per folder (Enter-PostureRunLock): shared with Invoke-PostureCollection when it is the caller.
         $runLock = Enter-PostureRunLock -Folder $folder -Command 'Export-PostureCaSnapshot' -Force:$Force
         $files = [System.Collections.Generic.List[string]]::new()
+        # What this export could not read: the files it did not write, and the ones it wrote with part missing.
+        $notRead = [System.Collections.Generic.List[string]]::new()
+        $readInPart = [System.Collections.Generic.List[string]]::new()
         # A file an earlier export left under the same name (a run taken again into its folder, two runs in one minute
         # under OutRoot) would be taken for this run's read: a file this run does not write goes.
         $drop = { param([string] $Name) $stale = Join-Path $folder "$Name.json"; if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force } }
@@ -107,7 +118,7 @@ function Export-PostureCaSnapshot {
         $readRaw = {
             param([string] $Label, [string] $Uri, [string] $Name)
             $answer = Invoke-PostureStep -Label $Label -Folder $folder -Script { @{ items = @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion $ApiVersion) } }
-            if ($null -eq $answer) { & $drop $Name; return $null }
+            if ($null -eq $answer) { & $drop $Name; $notRead.Add("$Name.json"); return $null }
             $files.Add((Write-PostureEvidence -Folder $folder -Name $Name -InputObject $answer.items -AsArray))
             return $answer
         }
@@ -149,9 +160,13 @@ function Export-PostureCaSnapshot {
                 }
                 if ($scope) { $scope } else { [ordered]@{ groupId = $groupId; error = $true; memberCount = $null; memberHash = $null } }
             }
+            if (@($groupScope | Where-Object { $_ -is [System.Collections.IDictionary] -and $_['error'] }).Count -gt 0) { $readInPart.Add('group-scope.json') }
             $files.Add((Write-PostureEvidence -Folder $folder -Name 'group-scope' -InputObject @($groupScope) -AsArray))
         }
-        else { & $drop 'resolved-names'; & $drop 'group-scope' }
+        else {
+            & $drop 'resolved-names'; & $drop 'group-scope'
+            $notRead.Add('resolved-names.json'); $notRead.Add('group-scope.json')
+        }
 
         # 4. Metadata.
         $errorsPath = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
@@ -193,12 +208,16 @@ function Export-PostureCaSnapshot {
                 Errors      = $errorCount
                 Files       = $files.ToArray()
                 Metadata    = $metadata
+                NotRead     = $notRead.ToArray()
+                ReadInPart  = $readInPart.ToArray()
+                Complete    = ($notRead.Count -eq 0 -and $readInPart.Count -eq 0)
             }
         }
         return $folder
     }
     finally {
         Exit-PostureRunLock -Path $runLock
+        $script:PostureCurrentCollector = $collectorBefore
         if (-not $OutputFolder) { try { Stop-Transcript | Out-Null } catch { Write-Verbose 'No transcript to stop.' } }
     }
 }

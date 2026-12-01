@@ -42,6 +42,24 @@ Describe 'Export-PostureCollector' {
         foreach ($p in 'Tenant', 'TenantId') { $names | Should -Contain $p }
     }
 
+    It 'says what the SharePoint read does by default and what each switch leaves out, in one order' {
+        $r = Export-PostureCollector -Kind SharePoint -Run $script:Run -PassThru
+        $lines = @(Get-Content -LiteralPath $r.Instructions)
+        $text = ($lines -join ' ') -replace '\s+', ' '
+        $text | Should -Not -Match 'SkipSiteEnumeration[^.]*\.\s+Each site is then read' -Because 'read after -SkipSiteEnumeration, "then" says the switch causes the per-site reads, which it does not'
+        $text | Should -Match 'By default the script lists the sites and, after the list, reads each site on its own, one request per site'
+        $enumeration = @($lines | Where-Object { $_ -match '^\s+-SkipSiteEnumeration\s' })
+        $details = @($lines | Where-Object { $_ -match '^\s+-SkipSiteDetails\s' })
+        $enumeration.Count | Should -Be 1 -Because 'each switch has a line of its own'
+        $details.Count | Should -Be 1
+        $enumeration[0] | Should -Match 'no site is read'
+        $details[0] | Should -Match 'not read one by one'
+        # Both switches are ones the script accepts.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($r.Script, [ref]$null, [ref]$null)
+        $names = @($ast.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        foreach ($p in 'SkipSiteEnumeration', 'SkipSiteDetails') { $names | Should -Contain $p }
+    }
+
     It 'writes where it is told, and says what is not known when there is no run' {
         $out = Join-Path $script:Root 'usb' 'spo'
         $folder = Export-PostureCollector -Kind SharePoint -OutputPath $out

@@ -1,0 +1,258 @@
+{
+  "meets": "The demo tenant brought up to every Zero Trust Assessment test that has a fixture beside this file, so that each fixture fails its checks by its own change. The profile says the tenant syncs from Active Directory, so that ID-019 and HY-003 are judged; the evidence they read is the demo's own.",
+  "edits": [
+    {
+      "file": "client/profile.json",
+      "path": [
+        "identityModel"
+      ],
+      "set": "hybrid-cloud-sync",
+      "for": "21829, 21847"
+    },
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "allowedToUseSSPR"
+      ],
+      "set": false,
+      "for": "21842"
+    },
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToReadBitlockerKeysForOwnedDevice"
+      ],
+      "set": false,
+      "for": "21954"
+    },
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": true,
+      "for": "21775"
+    },
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "applicationRestrictions",
+        "passwordCredentials"
+      ],
+      "set": [
+        {
+          "restrictionType": "passwordLifetime",
+          "state": "enabled",
+          "maxLifetime": "P180D",
+          "restrictForAppsCreatedAfterDateTime": null
+        }
+      ],
+      "for": "21775"
+    },
+    {
+      "file": "evidence/02-app-management-policy.json",
+      "path": [
+        "applicationRestrictions",
+        "keyCredentials"
+      ],
+      "set": [
+        {
+          "restrictionType": "asymmetricKeyLifetime",
+          "state": "enabled",
+          "maxLifetime": "P180D",
+          "restrictForAppsCreatedAfterDateTime": null
+        }
+      ],
+      "for": "21775"
+    },
+    {
+      "file": "evidence/02-directory-settings.json",
+      "path": [
+        {
+          "TemplateId": "5cf42378-d67d-4f36-ba46-e8b86229381d"
+        },
+        "Values",
+        "EnableBannedPasswordCheckOnPremises"
+      ],
+      "set": "True",
+      "for": "21847"
+    },
+    {
+      "file": "evidence/02-directory-settings.json",
+      "path": [
+        {
+          "TemplateId": "5cf42378-d67d-4f36-ba46-e8b86229381d"
+        },
+        "Values",
+        "BannedPasswordCheckOnPremisesMode"
+      ],
+      "set": "Enforce",
+      "for": "21847"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-201",
+        "displayName": "CA-201-Users-Block device code flow",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "authenticationFlows": {
+            "transferMethods": "deviceCodeFlow"
+          },
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "block"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21808"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockprocesscreationsfrompsexecandwmicommands"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockprocesscreationsfrompsexecandwmicommands_block",
+      "for": "24574"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockwin32apicallsfromofficemacros"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockwin32apicallsfromofficemacros_block",
+      "for": "24574"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "append": {
+        "PolicyId": "sc-asr",
+        "PolicyName": "Windows - Attack surface reduction",
+        "TemplateFamily": "endpointSecurityAttackSurfaceReduction",
+        "TemplateDisplayName": "Attack Surface Reduction Rules",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion",
+        "Value": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion_block"
+      },
+      "for": "24574"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "append": {
+        "PolicyId": "sc-asr",
+        "PolicyName": "Windows - Attack surface reduction",
+        "TemplateFamily": "endpointSecurityAttackSurfaceReduction",
+        "TemplateDisplayName": "Attack Surface Reduction Rules",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockrebootingmachineinsafemode",
+        "Value": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockrebootingmachineinsafemode_block"
+      },
+      "for": "24574"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "append": {
+        "PolicyId": "sc-asr",
+        "PolicyName": "Windows - Attack surface reduction",
+        "TemplateFamily": "endpointSecurityAttackSurfaceReduction",
+        "TemplateDisplayName": "Attack Surface Reduction Rules",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockuseofcopiedorimpersonatedsystemtools",
+        "Value": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockuseofcopiedorimpersonatedsystemtools_block"
+      },
+      "for": "24574"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "append": {
+        "PolicyId": "sc-asr",
+        "PolicyName": "Windows - Attack surface reduction",
+        "TemplateFamily": "endpointSecurityAttackSurfaceReduction",
+        "TemplateDisplayName": "Attack Surface Reduction Rules",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockwebshellcreationforservers",
+        "Value": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockwebshellcreationforservers_block"
+      },
+      "for": "24574"
+    },
+    {
+      "file": "evidence/pv-01-label-policies.json",
+      "path": [
+        0,
+        "Settings"
+      ],
+      "append": "[attachmentaction, automatic]",
+      "for": "35014"
+    },
+    {
+      "file": "evidence/pv-01-autolabel-policies.json",
+      "write": [
+        {
+          "Name": "Financial data in mail and files",
+          "Enabled": true,
+          "Mode": "Enable",
+          "Workload": "Exchange, SharePoint, OneDriveForBusiness"
+        }
+      ],
+      "for": "35019, 35020"
+    },
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        1,
+        "Mode"
+      ],
+      "set": "Enable",
+      "for": "35030"
+    },
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        0,
+        "TeamsLocation"
+      ],
+      "set": [
+        "All"
+      ],
+      "for": "35030"
+    }
+  ]
+}

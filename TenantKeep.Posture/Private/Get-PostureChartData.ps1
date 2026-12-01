@@ -375,9 +375,18 @@ function Get-PostureChartData {
         $lab = [string](& $v $st 'SensitivityLabel'); $lab = $(if (-not $lab) { 'No label' } elseif ($labelName.ContainsKey($lab)) { $labelName[$lab] } else { 'Label ' + $lab.Substring(0, [Math]::Min(8, $lab.Length)) })
         $rowsSeen[$lab] = $true; $cells["$lab|$lev"] = 1 + $(if ($cells.ContainsKey("$lab|$lev")) { $cells["$lab|$lev"] } else { 0 })
     }
+    # A site with no sharing level was not read on its own (Get-SpoBaseline -SkipSiteDetails, or a site that could not
+    # be read): the count of Anyone sites is then unknown, or only a floor, never a plain 0.
+    $anyone = $(if ($sc.ContainsKey('Anyone')) { $sc['Anyone'] } else { 0 })
+    $unread = $(if ($sc.ContainsKey('Not reported')) { $sc['Not reported'] } else { 0 })
+    $sharingTakeaway = $(
+        if (-not $unread) { "$anyone site(s) allow Anyone links." }
+        elseif ($unread -eq ($sc.get_Values() | Measure-Object -Sum).Sum) { 'The sharing level of the sites was not read, so how many allow Anyone links is not known.' }
+        else { "At least $anyone site(s) allow Anyone links; the sharing level of $unread site(s) was not read." }
+    )
     if ($siteCount.n) {
         $order = @('Anyone', 'New and existing guests', 'Existing guests', 'Only people in the organisation')
-        $out.siteSharing = [ordered]@{ item = @(@($order | Where-Object { $sc.ContainsKey($_) }) + @($sc.Keys | Where-Object { $_ -notin $order } | Sort-Object) | ForEach-Object { [ordered]@{ label = $_; value = $sc[$_]; tone = $(if ($_ -eq 'Anyone') { 'err' } elseif ($_ -eq 'New and existing guests') { 'warn' } else { 'c1' }) } }); takeaway = "$(if ($sc.ContainsKey('Anyone')) { $sc['Anyone'] } else { 0 }) site(s) allow Anyone links." }
+        $out.siteSharing = [ordered]@{ item = @(@($order | Where-Object { $sc.ContainsKey($_) }) + @($sc.Keys | Where-Object { $_ -notin $order } | Sort-Object) | ForEach-Object { [ordered]@{ label = $_; value = $sc[$_]; tone = $(if ($_ -eq 'Anyone') { 'err' } elseif ($_ -eq 'New and existing guests') { 'warn' } else { 'c1' }) } }); takeaway = $sharingTakeaway }
     }
     $iw = & $load 'def-05-incidents-weekly'
     if ($iw -and @(& $v $iw 'Weeks').Count -ge 2) {
@@ -392,7 +401,7 @@ function Get-PostureChartData {
         if ($rowsSeen.Count) {
             $labelledAnyone = [int](@($rowsSeen.Keys | Where-Object { $_ -ne 'No label' } | ForEach-Object { if ($cells.ContainsKey("$_|Anyone")) { $cells["$_|Anyone"] } else { 0 } }) + 0 | Measure-Object -Sum).Sum
             $unlabelled = [int](@($levels | ForEach-Object { if ($cells.ContainsKey("No label|$_")) { $cells["No label|$_"] } else { 0 } }) | Measure-Object -Sum).Sum
-            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.Keys | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$labelledAnyone labelled site(s) allow Anyone links; $unlabelled site(s) carry no label." }
+            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.Keys | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$labelledAnyone labelled site(s) allow Anyone links; $unlabelled site(s) carry no label.$(if ($unread) { ' Sites whose sharing level was not read are left out.' })" }
         }
     }
     # The most exposed sites, from the SharePoint Advanced Management report when one has been imported.

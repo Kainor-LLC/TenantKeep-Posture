@@ -346,7 +346,9 @@ the list's default value, and the summary's AnonymousSharingAllowed and Labeled 
 PV-004 have no answer. A site that cannot be read on its own is named in errors.txt and leaves the same counts
 unknown. The summary's `SiteDetailsRead` says whether every site was read. RestrictedAccessControl,
 RestrictContentOrgWideSearch, the owner columns and StorageUsageCurrent are not on Microsoft's list and are taken from
-the list when a site is not read on its own (verify).
+the list when a site is not read on its own (verify). StorageUsageCurrent is the storage the site uses, as Microsoft's
+SharePoint Online shell reports it, in megabytes (verify the unit on Microsoft's Get-SPOSite page); it is written for
+whoever opens the CSV, and no check reads it.
 
 Split collection, for example most of a run on a Mac and SharePoint on a Windows cloud PC:
 

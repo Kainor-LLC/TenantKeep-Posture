@@ -591,6 +591,36 @@ function Invoke-Upkeep {
     Write-Host "Upkeep: $($findings.Count) finding(s) -> $target"
 }
 
+function Find-DemoPathLeak {
+    # The first path in a sample's text that comes from a machine, or nothing. From this machine: each folder given
+    # (the home folder, the repository, the temporary folder) as it is spelled, with backslashes doubled as JSON
+    # writes them or as forward slashes, in any case on Windows; and a folder under the home folder written from ~,
+    # as the report writes it (~/src/tenantkeep-posture/out/demo names this machine's folders). From any machine: a
+    # home folder, /Users/<name>, /home/<name> or <drive>:\Users\<name>. Any other path that starts at ~ is the form
+    # the sample is meant to show (~/tenantkeep/clients/fernquill), and the portal's own links have /~/ in them.
+    param([string] $Text, [string[]] $Folder, [string] $HomeFolder)
+    if (-not $Text) { return $null }
+    $homeDir = ([string]$HomeFolder).TrimEnd('\', '/')
+    foreach ($f in @($Folder | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\', '/') })) {
+        if (-not $f -or $f -match '^[A-Za-z]:$') { continue }
+        $windows = $f -match '^[A-Za-z]:|\\'
+        $sep = $(if ($windows) { '(?:\\\\|\\|/)' } else { '/' })
+        $spell = { param([string] $Path) @($Path -split '[\\/]' | ForEach-Object { [regex]::Escape($_) }) -join $sep }
+        $forms = @(& $spell $f)
+        $compare = $(if ($windows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal })
+        $under = $homeDir -and $f.Length -gt $homeDir.Length + 1 -and $f[$homeDir.Length] -in '/', '\' -and $f.StartsWith($homeDir, $compare)
+        if ($under) { $forms += '~' + $sep + (& $spell $f.Substring($homeDir.Length + 1)) }
+        $options = $(if ($windows) { [System.Text.RegularExpressions.RegexOptions]::IgnoreCase } else { [System.Text.RegularExpressions.RegexOptions]::None })
+        foreach ($form in $forms) { $m = [regex]::Match($Text, $form, $options); if ($m.Success) { return $m.Value } }
+    }
+    # A name starts with a letter or a digit, so a placeholder (<name>) is not one; Graph's /users/ is lower case.
+    foreach ($any in '(?<![\w.-])(?:/Users|/home)/[A-Za-z0-9][\w.-]*', '(?i)(?<![\w.])[A-Z]:(?:\\\\|\\|/)Users(?:\\\\|\\|/)[A-Z0-9][\w.-]*') {
+        $m = [regex]::Match($Text, $any)
+        if ($m.Success) { return $m.Value }
+    }
+    return $null
+}
+
 function Invoke-Demo {
     # The sample report and the website's screenshots, from the made-up tenant in samples/demo. Never a real tenant:
     # public screenshots come from here only. The demo carries no licence file, so the full tier is set for the render
@@ -638,9 +668,8 @@ function Invoke-Demo {
         $text = [System.IO.File]::ReadAllText($f.FullName)
         foreach ($k in $shown.Keys) { $text = $text.Replace($k, $shown[$k]).Replace($k.Replace($HOME, '~'), $shown[$k]) }
         [System.IO.File]::WriteAllText($f.FullName, $text, [System.Text.UTF8Encoding]::new($false))
-        foreach ($leak in @($HOME, $Root, [System.IO.Path]::GetTempPath().TrimEnd('/', '\')) | Where-Object { $_ }) {
-            if ($text.Contains($leak)) { throw "$($f.Name) still holds a path from this machine ($leak); the sample cannot be published." }
-        }
+        $leak = Find-DemoPathLeak -Text $text -Folder @($HOME, $Root, [System.IO.Path]::GetTempPath()) -HomeFolder $HOME
+        if ($leak) { throw "$($f.Name) still holds a path from a machine ($leak); the sample cannot be published." }
     }
     Write-Host "Demo report: $report ($($made.Files) evidence files, $($made.Users) users, $($made.Devices) devices)"
 

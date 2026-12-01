@@ -1,0 +1,16 @@
+{
+  "item": "21806",
+  "breaks": "The policy on registering security information is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-007"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

@@ -159,6 +159,56 @@ Describe 'New-PostureCaDocument' {
         }
     }
 
+    Context 'Markdown in the tenant''s names, and a snapshot under the home folder' {
+        # A policy name is the tenant's text: anyone who can name a policy chooses it. Rendered through Markdig, the
+        # renderer PowerShell carries (ConvertFrom-Markdown), which makes links, images, struck-through text and code
+        # of it when it is not escaped. The snapshot sits under a made-up home folder, which the file names as ~.
+        BeforeAll {
+            $script:HostileName = 'Pwn [click](https://evil.example/a) ![t](https://tracker.example/p.png) <https://auto.example/b> https://bare.example/c www.wwwbare.example ~~struck~~ `tick` **loud** \[x]'
+            $script:FakeHome = Join-Path $script:Out 'operator'
+            $snap = Join-Path $script:FakeHome 'snapshots' 'hostile'
+            New-Item -ItemType Directory -Path (Split-Path $snap) -Force | Out-Null
+            Copy-Item -Path $script:Sample -Destination $snap -Recurse
+            $policiesPath = Join-Path $snap 'policies.json'
+            $policies = @(Get-Content -Raw -LiteralPath $policiesPath | ConvertFrom-Json -AsHashtable -Depth 30)
+            @($policies | Where-Object { $_['displayName'] -eq 'Block legacy authentication' })[0]['displayName'] = $script:HostileName
+            ConvertTo-Json -InputObject $policies -Depth 30 | Set-Content -LiteralPath $policiesPath
+            Mock Get-PostureHomeRoot -ModuleName TenantKeep.Posture { $script:FakeHome }
+            $r = New-PostureCaDocument -Snapshot $snap -OutputPath (Join-Path $script:Out 'hostile') -NamePattern $script:Pattern -Format Markdown -PassThru
+            $script:HostileMd = Get-Content -Raw -LiteralPath $r.Files[0]
+            $script:HostileHtml = (ConvertFrom-Markdown -InputObject $script:HostileMd).Html
+            $script:SnapPath = $snap
+        }
+
+        It 'makes no link, image, struck-through text or code out of the policy name' {
+            ([regex]::Matches($script:HostileHtml, '<img')).Count | Should -Be 0 -Because 'an image would be fetched when the file is opened'
+            ([regex]::Matches($script:HostileHtml, '<del>')).Count | Should -Be 0
+            ([regex]::Matches($script:HostileHtml, '<strong>loud')).Count | Should -Be 0
+            ([regex]::Matches($script:HostileHtml, '<code>tick')).Count | Should -Be 0
+            $hrefs = @([regex]::Matches($script:HostileHtml, '<a href="([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+            @($hrefs | Where-Object { $_ -match 'evil\.example|tracker\.example|auto\.example|bare\.example' }) | Should -BeNullOrEmpty
+            @($hrefs | Where-Object { $_ -like 'https://learn.microsoft.com/*' }).Count | Should -BeGreaterThan 0 -Because 'the Learn links the module writes stay links'
+        }
+
+        It 'shows the name as the text it is in the heading, the tables and the naming report' {
+            $shown = [regex]::Escape([System.Net.WebUtility]::HtmlEncode($script:HostileName))
+            $script:HostileHtml | Should -Match "<h3[^>]*>$shown</h3>"
+            $script:HostileHtml | Should -Match "<td>$shown</td>\s*<td>CA-008-Users-Block</td>" -Because 'the naming report proposes a name for it'
+            ([regex]::Matches($script:HostileHtml, "<td>$shown</td>")).Count | Should -BeGreaterThan 2
+        }
+
+        It 'writes a reference to a deleted object as text, not as a tag' {
+            $script:HostileMd | Should -Not -Match '<deleted'
+            $script:HostileMd | Should -Match '&lt;deleted group [0-9a-f-]+&gt;'
+        }
+
+        It 'shows the snapshot folder as ~, not the home folder' {
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $script:HostileMd | Should -Not -Match ([regex]::Escape($script:FakeHome))
+            $script:HostileHtml | Should -Match ('<td>Snapshot folder</td>\s*<td>' + [regex]::Escape("~$($sep)snapshots$($sep)hostile") + '</td>')
+        }
+    }
+
     Context 'brand.json' {
         It 'takes client name, confidentiality, footer and the name pattern from brand.json' {
             $brandPath = Join-Path $script:Out 'brand.json'

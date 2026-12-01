@@ -47,6 +47,16 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $rule.Contains('ContentContainsSensitiveInformation') | Should -BeFalse -Because 'the types are saved by name and id, not as the list of dictionaries the cmdlet returns'
         }
 
+        It 'writes the DLP rules table with the sensitive information types as text a person can read' {
+            $csvRow = @(Import-Csv -LiteralPath (Join-Path $script:Folder 'pv-02-dlp-rules.csv'))[0]
+            $csvRow.Name | Should -Be 'Block CC external'
+            $csvRow.SensitiveInformationTypes | Should -Be 'Credit Card Number (50842eb7-edc8-4019-85dd-5a5c1f2bb085)' -Because 'the CSV is for people to open; a type name of a .NET class tells them nothing'
+            $csvRow.NotifyUser | Should -Be 'LastModifier'
+            $csvRow.BlockAccess | Should -Be 'True'
+            # The JSON beside it keeps the list of name and id that PV-014 reads.
+            @(& $script:Read 'pv-02-dlp-rules')[0].SensitiveInformationTypes[0].Id | Should -Be '50842eb7-edc8-4019-85dd-5a5c1f2bb085'
+        }
+
         It 'feeds the purview checks' {
             $profilePath = Join-Path $script:Root 'profile.json'
             '{ "version": 1, "licenses": ["E5"] }' | Set-Content -LiteralPath $profilePath

@@ -234,9 +234,9 @@ try {
     elseif ((Get-AzContext -ErrorAction SilentlyContinue) -and (Get-Command Search-AzGraph -ErrorAction SilentlyContinue)) { $mainCollectors += 'Azure' } else { $skipped['Azure'] = 'No Azure context or Az.ResourceGraph not loaded.' }
     $collectParams = @{ Collector = $mainCollectors; PassThru = $true; StepCompleted = $onStep }
     if ($folder) {
-        # A run an earlier job began: its finished domains are left alone, and its Conditional Access snapshot kept.
+        # A run an earlier job began: its finished domains are left alone, and so is its Conditional Access snapshot
+        # when the run's journal says it was read whole. One read in part is taken again.
         $collectParams.OutputFolder = $folder; $collectParams.SkipFinished = $true
-        if (Test-Path -LiteralPath (Join-Path $folder 'policies.json')) { $collectParams.SkipCaSnapshot = $true }
     }
     else { $collectParams.OutRoot = $evidenceRoot }
     if (Test-Path $profilePath) { $collectParams.ProfilePath = $profilePath }

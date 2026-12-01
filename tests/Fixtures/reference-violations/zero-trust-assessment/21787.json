@@ -1,0 +1,14 @@
+{
+  "item": "21787",
+  "breaks": "Any user may create a tenant.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToCreateTenants"
+      ],
+      "set": true
+    }
+  ]
+}

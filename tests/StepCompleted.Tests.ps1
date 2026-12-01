@@ -133,3 +133,90 @@ Describe 'Invoke-PostureCollection -SkipFinished' {
         & $script:Collect $f $null -SkipFinished | Should -Be @('Intune')
     }
 }
+
+Describe 'Invoke-PostureCollection and the Conditional Access snapshot' {
+    BeforeAll {
+        # The snapshot runs for real; only the Graph wrapper is stood in for. $env:TKP_TEST_CA says what Graph does
+        # tonight: 'whole' answers every read with an empty list, 'refused' refuses the policies read with a 403,
+        # 'members-refused' answers one policy that names a group whose members are refused. Every policies read is
+        # counted, so a test can say whether the snapshot was taken.
+        $script:CollectCa = {
+            param([string] $Folder, [switch] $SkipFinished, [string] $Before = '')
+            InModuleScope TenantKeep.Posture -Parameters @{ Folder = $Folder; SkipFinished = [bool]$SkipFinished; Before = $Before } {
+                param($Folder, $SkipFinished, $Before)
+                Mock Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
+                Mock Start-Transcript { }
+                Mock Stop-Transcript { }
+                Mock Invoke-PostureEntraCollection { @{ files = @() } }
+                Mock Invoke-PostureGraphRequest {
+                    if ($Uri -eq 'identity/conditionalAccess/policies') {
+                        $script:TestPolicyReads++
+                        if ($env:TKP_TEST_CA -eq 'refused') { throw 'Response status code does not indicate success: Forbidden (Forbidden). [GET https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies] Insufficient privileges to complete the operation.' }
+                        if ($env:TKP_TEST_CA -eq 'members-refused') { return @(@{ id = 'p1'; displayName = 'Require MFA'; state = 'enabled'; conditions = @{ users = @{ includeGroups = @('00000000-0000-0000-0000-0000000000g1') } } }) }
+                    }
+                    @()
+                }
+                if ($env:TKP_TEST_CA -eq 'members-refused') {
+                    Mock Resolve-PostureCaName { @{ '00000000-0000-0000-0000-0000000000g1' = @{ type = 'group'; displayName = 'MFA users'; deleted = $false } } }
+                    Mock Get-PostureGroupScope { throw 'Response status code does not indicate success: Forbidden (Forbidden). Insufficient privileges to complete the operation.' }
+                }
+                $script:TestPolicyReads = 0
+                # What an earlier collection in the same process leaves behind, as the posture runbook's phases do.
+                if ($Before) { $script:PostureCurrentCollector = $Before }
+                $null = Invoke-PostureCollection -Collector Entra -OutputFolder $Folder -SkipFinished:$SkipFinished -PassThru -WarningAction SilentlyContinue
+                $reads = $script:TestPolicyReads; Remove-Variable -Name TestPolicyReads -Scope Script
+                $reads
+            }
+        }
+        $script:CaJournal = { param([string] $Folder) @(Get-Content -LiteralPath (Join-Path $Folder 'journal.jsonl') | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable } | Where-Object { $_['kind'] -eq 'collector' -and $_['collector'] -eq 'ConditionalAccess' }) }
+    }
+    AfterEach { Remove-Item Env:TKP_TEST_CA -ErrorAction SilentlyContinue }
+
+    It 'records an incomplete snapshot as failed, so a continuation with -SkipFinished takes it again' {
+        $f = Join-Path $script:Root 'ca-incomplete'; New-Item -ItemType Directory -Path $f | Out-Null
+        $env:TKP_TEST_CA = 'refused'
+        & $script:CollectCa $f | Should -Be 1
+        $last = @(& $script:CaJournal $f)[-1]
+        $last['state'] | Should -Be 'failed' -Because 'the policies were not read'
+        $last['notRead'] | Should -Be @('policies.json', 'resolved-names.json', 'group-scope.json')
+        (Get-Content -Raw -LiteralPath (Join-Path $f 'collection.json') | ConvertFrom-Json).collectors | Should -Not -Contain 'ConditionalAccess'
+
+        $env:TKP_TEST_CA = 'whole'
+        & $script:CollectCa $f -SkipFinished | Should -Be 1 -Because 'the snapshot did not finish, so the continuation takes it again'
+        Join-Path $f 'policies.json' | Should -Exist
+        @(& $script:CaJournal $f)[-1]['state'] | Should -Be 'done'
+    }
+
+    It 'records a snapshot read in part as failed, with the file read in part, though every file is written' {
+        $f = Join-Path $script:Root 'ca-in-part'; New-Item -ItemType Directory -Path $f | Out-Null
+        $env:TKP_TEST_CA = 'members-refused'
+        & $script:CollectCa $f | Should -Be 1
+        foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Join-Path $f "$n.json" | Should -Exist }
+        $last = @(& $script:CaJournal $f)[-1]
+        $last['state'] | Should -Be 'failed' -Because 'the members of a group the policy names were not read'
+        @($last['readInPart']) | Should -Be @('group-scope.json')
+        @($last['notRead']).Count | Should -Be 0
+        (Get-Content -Raw -LiteralPath (Join-Path $f 'collection.json') | ConvertFrom-Json).collectors | Should -Not -Contain 'ConditionalAccess'
+    }
+
+    It 'leaves a whole snapshot alone in a continuation with -SkipFinished' {
+        $f = Join-Path $script:Root 'ca-whole'; New-Item -ItemType Directory -Path $f | Out-Null
+        $env:TKP_TEST_CA = 'whole'
+        & $script:CollectCa $f | Should -Be 1
+        @(& $script:CaJournal $f)[-1]['state'] | Should -Be 'done'
+        (Get-Content -Raw -LiteralPath (Join-Path $f 'collection.json') | ConvertFrom-Json).collectors | Should -Contain 'ConditionalAccess'
+        & $script:CollectCa $f -SkipFinished | Should -Be 0 -Because 'the snapshot finished whole'
+    }
+
+    It 'records a failure in the snapshot under the snapshot''s own name, not the collector before it' {
+        $f = Join-Path $script:Root 'ca-name'; New-Item -ItemType Directory -Path $f | Out-Null
+        $env:TKP_TEST_CA = 'refused'
+        $null = & $script:CollectCa $f -Before 'Defender'
+        $failure = @(Get-Content -LiteralPath (Join-Path $f 'errors.jsonl') | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable } | Where-Object { $_['step'] -eq 'CA policies' })
+        $failure.Count | Should -Be 1
+        $failure[0]['collector'] | Should -Be 'ConditionalAccess'
+        $steps = @(Get-Content -LiteralPath (Join-Path $f 'journal.jsonl') | ForEach-Object { $_ | ConvertFrom-Json -AsHashtable } | Where-Object { $_['kind'] -eq 'step' -and $_['step'] -eq 'CA policies' })
+        @($steps | ForEach-Object { $_['collector'] } | Sort-Object -Unique) | Should -Be @('ConditionalAccess')
+        InModuleScope TenantKeep.Posture { $script:PostureCurrentCollector | Should -Be 'Defender' -Because 'the collection gives back the name it found' ; $script:PostureCurrentCollector = $null }
+    }
+}

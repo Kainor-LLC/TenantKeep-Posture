@@ -256,6 +256,40 @@ Describe 'Start-PostureRun' {
         }
     }
 
+    It 'takes the snapshot again when its seven files are there but the journal says it was read in part' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $existing = Join-Path $script:TestOutRoot '20261022-1400'
+            foreach ($part in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $existing $part) -Force | Out-Null }
+            # A group's members could not be read: every file is written, and the journal says the snapshot failed.
+            foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Set-Content -LiteralPath (Join-Path $existing 'evidence' "$n.json") -Value '[]' }
+            Set-Content -LiteralPath (Join-Path $existing 'logs' 'journal.jsonl') -Value @(
+                (@{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' } | ConvertTo-Json -Compress)
+                (@{ kind = 'collector'; state = 'failed'; collector = 'ConditionalAccess'; notRead = @(); readInPart = @('group-scope.json') } | ConvertTo-Json -Compress)
+            )
+            $null = Start-PostureRun -Client $client -Folder $existing -Collector Entra -NoBrowser -AllowSleep -PassThru 6>$null
+            Should -Invoke Invoke-PostureCollection -Times 1 -Exactly -Scope It -ParameterFilter { -not $SkipCaSnapshot -and $OutputFolder -eq (Join-Path $existing 'evidence') }
+        }
+    }
+
+    It 'takes only the snapshot into an existing run when no collector is named, and nothing when the snapshot is whole' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $existing = Join-Path $script:TestOutRoot '20261022-1500'
+            foreach ($part in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $existing $part) -Force | Out-Null }
+            Set-Content -LiteralPath (Join-Path $existing 'logs' 'journal.jsonl') -Value (@{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' } | ConvertTo-Json -Compress)
+            # What Resume-PostureRun asks for when the snapshot is all that is left to collect.
+            $null = Start-PostureRun -Client $client -Folder $existing -Collector @() -NoBrowser -AllowSleep -PassThru 6>$null
+            Should -Invoke Invoke-PostureCollection -Times 1 -Exactly -Scope It -ParameterFilter { -not $SkipCaSnapshot -and @($Collector).Count -eq 0 -and $OutputFolder -eq (Join-Path $existing 'evidence') }
+
+            $whole = Join-Path $script:TestOutRoot '20261022-1600'
+            foreach ($part in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $whole $part) -Force | Out-Null }
+            foreach ($n in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Set-Content -LiteralPath (Join-Path $whole 'evidence' "$n.json") -Value '[]' }
+            $null = Start-PostureRun -Client $client -Folder $whole -Collector @() -NoBrowser -AllowSleep -PassThru 6>$null
+            Should -Invoke Invoke-PostureCollection -Times 0 -Exactly -Scope It -ParameterFilter { $OutputFolder -eq (Join-Path $whole 'evidence') }
+        }
+    }
+
     It 'refuses a client folder that belongs to another tenant before anything is read' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             $other = Join-Path $root 'clients' 'other'
@@ -368,6 +402,39 @@ Describe 'Start-PostureRun' {
             @($warn | Where-Object { "$_" -match '^PnP\.PowerShell 1\.0\.0 is older' }).Count | Should -Be 1
             @($warn | Where-Object { "$_" -match '^Az\.Accounts 1\.0\.0 is older' }).Count | Should -Be 1
             @($warn | Where-Object { "$_" -match '^ExchangeOnlineManagement 1\.0\.0 is older' }).Count | Should -Be 1
+        }
+    }
+
+    It 'prints a command to collect again that finds this run: by the client''s name under its own root, by the folder under another -OutRoot' {
+        InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+            # A client of the default clients folder, as "-Client kainor" names one. The run folder is made under
+            # whatever root Start-PostureRun was given, as New-PostureRunFolder does.
+            $client = Join-Path $root 'home' 'tenantkeep' 'clients' 'kainor'
+            New-Item -ItemType Directory -Path $client -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $client 'profile.json') -Value (@{ tenantId = $script:TestTid; clientName = 'Kainor' } | ConvertTo-Json)
+            Mock New-PostureRunFolder { $f = Join-Path $OutRoot $script:NextStamp; foreach ($p in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $f $p) -Force | Out-Null }; Get-PostureRunLayout -Folder $f }
+            # The collection writes three failures whose cause a second attempt can change (errors.txt, see BeforeAll).
+            $stamp = $script:NextStamp; $script:NextStamp = '20261022-1200'
+            try {
+                $hint = { param($Lines) @($Lines | ForEach-Object { "$_" } | Where-Object { $_ -match 'Then collect only what failed' }) }
+
+                # Under the client's own output root (no -OutRoot, no outputRoot in the profile): the name finds it.
+                $own = Join-Path $root 'home' 'tenantkeep' 'evidence' '20261022-1200'
+                $lines = Start-PostureRun -Client kainor -Collector Entra -SkipReport -NoBrowser -AllowSleep 6>&1
+                $said = @(& $hint $lines)
+                $said.Count | Should -Be 1
+                $said[0] | Should -Match ([regex]::Escape('Resume-PostureRun -Client kainor') + '$')
+                Find-PostureLatestRun -Client kainor | Should -Be $own -Because 'the command printed resumes this run'
+
+                # Under another -OutRoot: -Client would look in the client's own root and not find it, so the folder.
+                $elsewhere = Join-Path $root 'audit' 'evidence'
+                $lines = Start-PostureRun -Client kainor -OutRoot $elsewhere -Collector Entra -SkipReport -NoBrowser -AllowSleep 6>&1
+                $said = @(& $hint $lines)
+                $said.Count | Should -Be 1
+                $said[0] | Should -Match ([regex]::Escape("Resume-PostureRun -Path '$(Join-Path $elsewhere '20261022-1200')'") + '$')
+                Find-PostureLatestRun -Client kainor | Should -Not -Be (Join-Path $elsewhere '20261022-1200') -Because '-Client kainor does not find a run under another root'
+            }
+            finally { $script:NextStamp = $stamp }
         }
     }
 }

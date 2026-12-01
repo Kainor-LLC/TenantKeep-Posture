@@ -117,6 +117,38 @@ Describe 'ca-snapshot-cycle.ps1' {
         Join-Path $out '20250103-0000-ca' | Should -Exist
     }
 
+    It 'counts the runs with -KeepRuns on a first run, with one earlier run, and with several' {
+        # Under strict mode a single run, which a first run always is, has no .Count of its own.
+        $first = Join-Path $script:Root 'prune-first'
+        $r = & $script:Cycle -OutRoot $first -KeepRuns 2 -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        @($r.Pruned).Count | Should -Be 0
+        @(Get-ChildItem -Path $first -Directory).Count | Should -Be 1
+
+        $one = Join-Path $script:Root 'prune-one-earlier'
+        New-Item -ItemType Directory -Path $one -Force | Out-Null
+        Copy-Item -Path $script:Fx.Before -Destination (Join-Path $one '20250101-0000-ca') -Recurse
+        $r = & $script:Cycle -OutRoot $one -KeepRuns 1 -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        $r.Pruned | Should -Be @('20250101-0000-ca')
+        @(Get-ChildItem -Path $one -Directory | ForEach-Object { $_.Name }) | Should -Be @(Split-Path $r.Snapshot -Leaf)
+
+        $several = Join-Path $script:Root 'prune-several'
+        New-Item -ItemType Directory -Path $several -Force | Out-Null
+        foreach ($stamp in '20250101-0000', '20250102-0000', '20250103-0000') { Copy-Item -Path $script:Fx.Before -Destination (Join-Path $several "$stamp-ca") -Recurse }
+        $r = & $script:Cycle -OutRoot $several -KeepRuns 3 -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        $r.Pruned | Should -Be @('20250101-0000-ca')
+        @(Get-ChildItem -Path $several -Directory).Count | Should -Be 3
+    }
+
+    It 'returns normally with -FailOnRiskRelevantChange on a night that read the policies and found no change' {
+        $out = Join-Path $script:Root 'quiet-fail-switch'
+        New-Item -ItemType Directory -Path $out -Force | Out-Null
+        Copy-Item -Path $script:Fx.After -Destination (Join-Path $out '20260101-0000-ca') -Recurse
+        $r = & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+        $r.HasRiskRelevantChanges | Should -BeFalse
+        $r.RiskRelevantCount | Should -Be 0
+        $r.Previous | Should -Be (Join-Path $out '20260101-0000-ca')
+    }
+
     It 'compares with the last run that read the whole snapshot, never with a later one whose policies read failed' {
         $out = Join-Path $script:Root 'after-a-refused-night'
         New-Item -ItemType Directory -Path $out -Force | Out-Null
@@ -182,13 +214,71 @@ Describe 'ca-snapshot-cycle.ps1 when Graph refuses the policies read' {
         Mock Invoke-MgGraphRequest { Set-Content -LiteralPath $env:TKP_TEST_POSTED -Value $Body; $null }
         Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
         { & $script:Cycle -OutRoot $out -EmailTo 'secops@contoso.example' -EmailFrom 'ca-monitor@contoso.example' -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
-            Should -Throw '*could not be read whole*nothing was compared*'
+            Should -Throw 'Nothing was read tonight: the Conditional Access policies could not be read*there is no new snapshot to compare*'
         Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -like '*/users/ca-monitor%40contoso.example/sendMail' }
         $payload = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
         $payload.message.subject | Should -Be 'Conditional Access: could not read the policies (00000000-aaaa-bbbb-cccc-000000000000)'
         $payload.message.body.content | Should -Match 'Missing from the snapshot: policies\.json, resolved-names\.json, group-scope\.json\.'
         $payload.message.body.content | Should -Match '20260101-0000-ca'
         @($payload.message.attachments).Count | Should -Be 0
+    }
+
+    It 'fails a night that read nothing with its own message, never as a risk-relevant change' {
+        $out = & $script:NightAfter 'refused-message'
+        $thrown = $(try { & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $thrown | Should -Match '^Nothing was read tonight: '
+        $thrown | Should -Match 'policies\.json, resolved-names\.json, group-scope\.json missing'
+        $thrown | Should -Not -Match 'risk-relevant' -Because 'nothing was compared, so no change of any kind was found'
+    }
+
+    It 'fails a night whose sign-in failed with the same message, before any folder is written' {
+        $out = & $script:NightAfter 'signin-failed'
+        Mock -ModuleName TenantKeep.Posture Get-MgContext { $null }
+        $thrown = $(try { & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $thrown | Should -Match '^Nothing was read tonight: the Conditional Access snapshot did not start \(.*No Microsoft Graph session'
+        $thrown | Should -Not -Match 'risk-relevant'
+        @(Get-ChildItem -Path $out -Directory | ForEach-Object { $_.Name }) | Should -Be @('20260101-0000-ca') -Because 'no snapshot was taken'
+    }
+
+    It 'fails a night whose sign-in failed with the same message without -FailOnRiskRelevantChange too' {
+        $out = & $script:NightAfter 'signin-failed-no-switch'
+        Mock -ModuleName TenantKeep.Posture Get-MgContext { $null }
+        $thrown = $(try { & $script:Cycle -OutRoot $out -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $thrown | Should -Match '^Nothing was read tonight: the Conditional Access snapshot did not start \(.*No Microsoft Graph session'
+        @(Get-ChildItem -Path $out -Directory | ForEach-Object { $_.Name }) | Should -Be @('20260101-0000-ca') -Because 'no snapshot was taken'
+    }
+
+    It 'says the snapshot did not finish, not that it did not start, when it stopped after reading the policies' {
+        $out = & $script:NightAfter 'stopped-after-policies'
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest { @() } -ParameterFilter { $Uri -eq 'identity/conditionalAccess/policies' }
+        Mock -ModuleName TenantKeep.Posture Get-PostureCaReference { throw 'A policy could not be walked.' }
+        $thrown = $(try { & $script:Cycle -OutRoot $out -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $new = @(Get-ChildItem -Path $out -Directory | Where-Object { $_.Name -ne '20260101-0000-ca' })
+        $new.Count | Should -Be 1 -Because 'the snapshot started and wrote what it had read'
+        Join-Path $new[0].FullName 'policies.json' | Should -Exist
+        $thrown | Should -Match '^The Conditional Access snapshot did not finish \(A policy could not be walked\), so nothing was compared and whether anything changed is unknown\.'
+        $thrown | Should -Match ([regex]::Escape($new[0].FullName))
+        $thrown | Should -Not -Match 'did not start|Nothing was read tonight|risk-relevant'
+    }
+
+    It 'says nothing was read and the snapshot did not finish, when it stopped with no policies read' {
+        $out = & $script:NightAfter 'stopped-no-policies'
+        Mock -ModuleName TenantKeep.Posture Get-PostureModuleVersionUsed { throw 'The module list could not be read.' }
+        $thrown = $(try { & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $new = @(Get-ChildItem -Path $out -Directory | Where-Object { $_.Name -ne '20260101-0000-ca' })
+        $new.Count | Should -Be 1
+        Join-Path $new[0].FullName 'policies.json' | Should -Not -Exist
+        $thrown | Should -Match '^Nothing was read tonight: the Conditional Access snapshot did not finish \(The module list could not be read\), so there is no new snapshot to compare\.'
+        $thrown | Should -Not -Match 'did not start|risk-relevant'
+    }
+
+    It 'fails a night that read the policies but not the whole snapshot, and says nothing was compared' {
+        $out = & $script:NightAfter 'locations-refused'
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest { @() } -ParameterFilter { $Uri -eq 'identity/conditionalAccess/policies' }
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest { throw 'Response status code does not indicate success: Forbidden (Forbidden).' } -ParameterFilter { $Uri -eq 'identity/conditionalAccess/namedLocations' }
+        $thrown = $(try { & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue; $null } catch { $_.Exception.Message })
+        $thrown | Should -Match '^The Conditional Access snapshot could not be read whole \(named-locations\.json, resolved-names\.json, group-scope\.json missing\), so nothing was compared'
+        $thrown | Should -Not -Match 'risk-relevant'
     }
 
     It 'keeps the last whole snapshot through a refused night with -KeepRuns 1, so the next whole night is compared with it' {
@@ -239,7 +329,7 @@ Describe 'automation-runbook.ps1 chooses the run to compare with' {
         # itself signs in with the account's identity, so it is not run here.
         $script:Runbook = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'automation-runbook.ps1'
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Runbook, [ref]$null, [ref]$null)
-        foreach ($name in 'Select-CaPreviousRun', 'Get-CaResultNotRead', 'Select-CaRunToPrune') {
+        foreach ($name in 'Select-CaPreviousRun', 'Get-CaResultNotRead', 'Get-CaNotReadMessage', 'Select-CaRunToPrune') {
             $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }.GetNewClosure(), $true)
             $fn | Should -Not -BeNullOrEmpty -Because "the runbook defines $name"
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -277,12 +367,74 @@ Describe 'automation-runbook.ps1 chooses the run to compare with' {
         @(Get-CaResultNotRead -Result $null).Count | Should -Be 0
     }
 
+    It 'fails a night that read nothing with its own message, and a night read in part with the other' {
+        $nothing = Get-CaNotReadMessage -NotRead 'policies.json', 'resolved-names.json', 'group-scope.json' -Where 'ca-runs/20260102-0000-ca/'
+        $nothing | Should -Match '^Nothing was read tonight: the Conditional Access policies could not be read \(policies\.json, resolved-names\.json, group-scope\.json missing\)'
+        $nothing | Should -Not -Match 'risk-relevant'
+        $part = Get-CaNotReadMessage -NotRead 'named-locations.json' -Where 'ca-runs/20260102-0000-ca/'
+        $part | Should -Match '^The Conditional Access snapshot could not be read whole \(named-locations\.json missing\), so nothing was compared\. Uploaded to ca-runs/20260102-0000-ca/'
+    }
+
+    It 'says nothing was read tonight when the sign-in to Graph failed, with Graph''s own error' {
+        $m = Get-CaNotReadMessage -SignInFailed "ManagedIdentityCredential authentication failed.`nStatus: 400 (Bad Request)"
+        $m | Should -Be 'Nothing was read tonight: the sign-in to Microsoft Graph failed (ManagedIdentityCredential authentication failed. Status: 400 (Bad Request)), so there is no new snapshot to compare.'
+    }
+
+    It 'fails the job with that message when Connect-MgGraph fails' {
+        # Stand-ins for the Automation sandbox's commands: functions come before cmdlets, so none of these reaches Azure.
+        function Get-AutomationVariable { param([string] $Name) if ($Name -eq 'TENANTKEEP_CONTAINER_URL') { 'https://stcontoso.blob.core.windows.net/ca-runs' } else { '' } }
+        function Connect-AzAccount { param([switch] $Identity) [pscustomobject]@{} }
+        function Connect-MgGraph { param([switch] $Identity, [switch] $NoWelcome) throw 'ManagedIdentityCredential authentication failed: the identity has no access token.' }
+        $thrown = $(try { $null = & $script:Runbook 2>$null 6>$null; $null } catch { $_.Exception.Message })
+        $thrown | Should -Be 'Nothing was read tonight: the sign-in to Microsoft Graph failed (ManagedIdentityCredential authentication failed: the identity has no access token), so there is no new snapshot to compare.'
+    }
+
     It 'downloads, prunes and fails the job through those functions' {
         $text = Get-Content -Raw -LiteralPath $script:Runbook
         $text | Should -Match '\$latest = Select-CaPreviousRun -BlobName'
         $text | Should -Match 'foreach \(\$old in @\(Select-CaRunToPrune -RunName \$all -KeepRuns \$keepRuns -Latest \$latest -Result \$result\)\)'
         $text | Should -Match '\$notRead = @\(Get-CaResultNotRead -Result \$result\)'
+        $text | Should -Match 'throw \(Get-CaNotReadMessage -NotRead \$notRead -Where '
         # Case-sensitive: the job's own variable is $result; Get-CaResultNotRead reads $Result.NotRead behind its guard.
         $text | Should -Not -MatchExactly '\$result\.NotRead' -Because 'a result without the property would stop the job under strict mode'
+    }
+}
+
+Describe 'github-action.yml signs in to Graph' {
+    BeforeAll {
+        # The sign-in step's script, taken from the workflow as GitHub would run it.
+        $yaml = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'github-action.yml'))
+        $at = [array]::FindIndex([string[]]$yaml, [Predicate[string]] { param($l) $l -match '^\s*- name: Sign in to Graph' })
+        $at | Should -BeGreaterOrEqual 0 -Because 'the workflow has a sign-in step'
+        $run = $at + 1; while ($yaml[$run] -notmatch '^\s*run: \|\s*$') { $run++ }
+        $indent = ($yaml[$run] -replace '^(\s*).*', '$1').Length
+        $body = [System.Collections.Generic.List[string]]::new()
+        for ($i = $run + 1; $i -lt $yaml.Count; $i++) {
+            if ($yaml[$i].Trim() -and ($yaml[$i] -replace '^(\s*).*', '$1').Length -le $indent) { break }
+            $body.Add($yaml[$i])
+        }
+        $script:SignInStep = [scriptblock]::Create(($body -join "`n"))
+    }
+
+    It 'fails the step with "Nothing was read tonight" and Graph''s own error when the sign-in fails' {
+        # A mock, not a function: the file's first BeforeAll mocks Invoke-RestMethod, and a mock comes first.
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = 'jwt'; access_token = 'token' } }
+        function Connect-MgGraph { param([securestring] $AccessToken, [switch] $NoWelcome) throw 'InvalidAuthenticationToken: Access token validation failure.' }
+        $env:ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.example.invalid/?x=1'; $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = 't'
+        $env:AZURE_CLIENT_ID = '00000000-0000-0000-0000-000000000001'; $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000002'
+        try { $thrown = $(try { $null = & $script:SignInStep; $null } catch { $_.Exception.Message }) }
+        finally { Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_URL, Env:ACTIONS_ID_TOKEN_REQUEST_TOKEN, Env:AZURE_CLIENT_ID, Env:AZURE_TENANT_ID -ErrorAction SilentlyContinue }
+        $thrown | Should -Be 'Nothing was read tonight: the sign-in to Microsoft Graph failed (InvalidAuthenticationToken: Access token validation failure), so there is no new snapshot to compare.'
+    }
+
+    It 'fails the step the same way when the token exchange is refused' {
+        Mock Invoke-RestMethod { [pscustomobject]@{ value = 'jwt' } }
+        Mock Invoke-RestMethod { throw 'AADSTS70021: No matching federated identity record found for presented assertion.' } -ParameterFilter { $Method -eq 'Post' }
+        function Connect-MgGraph { throw 'Connect-MgGraph was called without a token.' }
+        $env:ACTIONS_ID_TOKEN_REQUEST_URL = 'https://token.example.invalid/?x=1'; $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN = 't'
+        $env:AZURE_CLIENT_ID = '00000000-0000-0000-0000-000000000001'; $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000002'
+        try { $thrown = $(try { $null = & $script:SignInStep; $null } catch { $_.Exception.Message }) }
+        finally { Remove-Item Env:ACTIONS_ID_TOKEN_REQUEST_URL, Env:ACTIONS_ID_TOKEN_REQUEST_TOKEN, Env:AZURE_CLIENT_ID, Env:AZURE_TENANT_ID -ErrorAction SilentlyContinue }
+        $thrown | Should -Match '^Nothing was read tonight: the sign-in to Microsoft Graph failed \(AADSTS70021: No matching federated identity record found for presented assertion\), so there is no new snapshot to compare\.$'
     }
 }

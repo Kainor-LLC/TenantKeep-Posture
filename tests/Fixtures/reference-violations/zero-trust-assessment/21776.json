@@ -1,0 +1,16 @@
+{
+  "item": "21776",
+  "breaks": "Users may consent to any application, not only to verified publishers asking for low-impact permissions.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "permissionGrantPoliciesAssigned"
+      ],
+      "set": [
+        "ManagePermissionGrantsForSelf.microsoft-user-default-legacy"
+      ]
+    }
+  ]
+}

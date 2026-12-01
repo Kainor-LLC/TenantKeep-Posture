@@ -25,7 +25,13 @@
 
     Returns a summary object. With -FailOnRiskRelevantChange it throws at the end when the comparison found
     risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the scheduler's
-    job fails and its own alerting fires too. Every send goes to the customer's own services; see ca-notifications.ps1.
+    job fails and its own alerting fires too. Each has its own message: a night that could not read the policies
+    says "Nothing was read tonight", and is never reported as a risk-relevant change. A night whose snapshot could
+    not start (no Graph session, a scope missing) throws the same message with or without the switch; one whose
+    snapshot stopped part way says it did not finish, and "Nothing was read tonight" only when it had not read the
+    policies. A night that
+    read the whole snapshot and found nothing risk-relevant returns normally. Every send goes to the customer's own
+    services; see ca-notifications.ps1.
 .EXAMPLE
     Connect-MgGraph -Identity -NoWelcome
     ./ca-snapshot-cycle.ps1 -OutRoot /mnt/snapshots -TeamsWebhookUrl $env:TEAMS_WEBHOOK -FailOnRiskRelevantChange
@@ -90,8 +96,18 @@ $tenantLabelFor = {
     $tenantLabel
 }
 
-# 1. Snapshot
-$snapshot = Export-PostureCaSnapshot -OutRoot $OutRoot -IncludeMembers:$IncludeMembers -PassThru
+# 1. Snapshot. One that cannot start (the sign-in failed, so there is no Graph session, or a scope is missing) reads
+#    nothing and writes no folder. One that stops part way has a folder with what it read, and is never compared
+#    either: it lacks a file the comparison needs. The job says which, and nothing is compared.
+$foldersBefore = @(Get-ChildItem -Path $OutRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+try { $snapshot = Export-PostureCaSnapshot -OutRoot $OutRoot -IncludeMembers:$IncludeMembers -PassThru }
+catch {
+    $why = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim().TrimEnd('.')
+    $started = @(Get-ChildItem -Path $OutRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' -and $_.Name -notin $foldersBefore } | Sort-Object Name | Select-Object -Last 1)
+    if ($started.Count -eq 0) { throw "Nothing was read tonight: the Conditional Access snapshot did not start ($why), so there is no new snapshot to compare." }
+    if (-not (Test-Path -LiteralPath (Join-Path $started[0].FullName 'policies.json') -PathType Leaf)) { throw "Nothing was read tonight: the Conditional Access snapshot did not finish ($why), so there is no new snapshot to compare. What it wrote is in $($started[0].FullName)." }
+    throw "The Conditional Access snapshot did not finish ($why), so nothing was compared and whether anything changed is unknown. What it read is in $($started[0].FullName)."
+}
 $newFolder = $snapshot.Folder
 $notRead = @(& $missingFrom $newFolder)
 $unread = $notRead.Count -gt 0
@@ -176,7 +192,8 @@ elseif ($comparison) {
 #    be: the next run is compared with it, and the notice said so.
 $pruned = @()
 if ($KeepRuns -gt 0) {
-    $runs = Get-ChildItem -Path $OutRoot -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' } | Sort-Object Name
+    # @( ) around the whole pipeline: a first run finds one run, a scalar, and strict mode has no .Count on that.
+    $runs = @(Get-ChildItem -Path $OutRoot -Directory | Where-Object { $_.Name -match '^\d{8}-\d{4}-ca$' } | Sort-Object Name)
     $excess = $runs.Count - $KeepRuns
     if ($excess -gt 0) {
         foreach ($old in ($runs | Select-Object -First $excess)) {
@@ -201,9 +218,11 @@ $result = [pscustomobject]@{
     Notified               = $notified
     Pruned                 = $pruned
 }
+# Nothing compared is never a risk-relevant change: its own message, and the same failed job.
 if ($FailOnRiskRelevantChange -and $unread) {
     $result | Format-List | Out-String | Write-Information -InformationAction Continue
-    throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared and whether anything risk-relevant changed is unknown. errors.txt in $newFolder says why."
+    if ('policies.json' -in $notRead) { throw "Nothing was read tonight: the Conditional Access policies could not be read ($($notRead -join ', ') missing), so there is no new snapshot to compare. errors.txt in $newFolder says why." }
+    throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared and whether anything changed is unknown. errors.txt in $newFolder says why."
 }
 if ($FailOnRiskRelevantChange -and $result.HasRiskRelevantChanges) {
     $result | Format-List | Out-String | Write-Information -InformationAction Continue

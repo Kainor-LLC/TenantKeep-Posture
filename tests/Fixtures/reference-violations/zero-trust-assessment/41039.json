@@ -1,0 +1,14 @@
+{
+  "item": "41039",
+  "breaks": "Zero-hour auto purge is off for malware.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-malware.json",
+      "path": [
+        0,
+        "ZapEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

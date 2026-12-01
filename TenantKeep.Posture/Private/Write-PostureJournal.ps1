@@ -186,6 +186,31 @@ function Get-PostureFinishedCollector {
     return [string[]]@(@($Manifest) + $done | Where-Object { $_ -and $_ -notin $unfinished } | ForEach-Object { [string]$_ } | Select-Object -Unique)
 }
 
+function Get-PostureCaSnapshotState {
+    <#
+    .SYNOPSIS
+        Where a run's Conditional Access snapshot stands: done, incomplete or stopped.
+    .DESCRIPTION
+        stopped: the journal's last word on the snapshot is that it started (or stopped), so the process ended in
+        it. incomplete: it ran to its end with a read that failed or a group whose members were not read (the
+        journal says failed), or one of its seven files is missing. done: the seven files are there and the journal,
+        when the run has one that names the snapshot, says it finished. A run from before the journal is judged on
+        its files alone. Start-PostureRun takes the snapshot again into a run unless it is done, and
+        Resume-PostureRun collects it again when it is stopped, or incomplete for a reason a second attempt can fix.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [string] $Folder)
+
+    $evidence = (Get-PostureRunLayout -Folder $Folder).evidence
+    $journal = Get-PostureJournalState -Folder $Folder
+    $last = $(if ($journal.collectors.ContainsKey('ConditionalAccess')) { [string]$journal.collectors['ConditionalAccess'].state } else { '' })
+    if ($last -in 'started', 'stopped') { return 'stopped' }
+    $missing = @('policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $evidence "$_.json")) })
+    if ($missing.Count -gt 0 -or $last -eq 'failed') { return 'incomplete' }
+    return 'done'
+}
+
 function Get-PostureKeptStep {
     <#
     .SYNOPSIS

@@ -13,12 +13,20 @@ function ConvertTo-PostureCaMarkdown {
     $ErrorActionPreference = 'Stop'
     $sb = [System.Text.StringBuilder]::new()
     $line = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
-    $esc = { param([object] $Text) ([string]$Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ') }
+    # Every value is written through ConvertTo-PostureMarkdownText: names, rules and messages come from the tenant,
+    # so each shows as the text it is, never as a tag, link, image or other Markdown, and the operator's home folder
+    # is written as ~. $esc keeps a value on one line and inside its table cell, $enc is text over several lines,
+    # $code is a filter rule or a code as code, $url an address the catalog gives.
+    $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
+    $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
+    $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
+    $url = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Url }
+    $list = { param($Values) & $esc (@($Values) -join ', ') }
     $names = { param($Refs) $items = @($Refs | ForEach-Object { if ($null -ne $_.memberCount) { "$($_.name) ($($_.memberCount) members)" } else { $_.name } }); if ($items.Count -eq 0) { 'none' } else { & $esc ($items -join ', ') } }
     $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
-        & $line "| $($Headers -join ' | ') |"
+        & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
         & $line "|$(@($Headers | ForEach-Object { '---' }) -join '|')|"
         foreach ($r in $Rows) { & $line "| $(@($r | ForEach-Object { & $esc $_ }) -join ' | ') |" }
         & $line
@@ -28,12 +36,12 @@ function ConvertTo-PostureCaMarkdown {
     $b = $d.brand
     $s = $d.stats
 
-    & $line "# $($d.title)"
+    & $line "# $(& $esc $d.title)"
     & $line
-    $prepared = $b.preparedBy.name
-    if ($b.client.name) { $prepared = "$prepared for $($b.client.name)" }
-    & $line "Prepared by $prepared. Snapshot taken $(& $fmtDate $d.snapshot.timestampUtc) by $($d.snapshot.account) in tenant ``$($d.snapshot.tenantId)``. Document generated $(& $fmtDate $d.generatedUtc) with TenantKeep.Posture $($d.snapshot.moduleVersion)."
-    if ($b.confidentiality) { & $line; & $line "*$($b.confidentiality)*" }
+    $prepared = & $esc $b.preparedBy.name
+    if ($b.client.name) { $prepared = "$prepared for $(& $esc $b.client.name)" }
+    & $line "Prepared by $prepared. Snapshot taken $(& $fmtDate $d.snapshot.timestampUtc) by $(& $esc $d.snapshot.account) in tenant $(& $code $d.snapshot.tenantId). Document generated $(& $fmtDate $d.generatedUtc) with TenantKeep.Posture $(& $esc $d.snapshot.moduleVersion)."
+    if ($b.confidentiality) { & $line; & $line "*$(& $enc $b.confidentiality)*" }
     & $line
 
     & $line '## Summary'
@@ -62,11 +70,11 @@ function ConvertTo-PostureCaMarkdown {
     & $line '## Naming convention'
     & $line
     if ($d.naming) {
-        & $line "Pattern: ``$($d.naming.pattern)``. $(@($d.naming.conforming).Count) of $($s.total) policies conform."
+        & $line "Pattern: $(& $code $d.naming.pattern). $(@($d.naming.conforming).Count) of $($s.total) policies conform."
         & $line
         if (@($d.naming.nonConforming).Count -gt 0) {
             & $table @('Current name', 'Proposed name') @($d.naming.nonConforming | ForEach-Object { , @($_.name, $_.proposedName) })
-            & $line "Proposed names follow ``$($d.naming.format)``; adjust the description part by hand."
+            & $line "Proposed names follow $(& $code $d.naming.format); adjust the description part by hand."
             & $line
         }
     }
@@ -76,7 +84,7 @@ function ConvertTo-PostureCaMarkdown {
     & $line
     if ($d.coverage) {
         $run = $d.coverage.run; $cc = $run.counts
-        & $line "Catalog $($run.catalogVersion), baseline $($run.baseline). Pass $($cc.pass), fail $($cc.fail), not evaluated $($cc.notEvaluated), not applicable $($cc.notApplicable), accepted risk $($cc.acceptedRisk), covered by a third party $($cc.coveredBy)."
+        & $line "Catalog $(& $esc $run.catalogVersion), baseline $(& $esc $run.baseline). Pass $($cc.pass), fail $($cc.fail), not evaluated $($cc.notEvaluated), not applicable $($cc.notApplicable), accepted risk $($cc.acceptedRisk), covered by a third party $($cc.coveredBy)."
         & $line
         $statusLabel = @{ pass = 'Pass'; fail = 'Fail'; notEvaluated = 'Not evaluated'; notApplicable = 'Not applicable'; acceptedRisk = 'Accepted risk'; coveredBy = 'Covered by' }
         $rows = @(foreach ($r in $run.results) {
@@ -90,11 +98,11 @@ function ConvertTo-PostureCaMarkdown {
             & $line
             foreach ($r in $failed) {
                 $t = $d.coverage.text[$r.id]
-                & $line "**$($r.id) $(& $esc $r.title)** ($($r.severity))"
+                & $line "**$(& $esc $r.id) $(& $esc $r.title)** ($(& $esc $r.severity))"
                 & $line
                 & $line (& $esc $t.narrative)
                 & $line
-                & $line "Remediation: $(& $esc $t.remediation) [Learn]($($t.learn))"
+                & $line "Remediation: $(& $esc $t.remediation) [Learn]($(& $url $t.learn))"
                 & $line
             }
         }
@@ -136,29 +144,29 @@ function ConvertTo-PostureCaMarkdown {
         & $line "- Exclude apps: $(& $names $t.excludeApplications)"
         if (@($t.userActions).Count -gt 0) { & $line "- User actions: $(& $names $t.userActions)" }
         if (@($t.authenticationContexts).Count -gt 0) { & $line "- Authentication context: $(& $names $t.authenticationContexts)" }
-        if ($t.applicationFilter) { & $line "- Application filter ($($t.applicationFilter.mode)): ``$(& $esc $t.applicationFilter.rule)``" }
+        if ($t.applicationFilter) { & $line "- Application filter ($(& $esc $t.applicationFilter.mode)): $(& $code $t.applicationFilter.rule)" }
         & $line
         & $line '#### Conditions'
         & $line
-        & $line "- Client app types: $(if (@($c.clientAppTypes).Count -gt 0) { @($c.clientAppTypes) -join ', ' } else { 'not configured' })"
-        & $line "- Platforms: $(if (@($c.includePlatforms).Count -gt 0) { "include $(@($c.includePlatforms) -join ', ')" + $(if (@($c.excludePlatforms).Count -gt 0) { "; exclude $(@($c.excludePlatforms) -join ', ')" }) } else { 'any' })"
+        & $line "- Client app types: $(if (@($c.clientAppTypes).Count -gt 0) { & $list $c.clientAppTypes } else { 'not configured' })"
+        & $line "- Platforms: $(if (@($c.includePlatforms).Count -gt 0) { "include $(& $list $c.includePlatforms)" + $(if (@($c.excludePlatforms).Count -gt 0) { "; exclude $(& $list $c.excludePlatforms)" }) } else { 'any' })"
         & $line "- Locations: $(if (@($c.includeLocations).Count -gt 0) { "include $(& $names $c.includeLocations); exclude $(& $names $c.excludeLocations)" } else { 'any' })"
-        & $line "- Sign-in risk: $(if (@($c.signInRiskLevels).Count -gt 0) { @($c.signInRiskLevels) -join ', ' } else { 'not configured' })"
-        & $line "- User risk: $(if (@($c.userRiskLevels).Count -gt 0) { @($c.userRiskLevels) -join ', ' } else { 'not configured' })"
+        & $line "- Sign-in risk: $(if (@($c.signInRiskLevels).Count -gt 0) { & $list $c.signInRiskLevels } else { 'not configured' })"
+        & $line "- User risk: $(if (@($c.userRiskLevels).Count -gt 0) { & $list $c.userRiskLevels } else { 'not configured' })"
         if ($c.insiderRiskLevels) { & $line "- Insider risk: $(& $esc $c.insiderRiskLevels)" }
-        if ($c.deviceFilter) { & $line "- Device filter ($($c.deviceFilter.mode)): ``$(& $esc $c.deviceFilter.rule)``" }
+        if ($c.deviceFilter) { & $line "- Device filter ($(& $esc $c.deviceFilter.mode)): $(& $code $c.deviceFilter.rule)" }
         & $line
         & $line '#### Grant controls'
         & $line
         if (@($g.builtInControls).Count -eq 0 -and -not $g.authenticationStrength -and @($g.termsOfUse).Count -eq 0) { & $line '- None' }
         else {
-            & $line "- Operator: $(if ($g.operator) { $g.operator } else { 'n/a' })"
-            if (@($g.builtInControls).Count -gt 0) { & $line "- Controls: $(@($g.builtInControls) -join ', ')" }
+            & $line "- Operator: $(if ($g.operator) { & $esc $g.operator } else { 'n/a' })"
+            if (@($g.builtInControls).Count -gt 0) { & $line "- Controls: $(& $list $g.builtInControls)" }
             if ($g.authenticationStrength) {
                 & $line "- Authentication strength: $(& $esc $g.authenticationStrength.name)"
-                if (@($g.authenticationStrength.allowedCombinations).Count -gt 0) { & $line "  - Allowed methods: $(@($g.authenticationStrength.allowedCombinations) -join '; ')" }
+                if (@($g.authenticationStrength.allowedCombinations).Count -gt 0) { & $line "  - Allowed methods: $(& $esc (@($g.authenticationStrength.allowedCombinations) -join '; '))" }
             }
-            if (@($g.termsOfUse).Count -gt 0) { & $line "- Terms of use: $(@($g.termsOfUse) -join ', ')" }
+            if (@($g.termsOfUse).Count -gt 0) { & $line "- Terms of use: $(& $list $g.termsOfUse)" }
         }
         & $line
         & $line '#### Session controls'
@@ -166,12 +174,12 @@ function ConvertTo-PostureCaMarkdown {
         $sessionLines = [System.Collections.Generic.List[string]]::new()
         if ($se.signInFrequency -and $se.signInFrequency.isEnabled) {
             $sf = $se.signInFrequency
-            $sessionLines.Add("- Sign-in frequency: $(if ($sf.frequencyInterval -eq 'everyTime') { 'every time' } else { "$($sf.value) $($sf.type)" })")
+            $sessionLines.Add("- Sign-in frequency: $(if ($sf.frequencyInterval -eq 'everyTime') { 'every time' } else { & $esc "$($sf.value) $($sf.type)" })")
         }
-        if ($se.persistentBrowser -and $se.persistentBrowser.isEnabled) { $sessionLines.Add("- Persistent browser: $($se.persistentBrowser.mode)") }
+        if ($se.persistentBrowser -and $se.persistentBrowser.isEnabled) { $sessionLines.Add("- Persistent browser: $(& $esc $se.persistentBrowser.mode)") }
         if ($se.applicationEnforcedRestrictions -and $se.applicationEnforcedRestrictions.isEnabled) { $sessionLines.Add('- App-enforced restrictions: enabled') }
-        if ($se.cloudAppSecurity -and $se.cloudAppSecurity.isEnabled) { $sessionLines.Add("- Defender for Cloud Apps: $($se.cloudAppSecurity.cloudAppSecurityType)") }
-        if ($se.continuousAccessEvaluation) { $sessionLines.Add("- Continuous access evaluation: $($se.continuousAccessEvaluation.mode)") }
+        if ($se.cloudAppSecurity -and $se.cloudAppSecurity.isEnabled) { $sessionLines.Add("- Defender for Cloud Apps: $(& $esc $se.cloudAppSecurity.cloudAppSecurityType)") }
+        if ($se.continuousAccessEvaluation) { $sessionLines.Add("- Continuous access evaluation: $(& $esc $se.continuousAccessEvaluation.mode)") }
         if ($se.secureSignInSession -and $se.secureSignInSession.isEnabled) { $sessionLines.Add('- Token protection: enabled') }
         if ($se.disableResilienceDefaults) { $sessionLines.Add('- Resilience defaults: disabled') }
         if ($sessionLines.Count -eq 0) { & $line '- None' } else { foreach ($l in $sessionLines) { & $line $l } }
@@ -179,7 +187,7 @@ function ConvertTo-PostureCaMarkdown {
         & $line '#### Health flags'
         & $line
         if (@($p.healthFlags).Count -eq 0) { & $line '- None' }
-        else { foreach ($f in $p.healthFlags) { & $line "- **$($f.severity)** ``$($f.code)``: $(& $esc $f.message)" } }
+        else { foreach ($f in $p.healthFlags) { & $line "- **$(& $esc $f.severity)** $(& $code $f.code): $(& $esc $f.message)" } }
         & $line
     }
 
@@ -218,7 +226,7 @@ function ConvertTo-PostureCaMarkdown {
         , @('Report-only threshold (days)', $d.options.reportOnlyDays)
         , @('Disabled threshold (days)', $d.options.disabledDays)
     )
-    if ($b.footer) { & $line '---'; & $line; & $line $b.footer }
+    if ($b.footer) { & $line '---'; & $line; & $line (& $enc $b.footer) }
 
     return $sb.ToString()
 }

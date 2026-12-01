@@ -1,0 +1,15 @@
+{
+  "item": "21793",
+  "breaks": "The tenant restrictions default lets users sign in to other organisations.",
+  "edits": [
+    {
+      "file": "evidence/02-cross-tenant-access-defaults.json",
+      "path": [
+        "tenantRestrictions",
+        "usersAndGroups",
+        "accessType"
+      ],
+      "set": "allowed"
+    }
+  ]
+}

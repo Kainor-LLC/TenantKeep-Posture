@@ -1,0 +1,14 @@
+{
+  "item": "35030",
+  "breaks": "No DLP policy is on.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        "*",
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

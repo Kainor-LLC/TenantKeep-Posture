@@ -67,6 +67,99 @@ Describe 'ConvertTo-PostureCsvSafeText' {
     }
 }
 
+Describe 'ConvertTo-PostureMarkdownText' {
+    # Rendered through Markdig (ConvertFrom-Markdown), in a table cell and in a line of text: what a reader sees.
+    BeforeAll {
+        function Get-PostureTestRendered {
+            param([string] $Value, [string] $HomeFolder)
+            $md = InModuleScope TenantKeep.Posture -Parameters @{ V = $Value; H = $HomeFolder } {
+                param($V, $H)
+                $script:TestHomeRoot = $H
+                Mock Get-PostureHomeRoot { $script:TestHomeRoot }
+                "| Value |`n|---|`n| $(ConvertTo-PostureMarkdownText $V -As Cell) |`n`n$(ConvertTo-PostureMarkdownText $V)`n`n### $(ConvertTo-PostureMarkdownText $V -As Cell)`n"
+            }
+            $html = (ConvertFrom-Markdown -InputObject $md).Html
+            [pscustomobject]@{
+                Markdown = $md
+                Cell = [regex]::Match($html, '(?s)<td>(.*?)</td>').Groups[1].Value
+                Text = [regex]::Match($html, '(?s)</table>\s*(.*?)\s*<h3').Groups[1].Value.Trim()
+                Heading = [regex]::Match($html, '(?s)<h3.*?</h3>').Value
+            }
+        }
+        $script:TestHome = Join-Path ([System.IO.Path]::GetTempPath()) 'operator-home'
+    }
+
+    It 'shows <Why> from the tenant as written, in a cell and in text' -ForEach @(
+        @{ Why = 'struck-through text'; Value = '~~x~~' }
+        @{ Why = 'a link'; Value = '[click](https://evil.example)' }
+        @{ Why = 'an image'; Value = '![t](https://tracker.example/p.png)' }
+        @{ Why = 'a reference link'; Value = '[r][1] and [1]' }
+        @{ Why = 'code'; Value = '`tick`' }
+        @{ Why = 'emphasis'; Value = '**loud** and _soft_' }
+        @{ Why = 'its own backslash escape'; Value = '\[x] \~ \\' }
+        @{ Why = 'a Windows path'; Value = 'C:\Users\x\file.txt' }
+        @{ Why = 'a trailing backslash'; Value = 'ends in \' }
+        @{ Why = 'Markdig''s highlight, superscript, inserted text and math'; Value = '==mark== ^sup^ ++ins++ $x$' }
+        @{ Why = 'Markdig''s attributes'; Value = 'x {#id .cls onclick=alert(1)}' }
+        @{ Why = 'Markdig''s attributes with a style that fetches'; Value = 'Sales {style="background:url(//tracker.example/p.png)" onmouseover=alert(1)}' }
+        @{ Why = 'Markdig''s citation'; Value = 'a ""cite"" b' }
+    ) {
+        $r = Get-PostureTestRendered -Value $Value -HomeFolder $script:TestHome
+        $shown = [System.Net.WebUtility]::HtmlEncode($Value)
+        $r.Cell | Should -Be $shown
+        $r.Text | Should -Be "<p>$shown</p>"
+        # A heading is where Markdig takes {...} as attributes even after a backslash; only an id of its own is allowed.
+        $r.Heading | Should -Match ('^<h3(?: id="[^"]*")?>' + [regex]::Escape($shown) + '</h3>$')
+    }
+
+    It 'makes no link of <Why>' -ForEach @(
+        @{ Why = 'a bare https address'; Value = 'see https://bare.example/x' }
+        @{ Why = 'a www address'; Value = 'see www.bare.example' }
+        @{ Why = 'a www address after an underscore'; Value = 'x_www.bare.example/login' }
+        @{ Why = 'a www address after two underscores'; Value = '__www.uu.example' }
+        @{ Why = 'an address with no scheme'; Value = 'see //evil.example/x' }
+        @{ Why = 'an address in angle brackets'; Value = 'see <https://auto.example/x>' }
+    ) {
+        $r = Get-PostureTestRendered -Value $Value -HomeFolder $script:TestHome
+        $r.Cell | Should -Not -Match '<a '
+        $r.Text | Should -Not -Match '<a '
+        $r.Heading | Should -Not -Match '<a '
+        $r.Cell | Should -Be ([System.Net.WebUtility]::HtmlEncode($Value))
+    }
+
+    It 'does not start a heading or a list with <Value>' -ForEach @(
+        @{ Value = '# heading' }
+        @{ Value = '- item' }
+        @{ Value = '+ item' }
+        @{ Value = '1. item' }
+        @{ Value = '2) item' }
+    ) {
+        $r = Get-PostureTestRendered -Value $Value -HomeFolder $script:TestHome
+        $r.Text | Should -Be "<p>$Value</p>"
+    }
+
+    It 'shows the module''s own ~ path as written, in a cell and in text, and two on a line strike nothing' {
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        $value = "$($script:TestHome)$($sep)runs$($sep)a and $($script:TestHome)$($sep)runs$($sep)b"
+        $r = Get-PostureTestRendered -Value $value -HomeFolder $script:TestHome
+        $expected = "~$($sep)runs$($sep)a and ~$($sep)runs$($sep)b"
+        $r.Cell | Should -Be $expected
+        $r.Text | Should -Be "<p>$expected</p>"
+        $r.Markdown | Should -Not -Match ([regex]::Escape($script:TestHome))
+    }
+
+    It 'writes a value as code when code shows it as it is, and as text when not' {
+        InModuleScope TenantKeep.Posture {
+            ConvertTo-PostureMarkdownText 'device.trustType -eq "AzureAD"' -As Code | Should -Be '`device.trustType -eq "AzureAD"`'
+            ConvertTo-PostureMarkdownText 'a | b [x]' -As Code | Should -Be 'a \| b \[x\]'
+        }
+    }
+
+    It 'writes an address the module made with its & as it is' {
+        InModuleScope TenantKeep.Posture { ConvertTo-PostureMarkdownText 'https://learn.example/a?b=1&c=2 d' -As Url | Should -Be 'https://learn.example/a?b=1&c=2%20d' }
+    }
+}
+
 Describe 'Exports a person opens in a spreadsheet' {
     It 'writes the affected list with no cell that starts a formula' {
         $csv = Join-Path $script:Out 'affected' 'ID-001.csv'
@@ -206,11 +299,47 @@ Describe 'Every string the Markdown report takes from the model' {
             Mock Get-PostureHomeRoot { $script:TestHomeRoot }
             ConvertTo-PostureReportMarkdown -Report $M
         }
+
+        # The same model with Markdown's own syntax in every string: a link, an image (fetched as soon as the file is
+        # opened), an address in angle brackets, a bare address and a www. address (both made links by GitHub and by
+        # Markdig), struck-through text, code and emphasis. Rendered through Markdig, the renderer PowerShell carries
+        # (ConvertFrom-Markdown), which turns all of them into HTML when they are not escaped.
+        $script:LinkText = ' [click](https://evil.example/a) ![t](https://tracker.example/p.png) <https://auto.example/b> https://bare.example/c www.wwwbare.example ~~struck~~ `tick` **loud** \[x]'
+        $linky = Add-PostureTestSuffix $model "$($script:LinkText) $($script:FakeHome)$($sep)secret" ''
+        $script:LinkMd = InModuleScope TenantKeep.Posture -Parameters @{ M = $linky; H = $script:FakeHome } {
+            param($M, $H)
+            $script:TestHomeRoot = $H
+            Mock Get-PostureHomeRoot { $script:TestHomeRoot }
+            ConvertTo-PostureReportMarkdown -Report $M
+        }
+        $script:LinkHtml = (ConvertFrom-Markdown -InputObject $script:LinkMd).Html
+    }
+
+    It 'makes no link, image, struck-through text or code out of Markdown in the data' {
+        # Counted, not matched: a failure prints the count, not the whole page.
+        ([regex]::Matches($script:LinkHtml, '<img')).Count | Should -Be 0 -Because 'an image in the data would be fetched when the file is opened'
+        ([regex]::Matches($script:LinkHtml, '<del>')).Count | Should -Be 0 -Because '~~struck~~ in the data is text'
+        ([regex]::Matches($script:LinkHtml, '<strong>loud')).Count | Should -Be 0
+        ([regex]::Matches($script:LinkHtml, '<code>tick')).Count | Should -Be 0
+        $hosts = @([regex]::Matches($script:LinkHtml, '<a href="([^"]*)"') | ForEach-Object { $_.Groups[1].Value })
+        $hosts.Count | Should -BeGreaterThan 50 -Because 'the module''s own Learn, portal and ATT&CK links stay links'
+        @($hosts | Where-Object { $_ -match 'evil\.example|tracker\.example|auto\.example|bare\.example' }) | Should -BeNullOrEmpty
+    }
+
+    It 'shows the data''s Markdown as the text it is, over and over' {
+        $shown = [System.Net.WebUtility]::HtmlEncode($script:LinkText.Trim())
+        ([regex]::Matches($script:LinkHtml, [regex]::Escape($shown))).Count | Should -BeGreaterThan 500
+    }
+
+    It 'shows the home folder as ~ in the rendered file, never struck through' {
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        ([regex]::Matches($script:LinkHtml, [regex]::Escape("~$($sep)secret"))).Count | Should -BeGreaterThan 500
+        $script:LinkHtml | Should -Not -Match ([regex]::Escape($script:FakeHome))
     }
 
     It 'writes no angle bracket at all, and the markup is still there as text' {
         $script:HostileMd | Should -Not -Match '<'
-        ([regex]::Matches($script:HostileMd, [regex]::Escape('&lt;img src=x onerror=alert(1)&gt; &amp; &lt;/script&gt;&lt;!--&lt;script&gt;alert(1)//'))).Count | Should -BeGreaterThan 500
+        ([regex]::Matches($script:HostileMd, [regex]::Escape('&lt;img src=x onerror=alert(1)&gt; &amp; &lt;/script&gt;&lt;!--&lt;script&gt;alert(1)\/\/'))).Count | Should -BeGreaterThan 500 -Because 'a // is written \/\/, so no viewer links //host/path'
     }
 
     It 'writes an address with its ampersands and percent-encodes the rest of what it cannot hold' {
@@ -220,7 +349,8 @@ Describe 'Every string the Markdown report takes from the model' {
     It 'writes every other ampersand from the data as &amp;' {
         # Out with the renderer's own MITRE ATT&CK label, every address in a link and the bare one after "approves the TenantKeep app again here".
         $text = $script:HostileMd -replace 'MITRE ATT&CK: ', '' -replace '\]\([^)\s]*\)', '](' -replace 'app again here: \S+', 'app again here:'
-        $text | Should -Not -Match '&(?!amp;|lt;|gt;)'
+        # Besides the three, the encoder writes { as &#123; and two double quotes as &quot;&quot;.
+        $text | Should -Not -Match '&(?!amp;|lt;|gt;|#123;|quot;)'
     }
 
     It 'writes the home folder as ~ in every value, as \~ outside code so two paths on a line are not read as struck through' {

@@ -1,0 +1,16 @@
+{
+  "item": "24550",
+  "breaks": "No assigned Windows policy requires device encryption.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_bitlocker_requiredeviceencryption"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_bitlocker_requiredeviceencryption_0"
+    }
+  ]
+}

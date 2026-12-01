@@ -6,15 +6,22 @@
     tenant evidence, or company information.
 .DESCRIPTION
     Pure PowerShell, no external dependency. Three ways in, one rule set:
-      pre-commit   no arguments: the staged version of every added, copied, modified or renamed file, by its name
-                   and its content
+      pre-commit   no arguments: the staged version of every added, copied, modified, renamed or retyped file
+                   (a symlink that became a file, or the reverse), by its name and its content. A symlink's content
+                   is the path it points to.
       commit-msg   -MessageFile <file>: the message being committed, and the author and committer it will carry
-      pre-push     -Outgoing <range>: the message, the author and committer, every file name and the added lines of
-                   every commit about to leave, so a commit made with --no-verify is caught before it is public. A
-                   file git shows no lines for, because it takes it for binary, is read whole.
-    A file with NUL bytes that starts with a UTF-16 byte order mark, little or big endian, is read as UTF-16, so
-    UTF-16 text, which Windows PowerShell 5.1 writes by default, is scanned as text and not passed over as binary.
-    Any other file is read as before.
+      pre-push     -Outgoing <range> -PushedObject <object>: the message, the author and committer, every file name
+                   and the added lines of every commit about to leave, so a commit made with --no-verify is caught
+                   before it is public. A file git shows no lines for, because it takes it for binary or a
+                   .gitattributes entry says so, is read whole. A file is read as git holds it, never through a diff
+                   driver's conversion. When the object pushed is an annotated tag, its name, its tagger and its
+                   message are scanned too, and those of every tag it points through, even when the commit it points
+                   to is already on the remote.
+    A file with NUL bytes is read as UTF-32 or UTF-16 when it is text in one of them: by its byte order mark, or
+    without one when it decodes cleanly to text with no control characters (for UTF-16, in the byte order that puts
+    its zero bytes where Latin text has them). So UTF-16 text, which Windows PowerShell 5.1 writes by default, is
+    scanned as text and not passed over as binary. Any other file with NUL bytes is binary and gets the name rules
+    only; a file without one is read as before.
 
     Blocks: Entra client secrets, bearer tokens, private key blocks, Azure storage keys and SAS tokens, connection
     string passwords, cloud provider tokens, generic "secret = '...'" assignments, Teams and Slack webhooks, and
@@ -32,13 +39,15 @@
          <name>.onmicrosoft.com or <name>.sharepoint.com is refused.
 
     A line containing the marker  posture:allow-secret  skips the credential rules and the allow list, for
-    documented test fixtures only. Dot-source this file to get the functions for unit tests and CI.
+    documented test fixtures only. An author, committer or tagger, and a tag's name, are not fixture lines: the
+    marker does nothing there. Dot-source this file to get the functions for unit tests and CI.
 #>
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Hook output is for the console.')]
 param(
     [string] $MessageFile,
-    [string] $Outgoing
+    [string] $Outgoing,
+    [string] $PushedObject
 )
 
 Set-StrictMode -Version Latest
@@ -209,15 +218,19 @@ function Get-PostureGitBlob {
     .SYNOPSIS
         The bytes of a file as git holds it, unchanged: ":<path>" for the staged copy, "<commit>:<path>" for a
         commit's. Read from git's output stream itself, because PowerShell reads a native command's output as lines
-        of text in the console's encoding, and a byte order mark does not survive that.
+        of text in the console's encoding, and a byte order mark does not survive that. With -Type tag, the raw
+        annotated tag object instead.
     #>
     [CmdletBinding()]
     [OutputType([byte[]])]
-    param([Parameter(Mandatory)] [string] $Object)
+    param(
+        [Parameter(Mandatory)] [string] $Object,
+        [ValidateSet('blob', 'tag')] [string] $Type = 'blob'
+    )
 
     $ErrorActionPreference = 'Stop'
     $start = [System.Diagnostics.ProcessStartInfo]::new('git')
-    foreach ($a in @('cat-file', 'blob', $Object)) { $start.ArgumentList.Add($a) }
+    foreach ($a in @('cat-file', $Type, $Object)) { $start.ArgumentList.Add($a) }
     # The repository PowerShell is in, which is not always the process's current folder.
     $start.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
     $start.RedirectStandardOutput = $true
@@ -234,17 +247,50 @@ function Get-PostureGitBlob {
     finally { $process.Dispose() }
 }
 
+function ConvertFrom-PostureStrictText {
+    <#
+    .SYNOPSIS
+        Bytes decoded with an encoding that refuses what it cannot decode, or $null when it refuses them. With
+        -TextOnly, also $null when the text holds a NUL or another control character that text does not have
+        (tab, line ends, form feed and escape are text).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [System.Text.Encoding] $Encoding,
+        [Parameter(Mandatory)] [byte[]] $Byte,
+        [int] $Offset = 0,
+        # Bytes left off the end: a stray byte after the last whole character.
+        [int] $Trim = 0,
+        [switch] $TextOnly
+    )
+
+    try { $text = $Encoding.GetString($Byte, $Offset, $Byte.Length - $Offset - $Trim) }
+    catch [System.ArgumentException] { return $null }   # DecoderFallbackException: not this encoding
+    if ($TextOnly -and $text -match '[\x00-\x08\x0E-\x1A\x1C-\x1F]') { return $null }
+    return $text
+}
+
 function ConvertFrom-PostureFileByte {
     <#
     .SYNOPSIS
-        A file's bytes as the text the scan reads. A file with a NUL byte that starts with a UTF-16 byte order mark,
-        little or big endian, is read as UTF-16. Any other file is read as git's output reaches PowerShell, which is
-        how the scan read a staged file until now and how it reads the pre-push diff. A line ends at CR, LF or CRLF,
-        and the lines are joined with LF.
+        A file's bytes as the text the scan reads. A file with a NUL byte is read as UTF-32 or UTF-16 when it is text
+        in one of them, by its byte order mark or without one. Any other file is read as git's output reaches
+        PowerShell, which is how the scan read a staged file until now and how it reads the pre-push diff. A line
+        ends at CR, LF or CRLF, and the lines are joined with LF.
     .DESCRIPTION
         The NUL byte is the condition because a file without one was read as text before and is read the same way
         now, mark and all, so nothing that was found in it is missed. A file with one was taken for binary, and only
-        its name was checked.
+        its name was checked. In this order:
+          1. A UTF-32 byte order mark, when the rest decodes as UTF-32. First, because the little endian one starts
+             with UTF-16's.
+          2. A UTF-16 byte order mark, little or big endian: read as UTF-16, as before.
+          3. No mark: UTF-32, little then big endian, when the bytes decode cleanly to text with no control
+             characters. UTF-32 decodes only when every fourth byte is zero, so binary data almost never passes.
+          4. No mark: UTF-16 the same way, a stray last byte left out. Both byte orders decode Latin text cleanly, so the one taken is the one
+             with more characters below U+0100, that is, the one that puts the zero bytes in the high half of a
+             character, where Latin text has them. A file with no such character at all is not taken for UTF-16.
+        Binary data that passes 3 or 4 is read as text; a hit in it refuses the commit, as a hit in any text does.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -252,8 +298,32 @@ function ConvertFrom-PostureFileByte {
 
     $text = $null
     if ($Byte.Length -ge 2 -and [Array]::IndexOf($Byte, [byte]0) -ge 0) {
-        if ($Byte[0] -eq 0xFF -and $Byte[1] -eq 0xFE) { $text = [System.Text.UnicodeEncoding]::new($false, $false).GetString($Byte, 2, $Byte.Length - 2) }
-        elseif ($Byte[0] -eq 0xFE -and $Byte[1] -eq 0xFF) { $text = [System.Text.UnicodeEncoding]::new($true, $false).GetString($Byte, 2, $Byte.Length - 2) }
+        $utf32 = @([System.Text.UTF32Encoding]::new($false, $false, $true), [System.Text.UTF32Encoding]::new($true, $false, $true))
+        $utf16 = @([System.Text.UnicodeEncoding]::new($false, $false, $true), [System.Text.UnicodeEncoding]::new($true, $false, $true))
+        if ($Byte.Length -ge 4 -and $Byte[0] -eq 0xFF -and $Byte[1] -eq 0xFE -and $Byte[2] -eq 0 -and $Byte[3] -eq 0) { $text = ConvertFrom-PostureStrictText -Encoding $utf32[0] -Byte $Byte -Offset 4 }
+        elseif ($Byte.Length -ge 4 -and $Byte[0] -eq 0 -and $Byte[1] -eq 0 -and $Byte[2] -eq 0xFE -and $Byte[3] -eq 0xFF) { $text = ConvertFrom-PostureStrictText -Encoding $utf32[1] -Byte $Byte -Offset 4 }
+        if ($null -eq $text) {
+            if ($Byte[0] -eq 0xFF -and $Byte[1] -eq 0xFE) { $text = [System.Text.UnicodeEncoding]::new($false, $false).GetString($Byte, 2, $Byte.Length - 2) }
+            elseif ($Byte[0] -eq 0xFE -and $Byte[1] -eq 0xFF) { $text = [System.Text.UnicodeEncoding]::new($true, $false).GetString($Byte, 2, $Byte.Length - 2) }
+            else {
+                if ($Byte.Length % 4 -eq 0) {
+                    foreach ($encoding in $utf32) {
+                        $text = ConvertFrom-PostureStrictText -Encoding $encoding -Byte $Byte -TextOnly
+                        if ($null -ne $text) { break }
+                    }
+                }
+                if ($null -eq $text) {
+                    $best = 0
+                    foreach ($encoding in $utf16) {
+                        # An odd byte count: one stray byte at the end, left out.
+                        $candidate = ConvertFrom-PostureStrictText -Encoding $encoding -Byte $Byte -Trim ($Byte.Length % 2) -TextOnly
+                        if ($null -eq $candidate) { continue }
+                        $latin = $candidate.Length - [regex]::Replace($candidate, '[\u0001-\u00FF]', '').Length
+                        if ($latin -gt $best) { $best = $latin; $text = $candidate }
+                    }
+                }
+            }
+        }
     }
     if ($null -eq $text) {
         # As PowerShell reads a command's output: in the console's encoding, and without a flush at the end, so an
@@ -281,7 +351,9 @@ function Test-PostureStagedContent {
     param(
         [Parameter(Mandatory)] [string] $Path,
         [Parameter()] [AllowEmptyString()] [string] $Content = '',
-        [Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex)
+        [Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex),
+        # The content is not a fixture line (an identity, a tag name): the allow marker does nothing.
+        [switch] $NoAllowMarker
     )
 
     $ErrorActionPreference = 'Stop'
@@ -303,7 +375,7 @@ function Test-PostureStagedContent {
             [pscustomobject]@{ Path = $Path; Line = $lineNumber; Rule = $script:DenyRule; Text = '(text withheld)' }
             continue
         }
-        if ($line.Contains($script:AllowMarker)) { continue }
+        if (-not $NoAllowMarker -and $line.Contains($script:AllowMarker)) { continue }
         $hit = $false
         foreach ($p in $script:ContentPatterns) {
             if ($line -match $p.Pattern) {
@@ -348,16 +420,21 @@ function Write-PostureScanFinding {
     Write-Host "$($Hook): refusing, $What" -ForegroundColor Red
     foreach ($f in $Finding) { Write-Host ("  {0}:{1}  [{2}]  {3}" -f $f.Path, $f.Line, $f.Rule, $f.Text) }
     if (@($Finding | Where-Object { $_.Rule -eq $script:DenyRule }).Count) { Write-Host 'A deny list hit names something in CLAUDE.local.md or a client folder. Take it out; there is no marker for it.' -ForegroundColor Yellow }
-    if (@($Finding | Where-Object { $_.Path -match ' (author|committer)$' }).Count) { Write-Host 'An author or committer comes from git config user.name and user.email, or from --author. Set an identity that may be public.' -ForegroundColor Yellow }
+    if (@($Finding | Where-Object { $_.Path -match ' (author|committer|tagger)$' }).Count) { Write-Host 'An author, committer or tagger comes from git config user.name and user.email, or from --author. Set an identity that may be public.' -ForegroundColor Yellow }
     if (@($Finding | Where-Object { $_.Rule -like '*allow list' }).Count) { Write-Host 'Fixtures use reserved names: name@contoso.example, contoso.onmicrosoft.com, contoso.sharepoint.com.' -ForegroundColor Yellow }
-    if (@($Finding | Where-Object { $_.Rule -ne $script:DenyRule }).Count) { Write-Host "If a line is a documented fake used by a test, add the marker '$script:AllowMarker' to it." -ForegroundColor Yellow }
+    # The marker lets through a line of a file or a message only: not a file name (line 0), not an identity or a tag
+    # name, and never the deny list.
+    $markable = @($Finding | Where-Object { $_.Rule -ne $script:DenyRule -and $_.Line -gt 0 -and $_.Path -notmatch ' (author|committer|tagger|tag name)$' })
+    if ($markable.Count) { Write-Host "If a line is a documented fake used by a test, add the marker '$script:AllowMarker' to it." -ForegroundColor Yellow }
 }
 
 function Get-PostureStagedFile {
     <#
     .SYNOPSIS
-        The staged files pre-commit scans, each with its mode in the index: every file added, copied, changed or
-        renamed, a renamed or copied one by its new name. A submodule has mode 160000.
+        The staged files pre-commit scans, each with its mode in the index: every file added, copied, changed,
+        renamed or retyped (T: a symlink that became a file, or the reverse), a renamed or copied one by its new
+        name. A submodule has mode 160000; a symlink, 120000, is read as the path it points to, which is its content
+        in git.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -367,9 +444,9 @@ function Get-PostureStagedFile {
     # Renamed files too (R): git takes a moved file that was also changed for a rename. --raw -z gives
     # ":<old mode> <new mode> <old id> <new id> <status>" and then the name, or for a rename or a copy the old and the
     # new name, each field ended by NUL.
-    $fields = @((git diff --cached --raw -z --no-color --diff-filter=ACMR | Out-String) -split "`0")
+    $fields = @((git diff --cached --raw -z --no-color --diff-filter=ACMRT | Out-String) -split "`0")
     for ($i = 0; $i -lt $fields.Count; $i++) {
-        $m = [regex]::Match($fields[$i], '^\s*:\d{6} (\d{6}) \S+ \S+ ([ACMR])\d*$')
+        $m = [regex]::Match($fields[$i], '^\s*:\d{6} (\d{6}) \S+ \S+ ([ACMRT])\d*$')
         if (-not $m.Success) { continue }
         if ($m.Groups[2].Value -in 'R', 'C') { $i++ }
         $i++
@@ -420,6 +497,24 @@ function Test-PostureCommitMessage {
     Test-PostureStagedContent -Path $Label -Content $text -Deny $Deny
 }
 
+function Test-PostureIdentity {
+    <#
+    .SYNOPSIS
+        Scans one identity published with a commit or a tag, as every hook reads it: "Name <address>", with the date
+        git var and a tag object put after it left out. The allow marker does nothing here.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $Label,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Ident,
+        [Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex)
+    )
+
+    # "Name <address> 1764000000 +0000": the date is not part of who it is.
+    Test-PostureStagedContent -Path $Label -Content ($Ident -replace '\s+\d+\s+[+-]\d{4}\s*$', '') -Deny $Deny -NoAllowMarker
+}
+
 function Test-PostureCommitIdentity {
     <#
     .SYNOPSIS
@@ -437,8 +532,7 @@ function Test-PostureCommitIdentity {
     foreach ($role in 'author', 'committer') {
         $ident = [string](git var "GIT_$($role.ToUpperInvariant())_IDENT")
         if ($LASTEXITCODE -ne 0 -or -not $ident) { throw "commit-msg: git var gave no $role, so the $role cannot be scanned." }
-        # "Name <address> 1764000000 +0000": the date is not part of who it is.
-        Test-PostureStagedContent -Path "commit $role" -Content ($ident -replace '\s+\d+\s+[+-]\d{4}\s*$', '') -Deny $Deny
+        Test-PostureIdentity -Label "commit $role" -Ident $ident -Deny $Deny
     }
 }
 
@@ -463,8 +557,9 @@ function Invoke-PostureMessageScan {
 function Get-PostureBinaryChange {
     <#
     .SYNOPSIS
-        The files a commit adds, copies, changes or renames that git shows no lines for because it takes them for
-        binary, UTF-16 text among them for its NUL bytes. A renamed or copied file by its new name.
+        The files a commit adds, copies, changes, renames or retypes that git shows no lines for because it takes
+        them for binary (UTF-16 text among them for its NUL bytes) or a .gitattributes entry such as -diff says so.
+        A renamed or copied file by its new name.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -473,7 +568,7 @@ function Get-PostureBinaryChange {
     $ErrorActionPreference = 'Stop'
     # --numstat -z: "added<TAB>deleted<TAB>name" per file, with "-" for both counts when git takes it for binary. A
     # rename or a copy has no name there; the old and the new name are the next two fields.
-    $fields = @((git show --format= --numstat -z --diff-filter=ACMR $Commit | Out-String) -split "`0")
+    $fields = @((git show --format= --numstat -z --no-textconv --diff-filter=ACMRT $Commit | Out-String) -split "`0")
     for ($i = 0; $i -lt $fields.Count; $i++) {
         $m = [regex]::Match($fields[$i], '^\s*(-|\d+)\t(-|\d+)\t(.*)$')
         if (-not $m.Success) { continue }
@@ -486,9 +581,13 @@ function Get-PostureBinaryChange {
 function Test-PostureOutgoingCommit {
     <#
     .SYNOPSIS
-        Scans the commits a push would publish: each message, author and committer, each added, copied, changed or
-        renamed file name, each added line, and the whole of each such file git takes for binary. Returns a finding
-        object per hit, with the commit in Path.
+        Scans the commits a push would publish: each message, author and committer, each added, copied, changed,
+        renamed or retyped file name, each added line, and the whole of each such file git takes for binary. Returns
+        a finding object per hit, with the commit in Path.
+    .DESCRIPTION
+        The message is scanned whole, lines that start with # too: they are in the commit as published. The diff is
+        git's own, with no diff driver's conversion (--no-textconv, --no-ext-diff), so a .gitattributes entry cannot
+        show the scan something other than what git holds.
     .PARAMETER Range
         What git rev-list takes: "<remote sha>..<local sha>", or "<local sha> --not --remotes" for a new branch.
     #>
@@ -505,11 +604,11 @@ function Test-PostureOutgoingCommit {
     if ($LASTEXITCODE -ne 0) { throw "git rev-list $Range failed." }
     foreach ($sha in $commits) {
         $short = $sha.Substring(0, 7)
-        Test-PostureCommitMessage -Message ((git log -1 --format=%B $sha) -join "`n") -Label "$short message" -Deny $Deny
+        Test-PostureStagedContent -Path "$short message" -Content ((git log -1 --format=%B $sha) -join "`n") -Deny $Deny
         # The author and the committer are published with the commit.
         $who = @(git log -1 --format='%an <%ae>%n%cn <%ce>' $sha)
-        Test-PostureStagedContent -Path "$short author" -Content $who[0] -Deny $Deny
-        Test-PostureStagedContent -Path "$short committer" -Content $who[1] -Deny $Deny
+        Test-PostureIdentity -Label "$short author" -Ident $who[0] -Deny $Deny
+        Test-PostureIdentity -Label "$short committer" -Ident $who[1] -Deny $Deny
         # Added lines per file, from a zero-context diff. Deleted lines and context are not published by this commit.
         $file = $null
         $added = [System.Collections.Generic.List[string]]::new()
@@ -517,7 +616,8 @@ function Test-PostureOutgoingCommit {
             if ($file -and $file -ne '.githooks/Test-StagedSecrets.ps1') { Test-PostureStagedContent -Path "$short $file" -Content ($added -join "`n") -Deny $Deny }
             $added.Clear()
         }
-        foreach ($line in @(git show --format= --unified=0 --no-color --no-ext-diff --diff-filter=ACMR $sha)) {
+        # A retyped file shows as the old one deleted and the new one added; the added side is read like any other.
+        foreach ($line in @(git show --format= --unified=0 --no-color --no-ext-diff --no-textconv --diff-filter=ACMRT $sha)) {
             if ($line.StartsWith('+++ ')) { . $flush; $file = $(if ($line -eq '+++ /dev/null') { $null } else { $line.Substring(4) -replace '^b/', '' }); continue }
             if ($line.StartsWith('diff --git ')) { . $flush; $file = $null; continue }
             if ($file -and $line.StartsWith('+')) { $added.Add($line.Substring(1)) }
@@ -526,7 +626,7 @@ function Test-PostureOutgoingCommit {
         # Every file name, a binary file's too, is held to the path rules and the deny list. The rules are matched on
         # the name alone, as in pre-commit, since most start at the beginning of the name; the commit goes into the
         # finding afterwards. A deny list hit keeps its withheld path.
-        foreach ($name in @(git show --format= --name-only -z --diff-filter=ACMR $sha | ForEach-Object { $_ -split "`0" } | Where-Object { $_ })) {
+        foreach ($name in @(git show --format= --name-only -z --diff-filter=ACMRT $sha | ForEach-Object { $_ -split "`0" } | Where-Object { $_ })) {
             foreach ($hit in @(Test-PostureStagedContent -Path $name -Content '' -Deny $Deny)) {
                 if ($hit.Path -eq $name) { $hit.Path = "$short $name" }
                 $hit
@@ -535,34 +635,91 @@ function Test-PostureOutgoingCommit {
         # A file git takes for binary has no added lines. It is read whole, by its byte order mark, so UTF-16 text
         # is scanned as text; a file that is binary after all gets the name rules only, as above.
         foreach ($name in @(Get-PostureBinaryChange -Commit $sha)) {
+            # A file retyped to a submodule shows as binary too, but a submodule is a commit id with no file to read,
+            # and that commit is usually not in this repository; its name was held to the rules above. Decided by the
+            # mode in the commit's tree, as pre-commit decides by the mode in the index. Anything else is read, and
+            # a file that cannot be read stops the push.
+            $entry = (@(git ls-tree -z --full-tree $sha -- $name) -join '') -split "`0" | Select-Object -First 1
+            if ($LASTEXITCODE -ne 0) { throw 'git ls-tree could not list a file the scan needs, so the scan cannot pass it.' }
+            if ($entry -match '^160000 ') { continue }
             Test-PostureStagedContent -Path "$short $name" -Content (ConvertFrom-PostureFileByte -Byte (Get-PostureGitBlob -Object "$($sha):$name")) -Deny $Deny
         }
+    }
+}
+
+function Test-PostureOutgoingTag {
+    <#
+    .SYNOPSIS
+        Scans an annotated tag a push would publish, and every tag it points through: each one's name, tagger and
+        message. Returns a finding object per hit, with the tag object in Path. Nothing for an object that is not a
+        tag (a branch, a lightweight tag): its commits are Test-PostureOutgoingCommit's.
+    .DESCRIPTION
+        The tag object is published whatever it points to, so it is scanned even when its commit is already on the
+        remote and the push carries no commit at all. The message is scanned whole, lines that start with # too, and
+        the signature a signed tag ends with.
+    .PARAMETER Object
+        The object the pushed ref points to, as pre-push hands it over.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $Object,
+        [Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex)
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $current = $Object
+    while ($true) {
+        $type = [string](git cat-file -t $current)
+        if ($LASTEXITCODE -ne 0) { throw 'git cat-file could not read an object being pushed, so the scan cannot pass it.' }
+        if ($type.Trim() -ne 'tag') { return }
+        $short = $current.Substring(0, [Math]::Min(7, $current.Length))
+        $lines = @((ConvertFrom-PostureFileByte -Byte (Get-PostureGitBlob -Object $current -Type tag)) -split "`n")
+        # "object <id>", "type <type>", "tag <name>", "tagger <ident>", a blank line, then the message.
+        $next = $null
+        $i = 0
+        for (; $i -lt $lines.Count -and $lines[$i]; $i++) {
+            if ($lines[$i] -match '^object (\S+)$') { $next = $Matches[1] }
+            elseif ($lines[$i].StartsWith('tag ')) { Test-PostureStagedContent -Path "$short tag name" -Content $lines[$i].Substring(4) -Deny $Deny -NoAllowMarker }
+            elseif ($lines[$i].StartsWith('tagger ')) { Test-PostureIdentity -Label "$short tagger" -Ident $lines[$i].Substring(7) -Deny $Deny }
+        }
+        # The message to the end, a signed tag's signature too: a line that only looks like the start of one must not
+        # end the scan, and a signature's base64 matches none of the rules.
+        Test-PostureStagedContent -Path "$short tag message" -Content (@($lines | Select-Object -Skip ($i + 1)) -join "`n") -Deny $Deny
+        if (-not $next) { throw 'A tag being pushed names no object, so the scan cannot follow it.' }
+        $current = $next
     }
 }
 
 function Invoke-PostureOutgoingScan {
     <#
     .SYNOPSIS
-        pre-push: scans the commits about to leave. Returns the exit code.
+        pre-push: scans the commits about to leave, and the annotated tag when the pushed ref points to one. Returns
+        the exit code.
     #>
     [CmdletBinding()]
     [OutputType([int])]
-    param([Parameter(Mandatory)] [string] $Range)
+    param(
+        [Parameter(Mandatory)] [string] $Range,
+        [string] $PushedObject
+    )
 
     $ErrorActionPreference = 'Stop'
     # The same finding from a file name rule and from the diff is reported once.
-    $findings = @(Test-PostureOutgoingCommit -Range $Range | Sort-Object Path, Line, Rule -Unique)
+    $all = @(Test-PostureOutgoingCommit -Range $Range)
+    if ($PushedObject) { $all += @(Test-PostureOutgoingTag -Object $PushedObject) }
+    $findings = @($all | Sort-Object Path, Line, Rule -Unique)
     if ($findings.Count -gt 0) {
         Write-PostureScanFinding -Hook 'pre-push' -What 'a commit about to be pushed carries a possible secret or company information:' -Finding $findings
         Write-Host 'The commit is in the history being pushed even when a later commit removed the text: rewrite it before pushing.' -ForegroundColor Yellow
         return 1
     }
-    Write-Host 'pre-push: outgoing commits scan clean'
+    Write-Host 'pre-push: outgoing commits and tags scan clean'
     return 0
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
     if ($MessageFile) { exit (Invoke-PostureMessageScan -Path $MessageFile) }
-    if ($Outgoing) { exit (Invoke-PostureOutgoingScan -Range $Outgoing) }
+    if ($Outgoing) { exit (Invoke-PostureOutgoingScan -Range $Outgoing -PushedObject $PushedObject) }
     exit (Invoke-PostureStagedScan)
 }

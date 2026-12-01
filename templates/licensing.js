@@ -170,7 +170,7 @@ var tkLicenseAdvice = (function () {
       var licences = all.map(function (b) {
         var mine = {}; b.features.forEach(function (x) { mine[x] = true; });
         return {
-          sku: b.sku, name: b.name, role: (plan.suite && b === plan.suite) ? 'moveTo' : 'add', verify: b.verify || null,
+          sku: b.sku, name: b.name, role: (plan.suite && b === plan.suite) ? 'moveTo' : 'add',
           covers: chosen.filter(function (g) { return unmet(g, have).some(function (grp) { return grp.some(function (x) { return mine[x]; }); }); }).map(function (g) { return g.name; }),
           brings: order.filter(function (id) { return mine[id] && !owned[id] && !vendorOf[id] && isSecurity(id); }).map(function (id) { return feat[id].name; }),
           neededBy: data.features.filter(function (f) { return f.requires && f.requires.length && brought[f.id] && !mine[f.id] && f.requires.some(function (r) { return mine[r] && !have[r]; }); }).map(function (f) { return f.name; })

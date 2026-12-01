@@ -514,7 +514,11 @@ function ConvertTo-PostureReportModel {
     # what was missing. The failure of that step is in the list above; these are read when it is.
     $runHealth.notAttemptedAfterFailure = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' -and [string]$_.cause -eq 'dependency' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; reason = [string]$_.message } })
     $expected = @(@($(if ($plan) { Get-PostureValue $plan 'planned' })) + @($journal.collectors.get_Keys()) | Where-Object { $_ } | Select-Object -Unique)
-    $runHealth.notFinished = @($expected | Where-Object { $_ -notin $finished })
+    # A collector the journal last says failed ran to its end with part of it unread: no process stopped, and its
+    # failed reads are in the failures above, each with whether collecting again can fix it. Only the Conditional
+    # Access snapshot ends that way (Invoke-PostureCollection). One the process stopped in still says started.
+    $ranToEnd = @($journal.collectors.get_Keys() | Where-Object { [string]$journal.collectors[$_].state -eq 'failed' })
+    $runHealth.notFinished = @($expected | Where-Object { $_ -notin $finished -and $_ -notin $ranToEnd })
     $staleNames = @($(try { Get-PostureStaleEvidence -Folder $Evidence } catch { @() }))
     $runHealth.stale = @($staleNames | ForEach-Object { $n = $_; $rec = @($journal.files.get_Keys() | Where-Object { ($_ -replace '\.(json|csv)$', '') -eq $n } | ForEach-Object { $journal.files[$_] })[0]; [ordered]@{ file = $n; collector = [string]$(if ($rec) { $rec.collector }); step = [string]$(if ($rec) { $rec.step }) } })
     $runHealth.cutShort = @(Get-ChildItem -LiteralPath $runLayout.evidence -File -Filter '*.part' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)

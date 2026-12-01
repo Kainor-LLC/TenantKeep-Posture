@@ -290,11 +290,11 @@ function Get-PostureLicenseAdvice {
             $covers = @($chosen | Where-Object { @((& $unmetOf $_ $have) | Where-Object { @($_ | Where-Object { $mine.Contains([string]$_) }).Count -gt 0 }).Count -gt 0 } | ForEach-Object { [string]$_.name })
             # What another licence in the combination needs first and this one supplies.
             $neededBy = @($data.features.Values | Where-Object { $_.Contains('requires') -and $brought.Contains([string]$_.id) -and -not $mine.Contains([string]$_.id) -and @($_.requires | Where-Object { $mine.Contains([string]$_) -and -not $have.Contains([string]$_) }).Count -gt 0 } | ForEach-Object { [string]$_.name })
+            # A licence's verify note in bundles.json is for whoever keeps the data, so it stays out of the card.
             [ordered]@{
                 sku      = $b.sku
                 name     = $b.name
                 role     = $(if ($plan.suite -and $b -eq $plan.suite) { 'moveTo' } else { 'add' })
-                verify   = $(if ($b.Contains('verify')) { $b.verify } else { $null })
                 covers   = $covers
                 brings   = @($data.features.Keys | Where-Object { $mine.Contains($_) -and -not $owned.Contains($_) -and -not $vendorOf.ContainsKey($_) -and (& $isSecurity $_) } | ForEach-Object { & $nameOf $_ })
                 neededBy = $neededBy
@@ -387,7 +387,7 @@ function Get-PostureLicensePageData {
     .SYNOPSIS
         What templates/licensing.js needs to run the advisor in the page: the licensing data in the order the
         PowerShell reads it, the features owned, the vendors, the seats and the profile's goals. No price is in it:
-        the page chooses on function alone.
+        the page chooses on function alone. Nor is a licence's verify note, which is for whoever keeps the data.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -401,7 +401,7 @@ function Get-PostureLicensePageData {
     $ld = Get-PostureLicensingData
     return [ordered]@{
         features   = @($ld.features.Values | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; kind = $(if ($_.Contains('kind')) { $_.kind } else { 'security' }); coveredBy = $(if ($_.Contains('coveredBy')) { $_.coveredBy } else { $null }); requires = @($(if ($_.Contains('requires')) { $_.requires })) } })
-        bundles    = @($ld.bundles | ForEach-Object { [ordered]@{ sku = $_.sku; name = $_.name; kind = $_.kind; features = @($_.features); companion = [bool]($_.Contains('companion') -and $_.companion); seatCap = $(if ($_.Contains('seatCap')) { [int]$_.seatCap } else { $null }); verify = $(if ($_.Contains('verify')) { $_.verify } else { $null }); requiresBase = @($(if ($_.Contains('requiresBase')) { $_.requiresBase })); madeOf = @($(if ($_.Contains('madeOf')) { $_.madeOf })) } })
+        bundles    = @($ld.bundles | ForEach-Object { [ordered]@{ sku = $_.sku; name = $_.name; kind = $_.kind; features = @($_.features); companion = [bool]($_.Contains('companion') -and $_.companion); seatCap = $(if ($_.Contains('seatCap')) { [int]$_.seatCap } else { $null }); requiresBase = @($(if ($_.Contains('requiresBase')) { $_.requiresBase })); madeOf = @($(if ($_.Contains('madeOf')) { $_.madeOf })) } })
         goals      = @($ld.goals | ForEach-Object { [ordered]@{ id = $_.id; name = $_.name; core = [bool]$_.core; needs = @($_.needs | ForEach-Object { , @($_) }) } })
         owned      = @($Owned)
         thirdParty = $ThirdParty

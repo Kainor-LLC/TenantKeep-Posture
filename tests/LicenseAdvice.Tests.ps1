@@ -5,9 +5,104 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
+    # Made-up tenants from a seed: SKUs held from the licensing data (a suite with companions and add-ons, add-ons
+    # alone, or nothing), goals from none to all, products of other vendors for the categories the data knows, and
+    # seat counts small, at the business suites' cap of 300, and large.
+    # Tenants for corners the generator reaches seldom, run after the generated ones (case numbers from the count
+    # on): a licence that needs another first (ID Governance needs Entra ID P1, the Intune Suite needs Intune), a base
+    # that is a list (Office 365 E3 with EMS E3), an add-on plan without what another vendor covers, seats at the cap.
+    $script:DirectedTenant = @(
+        @{ sku = [string[]]@(); goals = [string[]]@('lifecycle'); tp = @{}; seats = 500 }
+        @{ sku = [string[]]@(); goals = [string[]]@('admin-elevation'); tp = @{}; seats = 500 }
+        @{ sku = [string[]]@(); goals = [string[]]@('lifecycle', 'admin-elevation', 'copilot'); tp = @{}; seats = 40 }
+        @{ sku = [string[]]@('INTUNE_A'); goals = [string[]]@('admin-elevation', 'lifecycle'); tp = @{}; seats = 300 }
+        @{ sku = [string[]]@('ENTERPRISEPACK', 'EMS'); goals = [string[]]@('risk-based-access', 'ad-threats', 'auto-labels'); tp = @{}; seats = 500 }
+        @{ sku = [string[]]@('ENTERPRISEPACK', 'EMS'); goals = [string[]]@('lifecycle', 'insider-risk'); tp = @{ edr = 'CrowdStrike' }; seats = 301 }
+        @{ sku = [string[]]@('SPE_E3'); goals = [string[]]@('vpn-replacement', 'web-filtering', 'lifecycle'); tp = @{ ztna = 'Zscaler' }; seats = 2000 }
+        @{ sku = [string[]]@('SPB'); goals = [string[]]@('risk-based-access', 'ad-threats', 'edr'); tp = @{ edr = 'CrowdStrike' }; seats = 300 }
+    )
+    $script:NewTenant = {
+        param([int] $Seed, [int] $Count)
+        $ld = InModuleScope TenantKeep.Posture { $d = Get-PostureLicensingData; @{ bundles = @($d.bundles); goals = @($d.goals.id); categories = @($d.features.Values | Where-Object { $_.Contains('coveredBy') } | ForEach-Object { [string]$_.coveredBy } | Sort-Object -Unique) } }
+        $rng = [System.Random]::new($Seed)
+        $pick = { param([object[]] $From, [int] $N) $pool = [System.Collections.Generic.List[object]]::new(); foreach ($x in $From) { $pool.Add($x) }; for ($k = 0; $k -lt $N -and $pool.Count; $k++) { $j = $rng.Next($pool.Count); $pool[$j]; $pool.RemoveAt($j) } }
+        $suites = @($ld.bundles | Where-Object { $_.kind -eq 'suite' -and -not ($_.Contains('companion') -and $_.companion) } | ForEach-Object { [string]$_.sku })
+        $companions = @($ld.bundles | Where-Object { $_.kind -eq 'suite' -and $_.Contains('companion') -and $_.companion } | ForEach-Object { [string]$_.sku })
+        $addons = @($ld.bundles | Where-Object { $_.kind -eq 'addon' } | ForEach-Object { [string]$_.sku })
+        $everySku = @($ld.bundles | ForEach-Object { [string]$_.sku })
+        $vendors = 'CrowdStrike', 'Mimecast', 'Zscaler', 'Netskope', 'another product', 'none'
+        $seatList = 0, 1, 12, 40, 150, 299, 300, 301, 500, 2000, 25000
+        for ($n = 0; $n -lt $Count; $n++) {
+            $roll = $rng.Next(10)
+            $sku = @($(switch ($roll) {
+                        0 { }
+                        1 { & $pick $addons (1 + $rng.Next(3)) }
+                        2 { & $pick $everySku (2 + $rng.Next(3)) }
+                        default {
+                            & $pick $suites 1
+                            if ($rng.Next(3) -eq 0) { & $pick $companions 1 }
+                            & $pick $addons $rng.Next(3)
+                            if ($rng.Next(8) -eq 0) { & $pick $suites 1 }
+                        }
+                    }) | Select-Object -Unique)
+            $goals = @(& $pick $ld.goals $(if ($rng.Next(8) -eq 0) { $ld.goals.Count } else { $rng.Next($ld.goals.Count + 1) }))
+            $tp = @{}
+            foreach ($cat in $ld.categories) { if ($rng.Next(4) -eq 0) { $tp[$cat] = $vendors[$rng.Next($vendors.Count)] } }
+            @{ sku = [string[]]$sku; goals = [string[]]$goals; tp = $tp; seats = $seatList[$rng.Next($seatList.Count)] }
+        }
+    }
 }
 
 Describe 'Get-PostureLicenseAdvice' {
+    BeforeAll {
+        # The parts of an answer the page and the PowerShell must agree on, as one line of JSON.
+        $script:Shape = {
+            param($a)
+            $r = $a['recommended']
+            [ordered]@{
+                met = [bool]$a['met']; missing = @($a['missing'] | ForEach-Object { @($_) -join '|' }); title = $(if ($r) { $r['title'] }); kind = $(if ($r) { $r['kind'] })
+                licences = @($(if ($r) { $r['licences'] | ForEach-Object { "$($_['sku'])/$($_['role'])/$(@($_['covers']) -join ';')/$(@($_['brings']) -join ';')/$(@($_['neededBy']) -join ';')" } }))
+                replaces = @($(if ($r) { $r['replaces'] | ForEach-Object { "$($_['name'])>$($_['by'])" } })); keeps = @($(if ($r) { $r['keeps'] })); noLonger = @($(if ($r) { $r['noLonger'] }))
+                redundant = @($(if ($r) { $r['redundant'] | ForEach-Object { "$($_['name'])($($_['vendor']))" } })); also = @($(if ($r) { $r['alsoIncludes'] }))
+                heldOverlap = @($a['heldOverlap'] | ForEach-Object { "$($_['licence'])<$($_['includedIn'])" }); prerequisite = @($a['prerequisite'] | Sort-Object)
+                alternatives = @($a['alternatives'] | Where-Object { $_ } | ForEach-Object { "$($_['title'])=$(@($_['licences'] | ForEach-Object { "$($_['sku'])/$($_['role'])/$(@($_['covers']) -join ';')" }) -join ',')>$(@($_['replaces'] | ForEach-Object { $_['name'] }) -join ',')" })
+            } | ConvertTo-Json -Depth 6 -Compress
+        }
+        # Each tenant through Get-PostureLicenseAdvice, and through templates/licensing.js under node on what
+        # Get-PostureLicensePageData puts in the page; one node process for the lot. Returns a line for each tenant
+        # whose two answers differ, naming the tenant (and the seed and case number for a generated one).
+        $script:CompareWithPage = {
+            param([string] $Node, [object[]] $Cases, $Seed = $null)
+            $both = InModuleScope TenantKeep.Posture -Parameters @{ Cases = $Cases } {
+                param($Cases)
+                foreach ($c in $Cases) {
+                    $owned = @(Get-PostureOwnedFeature -Sku @($c.sku | ForEach-Object { @{ SkuPartNumber = $_ } }))
+                    @{ ps = (Get-PostureLicenseAdvice -Owned $owned -Goal $c.goals -Seats $c.seats -ThirdParty $c.tp -OwnedSku $c.sku).advice; page = (Get-PostureLicensePageData -Owned $owned -ThirdParty $c.tp -Seats $c.seats -Goal $c.goals -OwnedSku $c.sku) }
+                }
+            }
+            $both = @($both)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-licjs-$([guid]::NewGuid().ToString('n')).json"
+            $js = Join-Path $PSScriptRoot '..' 'templates' 'licensing.js'
+            try {
+                $inputs = for ($i = 0; $i -lt $Cases.Count; $i++) { @{ data = $both[$i].page; state = @{ goals = @($Cases[$i].goals); thirdParty = $Cases[$i].tp; seats = $Cases[$i].seats } } }
+                ConvertTo-Json -InputObject @($inputs) -Depth 12 -Compress | Set-Content -LiteralPath $tmp
+                $pages = @(& $Node -e "const f=require(process.argv[1]); const d=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8')); for (const x of d) { console.log(JSON.stringify(f(x.data,x.state))); }" $js $tmp | ForEach-Object { , ($_ | ConvertFrom-Json -AsHashtable -Depth 20) })
+            }
+            finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+            if ($pages.Count -ne $Cases.Count) { return "node gave $($pages.Count) answer(s) for $($Cases.Count) tenant(s)" }
+            for ($i = 0; $i -lt $Cases.Count; $i++) {
+                $p = & $script:Shape $pages[$i]; $s = & $script:Shape $both[$i].ps
+                if ($p -ne $s) {
+                    $tenant = [ordered]@{ sku = @($Cases[$i].sku); goals = @($Cases[$i].goals); tp = $Cases[$i].tp; seats = $Cases[$i].seats } | ConvertTo-Json -Depth 4 -Compress
+                    # Only the first part of the answer that differs, so the message can be read.
+                    $sp = $s | ConvertFrom-Json -AsHashtable; $pp = $p | ConvertFrom-Json -AsHashtable
+                    $key = @($sp.get_Keys() | Where-Object { (ConvertTo-Json -InputObject $sp[$_] -Depth 6 -Compress) -ne (ConvertTo-Json -InputObject $pp[$_] -Depth 6 -Compress) } | Select-Object -First 1)[0]
+                    "$(if ($null -ne $Seed) { "seed $Seed case $i" } else { "case $i" }): tenant $tenant`n  differs first in '$key'`n  PowerShell: $(ConvertTo-Json -InputObject $sp[$key] -Depth 6 -Compress)`n  page:       $(ConvertTo-Json -InputObject $pp[$key] -Depth 6 -Compress)"
+                }
+            }
+        }
+    }
+
     It 'recommends one combination for a Business Premium tenant on the core goals, with the reason each licence is in it' {
         InModuleScope TenantKeep.Posture {
             $owned = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPB' }))
@@ -212,11 +307,45 @@ Describe 'Get-PostureLicenseAdvice' {
         }
     }
 
+    It 'offers a tenant on a suite without Teams only the suites without Teams of its own region, EEA or worldwide' {
+        # Microsoft's licensing CSV names the EEA versions "... EEA (no Teams)" and the worldwide ones "... (no Teams)"
+        # (read 2026-11-28). The two versions of a suite are one product sold in two regions: a move from one to the
+        # other's region is no move. Both directions, every goal on its own and all together, a small and a large tenant.
+        InModuleScope TenantKeep.Posture {
+            $ld = Get-PostureLicensingData
+            $noTeams = @($ld.bundles | Where-Object { $_.kind -eq 'suite' -and $_.Contains('requiresBase') })
+            $eea = @($noTeams | Where-Object { [string]$_.name -match '\bEEA\b' } | ForEach-Object { [string]$_.sku })
+            $worldwide = @($noTeams | Where-Object { [string]$_.name -notmatch '\bEEA\b' } | ForEach-Object { [string]$_.sku })
+            $eea.Count | Should -Be 5
+            $worldwide.Count | Should -Be 4
+            $goalSets = @(@($ld.goals.id | ForEach-Object { , [string[]]@($_) }) + , [string[]]@($ld.goals.id))
+            $crossed = [System.Collections.Generic.List[string]]::new()
+            $checked = 0
+            foreach ($sku in @($eea) + @($worldwide)) {
+                $other = $(if ($sku -in $eea) { $worldwide } else { $eea })
+                $owned = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = $sku }))
+                foreach ($g in $goalSets) {
+                    foreach ($seats in 40, 500) {
+                        $a = (Get-PostureLicenseAdvice -Owned $owned -Seats $seats -Goal $g -OwnedSku $sku).advice
+                        foreach ($card in @(@($a.recommended) + @($a.alternatives) | Where-Object { $_ })) {
+                            $checked++
+                            foreach ($l in @($card.licences | Where-Object { [string]$_.sku -in $other })) { $crossed.Add("$sku [$($g -join ',')/$seats]: $($card.title)") }
+                        }
+                    }
+                }
+            }
+            $checked | Should -BeGreaterThan 100 -Because 'the tenants are given moves to judge'
+            $crossed.Count | Should -Be 0 -Because "no tenant should be offered the other region's suites; these were:`n$(@($crossed | Select-Object -First 5) -join "`n")"
+            # A tenant on an EEA suite is still offered the EEA suite above its own.
+            $m3 = @($eea | Where-Object { $_ -match 'M3$' })[0]
+            $onM3 = (Get-PostureLicenseAdvice -Owned @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = $m3 })) -Seats 500 -Goal 'insider-risk' -OwnedSku $m3).advice
+            @(@($onM3.recommended) + @($onM3.alternatives) | Where-Object { $_ } | ForEach-Object { $_.title }) | Should -Contain 'Move to Microsoft 365 E5 EEA (no Teams)'
+        }
+    }
+
     It 'gives the same answer in the page (templates/licensing.js under node) as in PowerShell without prices' {
         $node = Get-Command node -ErrorAction SilentlyContinue
         if (-not $node) { Set-ItResult -Skipped -Because 'node is not installed'; return }
-        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-licjs-$([guid]::NewGuid().ToString('n')).json"
-        $js = Join-Path $PSScriptRoot '..' 'templates' 'licensing.js'
         $cases = @(
             @{ sku = @('SPB'); goals = @(); tp = @{}; seats = 40 }
             @{ sku = @('SPB'); goals = @('risk-based-access', 'ad-threats', 'phishing-training'); tp = @{}; seats = 400 }
@@ -235,32 +364,28 @@ Describe 'Get-PostureLicenseAdvice' {
             @{ sku = @('SPE_E3', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); goals = @('agent-governance'); tp = @{}; seats = 500 }
             @{ sku = @('Microsoft_365_E3_(no_Teams)'); goals = @('risk-based-access', 'ad-threats', 'agent-governance'); tp = @{}; seats = 500 }
             @{ sku = @('Microsoft_365_ Business_ Premium_(no Teams)'); goals = @('risk-based-access', 'ad-threats', 'phishing-training', 'agent-governance'); tp = @{}; seats = 40 }
+            @{ sku = @('O365_w/o_Teams_Bundle_E3'); goals = @('insider-risk', 'edr'); tp = @{}; seats = 40 }
+            @{ sku = @('Office_365_E3_(no_Teams)'); goals = @('auto-labels', 'shadow-it'); tp = @{}; seats = 500 }
         )
-        $shape = {
-            param($a)
-            $r = $a['recommended']
-            [ordered]@{
-                met = [bool]$a['met']; missing = @($a['missing'] | ForEach-Object { @($_) -join '|' }); title = $(if ($r) { $r['title'] }); kind = $(if ($r) { $r['kind'] })
-                licences = @($(if ($r) { $r['licences'] | ForEach-Object { "$($_['sku'])/$($_['role'])/$(@($_['covers']) -join ';')/$(@($_['brings']) -join ';')/$(@($_['neededBy']) -join ';')" } }))
-                replaces = @($(if ($r) { $r['replaces'] | ForEach-Object { "$($_['name'])>$($_['by'])" } })); keeps = @($(if ($r) { $r['keeps'] })); noLonger = @($(if ($r) { $r['noLonger'] }))
-                redundant = @($(if ($r) { $r['redundant'] | ForEach-Object { "$($_['name'])($($_['vendor']))" } })); also = @($(if ($r) { $r['alsoIncludes'] }))
-                heldOverlap = @($a['heldOverlap'] | ForEach-Object { "$($_['licence'])<$($_['includedIn'])" }); prerequisite = @($a['prerequisite'] | Sort-Object)
-                alternatives = @($a['alternatives'] | Where-Object { $_ } | ForEach-Object { "$($_['title'])=$(@($_['licences'] | ForEach-Object { "$($_['sku'])/$($_['role'])/$(@($_['covers']) -join ';')" }) -join ',')>$(@($_['replaces'] | ForEach-Object { $_['name'] }) -join ',')" })
-            } | ConvertTo-Json -Depth 6 -Compress
-        }
-        try {
-            foreach ($c in $cases) {
-                $both = InModuleScope TenantKeep.Posture -Parameters @{ C = $c } {
-                    param($C)
-                    $owned = @(Get-PostureOwnedFeature -Sku @($C.sku | ForEach-Object { @{ SkuPartNumber = $_ } }))
-                    @{ ps = (Get-PostureLicenseAdvice -Owned $owned -Goal $C.goals -Seats $C.seats -ThirdParty $C.tp -OwnedSku $C.sku).advice; page = (Get-PostureLicensePageData -Owned $owned -ThirdParty $C.tp -Seats $C.seats -Goal $C.goals -OwnedSku $C.sku) }
-                }
-                @{ data = $both.page; state = @{ goals = @($c.goals); thirdParty = $c.tp; seats = $c.seats } } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $tmp
-                $out = & $node.Source -e "const f=require(process.argv[1]); const d=JSON.parse(require('fs').readFileSync(process.argv[2],'utf8')); console.log(JSON.stringify(f(d.data,d.state)))" $js $tmp | ConvertFrom-Json -AsHashtable
-                (& $shape $out) | Should -Be (& $shape $both.ps) -Because "$($c.sku -join '+') with $(@($c.goals).Count) goal(s)"
-            }
-        }
-        finally { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+        $diffs = @(& $script:CompareWithPage $node.Source $cases)
+        $diffs.Count | Should -Be 0 -Because "no case should differ; these did:`n$($diffs -join "`n")"
+    }
+
+    It 'gives the same answer in the page as in PowerShell on generated tenants without prices' {
+        # Made-up tenants from a fixed seed, so a difference found here can be run again and written down as a case
+        # above. TKP_ADVICE_SEED and TKP_ADVICE_CASES change the seed and the count for a longer run by hand.
+        $node = Get-Command node -ErrorAction SilentlyContinue
+        if (-not $node) { Set-ItResult -Skipped -Because 'node is not installed'; return }
+        $seed = $(if ($env:TKP_ADVICE_SEED) { [int]$env:TKP_ADVICE_SEED } else { 20261129 })
+        $count = $(if ($env:TKP_ADVICE_CASES) { [int]$env:TKP_ADVICE_CASES } else { 200 })
+        $cases = @(& $script:NewTenant $seed $count) + @($script:DirectedTenant)
+        $cases.Count | Should -Be ($count + @($script:DirectedTenant).Count)
+        @($cases | Where-Object { @($_.sku).Count -eq 0 }).Count | Should -BeGreaterThan 0 -Because 'a tenant that holds nothing is among them'
+        @($cases | Where-Object { @($_.sku).Count -gt 1 }).Count | Should -BeGreaterThan 0 -Because 'overlapping holdings are among them'
+        @($cases | Where-Object { @($_.sku) -match 'no.?Teams|w/o' }).Count | Should -BeGreaterThan 0 -Because 'the suites without Teams are among them'
+        @($cases | Where-Object { $_.seats -in 299, 300, 301 }).Count | Should -BeGreaterThan 0 -Because 'seat counts at the business suites'' cap are among them'
+        $diffs = @(& $script:CompareWithPage $node.Source $cases $seed)
+        $diffs.Count | Should -Be 0 -Because "no generated tenant should differ; these did:`n$(@($diffs | Select-Object -First 3) -join "`n")"
     }
 }
 
@@ -349,6 +474,69 @@ Describe 'Choosing with a price file' {
             $rec
         }
         $record['mode'] | Should -Be 'none'
+    }
+
+    It 'on generated tenants with gaps, chooses a combination that covers every chosen goal and adds no more than the one chosen without prices' {
+        # Made-up tenants and made-up prices from a fixed seed, none of them anything's real price. A licence that
+        # includes more costs more (1000 for each feature and 1000 more, plus up to 999.99), so a move to a suite is
+        # not always the lowest total and the price comparison in the add-on search decides cases. TKP_ADVICE_SEED and
+        # TKP_ADVICE_CASES change the seed and count.
+        $seed = $(if ($env:TKP_ADVICE_SEED) { [int]$env:TKP_ADVICE_SEED } else { 20261129 })
+        $count = $(if ($env:TKP_ADVICE_CASES) { [int]$env:TKP_ADVICE_CASES } else { 200 })
+        $ld = InModuleScope TenantKeep.Posture { Get-PostureLicensingData }
+        $rng = [System.Random]::new($seed + 1)
+        $prices = @{}
+        foreach ($b in $ld.bundles) { $prices[[string]$b.sku] = [decimal](1000 * (1 + @($b.features).Count)) + [decimal]$rng.Next(0, 100000) / 100 }
+        $cases = @(& $script:NewTenant $seed $count) + @($script:DirectedTenant)
+        $runs = @(InModuleScope TenantKeep.Posture -Parameters @{ Cases = $cases; P = $prices } {
+                param($Cases, $P)
+                for ($i = 0; $i -lt $Cases.Count; $i++) {
+                    $c = $Cases[$i]
+                    $owned = @(Get-PostureOwnedFeature -Sku @($c.sku | ForEach-Object { @{ SkuPartNumber = $_ } }))
+                    $plain = (Get-PostureLicenseAdvice -Owned $owned -Goal $c.goals -Seats $c.seats -ThirdParty $c.tp -OwnedSku $c.sku).advice
+                    if ($plain.met) { continue }
+                    $record = @{}
+                    $priced = (Get-PostureLicenseAdvice -Owned $owned -Goal $c.goals -Seats $c.seats -ThirdParty $c.tp -OwnedSku $c.sku -Price $P -Record $record).advice
+                    @{ i = $i; owned = $owned; plain = $plain; priced = $priced; record = $record }
+                }
+            })
+        $runs.Count | Should -BeGreaterThan ($count / 4) -Because 'most generated tenants have a gap'
+        @($runs | Where-Object { $_.plain.recommended }).Count | Should -BeGreaterThan 0
+        $bySku = @{}; foreach ($b in $ld.bundles) { $bySku[[string]$b.sku] = $b }
+        $skuOfName = @{}; foreach ($b in $ld.bundles) { $skuOfName[[string]$b.name] = [string]$b.sku }
+        $added = { param($card) $t = [decimal]0; foreach ($l in @($card.licences)) { $t += $prices[[string]$l.sku] }; foreach ($r in @($card.replaces)) { $t -= $prices[$skuOfName[[string]$r.name]] }; $t }
+        # What the tenant has after the combination, the way the advisor counts it: add-ons on what it holds, or the
+        # suite moved to with the add-ons and what it keeps; with the other vendors' products either way.
+        $after = {
+            param($run, $card, $tp)
+            $set = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($f in $ld.features.Values) { if ($f.Contains('coveredBy') -and $tp.Contains([string]$f.coveredBy) -and $tp[[string]$f.coveredBy] -and $tp[[string]$f.coveredBy] -ne 'none') { $null = $set.Add([string]$f.id) } }
+            if ($card.kind -eq 'addons') { foreach ($x in $run.owned) { $null = $set.Add([string]$x) } }
+            foreach ($l in @($card.licences)) { foreach ($x in @($bySku[[string]$l.sku].features)) { $null = $set.Add([string]$x) } }
+            foreach ($k in @($card.keeps)) { foreach ($x in @($bySku[$skuOfName[[string]$k]].features)) { $null = $set.Add([string]$x) } }
+            , $set
+        }
+        $problems = foreach ($run in $runs) {
+            $c = $cases[$run.i]
+            $tenant = [ordered]@{ sku = @($c.sku); goals = @($c.goals); tp = $c.tp; seats = $c.seats } | ConvertTo-Json -Depth 4 -Compress
+            $where = "seed $seed case $($run.i): tenant $tenant"
+            $p = $run.priced; $u = $run.plain
+            if ($run.record['mode'] -ne 'priced') { "${where}: chosen by $($run.record['mode']) ($($run.record['why'])), with every licence priced"; continue }
+            if ((@($p.goals) -join ',') -ne (@($u.goals) -join ',') -or (@($p.missing | ForEach-Object { @($_) -join '|' }) -join ';') -ne (@($u.missing | ForEach-Object { @($_) -join '|' }) -join ';')) { "${where}: the goals or the gaps differ with prices"; continue }
+            if ([bool]$p.recommended -ne [bool]$u.recommended) { "${where}: a recommendation $(if ($p.recommended) { 'only' } else { 'none' }) with prices"; continue }
+            if (-not $p.recommended) { continue }
+            foreach ($g in @($ld.goals | Where-Object { $_.id -in @($p.goals) })) {
+                $have = & $after $run $p.recommended $c.tp
+                $short = @(@($g.needs) | Where-Object { @(@($_) | Where-Object { $have.Contains([string]$_) }).Count -eq 0 })
+                if ($short.Count) { "${where}: '$($p.recommended.title)' leaves goal $($g.id) without $(@($short | ForEach-Object { @($_) -join ' or ' }) -join '; ')" }
+            }
+            if (@($p.prerequisite).Count -gt @($u.prerequisite).Count) { "${where}: '$($p.recommended.title)' leaves out what its licences need first: $(@($p.prerequisite) -join ' ')" }
+            $pc = & $added $p.recommended; $uc = & $added $u.recommended
+            if ($pc -gt $uc) { "${where}: '$($p.recommended.title)' adds $pc, '$($u.recommended.title)' chosen without prices adds $uc" }
+            foreach ($o in @($p.alternatives | Where-Object { $_ })) { $oc = & $added $o; if ($oc -lt $pc) { "${where}: '$($o.title)' beside it adds $oc, less than '$($p.recommended.title)' at $pc" } }
+        }
+        $problems = @($problems)
+        $problems.Count | Should -Be 0 -Because "the $($runs.Count) tenants with gaps should raise none; the first:`n$(@($problems | Select-Object -First 4) -join "`n")"
     }
 }
 
@@ -478,6 +666,38 @@ Describe 'The licensing section of a report' {
         $doc.licensing.advice.recommended.licences[0].sku | Should -Be 'AAD_PREMIUM_P2'
         $doc.licensing.featuresPartlyAssigned | Should -Contain 'Microsoft Intune Plan 1'
         Get-ChildItem $script:LicRoot -Recurse -Filter 'licensing-basis.json' | Should -BeNullOrEmpty -Because 'no price file was named'
+    }
+
+    It 'keeps the licensing data''s notes for maintainers out of the report, its page data and findings.json' {
+        # bundles.json carries a verify note on a licence for whoever keeps the data ("written before this review",
+        # "(verify)"). The Defender Suite, recommended to this tenant, carries one; none of it is for the customer.
+        $skuFile = Join-Path $script:LicEvidence '01-subscribed-skus.json'
+        $before = Get-Content -Raw -LiteralPath $skuFile
+        $maintainer = '(?i)\bverify\b|this review|\bTODO\b'
+        try {
+            InModuleScope TenantKeep.Posture { [string]@((Get-PostureLicensingData).bundles | Where-Object { [string]$_.sku -eq 'IDENTITY_THREAT_PROTECTION' })[0].verify } | Should -Not -BeNullOrEmpty -Because 'the test needs a recommended licence whose data carries a note'
+            '[ { "skuPartNumber": "SPE_E3", "skuId": "s1", "capabilityStatus": "Enabled", "consumedUnits": 38, "prepaidUnits": { "enabled": 40 }, "servicePlans": [ { "servicePlanName": "AAD_PREMIUM" }, { "servicePlanName": "INTUNE_A" }, { "servicePlanName": "MDE_LITE" }, { "servicePlanName": "ATP_ENTERPRISE" } ] } ]' | Set-Content -LiteralPath $skuFile
+            $out = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-licnotes-$([guid]::NewGuid().ToString('n'))"
+            $null = New-PostureReport -Evidence $script:LicEvidence -OutputPath $out -Format Html, Markdown 6>$null 3>$null
+            $html = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'report.html' | Select-Object -First 1).FullName
+            $html | Should -Match '<span class="chip">Recommended</span> Add Microsoft Defender Suite \(was Microsoft 365 E5 Security\) to Microsoft 365 E3'
+            $start = $html.IndexOf('<section class="view" id="licensing">')
+            $start | Should -BeGreaterOrEqual 0
+            $end = $html.IndexOf('</section>', $start)
+            ($html.Substring($start, $end - $start) -replace '<[^>]+>', ' ') | Should -Not -Match $maintainer
+            # The page's script draws the cards again when the reader changes a goal: neither its data nor its
+            # template carries the note.
+            $page = [regex]::Match($html, '(?s)<script[^>]*id="data-licensing"[^>]*>(.*?)</script>').Groups[1].Value
+            $page | Should -Not -BeNullOrEmpty
+            $page | Should -Not -Match $maintainer
+            $html | Should -Not -Match '\(verify: '
+            $md = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'report.md' | Select-Object -First 1).FullName
+            [regex]::Match($md, '(?s)## Licensing.*?(?=\n## )').Value | Should -Not -Match $maintainer
+            $doc = Get-Content -Raw (Get-ChildItem $out -Recurse -Filter 'findings.json' | Select-Object -First 1).FullName
+            $doc | Should -Not -Match 'written before this review'
+            ($doc | ConvertFrom-Json -AsHashtable -Depth 30).licensing.advice.recommended.licences[0].Contains('verify') | Should -BeFalse
+        }
+        finally { Set-Content -LiteralPath $skuFile -Value $before -NoNewline; if ($out -and (Test-Path -LiteralPath $out)) { Remove-Item -LiteralPath $out -Recurse -Force } }
     }
 
     It 'shows the other combinations that cover the same goals beside the recommended one, with no word about money' {

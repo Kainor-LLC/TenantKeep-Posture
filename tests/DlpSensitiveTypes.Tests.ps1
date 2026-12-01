@@ -73,6 +73,20 @@ Describe 'The sensitive information types of a DLP rule, as the Purview collecto
         }
     }
 
+    It 'reads the types of an advanced rule whose condition lists them under Value without a Groups wrapper, and beside one that has it' {
+        InModuleScope TenantKeep.Posture {
+            # ScubaGear v2.0.0's tests give the types under Value, Groups, Sensitivetypes. A Value entry that is a type
+            # itself, as a plain ContentContainsSensitiveInformation entry is, must not be dropped (verify which
+            # shapes Microsoft sends in AdvancedRule; the reader takes both).
+            $bare = '{ "Version": "1.0", "Condition": { "Operator": "And", "SubConditions": [ { "ConditionName": "ContentContainsSensitiveInformation", "Value": [ { "Name": "U.S. Social Security Number (SSN)", "Id": "a44669fe-0d48-453d-a9b1-2cc83f2cba77", "Mincount": 1 } ] } ] } }'
+            $types = ConvertTo-PostureDlpSensitiveType -Rule ([pscustomobject]@{ Name = 'r4'; IsAdvancedRule = $true; AdvancedRule = $bare })
+            @($types | ForEach-Object { "$($_.Name)|$($_.Id)" }) | Should -Be @('U.S. Social Security Number (SSN)|a44669fe-0d48-453d-a9b1-2cc83f2cba77') -Because 'a type straight under Value is what the rule looks for'
+            $mixed = '{ "Version": "1.0", "Condition": { "Operator": "And", "SubConditions": [ { "ConditionName": "ContentContainsSensitiveInformation", "Value": [ { "Name": "Credit Card Number", "Id": "50842eb7-edc8-4019-85dd-5a5c1f2bb085" }, { "Groups": [ { "Name": "Default", "Operator": "Or", "Sensitivetypes": [ { "Name": "U.S. Individual Taxpayer Identification Number (ITIN)", "Id": "e55e2a32-f92d-4985-a35d-a0b269eb687b" } ] } ], "Operator": "And" } ] } ] } }'
+            $types = ConvertTo-PostureDlpSensitiveType -Rule ([pscustomobject]@{ Name = 'r5'; IsAdvancedRule = $true; AdvancedRule = $mixed })
+            @($types | ForEach-Object { $_.Name }) | Should -Be @('Credit Card Number', 'U.S. Individual Taxpayer Identification Number (ITIN)')
+        }
+    }
+
     It 'answers an empty list for a rule with no such condition, and nothing it could take for an answer when the rule does not say' {
         InModuleScope TenantKeep.Posture {
             $none = ConvertTo-PostureDlpSensitiveType -Rule ([pscustomobject]@{ Name = 'r'; IsAdvancedRule = $false; ContentContainsSensitiveInformation = $null })

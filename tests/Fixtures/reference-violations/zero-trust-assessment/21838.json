@@ -1,0 +1,17 @@
+{
+  "item": "21838",
+  "breaks": "The passkey (FIDO2) method is off.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "Fido2"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

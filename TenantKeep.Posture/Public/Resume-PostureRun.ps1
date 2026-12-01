@@ -9,17 +9,22 @@ function Resume-PostureRun {
         (errors.jsonl). A collector that finished is not collected again, even when the run stopped in a later one. A
         collector is collected again when it was planned and never finished, or when one of its steps failed for a
         reason a second attempt can fix: a role granted since, a sign-in that ran out, throttling, the network, a
-        module installed since. Failures that are facts about the tenant (not licensed, not set up) are left, since
-        collecting again would only say the same. A collector is rerun whole, not step by step, because later steps
-        use what earlier ones read; everything it wrote before is replaced, and every other file stays.
+        module installed since. The Conditional Access snapshot is taken again the same way: when the process stopped
+        in it, or when a read in it failed for a reason a second attempt can fix (a group's members refused, say),
+        and with any other domain collected again whenever it is not whole. Failures that are facts about the tenant
+        (not licensed, not set up) are left, since collecting again would only say the same. A collector is rerun
+        whole, not step by step, because later steps use what earlier ones read; everything it wrote before is
+        replaced, and every other file stays.
 
         The failures being retried move from errors.jsonl and errors.txt to errors-previous.jsonl, so the report
         shows only what is still wrong. Then it signs in once (the run's tenant is pinned), collects, refreshes the
         profile and rebuilds report.html and findings.csv in the same folder.
     .PARAMETER Path
-        A run folder, to resume one that is not the newest. Usually left out.
+        A run folder, to resume one that is not the newest, or one made under another -OutRoot. Usually left out.
     .PARAMETER Client
-        Resume the newest run of this client: a client folder, or its name under ~/tenantkeep/clients (kainor).
+        Resume the newest run of this client: a client folder, or its name under ~/tenantkeep/clients (kainor). Looks
+        only under the client's own output root (outputRoot in its profile, else ~/tenantkeep/evidence), so a run
+        started with another -OutRoot is resumed with -Path; Start-PostureRun prints the command that finds the run.
     .PARAMETER TenantId
         Resume the newest run of the client whose profile names this tenant.
     .PARAMETER Collector
@@ -89,6 +94,9 @@ function Resume-PostureRun {
     # The reason is worked out again from each message, so runs recorded by older versions get today's handling.
     $failures = @(Read-PostureRunFailure -Folder $folder | ForEach-Object { $_['cause'] = Get-PostureFailureCause -Message ([string]$_['message']); $_ })
     $retryable = @('permission', 'token', 'throttled', 'network', 'module', 'unknown')
+    # The Conditional Access snapshot is not a collector anyone names: Start-PostureRun takes it again into the run
+    # whenever it is not done, so its failures are retried with it.
+    $caState = Get-PostureCaSnapshotState -Folder $folder
     if ($Collector) { $again = @($Collector); $why = @{}; foreach ($c in $again) { $why[$c] = 'asked for' } }
     else {
         $planned = @($(if ($plan) { $plan['planned'] } else { $manifest['collectors'] }) | Where-Object { $_ })
@@ -105,9 +113,14 @@ function Resume-PostureRun {
             if (-not $c -or $c -eq 'ConditionalAccess' -or [string]$f['cause'] -notin $retryable) { continue }
             if (-not $why.Contains($c)) { $why[$c] = "$([string]$f['step']) failed ($([string]$f['cause']))" }
         }
+        # The snapshot: taken again when the process stopped in it, or when it is incomplete for a reason a second
+        # attempt can fix. One whose only failures are facts about the tenant is left, as for any collector.
+        $caRetry = @($failures | Where-Object { [string]$_['collector'] -eq 'ConditionalAccess' -and [string]$_['cause'] -in $retryable })
+        if ($caState -eq 'stopped') { $why['ConditionalAccess'] = 'the Conditional Access snapshot did not finish' }
+        elseif ($caState -eq 'incomplete' -and $caRetry.Count -gt 0) { $why['ConditionalAccess'] = "$([string]$caRetry[0]['step']) failed ($([string]$caRetry[0]['cause']))" }
         $again = @($why.Keys)
     }
-    $valid = @('Entra', 'SignIns', 'Intune', 'Exchange', 'SharePoint', 'Teams', 'Defender', 'Purview', 'Azure', 'PowerBI', 'PowerPlatform')
+    $valid = @('ConditionalAccess', 'Entra', 'SignIns', 'Intune', 'Exchange', 'SharePoint', 'Teams', 'Defender', 'Purview', 'Azure', 'PowerBI', 'PowerPlatform')
     $again = @($again | Where-Object { $_ -in $valid })
     if ($plan -and $plan['skipped'] -and @($plan['skipped'].Keys).Count -gt 0 -and -not $Collector) {
         foreach ($k in @($plan['skipped'].Keys)) { Write-Host "Skipped when the run started: $k ($($plan['skipped'][$k])). Add -Collector to try it now." -ForegroundColor DarkGray }
@@ -127,16 +140,20 @@ function Resume-PostureRun {
         # The failures being retried leave the live files, so the report shows only what is still wrong.
         Invoke-PostureFolderLock -Folder $folder -Script {
             $jsonl = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.jsonl'; $txt = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
-            $retry = @($failures | Where-Object { [string]$_['collector'] -in $again })
+            # The snapshot's failures go too whenever it is taken again, named or not.
+            $retaken = @(@($again) + @($(if ($caState -ne 'done') { 'ConditionalAccess' })))
+            $retry = @($failures | Where-Object { [string]$_['collector'] -in $retaken })
             $keys = [System.Collections.Generic.HashSet[string]]::new()
             foreach ($f in $retry) { $null = $keys.Add("$($f['step']) :: $($f['message'])") }
             if ($retry.Count -gt 0) { Add-Content -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors-previous.jsonl') -Value @($retry | ForEach-Object { $_['retriedUtc'] = [datetime]::UtcNow.ToString('o'); $_ | ConvertTo-Json -Compress -Depth 5 }) }
-            $keepJson = @($failures | Where-Object { [string]$_['collector'] -notin $again } | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
+            $keepJson = @($failures | Where-Object { [string]$_['collector'] -notin $retaken } | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
             if (Test-Path -LiteralPath $jsonl) { Set-Content -LiteralPath $jsonl -Value $keepJson }
             if (Test-Path -LiteralPath $txt) { Set-Content -LiteralPath $txt -Value @(Get-Content -LiteralPath $txt | Where-Object { $_.Trim() -and -not $keys.Contains($_.Trim()) }) }
         }
 
-        $runArgs = @{ TenantId = $runTenant; Client = $clientFolder; Folder = $folder; Collector = $again; PassThru = $true; Confirm = $false }
+        # The snapshot is no collector of Start-PostureRun's: it takes it again by itself, with no collector named
+        # when the snapshot is all that is left.
+        $runArgs = @{ TenantId = $runTenant; Client = $clientFolder; Folder = $folder; Collector = @($again | Where-Object { $_ -ne 'ConditionalAccess' }); PassThru = $true; Confirm = $false }
         foreach ($s in 'DeviceCode', 'NoBrowser', 'AllowSleep', 'TeamsAppSignIn') { if ($PSBoundParameters.ContainsKey($s)) { $runArgs[$s] = $PSBoundParameters[$s] } }
         $result = Start-PostureRun @runArgs
     }

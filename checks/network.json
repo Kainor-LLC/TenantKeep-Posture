@@ -42,10 +42,6 @@
       "references": {
         "maester": [
           "MT.1187"
-        ],
-        "zeroTrust": [
-          "25376",
-          "25381"
         ]
       },
       "attack": [
@@ -92,12 +88,6 @@
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25406",
-          "25408"
-        ]
-      },
       "attack": [
         "T1189",
         "T1567"
@@ -140,11 +130,6 @@
         "iso27001": "A.8.22",
         "cmmc": "AC.L2-3.1.12",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25395"
-        ]
       },
       "attack": [
         "T1133"
@@ -285,11 +270,6 @@
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25407"
-        ]
-      },
       "attack": [
         "T1189"
       ]
@@ -331,11 +311,6 @@
         "iso27001": "A.8.23",
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "27028"
-        ]
       },
       "attack": [
         "T1567"
@@ -381,12 +356,6 @@
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25409",
-          "27000"
-        ]
-      },
       "attack": [
         "T1189",
         "T1567"
@@ -429,11 +398,6 @@
         "iso27001": "A.8.23",
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25411"
-        ]
       },
       "attack": [
         "T1567"
@@ -632,11 +596,6 @@
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25413"
-        ]
-      },
       "attack": [
         "T1567"
       ]
@@ -678,11 +637,6 @@
         "iso27001": "A.8.23",
         "cmmc": "SC.L2-3.13.6",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25415"
-        ]
       },
       "attack": [
         "T1567"
@@ -726,11 +680,6 @@
         "iso27001": "A.8.20",
         "cmmc": "SC.L2-3.13.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25416"
-        ]
       },
       "attack": [
         "T1567"
@@ -825,11 +774,6 @@
         "cmmc": "AC.L2-3.1.3",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25377"
-        ]
-      },
       "attack": [
         "T1537",
         "T1567"
@@ -875,11 +819,6 @@
         "iso27001": "A.8.5",
         "cmmc": "AC.L2-3.1.12",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25379"
-        ]
       },
       "attack": [
         "T1550.004"
@@ -979,12 +918,6 @@
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
       },
-      "references": {
-        "zeroTrust": [
-          "25480",
-          "25481"
-        ]
-      },
       "attack": [
         "T1133"
       ]
@@ -1032,12 +965,6 @@
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25394",
-          "25396"
-        ]
       },
       "attack": [
         "T1133",
@@ -1180,12 +1107,6 @@
         "iso27001": "A.8.15",
         "cmmc": "AU.L2-3.3.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "25419",
-          "25420"
-        ]
       },
       "attack": [
         "T1078.004"

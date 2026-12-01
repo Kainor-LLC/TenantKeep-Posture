@@ -154,7 +154,7 @@
     },
     "MS.TEAMS.5.1v2": {
       "reason": "outOfScope",
-      "note": "ScubaGear v2.0.0 passes this policy only when the org-wide setting for Microsoft apps (DefaultApp, from Get-M365UnifiedTenantSettings) is None, so that no Microsoft app is available by default, or, where the org-wide settings cannot be read, when no app permission policy allows every Microsoft app (DefaultCatalogAppsType BlockedAppList). CISA's own instructions for the policy say to set Microsoft apps to On. Both settings are collected (teams-app-settings, teams-app-permission-policies), so a check could fail where ScubaGear fails; which of the two readings to hold a tenant to is a decision still to make, so none is filed here yet (verify what None and All mean for DefaultApp on a live tenant)."
+      "note": "Out of scope until the publisher decides which reading of the policy to hold a tenant to; no check is filed here until then. CISA's own instructions for the policy say to set Microsoft apps to On, which is why it was marked out of scope. ScubaGear v2.0.0's code reads it the other way: it passes only when the org-wide setting for Microsoft apps (DefaultApp, from Get-M365UnifiedTenantSettings) is None, so that no Microsoft app is available by default, or, where the org-wide settings cannot be read, when no app permission policy allows every Microsoft app (DefaultCatalogAppsType BlockedAppList). Both settings are collected (teams-app-settings, teams-app-permission-policies), so either reading could become a check (verify what None and All mean for DefaultApp on a live tenant)."
     }
   }
 }

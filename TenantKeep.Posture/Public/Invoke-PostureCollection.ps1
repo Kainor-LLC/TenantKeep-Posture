@@ -66,7 +66,9 @@ function Invoke-PostureCollection {
         block that throws does not stop the collection.
     .PARAMETER SkipFinished
         With -OutputFolder: a collector the run already records as finished is not collected again. For a run that
-        is being continued by something other than Resume-PostureRun, which works this out itself.
+        is being continued by something other than Resume-PostureRun, which works this out itself. The
+        Conditional Access snapshot is finished only when it was read whole: one with a read that failed, or a
+        group whose members could not be read, is taken again.
     .PARAMETER Force
         Collect into the folder even when another process holds its run lock and looks alive. Without it a second
         collection into a folder another one is writing into refuses before it writes anything, naming the process,
@@ -249,6 +251,7 @@ function Invoke-PostureCollection {
     $script:PostureJournalFolder = $folder
     $stepCompletedBefore = $script:PostureStepCompleted
     $script:PostureStepCompleted = $StepCompleted
+    $collectorBefore = $script:PostureCurrentCollector
     $script:PostureStepFiles.Clear(); $script:PostureStepCompletedWarned = $false
 
     try {
@@ -355,12 +358,24 @@ function Invoke-PostureCollection {
         }
         if (-not $SkipCaSnapshot -and 'ConditionalAccess' -notin $finishedBefore) {
             Set-PostureProgressPhase -Name 'ConditionalAccess'
+            # Named before the snapshot starts, so its steps and failures are recorded under it and not under the
+            # collector an earlier collection in this session left behind.
+            $script:PostureCurrentCollector = 'ConditionalAccess'
             $clock = [System.Diagnostics.Stopwatch]::StartNew()
+            Write-PostureJournal -Folder $folder -Entry @{ kind = 'collector'; state = 'started'; collector = 'ConditionalAccess' }
             $snap = Export-PostureCaSnapshot -OutputFolder $folder -IncludeMembers:$IncludeMembers -PassThru
             foreach ($f in $snap.Files) { $files.Add($f) }
             $timings['ConditionalAccess'] = [ordered]@{ seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1); steps = 1 }
-            $ran.Add('ConditionalAccess')
-            Write-PostureJournal -Folder $folder -Entry @{ kind = 'collector'; state = 'done'; collector = 'ConditionalAccess'; seconds = $timings['ConditionalAccess'].seconds; steps = 1 }
+            # Finished only when the snapshot is whole. A read that failed, or a group whose members could not be
+            # read, leaves it failed in the journal and out of the manifest's collectors, so -SkipFinished (the
+            # runbook carrying on in a run) and Run Health see a snapshot still to take.
+            if ($snap.Complete) {
+                $ran.Add('ConditionalAccess')
+                Write-PostureJournal -Folder $folder -Entry @{ kind = 'collector'; state = 'done'; collector = 'ConditionalAccess'; seconds = $timings['ConditionalAccess'].seconds; steps = 1 }
+            }
+            else {
+                Write-PostureJournal -Folder $folder -Entry @{ kind = 'collector'; state = 'failed'; collector = 'ConditionalAccess'; seconds = $timings['ConditionalAccess'].seconds; steps = 1; notRead = @($snap.NotRead); readInPart = @($snap.ReadInPart) }
+            }
             $null = & $writeManifest
             # The snapshot writes its files itself, not through a step: they are handed over here, by name.
             Add-PostureStepFile -Path @($snap.Files)
@@ -400,6 +415,7 @@ function Invoke-PostureCollection {
         Exit-PostureRunLock -Path $runLock
         $script:PostureJournalFolder = $journalBefore
         $script:PostureStepCompleted = $stepCompletedBefore
+        $script:PostureCurrentCollector = $collectorBefore
         $script:PostureStepFiles.Clear()
         $script:PostureCurrentStep = $null
         if (-not $OutputFolder) { try { Stop-Transcript | Out-Null } catch { Write-Verbose 'No transcript to stop.' } }

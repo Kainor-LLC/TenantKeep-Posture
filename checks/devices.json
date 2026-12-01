@@ -1116,9 +1116,6 @@
       "references": {
         "maester": [
           "MT.1096"
-        ],
-        "zeroTrust": [
-          "51015"
         ]
       },
       "attack": [
@@ -1200,13 +1197,6 @@
         "iso27001": "A.8.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "zeroTrust": [
-          "24541",
-          "24542",
-          "24543"
-        ]
       },
       "attack": [
         "T1078.004"

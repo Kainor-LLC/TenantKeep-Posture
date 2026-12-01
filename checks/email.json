@@ -120,9 +120,6 @@
         "maester": [
           "ORCA.180",
           "ORCA.244"
-        ],
-        "zeroTrust": [
-          "41033"
         ]
       },
       "attack": [
@@ -174,9 +171,6 @@
           "mdo_targetedusersprotection",
           "mdo_targeteduserprotectionaction",
           "mdo_enablemailboxintelligence"
-        ],
-        "zeroTrust": [
-          "41033"
         ],
         "maester": [
           "ORCA.221"
@@ -239,10 +233,6 @@
           "ORCA.236",
           "ORCA.237",
           "ORCA.238"
-        ],
-        "zeroTrust": [
-          "41031",
-          "41032"
         ]
       },
       "attack": [
@@ -1033,9 +1023,6 @@
         ],
         "maester": [
           "ORCA.205"
-        ],
-        "zeroTrust": [
-          "41029"
         ]
       },
       "attack": [

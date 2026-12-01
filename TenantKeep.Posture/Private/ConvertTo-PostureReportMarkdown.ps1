@@ -13,19 +13,16 @@ function ConvertTo-PostureReportMarkdown {
     $ErrorActionPreference = 'Stop'
     $sb = [System.Text.StringBuilder]::new()
     $line = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
-    # Every value from the model is written through one of these four. Names, descriptions and error messages come
-    # from the tenant (a guest chooses their own display name), and a Markdown file is opened in viewers and
-    # converters (pandoc to HTML or PDF, some wikis) that pass HTML through, so <, > and & are written as entities: the
-    # text reads the same and no tag in it is ever one. The operator's home folder is written as ~
-    # (ConvertTo-PostureTildePath), as \~ in text, so that two paths on one line are not read as struck-through text.
-    # $esc also keeps a value on one line and inside its table cell; $code writes a command or a file name as code,
-    # and as text when it holds a character that code would show as it is. $url writes an address with its & as it
-    # is, so it works copied from the file, and percent-encodes white space, <, >, | and the backtick: an entity in an
-    # address can only ever be read as text, never as a tag.
-    $enc = { param([object] $Text) (ConvertTo-PostureTildePath -Text ([string]$Text) -Replacement '\~').Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;') }
-    $esc = { param([object] $Text) (& $enc $Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ') }
-    $code = { param([object] $Text) $t = [string]$Text; if ($t -match '[`<>&|\r\n]') { & $esc $t } else { "``$(ConvertTo-PostureTildePath -Text $t)``" } }
-    $url = { param([object] $Text) [regex]::Replace((ConvertTo-PostureTildePath -Text ([string]$Text)), '[\s<>|`]', [System.Text.RegularExpressions.MatchEvaluator] { param($m) -join @([System.Text.Encoding]::UTF8.GetBytes($m.Value) | ForEach-Object { '%{0:X2}' -f $_ }) }) }
+    # Every value from the model is written through one of these four, which ConvertTo-PostureMarkdownText says in
+    # full. Names, descriptions and error messages come from the tenant (a guest chooses their own display name), so
+    # each shows as the text it is: no tag, link, image, struck-through text or code is ever made of it, and the
+    # operator's home folder is written as ~. $enc is text; $esc also keeps a value on one line and inside its table
+    # cell; $code writes a command or a file name as code, and as text when code would show it wrongly; $url writes an
+    # address the module made itself, with its & as it is, so it works copied from the file.
+    $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
+    $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
+    $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
+    $url = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Url }
     $effortWord = @{ S = 'quick fix'; M = 'planned change'; L = 'project' }
     $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
     $table = {

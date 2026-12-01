@@ -105,7 +105,23 @@ function Invoke-PostureStep {
     catch {
         # One line per failure in errors.txt, whatever the exception text contains.
         $message = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
-        if ($message.Length -gt 600) { $message = $message.Substring(0, 600) + '...' }
+        if ($message.Length -gt 600) {
+            # Never inside the home folder, nor between it and the separator after it: what is left is no path the
+            # report can write as ~ (ConvertTo-PostureTildePath), and it names the operator's account. The cut moves
+            # to where the folder starts. A Windows folder is found with either slash, with backslashes doubled as a
+            # message quoting JSON writes them, and in any case.
+            $cut = 600
+            $homeFolder = ([string](Get-PostureHomeRoot)).TrimEnd('\', '/')
+            if ($homeFolder -and $homeFolder -notmatch '^[A-Za-z]:$') {
+                $windows = $homeFolder -match '^[A-Za-z]:|\\'
+                $spelled = $(if ($windows) { @($homeFolder -split '[\\/]' | ForEach-Object { [regex]::Escape($_) }) -join '(?:\\\\|\\|/)' } else { [regex]::Escape($homeFolder) })
+                $options = $(if ($windows) { [System.Text.RegularExpressions.RegexOptions]::IgnoreCase } else { [System.Text.RegularExpressions.RegexOptions]::None })
+                foreach ($m in [regex]::Matches($message, $spelled, $options)) {
+                    if ($m.Index -lt $cut -and $m.Index + $m.Length -ge $cut) { $cut = $m.Index; break }
+                }
+            }
+            $message = $message.Substring(0, $cut) + '...'
+        }
         Write-Verbose "$Label failed at $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())`n$($_.ScriptStackTrace)"
         Write-Warning "$Label failed: $message"
         Invoke-PostureFolderLock -Folder $Folder -Script { Add-Content -Path (Join-Path (Get-PostureRunLayout -Folder $Folder).errors 'errors.txt') -Value "$Label :: $message" }

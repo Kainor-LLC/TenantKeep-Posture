@@ -1,0 +1,16 @@
+{
+  "item": "21865",
+  "breaks": "No named location is marked as trusted.",
+  "edits": [
+    {
+      "file": "evidence/named-locations.json",
+      "path": [
+        {
+          "id": "55555555-5555-5555-5555-555555555501"
+        },
+        "isTrusted"
+      ],
+      "set": false
+    }
+  ]
+}

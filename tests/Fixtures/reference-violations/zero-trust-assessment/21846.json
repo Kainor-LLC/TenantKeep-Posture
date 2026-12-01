@@ -1,0 +1,17 @@
+{
+  "item": "21846",
+  "breaks": "A Temporary Access Pass may be used more than once.",
+  "edits": [
+    {
+      "file": "evidence/02-authentication-methods-policy.json",
+      "path": [
+        "authenticationMethodConfigurations",
+        {
+          "id": "TemporaryAccessPass"
+        },
+        "isUsableOnce"
+      ],
+      "set": false
+    }
+  ]
+}

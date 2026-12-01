@@ -1,0 +1,15 @@
+{
+  "item": "24569",
+  "breaks": "No assigned macOS policy turns FileVault on.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "com.apple.mcx.filevault2_enable"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

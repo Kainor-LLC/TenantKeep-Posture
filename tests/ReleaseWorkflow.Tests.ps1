@@ -61,9 +61,10 @@ BeforeAll {
     }
 
     function Get-WorkflowAction {
-        # Every uses: value in a workflow file, wherever it sits, as { File; Line; Action; Comment }.
-        param([string] $Name)
-        $lines = @(Get-Content -LiteralPath (Join-Path $script:Folder $Name))
+        # Every uses: value in a workflow file, wherever it sits, as { File; Line; Action; Comment }. A file outside
+        # .github/workflows by its -Path.
+        param([string] $Name, [string] $Path = (Join-Path $script:Folder $Name))
+        $lines = @(Get-Content -LiteralPath $Path)
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match '^\s*(?:-\s+)?uses:\s*(?<action>\S+)(?:\s+#\s*(?<comment>.*?))?\s*$') {
                 [pscustomobject]@{ File = $Name; Line = $i + 1; Action = $Matches['action']; Comment = $(if ($Matches.Contains('comment')) { $Matches['comment'] } else { '' }) }
@@ -253,6 +254,22 @@ Describe 'The actions the workflows run' {
             if ($a.Action -like './*') { continue }
             $a.Action | Should -Match '^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$' -Because "$($a.File) line $($a.Line) runs what a tag points to today otherwise"
             $a.Comment | Should -Match '^v[0-9]+\.[0-9]+\.[0-9]+$' -Because "$($a.File) line $($a.Line) says which release the commit is"
+        }
+    }
+
+    It 'in the GitHub Action sample customers copy are pinned the same way, at the commit the workflows here run' {
+        # The sample runs in a customer's repository with a token that can push there, so it is held to the same rule.
+        $sample = @(Get-WorkflowAction -Name 'github-action.yml' -Path (Join-Path $script:Root 'deploy' 'schedules' 'github-action.yml'))
+        $sample.Count | Should -BeGreaterOrEqual 1
+        foreach ($a in $sample) {
+            $a.Action | Should -Match '^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$' -Because "$($a.File) line $($a.Line) runs what a tag points to today otherwise"
+            $a.Comment | Should -Match '^v[0-9]+\.[0-9]+\.[0-9]+$' -Because "$($a.File) line $($a.Line) says which release the commit is"
+            # Dependabot reads .github/workflows only, so nothing proposes an update for the sample: an action the
+            # workflows also run must be at their commit and version, whatever version the sample's comment names.
+            $name = ($a.Action -split '@')[0]
+            foreach ($same in @($script:Actions | Where-Object { ($_.Action -split '@')[0] -eq $name })) {
+                "$($a.Action) # $($a.Comment)" | Should -Be "$($same.Action) # $($same.Comment)" -Because "$($same.File) line $($same.Line) runs $name, and the sample runs the same"
+            }
         }
     }
 

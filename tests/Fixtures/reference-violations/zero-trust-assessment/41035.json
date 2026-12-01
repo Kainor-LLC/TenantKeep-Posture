@@ -1,0 +1,30 @@
+{
+  "item": "41035",
+  "breaks": "The report button sends nowhere: not to Microsoft and not to a mailbox.",
+  "edits": [
+    {
+      "file": "evidence/exo-13-report-submission.json",
+      "path": [
+        0,
+        "EnableReportToMicrosoft"
+      ],
+      "set": false
+    },
+    {
+      "file": "evidence/exo-13-report-submission.json",
+      "path": [
+        0,
+        "ReportPhishToCustomizedAddress"
+      ],
+      "set": false
+    },
+    {
+      "file": "evidence/exo-13-report-submission.json",
+      "path": [
+        0,
+        "ReportJunkToCustomizedAddress"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "21808",
+  "breaks": "The policy that blocks device code sign-in is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-201"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "item": "21791",
+  "breaks": "Anyone, guests included, may invite guests.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "allowInvitesFrom"
+      ],
+      "set": "everyone"
+    }
+  ]
+}

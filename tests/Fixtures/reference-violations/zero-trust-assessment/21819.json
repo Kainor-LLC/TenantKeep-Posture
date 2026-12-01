@@ -1,0 +1,26 @@
+{
+  "item": "21819",
+  "breaks": "Activating Global Administrator emails nobody: not the default administrators, and no further address.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "ActivationAlertToAdmins"
+      ],
+      "set": false
+    },
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "ActivationAlertOtherRecipients"
+      ],
+      "set": 0
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "item": "24548",
+  "breaks": "The iOS app protection policy is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-policies.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "IsAssigned"
+      ],
+      "set": false
+    }
+  ]
+}

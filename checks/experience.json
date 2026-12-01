@@ -281,9 +281,6 @@
       "references": {
         "secureScore": [
           "SelfServicePasswordReset"
-        ],
-        "zeroTrust": [
-          "21870"
         ]
       }
     },

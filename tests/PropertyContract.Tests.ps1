@@ -550,9 +550,15 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
     It 'allows an answer without the property only where the read says so' {
         # Each is marked -AbsentIsAnswer at the read, with a comment saying what the absence means: the Azure
         # subscriptions' DetailRead (evidence from before the collector wrote it), and the Conditional Access
-        # policies as Graph sends them (a part that is not there is not set up), read by the Conditional Access domain.
-        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notlike 'ca|policies|*' }) | Should -BeNullOrEmpty
+        # policies as Graph sends them (a part that is not there is not set up), read by the Conditional Access domain,
+        # and whether a role holder is synced from AD on the role rows (Get-PostureRoleHolder): not there, the
+        # person's row in 06-users-admins answers, and only when that does not say either is it unknown
+        # (tests/IdentityAuthFacts.Tests.ps1 holds the case where neither says). Every domain that counts role holders
+        # makes that read.
+        $roleRows = { param([string] $Read) $Read -like '*|04-role-holders|Synced' -or $Read -like '*|04-role-assignments-active|PrincipalSynced' -or $Read -like '*|04-role-assignments-pim-eligible|PrincipalSynced' }
+        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notlike 'ca|policies|*' -and -not (& $roleRows $_) }) | Should -BeNullOrEmpty
         @($script:Recorded.Marked) | Should -Contain 'azure|az-01-subscriptions|DetailRead'
+        @($script:Recorded.Marked) | Should -Contain 'identity|04-role-holders|Synced'
     }
 
     It 'reads the long lists from their CSV, as a real run does' {
