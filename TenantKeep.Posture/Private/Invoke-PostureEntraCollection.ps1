@@ -69,8 +69,8 @@ function Invoke-PostureEntraCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'Domains' -Folder $Folder -Script {
         # Federated domains say ADFS or another federation is in play; the profile discovery reads this for the identity model.
-        $domains = & $get 'domains?$select=id,isDefault,isInitial,isVerified,authenticationType,passwordValidityPeriodInDays,passwordNotificationWindowInDays'
-        & $save @($domains | ForEach-Object { [ordered]@{ Id = $_.id; IsDefault = (& $given $_ 'isDefault'); IsInitial = (& $given $_ 'isInitial'); IsVerified = (& $given $_ 'isVerified'); AuthenticationType = (& $given $_ 'authenticationType'); PasswordValidityPeriodInDays = (& $given $_ 'passwordValidityPeriodInDays'); PasswordNotificationWindowInDays = (& $given $_ 'passwordNotificationWindowInDays') } }) '01-domains' $true
+        $domains = & $get 'domains?$select=id,isDefault,isInitial,isRoot,isVerified,authenticationType,supportedServices,passwordValidityPeriodInDays,passwordNotificationWindowInDays'
+        & $save @($domains | ForEach-Object { [ordered]@{ Id = $_.id; IsDefault = (& $given $_ 'isDefault'); IsInitial = (& $given $_ 'isInitial'); IsRoot = (& $given $_ 'isRoot'); IsVerified = (& $given $_ 'isVerified'); AuthenticationType = (& $given $_ 'authenticationType'); SupportedServices = (& $given $_ 'supportedServices'); PasswordValidityPeriodInDays = (& $given $_ 'passwordValidityPeriodInDays'); PasswordNotificationWindowInDays = (& $given $_ 'passwordNotificationWindowInDays') } }) '01-domains' $true
     } | Out-Null
     # The federated domains come from the domain list above. Without it the step would find none and write an
     # empty list, which says no domain is federated.
@@ -467,13 +467,18 @@ function Invoke-PostureEntraCollection {
                     @{ admins = [bool]((& $v $r 'isDefaultRecipientsEnabled') -eq $true); others = @(& $v $r 'notificationRecipients' | Where-Object { $_ }).Count }
                 }
                 $nEligible = & $notice 'Notification_Admin_Admin_Eligibility'; $nActive = & $notice 'Notification_Admin_Admin_Assignment'; $nActivation = & $notice 'Notification_Admin_EndUser_Assignment'
+                # The other way to ask for MFA on activation: a Conditional Access authentication context. The claim value when
+                # the rule is on, empty when it is off, left out when Graph did not return the rule or whether it is on.
+                $context = & $rule 'AuthenticationContext_EndUser_Assignment'
+                $contextOn = & $v $context 'isEnabled'
+                $contextClaim = $(if ($contextOn -is [bool] -and -not $contextOn) { '' } elseif ($contextOn -eq $true -and (& $v $context 'claimValue')) { [string](& $v $context 'claimValue') } else { $script:PostureNotReturned })
                 # A rule Graph did not return is written as no value, never as "not required".
                 $isOn = { param($Rule, [string] $Name) if ($null -eq $Rule) { $null } else { $enabled -contains $Name } }
                 $flag = { param($x) if ($null -eq $x) { $null } else { [bool]($x -eq $true) } }
                 [ordered]@{
                     RoleDefinitionId = (& $given $_ 'roleDefinitionId'); Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; PolicyId = (& $given $_ 'policyId')
                     MaxActivationHours = $hours; ActivationExpirationRequired = (& $flag (& $v $exp 'isExpirationRequired'))
-                    ActivationMfaRequired = (& $isOn $en 'MultiFactorAuthentication'); ActivationJustificationRequired = (& $isOn $en 'Justification'); ActivationTicketRequired = (& $isOn $en 'Ticketing')
+                    ActivationMfaRequired = (& $isOn $en 'MultiFactorAuthentication'); ActivationAuthContext = $contextClaim; ActivationJustificationRequired = (& $isOn $en 'Justification'); ActivationTicketRequired = (& $isOn $en 'Ticketing')
                     ApprovalRequired = (& $flag (& $v $ap 'setting.isApprovalRequired'))
                     EligibleAlertToAdmins = $nEligible.admins; EligibleAlertOtherRecipients = $nEligible.others
                     ActiveAlertToAdmins = $nActive.admins; ActiveAlertOtherRecipients = $nActive.others
@@ -496,17 +501,20 @@ function Invoke-PostureEntraCollection {
     # (Invoke-PostureStep -KeepDone). What a list's files depend on besides the tenant goes in its key: a list
     # read under other inputs (other role holders, another -StaleDays) is read again.
     $adminKey = $(if ($adminsKnown) { "admins $(Get-PostureSetKey -Value $adminUpns)" } else { 'admins unknown' })
+    # "counted" since the summary carries MfaRegistered and rounds down: a registration list an earlier version read is
+    # read again when its run is resumed.
+    $registrationKey = "$adminKey, counted"
     $keepFiles = { param($kept) foreach ($f in @($kept.files)) { $files.Add((Join-Path $Folder "$([string]$f.name).json")) } }
 
     # ---------- 5. Authentication method registration ----------
     # One streaming pass: rows written as they come, the summary and the strongest-method counts tallied, admin rows kept.
-    Invoke-PostureStep -Label 'Auth method registration' -Folder $Folder -KeepDone -KeepKey $adminKey -WhenKept $keepFiles -Script {
+    Invoke-PostureStep -Label 'Auth method registration' -Folder $Folder -KeepDone -KeepKey $registrationKey -WhenKept $keepFiles -Script {
         $c = @{ members = 0; mfa = 0; passwordless = 0; sspr = 0; admins = 0; adminsNotPasswordless = 0; adminsNoMfa = 0; sms = 0; fido = 0; whfb = 0 }
         $strength = [ordered]@{ PhishingResistant = 0; Passwordless = 0; Authenticator = 0; PhoneOnly = 0; None = 0 }
         # What the report reads from this list, counted here so the report never loads it (Add-PostureRegistrationTally).
         $tally = @{ Users = 0; SsprEnabled = 0; Phishable = 0; PhishableAdmins = 0 }
         $adminRows = [System.Collections.Generic.List[object]]::new()
-        $read = Invoke-PostureListRead -Folder $Folder -ListName '05-auth-registration' -ListUri 'reports/authenticationMethods/userRegistrationDetails?$top=999' -ListApi 'v1.0' -ListLabel 'Registration' -ListStream '05-auth-registration' -ListKey $adminKey -ListState @{ c = $c; strength = $strength; tally = $tally; adminRows = $adminRows } -ListOnPage {
+        $read = Invoke-PostureListRead -Folder $Folder -ListName '05-auth-registration' -ListUri 'reports/authenticationMethods/userRegistrationDetails?$top=999' -ListApi 'v1.0' -ListLabel 'Registration' -ListStream '05-auth-registration' -ListKey $registrationKey -ListState @{ c = $c; strength = $strength; tally = $tally; adminRows = $adminRows } -ListOnPage {
             param($page, $info, $streams)
             $stream = $streams['05-auth-registration']
             foreach ($r in $page) {
@@ -553,9 +561,11 @@ function Invoke-PostureEntraCollection {
         $n = [Math]::Max(1, $c.members)
         & $saveOne ([ordered]@{
                 TotalMembers = $c.members
-                MfaRegisteredPct = [Math]::Round(100 * $c.mfa / $n, 1)
-                PasswordlessCapablePct = [Math]::Round(100 * $c.passwordless / $n, 1)
-                SsprRegisteredPct = [Math]::Round(100 * $c.sspr / $n, 1)
+                # Rounded down to a tenth: 9,996 of 10,000 is 99.9, never 100. The count is written beside it.
+                MfaRegistered = $c.mfa
+                MfaRegisteredPct = [Math]::Floor(1000 * $c.mfa / $n) / 10
+                PasswordlessCapablePct = [Math]::Floor(1000 * $c.passwordless / $n) / 10
+                SsprRegisteredPct = [Math]::Floor(1000 * $c.sspr / $n) / 10
                 Admins = $c.admins
                 AdminsNotPasswordless = $c.adminsNotPasswordless
                 AdminsNoMfa = $c.adminsNoMfa
@@ -572,14 +582,15 @@ function Invoke-PostureEntraCollection {
     # no later step takes anything from this one in memory: the per-user MFA step reads the members from the file.
     # The rows' columns are part of the key ("last success" since LastSuccessfulSignIn was added), so a list an earlier
     # version read, whole or in part, is read again rather than kept without the column or carried on with another.
-    $usersKey = "$adminKey, stale $StaleDays, last success"
+    # "unused" since the enabled members and those who never signed in are counted for GV-001.
+    $usersKey = "$adminKey, stale $StaleDays, last success, unused"
     $adminUsers = [System.Collections.Generic.List[object]]::new()
     # Break-glass candidates for ID-005: every role holder (a break-glass account holds Global Administrator) and any
     # account named like one. Small, so the check never needs the full user list.
     $breakGlass = [System.Collections.Generic.List[object]]::new()
     Invoke-PostureStep -Label 'Users' -Folder $Folder -KeepDone -KeepKey $usersKey -WhenKept $keepFiles -Script {
         $base = 'id,userPrincipalName,displayName,givenName,surname,mail,accountEnabled,userType,onPremisesSyncEnabled,onPremisesSecurityIdentifier,createdDateTime,assignedLicenses,department,jobTitle,companyName,usageLocation,creationType,externalUserState'
-        $c = [ordered]@{ Total = 0; Members = 0; Guests = 0; Synced = 0; CloudOnlyMembers = 0; EntraManagedFromAd = 0; Disabled = 0; DisabledWithLicenses = 0; EnabledInactiveMembers = 0; EnabledNeverSignedIn = 0; InactiveGuests = 0; PendingGuestInvites = 0; WithSignIn = 0 }
+        $c = [ordered]@{ Total = 0; Members = 0; Guests = 0; Synced = 0; CloudOnlyMembers = 0; EntraManagedFromAd = 0; Disabled = 0; DisabledWithLicenses = 0; EnabledInactiveMembers = 0; EnabledNeverSignedIn = 0; EnabledMembers = 0; EnabledMembersUnused = 0; EnabledMembersUndated = 0; InactiveGuests = 0; PendingGuestInvites = 0; WithSignIn = 0; WithSuccess = 0; MembersTried = 0; MembersTriedUndated = 0 }
         # Which service plans each enabled user actually has: a licence's plans minus the ones switched off for that
         # user, so a feature bought but disabled for most people shows as partial. Counts only, from the SKU file.
         $skuPlans = @{}
@@ -638,6 +649,22 @@ function Invoke-PostureEntraCollection {
                     if ((& $v $row 'OnPremisesSyncEnabled')) { $c.Synced++ } elseif ($member) { $c.CloudOnlyMembers++ }
                     if ($member -and $row.Source -eq 'EntraFromAD') { $c.EntraManagedFromAd++ }
                     if (-not $enabled) { $c.Disabled++; if ($licences -gt 0) { $c.DisabledWithLicenses++ } }
+                    # GV-001. The last sign-in that succeeded counts, of either kind, so an account whose apps sign in
+                    # without a person is in use. The two other dates are attempts, and somebody guessing at an account
+                    # is not its use: a member with a recent attempt and no success on record is held back until the
+                    # list is read ($c.MembersTried, below). One that never signed in is unused once it is older than
+                    # the window; one with no creation date beside it cannot be told. The year 1 is no date, as for a
+                    # guest (Get-PostureGuestActivity).
+                    $success = & $date (& $v $row 'LastSuccessfulSignIn'); if ($success -and $success.Year -le 1) { $success = $null }
+                    if ($success) { $c.WithSuccess++ }
+                    if ($enabled -and $member) {
+                        $c.EnabledMembers++
+                        $seen = $(if ($success) { $success } else { $last, (& $v $row 'LastNonInteractiveSignIn') | Where-Object { $_ } | ForEach-Object { & $date $_ } | Sort-Object -Descending | Select-Object -First 1 })
+                        $made = & $date (& $v $row 'CreatedDateTime')
+                        if ($seen -and $seen -lt $cutoff) { $c.EnabledMembersUnused++ }
+                        elseif ($seen -and -not $success) { if (-not $made) { $c.MembersTriedUndated++ } elseif ($made -lt $cutoff) { $c.MembersTried++ } }
+                        elseif (-not $seen) { if (-not $made) { $c.EnabledMembersUndated++ } elseif ($made -lt $cutoff) { $c.EnabledMembersUnused++ } }
+                    }
                     if ($enabled -and $member) { if (-not $last) { $c.EnabledNeverSignedIn++ } elseif ($old) { $c.EnabledInactiveMembers++ } }
                     # As ID-012 counts them, at this run's number of days.
                     if ($guest -and (Get-PostureGuestActivity -Row $row -Cutoff $cutoff).state -eq 'inactive') { $c.InactiveGuests++ }
@@ -666,8 +693,11 @@ function Invoke-PostureEntraCollection {
             & $save @($adminUsers) '06-users-admins'
             & $save @($breakGlass) '06-users-breakglass-candidates'
         }
+        # A list that holds a success for anyone holds one for everyone who had one, so an attempt with none beside it
+        # failed, as ID-012 reads it for a guest. A list with none at all cannot tell them apart, and the attempt counts.
+        if ($c.WithSuccess -gt 0) { $c.EnabledMembersUnused += $c.MembersTried; $c.EnabledMembersUndated += $c.MembersTriedUndated }
         $summary = [ordered]@{}
-        foreach ($k in 'Total', 'Members', 'Guests', 'Synced', 'CloudOnlyMembers', 'Disabled', 'DisabledWithLicenses', 'EnabledInactiveMembers', 'EnabledNeverSignedIn', 'InactiveGuests', 'PendingGuestInvites') { $summary[$k] = $c[$k] }
+        foreach ($k in 'Total', 'Members', 'Guests', 'Synced', 'CloudOnlyMembers', 'EntraManagedFromAd', 'Disabled', 'DisabledWithLicenses', 'EnabledInactiveMembers', 'EnabledNeverSignedIn', 'EnabledMembers', 'EnabledMembersUnused', 'EnabledMembersUndated', 'InactiveGuests', 'PendingGuestInvites') { $summary[$k] = $c[$k] }
         $summary.SignInActivityAvailable = $c.WithSignIn -gt 0
         $summary.StaleDays = $StaleDays
         & $saveOne $summary '06-users-summary'
@@ -959,6 +989,10 @@ function Invoke-PostureEntraCollection {
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); SignInAudience = (& $given $_ 'signInAudience'); PublisherDomain = (& $given $_ 'publisherDomain'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 Secrets = @(& $v $_ 'passwordCredentials').Count; Certs = @(& $v $_ 'keyCredentials').Count
                 EarliestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
+                # For the expiry calendar (OP-006): the earliest end still ahead, empty when every credential has lapsed or
+                # there is none, and the last end of them all.
+                NextExpiry = $(if (@($ends | Where-Object { $_ -ge $AsOf }).Count -gt 0) { ($ends | Where-Object { $_ -ge $AsOf } | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
+                LatestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object -Descending | Select-Object -First 1).ToString('o') } else { $null })
                 ExpiredCredentials = @($ends | Where-Object { $_ -lt $AsOf }).Count
                 # The app instance property lock (ID-074). Microsoft's null, no lock set up, is off; not returned is left out.
                 PropertyLockEnabled = $(if (Test-PostureNotReturned (& $given $_ 'servicePrincipalLockConfiguration')) { $script:PostureNotReturned } elseif ($null -eq (& $v $_ 'servicePrincipalLockConfiguration')) { $false } else { & $given $_ 'servicePrincipalLockConfiguration.isEnabled' })
@@ -1057,6 +1091,23 @@ function Invoke-PostureEntraCollection {
         $grants = & $get "servicePrincipals/$($graphSp.id)/appRoleAssignedTo?`$top=999"
         $flat = @($grants | ForEach-Object { [ordered]@{ PrincipalDisplayName = (& $given $_ 'principalDisplayName'); PrincipalId = (& $given $_ 'principalId'); PrincipalType = (& $given $_ 'principalType'); Permission = $roleMap[[string](& $v $_ 'appRoleId')]; CreatedDateTime = (& $given $_ 'createdDateTime') } } | Sort-Object { $_.Permission })
         & $save $flat '10-graph-app-permissions' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'Exchange and SharePoint application permissions' -Folder $Folder -Script {
+        # The application permissions granted on the two other APIs that reach every mailbox or every site: Office 365
+        # Exchange Online (full_access_as_app) and Office 365 SharePoint Online. ID-011 reads them
+        # beside Graph's. v1.0, Application.Read.All, the same read as the step above. A tenant without the service has
+        # no service principal for it, and nothing to read.
+        $flat = @(foreach ($api in @(@{ AppId = '00000002-0000-0ff1-ce00-000000000000'; Name = 'Office 365 Exchange Online' }, @{ AppId = '00000003-0000-0ff1-ce00-000000000000'; Name = 'Office 365 SharePoint Online' })) {
+                $resource = @(& $get "servicePrincipals?`$filter=appId eq '$($api.AppId)'&`$select=id,appRoles") | Select-Object -First 1
+                if ($null -eq $resource) { continue }
+                $roleMap = @{}; foreach ($r in @(& $v $resource 'appRoles' | Where-Object { $_ })) { $roleMap[[string]$r.id] = [string]$r.value }
+                foreach ($g in @(& $get "servicePrincipals/$($resource.id)/appRoleAssignedTo?`$top=999")) {
+                    # An assignment without a permission (the all-zero id: the default access role) grants nothing on the API.
+                    if ([string](& $v $g 'appRoleId') -eq '00000000-0000-0000-0000-000000000000') { continue }
+                    [ordered]@{ Resource = $api.Name; PrincipalDisplayName = (& $given $g 'principalDisplayName'); PrincipalId = (& $given $g 'principalId'); PrincipalType = (& $given $g 'principalType'); Permission = $roleMap[[string](& $v $g 'appRoleId')]; CreatedDateTime = (& $given $g 'createdDateTime') }
+                }
+            })
+        & $save $flat '10-exchange-sharepoint-app-permissions' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Application sign-in activity' -Folder $Folder -Script {
         # When each application last signed in, as itself or for a user, as the client or as the resource: one row

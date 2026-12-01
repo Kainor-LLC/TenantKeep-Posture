@@ -1035,6 +1035,183 @@
           "35008"
         ]
       }
+    },
+    {
+      "id": "PV-024",
+      "domain": "purview",
+      "title": "A DLP rule follows the insider risk level of the person",
+      "severityDefault": "Low",
+      "license": [
+        "E5",
+        "InsiderRisk"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-02-dlp-policies.json",
+        "pv-02-dlp-rules.json"
+      ],
+      "pass": "facts.dlpRulesByInsiderRisk > 0",
+      "remediation": [
+        "In the Purview portal open Insider Risk Management, Adaptive protection, and set the insider risk levels. Quick setup also makes the policies.",
+        "Add the condition on the insider risk level for Adaptive Protection to a DLP rule for Exchange, Teams or devices, and block what a person at the elevated level may not do.",
+        "Quick setup leaves its DLP policies in simulation. Review the matches, then turn them on."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Only people whose activity raised their risk level meet the stricter rule."
+      },
+      "learn": "https://learn.microsoft.com/purview/dlp-adaptive-protection-learn",
+      "deepLink": "https://purview.microsoft.com/datalossprevention/policies",
+      "narrative": "Adaptive Protection lets a DLP rule act by how risky a person's recent activity is: most people work as usual, and someone who has started copying files out is blocked. The check asks for one rule that is on, in a policy that is on and enforced. It is an optional feature of Insider Risk Management. An organisation whose DLP rules already block everyone the same way, or that may not profile its people by law or agreement, does not need it, and Microsoft does not offer it in the US Government clouds. Record that as an exception.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.12",
+        "cmmc": "SC.L2-3.13.16",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1567"
+      ]
+    },
+    {
+      "id": "PV-025",
+      "domain": "purview",
+      "title": "An insider risk policy feeds Adaptive Protection",
+      "severityDefault": "Low",
+      "license": [
+        "E5",
+        "InsiderRisk"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-04-insider-risk-policies.json"
+      ],
+      "pass": "facts.insiderRiskPoliciesFeedingAdaptiveProtection > 0",
+      "remediation": [
+        "In the Purview portal open Insider Risk Management, Adaptive protection, and on the Insider risk levels tab choose the policy that sets the levels.",
+        "Turn Adaptive Protection on under Adaptive Protection settings, and make sure the policy itself is on."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Nothing changes for people until a DLP or Conditional Access policy uses the level."
+      },
+      "learn": "https://learn.microsoft.com/purview/insider-risk-management-adaptive-protection",
+      "deepLink": "https://purview.microsoft.com/insiderriskmanagement/policies",
+      "narrative": "Insider Risk Management raises cases for people to look at. With a policy chosen for Adaptive Protection it also gives each person a risk level that DLP and Conditional Access can act on at once, before anyone opens the case. The check asks for one policy that is on and chosen for it. It is an optional feature of Insider Risk Management. An organisation that may not profile its people by law or agreement does not need it, and Microsoft does not offer it in the US Government clouds. Record that as an exception.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-03",
+        "iso27001": "A.8.12",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35038"
+        ]
+      },
+      "attack": [
+        "T1567"
+      ]
+    },
+    {
+      "id": "PV-026",
+      "domain": "purview",
+      "title": "Copilot prompts and answers are reviewed by a communication compliance policy",
+      "severityDefault": "Low",
+      "license": [
+        "E5",
+        "CommsCompliance"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-04-communication-compliance.json",
+        "pv-04-communication-compliance-rules.json"
+      ],
+      "pass": "facts.copilotReviewPolicies > 0",
+      "remediation": [
+        "Agree with legal, HR and any works council first: the policy lets named reviewers read what people type.",
+        "In the Purview portal open Communication Compliance, Policies, and create one from the template Detect Microsoft Copilot interactions. Choose the people it covers and its reviewers.",
+        "Check that the policy is on."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "Named reviewers can read prompts and answers that match the policy. Names are hidden from them by default."
+      },
+      "learn": "https://learn.microsoft.com/purview/communication-compliance-copilot",
+      "deepLink": "https://purview.microsoft.com/communicationcompliance/policies",
+      "narrative": "People paste into Copilot what they would not put in a mail, and an attacker in an account uses it to find what is worth taking. A communication compliance policy on Copilot shows reviewers the prompts and answers that match its conditions. The check asks for one policy that is on, reads Copilot and has somewhere to review. It is an optional feature, and reading messages is a legal choice. An organisation that may not monitor its people's messages, or that has turned Copilot and Copilot Chat off, does not need it. Record that as an exception.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-03",
+        "iso27001": "A.8.16",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35039"
+        ]
+      },
+      "attack": [
+        "T1213.002"
+      ]
+    },
+    {
+      "id": "PV-027",
+      "domain": "purview",
+      "title": "A DLP policy works in the browser, for AI and other cloud apps",
+      "severityDefault": "Low",
+      "license": [
+        "E5",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-02-dlp-policies.json",
+        "pv-02-dlp-rules.json"
+      ],
+      "pass": "facts.dlpPoliciesInBrowser > 0",
+      "remediation": [
+        "In the Purview portal open Data loss prevention, Policies, and create a policy for cloud apps in Edge for Business. Choose the AI apps people use and the sensitive information types that must not go there.",
+        "Run it in simulation, review the matches, then turn it on.",
+        "Intune and Edge settings follow from the policy on managed Windows devices. Check that they reached the devices, as the linked page says."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on the devices it covers cannot paste or upload the chosen data to the chosen apps in Edge for Business, and while the policy blocks, unprotected browsers are closed to those apps."
+      },
+      "learn": "https://learn.microsoft.com/purview/dlp-browser-dlp-learn",
+      "deepLink": "https://purview.microsoft.com/datalossprevention/policies",
+      "narrative": "What people type or paste into ChatGPT, Gemini and other AI apps never passes through mail or SharePoint, so the DLP policies there do not see it. A policy enforced in Edge for Business checks the text and the files before they are sent. The check asks for one such policy that is on and enforced, with a rule that is on. It is an optional feature. An organisation that already stops the same data with Endpoint DLP, a web gateway or by blocking the AI apps, or that has no Windows devices managed by Intune, does not need it. Record that as an exception.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.12",
+        "cmmc": "SC.L2-3.13.16",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "35041"
+        ]
+      },
+      "attack": [
+        "T1567"
+      ]
     }
   ]
 }

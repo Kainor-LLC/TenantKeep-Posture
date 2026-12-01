@@ -123,6 +123,7 @@ BeforeAll {
         'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 50'    # Sentinel workspaces whose configuration is read (az-22-sentinel-settings-summary)
         'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 200'   # network resources whose diagnostic settings are read (az-20-network-diagnostics-summary)
         'Invoke-PostureNetworkAccessCollection.ps1 | Limit-PostureList -Limit 500'   # private applications whose assignment is looked up (gsa-07-private-apps-summary)
+        'Invoke-PostureNetworkAccessCollection.ps1 | Limit-PostureList -Limit 500'   # private applications whose segments are read (gsa-10-private-app-segments-summary)
         'Invoke-PostureSignInCollection.ps1 | Limit-PostureList -Limit 50'   # password spray addresses listed
         'Invoke-PostureSignInCollection.ps1 | Limit-PostureList -Limit $TopUsers'   # legacy sign-in users listed (06-signins-legacy-users)
         'Invoke-PostureSignInCollection.ps1 | Get-PostureCoverage -Limit $maxPolicyUsers'   # accounts counted per report-only policy
@@ -198,8 +199,8 @@ BeforeAll {
             'gsa-01-forwarding-profiles' = @(@{ Name = 'Private'; TrafficForwardingType = 'private'; State = 'enabled'; AssignmentRequired = $true; Assigned = $true })
             'gsa-07-private-apps'        = $apps
             'policies'                   = @(
-                @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @() } }; grantControls = @{ builtInControls = @('mfa') } }
-                @{ displayName = 'Managed devices for everything'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @() } }; grantControls = @{ builtInControls = @('compliantDevice') } })
+                @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All'); excludeApplications = @() } }; grantControls = @{ builtInControls = @('mfa') } }
+                @{ displayName = 'Managed devices for everything'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All'); excludeApplications = @() } }; grantControls = @{ builtInControls = @('compliantDevice') } })
         }
         if ($null -ne $Looked) { $files['gsa-07-private-apps-summary'] = [ordered]@{ Read = [Math]::Min($Looked, $Rows); Total = $Rows; Truncated = ($Rows -gt $Looked); Limit = 500 } }
         if ($Change) { & $Change $files }
@@ -333,6 +334,29 @@ Describe 'The collectors record what they covered' {
             $script:Lookups | Should -Be 500 -Because 'no request beyond what was made before'
             $s = Get-Content -Raw -LiteralPath (Join-Path $Folder 'gsa-07-private-apps-summary.json') | ConvertFrom-Json -AsHashtable
             "$($s.Read) of $($s.Total), truncated $($s.Truncated), limit $($s.Limit)" | Should -Be '500 of 501, truncated True, limit 500'
+            $s = Get-Content -Raw -LiteralPath (Join-Path $Folder 'gsa-10-private-app-segments-summary.json') | ConvertFrom-Json -AsHashtable
+            "$($s.Read) of $($s.Total), truncated $($s.Truncated), limit $($s.Limit)" | Should -Be '500 of 501, truncated True, limit 500'
+            $segments = @(Get-Content -Raw -LiteralPath (Join-Path $Folder 'gsa-10-private-app-segments.json') | ConvertFrom-Json -AsHashtable)
+            $segments.Count | Should -Be 501
+            $segments[500].Segments | Should -BeNullOrEmpty -Because 'what the 501st publishes was not read'
+        }
+    }
+
+    It 'looks up Quick Access first, however many private applications there are' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Folder = (Join-Path $script:Root 'gsa-501-quick') } {
+            param($Folder)
+            New-Item -ItemType Directory -Path $Folder | Out-Null
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -match "^servicePrincipals\?\`$filter=tags/any") { return @(1..501 | ForEach-Object { @{ id = "pa-$_"; appId = "appid-$_"; displayName = "app-$_"; accountEnabled = $true; appRoleAssignmentRequired = $true; tags = @('IsAccessibleViaZTNAClient', $(if ($_ -eq 501) { 'NetworkAccessQuickAccessApplication' })) } }) }
+                if ($Uri -match '^servicePrincipals/pa-\d+/appRoleAssignedTo') { & $OnPage @(@{ id = 'assignment'; principalId = 'u1'; principalType = 'User' }); return }
+                if ($Single) { return @{} }
+                @()
+            }
+            $null = Invoke-PostureNetworkAccessCollection -Folder $Folder -Licensed 'privateAccess'
+            $apps = @(Get-Content -Raw -LiteralPath (Join-Path $Folder 'gsa-07-private-apps.json') | ConvertFrom-Json -AsHashtable)
+            $apps.Count | Should -Be 501
+            @($apps | Where-Object { $_.QuickAccess })[0].Assigned | Should -BeTrue
+            $apps[500].Assigned | Should -BeNullOrEmpty
         }
     }
 }
@@ -540,7 +564,7 @@ Describe 'Network resources at the cap of 200 diagnostic reads' {
     It 'has no answer for AZ-037 when the 200 read all send logs and more were left out' {
         $files = [ordered]@{
             'az-01-subscriptions'               = @([ordered]@{ SubscriptionId = 'sub-1'; Name = 'Production'; State = 'Enabled'; ManagementGroupChain = 'Tenant Root Group'; ManagementGroupNames = @('root'); AtTenantRoot = $false; DetailRead = $true })
-            'az-20-network-diagnostics'         = @(1..200 | ForEach-Object { [ordered]@{ Kind = 'Azure Firewall'; Name = "fw-$_"; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; Read = $true; Settings = 1; LogsToDestination = $true; Destinations = 'Log Analytics' } })
+            'az-20-network-diagnostics'         = @(1..200 | ForEach-Object { [ordered]@{ Kind = 'Azure Firewall'; Name = "fw-$_"; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; Read = $true; Settings = 1; LogsToDestination = $true; Destinations = 'Log Analytics'; MissingLogs = ''; Metrics = $false } })
             'az-20-network-diagnostics-summary' = [ordered]@{ Resources = 230; Read = 200; NotRead = 0; BeyondLimit = 30 }
         }
         $by = & $script:Judge 'azure' $files '{ "version": 1, "azure": "workloads", "licenses": ["E5"] }'

@@ -57,6 +57,7 @@ BeforeAll {
                     $responses = foreach ($request in $Body.requests) {
                         $script:Batched.Add([string]$request.url)
                         switch -Regex ([string]$request.url) {
+                            "appId='(app-(?:qa|flat|ref|uns))'" { @{ id = $request.id; status = 200; body = @{ id = "obj-$($Matches[1])"; appId = $Matches[1] } }; break }
                             'grp-nested' { @{ id = $request.id; status = 200; body = @{ value = @(@{ id = 'inner-group' }) } }; break }
                             'grp-flat' { @{ id = $request.id; status = 200; body = @{ value = @() } }; break }
                             'grp-gone' { @{ id = $request.id; status = 404; body = @{ error = @{ message = 'gone' } } }; break }
@@ -65,6 +66,17 @@ BeforeAll {
                     }
                     return @{ responses = @($responses) }
                 }
+                '^applications/obj-app-qa/onPremisesPublishing' {
+                    return @(
+                        @{ destinationType = 'fqdn'; destinationHost = 'dc-secret-1.corp.example'; ports = @('88-88', '388-390'); protocol = 'tcp,udp' }
+                        @{ destinationType = 'fqdn'; destinationHost = 'app-secret-2.corp.example'; ports = @('1-1024'); protocol = 'tcp' }
+                        @{ destinationType = 'fqdn'; destinationHost = '*.corp.example'; ports = @('443-443'); protocol = 'tcp' }
+                        @{ destinationType = 'dnsSuffix'; destinationHost = 'corp'; ports = @(); protocol = '0' }
+                        @{ destinationType = 'servicePrincipalName'; destinationHost = 'cifs/*' })
+                }
+                '^applications/obj-app-flat/onPremisesPublishing' { return @(foreach ($name in 'DC-secret-1', 'app-secret-2') { @{ destinationType = 'fqdn'; destinationHost = "$name.corp.example"; ports = @('3389-3389'); protocol = 'tcp' } }) }
+                '^applications/obj-app-ref/onPremisesPublishing' { throw 'Graph answered 403 Forbidden' }
+                '^applications/obj-app-uns/onPremisesPublishing' { return @() }
                 '^servicePrincipals/pa-2/appRoleAssignedTo' { throw 'Graph answered 403 Forbidden' }
                 '^networkAccess/connectivity/remoteNetworks' { return @(@{ name = 'Branch 1' }) }
                 '^networkAccess/settings/conditionalAccess' { return @{ signalingStatus = 'enabled' } }
@@ -83,16 +95,17 @@ BeforeAll {
 AfterAll { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'The Global Secure Access collection' {
-    It 'asks Graph beta for settings only, at addresses it names, and writes the nine files and the summary of the private applications' {
+    It 'asks Graph beta for settings only, at addresses it names, and writes the ten files and the summaries of the private applications and what they publish' {
         InModuleScope TenantKeep.Posture {
             @($script:Asked | Where-Object { $_.ApiVersion -ne 'beta' }).Count | Should -Be 0 -Because 'the API version is pinned on every call'
-            $known = '^(\$batch$|networkAccess/(forwardingProfiles|filteringProfiles|filteringPolicies|cloudFirewallPolicies|tlsInspectionPolicies|tls/externalCertificateAuthorityCertificates|connectivity/remoteNetworks|settings/conditionalAccess|settings/crossTenantAccess|privateNetworks|deployments|reports/getDeviceUsageSummary\()|servicePrincipals(\?|/[a-z0-9-]+(\?|/appRoleAssignedTo\?))|identity/conditionalAccess/(namedLocations|policies)\?)'
+            $known = '^(\$batch$|networkAccess/(forwardingProfiles|filteringProfiles|filteringPolicies|cloudFirewallPolicies|tlsInspectionPolicies|tls/externalCertificateAuthorityCertificates|connectivity/remoteNetworks|settings/conditionalAccess|settings/crossTenantAccess|privateNetworks|deployments|reports/getDeviceUsageSummary\()|servicePrincipals(\?|/[a-z0-9-]+(\?|/appRoleAssignedTo\?))|applications/[a-z-]+/onPremisesPublishing/segmentsConfiguration/microsoft\.graph\.ipSegmentConfiguration/applicationSegments$|identity/conditionalAccess/(namedLocations|policies)\?)'
             foreach ($call in $script:Asked) { $call.Uri | Should -Match $known }
             @($script:Asked | Where-Object { $_.Uri -match 'onPremisesPublishingProfiles' }).Count | Should -Be 0 -Because 'connectors are listed only with a write permission, which this sign-in does not hold'
             @($script:Asked | Where-Object { $_.Uri -match 'appRoleAssignedTo' -and $_.Uri -notmatch '\?\$select=id,principalId,principalType&\$top=999$' }).Count | Should -Be 0 -Because 'an assignment is read for its kind and its group, never for a name'
             $script:Batched.Count | Should -BeGreaterThan 0
-            foreach ($url in $script:Batched) { $url | Should -Match '^/groups/grp-[a-z]+/members/microsoft\.graph\.group\?\$select=id&\$top=999$' -Because 'of a group only the groups in it are read, never the people' }
-            @($script:Result['files'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps-summary.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json')
+            foreach ($url in @($script:Batched | Where-Object { $_ -like '/applications*' })) { $url | Should -Match "^/applications\(appId='app-[a-z]+'\)\?\`$select=id,appId$" }
+            foreach ($url in @($script:Batched | Where-Object { $_ -notlike '/applications*' })) { $url | Should -Match '^/groups/grp-[a-z]+/members/microsoft\.graph\.group\?\$select=id&\$top=999$' -Because 'of a group only the groups in it are read, never the people' }
+            @($script:Result['files'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps-summary.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json', 'gsa-10-private-app-segments-summary.json', 'gsa-10-private-app-segments.json')
             Join-Path $script:Folder 'gsa-07-private-apps.csv' | Should -Exist -Because 'the application list is also written as a table'
         }
     }
@@ -121,6 +134,104 @@ Describe 'The Global Secure Access collection' {
         , $raw[0]['Links'] | Should -BeOfType [array]
     }
 
+    It 'saves what each private application publishes as counts, and no host name' {
+        $rows = @{}; foreach ($r in @(Get-Content -Raw -LiteralPath (Join-Path $script:Root 'gsa-10-private-app-segments.json') | ConvertFrom-Json -AsHashtable)) { $rows[$r['AppId']] = $r }
+        $rows['app-qa'].Segments | Should -Be 5
+        $rows['app-qa'].BroadSegments | Should -Be 2 -Because 'a wildcard and a top-level suffix; a service principal name is not an address'
+        $rows['app-qa'].BroadKinds | Should -Be '1 x wildcard name, 1 x DNS suffix that is a whole top-level domain'
+        $rows['app-qa'].DomainControllerRdp | Should -Be 0 -Because 'it publishes no Remote Desktop'
+        $rows['app-flat'].DomainControllerRdp | Should -Be 1 -Because 'another application publishes Kerberos and LDAP to the host, in runs of at most three ports'
+        $rows['app-flat'].MaybeDomainControllerRdp | Should -Be 1 -Because 'the other host is published on a run that holds both, and what it is cannot be told'
+        foreach ($id in 'app-ref', 'app-pay') { foreach ($field in 'Segments', 'BroadSegments', 'WideSegments', 'DomainControllerRdp') { $rows[$id][$field] | Should -BeNullOrEmpty -Because "$id could not be read" } }
+        $rows['app-uns'].Segments | Should -Be 0
+        $rows['app-uns'].BroadSegments | Should -Be 0
+        foreach ($ext in 'json', 'csv') { Get-Content -Raw -LiteralPath (Join-Path $script:Root "gsa-10-private-app-segments.$ext") | Should -Not -Match 'secret' }
+        (& $script:Read 'gsa-10-private-app-segments-summary').Read | Should -Be 5
+        $said = @(Get-ChildItem -LiteralPath $script:Root -Recurse -Filter 'errors.txt' | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access application segments ::' })
+        $said.Count | Should -Be 1 -Because 'a read that was refused is named'
+        $said[0] | Should -Match 'What 2 of 5 Private Access application\(s\) publish could not be read: .*403 Forbidden|What 2 of 5 Private Access application\(s\) publish could not be read: the application object: 403'
+    }
+
+    It 'names a refused assignment lookup in errors.txt' {
+        $said = @(Get-ChildItem -LiteralPath $script:Root -Filter 'errors.txt' -Recurse | Where-Object { $_.FullName -notmatch 'refused' } | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access application assignments ::' })
+        $said.Count | Should -Be 1
+        $said[0] | Should -Match 'Who is assigned to 1 of 5 Private Access application\(s\) could not be read: Graph answered 403 Forbidden'
+    }
+
+    It 'names an assigned group whose members were refused in errors.txt, and no group that is gone' {
+        $said = @(Get-ChildItem -LiteralPath $script:Root -Filter 'errors.txt' -Recurse | Where-Object { $_.FullName -notmatch 'refused' } | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access (assigned groups|forwarding profile assignments) ::' })
+        $said.Count | Should -Be 1 -Because 'no lookup of a forwarding profile was refused here'
+        $said[0] | Should -Match 'Whether 1 of 4 assigned group\(s\) hold another group could not be read: 403 refused'
+        $said[0] | Should -Not -Match 'grp-'
+    }
+
+    It 'names a refused <What> in errors.txt, and keeps the list of profiles and every other check''s file whole' -ForEach @(
+        @{ What = 'lookup of who a forwarding profile is assigned to'; Uri = '^servicePrincipals/sp-m365/appRoleAssignedTo'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $true }
+        @{ What = 'lookup of a forwarding profile''s assignment switch'; Uri = '^servicePrincipals/sp-m365\?'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $null }
+        @{ What = 'read of the forwarding profiles'' service principals'; Uri = '^networkAccess/forwardingProfiles\?\$expand'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 2 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $null }
+        @{ What = 'read of every assigned group'; Uri = '^\$batch$'; Step = 'Global Secure Access assigned groups'; Says = 'Whether 4 of 4 assigned group\(s\) hold another group could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $true }
+    ) {
+        $folder = Join-Path $script:Root "refused-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder; Case = $_ } {
+            param($Folder, $Case)
+            $script:PostureCurrentCollector = 'Entra'; $script:PostureJournalFolder = $Folder; $script:RefusedUri = $Case.Uri
+            Mock Invoke-PostureGraphRequest -ParameterFilter { $Uri -match '^networkAccess/forwardingProfiles$' } { @(@{ name = 'Microsoft traffic'; trafficForwardingType = 'm365'; state = 'enabled' }, @{ name = 'Internet'; trafficForwardingType = 'internet'; state = 'disabled' }) }
+            Mock Invoke-PostureGraphRequest -ParameterFilter { $Uri -match $script:RefusedUri -and ($Uri -ne '$batch' -or $Body.requests[0].url -match '^/groups/') } { throw 'Response status code does not indicate success: Forbidden (Forbidden).' }
+            try { $null = Invoke-PostureNetworkAccessCollection -Folder $Folder -Licensed 'internetAccess', 'privateAccess' -AsOf $script:Now -WarningAction SilentlyContinue }
+            finally { $script:PostureCurrentCollector = $null; $script:PostureJournalFolder = $null }
+            $failure = @(Read-PostureRunFailure -Folder $Folder | Where-Object { $_['step'] -eq $Case.Step })
+            $failure.Count | Should -Be 1
+            $failure[0]['message'] | Should -Match $Case.Says
+            $failure[0]['cause'] | Should -Be 'permission'
+            @($failure[0]['scopes']) | Should -Contain 'Directory.Read.All' -Because 'a directory read is what was refused'
+            $row = @(Get-Content -Raw -LiteralPath (Join-Path $Folder 'gsa-01-forwarding-profiles.json') | ConvertFrom-Json)[0]
+            $row.State | Should -Be 'enabled'
+            $row.Assigned | Should -Be $Case.Assigned
+            $row.AssignmentRequired | Should -Be $Case.Required
+            $row.NestedGroups | Should -Be $(if ($Case.Uri -match 'sp-m365\\\?') { 1 }) -Because 'what was not read is not known'
+            $partial = @(Get-PosturePartialEvidence -Folder $Folder | ForEach-Object { [string]$_.name })
+            foreach ($name in 'gsa-01-forwarding-profiles', 'gsa-07-private-apps') { $partial | Should -Not -Contain $name -Because 'the file is whole without the lookup' }
+        }
+    }
+
+    It 'takes 88 and 389 as published on purpose <What>' -ForEach @(
+        @{ What = 'each alone'; Ports = @('88', '389-389'); Narrow = 1; Run = 1 }
+        @{ What = 'in a run of three ports'; Ports = @('87-89', '388-390'); Narrow = 1; Run = 1 }
+        @{ What = 'and not in a run of four'; Ports = @('87-90', '389'); Narrow = 0; Run = 1 }
+        @{ What = 'and not in one run that holds both'; Ports = @('1-65535'); Narrow = 0; Run = 1 }
+        @{ What = 'and not where one is missing'; Ports = @('88', '3389'); Narrow = 0; Run = 0 }
+    ) {
+        $m = InModuleScope TenantKeep.Posture -Parameters @{ Ports = $Ports } { param($Ports) Measure-PosturePrivateSegment -Segment @(@{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = $Ports; protocol = 'tcp' }) }
+        @($m.kerberos | Where-Object { $m.ldap.Contains($_) }).Count | Should -Be $Narrow
+        @($m.kerberosRun | Where-Object { $m.ldapRun.Contains($_) }).Count | Should -Be $Run
+    }
+
+    It 'a segment is <What>' -ForEach @(
+        @{ What = 'narrow'; Seg = @{ destinationType = 'ipAddress'; destinationHost = '10.1.1.1'; ports = @('443-443'); protocol = 'tcp' }; Broad = 0; Wide = 0 }
+        @{ What = 'narrow at /24'; Seg = @{ destinationType = 'ipRangeCidr'; destinationHost = '10.1.1.0/24'; ports = @('443'); protocol = 'tcp' }; Broad = 0; Wide = 0 }
+        @{ What = 'wide at /23'; Seg = @{ destinationType = 'ipRangeCidr'; destinationHost = '10.1.0.0/23'; ports = @('443-443'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'wide and not broad at /16'; Seg = @{ destinationType = 'ipRangeCidr'; destinationHost = '10.1.0.0/16'; ports = @('443-443'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'broad at /15'; Seg = @{ destinationType = 'ipRangeCidr'; destinationHost = '10.0.0.0/15'; ports = @('443-443'); protocol = 'tcp' }; Broad = 1; Wide = 1 }
+        @{ What = 'wide over 257 addresses'; Seg = @{ destinationType = 'ipRange'; destinationHost = '10.1.0.0-10.1.1.0'; ports = @('443-443'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'narrow over 256 addresses'; Seg = @{ destinationType = 'ipRange'; destinationHost = '10.1.0.0-10.1.0.255'; ports = @('443-443'); protocol = 'tcp' }; Broad = 0; Wide = 0 }
+        @{ What = 'broad with no domain'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'fileserver'; ports = @('445-445'); protocol = 'tcp' }; Broad = 1; Wide = 0 }
+        @{ What = 'wide over eleven ports'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = @('8000-8010'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'narrow over ten ports'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = @('8000-8009'); protocol = 'tcp' }; Broad = 0; Wide = 0 }
+        @{ What = 'wide over the dynamic ports of a host that is no domain controller'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = @('49152-65535'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'narrow over the dynamic ports of a domain controller'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = @('88-88', '389-389', '49152-65535'); protocol = 'tcp,udp' }; Broad = 0; Wide = 0 }
+        @{ What = 'wide over the dynamic ports where 88 and 389 are only in a run of ports'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example'; ports = @('80-400', '49152-65535'); protocol = 'tcp' }; Broad = 0; Wide = 1 }
+        @{ What = 'a scoped suffix, neither'; Seg = @{ destinationType = 'dnsSuffix'; destinationHost = 'corp.example'; ports = @() }; Broad = 0; Wide = 0 }
+        @{ What = 'not known with no host'; Seg = @{ destinationType = 'fqdn'; ports = @('443') }; Broad = $null; Wide = $null }
+        @{ What = 'not known with no type'; Seg = @{ destinationHost = 'a.corp.example'; ports = @('443') }; Broad = $null; Wide = $null }
+        @{ What = 'not wide, for all that is known, with no ports'; Seg = @{ destinationType = 'fqdn'; destinationHost = 'a.corp.example' }; Broad = 0; Wide = $null }
+        @{ What = 'not known where a range cannot be read'; Seg = @{ destinationType = 'ipRange'; destinationHost = 'ten to twenty'; ports = @('443') }; Broad = $null; Wide = $null }
+    ) {
+        $m = InModuleScope TenantKeep.Posture -Parameters @{ Seg = $Seg } { param($Seg) Measure-PosturePrivateSegment -Segment @($Seg) }
+        $m.broad | Should -Be $Broad
+        $m.wide | Should -Be $Wide
+    }
+
     It 'saves which Conditional Access policies hand out a security profile, and nothing else of them' {
         $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:Root 'gsa-08-conditional-access.json') | ConvertFrom-Json -AsHashtable)
         $rows.Count | Should -Be 5
@@ -145,15 +256,20 @@ Describe 'The Global Secure Access collection' {
         New-Item -ItemType Directory -Path $folder | Out-Null
         InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder } {
             param($Folder)
-            $script:PostureCurrentCollector = 'Entra'
+            $script:PostureCurrentCollector = 'Entra'; $script:PostureJournalFolder = $Folder
             Mock Invoke-PostureGraphRequest -ParameterFilter { $Uri -match '^identity/conditionalAccess/policies' } { throw 'Response status code does not indicate success: Forbidden (Forbidden).' }
             try { $script:RefusedFiles = @((Invoke-PostureNetworkAccessCollection -Folder $Folder -Licensed 'internetAccess', 'privateAccess' -AsOf $script:Now -WarningAction SilentlyContinue)['files'] | ForEach-Object { Split-Path $_ -Leaf }) }
-            finally { $script:PostureCurrentCollector = $null }
+            finally { $script:PostureCurrentCollector = $null; $script:PostureJournalFolder = $null }
             $script:RefusedFiles | Should -Not -Contain 'gsa-08-conditional-access.json'
             foreach ($name in 'gsa-01-forwarding-profiles', 'gsa-04-security-profiles', 'gsa-05-filtering-policies', 'gsa-06-tls-inspection', 'gsa-03-settings', 'gsa-09-cloud-firewall') { $script:RefusedFiles | Should -Contain "$name.json" }
             Join-Path $Folder 'gsa-08-conditional-access.json' | Should -Not -Exist
             $failures = @(Read-PostureRunFailure -Folder $Folder)
-            @($failures | ForEach-Object { $_['step'] }) | Should -Be @('Security profiles in Conditional Access')
+            # The stand-in refuses one application's assignments, one assigned group and what two applications publish, in every run.
+            @($failures | ForEach-Object { $_['step'] }) | Should -Be @('Security profiles in Conditional Access', 'Global Secure Access application assignments', 'Global Secure Access assigned groups', 'Global Secure Access application segments')
+            foreach ($n in 1, 2, 3) { $failures[$n]['cause'] | Should -Be 'permission' }
+            $partial = @(Get-PosturePartialEvidence -Folder $Folder | ForEach-Object { [string]$_.name })
+            $partial | Should -Not -Contain 'gsa-07-private-apps' -Because 'the list is whole without the assignments'
+            $partial | Should -Contain 'gsa-10-private-app-segments'
             $failures[0]['cause'] | Should -Be 'permission'
         }
     }
@@ -192,8 +308,8 @@ Describe 'The Global Secure Access collection' {
     It 'says how many of the assigned groups hold another group, and nothing where that is not known' {
         @(& $script:Read 'gsa-01-forwarding-profiles' | ForEach-Object { "$($_.Name)=$($_.NestedGroups)" }) | Should -Be @('Microsoft traffic=1', 'Internet=')
         $apps = @(& $script:Read 'gsa-07-private-apps' | ForEach-Object { "$($_.Name)=$($_.NestedGroups)" })
-        $apps | Should -Be @('Quick Access=0', 'Payroll=', 'Flat=0', 'Refused group=', 'Unsaid=') -Because 'a group that is gone holds none; a refused read, and an assignment that does not say its kind, are not known'
-        @(& $script:Read 'gsa-07-private-apps')[2].QuickAccess | Should -BeTrue -Because 'Quick Access is found by its own tag too'
+        $apps | Should -Be @('Quick Access=0', 'Flat=0', 'Payroll=', 'Refused group=', 'Unsaid=') -Because 'a group that is gone holds none; a refused read, and an assignment that does not say its kind, are not known'
+        @(& $script:Read 'gsa-07-private-apps')[1].QuickAccess | Should -BeTrue -Because 'Quick Access is found by its own tag too'
         $everything = (Get-ChildItem -LiteralPath $script:Root -File | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
         $everything | Should -Not -Match 'grp-|inner-group' -Because 'which groups are assigned is not saved'
     }
@@ -202,17 +318,17 @@ Describe 'The Global Secure Access collection' {
         $apps = @(& $script:Read 'gsa-07-private-apps')
         $apps[0].QuickAccess | Should -BeTrue
         $apps[0].Assigned | Should -BeFalse -Because 'the read worked and found nobody'
-        $apps[1].Name | Should -Be 'Payroll'
-        $apps[1].Assigned | Should -BeNullOrEmpty -Because 'a read that was refused is not an answer'
+        $apps[2].Name | Should -Be 'Payroll'
+        $apps[2].Assigned | Should -BeNullOrEmpty -Because 'a read that was refused is not an answer'
     }
 
     It 'leaves out of a row what Graph did not return' {
         # Payroll came without accountEnabled: its row does not say it, rather than say null.
         $apps = @(Get-Content -Raw -LiteralPath (Join-Path $script:Root 'gsa-07-private-apps.json') | ConvertFrom-Json -AsHashtable)
-        $apps[1]['Name'] | Should -Be 'Payroll'
-        $apps[1].Contains('Enabled') | Should -BeFalse
+        $apps[2]['Name'] | Should -Be 'Payroll'
+        $apps[2].Contains('Enabled') | Should -BeFalse
         $apps[0]['Enabled'] | Should -BeTrue
-        $apps[1]['AssignmentRequired'] | Should -BeTrue
+        $apps[2]['AssignmentRequired'] | Should -BeTrue
     }
 
     It 'saves the settings one by one: a setting that could not be read is empty, and the others are there' {

@@ -1,0 +1,19 @@
+{
+  "item": "MT.1052",
+  "breaks": "Device code flow is blocked from the browser only.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-903"
+        },
+        "conditions",
+        "clientAppTypes"
+      ],
+      "set": [
+        "browser"
+      ]
+    }
+  ]
+}

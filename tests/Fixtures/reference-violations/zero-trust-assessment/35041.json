@@ -1,0 +1,14 @@
+{
+  "item": "35041",
+  "breaks": "No DLP policy works in the browser.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "path": [
+        "*",
+        "EnforcementPlanes"
+      ],
+      "set": []
+    }
+  ]
+}

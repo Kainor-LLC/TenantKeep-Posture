@@ -127,7 +127,7 @@
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
-        "cmmc": "SC.L1-3.13.1",
+        "cmmc": "SC.L2-3.13.1",
         "cisa-scuba": ""
       },
       "references": {
@@ -221,7 +221,7 @@
       ],
       "pass": "facts.avPolicyAssigned && facts.avRealTime && facts.avCloudProtection && facts.avPua && facts.avSampleSubmission && facts.avScheduledScan",
       "affected": "facts.avGaps",
-      "remediation": "Assign an endpoint security antivirus policy for Windows, managed through Defender for Endpoint, that turns on real-time and cloud-delivered protection, blocks potentially unwanted apps, sends samples automatically and schedules a scan. The same settings in a security baseline or a plain settings catalog policy alone do not count.",
+      "remediation": "Assign an endpoint security antivirus policy for Windows, managed through Defender for Endpoint, that turns on real-time and cloud-delivered protection, blocks potentially unwanted apps, sends samples automatically and schedules a scan. The same settings in a security baseline or a plain settings catalog policy alone do not count. Correct every other assigned policy that sets one of these differently, or take the setting out there.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -230,24 +230,17 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "Defender's defaults are good; a policy makes them stick and makes them auditable. Cloud protection is where the detection logic actually lives, so a device with it off is running last year's engine.",
+      "narrative": "Defender's defaults are good; a policy makes them stick and makes them auditable. Cloud protection is where the detection logic actually lives, so a device with it off is running last year's engine. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
         "secureScore": [
           "scid_2013",
           "scid_2016"
-        ],
-        "maester": [
-          "MT.1150",
-          "MT.1153",
-          "MT.1158",
-          "MT.1164",
-          "MT.1171"
         ],
         "zeroTrust": [
           "24575"
@@ -295,7 +288,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "attack": [
@@ -327,7 +320,8 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.networkProtectionBlock",
-      "remediation": "Set network protection to block in the antivirus or attack surface reduction policy.",
+      "affected": "facts.networkProtectionGaps",
+      "remediation": "Set network protection to block in the antivirus or attack surface reduction policy. Correct every other assigned policy that sets one of these differently, or take the setting out there.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -336,7 +330,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/network-protection",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/attackSurfaceReduction",
-      "narrative": "Network protection blocks outbound connections to known malicious hosts from any process, not only the browser. In audit mode it reports and lets the traffic through.",
+      "narrative": "Network protection blocks outbound connections to known malicious hosts from any process, not only the browser. In audit mode it reports and lets the traffic through. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.23",
@@ -346,9 +340,6 @@
       "references": {
         "secureScore": [
           "scid_96"
-        ],
-        "maester": [
-          "MT.1165"
         ]
       },
       "attack": [
@@ -400,7 +391,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -457,7 +448,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "attack": [
@@ -500,7 +491,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -551,7 +542,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "attack": [
@@ -689,7 +680,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "references": {
@@ -858,15 +849,14 @@
     {
       "id": "EP-018",
       "domain": "endpoint",
-      "title": "Mobile: app protection assigned, jailbroken and rooted devices blocked",
+      "title": "iOS: app protection assigned, jailbroken devices blocked",
       "severityDefault": "High",
       "license": [
         "Intune"
       ],
       "applicableWhen": {
         "platforms": [
-          "iOS",
-          "android"
+          "iOS"
         ]
       },
       "coveredBy": [
@@ -877,18 +867,18 @@
         "09-intune-app-protection-policies.json",
         "09-intune-compliance-policy-settings.json"
       ],
-      "pass": "facts.mobileAppProtection && facts.mobileJailbreakBlocked",
-      "affected": "facts.mobilePlatformsWithoutJailbreakDetection",
-      "remediation": "Assign an app protection policy for each mobile platform in scope and a compliance policy that blocks jailbroken or rooted devices.",
+      "pass": "facts.appProtectionIos && facts.iosJailbreakBlocked",
+      "affected": "facts.iosProtectionGaps",
+      "remediation": "Assign an app protection policy for iOS and a compliance policy for iOS that blocks jailbroken devices.",
       "effort": "M",
       "category": "fix",
       "userImpact": {
         "level": "medium",
-        "text": "Users on jailbroken or rooted phones lose access, and work apps on phones get copy and save restrictions."
+        "text": "Users on jailbroken iPhones and iPads lose access, and work apps on them get copy and save restrictions."
       },
       "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
-      "narrative": "App protection is what keeps company data inside managed apps on a phone the company does not own. Jailbreak detection is the compliance signal Conditional Access needs for the corporate ones. The check applies whenever a mobile platform is in scope, whatever the stated BYOD stance: phones reach mail either way.",
+      "narrative": "App protection is what keeps company data inside managed apps on a phone the company does not own. Jailbreak detection is the compliance signal Conditional Access needs for the corporate ones. The check applies when the profile names iOS, whatever the stated BYOD stance: phones reach mail either way. Android is EP-046.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.1",
@@ -897,8 +887,7 @@
       },
       "references": {
         "zeroTrust": [
-          "24548",
-          "24549"
+          "24548"
         ]
       }
     },
@@ -955,7 +944,7 @@
     {
       "id": "EP-020",
       "domain": "endpoint",
-      "title": "Defender sensors healthy: none inactive or impaired over 7 days",
+      "title": "Defender sensors healthy: none inactive, impaired or sending no data",
       "severityDefault": "High",
       "license": [
         "MDE1",
@@ -976,7 +965,7 @@
       ],
       "pass": "facts.mdeSensorUnhealthy == 0",
       "affected": "facts.mdeSensorUnhealthy",
-      "remediation": "Investigate each listed device: inactive usually means retired without offboarding, impaired means a proxy or firewall blocking the sensor.",
+      "remediation": "Investigate each listed device: impaired usually means a proxy or firewall blocking the sensor, no sensor data a sensor that stopped, and inactive a device that stopped reporting.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -985,7 +974,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/fix-unhealthy-sensors",
       "deepLink": "https://security.microsoft.com/machines?tab=health",
-      "narrative": "An onboarded device whose sensor is silent is unprotected and still counts as covered in every dashboard. Seven days is Microsoft's own inactive threshold.",
+      "narrative": "An onboarded device whose sensor cannot report is unprotected and still counts as covered in every dashboard. Judged on the devices Defender heard from in the last seven days, by the state it gives their sensor. A device silent for longer is not in that list: EP-019 finds it when Intune manages it, and the device inventory in the Defender portal shows the rest. No onboarded device is no answer.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -1035,11 +1024,11 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/microsoft-defender-antivirus-compatibility",
       "deepLink": "https://security.microsoft.com/machines",
-      "narrative": "Passive mode means another product is the antivirus and Defender only observes. Disabled means nothing is. Both are invisible in policy state, which says the antivirus settings are configured. Judged on the devices that reported their antivirus state to Defender in the last seven days.",
+      "narrative": "Passive mode means another product is the antivirus and Defender only observes. Disabled means nothing is. Both are invisible in policy state, which says the antivirus settings are configured. Judged on the devices that reported their antivirus state to Defender in the last seven days. A device that reported no mode is not known to be active, so unless another is found inactive the check then has no answer.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1085,7 +1074,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1149,7 +1138,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1192,11 +1181,11 @@
       },
       "learn": "https://learn.microsoft.com/defender-vulnerability-management/tvm-weaknesses",
       "deepLink": "https://security.microsoft.com/vulnerabilities",
-      "narrative": "Critical means a working exploit path. Thirty days after publication is past any reasonable patch cycle. Defender Vulnerability Management counts them per device; the summary counts distinct CVEs and devices.",
+      "narrative": "Critical is the highest severity score, a measure of the harm if a vulnerability is exploited. Thirty days after publication is past any reasonable patch cycle. Defender Vulnerability Management counts them per device; the summary counts distinct CVEs and devices. With no device assessed there is no answer.",
       "frameworks": {
         "nist-csf-2": "ID.RA-01",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "attack": [
@@ -1268,6 +1257,7 @@
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
         "Set Allow Archive Scanning, Allow Email Scanning, Allow Script Scanning, Allow Full Scan Removable Drive Scanning and Allow Scanning Network Files to Allowed.",
+        "Set the same in every other assigned policy that sets it differently, or take the setting out there.",
         "Assign the policy to all Windows devices."
       ],
       "effort": "S",
@@ -1278,21 +1268,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "Malware arrives zipped, attached to mail, as a script, on a USB stick or from a file share. Each of these is a separate switch in Defender Antivirus, and two of them, mail and removable drives, are off until a policy turns them on. The others are on by default, which a local administrator can change unless a policy sets them. The scans listed are set by no assigned policy.",
+      "narrative": "Malware arrives zipped, attached to mail, as a script, on a USB stick or from a file share. Each of these is a separate switch in Defender Antivirus, and two of them, mail and removable drives, are off until a policy turns them on. The others are on by default, which a local administrator can change unless a policy sets them. The scans listed are set by no assigned policy, or turned off by the one named. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1148",
-          "MT.1151",
-          "MT.1152",
-          "MT.1154",
-          "MT.1156"
-        ]
       },
       "attack": [
         "T1204.002"
@@ -1321,10 +1302,12 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.avBehaviorMonitoring && facts.avBothDirections",
+      "affected": "facts.avWatchGaps",
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
         "Set Allow Behavior Monitoring to Allowed.",
         "Set Real Time Scan Direction to Monitor all files (bi-directional).",
+        "Set the same in every other assigned policy that sets it differently, or take the setting out there.",
         "Assign the policy to all Windows devices."
       ],
       "effort": "S",
@@ -1335,18 +1318,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "Behaviour monitoring is what catches malware no signature knows: it watches what a process does and stops it when the pattern is ransomware or credential theft. Scanning in both directions catches a file as it arrives and as it leaves. Both are on by default, and a policy that sets them is what keeps them on when someone with local administrator rights would rather they were not.",
+      "narrative": "Behaviour monitoring is what catches malware no signature knows: it watches what a process does and stops it when the pattern is ransomware or credential theft. Scanning in both directions catches a file as it arrives and as it leaves. Both are on by default, and a policy that sets them is what keeps them on when someone with local administrator rights would rather they were not. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1149",
-          "MT.1167"
-        ]
       },
       "attack": [
         "T1204.002"
@@ -1377,10 +1354,12 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.avCloudBlockHigh && facts.avCloudTimeoutSeconds >= thresholds.minCloudTimeoutSeconds",
+      "affected": "facts.avCloudGaps",
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
         "Set Cloud Block Level to High, or High Plus if your pilot shows few false positives.",
         "Set Cloud Extended Timeout to 50 seconds, the most it allows.",
+        "Set the same in every other assigned policy that sets it differently, or take the setting out there.",
         "Assign the policy to all Windows devices."
       ],
       "effort": "S",
@@ -1391,18 +1370,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "Most new malware is seen for the first time on somebody's device. At the default level Defender lets an unknown file run after ten seconds unless the cloud already has a verdict. High blocks more of what looks suspicious, and the extended timeout gives the cloud time to detonate the file before it runs. Together they are what stops the first copy.",
+      "narrative": "Most new malware is seen for the first time on somebody's device. At the default level Defender lets an unknown file run after ten seconds unless the cloud already has a verdict. High blocks more of what looks suspicious, and the extended timeout gives the cloud time to detonate the file before it runs. Together they are what stops the first copy. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
         "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1161",
-          "MT.1162"
-        ]
       },
       "attack": [
         "T1204.002"
@@ -1433,10 +1406,12 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.avSignaturesBeforeScan && facts.avSignatureIntervalHours >= 1 && facts.avSignatureIntervalHours <= thresholds.maxSignatureIntervalHours",
+      "affected": "facts.avSignatureGaps",
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
         "Set Check For Signatures Before Running Scan to Enabled.",
         "Set Signature Update Interval to 4 hours or fewer.",
+        "Set the same in every other assigned policy that sets it differently, or take the setting out there.",
         "Assign the policy to all Windows devices."
       ],
       "effort": "S",
@@ -1447,18 +1422,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "Microsoft publishes new protection updates several times a day. A device that waits for the daily Windows Update check runs yesterday's knowledge against today's malware. An interval of a few hours, and a check before each scheduled scan, keep the fleet within hours of current.",
+      "narrative": "Microsoft publishes new protection updates several times a day. A device that waits for the daily Windows Update check runs yesterday's knowledge against today's malware. An interval of a few hours, and a check before each scheduled scan, keep the fleet within hours of current. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.4",
+        "cmmc": "SI.L2-3.14.4",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1160",
-          "MT.1163"
-        ]
       },
       "attack": [
         "T1204.002"
@@ -1509,11 +1478,6 @@
         "cmmc": "CM.L2-3.4.2",
         "cisa-scuba": ""
       },
-      "references": {
-        "maester": [
-          "MT.1166"
-        ]
-      },
       "attack": [
         "T1204.002"
       ]
@@ -1543,9 +1507,11 @@
         "09-intune-policy-settings.json"
       ],
       "pass": "facts.avQuarantineKeptForever || facts.avQuarantineDays >= thresholds.minQuarantineDays",
+      "affected": "facts.avQuarantineShort",
       "remediation": [
         "In Intune, Endpoint security, Antivirus, open your Microsoft Defender Antivirus policy for Windows, or create one.",
         "Set Days To Retain Cleaned Malware to 30 or more, or to 0 to keep quarantined files until someone removes them.",
+        "Set the same in every other assigned policy that sets it differently, or take the setting out there.",
         "Assign the policy to all Windows devices."
       ],
       "effort": "S",
@@ -1556,17 +1522,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
-      "narrative": "When an incident is investigated weeks later, the file Defender quarantined on day one is evidence: what it was, where it came from, what else it matches. The setting says how many days a quarantined file is kept, and zero keeps it until someone removes it. This check wants an assigned policy that sets it to the threshold or more, or to zero.",
+      "narrative": "When an incident is investigated weeks later, the file Defender quarantined on day one is evidence: what it was, where it came from, what else it matches. The setting says how many days a quarantined file is kept, and zero keeps it until someone removes it. This check wants an assigned policy that sets it to the threshold or more, or to zero. Every assigned policy is judged: one that turns a setting off, or sets it lower than this check asks, fails it for the devices it reaches, whatever another policy says. A policy that leaves the setting out does not.",
       "frameworks": {
         "nist-csf-2": "RS.AN-03",
         "iso27001": "A.5.28",
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1168"
-        ]
       },
       "attack": [
         "T1204.002"
@@ -1659,7 +1620,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "references": {
@@ -1715,7 +1676,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "references": {
@@ -1766,7 +1727,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-05",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -2060,7 +2021,7 @@
       "frameworks": {
         "nist-csf-2": "ID.RA-01",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "references": {
@@ -2161,6 +2122,51 @@
       "references": {
         "maester": [
           "MT.1085"
+        ]
+      }
+    },
+    {
+      "id": "EP-046",
+      "domain": "endpoint",
+      "title": "Android: app protection assigned, rooted devices blocked",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-policies.json",
+        "09-intune-compliance-policy-settings.json"
+      ],
+      "pass": "facts.appProtectionAndroid && facts.androidRootBlocked",
+      "affected": "facts.androidProtectionGaps",
+      "remediation": "Assign an app protection policy for Android and a compliance policy for Android that blocks rooted devices.",
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Users on rooted Android phones lose access, and work apps on them get copy and save restrictions."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "App protection is what keeps company data inside managed apps on a phone the company does not own. Root detection is the compliance signal Conditional Access needs for the corporate ones. The check applies when the profile names Android, whatever the stated BYOD stance: phones reach mail either way. iOS is EP-018.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24549"
         ]
       }
     }

@@ -1,0 +1,33 @@
+{
+  "item": "MT.1008",
+  "breaks": "The only policies that require MFA for Azure management ask for it at a high sign-in risk, which is not every sign-in.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-002"
+        },
+        "conditions",
+        "signInRiskLevels"
+      ],
+      "set": [
+        "high"
+      ],
+      "add": true
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-901"
+        },
+        "conditions",
+        "signInRiskLevels"
+      ],
+      "set": [
+        "high"
+      ]
+    }
+  ]
+}

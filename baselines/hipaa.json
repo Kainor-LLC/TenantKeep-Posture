@@ -1,6 +1,6 @@
 {
   "name": "hipaa",
-  "description": "HIPAA Security Rule safeguards, reached through the HHS crosswalk from the Security Rule to NIST CSF subcategories (confirm a row in HHS's own table before citing it): every check that maps to a CSF 2.0 subcategory listed below, with the technical safeguards lifted to High.",
+  "description": "HIPAA Security Rule safeguards, reached through the HHS crosswalk from the Security Rule to NIST CSF subcategories (confirm a row in HHS's own table before citing it): every check that maps to a CSF 2.0 subcategory listed below, at the severity it has in the catalog: the rule does not rank its safeguards.",
   "checks": [
     "framework:nist-csf-2"
   ],

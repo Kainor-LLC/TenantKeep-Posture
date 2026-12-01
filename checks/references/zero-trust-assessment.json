@@ -436,7 +436,7 @@
     },
     "21797": {
       "reason": "planned",
-      "note": "CA-004 under the standard baseline counts a user risk policy at any level that asks for multifactor authentication. Microsoft's test asks for an enabled policy on high user risk that blocks, or asks for a password change where no passwordless method is on."
+      "note": "CA-004 under the standard baseline counts a policy for all users and all resources on high user risk that asks for multifactor authentication, risk remediation or a password change, or blocks. Microsoft's test asks for an enabled policy on high user risk that blocks, or asks for a password change where no passwordless method is on."
     },
     "21798": {
       "reason": "outOfScope",
@@ -488,11 +488,11 @@
     },
     "21824": {
       "reason": "planned",
-      "note": "CA-025 passes one enabled policy that holds guests to a sign-in within a day. Microsoft's test reads only the policies that name guests by kind (includeGuestsOrExternalUsers), enabled or report-only and terms of use policies apart, and fails when there is none or when any of them sets no sign-in frequency within a day: it fails a guest MFA policy beside a guest session policy, and a session limit set for all users. Covering it means failing those tenants, which is the publisher's decision."
+      "note": "CA-025 passes when enabled policies on all resources hold every kind of guest to a sign-in within a day. Microsoft's test reads only the policies that name guests by kind (includeGuestsOrExternalUsers), enabled or report-only and terms of use policies apart, and fails when there is none or when any of them sets no sign-in frequency within a day: it fails a guest MFA policy beside a guest session policy, and a session limit set for all users. Covering it means failing those tenants, which is the publisher's decision."
     },
     "21825": {
       "reason": "planned",
-      "note": "CA-009 passes one policy for administrator roles with a sign-in frequency and no persistent browser. Microsoft's test asks, for each role Entra marks as privileged, an enabled policy that includes the role with a sign-in frequency of four hours or less (24 hours without Entra ID P2). The privileged roles are now read (04-role-privilege.json, isPrivileged); it now needs only a check on that file with policies.json."
+      "note": "CA-009 asks, for each of the fourteen administrator roles CA-003 lists, a sign-in frequency of a day at most and no persistent browser. Microsoft's test asks, for each role Entra marks as privileged, an enabled policy that includes the role with a sign-in frequency of four hours or less (24 hours without Entra ID P2). The privileged roles are now read (04-role-privilege.json, isPrivileged); it now needs only a check on that file with policies.json."
     },
     "21830": {
       "reason": "planned",
@@ -516,7 +516,7 @@
     },
     "21835": {
       "reason": "planned",
-      "note": "ID-005 judges that break-glass accounts exist, are cloud-only and enabled. Microsoft's test asks for at least two permanent cloud-only Global Administrators whose methods, the password aside, are passkeys or certificates only, read from each user's own methods, and left out of every enabled Conditional Access policy. CA-012 advises protecting these accounts with a policy of their own that asks for a phishing-resistant method, which Microsoft's test fails, and the registration report collected (05-auth-registration-admins.json) is not known to list every method that read does (verify): the choice is the publisher's."
+      "note": "ID-005 asks for at least two cloud-only, enabled, permanent Global Administrators with a passkey or certificate registered, and CA-012 judges that the accounts the profile names are left out of every enabled policy known to apply to them, as Microsoft's page asks. Microsoft's test also asks that their methods, the password aside, are passkeys or certificates only, read from each user's own methods. The registration report collected (05-auth-registration-admins.json) is not known to list every method that read does (verify)."
     },
     "21836": {
       "reason": "planned",
@@ -764,7 +764,7 @@
     },
     "25372": {
       "reason": "planned",
-      "note": "Microsoft's test compares the devices that use Global Secure Access with the managed devices. The device usage of the last seven days is already collected (gsa-03-settings.json); no check judges it yet."
+      "note": "Microsoft's test fails a tenant where under 70 percent of the joined device records use Global Secure Access, stale records and servers among them, or where there are no devices at all. Microsoft documents the usage report under NetworkAccessPolicy.Read.All, which the app does not hold, so the device count (gsa-03-settings.json) may be empty, and how far a rollout has come is not a setting that makes a tenant safer by itself."
     },
     "25375": {
       "reason": "outOfScope",
@@ -776,7 +776,7 @@
     },
     "25381": {
       "reason": "planned",
-      "note": "NET-001 asks that the Microsoft 365 traffic profile is on. Microsoft's test asks that every traffic forwarding profile, Microsoft 365, Private Access and Internet Access, is on."
+      "note": "NET-001, NET-002 and NET-003 each judge one traffic profile, where the licence for it is held. Microsoft's test fails any tenant with one of the three off, so it fails a tenant that licensed Internet Access alone for having no Private Access profile on."
     },
     "25383": {
       "reason": "planned",
@@ -800,31 +800,31 @@
     },
     "25394": {
       "reason": "planned",
-      "note": "NET-021 leaves out a Private Access application that is turned off. Microsoft's test judges the Quick Access application whether it is on or not, so a Quick Access application that is off with no strong authentication policy fails it and passes NET-021."
+      "note": "NET-021 gives no answer for an application that only a policy with an attribute filter reaches, where Microsoft's test fails it: whether the filter takes the application in is not in the evidence, and Microsoft documents such a filter for Private Access. Microsoft's test also judges a Quick Access application that is off, and Microsoft's deployment guide ends with turning Quick Access off."
     },
     "25395": {
       "reason": "planned",
-      "note": "NET-003 asks that the Private Access profile is on. Microsoft's test asks that per-app Private Access applications have narrow network segments and custom security attributes."
+      "note": "NET-029 asks for narrow addresses and ports. Microsoft's test fails the dynamic ports 49152-65535 unless the application's name says Active Directory, Domain Controller or AD DS, and Microsoft's page on single sign-on with Private Access lists those ports for publishing domain controllers under any name, so NET-029 leaves them out where the application publishes Kerberos and LDAP to the same host."
     },
     "25396": {
       "reason": "planned",
-      "note": "NET-021 judges the Private Access applications that are on. Microsoft's test judges every Private Access and Quick Access application, one that is turned off included."
+      "note": "NET-021 gives no answer for an application that only a policy with an attribute filter reaches, where Microsoft's test fails one with no custom security attribute: the attributes are not in the evidence. Microsoft's test also judges an application that is turned off, which NET-021 leaves out."
     },
     "25398": {
       "reason": "planned",
-      "note": "Microsoft's test asks for a phishing-resistant authentication strength on domain controller access through Private Access. The policies and authentication strengths are collected (policies.json, auth-strengths.json); the applications that publish domain controllers are not told apart."
+      "note": "NET-030 asks for phishing-resistant sign-in before Remote Desktop to a domain controller. Microsoft's test counts only policies that use the built-in strength, so it fails a tenant whose custom strength allows passkeys alone, which NET-030 passes."
     },
     "25399": {
       "reason": "planned",
-      "note": "Microsoft's test reads the private DNS settings of the Quick Access application, which no collector reads."
+      "note": "Microsoft's test fails a tenant with no Quick Access application, and one whose applications are published by full name or address and need no private DNS. Private DNS is a way to resolve names, not a setting that makes a tenant safer by itself."
     },
     "25400": {
       "reason": "planned",
-      "note": "Microsoft's test reads the private DNS settings of the Quick Access application, which no collector reads."
+      "note": "Microsoft's test fails a tenant that publishes neither a DNS suffix nor port 53, and one with no Private Access application. Applications published by full name or address need neither, so a tenant could be failed for nothing."
     },
     "25403": {
       "reason": "planned",
-      "note": "Microsoft's test reads the Private Access sensors, which no collector reads."
+      "note": "Microsoft's test reads the Private Access sensors, which Microsoft Graph lists only with OnPremisesPublishingProfiles.ReadWrite.All, a write permission the app does not ask for."
     },
     "25419": {
       "reason": "planned",
@@ -840,15 +840,15 @@
     },
     "25480": {
       "reason": "planned",
-      "note": "NET-020 leaves out a Private Access application that is turned off. Microsoft's test judges the Quick Access application whether it is on or not, so a Quick Access application that is off, asks for assignment and has nobody assigned fails it and passes NET-020."
+      "note": "NET-020 leaves out a Private Access application that is turned off. Microsoft's test judges the Quick Access application whether it is on or not, so one that is off, asks for assignment and has nobody assigned fails it. Microsoft's deployment guide for Private Access ends with disabling Quick Access, so that is where the guide leads."
     },
     "25481": {
       "reason": "planned",
-      "note": "NET-020 reads whether each application is assigned, and leaves out one that is off. Microsoft's test fails every Private Access application with no assignment, one that does not ask for assignment or is off included."
+      "note": "NET-020 leaves out a Private Access application that is turned off, where Microsoft's test fails every one with no assignment, a Quick Access application that is off included. Microsoft's deployment guide for Private Access ends with disabling Quick Access, so that is where the guide leads."
     },
     "25533": {
       "reason": "planned",
-      "note": "AZ-038 judges the public IP addresses attached to something. Microsoft's test judges every public IP address, an unattached one included, and fails one whose protection it cannot work out."
+      "note": "AZ-038 judges the public IP addresses attached to something whose network can be worked out. Microsoft's test also fails an address attached to nothing, which counts in the address of a Standard NAT gateway, where Azure offers no DDoS protection (its NAT gateway page, 2026-11-02), and an address whose network it cannot work out. A check that fails with it would fail a setup that cannot be fixed, or one nobody knows to be wrong."
     },
     "25535": {
       "reason": "noReadApi",
@@ -856,11 +856,11 @@
     },
     "25541": {
       "reason": "planned",
-      "note": "AZ-033 judges the Application Gateway WAF policies attached to a gateway. Microsoft's test asks every Application Gateway WAF policy, an unattached one included, to be on and in Prevention mode."
+      "note": "Microsoft's test asks every Application Gateway WAF policy to be on and in Prevention mode, attached to something or not. AZ-033 asks it of the policies in use and AZ-056 of those attached to nothing (one on an Application Gateway for Containers is in neither), so neither check fails every tenant that fails the test, which is what naming this test on a check means."
     },
     "25543": {
       "reason": "planned",
-      "note": "AZ-035 judges the Front Door WAF policies attached to Front Door. Microsoft's test asks every Front Door WAF policy, an unattached one included, to be on and in Prevention mode."
+      "note": "Microsoft's test asks every Front Door WAF policy to be on and in Prevention mode, attached to something or not. AZ-035 asks it of the policies in use and AZ-056 of those attached to nothing, so every tenant that fails the test fails one of the two, but neither check fails every one of them, which is what naming this test on a check means."
     },
     "25550": {
       "reason": "planned",
@@ -868,19 +868,11 @@
     },
     "26883": {
       "reason": "planned",
-      "note": "AZ-035 has no answer for a Standard tier policy, which cannot run the default rule set, when nothing else is wrong. Microsoft's test asks every attached policy for it, so a Standard policy without it fails the test and has no answer in AZ-035."
-    },
-    "26885": {
-      "reason": "planned",
-      "note": "Microsoft's test asks that DDoS-protected public IPs send their metrics to a destination. The collector reads their diagnostic settings for AZ-037 and keeps whether logs are sent (az-20-network-diagnostics.json), not whether metrics are."
+      "note": "AZ-035 asks an attached Front Door policy for the default rule set. Microsoft's test also fails a policy whose default rule set has rule overrides and none of the listed rules is turned on, whatever the rules it does not list do. A policy tuned by turning off one noisy rule fails it, so a check that fails with it would fail a sound setup."
     },
     "26886": {
       "reason": "planned",
-      "note": "AZ-037 asks that a DDoS-protected address sends a log category to a destination. Microsoft's test asks for all three DDoS categories."
-    },
-    "26889": {
-      "reason": "planned",
-      "note": "AZ-037 asks that a Front Door profile sends a log category to a destination. Microsoft's test asks for the access, web application firewall and health probe logs."
+      "note": "Microsoft's test asks one diagnostic setting for all three DDoS log categories, DDoSMitigationReports included, which Microsoft retires from August to September 2026 (its DDoS log page, 2026-07-10). A check that fails with it would fail an address that sends the two that are left. AZ-037 asks for those two."
     },
     "27003": {
       "reason": "outOfScope",
@@ -888,19 +880,7 @@
     },
     "27004": {
       "reason": "planned",
-      "note": "Microsoft's test compares the custom TLS bypass rules with the system ones. The TLS inspection policies are collected as counts (gsa-06-tls-inspection.json), not rule by rule."
-    },
-    "27019": {
-      "reason": "planned",
-      "note": "AZ-036 asks for a JavaScript challenge rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-035 judges."
-    },
-    "27020": {
-      "reason": "planned",
-      "note": "AZ-036 asks for a CAPTCHA rule. Microsoft's test also asks that the policy is on and in Prevention mode, which AZ-035 judges."
-    },
-    "27024": {
-      "reason": "planned",
-      "note": "AZ-036 does not ask a Front Door policy for the HTTP DDoS rule set, which Microsoft's pages, read 2026-11-24, give to Application Gateway only. Microsoft's test asks an attached Premium Front Door policy for it (verify)."
+      "note": "Microsoft's test compares the custom TLS bypass rules with a list of system destinations it carries. A rule that repeats one bypasses nothing that was not bypassed already, so finding it makes a tenant no safer, and Microsoft Graph does not give the list. NET-011 asks that bypass rules are reviewed."
     },
     "35001": {
       "reason": "planned",
@@ -912,7 +892,7 @@
     },
     "35009": {
       "reason": "planned",
-      "note": "Microsoft's test reads the Purview policy configuration for co-authoring of encrypted files, which no collector reads."
+      "note": "Microsoft's test fails a tenant where co-authoring of encrypted files is off (Get-PolicyConfig, EnableLabelCoauth), which no collector reads. Microsoft's page (read 2026-12-01) says not to turn it on where any tool reads or writes labels at the old location, that turning it off again can lose labels, and that it is for editing together. No check can tell which tenants those are."
     },
     "35010": {
       "reason": "planned",
@@ -948,39 +928,27 @@
     },
     "35032": {
       "reason": "planned",
-      "note": "Microsoft's test asks DLP rules for Adaptive Protection. The DLP rules are already collected (pv-02-dlp-rules.json); no check judges this yet."
+      "note": "Microsoft's test looks for the insider risk condition in the advanced rule text of any DLP rule, so a rule made with the condition as a setting of its own fails it (verify). PV-024 judges what both hold (pv-02-dlp-rules.json) and passes that tenant."
     },
     "35033": {
       "reason": "planned",
-      "note": "Microsoft's test reads the custom sensitive information types, which no collector reads."
+      "note": "Microsoft's test fails a tenant with no sensitive information type of its own (Get-DlpSensitiveInformationType), which no collector reads. Microsoft's page (read 2026-12-01) says to make one if the built-in types do not meet the need, so a tenant whose data they cover would fail for nothing."
     },
     "35034": {
       "reason": "planned",
-      "note": "Microsoft's test reads the Exact Data Match schemas, which no collector reads."
+      "note": "Microsoft's test fails a tenant with no Exact Data Match schema (Get-DlpEdmSchema), which no collector reads. It needs a table of exact values to look for, kept up to date, so a tenant without one would fail for nothing."
     },
     "35035": {
       "reason": "planned",
-      "note": "Microsoft's test asks for named entity information types in DLP and auto-labeling rules. The auto-labeling rules and the list of information types are not collected."
+      "note": "Microsoft's test asks for a named entity information type (names, addresses, medical terms) in an advanced DLP or auto-labeling rule. The auto-labeling rules and the list of information types are not collected. A tenant that looks for other data would fail for nothing, and the test does not read a rule made in the ordinary editor."
     },
     "35036": {
       "reason": "planned",
-      "note": "Microsoft's test asks for trainable classifiers in DLP and auto-labeling rules. The auto-labeling rules are not collected."
-    },
-    "35038": {
-      "reason": "planned",
-      "note": "PV-007 asks for an Insider Risk Management policy that is on. Microsoft's test asks for one with Adaptive Protection turned on."
-    },
-    "35039": {
-      "reason": "planned",
-      "note": "Microsoft's test reads communication compliance rules, which no collector reads."
+      "note": "Microsoft's test asks for a trainable classifier in an advanced DLP or auto-labeling rule. The auto-labeling rules are not collected. Microsoft's page (read 2026-12-01) offers classifiers for content that patterns cannot find, so a tenant whose data patterns find would fail for nothing."
     },
     "35040": {
       "reason": "planned",
-      "note": "Microsoft's test reads communication compliance rules, which no collector reads."
-    },
-    "35041": {
-      "reason": "planned",
-      "note": "Microsoft's test asks for a browser DLP policy for AI apps in Edge. The DLP policies and rules are already collected (pv-02-dlp-policies.json, pv-02-dlp-rules.json); no check judges this yet."
+      "note": "Microsoft's test asks for a collection policy for AI apps (Get-FeatureConfiguration), which no collector reads, and communication compliance rules that read AI apps beyond Copilot."
     },
     "41004": {
       "reason": "planned",
@@ -1128,7 +1096,7 @@
     },
     "51014": {
       "reason": "planned",
-      "note": "EP-018 asks for compliance policies that block jailbroken and rooted devices. Microsoft's test asks app protection policies to require a compliant device on iOS and device attestation on Android, with an action that blocks or wipes."
+      "note": "EP-018 and EP-046 ask for compliance policies that block jailbroken and rooted devices. Microsoft's test asks app protection policies to require a compliant device on iOS and device attestation on Android, with an action that blocks or wipes."
     },
     "51015": {
       "reason": "planned",

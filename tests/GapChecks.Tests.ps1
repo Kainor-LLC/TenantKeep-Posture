@@ -36,7 +36,7 @@ Describe 'Gap checks from existing evidence' {
 
     It 'reads personal enrollment against the BYOD stance, and the no-policy compliance default' {
         $d = Join-Path $script:Root 'dev'
-        & $script:Write $d '09-intune-enrollment-restrictions' @(@{ Type = 'deviceEnrollmentPlatformRestrictionsConfiguration'; Assignments = 1; windowsPersonalBlocked = $true; iosPersonalBlocked = $true; androidPersonalBlocked = $false; macOSPersonalBlocked = $false })
+        & $script:Write $d '09-intune-enrollment-restrictions' @(@{ Type = 'deviceEnrollmentPlatformRestrictionsConfiguration'; Assignments = 1; windowsPersonalBlocked = $true; iosPersonalBlocked = $true; androidPlatformBlocked = $false; androidPersonalBlocked = $false; androidForWorkPlatformBlocked = $false; androidForWorkPersonalBlocked = $true; macOSPersonalBlocked = $false })
         & $script:Write $d '09-intune-settings' @{ SecureByDefault = $true }
         $mam = & $script:Checks $d 'devices' '{ "version": 1, "byod": "mam", "platforms": ["windows", "iOS", "android"] }'
         $mam['DEV-016'].affected.name | Should -Be @('android') -Because 'macOS is not in the profile''s platforms'

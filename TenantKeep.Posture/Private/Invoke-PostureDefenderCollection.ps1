@@ -145,7 +145,11 @@ function Invoke-PostureDefenderCollection {
     Invoke-PostureStep -Label 'Defender vulnerabilities' -Folder $Folder -Script {
         $summary = @(& $hunt 'DeviceTvmSoftwareVulnerabilities | where VulnerabilitySeverityLevel == "Critical" | join kind=inner (DeviceTvmSoftwareVulnerabilitiesKB | project CveId, PublishedDate, CvssScore) on CveId | summarize Devices = dcount(DeviceId), Cves = dcount(CveId), CvesOver30d = dcountif(CveId, PublishedDate < ago(30d)), DevicesOver30d = dcountif(DeviceId, PublishedDate < ago(30d))')
         $s = $(if ($summary.Count -gt 0) { $summary[0] } else { @{} })
-        & $saveOne ([ordered]@{ CriticalCves = [int](& $v $s 'Cves'); DevicesWithCriticalCves = [int](& $v $s 'Devices'); CriticalCvesOver30d = [int](& $v $s 'CvesOver30d'); DevicesWithCriticalCvesOver30d = [int](& $v $s 'DevicesOver30d') }) 'def-04-vulnerabilities-summary'
+        # How many devices Defender Vulnerability Management has an inventory of: no critical vulnerability on no
+        # device says nothing. A query that returned no row leaves its counts out.
+        $inventory = @(& $hunt 'DeviceTvmSoftwareInventory | summarize Devices = dcount(DeviceId)')
+        $i = $(if ($inventory.Count -gt 0) { $inventory[0] } else { @{} })
+        & $saveOne ([ordered]@{ CriticalCves = (& $given $s 'Cves'); DevicesWithCriticalCves = (& $given $s 'Devices'); CriticalCvesOver30d = (& $given $s 'CvesOver30d'); DevicesWithCriticalCvesOver30d = (& $given $s 'DevicesOver30d'); DevicesAssessed = (& $given $i 'Devices') }) 'def-04-vulnerabilities-summary'
         $top = @(& $hunt 'DeviceTvmSoftwareVulnerabilities | where VulnerabilitySeverityLevel == "Critical" | join kind=inner (DeviceTvmSoftwareVulnerabilitiesKB | project CveId, PublishedDate, CvssScore) on CveId | summarize Devices = dcount(DeviceId), SoftwareName = any(SoftwareName), SoftwareVendor = any(SoftwareVendor), CvssScore = any(CvssScore), PublishedDate = any(PublishedDate) by CveId | top 50 by Devices desc')
         & $save @($top | ForEach-Object { [ordered]@{ CveId = (& $v $_ 'CveId'); SoftwareName = (& $v $_ 'SoftwareName'); SoftwareVendor = (& $v $_ 'SoftwareVendor'); CvssScore = (& $v $_ 'CvssScore'); PublishedDate = (& $v $_ 'PublishedDate'); Devices = (& $v $_ 'Devices') } }) 'def-04-vulnerabilities-top' $true
     } | Out-Null

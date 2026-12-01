@@ -58,10 +58,10 @@ function Invoke-PostureAzureCollection {
     # read and written, the refusal is kept against the subscription, and the step is logged once with how many refused.
     $subErrors = @{}; $subFailures = @{}
     $eachSub = {
-        param([string] $What, [scriptblock] $Read)
-        $subFailures[$What] = @{ n = 0; first = $null }
+        param([string] $What, [scriptblock] $Read, [string[]] $Only = $subIds)
+        $subFailures[$What] = @{ n = 0; first = $null; of = @($Only).Count }
         $done = 0
-        foreach ($sub in $subIds) {
+        foreach ($sub in $Only) {
             try { & $Read $sub }
             catch {
                 $message = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
@@ -71,10 +71,10 @@ function Invoke-PostureAzureCollection {
                 $subErrors[$sub].Add("$($What): $message")
             }
             $done++
-            if ($script:PostureProgress -and $subIds.Count -gt 20 -and $done % 20 -eq 0) { $script:PostureProgress.label = "$($What): $done of $($subIds.Count) subscriptions"; Write-PostureProgress }
+            if ($script:PostureProgress -and @($Only).Count -gt 20 -and $done % 20 -eq 0) { $script:PostureProgress.label = "$($What): $done of $(@($Only).Count) subscriptions"; Write-PostureProgress }
         }
     }
-    $refusals = { param([string] $What) if ($subFailures[$What].n -gt 0) { throw "$What could not be read for $($subFailures[$What].n) of $($subIds.Count) subscriptions. The first: $($subFailures[$What].first)" } }
+    $refusals = { param([string] $What) if ($subFailures[$What].n -gt 0) { throw "$What could not be read for $($subFailures[$What].n) of $($subFailures[$What].of) subscriptions. The first: $($subFailures[$What].first)" } }
     Invoke-PostureStep -Label 'Azure management groups' -Folder $Folder -Script {
         $rows = & $q "resourcecontainers | where type == 'microsoft.management/managementgroups' | project name, displayName = tostring(properties.displayName), parent = tostring(properties.details.parent.name) | order by name asc"
         & $save @($rows | ForEach-Object { [ordered]@{ Name = (& $str $_.name); DisplayName = (& $str $_.displayName); Parent = (& $str $_.parent) } }) 'az-01-management-groups' $true
@@ -162,24 +162,46 @@ function Invoke-PostureAzureCollection {
     } | Out-Null
 
     # ---------- 5. IAM ----------
+    # Role names by role id, filled by the first step and read by both. A row for an assignment, from Resource Graph or from
+    # Resource Manager: the same properties under different envelopes.
+    $roleNames = @{}
+    $assignmentRow = {
+        param([string] $Id, [string] $PrincipalId, [string] $PrincipalType, [string] $RoleDefinitionId, [string] $Scope, [string] $CreatedOn, [string] $Condition)
+        $level = $(if ($Scope -eq '/') { 'root' } elseif ($Scope -match '^/providers/Microsoft\.Management/managementGroups/') { 'managementGroup' } elseif ($Scope -match '^/subscriptions/[^/]+/?$') { 'subscription' } elseif ($Scope -match '^/subscriptions/[^/]+/resourceGroups/[^/]+/?$') { 'resourceGroup' } else { 'resource' })
+        $subId = $(if ($Scope -match '^/subscriptions/([^/]+)') { $Matches[1] } else { $null })
+        $roleKey = ($RoleDefinitionId.ToLowerInvariant() -split '/')[-1]
+        [ordered]@{ Id = $Id; PrincipalId = $PrincipalId; PrincipalType = $PrincipalType; RoleName = $(if ($roleNames.ContainsKey($roleKey)) { $roleNames[$roleKey] } else { $roleKey }); RoleDefinitionId = $RoleDefinitionId; Scope = $Scope; ScopeLevel = $level; SubscriptionId = $subId; CreatedOn = $CreatedOn; Conditional = [bool]$Condition }
+    }
     Invoke-PostureStep -Label 'Azure role assignments' -Folder $Folder -Script {
         $defs = & $q "authorizationresources | where type == 'microsoft.authorization/roledefinitions' | project id, roleName = tostring(properties.roleName), roleType = tostring(properties.type), actions = properties.permissions[0].actions, dataActions = properties.permissions[0].dataActions | order by id asc"
-        $nameById = @{}
-        foreach ($d in $defs) { $nameById[([string]$d.id).ToLowerInvariant()] = [string]$d.roleName }
+        # By the id's last part: the same built-in role is /providers/... in one list and /subscriptions/.../providers/...
+        # in another, and only that part is the role's own id.
+        foreach ($d in $defs) { $roleNames[(([string]$d.id).ToLowerInvariant() -split '/')[-1]] = [string]$d.roleName }
         $custom = @($defs | Where-Object { [string]$_.roleType -eq 'CustomRole' } | ForEach-Object {
                 $acts = @(@($_.actions) | ForEach-Object { [string]$_ }); $data = @(@($_.dataActions) | ForEach-Object { [string]$_ })
                 [ordered]@{ Id = (& $str $_.id); RoleName = (& $str $_.roleName); Actions = $acts.Count; Wildcard = (($acts -contains '*') -or ($data -contains '*')) }
             })
         & $save $custom 'az-05-role-definitions-custom' $true
-        $rows = & $q "authorizationresources | where type == 'microsoft.authorization/roleassignments' | project id, principalId = tostring(properties.principalId), principalType = tostring(properties.principalType), roleDefinitionId = tostring(properties.roleDefinitionId), scope = tostring(properties.scope), createdOn = tostring(properties.createdOn) | order by id asc"
-        $flat = @($rows | ForEach-Object {
-                $scope = [string]$_.scope
-                $level = $(if ($scope -eq '/') { 'root' } elseif ($scope -match '^/providers/Microsoft\.Management/managementGroups/') { 'managementGroup' } elseif ($scope -match '^/subscriptions/[^/]+/?$') { 'subscription' } elseif ($scope -match '^/subscriptions/[^/]+/resourceGroups/[^/]+/?$') { 'resourceGroup' } else { 'resource' })
-                $subId = $(if ($scope -match '^/subscriptions/([^/]+)') { $Matches[1] } else { $null })
-                $roleKey = ([string]$_.roleDefinitionId).ToLowerInvariant()
-                [ordered]@{ Id = (& $str $_.id); PrincipalId = (& $str $_.principalId); PrincipalType = (& $str $_.principalType); RoleName = $(if ($nameById.ContainsKey($roleKey)) { $nameById[$roleKey] } else { ($roleKey -split '/')[-1] }); RoleDefinitionId = (& $str $_.roleDefinitionId); Scope = $scope; ScopeLevel = $level; SubscriptionId = $subId; CreatedOn = (& $str $_.createdOn) }
-            })
-        & $save $flat 'az-05-role-assignments' $true
+        $rows = & $q "authorizationresources | where type == 'microsoft.authorization/roleassignments' | project id, principalId = tostring(properties.principalId), principalType = tostring(properties.principalType), roleDefinitionId = tostring(properties.roleDefinitionId), scope = tostring(properties.scope), createdOn = tostring(properties.createdOn), condition = tostring(properties.condition) | order by id asc"
+        & $save @($rows | ForEach-Object { & $assignmentRow $_.id $_.principalId $_.principalType $_.roleDefinitionId $_.scope $_.createdOn (& $v $_ 'condition') }) 'az-05-role-assignments' $true
+    } | Out-Null
+    # The assignments above the subscriptions, at the root and at management groups, asked of Resource Manager. Resource
+    # Graph returns "assignments for the given scope and all child scopes" unless its authorization scope filter says
+    # otherwise, Search-AzGraph has no parameter for that filter, and what tenant scope then returns is not stated. With
+    # atScope() Resource Manager returns "all role assignments at or above the scope" (Role Assignments List For Scope,
+    # 2026-10-23), which Reader on one subscription is enough to read.
+    Invoke-PostureStep -Label 'Azure role assignments above the subscriptions' -Folder $Folder -DependsOn ($needsList + @{ 'Azure role assignments' = 'the role definitions were not read' }) -Script {
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $rows = & $eachSub 'Azure role assignments above the subscriptions' {
+            param($s)
+            foreach ($a in @(& $rest "/subscriptions/$s/providers/Microsoft.Authorization/roleAssignments?`$filter=atScope()&api-version=2022-04-01")) {
+                $row = & $assignmentRow (& $v $a 'id') (& $v $a 'properties.principalId') (& $v $a 'properties.principalType') (& $v $a 'properties.roleDefinitionId') (& $v $a 'properties.scope') (& $v $a 'properties.createdOn') (& $v $a 'properties.condition')
+                # By the assignment's own name: its id can carry the scope it was asked for.
+                if ($row.ScopeLevel -in 'root', 'managementGroup' -and $seen.Add(($row.Id -split '/')[-1])) { $row }
+            }
+        }
+        & $save @($rows) 'az-05-role-assignments-inherited' $true
+        & $refusals 'Azure role assignments above the subscriptions'
     } | Out-Null
     Invoke-PostureStep -Label 'Classic administrators' -Folder $Folder -DependsOn $needsList -Script {
         # The classic administrators resource type is gone on tenants that completed the 2024 retirement (confirmed 2026-10-15: 404 InvalidResourceType);
@@ -221,15 +243,25 @@ function Invoke-PostureAzureCollection {
         & $save @($byType | ForEach-Object { [ordered]@{ SubscriptionId = (& $str $_.subscriptionId); Type = (& $str $_.type); Count = [int]$_.Count } }) 'az-06-resources-by-type' $true
         $tags = @(& $q "resources | extend hasOwner = isnotempty(tags['owner']) or isnotempty(tags['Owner']), hasEnv = isnotempty(tags['environment']) or isnotempty(tags['Environment']) | summarize Total = count(), Tagged = countif(hasOwner and hasEnv)")
         $disks = @(& $q "resources | where type == 'microsoft.compute/disks' and tostring(properties.diskState) == 'Unattached' | summarize Count = count()")
-        $pips = @(& $q "resources | where type == 'microsoft.network/publicipaddresses' and isnull(properties.ipConfiguration) | summarize Count = count()")
+        $pips = @(& $q "resources | where type == 'microsoft.network/publicipaddresses' and isnull(properties.ipConfiguration) and isnull(properties.natGateway) | summarize Count = count()")
         $nics = @(& $q "resources | where type == 'microsoft.network/networkinterfaces' and isnull(properties.virtualMachine) and isnull(properties.privateEndpoint) | summarize Count = count()")
         $emptyRg = @(& $q "resourcecontainers | where type == 'microsoft.resources/subscriptions/resourcegroups' | project subscriptionId, resourceGroup = tolower(name) | join kind=leftouter (resources | summarize c = count() by subscriptionId, resourceGroup = tolower(resourceGroup)) on subscriptionId, resourceGroup | where isnull(c) | summarize Count = count()")
         $first = { param($r, [string] $n) $x = @($r | Select-Object -First 1); if ($x.Count -gt 0) { [int](& $v $x[0] $n) } else { 0 } }
         & $saveOne ([ordered]@{ Resources = (& $first $tags 'Total'); TaggedOwnerAndEnvironment = (& $first $tags 'Tagged'); UnattachedDisks = (& $first $disks 'Count'); UnusedPublicIps = (& $first $pips 'Count'); NicsWithoutVm = (& $first $nics 'Count'); EmptyResourceGroups = (& $first $emptyRg 'Count') }) 'az-06-resources-summary'
-        $locks = & $q "resources | where type == 'microsoft.authorization/locks' | project id, name, level = tostring(properties.level) | order by id asc"
-        & $save @($locks | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); Level = (& $str $_.level); LockedScope = (([string]$_.id) -replace '/providers/Microsoft\.Authorization/locks/.*$', '') } }) 'az-06-locks' $true
         $vaults = & $q "resources | where type in~ ('microsoft.keyvault/vaults', 'microsoft.recoveryservices/vaults') | project id, name, type, subscriptionId, resourceGroup | order by id asc"
         & $save @($vaults | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); Type = (& $str $_.type); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup) } }) 'az-06-vaults' $true
+    } | Out-Null
+
+    # The locks, of Resource Manager and not of Resource Graph, which lists no lock in any table (Azure Resource Graph table
+    # and resource type reference, 2026-11-10): asked there, every tenant had none. One list for each subscription holds
+    # the locks on it, its resource groups and its resources.
+    Invoke-PostureStep -Label 'Azure management locks' -Folder $Folder -DependsOn $needsList -Script {
+        $rows = & $eachSub 'Azure management locks' {
+            param($s)
+            foreach ($l in @(& $rest "/subscriptions/$s/providers/Microsoft.Authorization/locks?api-version=2016-09-01")) { [ordered]@{ Id = (& $given $l 'id' $asText); Name = (& $given $l 'name'); Level = (& $given $l 'properties.level'); LockedScope = (& $given $l 'id' { param($x) ([string]$x) -replace '(?i)/providers/Microsoft\.Authorization/locks/[^/]*$', '' }) } }
+        }
+        & $save @($rows) 'az-06-management-locks' $true
+        & $refusals 'Azure management locks'
     } | Out-Null
 
     # Azure AI accounts counted by subscription and kind, never a row per account: Defender for AI Services protects
@@ -245,8 +277,23 @@ function Invoke-PostureAzureCollection {
         & $save @($kv | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); RbacAuthorization = $_.rbac; PurgeProtection = $_.purge; SoftDelete = $_.softDelete; PublicNetworkAccess = (& $str $_.publicNetworkAccess); DefaultAction = (& $str $_.defaultAction) } }) 'az-07-keyvaults' $true
         $st = & $q "resources | where type == 'microsoft.storage/storageaccounts' | project id, name, subscriptionId, sharedKey = tobool(properties.allowSharedKeyAccess), blobPublic = tobool(properties.allowBlobPublicAccess), httpsOnly = tobool(properties.supportsHttpsTrafficOnly), minTls = tostring(properties.minimumTlsVersion), publicNetworkAccess = tostring(properties.publicNetworkAccess) | order by id asc"
         & $save @($st | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); AllowSharedKeyAccess = $_.sharedKey; AllowBlobPublicAccess = $_.blobPublic; HttpsOnly = $_.httpsOnly; MinimumTlsVersion = (& $str $_.minTls); PublicNetworkAccess = (& $str $_.publicNetworkAccess) } }) 'az-07-storage' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'Azure SQL servers' -Folder $Folder -Script {
         $sql = & $q "resources | where type == 'microsoft.sql/servers' | project id, name, subscriptionId, aadOnly = tobool(properties.administrators.azureADOnlyAuthentication), publicNetworkAccess = tostring(properties.publicNetworkAccess) | order by id asc"
-        & $save @($sql | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); EntraOnlyAuthentication = $_.aadOnly; PublicNetworkAccess = (& $str $_.publicNetworkAccess) } }) 'az-07-sql-servers' $true
+        # No value means no Entra administrator, or that Resource Graph does not carry the administrators (verify). Resource
+        # Manager settles it: asked to expand them, it lists the administrators of a server that has any (Servers - Get,
+        # 2026-10-23), so a server it returns without has none and signs people in with passwords (verify on a server without one).
+        $expanded = @{}
+        $null = & $eachSub 'Azure SQL servers' -Only @($sql | Where-Object { $null -eq $_.aadOnly } | ForEach-Object { [string]$_.subscriptionId } | Sort-Object -Unique) -Read {
+            param($s)
+            foreach ($server in @(& $rest "/subscriptions/$s/providers/Microsoft.Sql/servers?`$expand=administrators/activedirectory&api-version=2021-11-01")) {
+                $only = & $v $server 'properties.administrators.azureADOnlyAuthentication'
+                $has = $null -ne (& $v $server 'properties.administrators')
+                $expanded[([string](& $v $server 'id')).ToLowerInvariant()] = $(if ($null -ne $only) { $only } elseif ($has) { $null } else { $false })
+            }
+        }
+        & $save @($sql | ForEach-Object { [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); EntraOnlyAuthentication = $(if ($null -ne $_.aadOnly) { $_.aadOnly } else { $expanded[([string]$_.id).ToLowerInvariant()] }); PublicNetworkAccess = (& $str $_.publicNetworkAccess) } }) 'az-07-sql-servers' $true
+        & $refusals 'Azure SQL servers'
     } | Out-Null
 
     # ---------- 8. Entra Connect Health, 9. Entra diagnostic settings ----------
@@ -274,8 +321,9 @@ function Invoke-PostureAzureCollection {
 
     # ---------- 5b. Exposure, cost guard rails, backup vaults, Sentinel, Entra Domain Services ----------
     Invoke-PostureStep -Label 'Management ports open to the internet' -Folder $Folder -Script {
+        # A group holds up to 1,000 rules and mv-expand takes 128 unless told more (2,000 at most).
         # Inbound allow rules from anywhere on network security groups attached to something; ports judged here.
-        $rules = & $q "resources | where type =~ 'microsoft.network/networksecuritygroups' | where array_length(properties.networkInterfaces) > 0 or array_length(properties.subnets) > 0 | mv-expand rule = properties.securityRules | where tostring(rule.properties.direction) =~ 'Inbound' and tostring(rule.properties.access) =~ 'Allow' | extend src = tostring(rule.properties.sourceAddressPrefix), srcs = tostring(rule.properties.sourceAddressPrefixes) | where src in~ ('*', 'Internet', '0.0.0.0/0', 'Any') or srcs has '0.0.0.0/0' or srcs has 'Internet' | project nsg = name, subscriptionId, resourceGroup, rule = tostring(rule.name), port = tostring(rule.properties.destinationPortRange), ports = tostring(rule.properties.destinationPortRanges) | order by subscriptionId asc, resourceGroup asc, nsg asc, rule asc"
+        $rules = & $q "resources | where type =~ 'microsoft.network/networksecuritygroups' | where array_length(properties.networkInterfaces) > 0 or array_length(properties.subnets) > 0 | mv-expand rule = properties.securityRules limit 2000 | where tostring(rule.properties.direction) =~ 'Inbound' and tostring(rule.properties.access) =~ 'Allow' | extend src = tostring(rule.properties.sourceAddressPrefix), srcs = tostring(rule.properties.sourceAddressPrefixes) | where src in~ ('*', 'Internet', '0.0.0.0/0', '::/0', 'Any') or srcs has '0.0.0.0/0' or srcs contains '`"::/0`"' or srcs has 'Internet' | project nsg = name, subscriptionId, resourceGroup, rule = tostring(rule.name), port = tostring(rule.properties.destinationPortRange), ports = tostring(rule.properties.destinationPortRanges) | order by subscriptionId asc, resourceGroup asc, nsg asc, rule asc"
         $mgmt = @(22, 3389, 5985, 5986)
         $hits = foreach ($r in $rules) {
             $specs = @(@([string]$r.port) + @(([string]$r.ports) -replace '[\[\]"]', '' -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -420,6 +468,14 @@ function Invoke-PostureAzureCollection {
             }) 'az-22-sentinel-settings' $true
         & $saveOne $cut.Coverage 'az-22-sentinel-settings-summary'
     } | Out-Null
+    # The Front Door profiles a policy is attached to: each link is a security policy of a profile, whose id starts
+    # with the profile's. Unknown (null) when a link has no id.
+    $profilesOf = {
+        param($Links)
+        $ids = @(@($Links) | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'id') })
+        if (@($ids | Where-Object { -not $_ }).Count -gt 0) { return $null }
+        return , @($ids | ForEach-Object { ($_ -replace '(?i)/securitypolicies/[^/]*$', '').ToLowerInvariant() } | Sort-Object -Unique)
+    }
     Invoke-PostureStep -Label 'Network security policies' -Folder $Folder -Script {
         # Azure Firewall policies and the two kinds of web application firewall policy: what each does with what it
         # detects. Resource Graph gives the rule sets and custom rules as they are; what is kept is whether the ones
@@ -430,34 +486,35 @@ function Invoke-PostureAzureCollection {
             }) 'az-18-firewall-policies' $true
         $count = { param($Rules, [scriptblock] $Test) @(@($Rules) | Where-Object { $_ } | Where-Object $Test).Count }
         $has = { param($Sets, [string[]] $Kind) [bool]@(@($Sets) | Where-Object { $_ -and [string]$_.ruleSetType -in $Kind }).Count }
-        # How many rules of the HTTP DDoS rule set an override turns off. A rule with no override keeps its default,
-        # which is on. Unknown (null) when an override does not say whether its rule is on and the others do not turn
-        # off both rules the set has (500100 and 500110; verify). The property is state on
-        # Application Gateway and enabledState on Front Door (verify on a tenant that overrides one).
+        # How many of the two generally available rules of the HTTP DDoS rule set (500100 and 500110) an override turns
+        # off; Front Door's two geo rules are in preview and are not counted. A rule with no override keeps its default,
+        # which is on. Unknown (null) when an override does not say which rule it is for, or whether that rule is on, and
+        # the others do not turn off both. The property is state on Application Gateway and enabledState on Front Door
+        # (verify on a tenant that overrides one).
         $ddosOff = {
             param($Sets, [string] $Property)
-            $off = 0; $unsaid = $false
+            $off = @{}; $unsaid = $false
             foreach ($set in @(@($Sets) | Where-Object { $_ -and [string]$_.ruleSetType -eq 'Microsoft_HTTPDDoSRuleSet' })) {
                 foreach ($group in @(@(& $v $set 'ruleGroupOverrides') | Where-Object { $_ })) {
-                    foreach ($rule in @(@(& $v $group 'rules') | Where-Object { $_ })) { switch ([string](& $v $rule $Property)) { 'Disabled' { $off++ } '' { $unsaid = $true } } }
+                    foreach ($rule in @(@(& $v $group 'rules') | Where-Object { $_ })) {
+                        $ruleId = [string](& $v $rule 'ruleId'); $state = [string](& $v $rule $Property)
+                        if ($ruleId -and $ruleId -notin '500100', '500110') { continue }
+                        if (-not $state -or (-not $ruleId -and $state -eq 'Disabled')) { $unsaid = $true }
+                        elseif ($state -eq 'Disabled') { $off[$ruleId] = $true }
+                    }
                 }
             }
-            if ($unsaid -and $off -lt 2) { $null } else { $off }
+            if ($unsaid -and $off.get_Count() -lt 2) { $null } else { $off.get_Count() }
         }
-        # The Front Door profiles a policy is attached to: each link is a security policy of a profile, whose id starts
-        # with the profile's. Unknown (null) when a link has no id.
-        $profilesOf = {
-            param($Links)
-            $ids = @(@($Links) | Where-Object { $_ } | ForEach-Object { [string](& $v $_ 'id') })
-            if (@($ids | Where-Object { -not $_ }).Count -gt 0) { return $null }
-            return , @($ids | ForEach-Object { ($_ -replace '(?i)/securitypolicies/[^/]*$', '').ToLowerInvariant() } | Sort-Object -Unique)
-        }
-        $appGw = & $q "resources | where type =~ 'microsoft.network/applicationgatewaywebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, attached = coalesce(array_length(properties.applicationGateways), 0), state = tostring(properties.policySettings.state), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules | order by subscriptionId asc, resourceGroup asc, name asc"
+        # A policy on an Application Gateway for Containers is counted apart, so it is not taken for one on nothing.
+        # A policy is attached to a whole gateway, to one listener of it or to one path rule (verify that Azure lists a
+        # policy on a listener or a path rule there only).
+        $appGw = & $q "resources | where type =~ 'microsoft.network/applicationgatewaywebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, attached = coalesce(array_length(properties.applicationGateways), 0) + coalesce(array_length(properties.httpListeners), 0) + coalesce(array_length(properties.pathBasedRules), 0), containers = coalesce(array_length(properties.applicationGatewayForContainers), 0), state = tostring(properties.policySettings.state), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules | order by subscriptionId asc, resourceGroup asc, name asc"
         $frontDoor = & $q "resources | where type =~ 'microsoft.network/frontdoorwebapplicationfirewallpolicies' | project name, subscriptionId, resourceGroup, sku = tostring(sku.name), attached = coalesce(array_length(properties.frontendEndpointLinks), 0) + coalesce(array_length(properties.securityPolicyLinks), 0), state = tostring(properties.policySettings.enabledState), mode = tostring(properties.policySettings.mode), bodyCheck = tostring(properties.policySettings.requestBodyCheck), ruleSets = properties.managedRules.managedRuleSets, customRules = properties.customRules.rules, securityPolicies = properties.securityPolicyLinks | order by subscriptionId asc, resourceGroup asc, name asc"
         $waf = @(
             @($appGw | ForEach-Object {
                     [ordered]@{
-                        Kind = 'ApplicationGateway'; Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); Sku = ''; Attached = [int]$_.attached
+                        Kind = 'ApplicationGateway'; Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); Sku = ''; Attached = [int]$_.attached; AttachedForContainers = [int](& $v $_ 'containers')
                         State = (& $str $_.state); Mode = (& $str $_.mode); RequestBodyCheck = [bool]((& $str $_.bodyCheck) -match '(?i)^(true|enabled)$')
                         DefaultRuleSet = (& $has $_.ruleSets @('Microsoft_DefaultRuleSet', 'OWASP')); BotRuleSet = (& $has $_.ruleSets @('Microsoft_BotManagerRuleSet')); HttpDdosRuleSet = (& $has $_.ruleSets @('Microsoft_HTTPDDoSRuleSet'))
                         RateLimitRules = (& $count $_.customRules { [string]$_.ruleType -eq 'RateLimitRule' -and [string]$_.state -eq 'Enabled' }); ChallengeRules = (& $count $_.customRules { [string]$_.action -eq 'JSChallenge' -and [string]$_.state -eq 'Enabled' }); CaptchaRules = 0
@@ -466,7 +523,7 @@ function Invoke-PostureAzureCollection {
                 })
             @($frontDoor | ForEach-Object {
                     [ordered]@{
-                        Kind = 'FrontDoor'; Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); Sku = (& $str $_.sku); Attached = [int]$_.attached
+                        Kind = 'FrontDoor'; Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); Sku = (& $str $_.sku); Attached = [int]$_.attached; AttachedForContainers = 0
                         State = (& $str $_.state); Mode = (& $str $_.mode); RequestBodyCheck = [bool]((& $str $_.bodyCheck) -match '(?i)^(true|enabled)$')
                         DefaultRuleSet = (& $has $_.ruleSets @('Microsoft_DefaultRuleSet')); BotRuleSet = (& $has $_.ruleSets @('Microsoft_BotManagerRuleSet')); HttpDdosRuleSet = (& $has $_.ruleSets @('Microsoft_HTTPDDoSRuleSet'))
                         RateLimitRules = (& $count $_.customRules { [string]$_.ruleType -eq 'RateLimitRule' -and [string]$_.enabledState -eq 'Enabled' }); ChallengeRules = (& $count $_.customRules { [string]$_.action -eq 'JSChallenge' -and [string]$_.enabledState -eq 'Enabled' })
@@ -498,16 +555,19 @@ function Invoke-PostureAzureCollection {
         if ($attached.Count -gt 0) {
             foreach ($row in @(& $q "resources | where type in~ ('microsoft.network/networkinterfaces', 'microsoft.network/azurefirewalls', 'microsoft.network/bastionhosts', 'microsoft.network/virtualnetworkgateways') | mv-expand ipc = properties.ipConfigurations | extend subnetId = tolower(tostring(ipc.properties.subnet.id)) | where isnotempty(subnetId) | project owner = tolower(id), vnet = tostring(split(subnetId, '/subnets/')[0]) | distinct owner, vnet | order by owner asc, vnet asc")) { $vnetOf[(& $str $row.owner)] = (& $str $row.vnet) }
             foreach ($row in @(& $q "resources | where type =~ 'microsoft.network/applicationgateways' | mv-expand ipc = properties.gatewayIPConfigurations | extend subnetId = tolower(tostring(ipc.properties.subnet.id)) | where isnotempty(subnetId) | project owner = tolower(id), vnet = tostring(split(subnetId, '/subnets/')[0]) | distinct owner, vnet | order by owner asc, vnet asc")) { $vnetOf[(& $str $row.owner)] = (& $str $row.vnet) }
-            foreach ($row in @(& $q "resources | where type =~ 'microsoft.network/loadbalancers' | mv-expand pool = properties.backendAddressPools | mv-expand ipc = pool.properties.backendIPConfigurations | project owner = tolower(id), nic = tostring(split(tolower(tostring(ipc.id)), '/ipconfigurations/')[0]) | distinct owner, nic | order by owner asc, nic asc")) { if (-not $nicOfBalancer.ContainsKey((& $str $row.owner))) { $nicOfBalancer[(& $str $row.owner)] = (& $str $row.nic) } }
+            foreach ($row in @(& $q "resources | where type =~ 'microsoft.network/loadbalancers' | mv-expand pool = properties.backendAddressPools | mv-expand ipc = pool.properties.backendIPConfigurations | project owner = tolower(id), nic = tostring(split(tolower(tostring(ipc.id)), '/ipconfigurations/')[0]) | distinct owner, nic | order by owner asc, nic asc")) { if (-not $nicOfBalancer.ContainsKey((& $str $row.owner)) -and $vnetOf.ContainsKey((& $str $row.nic))) { $nicOfBalancer[(& $str $row.owner)] = (& $str $row.nic) } }
             foreach ($row in @(& $q "resources | where type =~ 'microsoft.network/virtualnetworks' | project vnet = tolower(id), name, ddos = tobool(properties.enableDdosProtection) | order by vnet asc")) { $vnetDdos[(& $str $row.vnet)] = [bool]($row.ddos -eq $true); $vnetName[(& $str $row.vnet)] = (& $str $row.name) }
         }
+        # An address that has protection of its own while attached to nothing: not in the file, but its diagnostic
+        # settings are read.
+        foreach ($ip in @($ips | Where-Object { -not (& $str $_.ipConfig) -and (& $str $_.mode) -eq 'Enabled' })) { $protectedIps.Add([pscustomobject]@{ id = (& $str $ip.id); name = (& $str $ip.name); subscriptionId = (& $str $ip.subscriptionId); resourceGroup = (& $str $ip.resourceGroup); kind = 'Public IP with DDoS protection'; attached = $false }) }
         & $save @($attached | ForEach-Object {
                 $owner = [regex]::Replace((& $str $_.ipConfig), '/[a-z]*ipconfigurations/[^/]+$', '')
                 $ownerType = (($owner -split '/providers/microsoft.network/')[-1] -split '/')[0]
                 $vnet = $(if ($vnetOf.ContainsKey($owner)) { $vnetOf[$owner] } elseif ($nicOfBalancer.ContainsKey($owner) -and $vnetOf.ContainsKey($nicOfBalancer[$owner])) { $vnetOf[$nicOfBalancer[$owner]] } else { '' })
                 $mode = $(if (& $str $_.mode) { & $str $_.mode } else { 'Disabled' })
                 $protected = $(if ($mode -eq 'Enabled') { $true } elseif ($mode -ne 'VirtualNetworkInherited') { $false } elseif ($vnet -and $vnetDdos.ContainsKey($vnet)) { [bool]$vnetDdos[$vnet] } else { $null })
-                if ($protected -eq $true) { $protectedIps.Add([pscustomobject]@{ id = (& $str $_.id); name = (& $str $_.name); subscriptionId = (& $str $_.subscriptionId); resourceGroup = (& $str $_.resourceGroup); kind = 'Public IP with DDoS protection' }) }
+                if ($protected -eq $true) { $protectedIps.Add([pscustomobject]@{ id = (& $str $_.id); name = (& $str $_.name); subscriptionId = (& $str $_.subscriptionId); resourceGroup = (& $str $_.resourceGroup); kind = 'Public IP with DDoS protection'; attached = $true }) }
                 [ordered]@{ Id = (& $str $_.id); Name = (& $str $_.name); SubscriptionId = (& $str $_.subscriptionId); ResourceGroup = (& $str $_.resourceGroup); ProtectionMode = $mode; AttachedTo = $(if ($kindName.ContainsKey($ownerType)) { $kindName[$ownerType] } else { $ownerType }); VirtualNetwork = $(if ($vnet -and $vnetName.ContainsKey($vnet)) { $vnetName[$vnet] } else { '' }); Protected = $protected }
             }) 'az-21-public-ip-ddos' $true
     } | Out-Null
@@ -515,8 +575,11 @@ function Invoke-PostureAzureCollection {
     Invoke-PostureStep -Label 'Network diagnostic settings' -Folder $Folder -DependsOn @{ 'Public IP DDoS protection' = 'the public IP addresses with DDoS protection were not read' } -Script {
         # Whether the things that see attacks write down what they see: each Azure Firewall, each Application Gateway
         # with a web application firewall, each Front Door profile and each public IP with DDoS protection, and whether
-        # one of its diagnostic settings sends a log category to a workspace, a storage account or an event hub. One
-        # request per resource, so the first 200 are read and the rest are counted.
+        # one of its diagnostic settings sends a log category to a workspace, a storage account or an event hub. Two
+        # kinds are asked for particular logs: a Front Door profile with a WAF policy for the firewall's, and a
+        # protected address for the attack notifications and the mitigation flow logs (Microsoft is retiring the third DDoS
+        # category, the mitigation reports, from August to September 2026; verify that it is gone). Whether metrics are sent is kept too. One request per
+        # resource, so the first 200 are read and the rest are counted.
         # The query only lists; which of them count is decided here. Asked of Resource Graph in one query (a computed
         # column named kind, filtered on), it answered BadRequest on a live tenant, 2026-11-23.
         $targets = @(& $q "resources | where type in~ ('microsoft.network/azurefirewalls', 'microsoft.network/applicationgateways', 'microsoft.cdn/profiles') | project id, name, type, subscriptionId, resourceGroup, tier = tostring(properties.sku.tier), skuName = tostring(sku.name) | order by id asc" | ForEach-Object {
@@ -531,13 +594,29 @@ function Invoke-PostureAzureCollection {
                 if ($what) { [pscustomobject]@{ id = (& $str $found.id); name = (& $str $found.name); subscriptionId = (& $str $found.subscriptionId); resourceGroup = (& $str $found.resourceGroup); kind = $what } }
             })
         $targets += @($protectedIps.ToArray())
+        # The Front Door profiles with a WAF policy on them. Every profile could be one when a link does not say where it goes.
+        $withWaf = @{}; $linkUnsaid = $false
+        foreach ($policy in @(& $q "resources | where type =~ 'microsoft.network/frontdoorwebapplicationfirewallpolicies' | project id, securityPolicies = properties.securityPolicyLinks | order by id asc")) {
+            $on = & $profilesOf $policy.securityPolicies
+            if ($null -eq $on) { $linkUnsaid = $true } else { foreach ($id in $on) { $withWaf[$id] = $true } }
+        }
         $cut = Limit-PostureList -InputObject @($targets) -Limit 200
         $rows = @($cut.Items | ForEach-Object {
                 $target = $_
-                $row = [ordered]@{ Kind = (& $str $target.kind); Name = (& $str $target.name); SubscriptionId = (& $str $target.subscriptionId); ResourceGroup = (& $str $target.resourceGroup); Read = $true; Settings = 0; LogsToDestination = $false; Destinations = '' }
+                $row = [ordered]@{ Kind = (& $str $target.kind); Name = (& $str $target.name); SubscriptionId = (& $str $target.subscriptionId); ResourceGroup = (& $str $target.resourceGroup); Read = $true; Settings = 0; LogsToDestination = $false; Destinations = ''; MissingLogs = $null; Metrics = $null }
+                $hasWaf = $withWaf.ContainsKey((& $str $target.id).ToLowerInvariant())
+                $required = @($(switch ($row.Kind) { 'Front Door' { if ($hasWaf -or $linkUnsaid) { 'FrontDoorWebApplicationFirewallLog' } } 'Public IP with DDoS protection' { 'DDoSProtectionNotifications'; 'DDoSMitigationFlowLogs' } }))
                 try {
                     $settings = @(& $rest "$(& $str $target.id)/providers/Microsoft.Insights/diagnosticSettings?api-version=2021-05-01-preview")
                     $sending = @($settings | Where-Object { $_ -and @(@(& $v $_ 'properties.logs') | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true }).Count -gt 0 -and ((& $v $_ 'properties.workspaceId') -or (& $v $_ 'properties.storageAccountId') -or (& $v $_ 'properties.eventHubAuthorizationRuleId')) })
+                    # The logs asked for that no setting sends. A category group other than allLogs may or may not hold
+                    # one, and a profile that may have no WAF may not need it: unknown (null) then, not missing.
+                    $on = @($sending | ForEach-Object { @(& $v $_ 'properties.logs') } | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true })
+                    $groups = @($on | ForEach-Object { [string](& $v $_ 'categoryGroup') } | Where-Object { $_ })
+                    $named = @($on | ForEach-Object { [string](& $v $_ 'category') })
+                    $lacking = @($(if ('allLogs' -notin $groups) { $required | Where-Object { $_ -notin $named } }))
+                    $row.MissingLogs = $(if ($lacking.Count -gt 0 -and ($groups.Count -gt 0 -or ($row.Kind -eq 'Front Door' -and -not $hasWaf))) { $null } else { $lacking -join ', ' })
+                    $row.Metrics = [bool]@($settings | Where-Object { $_ -and ((& $v $_ 'properties.workspaceId') -or (& $v $_ 'properties.storageAccountId') -or (& $v $_ 'properties.eventHubAuthorizationRuleId')) -and @(@(& $v $_ 'properties.metrics') | Where-Object { $_ -and (& $v $_ 'enabled') -eq $true }).Count -gt 0 }).Count
                     $row.Settings = $settings.Count
                     $row.LogsToDestination = [bool]($sending.Count -gt 0)
                     $row.Destinations = (@($(if (@($sending | Where-Object { & $v $_ 'properties.workspaceId' }).Count) { 'Log Analytics' }), $(if (@($sending | Where-Object { & $v $_ 'properties.storageAccountId' }).Count) { 'Storage' }), $(if (@($sending | Where-Object { & $v $_ 'properties.eventHubAuthorizationRuleId' }).Count) { 'Event Hub' })) | Where-Object { $_ }) -join ', '
@@ -546,7 +625,7 @@ function Invoke-PostureAzureCollection {
                 $row
             })
         & $save $rows 'az-20-network-diagnostics' $true
-        & $saveOne ([ordered]@{ Resources = $targets.Count; Read = @($rows | Where-Object { $_.Read }).Count; NotRead = @($rows | Where-Object { -not $_.Read }).Count; BeyondLimit = $cut.Coverage.Total - $cut.Coverage.Read }) 'az-20-network-diagnostics-summary'
+        & $saveOne ([ordered]@{ Resources = $targets.Count; Read = @($rows | Where-Object { $_.Read }).Count; NotRead = @($rows | Where-Object { -not $_.Read }).Count; BeyondLimit = $cut.Coverage.Total - $cut.Coverage.Read; ProtectedUnattached = @($protectedIps | Where-Object { -not $_.attached }).Count }) 'az-20-network-diagnostics-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Entra Domain Services' -Folder $Folder -Script {
         $ds = & $q "resources | where type =~ 'microsoft.aad/domainservices' | project name, subscriptionId, s = properties.domainSecuritySettings | order by subscriptionId asc, name asc"

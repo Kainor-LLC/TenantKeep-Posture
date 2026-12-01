@@ -155,8 +155,7 @@
           "aad_admin_accounts_separate_unassigned_cloud_only"
         ],
         "maester": [
-          "MT.1026",
-          "MT.1081"
+          "MT.1026"
         ]
       },
       "attack": [
@@ -224,15 +223,31 @@
     {
       "id": "ID-005",
       "domain": "identity",
-      "title": "Break-glass accounts exist, are cloud-only and enabled",
+      "title": "At least two break-glass accounts: cloud-only, enabled, permanent Global Administrators with a passkey or certificate",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "minBreakGlassAccounts": 2
+      },
       "evidence": [
         "06-users-breakglass-candidates.json",
-        "06-users.json"
+        "06-users.json",
+        "05-auth-registration-admins.json",
+        "05-auth-registration.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-summary.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
+      ],
+      "evidenceOptional": [
+        "05-auth-registration-admins.json",
+        "05-auth-registration.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-summary.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
       ],
       "evidenceAnyOf": [
         [
@@ -240,13 +255,14 @@
           "06-users.json"
         ]
       ],
-      "pass": "facts.breakGlassAccounts >= 1 && facts.breakGlassSynced == 0 && facts.breakGlassDisabled == 0",
+      "pass": "facts.breakGlassAccounts >= thresholds.minBreakGlassAccounts && facts.breakGlassSynced == 0 && facts.breakGlassDisabled == 0 && facts.breakGlassWithoutGlobalAdmin == 0 && facts.breakGlassWithoutPhishingResistant == 0",
       "affected": "facts.breakGlassProblems",
       "remediation": [
-        "Create two cloud-only emergency access accounts with long random passwords stored offline.",
-        "Assign them Global Administrator permanently.",
-        "Exclude them from every Conditional Access policy that blocks (CA-012).",
-        "Alert on any sign-in by either account.",
+        "Create two or more emergency access accounts that live only in the cloud, on your onmicrosoft.com domain, and belong to no one person.",
+        "Register a passkey (a FIDO2 security key) on each, or a certificate if you already run your own certificate authority, of a kind your everyday administrators do not depend on. A long password alone is not enough: Microsoft now requires MFA to sign in to its admin portals, for these accounts too, and an account with nothing to answer with is locked out in the emergency.",
+        "Make each one a Global Administrator for good: an active, permanent assignment, not an eligible one.",
+        "Leave them out of every Conditional Access policy that blocks or restricts sign-in. The passkey or certificate protects the account.",
+        "Keep the keys in separate safe places, alert on any sign-in by either account, and test both at least every 90 days.",
         "Name them in the profile so the checks recognise them."
       ],
       "effort": "S",
@@ -257,7 +273,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/security-emergency-access",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
-      "narrative": "When MFA, federation or a policy misfire locks every administrator out, the break-glass accounts are the only way back in. They must be cloud-only so an on-premises outage cannot take them, enabled so they work, and excluded from blocking policies so the lockout does not apply to them.",
+      "narrative": "When MFA, federation or a policy misfire locks every administrator out, the break-glass accounts are the only way back in. Microsoft's guidance asks for two or more, so that one lost key is not the end of it: cloud-only so an on-premises outage cannot take them, enabled and permanently Global Administrator so nothing has to be activated first, and holding a passkey or a certificate, because Microsoft makes MFA mandatory for its admin portals and a password alone no longer gets in. A security key, a device-bound passkey or a certificate counts; Windows Hello does not, because it is one computer. Which methods an account has comes from the registration report, which needs Entra ID P1; without it that part has no answer.",
       "frameworks": {
         "nist-csf-2": "RC.RP-01",
         "iso27001": "A.5.30",
@@ -282,11 +298,23 @@
         "maxActivationHours": 8
       },
       "evidence": [
-        "04-pim-role-policies.json"
+        "04-pim-role-policies.json",
+        "policies.json",
+        "resolved-names.json",
+        "06-users-breakglass-candidates.json"
+      ],
+      "evidenceOptional": [
+        "policies.json",
+        "resolved-names.json",
+        "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.pimPolicyCompliantRoles >= facts.pimPolicyRolesChecked",
       "affected": "facts.pimPolicyProblems",
-      "remediation": "In PIM, for Global Administrator, Privileged Role Administrator, Security Administrator and Conditional Access Administrator: require MFA on activation, require justification, cap activation at eight hours, and require approval for Global Administrator.",
+      "remediation": [
+        "In PIM, for Global Administrator, Privileged Role Administrator, Security Administrator and Conditional Access Administrator: require MFA on activation, or a Conditional Access authentication context whose policy asks for MFA or an authentication strength, which Microsoft recommends to make people sign in again at activation.",
+        "Where a context is used, enable its policy before setting it in PIM, for all users, with nobody left out but the break-glass accounts and no other condition. PIM asks for MFA by itself only when no policy targets the context: a policy that is off, report-only or leaves an eligible person out leaves their activation with no MFA at all.",
+        "Require justification, cap activation at eight hours, and require approval for Global Administrator."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -295,7 +323,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
-      "narrative": "Eligible assignments only help if activation is harder than a click. MFA on activation stops a stolen session from elevating, a duration cap limits how long an activated role lives, and approval on Global Administrator puts a second person between an attacker and the tenant.",
+      "narrative": "Eligible assignments only help if activation is harder than a click. MFA on activation, asked for directly or through an authentication context, stops a stolen session from elevating, a duration cap limits how long an activated role lives, and approval on Global Administrator puts a second person between an attacker and the tenant. Where a role asks for an authentication context, the policies for it are read: one that asks for MFA counts when it is for all users and leaves out nobody but the break-glass accounts. With any narrower policy this check cannot say whether the people eligible for the role are reached, and has no answer.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -317,7 +345,13 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "04-role-assignments-active.json"
+        "04-role-assignments-active.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
       ],
       "pass": "facts.servicePrincipalsWithGlobalAdmin == 0",
       "affected": "facts.servicePrincipalsWithRoles",
@@ -333,7 +367,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "A service principal with a directory role is an administrator with no MFA, no sign-in frequency and usually a secret somewhere in a pipeline. Global Administrator on one of them is the most direct path from a leaked secret to full tenant control.",
+      "narrative": "A service principal with a directory role is an administrator with no MFA, no sign-in frequency and usually a secret somewhere in a pipeline. Global Administrator on one of them is the most direct path from a leaked secret to full tenant control. A service principal that is a member of a group assigned Global Administrator holds the role too, and counts here.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -362,6 +396,7 @@
       "pass": "facts.userConsentWithinLimit",
       "remediation": [
         "In Enterprise applications, consent and permissions, set user consent to Do not allow, or to Allow for verified publishers for selected permissions only.",
+        "Letting Microsoft manage your consent settings fails this check: that setting lets people consent to apps from publishers who are not verified, within the list of permissions Microsoft keeps, and Microsoft's own guide recommends consent for verified publishers only. So does the verified publisher setting with a second policy beside it, because people may then consent to whatever either allows.",
         "Enable the admin consent workflow (ID-009) so users have a path to request access.",
         "CISA's baseline asks for Do not allow user consent; Allow for verified publishers fails there."
       ],
@@ -433,8 +468,7 @@
           "aad_admin_consent_workflow"
         ],
         "maester": [
-          "EIDSCA.CR01",
-          "EIDSCA.CP04"
+          "EIDSCA.CR01"
         ],
         "zeroTrust": [
           "21809"
@@ -489,14 +523,18 @@
     {
       "id": "ID-011",
       "domain": "identity",
-      "title": "High-privilege application permissions justified",
+      "title": "No high-privilege application permission on Graph, Exchange or SharePoint",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "10-graph-app-permissions.json"
+        "10-graph-app-permissions.json",
+        "10-exchange-sharepoint-app-permissions.json"
+      ],
+      "evidenceOptional": [
+        "10-exchange-sharepoint-app-permissions.json"
       ],
       "pass": "facts.highPrivilegeAppPermissions == 0",
       "affected": "facts.highPrivilegeAppPermissions",
@@ -513,7 +551,7 @@
       },
       "learn": "https://learn.microsoft.com/graph/permissions-reference",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "An application permission applies to every mailbox, site or user in the tenant with no user present. Directory.ReadWrite.All or Mail.ReadWrite on a forgotten app is a complete data exfiltration path that bypasses Conditional Access entirely. Each one should have a name next to it.",
+      "narrative": "An application permission applies to every mailbox, site or user in the tenant with no user present. Directory.ReadWrite.All or Mail.ReadWrite on a forgotten app is a complete data exfiltration path that bypasses Conditional Access entirely. Permissions on Microsoft Graph count, and so do full access to every mailbox on Exchange Online and the permissions that reach every site on SharePoint Online, which are APIs of their own with their own grants. The check fails on any of them; one the business needs belongs among the accepted exceptions, with a name next to it.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.3",
@@ -751,7 +789,7 @@
       "pass": "facts.domainsWithPasswordExpiry == 0",
       "affected": "facts.domainsWithPasswordExpiry",
       "remediation": [
-        "In the Microsoft 365 admin center, Settings, Org settings, Security and privacy, Password expiration policy, set passwords to never expire.",
+        "In the Microsoft 365 admin center, Settings, Org settings, Security and privacy, Password expiration policy, set passwords to never expire. A domain where the period was never set has Microsoft's default of 90 days.",
         "Keep MFA and the banned password list doing the work periodic changes used to do; force a change only when a password is known or suspected to be compromised."
       ],
       "effort": "S",
@@ -1052,17 +1090,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/assign-user-or-group-access-portal",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "Any member can sign in to Graph PowerShell, Graph Explorer, the Azure CLI or the Exchange, SharePoint and Teams shells and read whatever their account can see: the whole directory, groups, devices and much of the configuration. Attackers with a stolen password or token use exactly these tools, because they are trusted Microsoft apps with consent already in place. Limiting them to the people who need them removes a ready-made reconnaissance kit from every ordinary account.",
+      "narrative": "Any member can sign in to Graph PowerShell, Graph Explorer, the Azure CLI or the Exchange, SharePoint and Teams shells and read whatever their account can see: the whole directory, groups, devices and much of the configuration. Attackers with a stolen password or token use exactly these tools, because they are trusted Microsoft apps with consent already in place. Limiting them to the people who need them removes a ready-made reconnaissance kit from every ordinary account. A Conditional Access block counts when it applies to every sign-in to the tool: one that acts only on risk, or from some networks, platforms, client apps or devices, leaves the tool open the rest of the time.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.18",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1186"
-        ]
       },
       "attack": [
         "T1059.009",
@@ -1627,12 +1660,6 @@
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
       },
-      "references": {
-        "maester": [
-          "EIDSCA.AP09",
-          "EIDSCA.CP03"
-        ]
-      },
       "attack": [
         "T1528",
         "T1671"
@@ -2148,11 +2175,6 @@
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
       },
-      "references": {
-        "maester": [
-          "MT.1204"
-        ]
-      },
       "attack": [
         "T1078.004"
       ]
@@ -2298,11 +2320,13 @@
         "10-agent-blueprint-principals.json",
         "10-agent-users.json",
         "04-role-assignments-pim-eligible.json",
-        "04-role-holders.json"
+        "04-role-holders.json",
+        "04-role-privilege.json"
       ],
       "evidenceOptional": [
         "04-role-assignments-pim-eligible.json",
-        "04-role-holders.json"
+        "04-role-holders.json",
+        "04-role-privilege.json"
       ],
       "pass": "facts.agentsWithPrivilegedRoles == 0",
       "affected": "facts.agentsWithPrivilegedRoles",
@@ -2319,7 +2343,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/agent-id/agent-identities",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "An agent acts on what it reads, and what it reads can be written by an attacker: a document, an email, a web page. An agent that holds Global Administrator or another privileged role turns one planted instruction into a change to the tenant. This check looks for a privileged role held by an agent identity, by a blueprint's service principal or by an agent's user account: assigned, eligible, or through a group. A blueprint published by another organisation is named as such.",
+      "narrative": "An agent acts on what it reads, and what it reads can be written by an attacker: a document, an email, a web page. An agent that holds Global Administrator or another privileged role turns one planted instruction into a change to the tenant. This check looks for a privileged role held by an agent identity, by a blueprint's service principal or by an agent's user account: assigned, eligible, or through a group. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed. A blueprint published by another organisation is named as such.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -2329,8 +2353,7 @@
       "references": {
         "maester": [
           "MT.1207",
-          "MT.1209",
-          "MT.1210"
+          "MT.1209"
         ]
       },
       "attack": [
@@ -2373,11 +2396,6 @@
         "iso27001": "A.8.3",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1223"
-        ]
       },
       "attack": [
         "T1098.003"
@@ -2670,12 +2688,14 @@
         "06-users-admins.json",
         "06-users.json",
         "06-users-summary.json",
-        "04-role-privilege.json"
+        "04-role-privilege.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
         "04-role-holders-summary.json",
-        "04-role-privilege.json"
+        "04-role-privilege.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "evidenceAnyOf": [
         [
@@ -2698,7 +2718,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "An administrator account nobody uses is one nobody would notice being used. It keeps its role after its owner has left or moved on, and an attacker who takes it over gets that role without anyone looking twice. PIM raises an alert for accounts in a privileged role that have not signed in for a while; this check asks the same of every holder of a privileged role, eligible and through a group included, from the last sign-in Entra keeps for each. The break-glass accounts are left out, because they are meant to sit unused. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
+      "narrative": "An administrator account nobody uses is one nobody would notice being used. It keeps its role after its owner has left or moved on, and an attacker who takes it over gets that role without anyone looking twice. PIM raises an alert for accounts in a privileged role that have not signed in for a while; this check asks the same of every holder of a privileged role, eligible and through a group included, from the last sign-in Entra keeps for each. The last one that succeeded counts, since somebody guessing at an account is not its use. The break-glass accounts are left out, because they are meant to sit unused. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
@@ -2825,12 +2845,14 @@
         "04-role-holders-summary.json",
         "04-role-privilege.json",
         "06-users-admins.json",
-        "06-users.json"
+        "06-users.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
         "04-role-holders-summary.json",
-        "04-role-privilege.json"
+        "04-role-privilege.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "evidenceAnyOf": [
         [

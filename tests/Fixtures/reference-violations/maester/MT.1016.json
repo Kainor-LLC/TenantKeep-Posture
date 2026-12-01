@@ -1,0 +1,23 @@
+{
+  "item": "MT.1016",
+  "breaks": "The policy that asks everyone for MFA leaves out every kind of guest.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-901"
+        },
+        "conditions",
+        "users",
+        "excludeGuestsOrExternalUsers"
+      ],
+      "set": {
+        "guestOrExternalUserTypes": "internalGuest,b2bCollaborationGuest,b2bCollaborationMember,b2bDirectConnectUser,otherExternalUser,serviceProvider",
+        "externalTenants": {
+          "membershipKind": "all"
+        }
+      }
+    }
+  ]
+}

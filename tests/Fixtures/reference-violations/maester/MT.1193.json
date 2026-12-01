@@ -1,0 +1,22 @@
+{
+  "item": "MT.1193",
+  "breaks": "The private application publishes a wildcard name.",
+  "edits": [
+    {
+      "file": "evidence/gsa-10-private-app-segments.json",
+      "path": [
+        0,
+        "BroadSegments"
+      ],
+      "set": 1
+    },
+    {
+      "file": "evidence/gsa-10-private-app-segments.json",
+      "path": [
+        0,
+        "BroadKinds"
+      ],
+      "set": "1 x wildcard name"
+    }
+  ]
+}

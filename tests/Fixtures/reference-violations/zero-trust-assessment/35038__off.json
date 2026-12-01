@@ -1,0 +1,14 @@
+{
+  "item": "35038",
+  "breaks": "The insider risk policy used for Adaptive Protection is off.",
+  "edits": [
+    {
+      "file": "evidence/pv-04-insider-risk-policies.json",
+      "path": [
+        0,
+        "Enabled"
+      ],
+      "set": false
+    }
+  ]
+}

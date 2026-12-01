@@ -125,7 +125,6 @@ Describe 'Legacy authentication blocked for everyone but break-glass (CA-038)' {
         @{ What = 'a break-glass account'; Users = @{ excludeUsers = @('11111111-1111-1111-1111-111111111111') } }
         @{ What = 'a break-glass group'; Users = @{ excludeGroups = @('22222222-2222-2222-2222-222222222201') } }
         @{ What = 'a group with no members, and a deleted one'; Users = @{ excludeGroups = @('22222222-2222-2222-2222-222222222203', '22222222-2222-2222-2222-222222222299') } }
-        @{ What = 'guests'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest,serviceProvider' } } }
     ) {
         $r = (& $script:Legacy $Users)['CA-038']
         $r.status | Should -Be 'pass' -Because "$($r.reason) $(@($r.affected | ForEach-Object { $_.detail }) -join '; ')"
@@ -134,29 +133,50 @@ Describe 'Legacy authentication blocked for everyone but break-glass (CA-038)' {
     It 'fails a block that <What>, where CA-001 passes' -ForEach @(
         @{ What = 'leaves out a small group'; Users = @{ excludeGroups = @('22222222-2222-2222-2222-222222222202') }; Scope = @(@{ groupId = '22222222-2222-2222-2222-222222222202'; memberCount = 3; memberHash = 'x' }) }
         @{ What = 'leaves out a person'; Users = @{ excludeUsers = @('99999999-9999-9999-9999-999999999999') } }
-        @{ What = 'leaves out a role'; Users = @{ excludeRoles = @('62e90394-69f5-4237-9190-012177145e10') } }
-        @{ What = 'leaves out members from other organisations'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationMember' } } }
-        @{ What = 'leaves out an app'; Conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @('00000002-0000-0ff1-ce00-000000000000') } } }
-        @{ What = 'is for one platform'; Conditions = @{ platforms = @{ includePlatforms = @('windows'); excludePlatforms = @() } } }
     ) {
         $case = $_
-        $conditions = $(if ($case.ContainsKey('Conditions')) { $case.Conditions } else { @{} })
-        $p = & $script:Policy (@{ includeUsers = @('All') } + $(if ($case.ContainsKey('Users')) { $case.Users } else { @{} })) $(if ($conditions.ContainsKey('clientAppTypes')) { $conditions } else { @{ clientAppTypes = @('exchangeActiveSync', 'other') } + $conditions }) @{ builtInControls = @('block') }
+        $p = & $script:Policy (@{ includeUsers = @('All') } + $case.Users) @{ clientAppTypes = @('exchangeActiveSync', 'other') } @{ builtInControls = @('block') }
         $by = & $script:Judge @(, $p) @{} $(if ($case.ContainsKey('Scope')) { $case.Scope })
         $by['CA-038'].status | Should -Be 'fail' -Because $by['CA-038'].reason
         $by['CA-001'].status | Should -Be 'pass'
     }
 
+    # CA-001 counts no block that leaves out a role, guests or an app, or that a condition narrows, so such a block alone
+    # is CA-001's finding (below). Beside one that CA-001 counts, whether it makes up for the people that one leaves out
+    # is this check's question.
+    It 'is <Expected> where one block leaves out a small group and another <What>' -ForEach @(
+        @{ What = 'leaves out nobody'; Expected = 'pass' }
+        @{ What = 'leaves out guests'; Expected = 'pass'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest,serviceProvider' } } }
+        @{ What = 'leaves out a role'; Expected = 'fail'; Users = @{ excludeRoles = @('62e90394-69f5-4237-9190-012177145e10') } }
+        @{ What = 'leaves out members from other organisations'; Expected = 'fail'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationMember' } } }
+        @{ What = 'leaves out an app'; Expected = 'fail'; Conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @('00000002-0000-0ff1-ce00-000000000000') } } }
+        @{ What = 'is for one platform'; Expected = 'fail'; Conditions = @{ platforms = @{ includePlatforms = @('windows'); excludePlatforms = @() } } }
+    ) {
+        $case = $_
+        $part = { param([string] $n) if ($case.ContainsKey($n)) { $case[$n] } else { @{} } }
+        $types = @{ clientAppTypes = @('exchangeActiveSync', 'other') }
+        $group = & $script:Policy @{ includeUsers = @('All'); excludeGroups = @('22222222-2222-2222-2222-222222222202') } $types @{ builtInControls = @('block') }
+        $other = & $script:Policy (@{ includeUsers = @('All') } + (& $part 'Users')) ($types + (& $part 'Conditions')) @{ builtInControls = @('block') } 'enabled' 'p-other'
+        $by = & $script:Judge @($group, $other) @{} @(@{ groupId = '22222222-2222-2222-2222-222222222202'; memberCount = 3; memberHash = 'x' })
+        $by['CA-001'].status | Should -Be 'pass' -Because $by['CA-001'].reason
+        $by['CA-038'].status | Should -Be $Expected -Because $by['CA-038'].reason
+    }
+
     It 'is not applicable where CA-001 fails, so that a tenant with <What> has one finding' -ForEach @(
         @{ What = 'no block at all'; Grant = @{} }
         @{ What = 'a block in report-only'; State = 'enabledForReportingButNotEnforced' }
+        @{ What = 'a block that leaves out guests'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest,serviceProvider' } } }
+        @{ What = 'a block that leaves out a role'; Users = @{ excludeRoles = @('62e90394-69f5-4237-9190-012177145e10') } }
+        @{ What = 'a block that leaves out members from other organisations'; Users = @{ excludeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationMember' } } }
+        @{ What = 'a block that leaves out an app'; Conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @('00000002-0000-0ff1-ce00-000000000000') } } }
+        @{ What = 'a block that is for one platform'; Conditions = @{ platforms = @{ includePlatforms = @('windows'); excludePlatforms = @() } } }
         @{ What = 'a block that leaves out a break-glass group of forty'; Users = @{ excludeGroups = @('22222222-2222-2222-2222-222222222201') }; Scope = @(@{ groupId = '22222222-2222-2222-2222-222222222201'; memberCount = 40; memberHash = 'x' }) }
         @{ What = 'a block on one client type'; Types = @('other') }
         @{ What = 'a block on one client type that leaves out a group not read'; Types = @('other'); Users = @{ excludeGroups = @('22222222-2222-2222-2222-222222222202') }; Scope = @(@{ groupId = '22222222-2222-2222-2222-222222222202'; error = $true; memberCount = $null; memberHash = $null }) }
     ) {
         $case = $_
         $part = { param([string] $n, $Default) if ($case.ContainsKey($n)) { $case[$n] } else { $Default } }
-        $p = & $script:Policy (@{ includeUsers = @('All') } + (& $part 'Users' @{})) @{ clientAppTypes = (& $part 'Types' @('exchangeActiveSync', 'other')) } (& $part 'Grant' @{ builtInControls = @('block') }) (& $part 'State' 'enabled')
+        $p = & $script:Policy (@{ includeUsers = @('All') } + (& $part 'Users' @{})) (@{ clientAppTypes = (& $part 'Types' @('exchangeActiveSync', 'other')) } + (& $part 'Conditions' @{})) (& $part 'Grant' @{ builtInControls = @('block') }) (& $part 'State' 'enabled')
         $by = & $script:Judge @(, $p) @{} (& $part 'Scope' $null)
         $by['CA-001'].status | Should -Be 'fail' -Because $by['CA-001'].reason
         $by['CA-038'].status | Should -Be 'notApplicable' -Because $by['CA-038'].reason

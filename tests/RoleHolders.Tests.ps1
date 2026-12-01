@@ -590,7 +590,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $rows = @(Get-Content -Raw (Join-Path $dir '06-users-admins.json') | ConvertFrom-Json -AsHashtable)
         foreach ($r in $rows) {
             $when = $(if ($r.UserPrincipalName -eq 'reader@contoso.example') { '2025-01-01T00:00:00Z' } else { '2026-11-20T00:00:00Z' })
-            $r.LastInteractiveSignIn = $when; $r.LastNonInteractiveSignIn = $when; $r.CreatedDateTime = '2024-01-01T00:00:00Z'
+            $r.LastInteractiveSignIn = $when; $r.LastNonInteractiveSignIn = $when; $r.LastSuccessfulSignIn = $when; $r.CreatedDateTime = '2024-01-01T00:00:00Z'
         }
         & $script:Write $dir '06-users-admins' $rows
         & $script:Write $dir '06-users-summary' @{ Total = 10; Members = 10; Guests = 0; SignInActivityAvailable = $true }
@@ -606,7 +606,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
                 $rows = @(Get-Content -Raw (Join-Path $dir '06-users-admins.json') | ConvertFrom-Json -AsHashtable)
                 foreach ($r in $rows) {
                     $when = $(if ($r.UserPrincipalName -eq $Who.Upn) { '2025-01-01T00:00:00Z' } else { '2026-11-20T00:00:00Z' })
-                    $r.LastInteractiveSignIn = $when; $r.LastNonInteractiveSignIn = $when; $r.CreatedDateTime = '2024-01-01T00:00:00Z'
+                    $r.LastInteractiveSignIn = $when; $r.LastNonInteractiveSignIn = $when; $r.LastSuccessfulSignIn = $when; $r.CreatedDateTime = '2024-01-01T00:00:00Z'
                 }
                 & $script:Write $dir '06-users-admins' $rows
                 & $script:Write $dir '06-users-summary' @{ Total = 10; Members = 10; Guests = 0; SignInActivityAvailable = $true }

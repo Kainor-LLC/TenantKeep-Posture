@@ -1,0 +1,14 @@
+{
+  "item": "ORCA.243",
+  "breaks": "The domain's MX points to a mail gateway and no ARC sealer is trusted.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        "*",
+        "MX"
+      ],
+      "set": "mx1.gateway.example"
+    }
+  ]
+}

@@ -3,7 +3,10 @@
 # scripts blocked. Colours are CSS variables (templates/report.css: --c1 to --c5 categorical, validated with the
 # dataviz script for both themes; --ok, --warn, --err, --na for status), so dark mode is the stylesheet's job.
 # Every chart comes with a legend that names what the colours mean and a table twin, so no value is colour-only,
-# and every mark carries a <title> for the hover text. Tones: c1 to c5, ok, warn, err, na.
+# and every mark carries a <title> for the hover text. Tones: c1 to c5, ok, warn, err, na, unk.
+# A value of $null is one nobody read: it is drawn with no mark, in the tone unk and with the words "not read", and is
+# left out of the total, which says so. It is never a zero and never takes the colour of an answer. A count of things
+# that did not say (12 devices that did not report) is a number like any other, with the tone unk.
 
 function Format-PostureChartNumber {
     <#
@@ -17,6 +20,19 @@ function Format-PostureChartNumber {
     if ($a -ge 1000000) { return ('{0:0.#}M' -f ($Value / 1000000)) }
     if ($a -ge 10000) { return ('{0:0.#}K' -f ($Value / 1000)) }
     return ('{0:N0}' -f $Value)
+}
+
+function Format-PostureChartValue {
+    <#
+    .SYNOPSIS
+        A chart value in words: the count, with its suffix, or "not read" for a value nobody read.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [object] $Value, [string] $Suffix = '', [switch] $Exact)
+    if ($null -eq $Value) { return 'not read' }
+    if ($Exact) { return "$([double]$Value)$Suffix" }
+    return (Format-PostureChartNumber ([double]$Value)) + $Suffix
 }
 
 function ConvertTo-PostureChartTable {
@@ -71,7 +87,8 @@ function ConvertTo-PostureDonutChart {
     <#
     .SYNOPSIS
         A donut with the total in the centre, a legend and a table. Segments: label, value, tone. Parts at zero draw
-        nothing but stay in the legend and the table.
+        nothing but stay in the legend and the table. A part with a null value was not read: it draws nothing, says
+        "not read", and is left out of the total, which says so.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -81,26 +98,40 @@ function ConvertTo-PostureDonutChart {
         [string] $Name = 'chart'
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $total = [double](@($Segment | ForEach-Object { [double]$_.value }) | Measure-Object -Sum).Sum
+    $read = @($Segment | Where-Object { $null -ne $_.value })
+    $unread = @($Segment | Where-Object { $null -eq $_.value } | ForEach-Object { [string]$_.label })
+    $total = [double](@($read | ForEach-Object { [double]$_.value }) | Measure-Object -Sum).Sum
     $r = 52; $c = 2 * [Math]::PI * $r; $gap = 2
+    $stripes = {
+        param([double] $Length, [double] $Rest)
+        $n = [int][Math]::Max(1, [Math]::Floor($Length / 4)); $step = $Length / $n
+        $parts = @(for ($k = 0; $k -lt $n; $k++) { '{0:0.###}' -f ($step / 2); '{0:0.###}' -f $(if ($k -eq $n - 1) { $step / 2 + $Rest } else { $step / 2 }) })
+        $parts -join ' '
+    }
     $arcs = [System.Text.StringBuilder]::new()
     $offset = 0.0
     if ($total -gt 0) {
-        foreach ($s in $Segment) {
+        foreach ($s in $read) {
             $v = [double]$s.value; if ($v -le 0) { continue }
             $len = $c * $v / $total
-            $draw = [Math]::Max(0.5, $len - $(if (@($Segment | Where-Object { [double]$_.value -gt 0 }).Count -gt 1) { $gap } else { 0 }))
+            $draw = [Math]::Max(0.5, $len - $(if (@($read | Where-Object { [double]$_.value -gt 0 }).Count -gt 1) { $gap } else { 0 }))
             $pct = [Math]::Round(100 * $v / $total)
-            $null = $arcs.Append(('<circle class="t-{0}" cx="64" cy="64" r="{1}" fill="none" stroke-width="14" stroke-dasharray="{2:0.##} {3:0.##}" stroke-dashoffset="{4:0.##}" transform="rotate(-90 64 64)"><title>{5}: {6} ({7}%)</title></circle>' -f (& $h $s.tone), $r, $draw, ($c - $draw), (-$offset), (& $h $s.label), (Format-PostureChartNumber $v), $pct))
+            # Solid, or striped for a part that did not say: many short dashes, then the rest of the turn.
+            $dash = '{0:0.##} {1:0.##}' -f $draw, ($c - $draw)
+            if ([string]$s.tone -eq 'unk') { $dash = & $stripes $draw ($c - $draw) }
+            $null = $arcs.Append(('<circle class="t-{0}" cx="64" cy="64" r="{1}" fill="none" stroke-width="14" stroke-dasharray="{2}" stroke-dashoffset="{3:0.##}" transform="rotate(-90 64 64)"><title>{4}: {5} ({6}%)</title></circle>' -f (& $h $s.tone), $r, $dash, (-$offset), (& $h $s.label), (Format-PostureChartNumber $v), $pct))
             $offset += $len
         }
     }
-    else { $null = $arcs.Append(('<circle class="t-na" cx="64" cy="64" r="{0}" fill="none" stroke-width="14"/>' -f $r)) }
-    $aria = (& $h ("$Name. " + (@($Segment | ForEach-Object { "$($_.label) $([double]$_.value)" }) -join ', ') + ". Total $total."))
-    $svg = '<svg class="donut" viewBox="0 0 128 128" role="img" aria-label="' + $aria + '">' + $arcs.ToString() + '<text x="64" y="62" text-anchor="middle" class="center-value">' + (Format-PostureChartNumber $total) + '</text><text x="64" y="80" text-anchor="middle" class="center-label">' + (& $h $CenterLabel) + '</text></svg>'
-    $legend = '<ul class="legend legend-values">' + (@($Segment | ForEach-Object { '<li><i class="sw t-' + (& $h $_.tone) + '"></i>' + (& $h $_.label) + ' <strong>' + (Format-PostureChartNumber ([double]$_.value)) + '</strong></li>' }) -join '') + '</ul>'
-    $table = ConvertTo-PostureChartTable -Header @('Part', 'Count', 'Share') -Row @($Segment | ForEach-Object { , @($_.label, [double]$_.value, $(if ($total -gt 0) { '{0:0}%' -f (100 * [double]$_.value / $total) } else { '' })) })
-    return '<div class="donut-wrap">' + $svg + $legend + '</div>' + $table
+    else { $null = $arcs.Append(('<circle class="t-{0}" cx="64" cy="64" r="{1}" fill="none" stroke-width="14"{2}/>' -f $(if ($unread.Count) { 'unk' } else { 'na' }), $r, $(if ($unread.Count) { ' stroke-dasharray="2 2"' }))) }
+    # With a part nobody read, the total is of the parts that were: 4+, or no number when they come to nothing.
+    $totalText = $(if ($unread.Count -eq 0) { Format-PostureChartNumber $total } elseif ($total -gt 0) { (Format-PostureChartNumber $total) + '+' } else { 'not read' })
+    $aria = (& $h ("$Name. " + (@($Segment | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + $(if ($unread.Count -eq 0) { ". Total $total." } elseif ($total -gt 0) { ". Total $total, without what was not read." } else { '. Total not read.' })))
+    $svg = '<svg class="donut" viewBox="0 0 128 128" role="img" aria-label="' + $aria + '">' + $arcs.ToString() + '<text x="64" y="62" text-anchor="middle" class="center-value' + $(if ($totalText -eq 'not read') { ' unread' }) + '">' + $totalText + '</text><text x="64" y="80" text-anchor="middle" class="center-label">' + (& $h $CenterLabel) + '</text></svg>'
+    $legend = '<ul class="legend legend-values">' + (@($Segment | ForEach-Object { '<li><i class="sw t-' + (& $h $(if ($null -eq $_.value) { 'unk' } else { $_.tone })) + '"></i>' + (& $h $_.label) + ' <strong>' + (Format-PostureChartValue $_.value) + '</strong></li>' }) -join '') + '</ul>'
+    $note = $(if ($unread.Count) { '<p class="hint chart-note">' + (& $h "Not read, and left out of the total: $($unread -join ', ').") + '</p>' } else { '' })
+    $table = ConvertTo-PostureChartTable -Header @('Part', 'Count', 'Share') -Row @($Segment | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Exact), $(if ($null -ne $_.value -and $total -gt 0) { '{0:0}%' -f (100 * [double]$_.value / $total) } else { '' })) })
+    return '<div class="donut-wrap">' + $svg + $legend + '</div>' + $note + $table
 }
 
 function ConvertTo-PostureSankeyChart {
@@ -109,7 +140,7 @@ function ConvertTo-PostureSankeyChart {
         A flow diagram in two or three stages: how a whole splits, then how each part splits again (users, then
         phishable or not, then method). Column: an array per stage of nodes (id, label, tone). Flow: from, to, value.
         Node height is its value; bands carry the source node's tone, faded. Labels sit beside the nodes with the
-        count; the table lists every flow.
+        count; the table lists every flow. A flow with a null value was not read: it is not drawn, and a note names it.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -121,7 +152,8 @@ function ConvertTo-PostureSankeyChart {
         [int] $Height = 260
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $flows = @($Flow | Where-Object { [double]$_.value -gt 0 })
+    $flows = @($Flow | Where-Object { $null -ne $_.value -and [double]$_.value -gt 0 })
+    $unread = @($Flow | Where-Object { $null -eq $_.value })
     $node = @{}
     foreach ($col in $Column) { foreach ($n in $col) { $node[[string]$n.id] = @{ id = [string]$n.id; label = [string]$n.label; tone = [string]$n.tone; inV = 0.0; outV = 0.0; y = 0.0; h = 0.0; x = 0.0; inY = 0.0; outY = 0.0 } } }
     foreach ($f in $flows) { $node[[string]$f.from].outV += [double]$f.value; $node[[string]$f.to].inV += [double]$f.value }
@@ -172,15 +204,18 @@ function ConvertTo-PostureSankeyChart {
     $aria = (& $h ("$Name. " + (@($flows | ForEach-Object { "$($node[[string]$_.from].label) to $($node[[string]$_.to].label) $([double]$_.value)" }) -join '; ') + '.'))
     $svg = '<svg class="sankey" viewBox="0 0 ' + $Width + ' ' + $Height + '" role="img" aria-label="' + $aria + '">' + $sb.ToString() + '</svg>'
     $table = ConvertTo-PostureChartTable -Header @('From', 'To', 'Count') -Row @($flows | ForEach-Object { , @($node[[string]$_.from].label, $node[[string]$_.to].label, [double]$_.value) })
-    return '<div class="sankey-wrap">' + $svg + '</div>' + $table
+    $note = $(if ($unread.Count) { '<p class="hint chart-note">' + (& $h "Not read, and left out: $(@($unread | ForEach-Object { "$($node[[string]$_.from].label) to $($node[[string]$_.to].label)" }) -join ', ').") + '</p>' } else { '' })
+    return '<div class="sankey-wrap">' + $svg + '</div>' + $note + $table
 }
 
 function ConvertTo-PostureRingChart {
     <#
     .SYNOPSIS
         Defence in depth as layered rings, outermost layer first, with the layers listed beside them. Layer: label,
-        passed, total, status (pass, partial, fail, na). Each ring's arc is the share of its checks that pass; the
-        list repeats the status in words and n of m, so the rings are never the only way to read it.
+        passed, total, status (pass, partial, fail, unknown, na). Each ring's arc is the share of its checks that pass;
+        the list repeats the status in words and n of m, so the rings are never the only way to read it. A layer no
+        check could answer has no answer, with an empty ring. notEvaluated, where a layer has it, is how many of its
+        checks have no answer.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -189,9 +224,10 @@ function ConvertTo-PostureRingChart {
         [string] $Name = 'layers'
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $toneOf = @{ pass = 'ok'; partial = 'warn'; fail = 'err'; na = 'na' }
-    $wordOf = @{ pass = 'Holds'; partial = 'Partly'; fail = 'Missing'; na = 'Not applicable' }
-    $iconOf = @{ pass = [string][char]0x2713; partial = '!'; fail = [string][char]0x2715; na = [string][char]0x2013 }
+    $toneOf = @{ pass = 'ok'; partial = 'warn'; fail = 'err'; unknown = 'unk'; na = 'na' }
+    $wordOf = @{ pass = 'Holds'; partial = 'Partly'; fail = 'Missing'; unknown = 'No answer'; na = 'Not applicable' }
+    $iconOf = @{ pass = [string][char]0x2713; partial = '!'; fail = [string][char]0x2715; unknown = '?'; na = [string][char]0x2013 }
+    $unanswered = { param($l) $n = $(if ($l -is [System.Collections.IDictionary] -and $l.Contains('notEvaluated')) { [int]$l['notEvaluated'] } else { 0 }); if ($n -gt 0 -and [int]$l.total -gt 0) { " ($n not evaluated)" } else { '' } }
     $sb = [System.Text.StringBuilder]::new()
     $outer = 76; $step = 13; $i = 0
     foreach ($l in $Layer) {
@@ -201,9 +237,9 @@ function ConvertTo-PostureRingChart {
         if ($share -gt 0) { $null = $sb.Append(('<circle class="t-{0}" cx="84" cy="84" r="{1}" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="{2:0.##} {3:0.##}" transform="rotate(-90 84 84)"><title>{4}: {5} of {6}</title></circle>' -f $toneOf[[string]$l.status], $r, ($c * $share), $c, (& $h $l.label), $l.passed, $l.total)) }
         $i++
     }
-    $aria = (& $h ("$Name. " + (@($Layer | ForEach-Object { "$($_.label): $($wordOf[[string]$_.status]), $($_.passed) of $($_.total)" }) -join '; ') + '.'))
+    $aria = (& $h ("$Name. " + (@($Layer | ForEach-Object { "$($_.label): $($wordOf[[string]$_.status]), $($_.passed) of $($_.total)$(& $unanswered $_)" }) -join '; ') + '.'))
     $svg = '<svg class="rings" viewBox="0 0 168 168" role="img" aria-label="' + $aria + '">' + $sb.ToString() + '</svg>'
-    $list = '<ol class="layer-list">' + (@($Layer | ForEach-Object { '<li><span class="status-dot t-' + $toneOf[[string]$_.status] + '" aria-hidden="true">' + $iconOf[[string]$_.status] + '</span><span class="layer-name">' + (& $h $_.label) + '</span><span class="layer-state">' + (& $h $wordOf[[string]$_.status]) + $(if ([int]$_.total -gt 0) { ', ' + $_.passed + ' of ' + $_.total }) + '</span></li>' }) -join '') + '</ol>'
+    $list = '<ol class="layer-list">' + (@($Layer | ForEach-Object { '<li><span class="status-dot t-' + $toneOf[[string]$_.status] + '" aria-hidden="true">' + $iconOf[[string]$_.status] + '</span><span class="layer-name">' + (& $h $_.label) + '</span><span class="layer-state">' + (& $h $wordOf[[string]$_.status]) + $(if ([int]$_.total -gt 0) { ', ' + $_.passed + ' of ' + $_.total + (& $unanswered $_) }) + '</span></li>' }) -join '') + '</ol>'
     return '<div class="rings-wrap">' + $svg + $list + '</div>'
 }
 
@@ -211,7 +247,8 @@ function ConvertTo-PostureBarChart {
     <#
     .SYNOPSIS
         A segmented bar: one whole split into parts, each block labelled with its count where it fits, a legend of
-        names, and the table. Thin (no text) for rows of a list, tall for a bar standing alone.
+        names and counts, and the table. Thin (no text) for rows of a list, tall for a bar standing alone. A part with a
+        null value was not read: it has no block and says "not read".
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -222,18 +259,22 @@ function ConvertTo-PostureBarChart {
         [string] $Name = 'bar'
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $total = [double](@($Segment | ForEach-Object { [double]$_.value }) | Measure-Object -Sum).Sum
-    $blocks = @($Segment | Where-Object { [double]$_.value -gt 0 } | ForEach-Object {
+    $read = @($Segment | Where-Object { $null -ne $_.value })
+    $unread = @($Segment | Where-Object { $null -eq $_.value } | ForEach-Object { [string]$_.label })
+    $total = [double](@($read | ForEach-Object { [double]$_.value }) | Measure-Object -Sum).Sum
+    $blocks = @($read | Where-Object { [double]$_.value -gt 0 } | ForEach-Object {
             $pct = $(if ($total -gt 0) { 100 * [double]$_.value / $total } else { 0 })
             $text = $(if (-not $Thin -and $pct -ge 8) { Format-PostureChartNumber ([double]$_.value) } else { '' })
             '<span class="seg t-' + (& $h $_.tone) + '" style="flex-grow:' + ('{0:0.###}' -f $pct) + '" title="' + (& $h "$($_.label): $([double]$_.value)") + '">' + $text + '</span>'
         }) -join ''
-    $aria = (& $h ("$Name. " + (@($Segment | ForEach-Object { "$($_.label) $([double]$_.value)" }) -join ', ') + '.'))
+    $aria = (& $h ("$Name. " + (@($Segment | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + '.'))
     $bar = '<div class="segbar' + $(if ($Thin) { ' thin' }) + '" role="img" aria-label="' + $aria + '">' + $blocks + '</div>'
-    if ($Thin) { return $bar }
-    $legend = ConvertTo-PostureChartLegend -Item $Segment
-    $table = $(if ($NoTable) { '' } else { ConvertTo-PostureChartTable -Header @('Part', 'Count') -Row @($Segment | ForEach-Object { , @($_.label, [double]$_.value) }) })
-    return $bar + $legend + $table
+    # A thin bar carries no numbers: on paper, where there is nothing to hover over, they follow it in words.
+    if ($Thin) { return $bar + '<span class="print-only">' + (& $h (@($Segment | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ')) + '</span>' }
+    $legend = $(if (@($Segment).Count -lt 2) { '' } else { '<ul class="legend">' + (@($Segment | ForEach-Object { '<li><i class="sw t-' + (& $h $(if ($null -eq $_.value) { 'unk' } else { $_.tone })) + '"></i>' + (& $h $_.label) + ' <strong>' + (Format-PostureChartValue $_.value) + '</strong></li>' }) -join '') + '</ul>' })
+    $note = $(if ($unread.Count) { '<p class="hint chart-note">' + (& $h "Not read, and left out of the bar: $($unread -join ', ').") + '</p>' } else { '' })
+    $table = $(if ($NoTable) { '' } else { ConvertTo-PostureChartTable -Header @('Part', 'Count') -Row @($Segment | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Exact)) }) })
+    return $bar + $legend + $note + $table
 }
 
 function ConvertTo-PostureRankedBarChart {
@@ -241,7 +282,8 @@ function ConvertTo-PostureRankedBarChart {
     .SYNOPSIS
         Horizontal bars, one per item, on one baseline, largest first unless -KeepOrder: the form for comparing parts
         or ranking (top countries, error codes, findings by severity). Each bar carries its value at the tip; one
-        series needs no legend.
+        series needs no legend. An item with a null value was not read: no bar, "not read" at the tip, and last unless
+        the order is kept.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -253,15 +295,18 @@ function ConvertTo-PostureRankedBarChart {
         [string] $ValueSuffix = ''
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $rows = @($(if ($KeepOrder) { $Item } else { $Item | Sort-Object { - [double]$_.value } }) | Select-Object -First $Top)
-    $max = [double](@($rows | ForEach-Object { [double]$_.value }) + 0 | Measure-Object -Maximum).Maximum
+    $rows = @($(if ($KeepOrder) { $Item } else { $Item | Sort-Object { if ($null -eq $_.value) { 1 } else { 0 } }, { if ($null -eq $_.value) { 0 } else { - [double]$_.value } } }) | Select-Object -First $Top)
+    $max = [double](@($rows | Where-Object { $null -ne $_.value } | ForEach-Object { [double]$_.value }) + 0 | Measure-Object -Maximum).Maximum
     $body = @($rows | ForEach-Object {
-            $w = $(if ($max -gt 0) { 100 * [double]$_.value / $max } else { 0 })
             $tone = $(if ($_ -is [System.Collections.IDictionary] -and $_.Contains('tone') -and $_['tone']) { [string]$_['tone'] } else { 'c1' })
-            '<div class="rbar"><span class="rbar-label">' + (& $h $_.label) + '</span><span class="rbar-track"><i class="t-' + (& $h $tone) + $(if ([double]$_.value -le 0) { ' zero' }) + '" style="width:' + ('{0:0.##}' -f $w) + '%" title="' + (& $h "$($_.label): $([double]$_.value)$ValueSuffix") + '"></i></span><span class="rbar-value">' + (& $h ((Format-PostureChartNumber ([double]$_.value)) + $ValueSuffix)) + '</span></div>'
+            $mark = $(if ($null -eq $_.value) { '' } else {
+                    $w = $(if ($max -gt 0) { 100 * [double]$_.value / $max } else { 0 })
+                    '<i class="t-' + (& $h $tone) + $(if ([double]$_.value -le 0) { ' zero' }) + '" style="width:' + ('{0:0.##}' -f $w) + '%" title="' + (& $h "$($_.label): $([double]$_.value)$ValueSuffix") + '"></i>'
+                })
+            '<div class="rbar"><span class="rbar-label">' + (& $h $_.label) + '</span><span class="rbar-track">' + $mark + '</span><span class="rbar-value' + $(if ($null -eq $_.value) { ' unread' }) + '">' + (& $h (Format-PostureChartValue $_.value -Suffix $ValueSuffix)) + '</span></div>'
         }) -join ''
-    $aria = (& $h ("$Name. " + (@($rows | ForEach-Object { "$($_.label) $([double]$_.value)" }) -join ', ') + '.'))
-    $table = ConvertTo-PostureChartTable -Header @('Item', 'Value') -Row @($rows | ForEach-Object { , @($_.label, "$([double]$_.value)$ValueSuffix") })
+    $aria = (& $h ("$Name. " + (@($rows | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + '.'))
+    $table = ConvertTo-PostureChartTable -Header @('Item', 'Value') -Row @($rows | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Suffix $ValueSuffix -Exact)) })
     return '<div class="rbars" role="img" aria-label="' + $aria + '">' + $body + '</div>' + $table
 }
 
@@ -269,7 +314,8 @@ function ConvertTo-PostureLineChart {
     <#
     .SYNOPSIS
         A single series over time: a 2px line, the points as dots, the last value labelled, the axis from zero (or
-        0 to 100 with -Percent). Point: label (a date) and value. Fewer than two points draw no line.
+        0 to 100 with -Percent). Point: label (a date) and value. Fewer than two points draw no line. A point with a
+        null value was not read: the line has a gap there, with no dot.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -282,7 +328,7 @@ function ConvertTo-PostureLineChart {
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
     $pts = @($Point)
-    $max = $(if ($Percent) { 100 } else { [Math]::Max(1, [double](@($pts | ForEach-Object { [double]$_.value }) | Measure-Object -Maximum).Maximum) })
+    $max = $(if ($Percent) { 100 } else { [Math]::Max(1, [double](@(@($pts | Where-Object { $null -ne $_.value } | ForEach-Object { [double]$_.value }) + 0 | Measure-Object -Maximum).Maximum)) })
     $left = 34; $right = 60; $top = 12; $bottom = 26
     $pw = $Width - $left - $right; $ph = $Height - $top - $bottom
     $xOf = { param([int] $i) $left + $(if ($pts.Count -gt 1) { $pw * $i / ($pts.Count - 1) } else { $pw / 2 }) }
@@ -293,17 +339,17 @@ function ConvertTo-PostureLineChart {
         $null = $sb.Append(('<line class="grid" x1="{0}" y1="{1:0.#}" x2="{2}" y2="{1:0.#}"/><text class="tick" x="{3}" y="{4:0.#}" text-anchor="end">{5}</text>' -f $left, $y, ($left + $pw), ($left - 6), ($y + 4), (Format-PostureChartNumber $tick)))
     }
     if ($pts.Count -gt 1) {
-        $d = @(for ($i = 0; $i -lt $pts.Count; $i++) { '{0}{1:0.#},{2:0.#}' -f $(if ($i) { 'L' } else { 'M' }), (& $xOf $i), (& $yOf ([double]$pts[$i].value)) }) -join ' '
+        $d = @(for ($i = 0; $i -lt $pts.Count; $i++) { if ($null -ne $pts[$i].value) { '{0}{1:0.#},{2:0.#}' -f $(if ($i -and $null -ne $pts[$i - 1].value) { 'L' } else { 'M' }), (& $xOf $i), (& $yOf ([double]$pts[$i].value)) } }) -join ' '
         $null = $sb.Append('<path class="line" d="' + $d + '"/>')
     }
     for ($i = 0; $i -lt $pts.Count; $i++) {
-        $p = $pts[$i]; $x = & $xOf $i; $y = & $yOf ([double]$p.value)
-        $null = $sb.Append(('<circle class="dot" cx="{0:0.#}" cy="{1:0.#}" r="4"><title>{2}: {3}</title></circle>' -f $x, $y, (& $h $p.label), (Format-PostureChartNumber ([double]$p.value))))
+        $p = $pts[$i]; $x = & $xOf $i
+        if ($null -ne $p.value) { $null = $sb.Append(('<circle class="dot" cx="{0:0.#}" cy="{1:0.#}" r="4"><title>{2}: {3}</title></circle>' -f $x, (& $yOf ([double]$p.value)), (& $h $p.label), (Format-PostureChartNumber ([double]$p.value)))) }
         if ($i -eq 0 -or $i -eq $pts.Count - 1) { $null = $sb.Append(('<text class="tick" x="{0:0.#}" y="{1}" text-anchor="middle">{2}</text>' -f $x, ($Height - 6), (& $h $p.label))) }
     }
-    if ($pts.Count) { $last = $pts[-1]; $null = $sb.Append(('<text class="end-label" x="{0:0.#}" y="{1:0.#}">{2}</text>' -f ((& $xOf ($pts.Count - 1)) + 8), ((& $yOf ([double]$last.value)) + 4), (Format-PostureChartNumber ([double]$last.value)))) }
-    $aria = (& $h ("$Name. " + (@($pts | ForEach-Object { "$($_.label) $([double]$_.value)" }) -join ', ') + '.'))
-    $table = ConvertTo-PostureChartTable -Header @('When', 'Value') -Row @($pts | ForEach-Object { , @($_.label, [double]$_.value) })
+    if ($pts.Count) { $last = $pts[-1]; $null = $sb.Append(('<text class="end-label" x="{0:0.#}" y="{1:0.#}">{2}</text>' -f ((& $xOf ($pts.Count - 1)) + 8), ((& $yOf $(if ($null -eq $last.value) { 0 } else { [double]$last.value })) + 4), (Format-PostureChartValue $last.value))) }
+    $aria = (& $h ("$Name. " + (@($pts | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + '.'))
+    $table = ConvertTo-PostureChartTable -Header @('When', 'Value') -Row @($pts | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Exact)) })
     return '<svg class="linechart" viewBox="0 0 ' + $Width + ' ' + $Height + '" role="img" aria-label="' + $aria + '">' + $sb.ToString() + '</svg>' + $table
 }
 
@@ -343,7 +389,8 @@ function ConvertTo-PostureHeatmap {
     <#
     .SYNOPSIS
         A grid of counts: one hue, darker for more, the count printed in every cell (so the shade is never the only
-        way to read it), and a table twin. Cell keys are "row|column".
+        way to read it), and a table twin. Cell keys are "row|column". A pair with no entry counts none; one with a null
+        was not read and is drawn as a dashed cell. For states rather than counts, ConvertTo-PostureStateGrid.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -354,19 +401,57 @@ function ConvertTo-PostureHeatmap {
         [string] $Name = 'heatmap'
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $val = { param($r, $c) if ($Cell.Contains("$r|$c")) { [double]$Cell["$r|$c"] } else { 0 } }
-    $max = [double](@($Cell.Values | ForEach-Object { [double]$_ }) + 0 | Measure-Object -Maximum).Maximum
+    $val = { param($r, $c) if (-not $Cell.Contains("$r|$c")) { 0 } elseif ($null -eq $Cell["$r|$c"]) { $null } else { [double]$Cell["$r|$c"] } }
+    $max = [double](@($Cell.get_Values() | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) + 0 | Measure-Object -Maximum).Maximum
     $head = '<tr><th></th>' + (@($Column | ForEach-Object { '<th>' + (& $h $_) + '</th>' }) -join '') + '</tr>'
     $body = @($Row | ForEach-Object {
             $r = $_
             '<tr><th>' + (& $h $r) + '</th>' + (@($Column | ForEach-Object {
                         $n = & $val $r $_
+                        if ($null -eq $n) { return '<td class="hm unread" title="' + (& $h "$r, $($_): not read") + '">' + [char]0x2013 + '</td>' }
                         $pct = $(if ($max -gt 0 -and $n -gt 0) { [int](15 + 75 * $n / $max) } else { 0 })
                         '<td class="hm' + $(if ($pct -ge 55) { ' dark' }) + '" style="--hm:' + $pct + '%" title="' + (& $h "$r, $($_): $n") + '">' + (Format-PostureChartNumber $n) + '</td>'
                     }) -join '') + '</tr>'
         }) -join ''
-    $table = ConvertTo-PostureChartTable -Header (@('Row') + $Column) -Row @($Row | ForEach-Object { $r = $_; , (@($r) + @($Column | ForEach-Object { & $val $r $_ })) })
+    $table = ConvertTo-PostureChartTable -Header (@('Row') + $Column) -Row @($Row | ForEach-Object { $r = $_; , (@($r) + @($Column | ForEach-Object { Format-PostureChartValue (& $val $r $_) -Exact })) })
     return '<div class="scroll"><table class="heatmap" aria-label="' + (& $h $Name) + '"><thead>' + $head + '</thead><tbody>' + $body + '</tbody></table></div>' + $table
+}
+
+function ConvertTo-PostureStateGrid {
+    <#
+    .SYNOPSIS
+        A grid of states: rows by columns, each cell one of on, partly, off, none (nothing to protect) or unread, with a
+        mark and a word in every cell, so colour is never the only way to read it and the grid is its own table.
+    .DESCRIPTION
+        Row: label and cells, a dictionary by column. A cell is the state, or a dictionary of state and text where the
+        word is the cell's own ("hard fail (-all)"). A cell that is not there, that is null, or whose state is not one
+        of these was not read: a dashed grey cell with a dash, never off and never zero.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Row,
+        [Parameter(Mandatory)] [string[]] $Column,
+        [string] $RowHeader = '',
+        [string] $Name = 'grid'
+    )
+    $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
+    $state = @{
+        on = @('ok', [string][char]0x2713, 'On'); partly = @('warn', '!', 'Partly'); off = @('err', [string][char]0x2715, 'Off')
+        none = @('na', [string][char]0x25CB, 'Nothing to protect'); unread = @('unk', [string][char]0x2013, 'Not read')
+    }
+    $head = '<tr><th scope="col">' + (& $h $RowHeader) + '</th>' + (@($Column | ForEach-Object { '<th scope="col">' + (& $h $_) + '</th>' }) -join '') + '</tr>'
+    $body = @($Row | ForEach-Object {
+            $cells = $_.cells
+            '<tr><th scope="row">' + (& $h $_.label) + '</th>' + (@($Column | ForEach-Object {
+                        $cell = $(if ($cells -is [System.Collections.IDictionary] -and $cells.Contains($_)) { $cells[$_] } else { $null })
+                        $key = [string]$(if ($cell -is [System.Collections.IDictionary]) { $cell['state'] } else { $cell })
+                        if (-not $state.ContainsKey($key)) { $key = 'unread'; $cell = $null }
+                        $word = [string]$(if ($cell -is [System.Collections.IDictionary] -and $cell['text']) { $cell['text'] } else { $state[$key][2] })
+                        '<td><span class="sg-cell t-' + $state[$key][0] + '"><span class="status-dot t-' + $state[$key][0] + '" aria-hidden="true">' + $state[$key][1] + '</span><span>' + (& $h $word) + '</span></span></td>'
+                    }) -join '') + '</tr>'
+        }) -join ''
+    return '<div class="scroll"><table class="stategrid" aria-label="' + (& $h $Name) + '"><thead>' + $head + '</thead><tbody>' + $body + '</tbody></table></div>'
 }
 
 function ConvertTo-PostureSparkline {

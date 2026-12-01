@@ -3,7 +3,7 @@ function Set-PostureAttestation {
     <#
     .SYNOPSIS
         Records the date you reviewed a portal page that no API can read (DSPM for AI, Copilot settings, site access
-        reviews), in the client folder's profile.json, then rebuilds the newest report.
+        reviews, restricted content discovery), in the client folder's profile.json, then rebuilds the newest report.
     .DESCRIPTION
         The checks that ask for a review (their report panel says which key and copies this command) pass for 90
         days from the recorded date by default. The date is written under attestations in profile.json; nothing is
@@ -34,7 +34,7 @@ function Set-PostureAttestation {
         [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $TenantId,
         [string] $Client,
         [Parameter(Mandatory)]
-        [ArgumentCompleter({ param($c, $p, $word) foreach ($k in 'siteAccessReviewsStartedUtc', 'dspmReviewedUtc', 'copilotSettingsReviewedUtc') { if ($k -like "$word*") { $k } } })]
+        [ArgumentCompleter({ param($c, $p, $word) foreach ($k in 'siteAccessReviewsStartedUtc', 'restrictedDiscoveryReviewedUtc', 'dspmReviewedUtc', 'copilotSettingsReviewedUtc') { if ($k -like "$word*") { $k } } })]
         [string] $Key,
         [datetime] $Date = [datetime]::UtcNow.Date,
         [string] $OutRoot,

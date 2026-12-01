@@ -100,7 +100,7 @@
         "hard": true
       },
       "remediation": [
-        "In the SharePoint admin center, run the data access governance reports: Everyone except external users, broad sharing links and external sharing.",
+        "In the SharePoint admin center, open Reports, Data access governance, and run Site permissions across your organization for SharePoint.",
         "Import the export with Import-PostureSharingReport."
       ],
       "effort": "M",
@@ -111,7 +111,7 @@
       },
       "learn": "https://learn.microsoft.com/copilot/microsoft-365/microsoft-365-copilot-blueprint-oversharing",
       "deepLink": "https://admin.microsoft.com/sharepoint?page=dataAccessGovernance&modern=true",
-      "narrative": "The baseline is the list of sites Copilot would surface too widely. Everything after this gate works that list.",
+      "narrative": "The baseline is the list of sites Copilot would surface too widely. Everything after this gate works that list. Its age is the date inside the report. The sharing links and Everyone except external users reports show 28 days of activity, and do not count as the baseline.",
       "frameworks": {
         "nist-csf-2": "ID.AM-07",
         "iso27001": "A.5.12",
@@ -121,9 +121,9 @@
       "input": {
         "kind": "files",
         "folder": "imports/sam-dag",
-        "label": "Data access governance reports",
+        "label": "Site permissions report",
         "portal": "https://admin.microsoft.com/sharepoint?page=dataAccessGovernance&modern=true",
-        "steps": "In the SharePoint admin center open Reports, then Data access governance. Run the reports (sharing links, everyone-except-external, potentially oversharing sites) and download the CSV files. Add them here; the newest one dates the baseline."
+        "steps": "In the SharePoint admin center open Reports, then Data access governance. Run Site permissions across your organization for SharePoint and download the CSV file. Add it here; the Report Date in the newest one dates the baseline."
       },
       "attack": [
         "T1213.002"
@@ -320,23 +320,31 @@
     {
       "id": "CP-008",
       "domain": "copilot",
-      "title": "Restricted content discovery on sites pending review",
+      "title": "Restricted content discovery reviewed for sites pending review",
       "severityDefault": "Medium",
       "license": [
         "SAM"
       ],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "attestationMaxDays": 90
+      },
       "evidence": [
-        "spo-sites.json"
+        "profile.json"
       ],
-      "pass": "facts.pendingSitesWithoutRcd == 0",
+      "evidenceOptional": [
+        "profile.json"
+      ],
+      "pass": "facts.restrictedDiscoveryReviewed",
       "gate": {
         "code": "C8",
         "hard": false
       },
-      "remediation": "Turn on restricted content discovery for the sites the baseline flagged and nobody has reviewed yet.",
+      "remediation": [
+        "Go through the sites the baseline flagged, and turn on restricted content discovery for those nobody has reviewed yet. Turn it off again once a site is reviewed: Microsoft means it as a temporary measure, and too many restricted sites leave Copilot and search short of content.",
+        "Record the date with Set-PostureAttestation."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -345,12 +353,19 @@
       },
       "learn": "https://learn.microsoft.com/sharepoint/restricted-content-discovery",
       "deepLink": "https://admin.microsoft.com/sharepoint?page=sitesList&modern=true",
-      "narrative": "Restricted content discovery hides a site from Copilot and organisation-wide search without changing permissions.",
+      "narrative": "Restricted content discovery hides a site from Copilot and organisation-wide search without changing permissions. Which of the flagged sites still wait for a review is nowhere a read can find, so the check goes by the date somebody last went through them.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",
         "cmmc": "AC.L2-3.1.3",
         "cisa-scuba": ""
+      },
+      "input": {
+        "kind": "attestation",
+        "key": "restrictedDiscoveryReviewedUtc",
+        "label": "Restricted content discovery reviewed",
+        "portal": "https://admin.microsoft.com/sharepoint?page=sitesList&modern=true",
+        "steps": "For each site the baseline flagged and nobody has reviewed, open Active sites, the site, Settings, and turn on Restrict content from Microsoft Copilot. Then record the date here."
       },
       "attack": [
         "T1213.002",
@@ -766,9 +781,9 @@
       "input": {
         "kind": "files",
         "folder": "imports/sam-dag",
-        "label": "Data access governance reports",
+        "label": "Site permissions report",
         "portal": "https://admin.microsoft.com/sharepoint?page=dataAccessGovernance&modern=true",
-        "steps": "Same files as C3. With a baseline on file, Copilot deployment is no longer ahead of it."
+        "steps": "Same file as C3. With a baseline on file, Copilot deployment is no longer ahead of it."
       },
       "attack": [
         "T1213.002",

@@ -42,6 +42,7 @@ function Get-PostureHybridFact {
     $affectedCounts = @{}
     # Checks judged on part of the data: the engine turns a pass into no answer and puts a note on a fail.
     $partial = @{}
+    $reasons = @{}
     $adMissing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected: it comes from Get-ADBaseline.ps1, run on a domain-joined Windows machine. Export-PostureCollector -Kind ActiveDirectory writes the script with its instructions, and Import-PostureEvidence brings the result into the run." } }
 
     $sync = & $load '01-onprem-sync-features'; $domains = & $load '01-domains'; $health = & $load 'az-08-entra-connect-health'
@@ -151,7 +152,7 @@ function Get-PostureHybridFact {
         else { $facts.groupsManagedInEntraFromAd = $gs.fromAd; $facts.cloudManagedGroupPct = $(if (($gs.synced + $gs.fromAd) -gt 0) { & $pct $gs.fromAd ($gs.synced + $gs.fromAd) } else { 100 }) }
     }
     $usersSummary = & $load '06-users-summary'
-    if ($usersSummary) { $facts.syncedUsers = [int](& $v $usersSummary 'Synced'); $facts.usersManagedInEntraFromAd = [int](& $v $usersSummary 'EntraManagedFromAd'); $facts.cloudOnlyMembers = [int](& $v $usersSummary 'CloudOnlyMembers') }
+    if ($usersSummary) { $facts.syncedUsers = Get-PostureNumber $usersSummary 'Synced'; $facts.usersManagedInEntraFromAd = Get-PostureNumber $usersSummary 'EntraManagedFromAd'; $facts.cloudOnlyMembers = Get-PostureNumber $usersSummary 'CloudOnlyMembers' }
 
     # AD side
     $adIds = @('HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-023', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-029', 'HY-037', 'HY-040', 'HY-041', 'HY-042', 'HY-043')
@@ -258,13 +259,33 @@ function Get-PostureHybridFact {
         $grouped = Test-PostureRowValue $g 'Group'
         $members = { param([string] $name) @($g | Where-Object { [string](Get-PostureValue $_ 'Group') -eq $name }) }
         $da = @(& $members 'Domain Admins')
-        $facts.domainAdmins = $(if ($grouped) { $da.Count } else { $null })
+        # Which groups were read: the collector looks them up by SID since 0.4.1, whatever a domain calls them, and writes one
+        # row for each with how it went. Before, they were looked up by their English names and one that was not found had
+        # no members. A member seen stands; a group that was not read, or not known to be, has no answer unless a row of its
+        # own shows it was.
+        $groupState = @{}
+        foreach ($x in @(& $rows (& $load 'ad-03-privileged-groups-summary'))) { $groupState[[string](Get-PostureValue $x 'Group')] = [string](Get-PostureValue $x 'State') }
+        $groupRead = { param([string] $name, [switch] $MayBeAbsent) $(if ($groupState.ContainsKey($name)) { $groupState[$name] -eq 'read' -or ($MayBeAbsent -and $groupState[$name] -eq 'absent') } else { $false }) }
+        $notRead = {
+            param([string] $Id, [string[]] $Names, [int] $Seen, [bool] $Fails)
+            $gone = @($Names | Where-Object { -not (& $groupRead $_ -MayBeAbsent:($_ -eq 'DnsAdmins')) })
+            if ($gone.Count -eq 0 -or ($groupState.get_Count() -eq 0 -and $Names.Count -eq 1 -and $Seen -gt 0)) { return $false }
+            if ($Fails) { $partial[$Id] = @{ note = "Not known to have been read, so there may be more members: $($gone -join ', ')."; noAnswer = 'Not all of the groups were read.' } }
+            else { $notEvaluated[$Id] = "Whether $($gone -join ', ') $(if ($gone.Count -eq 1) { 'was' } else { 'were' }) read is not known: ad-03-privileged-groups-summary.json does not say so. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions), on the forest root domain for Enterprise Admins and Schema Admins, and bring the result in with Import-PostureEvidence." }
+            return (-not $Fails)
+        }
+        $daUnread = & $notRead 'HY-010' @('Domain Admins') $da.Count ($da.Count -gt [int]$t.maxDomainAdmins)
+        $facts.domainAdmins = $(if ($grouped -and -not $daUnread) { $da.Count } else { $null })
         $affected.domainAdmins = @($da | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = "Domain Admins ($((Get-PostureValue $_ 'ObjectClass')))" } })
         $ea = @(& $members 'Enterprise Admins') + @(& $members 'Schema Admins')
-        $facts.enterpriseAndSchemaAdmins = $(if ($grouped) { $ea.Count } else { $null })
+        $eaUnread = & $notRead 'HY-011' @('Enterprise Admins', 'Schema Admins') $ea.Count ($ea.Count -gt 0)
+        $facts.enterpriseAndSchemaAdmins = $(if ($grouped -and -not $eaUnread) { $ea.Count } else { $null })
         $affected.enterpriseAndSchemaAdmins = @($ea | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = [string](Get-PostureValue $_ 'Group') } })
-        $ops = @($g | Where-Object { [string](Get-PostureValue $_ 'Group') -in @('Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners') })
-        $facts.operatorGroupMembers = $(if ($grouped) { $ops.Count } else { $null })
+        $operatorGroups = @('Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners')
+        $ops = @($g | Where-Object { [string](Get-PostureValue $_ 'Group') -in $operatorGroups })
+        $opsUnread = & $notRead 'HY-012' $operatorGroups $ops.Count ($ops.Count -gt 0)
+        if ($groupState['DnsAdmins'] -eq 'absent') { $reasons['HY-012'] = 'No group is named DnsAdmins. It has no well-known SID and is looked up by name, so a domain without it and one that renamed it look the same, and a renamed one was not judged.' }
+        $facts.operatorGroupMembers = $(if ($grouped -and -not $opsUnread) { $ops.Count } else { $null })
         $affected.operatorGroupMembers = @($ops | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = [string](Get-PostureValue $_ 'Group') } })
     }
 
@@ -316,6 +337,18 @@ function Get-PostureHybridFact {
         $facts.activeWindowsNonDc = & $num $comp 'ActiveWindowsNonDc'; $facts.windowsLapsComputers = & $num $comp 'WindowsLaps'; $facts.legacyLapsComputers = & $num $comp 'LegacyLaps'
         $facts.lapsPct = & $pct $facts.windowsLapsComputers $facts.activeWindowsNonDc
         if ($facts.activeWindowsNonDc -eq 0) { $notEvaluated['HY-020'] = 'No active Windows member computers.' }
+        # A computer keeps its LAPS password in Active Directory or in Entra ID, and only the first shows in the domain
+        # (Microsoft's page on Windows LAPS architecture, 2025-05-12; hybrid joined computers in Intune are to be set up
+        # from there). Where Entra ID takes LAPS passwords, or it is not known whether it does, a share under the
+        # threshold may be a fleet that backs up to Entra ID: no answer. Which computers do is behind a permission the app
+        # does not ask for.
+        elseif ($null -ne $facts.lapsPct -and $facts.lapsPct -lt [double]$t.minLapsPct) {
+            $registration = & $load '02-device-registration-policy'
+            $entraLaps = $(if ($null -ne $registration) { & $v $registration 'localAdminPassword.isEnabled' })
+            if ($entraLaps -ne $false -or $null -eq $entraLaps) {
+                $notEvaluated['HY-020'] = "Active Directory holds a Windows LAPS password for $($facts.windowsLapsComputers) of $($facts.activeWindowsNonDc) active Windows computers. $(if ($entraLaps -eq $true) { 'Entra ID takes LAPS passwords in this tenant too' } else { 'Whether Entra ID takes LAPS passwords in this tenant was not read (02-device-registration-policy.json)' }), and which computers keep theirs there is not read. DEV-045 and EP-004 judge that side."
+            }
+        }
         $facts.lapsSchemaPresent = ((& $v $comp 'WindowsLapsSchema') -eq $true) -or ((& $v $comp 'LegacyLapsSchema') -eq $true)
     }
 
@@ -358,7 +391,31 @@ function Get-PostureHybridFact {
 
     $trusts = & $load 'ad-01-trusts'
     if ($null -eq $trusts) { & $adMissing @('HY-027') 'ad-01-trusts' }
-    else { $tr = @(& $rows $trusts | Where-Object { (Get-PostureValue $_ 'IntraForest') -ne $true }); $facts.externalTrusts = $(if (Test-PostureRowValue @(& $rows $trusts) 'IntraForest') { $tr.Count } else { $null }); $weak = @($tr | Where-Object { (Get-PostureValue $_ 'SidFilteringQuarantined') -ne $true -and (Get-PostureValue $_ 'SidFilteringForestAware') -ne $true }); $facts.trustsWithoutSidFiltering = $(if ((Test-PostureRowValue @(& $rows $trusts) 'IntraForest') -and (Test-PostureRowValue $tr 'SidFilteringQuarantined', 'SidFilteringForestAware')) { $weak.Count } else { $null }); $affected.trustsWithoutSidFiltering = @($weak | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$((Get-PostureValue $_ 'TrustType')) $((Get-PostureValue $_ 'Direction')), SID filtering off" } }) }
+    else {
+        # By the trust's attributes (MS-ADTS trustAttributes): an external trust is filtered when it is quarantined (0x4); a
+        # forest trust (0x8) is filtered by default and no longer when it is treated as external (0x40), which "relaxes"
+        # it to let SID history through. A trust within the forest (0x20) and one to a Kerberos realm are not judged.
+        # Evidence from before 0.4.1 has no attributes and cannot tell the two kinds apart.
+        $allTrusts = @(& $rows $trusts)
+        $within = { param($x) ([int](Get-PostureNumber $x 'TrustAttributes') -band 0x20) -ne 0 }
+        $tr = @($allTrusts | Where-Object { -not (& $within $_) })
+        $facts.externalTrusts = $(if (Test-PostureRowValue $allTrusts 'TrustAttributes') { $tr.Count } else { $null })
+        $weak = @($tr | ForEach-Object {
+                $bits = Get-PostureNumber $_ 'TrustAttributes'; $kind = [string](Get-PostureValue $_ 'TrustType')
+                if ($null -eq $bits) { return }
+                $bits = [int]$bits
+                $said = $(if ($bits -band 0x8) { if ($bits -band 0x40) { $(if ($bits -band 0x400) { 'forest trust set up for privileged access management, treated as external: SID history is let through' } else { 'forest trust treated as external: SID history is let through' }) } } elseif ($kind -in 'Uplevel', 'Downlevel' -and -not ($bits -band 0x4)) { 'external trust, SID filtering off' })
+                if ($said) { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$((Get-PostureValue $_ 'Direction')) $said" } }
+            })
+        # The kind decides only for a trust that is not a forest trust.
+        $trustsSaid = (Test-PostureRowValue $allTrusts 'TrustAttributes') -and (Test-PostureRowValue @($tr | Where-Object { -not ([int](Get-PostureNumber $_ 'TrustAttributes') -band 0x8) }) 'TrustType')
+        # A kind that is none of these (Get-ADTrust's names) is not known to be filtered, or to need it.
+        $strange = @($tr | Where-Object { $null -ne (Get-PostureNumber $_ 'TrustAttributes') -and -not ([int](Get-PostureNumber $_ 'TrustAttributes') -band 0x8) -and [string](Get-PostureValue $_ 'TrustType') -notin 'Uplevel', 'Downlevel', 'MIT' })
+        $trustsSaid = $trustsSaid -and $strange.Count -eq 0
+        $facts.trustsWithoutSidFiltering = $(if ($weak.Count -gt 0 -or $trustsSaid) { $weak.Count } else { $null })
+        $affected.trustsWithoutSidFiltering = $weak
+        if ($null -eq $facts.trustsWithoutSidFiltering) { $notEvaluated['HY-027'] = $(if ((Test-PostureRowValue $allTrusts 'TrustAttributes') -and $strange.Count -gt 0) { "$($strange.Count) trust(s) are of a kind this version does not know ($(@($strange | ForEach-Object { [string](Get-PostureValue $_ 'TrustType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')), so whether SID filtering applies to them is not known." } else { 'ad-01-trusts.json does not say what each trust is set to (TrustAttributes, read since 0.4.1). Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence.' }) }
+    }
 
     $entra = & $load 'ad-10-entra-accounts'
     if ($null -eq $entra) { & $adMissing @('HY-028', 'HY-037') 'ad-10-entra-accounts' }
@@ -411,12 +468,13 @@ function Get-PostureHybridFact {
     if ($inForest -gt $readDomains) {
         $domainName = [string](& $v $forest 'DomainName'); $where = $(if ($domainName) { "the domain $domainName" } else { 'one domain' })
         foreach ($id in 'HY-010', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-019', 'HY-020', 'HY-021', 'HY-022', 'HY-024', 'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-030', 'HY-031', 'HY-037', 'HY-040', 'HY-041', 'HY-042', 'HY-043') {
+            $already = $(if ($partial.ContainsKey($id)) { " $($partial[$id].note)" })
             $partial[$id] = @{
-                note     = "Judged on $where, one of $inForest in the forest; the other $($inForest - $readDomains) were not read."
+                note     = "Judged on $where, one of $inForest in the forest; the other $($inForest - $readDomains) were not read.$already"
                 noAnswer = "Nothing wrong was found in $where, but the forest has $inForest domains and the other $($inForest - $readDomains) were not read: the collector reads one domain for each run, so there is no answer for the forest."
             }
         }
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partial; evidence = @('01-onprem-sync-features.json', 'ad-01-forest-domain.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partial; reasons = $reasons; evidence = @('01-onprem-sync-features.json', 'ad-01-forest-domain.json') }
 }

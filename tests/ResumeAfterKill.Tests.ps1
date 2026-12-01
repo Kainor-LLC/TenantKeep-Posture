@@ -35,6 +35,10 @@ BeforeAll {
         return [datetime]::MinValue
     }
     $script:Pwsh = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+    # When Defender's connector was last heard from, the same instant in every process: one read from the clock differs
+    # between two processes on either side of midnight UTC, and so would the files that are compared.
+    $now = [datetime]::UtcNow
+    $script:Heartbeat = [datetime]::new($now.Year, $now.Month, $now.Day, $now.Hour, $now.Minute, $now.Second, [System.DateTimeKind]::Utc).AddHours(-2)
     # The processes this file started, as objects: cleanup asks each whether it has ended, never a bare id.
     $script:Launched = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
     $script:Collectors = 'Intune,Exchange,Purview'
@@ -46,8 +50,8 @@ BeforeAll {
     $script:Start = {
         param([string] $Control, [string[]] $Arguments, [string] $Hang = '')
         New-Item -ItemType Directory -Path $Control -Force | Out-Null
-        $saved = @{ TKP_KILL_CONTROL = $env:TKP_KILL_CONTROL; TKP_KILL_HANG = $env:TKP_KILL_HANG; TKP_KILL_HOME = $env:TKP_KILL_HOME }
-        $env:TKP_KILL_CONTROL = $Control; $env:TKP_KILL_HANG = $Hang; $env:TKP_KILL_HOME = (Join-Path $script:Root 'home')
+        $saved = @{ TKP_KILL_CONTROL = $env:TKP_KILL_CONTROL; TKP_KILL_HANG = $env:TKP_KILL_HANG; TKP_KILL_HOME = $env:TKP_KILL_HOME; TKP_FIXTURE_HEARTBEAT = $env:TKP_FIXTURE_HEARTBEAT }
+        $env:TKP_KILL_CONTROL = $Control; $env:TKP_KILL_HANG = $Hang; $env:TKP_KILL_HOME = (Join-Path $script:Root 'home'); $env:TKP_FIXTURE_HEARTBEAT = $script:Heartbeat.ToString('yyyy-MM-ddTHH:mm:ssZ')
         try {
             $quoted = @(@('-NoProfile', '-NonInteractive', '-File', $script:Harness) + $Arguments | ForEach-Object { '"' + ([string]$_) + '"' }) -join ' '
             $p = Start-Process -FilePath $script:Pwsh -ArgumentList $quoted -RedirectStandardOutput (Join-Path $Control 'out.log') -RedirectStandardError (Join-Path $Control 'err.log') -NoNewWindow -PassThru
@@ -282,6 +286,8 @@ Describe 'The unkilled run the others are compared with' {
         @(Get-ChildItem -LiteralPath (Join-Path $script:Reference 'evidence') -Filter '*.part' -File).Count | Should -Be 0
         $m = Get-Content -Raw -LiteralPath (Join-Path $script:Reference 'evidence' 'collection.json') | ConvertFrom-Json
         @($m.collectors | Sort-Object) | Should -Be @('ConditionalAccess', 'Exchange', 'Intune', 'Purview')
+        $connector = Get-Content -Raw -LiteralPath (Join-Path $script:Reference 'evidence' '09-intune-mde-connector.json') | ConvertFrom-Json -AsHashtable
+        ConvertTo-PostureTestUtc @($connector)[0].LastHeartbeatDateTime | Should -Be $script:Heartbeat -Because 'every process answers the same heartbeat, whichever side of midnight it runs on'
         @(Get-ChildItem -LiteralPath (Join-Path $script:Root 'ctl-reference') -Filter 'unexpected-*.log' -File).Count | Should -Be 0 -Because 'every request the run made was one the made-up tenant answers'
     }
 }

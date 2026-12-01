@@ -1,0 +1,14 @@
+{
+  "item": "ORCA.243",
+  "breaks": "One of the domain's two MX hosts is a mail gateway and no ARC sealer is trusted.",
+  "edits": [
+    {
+      "file": "evidence/dns-01-mail-records.json",
+      "path": [
+        "*",
+        "MX"
+      ],
+      "set": "mx1.gateway.example | fernquill-example.mail.protection.outlook.com"
+    }
+  ]
+}

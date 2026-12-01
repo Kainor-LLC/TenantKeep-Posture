@@ -64,9 +64,12 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
                 'gsa-05-filtering-policies'  = @(@{ Id = 'wf-1'; Name = 'Block bad sites'; Action = 'block'; RuleTypes = @('fqdn', 'webCategory'); WebCategories = @('CriminalActivity', 'Gambling', 'Hacking', 'IllegalSoftware'); HostRules = 2 })
                 'gsa-06-tls-inspection'      = @{ Policies = @(@{ Id = 'tls-1'; Name = 'Inspect'; DefaultAction = 'inspect'; LastModifiedUtc = '2026-11-01T00:00:00Z'; Rules = 3; BypassRules = 2 }); CertificatesRead = $true; Certificates = @(@{ Name = 'ca-2026'; Status = 'active'; ExpiresUtc = '2027-11-01T00:00:00Z' }) }
                 'gsa-07-private-apps'        = @(@{ Name = 'Quick Access'; AppId = 'app-qa'; QuickAccess = $true; Enabled = $true; AssignmentRequired = $true; Assigned = $true }, @{ Name = 'Payroll'; AppId = 'app-pay'; QuickAccess = $false; Enabled = $true; AssignmentRequired = $true; Assigned = $true })
+                'gsa-10-private-app-segments' = @(
+                    @{ Name = 'Quick Access'; AppId = 'app-qa'; QuickAccess = $true; Enabled = $true; Segments = 2; BroadSegments = 0; BroadKinds = ''; WideSegments = 1; WideKinds = '1 x address range wider than /24'; DomainControllerRdp = 0; MaybeDomainControllerRdp = 0 }
+                    @{ Name = 'Payroll'; AppId = 'app-pay'; QuickAccess = $false; Enabled = $true; Segments = 1; BroadSegments = 0; BroadKinds = ''; WideSegments = 0; WideKinds = ''; DomainControllerRdp = 0; MaybeDomainControllerRdp = 0 })
                 '02-cross-tenant-access-defaults' = @{ tenantRestrictions = @{ usersAndGroups = @{ accessType = 'blocked'; targets = @(@{ target = 'AllUsers'; targetType = 'user' }) }; applications = @{ accessType = 'blocked'; targets = @(@{ target = 'AllApplications'; targetType = 'application' }) } } }
                 'policies'                   = @(
-                    @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('All'); excludeApplications = @() }; locations = $null }; grantControls = @{ builtInControls = @('mfa') }; sessionControls = $null }
+                    @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All'); excludeApplications = @() }; locations = $null }; grantControls = @{ builtInControls = @('mfa'); operator = 'OR' }; sessionControls = $null }
                     @{ displayName = 'Compliant network only'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('Office365') }; locations = @{ includeLocations = @('All'); excludeLocations = @('loc-compliant') } }; grantControls = @{ builtInControls = @('block') } })
                 'az-09-entra-diagnostic-settings' = @(@{ Name = 'to-law'; WorkspaceId = '/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/law'; Categories = @('AuditLogs', 'SignInLogs', 'NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs') })
             }
@@ -182,13 +185,121 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         foreach ($id in 'NET-020', 'NET-021') { $by[$id].reason | Should -Match '^No Private Access application is published' -Because $id }
     }
 
+    It 'NET-020 leaves out an application that is off, which is where Microsoft''s deployment guide leaves Quick Access' {
+        $files = & $script:Good
+        $files['gsa-07-private-apps'][0].Enabled = $false; $files['gsa-07-private-apps'][0].Assigned = $false
+        $by = & $script:Judge $files
+        $by['NET-020'].status | Should -Be 'pass' -Because $by['NET-020'].reason
+        foreach ($app in $files['gsa-07-private-apps']) { $app.Enabled = $false }
+        foreach ($app in $files['gsa-10-private-app-segments']) { $app.Enabled = $false }
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-020', 'NET-021', 'NET-025') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+        $by['NET-030'].reason | Should -Be 'Every Private Access application is turned off.'
+    }
+
+    It 'NET-028 and NET-029 pass on narrow segments, and NET-030 has no answer where no domain controller takes Remote Desktop' {
+        $by = & $script:Judge (& $script:Good)
+        $by['NET-028'].status | Should -Be 'pass' -Because $by['NET-028'].reason
+        $by['NET-029'].status | Should -Be 'pass' -Because 'a wide range in Quick Access is not judged'
+        $by['NET-030'].status | Should -Be 'notEvaluated'
+        $by['NET-030'].reason | Should -Match 'Kerberos \(88\) and LDAP \(389\)'
+    }
+
+    It '<Id> <What>' -ForEach @(
+        foreach ($set in @(@{ Id = 'NET-028'; Field = 'BroadSegments' }, @{ Id = 'NET-029'; Field = 'WideSegments' })) {
+            @{ Id = $set.Id; Field = $set.Field; What = 'fails on one application, on or off'; Do = { param($rows, $field) $rows[1][$field] = 1; $rows[1].Enabled = $false }; Status = 'fail' }
+            @{ Id = $set.Id; Field = $set.Field; What = 'fails on one when another is not known'; Do = { param($rows, $field) $rows[1][$field] = 1; $rows[0][$field] = $null; $rows += $rows[0] }; Status = 'fail' }
+            @{ Id = $set.Id; Field = $set.Field; What = 'has no answer when one is not known'; Do = { param($rows, $field) $rows[1][$field] = $null }; Status = 'notEvaluated' }
+            @{ Id = $set.Id; Field = $set.Field; What = 'has no answer when the count is not there'; Do = { param($rows, $field) $rows[1].Remove($field) }; Status = 'notEvaluated' }
+            @{ Id = $set.Id; Field = $set.Field; What = 'has no answer where nothing is published'; Do = { param($rows, $field) foreach ($row in $rows) { $row.Segments = 0; $row[$field] = 0 } }; Status = 'notEvaluated' }
+        }
+        @{ Id = 'NET-029'; Field = ''; What = 'has no answer when a row does not say whether it is Quick Access'; Do = { param($rows, $field) $rows[0].Remove('QuickAccess') }; Status = 'notEvaluated' }
+    ) {
+        $files = & $script:Good
+        & $Do $files['gsa-10-private-app-segments'] $Field
+        $r = (& $script:Judge $files)[$Id]
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It 'NET-028 to NET-030 have no answer without the segments, or with no application' {
+        $files = & $script:Good; $files.Remove('gsa-10-private-app-segments')
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-028', 'NET-029', 'NET-030') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match 'gsa-10-private-app-segments\.json' -Because $id }
+        $files['gsa-10-private-app-segments'] = @()
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-028', 'NET-029', 'NET-030') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+    }
+
+    It 'NET-030 wants a strength that allows phishing-resistant methods alone: <What>' -ForEach @(
+        @{ What = 'MFA is not enough'; Grant = @{ builtInControls = @('mfa'); operator = 'OR' }; Status = 'fail' }
+        @{ What = 'the built-in strength'; Grant = @{ builtInControls = @(); operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } }; Status = 'pass' }
+        @{ What = 'a custom strength of passkeys'; Grant = @{ operator = 'OR'; authenticationStrength = @{ id = 's-1'; allowedCombinations = @('fido2') } }; Status = 'pass' }
+        @{ What = 'a custom strength that allows a weaker method'; Grant = @{ operator = 'OR'; authenticationStrength = @{ id = 's-1'; allowedCombinations = @('fido2', 'password,sms') } }; Status = 'fail' }
+        @{ What = 'a strength that does not say'; Grant = @{ operator = 'OR'; authenticationStrength = @{ id = 's-1' } }; Status = 'notEvaluated' }
+        @{ What = 'a managed device accepted instead'; Grant = @{ builtInControls = @('compliantDevice'); operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } }; Status = 'fail' }
+        @{ What = 'a managed device asked for as well'; Grant = @{ builtInControls = @('compliantDevice'); operator = 'AND'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } }; Status = 'pass' }
+    ) {
+        $files = & $script:Good
+        $files['gsa-10-private-app-segments'][1].DomainControllerRdp = 1
+        $files['policies'][0].grantControls = $Grant
+        $r = (& $script:Judge $files)['NET-030']
+        $r.status | Should -Be $Status -Because $r.reason
+        if ($Status -eq 'fail') { @($r.affected).name | Should -Be @('Payroll') }
+    }
+
+    It 'NET-030 has no answer for a host on a run of ports that would include a domain controller''s' {
+        $files = & $script:Good
+        $files['gsa-10-private-app-segments'][1].MaybeDomainControllerRdp = 1
+        $r = (& $script:Judge $files)['NET-030']
+        $r.status | Should -Be 'notEvaluated' -Because 'what it is is not known, and no policy asks for a strength'
+        $r.reason | Should -Match 'published on a run of ports that would include a domain controller.s \(88 and 389\), so whether it is one cannot be told: Payroll\.'
+        # Beside one that is known: its fail stands, and its pass does not.
+        $files['gsa-10-private-app-segments'][0].DomainControllerRdp = 1
+        $r = (& $script:Judge $files)['NET-030']
+        $r.status | Should -Be 'fail'
+        @($r.affected).name | Should -Be @('Quick Access')
+        $files['policies'][0].grantControls = @{ operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } }
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated'
+        $files['gsa-10-private-app-segments'][1].MaybeDomainControllerRdp = 0
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'pass'
+        $files['gsa-10-private-app-segments'][1].Remove('MaybeDomainControllerRdp')
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'NET-030 has no answer on a part of <_>, where a policy that covers the application could be in the rest' -ForEach 'policies', 'gsa-10-private-app-segments' {
+        $files = & $script:Good
+        $files['gsa-10-private-app-segments'][1].DomainControllerRdp = 1
+        $files['policies'][0].grantControls = @{ builtInControls = @('mfa'); operator = 'OR' }
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'fail' -Because 'both were read whole'
+        $part = $_
+        Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = $part; collector = 'Entra'; step = 'x'; why = 'refused' }) }.GetNewClosure()
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'NET-030 has no answer for a filter on attributes, an application not known, or one that does not say it is on' {
+        $strength = @{ operator = 'OR'; authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000004' } }
+        $files = & $script:Good
+        $files['gsa-10-private-app-segments'][1].DomainControllerRdp = 1
+        $files['policies'] += @{ displayName = 'Tagged apps'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @(); applicationFilter = @{ mode = 'include'; rule = 'x' } } }; grantControls = $strength }
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated' -Because 'whether the filter takes it in is not known'
+        $files = & $script:Good
+        $files['policies'][0].grantControls = $strength
+        $files['gsa-10-private-app-segments'][1].DomainControllerRdp = 1; $files['gsa-10-private-app-segments'][0].DomainControllerRdp = $null
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated'
+        $files['gsa-10-private-app-segments'][0].DomainControllerRdp = 0; $files['gsa-10-private-app-segments'][1].Remove('Enabled')
+        $files['policies'][0].grantControls = @{ builtInControls = @('mfa'); operator = 'OR' }
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated'
+        $files['gsa-10-private-app-segments'][1].Enabled = $false
+        (& $script:Judge $files)['NET-030'].status | Should -Be 'notEvaluated' -Because 'it is off, and nothing else reaches a domain controller'
+    }
+
     It 'NET-021 wants multifactor authentication asked of each private application, by name or through All' {
         $files = & $script:Good
         $files['policies'][0].conditions.applications.excludeApplications = @('app-pay')
         $by = & $script:Judge $files
         $by['NET-021'].status | Should -Be 'fail'
         @($by['NET-021'].affected).name | Should -Be @('Payroll')
-        $files['policies'] += @{ displayName = 'Strength for payroll'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('app-pay') } }; grantControls = @{ authenticationStrength = @{ id = 'strength-1' } } }
+        $files['policies'] += @{ displayName = 'Strength for payroll'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('app-pay') } }; grantControls = @{ authenticationStrength = @{ id = 'strength-1'; requirementsSatisfied = 'mfa' } } }
         (& $script:Judge $files)['NET-021'].status | Should -Be 'pass'
         $files['policies'][2].state = 'enabledForReportingButNotEnforced'
         (& $script:Judge $files)['NET-021'].status | Should -Be 'fail' -Because 'a policy in report-only asks nobody for anything'
@@ -207,12 +318,62 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $by = & $script:Judge $files
         $by['NET-025'].status | Should -Be 'fail' -Because 'the policies ask for multifactor authentication and the network, not for the device'
         @($by['NET-025'].affected).name | Should -Be @('Quick Access', 'Payroll')
-        $files['policies'] += @{ displayName = 'Managed devices for private apps'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('app-qa', 'app-pay') } }; grantControls = @{ builtInControls = @('compliantDevice', 'domainJoinedDevice'); operator = 'OR' } }
+        $files['policies'] += @{ displayName = 'Managed devices for private apps'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('app-qa', 'app-pay') } }; grantControls = @{ builtInControls = @('compliantDevice', 'domainJoinedDevice'); operator = 'OR' } }
         (& $script:Judge $files)['NET-025'].status | Should -Be 'pass'
         $files['policies'][2].conditions.applications.includeApplications = @('app-qa')
         @((& $script:Judge $files)['NET-025'].affected).name | Should -Be @('Payroll')
         $files['gsa-07-private-apps'] = @()
         (& $script:Judge $files)['NET-025'].reason | Should -Match '^No Private Access application is published'
+    }
+
+    It 'NET-025 fails a policy that offers MFA beside the device, and counts both required' {
+        $files = & $script:Good
+        $files['policies'] += @{ displayName = 'Device or MFA'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All') } }; grantControls = @{ builtInControls = @('mfa', 'compliantDevice'); operator = 'OR' } }
+        $by = & $script:Judge $files
+        $by['NET-025'].status | Should -Be 'fail'
+        $by['NET-021'].status | Should -Be 'pass'
+        $files['policies'][2].grantControls.operator = 'AND'
+        (& $script:Judge $files)['NET-025'].status | Should -Be 'pass'
+    }
+
+    It 'NET-021 and NET-025 have no answer for applications a policy reaches only by an attribute filter, as Microsoft documents it' {
+        $files = & $script:Good
+        $policy = { param($Apps, $Filter) @{ displayName = 'By attribute'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = $Apps; applicationFilter = @{ mode = $Filter; rule = 'CustomSecurityAttribute.x -eq "y"' } } }; grantControls = @{ builtInControls = @('mfa', 'compliantDevice'); operator = 'AND' } } }
+        $files['policies'] = @((& $policy @() 'include'))
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-021', 'NET-025') { $by[$id].status | Should -Be 'notEvaluated' -Because 'the attributes are not in the evidence' }
+        $files['policies'] = @((& $policy @('app-pay') 'include'))
+        $by = & $script:Judge $files
+        $by['NET-025'].status | Should -Be 'notEvaluated' -Because 'Payroll is named and covered, and Quick Access may carry the attribute'
+        $files['policies'] = @((& $policy @('All') 'exclude'))
+        (& $script:Judge $files)['NET-025'].status | Should -Be 'notEvaluated' -Because 'which applications the filter leaves out is not in the evidence'
+    }
+
+    It 'NET-025 judges an application whose id is not in the evidence only by policies that do not depend on it' {
+        $files = & $script:Good
+        $files['gsa-07-private-apps'][0].Remove('AppId')
+        $policy = { param($Apps, $Left) @{ displayName = 'Managed'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = $Apps; excludeApplications = $Left } }; grantControls = @{ builtInControls = @('compliantDevice'); operator = 'OR' } } }
+        $status = { param($Apps, $Left) $files['policies'] = @((& $policy $Apps $Left)); (& $script:Judge $files)['NET-025'].status }
+        & $status @('All') @() | Should -Be 'pass'
+        & $status @('All') @('app-else') | Should -Be 'notEvaluated' -Because 'the one left out may be it'
+        & $status @('app-pay', 'app-else') @() | Should -Be 'notEvaluated' -Because 'the other one named may be it'
+        & $status @('None') @() | Should -Be 'fail'
+    }
+
+    It 'NET-021 and NET-025 do not pass on a policy <Case>' -ForEach @(
+        @{ Case = 'for one pilot user'; Status = 'notEvaluated'; C = @{ users = @{ includeUsers = @('u-1') } } }
+        @{ Case = 'for one device platform'; Status = 'notEvaluated'; C = @{ platforms = @{ includePlatforms = @('windows') } } }
+        @{ Case = 'that leaves out trusted locations'; Status = 'notEvaluated'; C = @{ locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } } }
+        @{ Case = 'for nobody'; Status = 'fail'; C = @{ users = @{ includeUsers = @('None') } } }
+        @{ Case = 'for nobody by user, and one group'; Status = 'notEvaluated'; C = @{ users = @{ includeUsers = @('None'); includeGroups = @('g-1') } } }
+        @{ Case = 'for high sign-in risk'; Status = 'fail'; C = @{ signInRiskLevels = @('high') } }
+    ) {
+        $files = & $script:Good
+        $conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All') } }
+        foreach ($k in $C.get_Keys()) { $conditions[$k] = $C[$k] }
+        $files['policies'] = @(@{ displayName = 'Narrow'; state = 'enabled'; conditions = $conditions; grantControls = @{ builtInControls = @('mfa', 'compliantDevice'); operator = 'AND' } })
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-021', 'NET-025') { $by[$id].status | Should -Be $Status -Because "$id $($by[$id].reason)" }
     }
 
     It 'NET-019 fails an enabled policy that turns continuous access evaluation off, which the v1.0 snapshot does not say' {

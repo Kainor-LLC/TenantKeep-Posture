@@ -4,7 +4,7 @@
     {
       "id": "OP-001",
       "domain": "operations",
-      "title": "SIEM in place with Microsoft 365, Entra, Intune and Defender sources",
+      "title": "A SIEM is named in the profile",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
@@ -29,7 +29,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/data-connectors-reference",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Security_Insights/WorkspaceSelectorBlade",
-      "narrative": "Without a SIEM the logs live in each portal for their default retention and nobody correlates them. The answer comes from the profile; the Azure collector will later confirm the diagnostic settings behind it.",
+      "narrative": "Without a SIEM the logs live in each portal for their default retention and nobody correlates them. The answer comes from the profile, and this check judges nothing else: not which logs reach the SIEM. AZ-027 judges that for Microsoft Sentinel; for another SIEM, look in the SIEM.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
@@ -69,7 +69,7 @@
       "frameworks": {
         "nist-csf-2": "RC.RP-01",
         "iso27001": "A.8.13",
-        "cmmc": "CP.L2-3.8.9",
+        "cmmc": "MP.L2-3.8.9",
         "cisa-scuba": ""
       },
       "attack": [
@@ -86,7 +86,7 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "breakGlassTestMaxDays": 180
+        "breakGlassTestMaxDays": 90
       },
       "evidence": [
         "profile.json"
@@ -96,7 +96,7 @@
       ],
       "pass": "facts.breakGlassTestedRecently",
       "remediation": [
-        "Sign in with each break-glass account.",
+        "Sign in with each break-glass account, at least every 90 days.",
         "Confirm the Conditional Access exclusions hold and the alert on its use fires.",
         "Record the date in the profile's operations answers."
       ],
@@ -108,7 +108,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/security-emergency-access",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
-      "narrative": "A break-glass account that has not been tested is a password in a safe that may no longer open the door. Twice a year is the common bar.",
+      "narrative": "A break-glass account that has not been tested is a password in a safe that may no longer open the door. Microsoft asks for a test at least every 90 days, which is also what the emergency account checks advise (ID-005, CA-012).",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.17",
@@ -224,7 +224,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity-platform/how-to-add-credentials",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-      "narrative": "One calendar for every expiry that takes a service down: application secrets, SAML signing certificates, the Apple push certificate, VPP and Automated Device Enrollment tokens, trial subscriptions, subscriptions in their grace period, and the token-signing certificate of each federated domain, which stops every sign-in in that domain the day it lapses.",
+      "narrative": "One calendar for every expiry that takes a service down: the next of an application's credentials (or the last, once all have lapsed; one that lapsed beside a valid one takes nothing down, and ID-010 lists it), SAML signing certificates, the Apple push certificate, VPP and Automated Device Enrollment tokens, trial subscriptions, subscriptions in their grace period, and the token-signing certificate of each federated domain, which stops every sign-in in that domain the day it lapses.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.24",
@@ -240,7 +240,7 @@
     {
       "id": "OP-007",
       "domain": "operations",
-      "title": "Entra Connect Health enabled with alerts routed",
+      "title": "Entra Connect Health is in place",
       "severityDefault": "Medium",
       "license": [
         "P1"
@@ -270,7 +270,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/how-to-connect-health-operations",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_ADHybridHealth/AadCloudServiceMenuBlade/~/SyncServicesList",
-      "narrative": "Sync stops quietly. Connect Health is the alert that says passwords stopped flowing before the helpdesk queue does. Read through Azure once the Azure collector exists.",
+      "narrative": "Sync stops quietly. Connect Health is the alert that says passwords stopped flowing before the helpdesk queue does. This check asks for the service. HY-004 asks for no open alerts in it, so a tenant without the service fails both, and one installation clears both. Where the alerts are sent is not read.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",

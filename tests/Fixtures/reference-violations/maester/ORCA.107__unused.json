@@ -1,0 +1,14 @@
+{
+  "item": "ORCA.107",
+  "breaks": "High-confidence spam is held under a quarantine policy without notifications, while another policy that nothing uses has them on.",
+  "edits": [
+    {
+      "file": "evidence/exo-04-eop-content-filter.json",
+      "path": [
+        "*",
+        "HighConfidenceSpamQuarantineTag"
+      ],
+      "set": "DefaultFullAccessPolicy"
+    }
+  ]
+}

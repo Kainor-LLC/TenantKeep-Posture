@@ -19,8 +19,10 @@ function Get-PostureAdminToolRestriction {
     .SYNOPSIS
         For each of Microsoft's admin command-line tools, whether everyone in the tenant can sign in to it: restricted
         when its enterprise app requires assignment or is turned off, or when an enabled Conditional Access policy
-        blocks it for everyone (exclusions for administrators allowed). The Azure tools also count as restricted when
-        a policy blocks Windows Azure Service Management, the API they call.
+        blocks it for everyone at every sign-in (exclusions for administrators allowed): a block on risk, or for some
+        locations, platforms, client apps, devices or authentication flows, leaves the tool open the rest of the time.
+        The Azure tools also count as restricted when a policy blocks Windows Azure Service Management, the API they
+        call.
     .OUTPUTS
         One row per tool (appId, name, restricted, how, detail), restricted being $null when only a policy could close
         the tool and policies.json was not collected; nothing when the service principal list was not
@@ -40,7 +42,16 @@ function Get-PostureAdminToolRestriction {
     $pol = Read-PostureEvidenceFile -Folder $Evidence -Name 'policies'
     $items = @($(if ($pol -is [System.Collections.IDictionary] -and $pol.Contains('value')) { $pol['value'] } else { $pol }) | Where-Object { $_ })
     $blockedApps = @{}
-    foreach ($p in @($items | Where-Object { [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'block' -and @(Get-PostureValue $_ 'conditions.users.includeUsers') -contains 'All' })) {
+    # A condition that is not there is not set (-AbsentIsAnswer, as ConvertTo-PostureCaPolicyModel reads it).
+    $at = { param($p, [string] $path) @(Get-PostureValue $p "conditions.$path" -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $always = {
+        param($p)
+        $clients = @(& $at $p 'clientAppTypes'); $platforms = @(& $at $p 'platforms.includePlatforms'); $locations = @(& $at $p 'locations.includeLocations')
+        @(foreach ($path in 'signInRiskLevels', 'userRiskLevels', 'insiderRiskLevels', 'authenticationFlows.transferMethods', 'platforms.excludePlatforms', 'locations.excludeLocations', 'devices.deviceFilter.mode') { & $at $p $path }).Count -eq 0 -and
+        ($platforms.Count -eq 0 -or $platforms -contains 'all') -and ($locations.Count -eq 0 -or $locations -contains 'All') -and
+        ($clients.Count -eq 0 -or $clients -contains 'all' -or ($clients -contains 'browser' -and $clients -contains 'mobileAppsAndDesktopClients'))
+    }
+    foreach ($p in @($items | Where-Object { [string](Get-PostureValue $_ 'state') -eq 'enabled' -and @(Get-PostureValue $_ 'grantControls.builtInControls') -contains 'block' -and @(Get-PostureValue $_ 'conditions.users.includeUsers') -contains 'All' -and (& $always $_) })) {
         foreach ($a in @(Get-PostureValue $p 'conditions.applications.includeApplications')) { $blockedApps[[string]$a] = [string](Get-PostureValue $p 'displayName') }
     }
     $azureApi = '797f4846-ba00-4fd7-ba43-dac1f8f63013'

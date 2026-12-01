@@ -16,13 +16,13 @@
       "AC": "Access control",
       "AT": "Awareness and training",
       "AU": "Audit and accountability",
+      "CA": "Security assessment",
       "CM": "Configuration management",
       "IA": "Identification and authentication",
       "IR": "Incident response",
       "MP": "Media protection",
       "SC": "System and communications protection",
-      "SI": "System and information integrity",
-      "CP": "Contingency planning"
+      "SI": "System and information integrity"
     }
   }
 }

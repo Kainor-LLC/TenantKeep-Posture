@@ -1,6 +1,6 @@
 {
   "demo": "hybrid",
-  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain. For MT.1078, Drawing Vault Sync, which holds the Application Administrator role, has no owner on its app registration or its enterprise application. For EIDSCA.AS04 and EIDSCA.AV01, SMS is off as well as voice call. For EIDSCA.AP07, guests have the most restricted access. For EIDSCA.AP04, the demo already lets only administrators and Guest Inviters invite. For MT.1067, the beta policy's method targets are in the file and name only all users and a group the demo has. For MT.1090, Global Administrators are not added as local administrators of a device that joins; the demo keeps Microsoft's default, which adds them. For MT.1014, a policy holds the fourteen administrator roles to a compliant device for every app. For MT.1027, no app registration has a client secret. For MT.1035 and MT.1103, the group the demo leaves open in each list is management-restricted. For MT.1185, the MSOnline module is blocked. For MT.1050 and MT.1051, the two delegated grants of such a permission are cut to User.Read. For AD-DCOMP-06, the computers the demo has not seen for months are gone from Active Directory. For MT.1064 and MT.1100, the tenant has an Azure subscription, creating a management group needs permission, and an Intune diagnostic setting sends the audit log to a workspace. For MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04, AD-KRBTGT-03 and MT.1041, the demo already meets the test. For MT.1189 and MT.1192, the tenant holds Private Access and its forwarding profile and private application are assigned to groups with no group inside. For MT.1085, no critical asset classification waits for a decision.",
+  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1006, MT.1007 and MT.1016, one policy asks every user for MFA at every sign-in; for MT.1017, one ends the browser sessions of unmanaged devices; and for MT.1052, one blocks device code flow. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain. For MT.1078, Drawing Vault Sync, which holds the Application Administrator role, has no owner on its app registration or its enterprise application. For EIDSCA.AS04 and EIDSCA.AV01, SMS is off as well as voice call. For EIDSCA.AP07, guests have the most restricted access. For EIDSCA.AP04, the demo already lets only administrators and Guest Inviters invite. For MT.1067, the beta policy's method targets are in the file and name only all users and a group the demo has. For MT.1090, Global Administrators are not added as local administrators of a device that joins; the demo keeps Microsoft's default, which adds them. For MT.1014, a policy holds the fourteen administrator roles to a compliant device for every app. For MT.1027, no app registration has a client secret. For MT.1035 and MT.1103, the group the demo leaves open in each list is management-restricted. For MT.1185, the MSOnline module is blocked. For MT.1050 and MT.1051, the two delegated grants of such a permission are cut to User.Read. For AD-DCOMP-06, the computers the demo has not seen for months are gone from Active Directory. For MT.1064 and MT.1100, the tenant has an Azure subscription, creating a management group needs permission, and an Intune diagnostic setting sends the audit log to a workspace. For MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04, AD-KRBTGT-03 and MT.1041, the demo already meets the test. For MT.1189 and MT.1192, the tenant holds Private Access and its forwarding profile and private application are assigned to groups with no group inside. For MT.1085, no critical asset classification waits for a decision.",
   "edits": [
     {
       "for": "MT.1002",
@@ -256,7 +256,7 @@
         "licenses"
       ],
       "append": "PrivateAccess",
-      "for": "MT.1189, MT.1192"
+      "for": "MT.1189, MT.1192, MT.1193"
     },
     {
       "file": "evidence/gsa-01-forwarding-profiles.json",
@@ -270,7 +270,7 @@
           "NestedGroups": 0
         }
       ],
-      "for": "MT.1189, MT.1192"
+      "for": "MT.1189, MT.1192, MT.1193"
     },
     {
       "file": "evidence/gsa-07-private-apps.json",
@@ -491,6 +491,207 @@
         "Scope"
       ],
       "set": "User.Read"
+    },
+    {
+      "for": "MT.1094",
+      "file": "evidence/09-apple-push-cert.json",
+      "path": [
+        "ExpirationDateTime"
+      ],
+      "set": "2099-01-01T00:00:00Z"
+    },
+    {
+      "for": "MT.1006, MT.1007, MT.1016",
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-901",
+        "displayName": "CA-901-Users-Require MFA everywhere",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [
+              "11111111-1111-1111-1111-111111111111",
+              "11111111-1111-1111-1111-111111111112"
+            ],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": [
+              "d29b2b05-8046-44ba-8758-1e26182fcf32"
+            ],
+            "includeGuestsOrExternalUsers": null,
+            "excludeGuestsOrExternalUsers": null
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      }
+    },
+    {
+      "for": "MT.1017",
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-902",
+        "displayName": "CA-902-Users-Short sessions on unmanaged devices",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [
+              "11111111-1111-1111-1111-111111111111",
+              "11111111-1111-1111-1111-111111111112"
+            ],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": [
+              "d29b2b05-8046-44ba-8758-1e26182fcf32"
+            ],
+            "includeGuestsOrExternalUsers": null,
+            "excludeGuestsOrExternalUsers": null
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": [],
+          "devices": {
+            "deviceFilter": {
+              "mode": "include",
+              "rule": "device.trustType -ne \"ServerAD\" -or device.isCompliant -ne True"
+            }
+          }
+        },
+        "grantControls": null,
+        "sessionControls": {
+          "signInFrequency": {
+            "isEnabled": true,
+            "value": 1,
+            "type": "hours",
+            "frequencyInterval": "timeBased"
+          },
+          "persistentBrowser": {
+            "isEnabled": true,
+            "mode": "never"
+          }
+        }
+      }
+    },
+    {
+      "for": "MT.1052",
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-903",
+        "displayName": "CA-903-Users-Block device code flow",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": {
+            "transferMethods": "deviceCodeFlow"
+          },
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [
+              "11111111-1111-1111-1111-111111111111",
+              "11111111-1111-1111-1111-111111111112"
+            ],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": [
+              "d29b2b05-8046-44ba-8758-1e26182fcf32"
+            ],
+            "includeGuestsOrExternalUsers": null,
+            "excludeGuestsOrExternalUsers": null
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "block"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      }
+    },
+    {
+      "file": "evidence/gsa-10-private-app-segments.json",
+      "write": [
+        {
+          "Name": "Plan archive",
+          "AppId": "d7000000-0000-4000-8000-000000000001",
+          "QuickAccess": false,
+          "Enabled": true,
+          "Segments": 2,
+          "BroadSegments": 0,
+          "BroadKinds": "",
+          "WideSegments": 0,
+          "WideKinds": "",
+          "DomainControllerRdp": 0,
+          "MaybeDomainControllerRdp": 0
+        }
+      ],
+      "for": "MT.1193"
     }
   ]
 }

@@ -110,7 +110,7 @@ Describe 'Teams and SharePoint settings (catalog 2026.11.3)' {
         $graph['CL-025'].status | Should -Be 'pass'
         $graph['CL-026'].status | Should -Be 'fail' -Because 'guests may share on'
         $graph['CL-022'].status | Should -Be 'notEvaluated' -Because 'Graph does not carry the verification code settings'
-        $thin = & $script:Judge 'collaboration' @{ 'spo-tenant-settings-graph' = @{ sharingCapability = 'disabled' } }
+        $thin = & $script:Judge 'collaboration' @{ 'spo-tenant-settings-graph' = @{ sharingCapability = 'externalUserSharingOnly' } }
         $thin['CL-025'].status | Should -Be 'notEvaluated'
         $thin['CL-026'].status | Should -Be 'notEvaluated'
     }
@@ -598,7 +598,7 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
 
     It 'CA-018 wants authentication transfer blocked for everyone, and needs a snapshot that carries the flows' {
         (& $script:Policies $null)['CA-018'].status | Should -Be 'fail'
-        $blocked = & $script:Policies { param($p) $p['p-003'].conditions.authenticationFlows = @{ transferMethods = 'deviceCodeFlow,authenticationTransfer' } }
+        $blocked = & $script:Policies { param($p) $p['p-003'].conditions.clientAppTypes = @('all'); $p['p-003'].conditions.authenticationFlows = @{ transferMethods = 'deviceCodeFlow,authenticationTransfer' } }
         $blocked['CA-018'].status | Should -Be 'pass'
         $blocked['CA-016'].status | Should -Be 'pass'
         $bare = & $script:Policies { param($p) foreach ($policy in $p.Values) { $policy.conditions.Remove('authenticationFlows') } }
@@ -618,8 +618,8 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
 
     It 'CA-021 passes on a block for every platform but the named ones' {
         (& $script:Policies $null)['CA-021'].status | Should -Be 'fail'
-        (& $script:Policies { param($p) $p['p-003'].conditions.platforms = @{ includePlatforms = @('all'); excludePlatforms = @('windows', 'macOS', 'iOS', 'android') } })['CA-021'].status | Should -Be 'pass'
-        (& $script:Policies { param($p) $p['p-003'].conditions.platforms = @{ includePlatforms = @('all'); excludePlatforms = @() } })['CA-021'].status | Should -Be 'fail' -Because 'a block with no platform excluded blocks everything and is not this control'
+        (& $script:Policies { param($p) $p['p-003'].conditions.clientAppTypes = @('all'); $p['p-003'].conditions.platforms = @{ includePlatforms = @('all'); excludePlatforms = @('windows', 'macOS', 'iOS', 'android') } })['CA-021'].status | Should -Be 'pass'
+        (& $script:Policies { param($p) $p['p-003'].conditions.clientAppTypes = @('all'); $p['p-003'].conditions.platforms = @{ includePlatforms = @('all'); excludePlatforms = @() } })['CA-021'].status | Should -Be 'fail' -Because 'a block with no platform excluded blocks everything and is not this control'
     }
 
     It 'CA-022 wants both session controls on a policy for unmanaged devices' {
@@ -680,7 +680,7 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
         $none = & $script:Azure @{ 'az-18-firewall-policies' = @(); 'az-19-waf-policies' = @() }
         $none['AZ-031'].reason | Should -Be 'No Azure Firewall policy (Standard or Premium) in the subscriptions.'
         $none['AZ-032'].reason | Should -Match 'No Azure Firewall Premium policy'
-        foreach ($id in 'AZ-033', 'AZ-034') { $none[$id].reason | Should -Be 'No Application Gateway WAF policy in use in the subscriptions.' -Because $id }
+        foreach ($id in 'AZ-033', 'AZ-034') { $none[$id].reason | Should -Be 'No Application Gateway WAF policy in use in the subscriptions. A policy on an Application Gateway for Containers is not judged.' -Because $id }
         foreach ($id in 'AZ-035', 'AZ-036') { $none[$id].reason | Should -Be 'No Front Door WAF policy in use in the subscriptions.' -Because $id }
         foreach ($id in 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: nothing to protect is not a pass" }
     }
@@ -691,15 +691,15 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
         $old['AZ-035'].reason | Should -Match 'az-19-waf-policies\.json was not collected'
     }
 
-    It 'judges a Standard firewall policy on threat intelligence alone, and Front Door default and bot rules on Premium alone' {
+    It 'judges a Standard firewall policy on threat intelligence alone, and fails a Standard Front Door policy for the rules it cannot run' {
         $r = & $script:Azure @{
             'az-18-firewall-policies' = @(@{ Name = 'fw'; SubscriptionId = 'sub-1'; Tier = 'Standard'; ThreatIntelMode = 'Deny'; IdpsMode = ''; TlsInspection = $false; Firewalls = 1 })
             'az-19-waf-policies'      = @(@{ Kind = 'FrontDoor'; Name = 'fd-standard'; SubscriptionId = 'sub-1'; Sku = 'Standard_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $false; HttpDdosRuleSet = $true; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1 })
         }
         $r['AZ-031'].status | Should -Be 'pass' -Because 'intrusion detection is a Premium feature and is not held against a Standard policy'
         $r['AZ-032'].status | Should -Be 'notEvaluated'
-        $r['AZ-035'].status | Should -Be 'notEvaluated' -Because 'Standard cannot run the default rules, whatever the policy lists'
-        $r['AZ-036'].status | Should -Be 'notEvaluated' -Because 'the bot rule set and the challenges come with Front Door Premium only'
+        $r['AZ-035'].status | Should -Be 'fail' -Because 'Standard cannot run the default rules, whatever the policy lists'
+        $r['AZ-036'].status | Should -Be 'fail' -Because 'the bot rule set and the challenges come with Front Door Premium only'
     }
 }
 
@@ -861,7 +861,7 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
 
     It 'CA-025 wants a policy that reaches guests and ends their session within a day' {
         (& $script:Raw @())['CA-025'].status | Should -Be 'fail' -Because 'the sample snapshot has no guest session policy'
-        $guests = @{ users = @{ includeUsers = @(); includeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest'; externalTenants = @{ membershipKind = 'all' } } }; applications = @{ includeApplications = @('All') } }
+        $guests = @{ users = @{ includeUsers = @(); includeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'internalGuest,b2bCollaborationGuest,b2bCollaborationMember,b2bDirectConnectUser,otherExternalUser,serviceProvider'; externalTenants = @{ membershipKind = 'all' } } }; applications = @{ includeApplications = @('All') } }
         (& $script:Raw @(& $script:Policy 'Guests: 12 hours' $guests $null @{ signInFrequency = @{ isEnabled = $true; type = 'hours'; value = 12 } }))['CA-025'].status | Should -Be 'pass'
         (& $script:Raw @(& $script:Policy 'Guests: 1 day' $guests $null @{ signInFrequency = @{ isEnabled = $true; type = 'days'; value = 1 } }))['CA-025'].status | Should -Be 'pass'
         (& $script:Raw @(& $script:Policy 'Guests: 7 days' $guests $null @{ signInFrequency = @{ isEnabled = $true; type = 'days'; value = 7 } }))['CA-025'].status | Should -Be 'fail'
@@ -1178,10 +1178,10 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
         $grant = @{ builtInControls = @('compliantApplication') }
         $apps = @{ includeApplications = @('Office365') }
         (& $judge @()).status | Should -Be 'fail'
-        (& $judge @(& $script:Policy 'Phones: protected apps' @{ applications = $apps; platforms = @{ includePlatforms = @('iOS', 'android') } } $grant $null)).status | Should -Be 'pass'
-        (& $judge @(& $script:Policy 'Everything: protected apps' @{ applications = $apps } $grant $null)).status | Should -Be 'pass' -Because 'a policy with no platform condition covers both'
-        (& $judge @(& $script:Policy 'iPhones only' @{ applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null)).status | Should -Be 'fail' -Because 'Android is left out'
-        $two = @((& $script:Policy 'iPhones' @{ applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null), (& $script:Policy 'Android' @{ applications = $apps; platforms = @{ includePlatforms = @('android') } } $grant $null))
+        (& $judge @(& $script:Policy 'Phones: protected apps' @{ users = @{ includeUsers = @('All') }; applications = $apps; platforms = @{ includePlatforms = @('iOS', 'android') } } $grant $null)).status | Should -Be 'pass'
+        (& $judge @(& $script:Policy 'Everything: protected apps' @{ users = @{ includeUsers = @('All') }; applications = $apps } $grant $null)).status | Should -Be 'pass' -Because 'a policy with no platform condition covers both'
+        (& $judge @(& $script:Policy 'iPhones only' @{ users = @{ includeUsers = @('All') }; applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null)).status | Should -Be 'fail' -Because 'Android is left out'
+        $two = @((& $script:Policy 'iPhones' @{ users = @{ includeUsers = @('All') }; applications = $apps; platforms = @{ includePlatforms = @('iOS') } } $grant $null), (& $script:Policy 'Android' @{ users = @{ includeUsers = @('All') }; applications = $apps; platforms = @{ includePlatforms = @('android') } } $grant $null))
         (& $judge $two).status | Should -Be 'pass'
     }
 
@@ -1199,7 +1199,8 @@ Describe 'Compliance policies for the fleet and protected apps on phones (catalo
             @($run.results | Where-Object { $_.id -eq 'CA-029' })[0]
         }
         $apps = @{ includeApplications = @('Office365') }
-        $phones = @{ applications = $apps; platforms = @{ includePlatforms = @('iOS', 'android') } }
+        $everyone = @{ includeUsers = @('All') }
+        $phones = @{ users = $everyone; applications = $apps; platforms = @{ includePlatforms = @('iOS', 'android') } }
         (& $judge @(& $script:Policy 'Phones: protected apps or MFA' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication', 'mfa') } $null)).status | Should -Be 'fail' -Because 'MFA alone lets any app in'
         (& $judge @(& $script:Policy 'Phones: protected or approved apps' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication', 'approvedApplication') } $null)).status | Should -Be 'fail' -Because 'the retired approved client app grant is weaker'
         (& $judge @(& $script:Policy 'Phones: protected apps or a strength' $phones @{ operator = 'OR'; builtInControls = @('compliantApplication'); authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000002' } } $null)).status | Should -Be 'fail' -Because 'an authentication strength alone lets any app in'

@@ -10,7 +10,7 @@ function Get-PostureOperationsFact {
         signing certificates (10-service-principals), the Apple push certificate, VPP tokens and ADE tokens
         (09-apple-*), trial subscriptions and subscriptions in their grace period (01-subscriptions). Thresholds
         read: expiryWarningDays, breakGlassTestMaxDays, maxSecureScoreDropPoints. Profile read: thirdParty.siem, thirdParty.backup,
-        operations.breakGlassTestedUtc, operations.messageCenterOwner. Entra Connect Health waits for the Azure collector.
+        operations.breakGlassTestedUtc, operations.messageCenterOwner. Entra Connect Health comes from the Azure collector's file.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -22,7 +22,7 @@ function Get-PostureOperationsFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ expiryWarningDays = 30; breakGlassTestMaxDays = 180; maxSecureScoreDropPoints = 5; messageCenterWarningDays = 30 }
+    $t = @{ expiryWarningDays = 30; breakGlassTestMaxDays = 90; maxSecureScoreDropPoints = 5; messageCenterWarningDays = 30 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -51,8 +51,12 @@ function Get-PostureOperationsFact {
     $facts.backupDecisionRecorded = [bool]($backup -and $backup -ne 'none')
     $tested = ConvertTo-PostureUtcDateTime $(if ($ops.Contains('breakGlassTestedUtc')) { $ops['breakGlassTestedUtc'] })
     $facts.breakGlassTestedUtc = $(if ($tested) { $tested.ToString('o') } else { $null })
-    $facts.breakGlassTestAgeDays = $(if ($tested) { [int][Math]::Floor(($AsOf - $tested).TotalDays) } else { $null })
-    $facts.breakGlassTestedRecently = [bool]($tested -and $facts.breakGlassTestAgeDays -le [int]$t.breakGlassTestMaxDays)
+    # A test dated after today has not happened: neither a pass nor a fail. Days are compared, as Set-PostureAttestation
+    # compares them, so a test of today with an hour still to come is of today.
+    $testAhead = [bool]($tested -and [string]::CompareOrdinal($tested.ToString('yyyy-MM-dd'), $AsOf.ToUniversalTime().ToString('yyyy-MM-dd')) -gt 0)
+    $facts.breakGlassTestAgeDays = $(if ($tested -and -not $testAhead) { [Math]::Max(0, [int][Math]::Floor(($AsOf - $tested).TotalDays)) } else { $null })
+    $facts.breakGlassTestedRecently = $(if ($testAhead) { $null } else { [bool]($tested -and $facts.breakGlassTestAgeDays -le [int]$t.breakGlassTestMaxDays) })
+    if ($testAhead) { $notEvaluated['OP-003'] = "The profile dates the last break-glass test $($tested.ToString('yyyy-MM-dd')), which is in the future. Record the day the accounts were last signed in with (New-PostureProfile -BreakGlassTestedUtc)." }
     $owner = [string]$(if ($ops.Contains('messageCenterOwner')) { $ops['messageCenterOwner'] })
     $facts.messageCenterOwner = $owner
     $facts.messageCenterOwnerNamed = [bool]$owner
@@ -141,11 +145,27 @@ function Get-PostureOperationsFact {
 
     # Expiry calendar (OP-006): everything with a date, soonest first.
     $calendar = [System.Collections.Generic.List[object]]::new()
-    $add = { param([string] $Kind, [string] $Name, $When) $d = ConvertTo-PostureUtcDateTime $When; if ($d) { $calendar.Add([ordered]@{ kind = $Kind; name = $Name; expiresUtc = $d.ToString('o'); days = [int][Math]::Floor(($d - $AsOf).TotalDays) }) } }
+    $add = { param([string] $Kind, [string] $Name, $When, [string] $Note = '') $d = ConvertTo-PostureUtcDateTime $When; if ($d) { $calendar.Add([ordered]@{ kind = $Kind; name = $Name; expiresUtc = $d.ToString('o'); days = [int][Math]::Floor(($d - $AsOf).TotalDays); note = $Note }) } }
     $sources = 0
     # The two lists with a row per application, a row at a time: each registration from its JSON, and the SAML
     # applications from the service principal summary the other domains share (Get-PostureServicePrincipalSummary).
-    if (Read-PostureEvidenceJsonRow -Folder $Evidence -Name '10-app-registrations' -OnRow { param($a) & $add 'Application credential' ([string](Get-PostureValue $a 'DisplayName')) (Get-PostureValue $a 'EarliestExpiry') }) { $sources++ }
+    # An application runs on until its last credential lapses, so its date is the next one ahead (NextExpiry), or the day
+    # the last one lapsed. A credential that lapsed long ago beside one that is valid is ID-010's, not the calendar's.
+    # Evidence from before 0.4.1 has the earliest date only: it is the next one where none has lapsed, and where every one
+    # has, the application stopped, on that day with one credential and on one not saved with more, which the row then says.
+    # Otherwise the next date is not known.
+    $apps = @{ unknown = 0 }
+    if (Read-PostureEvidenceJsonRow -Folder $Evidence -Name '10-app-registrations' -OnRow {
+            param($a)
+            $name = [string](Get-PostureValue $a 'DisplayName'); $first = Get-PostureValue $a 'EarliestExpiry'
+            $secrets = Get-PostureNumber $a 'Secrets'; $certs = Get-PostureNumber $a 'Certs'; $lapsed = Get-PostureNumber $a 'ExpiredCredentials'
+            $held = $(if ($null -ne $secrets -and $null -ne $certs) { $secrets + $certs })
+            $when = $null; $note = ''
+            if ($held -eq 0) { return }
+            if (Test-PostureValuePresent $a 'NextExpiry') { $when = Get-PostureValue $a 'NextExpiry'; if (-not $when) { $when = Get-PostureValue $a 'LatestExpiry' } }
+            elseif ($null -ne $lapsed -and ($lapsed -eq 0 -or ($null -ne $held -and $lapsed -ge $held))) { $when = $first; if ($lapsed -gt 1) { $note = ', counted from the first of its credentials to lapse' } }
+            if ($when) { & $add 'Application credential' $name $when $note } else { $apps.unknown++ }
+        }) { $sources++ }
     $sps = Get-PostureServicePrincipalSummary -Evidence $Evidence
     if ($null -ne $sps) { $sources++; foreach ($s in @($sps.samlWithExpiry)) { & $add 'SAML signing certificate' ([string](Get-PostureValue $s 'DisplayName')) (Get-PostureValue $s 'SamlCertExpiry') } }
     $apns = & $load '09-apple-push-cert'
@@ -166,6 +186,7 @@ function Get-PostureOperationsFact {
     }
     # The token-signing certificate of each federated domain. One that could not be read is not a date that is
     # far off: the calendar is then everything else, and says so.
+    $unreadDates = @()
     $federation = & $load '01-federation-settings'
     if ($null -ne $federation) {
         $sources++
@@ -174,11 +195,14 @@ function Get-PostureOperationsFact {
             $expires = & $v $x 'SigningCertificateExpiry'
             if ($expires) { & $add 'Federation signing certificate' ([string](& $v $x 'Domain')) $expires } else { $unread++ }
         }
-        if ($unread -gt 0) {
-            $partial['OP-006'] = @{
-                note     = "The signing certificate of $unread federated domain(s) could not be read; the calendar is everything else."
-                noAnswer = "Nothing that was read is near its date, but the signing certificate of $unread federated domain(s) could not be read."
-            }
+        if ($unread -gt 0) { $unreadDates += "the signing certificate of $unread federated domain(s) could not be read" }
+    }
+    if ($apps.unknown -gt 0) { $unreadDates += "$($apps.unknown) application registration(s) do not say when their next credential ends" }
+    if ($unreadDates.Count -gt 0) {
+        $what = $unreadDates -join ', and '
+        $partial['OP-006'] = @{
+            note     = "$($what.Substring(0, 1).ToUpperInvariant())$($what.Substring(1)); the calendar is everything else."
+            noAnswer = "Nothing that was read is near its date, but $what."
         }
     }
     $sorted = @($calendar | Sort-Object { $_.days })
@@ -187,7 +211,7 @@ function Get-PostureOperationsFact {
     $soon = @($sorted | Where-Object { $_.days -le [int]$t.expiryWarningDays })
     $facts.expiringWithinWarning = $soon.Count
     $facts.expiryCalendar = @($sorted | Select-Object -First 50)
-    $affected.expiringWithinWarning = @($soon | ForEach-Object { [ordered]@{ name = "$($_.kind): $($_.name)"; detail = $(if ($_.days -lt 0) { "expired $(-$_.days) day(s) ago" } else { "expires in $($_.days) day(s)" }) } })
+    $affected.expiringWithinWarning = @($soon | ForEach-Object { [ordered]@{ name = "$($_.kind): $($_.name)"; detail = $(if ($_.days -lt 0) { "expired $(-$_.days) day(s) ago$($_.note)" } else { "expires in $($_.days) day(s)" }) } })
     if ($sources -eq 0) { $notEvaluated['OP-006'] = 'None of the expiry sources were collected (app registrations, service principals, Apple certificates and tokens, subscriptions, federation settings).' }
 
     # Message Center (OP-011): the posts with a date to act by that falls inside the warning window. Each is

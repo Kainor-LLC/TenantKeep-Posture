@@ -1,0 +1,20 @@
+{
+  "item": "MS.AAD.3.2v2",
+  "breaks": "The one policy that asks every user for MFA leaves out Exchange Online.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-101"
+        },
+        "conditions",
+        "applications",
+        "excludeApplications"
+      ],
+      "set": [
+        "00000002-0000-0ff1-ce00-000000000000"
+      ]
+    }
+  ]
+}

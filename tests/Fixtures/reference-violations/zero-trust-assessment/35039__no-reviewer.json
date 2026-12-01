@@ -1,0 +1,14 @@
+{
+  "item": "35039",
+  "breaks": "The communication compliance policy on Copilot has no review mailbox.",
+  "edits": [
+    {
+      "file": "evidence/pv-04-communication-compliance.json",
+      "path": [
+        0,
+        "HasReviewMailbox"
+      ],
+      "set": false
+    }
+  ]
+}

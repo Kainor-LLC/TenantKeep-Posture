@@ -1,0 +1,32 @@
+{
+  "item": "ORCA.118.4",
+  "breaks": "A mail flow rule skips spam filtering for mail that claims to come from the tenant's own domain, with a header any sender can write.",
+  "edits": [
+    {
+      "file": "evidence/exo-03-transport-rules.json",
+      "path": [],
+      "append": {
+        "Name": "Trust our own domain",
+        "State": "Enabled",
+        "Mode": "Enforce",
+        "Priority": 0,
+        "SetSCL": -1,
+        "FromScope": "NotInOrganization",
+        "SenderDomainIs": [
+          "fernquill.example"
+        ],
+        "SenderIpRanges": [],
+        "HeaderContainsMessageHeader": "X-Mailer",
+        "HeaderContainsWords": [
+          "Fernquill"
+        ],
+        "HeaderMatchesMessageHeader": null,
+        "HeaderMatchesPatterns": null,
+        "ExceptIfHeaderContainsMessageHeader": null,
+        "ExceptIfHeaderContainsWords": null,
+        "ExceptIfHeaderMatchesMessageHeader": null,
+        "ExceptIfHeaderMatchesPatterns": null
+      }
+    }
+  ]
+}

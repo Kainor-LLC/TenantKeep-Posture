@@ -118,6 +118,7 @@ BeforeAll {
             '10-agent-blueprint-principals' = @((& $script:Principal 'bpp1' 'Invoice blueprint' 'bp-app-1' $true 1 1 1 $true))
             '10-agent-users'                = @((& $script:AgentUser 'au1' 'invoice.agent@contoso.example' 'ag1'))
             '04-role-assignments-active'    = @((& $script:Role 'person-1' 'user' 'Admin One' 'Global Administrator'))
+            '04-role-assignments-pim-eligible' = @((& $script:Role 'person-1' 'user' 'Admin One' 'User Administrator'))
             '10-graph-app-permissions'      = @(@{ PrincipalDisplayName = 'Invoice agent'; PrincipalId = 'ag1'; PrincipalType = 'ServicePrincipal'; Permission = 'User.Read.All'; CreatedDateTime = '2026-06-01T08:00:00Z' })
         }
     }

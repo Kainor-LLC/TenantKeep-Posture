@@ -28,12 +28,12 @@ function Initialize-CollectionFixture {
         @{ Id = 'g2'; UserPrincipalName = 'new_guest#EXT#@contoso.example'; DisplayName = 'New Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; LastInteractiveSignIn = '2026-10-10T00:00:00Z' }
         @{ Id = 'g3'; UserPrincipalName = 'never_guest#EXT#@contoso.example'; DisplayName = 'Never Guest'; AccountEnabled = $true; UserType = 'Guest'; OnPremisesSyncEnabled = $false; LicenseCount = 0; CreatedDateTime = '2025-01-01T00:00:00Z'; LastInteractiveSignIn = $null }
     )
-    & $w '06-users-summary' @{ Total = 7; Members = 4; Guests = 3; EnabledInactiveMembers = 0; SignInActivityAvailable = $true; StaleDays = 90 }
+    & $w '06-users-summary' @{ Total = 7; Members = 4; Guests = 3; EnabledInactiveMembers = 0; EnabledMembers = 4; EnabledMembersUnused = 0; EnabledMembersUndated = 0; SignInActivityAvailable = $true; StaleDays = 90 }
     & $w '02-authorization-policy' @{ id = 'authorizationPolicy'; defaultUserRolePermissions = @{ permissionGrantPoliciesAssigned = @('ManagePermissionGrantsForSelf.microsoft-user-default-legacy') } }
     & $w '02-admin-consent-request-policy' @{ isEnabled = $false; reviewers = @() }
     & $w '02-cross-tenant-access-defaults' @{ b2bCollaborationInbound = @{ usersAndGroups = @{ accessType = 'allowed'; targets = @(@{ target = 'AllUsers'; targetType = 'user' }) }; applications = @{ accessType = 'allowed'; targets = @(@{ target = 'AllApplications'; targetType = 'application' }) } }; inboundTrust = @{ isMfaAccepted = $false } }
     & $w '10-app-registrations' @(
-        @{ DisplayName = 'Old App'; AppId = 'a1'; Secrets = 2; Certs = 0; EarliestExpiry = '2024-01-01T00:00:00Z'; ExpiredCredentials = 1; LongestCertDays = 0 }
+        @{ DisplayName = 'Old App'; AppId = 'a1'; Secrets = 2; Certs = 0; EarliestExpiry = '2024-01-01T00:00:00Z'; NextExpiry = '2030-01-01T00:00:00Z'; LatestExpiry = '2030-01-01T00:00:00Z'; ExpiredCredentials = 1; LongestCertDays = 0 }
         @{ DisplayName = 'Soon App'; AppId = 'a2'; Secrets = 1; Certs = 0; EarliestExpiry = '2026-10-25T00:00:00Z'; ExpiredCredentials = 0; LongestCertDays = 0 }
         @{ DisplayName = 'Fine App'; AppId = 'a3'; Secrets = 0; Certs = 1; EarliestExpiry = '2028-01-01T00:00:00Z'; ExpiredCredentials = 0; LongestCertDays = 730 }
     )
@@ -58,11 +58,11 @@ function Initialize-CollectionFixture {
         )
     }
     & $w '04-pim-role-policies' @(
-        @{ Role = 'Global Administrator'; RoleDefinitionId = 'r-ga'; MaxActivationHours = 8; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ApprovalRequired = $false }
-        @{ Role = 'Privileged Role Administrator'; RoleDefinitionId = 'r-pra'; MaxActivationHours = 4; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ApprovalRequired = $true }
-        @{ Role = 'Security Administrator'; RoleDefinitionId = 'r-sec'; MaxActivationHours = 24; ActivationMfaRequired = $false; ActivationJustificationRequired = $true; ApprovalRequired = $false }
-        @{ Role = 'Conditional Access Administrator'; RoleDefinitionId = 'r-caa'; MaxActivationHours = 8; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ApprovalRequired = $false }
-        @{ Role = 'Helpdesk Administrator'; RoleDefinitionId = 'r-hd'; MaxActivationHours = 8; ActivationMfaRequired = $false; ActivationJustificationRequired = $false; ApprovalRequired = $false }
+        @{ Role = 'Global Administrator'; RoleDefinitionId = 'r-ga'; MaxActivationHours = 8; ActivationMfaRequired = $true; ActivationAuthContext = ''; ActivationJustificationRequired = $true; ApprovalRequired = $false }
+        @{ Role = 'Privileged Role Administrator'; RoleDefinitionId = 'r-pra'; MaxActivationHours = 4; ActivationMfaRequired = $true; ActivationAuthContext = ''; ActivationJustificationRequired = $true; ApprovalRequired = $true }
+        @{ Role = 'Security Administrator'; RoleDefinitionId = 'r-sec'; MaxActivationHours = 24; ActivationMfaRequired = $false; ActivationAuthContext = ''; ActivationJustificationRequired = $true; ApprovalRequired = $false }
+        @{ Role = 'Conditional Access Administrator'; RoleDefinitionId = 'r-caa'; MaxActivationHours = 8; ActivationMfaRequired = $true; ActivationAuthContext = ''; ActivationJustificationRequired = $true; ApprovalRequired = $false }
+        @{ Role = 'Helpdesk Administrator'; RoleDefinitionId = 'r-hd'; MaxActivationHours = 8; ActivationMfaRequired = $false; ActivationAuthContext = ''; ActivationJustificationRequired = $false; ApprovalRequired = $false }
     )
     & $w '05-per-user-mfa-summary' @{ Users = 4; Enforced = 1; Enabled = 0; Disabled = 3; Errors = 0 }
     & $w '05-per-user-mfa' @(@{ UserPrincipalName = 'admin2@contoso.example'; Status = 200; PerUserMfaState = 'enforced' }, @{ UserPrincipalName = 'admin1@contoso.example'; Status = 200; PerUserMfaState = 'disabled' })

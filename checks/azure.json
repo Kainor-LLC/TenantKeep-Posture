@@ -244,12 +244,12 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-06-locks.json",
+        "az-06-management-locks.json",
         "az-06-vaults.json"
       ],
       "pass": "facts.vaultsWithoutDeleteLock == 0",
       "affected": "facts.vaultsWithoutDeleteLock",
-      "remediation": "Apply a CanNotDelete lock to each listed vault, or to its resource group.",
+      "remediation": "Apply a delete lock (CanNotDelete) to each listed vault, or to its resource group.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -258,11 +258,11 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-resource-manager/management/lock-resources",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.KeyVault%2Fvaults",
-      "narrative": "A Key Vault or backup vault deleted by mistake, or by an attacker with Contributor, is the outage and the ransomware scenario in one. The lock is one setting on the vault.",
+      "narrative": "A Key Vault or backup vault deleted by mistake, or by an attacker with Contributor, is the outage and the ransomware scenario in one. The lock is one setting on the vault. A read-only lock counts too, as it also stops a deletion; vaults in a subscription that is not enabled are not judged, and where every vault is in one there is no answer.",
       "frameworks": {
         "nist-csf-2": "PR.DS-11",
         "iso27001": "A.8.13",
-        "cmmc": "CP.L2-3.8.9",
+        "cmmc": "MP.L2-3.8.9",
         "cisa-scuba": ""
       },
       "attack": [
@@ -365,7 +365,7 @@
       ],
       "pass": "facts.orphanedResources == 0",
       "affected": "facts.orphanedResources",
-      "remediation": "Delete the unattached disks, unused public IPs, NICs without a VM and empty resource groups, or document why each stays.",
+      "remediation": "Delete the unattached disks, unused public IPs, NICs without a VM and empty resource groups, or document why each stays. Check who uses a public IP first: some are kept for a service that is not running now.",
       "effort": "S",
       "category": "improve",
       "userImpact": {
@@ -374,7 +374,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/advisor/advisor-cost-recommendations",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Expert/AdvisorMenuBlade/~/Cost",
-      "narrative": "Orphans sit unwatched and carry data: an unattached disk still holds the VM's contents. The counts are the clean-up list.",
+      "narrative": "Orphans sit unwatched and carry data: an unattached disk still holds the VM's contents. The counts are the clean-up list. A public IP counts when no IP configuration and no NAT gateway uses it.",
       "frameworks": {
         "nist-csf-2": "ID.AM-01",
         "iso27001": "A.5.9",
@@ -400,10 +400,12 @@
       },
       "evidence": [
         "az-05-role-assignments.json",
-        "06-users.json"
+        "06-users.json",
+        "az-05-role-assignments-inherited.json"
       ],
       "evidenceOptional": [
-        "06-users.json"
+        "06-users.json",
+        "az-05-role-assignments-inherited.json"
       ],
       "pass": "facts.subscriptionsOverOwnerLimit == 0 && facts.syncedOwners == 0",
       "affected": "facts.ownerProblems",
@@ -416,7 +418,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/role-based-access-control/best-practices",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Billing/SubscriptionsBladeV1",
-      "narrative": "Owner on a subscription is full control including the right to grant it. Owners inherited from the root or a management group count too; synced accounts tie the subscription's fate to on-premises AD.",
+      "narrative": "A group holding Owner counts as one owner, whatever its size. Owner on a subscription is full control including the right to grant it. Owners inherited from the root or a management group count too; synced accounts tie the subscription's fate to on-premises AD.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -431,7 +433,7 @@
     {
       "id": "AZ-012",
       "domain": "azure",
-      "title": "No standing Owner or User Access Administrator at root or management group",
+      "title": "No standing Owner, User Access or RBAC Administrator at root or management group",
       "severityDefault": "High",
       "license": [
         "P2"
@@ -445,7 +447,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-05-role-assignments.json"
+        "az-05-role-assignments.json",
+        "az-05-role-assignments-inherited.json"
+      ],
+      "evidenceOptional": [
+        "az-05-role-assignments-inherited.json"
       ],
       "pass": "facts.standingRootOrMgAdmins == 0",
       "affected": "facts.standingRootOrMgAdmins",
@@ -458,7 +464,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-resource-roles-assign-roles",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/azurerbac",
-      "narrative": "A permanent Owner at the root scope owns every subscription that exists and every one created later. Eligible is the only acceptable state for that role.",
+      "narrative": "A permanent Owner at the root scope owns every subscription that exists and every one created later, and a User Access Administrator or Role Based Access Control Administrator there can make anyone one. Eligible is the only acceptable state for these roles. A Role Based Access Control Administrator whose assignment has a condition, which limits the roles it may hand out, is not counted.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -466,9 +472,6 @@
         "cisa-scuba": ""
       },
       "references": {
-        "maester": [
-          "MT.1056"
-        ],
         "zeroTrust": [
           "21788"
         ]
@@ -493,7 +496,11 @@
       "thresholds": {},
       "evidence": [
         "az-05-role-assignments.json",
-        "06-users.json"
+        "06-users.json",
+        "az-05-role-assignments-inherited.json"
+      ],
+      "evidenceOptional": [
+        "az-05-role-assignments-inherited.json"
       ],
       "pass": "facts.guestRoleAssignments == 0",
       "affected": "facts.guestRoleAssignments",
@@ -536,10 +543,12 @@
       },
       "evidence": [
         "az-05-role-assignments.json",
-        "10-service-principals.json"
+        "10-service-principals.json",
+        "az-05-role-assignments-inherited.json"
       ],
       "evidenceOptional": [
-        "10-service-principals.json"
+        "10-service-principals.json",
+        "az-05-role-assignments-inherited.json"
       ],
       "pass": "facts.servicePrincipalOwnersOrContributors <= thresholds.maxServicePrincipalOwners",
       "affected": "facts.servicePrincipalOwnersOrContributors",
@@ -583,7 +592,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "az-05-role-assignments.json"
+        "az-05-role-assignments.json",
+        "az-05-role-assignments-inherited.json"
+      ],
+      "evidenceOptional": [
+        "az-05-role-assignments-inherited.json"
       ],
       "pass": "facts.orphanedRoleAssignments == 0",
       "affected": "facts.orphanedRoleAssignments",
@@ -596,7 +609,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/role-based-access-control/troubleshooting",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Billing/SubscriptionsBladeV1",
-      "narrative": "An assignment to a deleted principal is noise now and a grant to whoever recreates the object id later. They accumulate with every leaver.",
+      "narrative": "An assignment whose principal was deleted gives nobody access: an account made again gets a new id. It hides the assignments that do, in every list and every review, and they pile up with each leaver. Users, groups and service principals are looked up; a partner's group, a device or an agent is not, since this tenant's lists do not hold it.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
@@ -789,7 +802,7 @@
       "remediation": [
         "Move the clients of each account listed to Entra authentication, or SAS tokens that are scoped and dated.",
         "Disable shared key access and anonymous blob access.",
-        "Require HTTPS and TLS 1.2."
+        "Require HTTPS and a minimum of TLS 1.2."
       ],
       "effort": "M",
       "category": "fix",
@@ -799,7 +812,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/storage/blobs/security-recommendations",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts",
-      "narrative": "A storage account key is a password to every byte in the account, and anonymous blob access is the classic public-bucket leak. Both are off by one switch each.",
+      "narrative": "A storage account key is a password to every byte in the account, and anonymous blob access is the classic public-bucket leak. Both are off by one switch each. Shared keys are on until they are turned off: an account that never set the switch accepts them.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.24",
@@ -827,6 +840,7 @@
       "evidence": [
         "az-07-sql-servers.json"
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.sqlServersWithLocalAuth == 0",
       "affected": "facts.sqlServersWithLocalAuth",
       "remediation": "Enable Entra-only authentication on each listed SQL server once the applications use managed identities or Entra logins.",
@@ -838,7 +852,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-sql/database/authentication-azure-ad-only-authentication",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Sql%2Fservers",
-      "narrative": "SQL authentication is a password in a connection string. Entra-only removes it as a path, the same move as disabling shared keys on storage.",
+      "narrative": "SQL authentication is a password in a connection string. Entra-only removes it as a path, the same move as disabling shared keys on storage. A server with no Entra administrator can only use passwords, and is listed too.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -869,7 +883,7 @@
         "policies.json"
       ],
       "pass": "facts.azureManagementCaPolicies > 0",
-      "remediation": "Create a Conditional Access policy that targets Windows Azure Service Management API (Microsoft Azure Management) for all users and requires MFA or a phishing-resistant strength and a compliant device.",
+      "remediation": "Create a Conditional Access policy that targets Windows Azure Service Management API (Microsoft Azure Management) for all users, at any risk level and on any device, and requires MFA or an authentication strength. Leave out only the emergency access accounts.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -878,7 +892,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-old-require-mfa-azure-mgmt",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "The portal, CLI and ARM API are all the management plane. A policy on all cloud apps covers it; a tenant with app-specific policies often leaves it out.",
+      "narrative": "The portal, CLI and ARM API are all the management plane. A policy on all resources covers it; a tenant with app-specific policies often leaves it out. A policy counts when it is for all users and all sign-ins, not only risky ones or some device platforms, and does not leave the API out. MFA beside a managed device, either of them enough, counts, as in Microsoft's own template; a managed device alone, or MFA beside anything weaker, does not.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -886,9 +900,6 @@
         "cisa-scuba": ""
       },
       "references": {
-        "secureScore": [
-          "aad_limited_administrative_roles"
-        ],
         "maester": [
           "MT.1008"
         ]
@@ -969,7 +980,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/defender-for-cloud/just-in-time-access-usage",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FNetworkSecurityGroups",
-      "narrative": "Remote desktop, SSH and WinRM open to the whole internet are found by scanners within minutes and then guessed at around the clock; exposed RDP remains one of the most common ways into an organisation for ransomware crews. A rule on a network security group in use is all it takes.",
+      "narrative": "Remote desktop, SSH and WinRM open to the whole internet are found by scanners within minutes and then guessed at around the clock; exposed RDP remains one of the most common ways into an organisation for ransomware crews. A rule on a network security group in use is all it takes. Any IPv4 or IPv6 address as the source counts as the internet.",
       "frameworks": {
         "nist-csf-2": "PR.IR-01",
         "iso27001": "A.8.20",
@@ -1467,7 +1478,8 @@
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
         "Under Policy settings, set the policy to Enabled and the mode to Prevention, with request body inspection on.",
-        "On the Premium tier, under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions. The Standard tier offers no managed rule sets, so this check has no answer for a Standard policy unless it finds something else wrong; a site that needs the default rules needs Premium."
+        "On the Premium tier, under Managed rules, assign the default rule set. Run in Detection for a week first if the site is new to the firewall, and tune the exclusions. Use the latest version the portal offers.",
+        "The Standard tier offers no managed rule sets, so a Standard policy in use fails: upgrade the profile to Premium. A static site with nothing behind it to attack, or an origin that already sits behind such a firewall, does not need this and can be accepted as an exception."
       ],
       "effort": "M",
       "category": "fix",
@@ -1515,8 +1527,9 @@
       "remediation": [
         "Open each listed WAF policy in the Azure portal.",
         "Set the policy to enabled and to Prevention mode: in Detection it only records.",
-        "On the Premium tier, under Managed rules, add the bot protection rule set and the HTTP DDoS rule set. The HTTP DDoS rules start with the Log action: read the logs, then choose an action.",
-        "Under Custom rules, add a rate limit rule for the paths that matter, a JavaScript challenge rule and a CAPTCHA rule for traffic that looks automated. This check looks for all three, turned on; the two challenges need the Premium tier, so on Standard it looks at the state, the mode and the rate limit rule and otherwise has no answer."
+        "On the Premium tier, under Managed rules, add the bot protection rule set and the HTTP DDoS rule set. The HTTP DDoS rules start with the Log action: read the logs, then choose an action. Leave rules 500100 and 500110 on: the check fails when both are off, and with one off it names how many policies have it so.",
+        "Under Custom rules, add a rate limit rule for the paths that matter, a JavaScript challenge rule and a CAPTCHA rule for traffic that looks automated. This check looks for all three, turned on.",
+        "The Standard tier offers no bot protection and neither challenge, so a Standard policy in use fails: upgrade the profile to Premium. A site that only serves an API or a mobile app, which the challenges do not work for, or one where bots can do no harm, does not need this and can be accepted as an exception."
       ],
       "effort": "M",
       "category": "improve",
@@ -1539,7 +1552,10 @@
       ],
       "references": {
         "zeroTrust": [
-          "27018"
+          "27018",
+          "27019",
+          "27020",
+          "27024"
         ]
       }
     },
@@ -1569,7 +1585,13 @@
       "remediation": [
         "Open each listed resource in the Azure portal, Monitoring, Diagnostic settings.",
         "Add a setting that sends its log categories to the Log Analytics workspace your security team reads, or to a storage account or event hub.",
+        "On a Front Door profile with a WAF policy, include FrontDoorWebApplicationFirewallLog. On a public IP with DDoS protection, include DDoSProtectionNotifications and DDoSMitigationFlowLogs. All logs includes them.",
         "An Azure Policy that deploys the setting keeps new firewalls and gateways from starting without one."
+      ],
+      "code": [
+        "FrontDoorWebApplicationFirewallLog",
+        "DDoSProtectionNotifications",
+        "DDoSMitigationFlowLogs"
       ],
       "effort": "S",
       "category": "fix",
@@ -1579,7 +1601,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/essentials/diagnostic-settings",
       "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Monitoring/AzureMonitoringBrowseBlade/~/diagnosticsLogs",
-      "narrative": "A firewall that blocks an attack and keeps no log leaves nothing to investigate with: not what was tried, not from where, not what got through before the rule matched. These resources write no log anywhere until a diagnostic setting tells them to.",
+      "narrative": "A firewall that blocks an attack and keeps no log leaves nothing to investigate with: not what was tried, not from where, not what got through before the rule matched. These resources write no log anywhere until a diagnostic setting tells them to, and a setting that leaves out the firewall's own log or the attack notifications keeps the rest and loses the part that matters.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
@@ -1589,7 +1611,8 @@
       "references": {
         "zeroTrust": [
           "26887",
-          "26888"
+          "26888",
+          "26889"
         ]
       },
       "attack": [
@@ -2407,6 +2430,106 @@
           "MT.1064"
         ]
       }
+    },
+    {
+      "id": "AZ-055",
+      "domain": "azure",
+      "title": "DDoS-protected addresses send their metrics to a workspace, storage account or event hub",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-20-network-diagnostics.json",
+        "az-20-network-diagnostics-summary.json",
+        "az-21-public-ip-ddos.json"
+      ],
+      "evidenceOptional": [
+        "az-20-network-diagnostics-summary.json",
+        "az-21-public-ip-ddos.json"
+      ],
+      "pass": "facts.protectedIpsWithoutMetrics == 0",
+      "affected": "facts.protectedIpsWithoutMetrics",
+      "remediation": [
+        "Open each listed public IP address in the Azure portal, Monitoring, Diagnostic settings.",
+        "Add a setting, or edit the one that sends the logs, and choose AllMetrics with the same workspace, storage account or event hub.",
+        "Azure keeps the metrics itself for a while and can alert on them without this. A team that alerts on them there and needs no longer history does not need this and can accept it as an exception."
+      ],
+      "code": [
+        "AllMetrics"
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for users."
+      },
+      "learn": "https://learn.microsoft.com/azure/ddos-protection/monitor-ddos-protection",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FPublicIpAddresses",
+      "narrative": "The metrics of a protected address show how much traffic arrived, how much was dropped and when the attack began. Kept with the logs, they can be read beside the firewall and application logs of the same minutes, and they are still there when an attack is looked into months later.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.15",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "26885"
+        ]
+      },
+      "attack": [
+        "T1685.002"
+      ]
+    },
+    {
+      "id": "AZ-056",
+      "domain": "azure",
+      "title": "WAF policies attached to nothing are on and in Prevention, or removed",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-19-waf-policies.json"
+      ],
+      "pass": "facts.idleWafPolicyGaps == 0",
+      "affected": "facts.idleWafPolicyGaps",
+      "remediation": [
+        "Open each listed WAF policy in the Azure portal. It is attached to no gateway, listener, path rule or Front Door.",
+        "Delete it if nobody plans to use it.",
+        "If it is kept for later, set it to Enabled and to Prevention mode before it is attached. A policy still being prepared for a new site, to be tuned in Detection first, does not need this and can be accepted as an exception."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for users: no traffic passes through these policies."
+      },
+      "learn": "https://learn.microsoft.com/azure/web-application-firewall/ag/policy-overview",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Network%2FApplicationGatewayWebApplicationFirewallPolicies",
+      "narrative": "A policy attached to nothing protects nothing and exposes nothing. One that is off or only detects goes into use that way when somebody attaches it later, and the site behind it looks protected and is not.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-01",
+        "iso27001": "A.8.20",
+        "cmmc": "SC.L2-3.13.1",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1190"
+      ]
     }
   ]
 }

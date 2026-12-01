@@ -1,0 +1,32 @@
+{
+  "item": "MT.1017",
+  "breaks": "The policy that ends browser sessions on unmanaged devices is for one group.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-902"
+        },
+        "conditions",
+        "users",
+        "includeUsers"
+      ],
+      "set": []
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-902"
+        },
+        "conditions",
+        "users",
+        "includeGroups"
+      ],
+      "set": [
+        "g-pilot"
+      ]
+    }
+  ]
+}

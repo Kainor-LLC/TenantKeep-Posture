@@ -52,15 +52,19 @@ function Get-PostureInventory {
         $dmarcOf = { param([string] $s) if (-not $s) { 'missing' } elseif ($s -match '(?i)\bp\s*=\s*(\w+)') { $Matches[1].ToLowerInvariant() } else { 'no policy tag' } }
         $mail = foreach ($n in $names) {
             $k = $n.ToLowerInvariant(); $dk = $dkimBy[$k]; $dn = $dnsBy[$k]
+            # A record whose lookup failed, or that the row does not carry, was not read: never missing (as EM-013 to
+            # EM-015 read it).
+            $failed = @(([string](& $v $dn 'LookupFailed')) -split ';')
+            $unread = { param([string] $Record) $Record -in $failed -or -not (Test-PostureValuePresent $dn $Record) }
             # Microsoft runs DNS for the onmicrosoft.com domains; the collector reads only the tenant's own.
             $na = $(if ($k -like '*.onmicrosoft.com') { 'Microsoft managed' } else { 'not read' })
             [ordered]@{
                 Domain = $n; Type = [string]$typeBy[$k]
-                DKIM   = $(if ($dk) { if ((& $v $dk 'Enabled') -eq $true) { 'on' } else { "off$(if (& $v $dk 'Status') { " ($(& $v $dk 'Status'))" })" } } elseif ($k -like '*.onmicrosoft.com') { 'Microsoft signs' } else { 'not read' })
-                SPF    = $(if ($dn) { & $spfOf ([string](& $v $dn 'SPF')) } else { $na })
-                DMARC  = $(if ($dn) { & $dmarcOf ([string](& $v $dn 'DMARC')) } else { $na })
-                'MTA-STS' = $(if ($dn) { if ([string](& $v $dn 'MTASTS')) { 'published' } else { 'missing' } } else { $na })
-                MX     = $(if ($dn) { $mx = [string](& $v $dn 'MX'); if (-not $mx) { 'none' } elseif ($mx -match '(?i)mail\.protection\.outlook\.com') { 'Exchange Online Protection' } else { $mx } } else { $na })
+                DKIM   = $(if ($dk) { $signs = Get-PostureFlag $dk 'Enabled'; if ($signs -eq $true) { 'on' } elseif ($null -eq $signs) { 'not read' } else { "off$(if (& $v $dk 'Status') { " ($(& $v $dk 'Status'))" })" } } elseif ($k -like '*.onmicrosoft.com') { 'Microsoft signs' } elseif ($null -ne $dkim) { 'no signing config' } else { 'not read' })
+                SPF    = $(if ($dn) { if (& $unread 'SPF') { 'not read' } else { & $spfOf ([string](& $v $dn 'SPF')) } } else { $na })
+                DMARC  = $(if ($dn) { if (& $unread 'DMARC') { 'not read' } else { & $dmarcOf ([string](& $v $dn 'DMARC')) } } else { $na })
+                'MTA-STS' = $(if ($dn) { if (& $unread 'MTASTS') { 'not read' } elseif ([string](& $v $dn 'MTASTS')) { 'published' } else { 'missing' } } else { $na })
+                MX     = $(if ($dn) { $mx = [string](& $v $dn 'MX'); if (& $unread 'MX') { 'not read' } elseif (-not $mx) { 'none' } else { $mxHosts = Get-PostureMxHost -Mx $mx; if ($mxHosts.microsoft.Count -gt 0 -and $mxHosts.elsewhere.Count -eq 0) { 'Exchange Online Protection' } else { $mx } } } else { $na })
             }
         }
         $out.Add((& $section 'mail-domains' 'Mail Domains' 'email' @('exo-02-accepted-domains.json', 'exo-02-dkim.json', 'dns-01-mail-records.json') @('Domain', 'Type', 'DKIM', 'SPF', 'DMARC', 'MTA-STS', 'MX') $mail $null))
@@ -145,16 +149,26 @@ function Get-PostureInventory {
         $out.Add((& $section 'mdm-partners' 'Device Management Partners' 'devices' @('09-intune-compliance-partners.json', '09-intune-device-management-partners.json') @('Partner', 'Connection', 'Platforms', 'State', 'Last Heartbeat') $list $(if ($list.Count -eq 0) { $none })))
     }
 
-    # Privileged roles: who holds each role permanently, activated now, or eligible through PIM.
+    # Directory roles: how many hold each one permanently, activated now, or eligible through PIM, and whether it is
+    # privileged (Get-PosturePrivilegedRole). An assignment that does not say how it is held is counted apart, and an
+    # eligible list that was not collected is not read, never 0.
     $active = & $load '04-role-assignments-active'; $eligible = & $load '04-role-assignments-pim-eligible'
-    if ($null -eq $active) { $out.Add((& $notCollected 'roles' 'Privileged Roles' 'identity' @('04-role-assignments-active.json', '04-role-assignments-pim-eligible.json') 'Entra')) }
+    if ($null -eq $active) { $out.Add((& $notCollected 'roles' 'Directory Roles' 'identity' @('04-role-assignments-active.json', '04-role-assignments-pim-eligible.json') 'Entra')) }
     else {
         $byRole = [ordered]@{}
-        $bump = { param([string] $Role, [string] $Col) if (-not $byRole.Contains($Role)) { $byRole[$Role] = [ordered]@{ Permanent = 0; Activated = 0; Eligible = 0 } }; $byRole[$Role][$Col]++ }
-        foreach ($a in & $rows $active) { & $bump ([string](& $v $a 'Role')) $(if ([string](& $v $a 'AssignmentType') -eq 'Activated') { 'Activated' } else { 'Permanent' }) }
+        $bump = { param([string] $Role, [string] $Col) if (-not $byRole.Contains($Role)) { $byRole[$Role] = [ordered]@{ Permanent = 0; Activated = 0; Eligible = 0; Unsaid = 0 } }; $byRole[$Role][$Col]++ }
+        foreach ($a in & $rows $active) { & $bump ([string](& $v $a 'Role')) $(switch ([string](& $v $a 'AssignmentType')) { 'Activated' { 'Activated' } '' { 'Unsaid' } default { 'Permanent' } }) }
         foreach ($e in & $rows $eligible) { & $bump ([string](& $v $e 'Role')) 'Eligible' }
-        $list = @($byRole.Keys | Sort-Object { - ($byRole[$_].Permanent + $byRole[$_].Activated + $byRole[$_].Eligible) }, { $_ } | ForEach-Object { $x = $byRole[$_]; [ordered]@{ Role = $_; Permanent = [string]$x.Permanent; 'Activated now' = [string]$x.Activated; Eligible = [string]$x.Eligible } })
-        $out.Add((& $section 'roles' 'Privileged Roles' 'identity' @('04-role-assignments-active.json', '04-role-assignments-pim-eligible.json') @('Role', 'Permanent', 'Activated now', 'Eligible') $list $(if ($null -eq $eligible) { 'PIM eligibility was not collected; eligible counts read 0.' })))
+        $privilege = Get-PosturePrivilegedRole -Folder $Evidence -List $script:PosturePrivilegedRoleList
+        $kindOf = { param([string] $Role) $p = Test-PosturePrivilegedRole -Privilege $privilege -Role $Role; if ($p -eq $true) { 'yes' } elseif ($null -eq $p) { 'not classified' } elseif ($privilege.source -eq 'definitions') { 'no' } else { 'not on TenantKeep''s list' } }
+        $unsaid = @($byRole.get_Values() | Where-Object { $_.Unsaid -gt 0 }).Count -gt 0
+        $list = @($byRole.get_Keys() | Sort-Object { - ($byRole[$_].Permanent + $byRole[$_].Activated + $byRole[$_].Eligible + $byRole[$_].Unsaid) }, { $_ } | ForEach-Object {
+                $x = $byRole[$_]
+                $row = [ordered]@{ Role = $_; Privileged = (& $kindOf $_); Permanent = [string]$x.Permanent; 'Activated now' = [string]$x.Activated; Eligible = $(if ($null -eq $eligible) { 'not read' } else { [string]$x.Eligible }) }
+                if ($unsaid) { $row['Not said'] = [string]$x.Unsaid }
+                $row
+            })
+        $out.Add((& $section 'roles' 'Directory Roles' 'identity' @('04-role-assignments-active.json', '04-role-assignments-pim-eligible.json') (@('Role', 'Privileged', 'Permanent', 'Activated now', 'Eligible') + @(if ($unsaid) { 'Not said' })) $list $(if ($null -eq $eligible) { 'PIM eligibility was not collected, so who is eligible was not read.' })))
     }
 
     # Conditional Access policies by state.

@@ -1,0 +1,19 @@
+{
+  "item": "MT.1007",
+  "breaks": "The policy that asks everyone for MFA applies only at high sign-in risk.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-901"
+        },
+        "conditions",
+        "signInRiskLevels"
+      ],
+      "set": [
+        "high"
+      ]
+    }
+  ]
+}

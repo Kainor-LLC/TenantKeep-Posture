@@ -2,7 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # Get-PostureAzureFact on evidence written here, one case at a time: orphaned role assignments (AZ-015), delete locks
-# on vaults (AZ-007), orphaned resources (AZ-010) and the web application firewalls (AZ-034 to AZ-036, AZ-053).
+# on vaults (AZ-007), orphaned resources (AZ-010) and the web application firewalls (AZ-034 to AZ-036, AZ-053, AZ-056).
 # Every value is made up.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
@@ -59,6 +59,7 @@ Describe 'Orphaned role assignments (AZ-015)' {
         & $script:Write $g '06-users' @(@{ Id = 'u-1'; UserPrincipalName = 'a@contoso.example'; UserType = 'Member' })
         & $script:Write $g '07-groups' @()
         & $script:Write $g '10-service-principals' @()
+        & $script:Write $g 'az-05-role-assignments-inherited' @()
         (& $script:Azure $g).facts.orphanedRoleAssignments | Should -Be 0
         (& $script:Judge $g)['AZ-015'].status | Should -Be 'pass'
     }
@@ -99,7 +100,7 @@ Describe 'Delete locks on vaults (AZ-007)' {
             @{ Id = '/subscriptions/sub-1/resourceGroups/app/providers/Microsoft.KeyVault/vaults/kv-app'; Name = 'kv-app'; Type = 'microsoft.keyvault/vaults' }
             @{ Id = '/subscriptions/sub-1/resourceGroups/app2/providers/Microsoft.KeyVault/vaults/kv-app2'; Name = 'kv-app2'; Type = 'microsoft.keyvault/vaults' }
             @{ Id = '/subscriptions/sub-1/resourceGroups/rg3/providers/Microsoft.RecoveryServices/vaults/rsv'; Name = 'rsv'; Type = 'microsoft.recoveryservices/vaults' })
-        & $script:Write $f 'az-06-locks' @(
+        & $script:Write $f 'az-06-management-locks' @(
             @{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1/resourceGroups/app' }
             @{ Id = 'l2'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1/resourceGroups/rg3/providers/Microsoft.RecoveryServices/vaults/rsv' })
         $r = & $script:Azure $f
@@ -126,56 +127,41 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
             param([string] $Sku, [hashtable] $Set = @{})
             $p = [ordered]@{
                 Kind = 'FrontDoor'; Name = 'fd-edge'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-edge'; Sku = $Sku; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true
-                DefaultRuleSet = ($Sku -ne 'Standard_AzureFrontDoor'); BotRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); HttpDdosRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1
+                DefaultRuleSet = ($Sku -ne 'Standard_AzureFrontDoor'); BotRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); HttpDdosRuleSet = ($Sku -eq 'Premium_AzureFrontDoor'); HttpDdosRulesOff = 0; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1
             }
             foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }
             $p
         }
     }
 
-    It 'gives no answer on the Standard tier, which cannot run the default rules, when nothing else fails' {
+    It 'fails a policy in use on the Standard tier, which offers no managed rules and no challenge (Zero Trust 27019, 27020)' {
         $f = & $script:Folder 'fd-standard'
         & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor'))
         $by = & $script:Judge $f
-        $by['AZ-035'].status | Should -Be 'notEvaluated' -Because 'Standard has no default rule set to assign, and the title asks for it'
-        $by['AZ-035'].reason | Should -Match 'Standard tier'
-        $by['AZ-035'].reason | Should -Match 'fd-edge'
-        (& $script:Azure $f).facts.frontDoorWafBasicGaps | Should -BeNullOrEmpty
-        $by['AZ-036'].status | Should -Be 'notEvaluated' -Because 'Microsoft offers bot protection and both challenges on Premium only, and the title asks for a defence against bots'
-        $by['AZ-036'].reason | Should -Match 'Standard tier'
-        $by['AZ-036'].reason | Should -Match 'fd-edge'
-        (& $script:Azure $f).facts.frontDoorWafFloodGaps | Should -BeNullOrEmpty
-        # Beside a Premium policy that has everything, the Standard one still leaves no answer.
+        $by['AZ-035'].status | Should -Be 'fail' -Because 'the default rules the title asks for cannot run there'
+        @($by['AZ-035'].affected.detail) | Should -Be @('the Standard tier, which offers no default rule set, Prod (sub-1)')
+        $by['AZ-036'].status | Should -Be 'fail' -Because 'the title asks for a defence against bots'
+        @($by['AZ-036'].affected.detail) | Should -Be @('the Standard tier, which offers no bot protection, JavaScript challenge or CAPTCHA, Prod (sub-1)') -Because 'the challenge rules it lists cannot run there either'
+        # Beside a Premium policy that has everything, only the Standard one is listed.
         $m = & $script:Folder 'fd-mixed'
         & $script:Write $m 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor'), (& $script:Waf 'Standard_AzureFrontDoor' @{ Name = 'fd-small' }))
         $both = & $script:Judge $m
-        foreach ($mixed in $both['AZ-035'], $both['AZ-036']) {
-            $mixed.status | Should -Be 'notEvaluated'
-            $mixed.reason | Should -Match 'fd-small'
-            $mixed.reason | Should -Not -Match 'fd-edge'
-        }
+        foreach ($mixed in $both['AZ-035'], $both['AZ-036']) { @($mixed.affected.name) | Should -Be @('fd-small') }
     }
 
-    It 'still fails a Standard policy on what it can do, and any policy beside one' {
+    It 'names what else is wrong on a Standard policy' {
         foreach ($set in @{ RequestBodyCheck = $false }, @{ Mode = 'Detection' }, @{ State = 'Disabled' }) {
             $f = & $script:Folder "fd-standard-$(@($set.get_Keys())[0])"
             & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' $set))
             $r = (& $script:Judge $f)['AZ-035']
-            $r.status | Should -Be 'fail' -Because "$(@($set.get_Keys())[0]) is wrong on any tier"
-            $r.reason | Should -Match 'Standard tier'
-            $r.judgedOnPart | Should -BeNullOrEmpty
-            $r.affected[0].detail | Should -Not -Match 'default rule set'
+            $r.status | Should -Be 'fail'
+            $r.affected[0].detail | Should -Match '^[^;]+; the Standard tier'
         }
-        $g = & $script:Folder 'fd-mixed-gap'
-        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ DefaultRuleSet = $false }), (& $script:Waf 'Standard_AzureFrontDoor' @{ Name = 'fd-small' }))
-        $r = (& $script:Judge $g)['AZ-035']
-        $r.status | Should -Be 'fail'
-        @($r.affected.name) | Should -Be @('fd-edge')
-        # A Standard policy that does not say something it can do: the ordinary no answer, not the tier's.
+        # One that does not say something else still fails on the tier, which is a gap that is seen.
         $h = & $script:Folder 'fd-standard-unsaid'
         $p = & $script:Waf 'Standard_AzureFrontDoor'; $p.Remove('RequestBodyCheck')
         & $script:Write $h 'az-19-waf-policies' @(, $p)
-        (& $script:Judge $h)['AZ-035'].status | Should -Be 'notEvaluated'
+        (& $script:Judge $h)['AZ-035'].status | Should -Be 'fail'
     }
 
     It 'holds Premium to the HTTP DDoS rule set, which no other Front Door tier offers' {
@@ -204,37 +190,107 @@ Describe 'Front Door web application firewall (AZ-035, AZ-036)' {
         (& $script:Judge $g)['AZ-036'].affected[0].detail | Should -Match '^no CAPTCHA rule,' -Because 'the remediation asks for a JavaScript challenge rule and a CAPTCHA rule'
     }
 
-    It 'holds Standard to the rate limit rule alone, the one of the four it offers' {
-        # Microsoft's pages, read 2026-11-30: custom rules only on Standard, and the JavaScript challenge and CAPTCHA
-        # actions on Premium only.
-        $g = & $script:Folder 'fd-standard-gaps'
-        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' @{ CaptchaRules = 0; ChallengeRules = 0 }))
-        (& $script:Judge $g)['AZ-036'].status | Should -Be 'notEvaluated'
-        $h = & $script:Folder 'fd-standard-norate'
-        & $script:Write $h 'az-19-waf-policies' @((& $script:Waf 'Standard_AzureFrontDoor' @{ CaptchaRules = 0; ChallengeRules = 0; RateLimitRules = 0 }))
-        $r = (& $script:Judge $h)['AZ-036']
+    It 'fails a Premium policy with both rules of the HTTP DDoS rule set off, and gives a heads-up for one (Zero Trust 27024)' {
+        $f = & $script:Folder 'fd-ddos-off'
+        & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ HttpDdosRulesOff = 2 }))
+        $r = (& $script:Judge $f)['AZ-036']
         $r.status | Should -Be 'fail'
-        $r.affected[0].detail | Should -Match '^no rate limit rule, '
-        $r.reason | Should -Match 'Standard tier'
-        $r.judgedOnPart | Should -BeNullOrEmpty
-        # What it cannot have need not be said; what it can, must.
-        $p = & $script:Waf 'Standard_AzureFrontDoor'; $p.Remove('CaptchaRules'); $p.Remove('ChallengeRules'); $p['RateLimitRules'] = 0
-        $k = & $script:Folder 'fd-standard-nochallenge'
-        & $script:Write $k 'az-19-waf-policies' @(, $p)
-        (& $script:Judge $k)['AZ-036'].status | Should -Be 'fail'
-        $q = & $script:Waf 'Standard_AzureFrontDoor'; $q.Remove('RateLimitRules')
-        $l = & $script:Folder 'fd-standard-ratenotsaid'
-        & $script:Write $l 'az-19-waf-policies' @(, $q)
-        $r = (& $script:Judge $l)['AZ-036']
+        $r.affected[0].detail | Should -Be 'every rule of the HTTP DDoS rule set turned off, Prod (sub-1)'
+        $g = & $script:Folder 'fd-ddos-one'
+        & $script:Write $g 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ HttpDdosRulesOff = 1 }))
+        $r = (& $script:Judge $g)['AZ-036']
+        $r.status | Should -Be 'pass'
+        $r.reason | Should -Match '^Heads-up: 1 policy has one rule'
+        $h = & $script:Folder 'fd-ddos-unsaid'
+        $p = & $script:Waf 'Premium_AzureFrontDoor'; $p.Remove('HttpDdosRulesOff')
+        & $script:Write $h 'az-19-waf-policies' @(, $p)
+        $r = (& $script:Judge $h)['AZ-036']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Not -Match 'Nothing else is wrong'
+        $r.reason | Should -Match 'HttpDdosRulesOff.*Collect Azure again'
+    }
+
+    It 'has no answer for AZ-033 and AZ-034 on older evidence where a gateway policy may sit on a listener or a path rule, and no gap is seen' {
+        $used = & $script:Waf 'Premium_AzureFrontDoor' @{ Kind = 'ApplicationGateway'; Sku = ''; AttachedForContainers = 0 }
+        $maybe = & $script:Waf 'Premium_AzureFrontDoor' @{ Kind = 'ApplicationGateway'; Sku = ''; Name = 'maybe'; Attached = 0; Mode = 'Detection' }
+        $f = & $script:Folder 'older-beside'; & $script:Write $f 'az-19-waf-policies' @($used, $maybe)
+        $g = & $script:Folder 'older-alone'; & $script:Write $g 'az-19-waf-policies' @(, $maybe)
+        foreach ($folder in $f, $g) {
+            $by = & $script:Judge $folder
+            foreach ($id in 'AZ-033', 'AZ-034') {
+                $by[$id].status | Should -Be 'notEvaluated' -Because "$id in $(Split-Path -Leaf $folder)"
+                $by[$id].reason | Should -Match 'listener or a path rule.*Collect Azure again'
+            }
+        }
+        $used.Mode = 'Detection'
+        $h = & $script:Folder 'older-gap'; & $script:Write $h 'az-19-waf-policies' @($used, $maybe)
+        $by = & $script:Judge $h
+        foreach ($id in 'AZ-033', 'AZ-034') { $by[$id].status | Should -Be 'fail'; @($by[$id].affected.name) | Should -Be @('fd-edge') }
+        $used.Mode = 'Prevention'; $maybe.AttachedForContainers = 0
+        $k = & $script:Folder 'newer-beside'; & $script:Write $k 'az-19-waf-policies' @($used, $maybe)
+        $by = & $script:Judge $k
+        foreach ($id in 'AZ-033', 'AZ-034') { $by[$id].status | Should -Be 'pass' }
+    }
+
+    It '<Id> fails on a gap that is seen where <Gone> is not there, and has no answer without one' -ForEach @(
+        foreach ($id in 'AZ-033', 'AZ-035') { foreach ($gone in 'State', 'Mode', 'RequestBodyCheck', 'DefaultRuleSet') { @{ Id = $id; Gone = $gone } } }
+        @{ Id = 'AZ-035'; Gone = 'Sku' }
+    ) {
+        $kind = $(if ($Id -eq 'AZ-033') { 'ApplicationGateway' } else { 'FrontDoor' })
+        $row = & $script:Waf 'Premium_AzureFrontDoor' @{ Kind = $kind; AttachedForContainers = 0 }
+        $row.Remove($Gone)
+        $f = & $script:Folder "gap-none-$Id-$Gone"; & $script:Write $f 'az-19-waf-policies' @(, $row)
+        (& $script:Judge $f)[$Id].status | Should -Be 'notEvaluated'
+        if ($Gone -eq 'RequestBodyCheck') { $row.Mode = 'Detection' } else { $row.RequestBodyCheck = $false }
+        $g = & $script:Folder "gap-seen-$Id-$Gone"; & $script:Write $g 'az-19-waf-policies' @(, $row)
+        $r = (& $script:Judge $g)[$Id]
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Not -Match ';' -Because 'what is not known is not listed as a gap'
+    }
+
+    It 'leaves a policy attached to nothing to AZ-056' {
+        foreach ($kind in 'FrontDoor', 'ApplicationGateway') {
+            $f = & $script:Folder "idle-basics-$kind"
+            & $script:Write $f 'az-19-waf-policies' @((& $script:Waf 'Premium_AzureFrontDoor' @{ Kind = $kind; Attached = 0; AttachedForContainers = 0; State = 'Disabled'; Mode = 'Detection' }))
+            $by = & $script:Judge $f
+            foreach ($id in $(if ($kind -eq 'FrontDoor') { 'AZ-035', 'AZ-036' } else { 'AZ-033', 'AZ-034' })) { $by[$id].reason | Should -Be $(if ($kind -eq 'FrontDoor') { 'No Front Door WAF policy in use in the subscriptions.' } else { 'No Application Gateway WAF policy in use in the subscriptions. A policy on an Application Gateway for Containers is not judged.' }) -Because $id }
+            $by['AZ-056'].status | Should -Be 'fail'
+        }
+    }
+
+    It 'AZ-056 asks a <Kind> policy attached to nothing to be on and in Prevention, and no more' -ForEach @(
+        @{ Kind = 'FrontDoor'; Label = 'Front Door' }
+        @{ Kind = 'ApplicationGateway'; Label = 'Application Gateway' }
+    ) {
+        $spare = & $script:Waf 'Standard_AzureFrontDoor' @{ Kind = $Kind; Name = 'spare'; Attached = 0; AttachedForContainers = 0; RequestBodyCheck = $false }
+        $case = { param([string] $Name, [hashtable] $Set, [string[]] $Without = @()) $p = [ordered]@{}; foreach ($k in $spare.get_Keys()) { $p[$k] = $spare[$k] }; foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }; foreach ($k in $Without) { $p.Remove($k) }
+            $f = & $script:Folder "idle-$Kind-$Name"; & $script:Write $f 'az-19-waf-policies' @(, $p); (& $script:Judge $f)['AZ-056'] }
+        $r = & $case 'off' @{ State = 'Disabled' }
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Be "$Label policy: the policy is off, Prod (sub-1)"
+        $r = & $case 'detect' @{ Mode = 'Detection' }
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Be "$Label policy: mode Detection, Prod (sub-1)"
+        (& $case 'good' @{}).status | Should -Be 'pass'
+        (& $case 'used' @{ Attached = 1; State = 'Disabled' }).status | Should -Be 'notApplicable' -Because 'a policy in use is not this check''s'
+        foreach ($gone in 'State', 'Mode', 'Attached', 'Kind') { (& $case "no-$gone" @{ Mode = 'Detection'; State = 'Disabled' } @($gone)).status | Should -Be $(if ($gone -in 'State', 'Mode') { 'fail' } else { 'notEvaluated' }) -Because $gone; (& $case "fine-no-$gone" @{} @($gone)).status | Should -Be 'notEvaluated' -Because $gone }
+    }
+
+    It 'AZ-056 leaves out a policy on an Application Gateway for Containers, and has no answer when that is not said' {
+        $row = & $script:Waf '' @{ Kind = 'ApplicationGateway'; Attached = 0; AttachedForContainers = 1; Mode = 'Detection' }
+        $f = & $script:Folder 'idle-containers'; & $script:Write $f 'az-19-waf-policies' @(, $row)
+        (& $script:Judge $f)['AZ-056'].status | Should -Be 'notApplicable' -Because 'it is in use there, so removing it would open something'
+        $row.Remove('AttachedForContainers')
+        $g = & $script:Folder 'idle-containers-unsaid'; & $script:Write $g 'az-19-waf-policies' @(, $row)
+        $r = (& $script:Judge $g)['AZ-056']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'AttachedForContainers.*Collect Azure again'
     }
 
     It 'has no answer on a rule set that depends on the tier when the policy does not say its tier' {
         $f = & $script:Folder 'fd-no-tier'
         & $script:Write $f 'az-19-waf-policies' @((& $script:Waf '' @{ DefaultRuleSet = $false; BotRuleSet = $false }))
         $r = & $script:Azure $f
-        $r.facts.frontDoorWafBasicGaps | Should -BeNullOrEmpty
+        $r.facts.frontDoorWafBasicGaps | Should -Be 1 -Because 'without the default rule set it fails on any tier'
         $r.facts.frontDoorWafFloodGaps | Should -BeNullOrEmpty
         # With the rule sets there, the tier does not matter.
         $g = & $script:Folder 'fd-no-tier-full'
@@ -273,29 +329,22 @@ Describe 'Web application firewalls that are off or only watching (AZ-034, AZ-03
         $r.affected[0].detail | Should -Be $Detail
     }
 
-    It 'fails a Front Door policy, Standard included, that is off, in Detection or without a rate limit rule (Zero Trust 27018)' {
+    It 'fails a Front Door policy that is off, in Detection or lacks a rule (Zero Trust 27018, 27019, 27020)' {
         $premium = & $script:With $script:FrontDoor @{ Sku = 'Premium_AzureFrontDoor'; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true }
         (& $script:JudgeWaf 'fdp-good' @($premium) 'AZ-036').status | Should -Be 'pass'
-        (& $script:JudgeWaf 'fds-good' @($script:FrontDoor) 'AZ-036').status | Should -Be 'notEvaluated' -Because 'Standard offers no defence against bots, so nothing wrong there is no pass'
-        foreach ($set in @{ State = 'Disabled' }, @{ Mode = 'Detection' }, @{ RateLimitRules = 0 }) {
+        foreach ($set in @{ State = 'Disabled' }, @{ Mode = 'Detection' }, @{ RateLimitRules = 0 }, @{ ChallengeRules = 0 }, @{ CaptchaRules = 0 }) {
             $name = @($set.get_Keys())[0]
             (& $script:JudgeWaf "fdp-$name" @((& $script:With $premium $set)) 'AZ-036').status | Should -Be 'fail' -Because $name
-            $r = & $script:JudgeWaf "fds-$name" @((& $script:With $script:FrontDoor $set)) 'AZ-036'
-            $r.status | Should -Be 'fail' -Because $name
-            $r.reason | Should -Match 'Standard tier.*state, mode and rate limit rule only'
-            $r.affected[0].detail | Should -Not -Match ';'
+            (& $script:JudgeWaf "fdx-$name" @((& $script:With $premium (@{ Sku = '' } + $set))) 'AZ-036').status | Should -Be 'fail' -Because "$name, whatever the tier"
         }
     }
 
-    It 'has no answer on <_> that a Front Door policy does not say, and still fails on a gap that is seen' -ForEach 'State', 'Mode', 'BotRuleSet', 'HttpDdosRuleSet', 'RateLimitRules', 'ChallengeRules', 'CaptchaRules' {
+    It 'has no answer on <_> that a Front Door policy does not say, and still fails on a gap that is seen' -ForEach 'State', 'Mode', 'BotRuleSet', 'HttpDdosRuleSet', 'HttpDdosRulesOff', 'RateLimitRules', 'ChallengeRules', 'CaptchaRules' {
         $premium = & $script:With $script:FrontDoor @{ Sku = 'Premium_AzureFrontDoor'; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true }
         (& $script:JudgeWaf "fdp-no-$_" @((& $script:With $premium @{} @($_))) 'AZ-036').status | Should -Be 'notEvaluated'
         $other = $(if ($_ -eq 'RateLimitRules') { @{ BotRuleSet = $false } } else { @{ RateLimitRules = 0 } })
         (& $script:JudgeWaf "fdp-no-$_-gap" @((& $script:With $premium $other @($_))) 'AZ-036').status | Should -Be 'fail'
-        # Standard: what it cannot have need not be said, and the tier's no answer says all is well only when all it can do was read.
-        $r = & $script:JudgeWaf "fds-no-$_" @((& $script:With $script:FrontDoor @{} @($_))) 'AZ-036'
-        $r.status | Should -Be 'notEvaluated'
-        if ($_ -in 'State', 'Mode', 'RateLimitRules') { $r.reason | Should -Not -Match 'Nothing else is wrong' }
+        (& $script:JudgeWaf "fds-no-$_" @((& $script:With $script:FrontDoor @{} @($_))) 'AZ-036').status | Should -Be 'fail' -Because 'the tier alone is a gap'
     }
 
     It 'has no answer on <_> that is not there, and still fails on a gap that is' -ForEach 'State', 'Mode', 'BotRuleSet', 'HttpDdosRuleSet', 'HttpDdosRulesOff', 'RateLimitRules', 'ChallengeRules' {
@@ -611,5 +660,296 @@ Describe 'AZ-051 and AZ-052 judge only the subscriptions that were read' {
         @($r.affected.defenderAiGaps | ForEach-Object { $_.name }) | Should -Be @('Alpha (sub-a)')
         $r.notes['AZ-052'] | Should -Match '^Judged on 1 of 2 subscriptions'
         (& $script:Judge $f)['AZ-052'].status | Should -Be 'fail'
+    }
+}
+
+Describe 'Delete locks from Resource Manager (AZ-007)' {
+    BeforeAll {
+        $script:Vault = { param([string] $Sub, [string] $Name) @{ Id = "/subscriptions/$Sub/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/$Name"; Name = $Name; Type = 'microsoft.keyvault/vaults' } }
+    }
+
+    It 'has no answer on evidence that asked Resource Graph, which lists no lock' {
+        $f = & $script:Folder 'locks-old'
+        & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-1' 'kv'))
+        & $script:Write $f 'az-06-locks' @()
+        (& $script:Judge $f)['AZ-007'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'counts a read-only lock, which stops a deletion, and fails a vault with none' {
+        $f = & $script:Folder 'locks-readonly'
+        & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-1' 'kv'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'ReadOnly'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Judge $f)['AZ-007'].status | Should -Be 'pass'
+        & $script:Write $f 'az-06-management-locks' @()
+        (& $script:Judge $f)['AZ-007'].status | Should -Be 'fail'
+    }
+
+    It 'does not judge a vault in a subscription that is not enabled, whose locks are not read' {
+        $f = & $script:Folder 'locks-disabled'
+        & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-off' 'kv'))
+        & $script:Write $f 'az-06-management-locks' @()
+        $r = (& $script:Judge $f)['AZ-007']
+        $r.status | Should -Be 'notEvaluated' -Because 'no vault was judged'
+        $r.reason | Should -Match '^Every vault \(1\) is in a subscription that is not enabled'
+        & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-off' 'kv'), (& $script:Vault 'sub-1' 'kv1'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Judge $f)['AZ-007'].status | Should -Be 'pass'
+        (& $script:Azure $f).notes['AZ-007'] | Should -Match '^1 vault\(s\) in a subscription that is not enabled'
+    }
+}
+
+Describe 'What an unset property means (AZ-019, AZ-020, AZ-021)' {
+    It 'fails a default storage account, whose shared key switch is unset, and the anonymous blobs beside it' {
+        $f = & $script:Folder 'storage-null'
+        & $script:Write $f 'az-07-storage' @(
+            @{ Name = 'stdefault'; AllowSharedKeyAccess = $null; AllowBlobPublicAccess = $false; HttpsOnly = $true; MinimumTlsVersion = 'TLS1_2' }
+            @{ Name = 'stopen'; AllowSharedKeyAccess = $false; AllowBlobPublicAccess = $true; HttpsOnly = $true; MinimumTlsVersion = 'TLS1_2' }
+            @{ Name = 'stgood'; AllowSharedKeyAccess = $false; AllowBlobPublicAccess = $false; HttpsOnly = $true; MinimumTlsVersion = 'TLS1_2' })
+        $r = (& $script:Judge $f)['AZ-020']
+        $r.status | Should -Be 'fail'
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('stdefault: shared key access on', 'stopen: anonymous blob access allowed')
+    }
+
+    It 'has no answer on a storage account <Case>, unless another gap is seen' -ForEach @(
+        @{ Case = 'that does not carry the shared key switch'; Row = @{ Name = 'a'; AllowBlobPublicAccess = $false; HttpsOnly = $true; MinimumTlsVersion = 'TLS1_2' } }
+        @{ Case = 'with anonymous access unset, which Microsoft''s pages read both ways'; Row = @{ Name = 'a'; AllowSharedKeyAccess = $false; AllowBlobPublicAccess = $null; HttpsOnly = $true; MinimumTlsVersion = 'TLS1_2' } }
+    ) {
+        $f = & $script:Folder "storage-$([guid]::NewGuid().ToString('n'))"
+        & $script:Write $f 'az-07-storage' @($Row)
+        (& $script:Judge $f)['AZ-020'].status | Should -Be 'notEvaluated'
+        $weak = $Row.Clone(); $weak.HttpsOnly = $false
+        & $script:Write $f 'az-07-storage' @($weak)
+        (& $script:Judge $f)['AZ-020'].status | Should -Be 'fail'
+    }
+
+    It 'fails a vault that never set purge protection, and does not call an unset soft delete off' {
+        $f = & $script:Folder 'kv-null'
+        $good = @{ Name = 'kv'; RbacAuthorization = $true; PurgeProtection = $true; SoftDelete = $true; PublicNetworkAccess = 'Disabled'; DefaultAction = '' }
+        $row = $good.Clone(); $row.PurgeProtection = $null
+        & $script:Write $f 'az-07-keyvaults' @($row)
+        $r = (& $script:Judge $f)['AZ-019']
+        $r.status | Should -Be 'fail'; @($r.affected)[0].detail | Should -Be 'no purge protection'
+        $row = $good.Clone(); $row.SoftDelete = $null
+        & $script:Write $f 'az-07-keyvaults' @($row)
+        (& $script:Judge $f)['AZ-019'].status | Should -Be 'notEvaluated'
+        & $script:Write $f 'az-07-keyvaults' @($good)
+        (& $script:Judge $f)['AZ-019'].status | Should -Be 'pass'
+    }
+
+    It 'fails a SQL server with no Entra sign-in beside one whose answer is not known' {
+        $f = & $script:Folder 'sql-null'
+        & $script:Write $f 'az-07-sql-servers' @(@{ Name = 'sql-passwords'; EntraOnlyAuthentication = $false }, @{ Name = 'sql-unknown'; EntraOnlyAuthentication = $null })
+        $r = (& $script:Judge $f)['AZ-021']
+        $r.status | Should -Be 'fail'; @($r.affected).name | Should -Be @('sql-passwords')
+        & $script:Write $f 'az-07-sql-servers' @(@{ Name = 'sql-unknown'; EntraOnlyAuthentication = $null })
+        (& $script:Judge $f)['AZ-021'].status | Should -Be 'notEvaluated'
+    }
+}
+
+Describe 'Role assignments above the subscriptions (AZ-011, AZ-012, AZ-015)' {
+    BeforeAll {
+        $script:Role = { param([string] $Id, [string] $Role, [string] $Scope, [string] $Type = 'User', [hashtable] $More = @{}) $level = $(if ($Scope -eq '/') { 'root' } elseif ($Scope -match 'managementGroups') { 'managementGroup' } else { 'subscription' }); $r = @{ Id = $Id; PrincipalId = "p-$Id"; PrincipalType = $Type; RoleName = $Role; RoleDefinitionId = 'r'; Scope = $Scope; ScopeLevel = $level; SubscriptionId = $(if ($level -eq 'subscription') { 'sub-1' } else { $null }); CreatedOn = '2026-01-01' }; foreach ($k in $More.get_Keys()) { $r[$k] = $More[$k] }; $r }
+        $script:Lists = { param([string] $Folder, [string[]] $Users) & $script:Write $Folder '06-users' @($Users | ForEach-Object { @{ Id = $_; UserPrincipalName = "$_@contoso.example"; UserType = 'Member'; OnPremisesSyncEnabled = $false } }); & $script:Write $Folder '07-groups' @(); & $script:Write $Folder '10-service-principals' @() }
+    }
+
+    It 'fails an elevated administrator at the root that Resource Graph left out' {
+        $f = & $script:Folder 'above-root'
+        & $script:Lists $f @('p-a', 'p-b')
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Reader' '/subscriptions/sub-1'))
+        & $script:Write $f 'az-05-role-assignments-inherited' @((& $script:Role 'b' 'User Access Administrator' '/'))
+        $by = & $script:Judge $f
+        $by['AZ-012'].status | Should -Be 'fail'
+        $by['AZ-011'].status | Should -Be 'pass' -Because $by['AZ-011'].reason
+    }
+
+    It 'has no answer without that list where nothing was found, and keeps what was' {
+        $f = & $script:Folder 'above-none'
+        & $script:Lists $f @('p-a')
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Reader' '/subscriptions/sub-1'))
+        $by = & $script:Judge $f
+        $by['AZ-012'].status | Should -Be 'notEvaluated'; $by['AZ-011'].status | Should -Be 'notEvaluated'
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Owner' '/'))
+        $by = & $script:Judge $f
+        $by['AZ-012'].status | Should -Be 'fail'; $by['AZ-012'].reason | Should -Match 'there may be more'
+        $by['AZ-011'].status | Should -Be 'notEvaluated'
+    }
+
+    It 'has no answer for <Id> without that list, or with part of it, where nothing was found, and keeps what was' -ForEach @(
+        @{ Id = 'AZ-013'; Bad = 'p-guest'; Type = 'User' }
+        @{ Id = 'AZ-014'; Bad = 'p-app'; Type = 'ServicePrincipal' }
+        @{ Id = 'AZ-015'; Bad = 'p-gone'; Type = 'User' }
+    ) {
+        $f = & $script:Folder "above-$Id"
+        & $script:Write $f '06-users' @(@{ Id = 'p-a'; UserPrincipalName = 'a@contoso.example'; UserType = 'Member'; OnPremisesSyncEnabled = $false }, @{ Id = 'p-guest'; UserPrincipalName = 'g@contoso.example'; UserType = 'Guest'; OnPremisesSyncEnabled = $false })
+        & $script:Write $f '07-groups' @(); & $script:Write $f '10-service-principals' @(@{ Id = 'p-app'; DisplayName = 'App' })
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Reader' '/subscriptions/sub-1'))
+        $by = & $script:Judge $f
+        $by[$Id].status | Should -Be 'notEvaluated'
+        $by[$Id].reason | Should -Match 'above the subscriptions were not all read'
+        $by['AZ-018'].status | Should -Be 'pass' -Because 'an assignment on one resource is never above a subscription'
+        & $script:Write $f 'az-05-role-assignments-inherited' @()
+        (& $script:Judge $f)[$Id].status | Should -Be 'pass' -Because 'both lists were read'
+        & $script:Write $f 'az-05-role-assignments-inherited' @((& $script:Role $Bad.Substring(2) 'Owner' '/' $Type))
+        (& $script:Judge $f)[$Id].status | Should -Be 'fail' -Because 'the one at the root counts'
+        Remove-Item -LiteralPath (Join-Path $f 'az-05-role-assignments-inherited.json')
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role $Bad.Substring(2) 'Owner' '/subscriptions/sub-1' $Type))
+        $r = (& $script:Judge $f)[$Id]
+        $r.status | Should -Be 'fail'
+        $r.reason | Should -Match 'there may be more'
+    }
+
+    It 'counts an assignment in both lists once, and every inherited owner of a subscription' {
+        $f = & $script:Folder 'above-owners'
+        & $script:Lists $f @('p-a', 'p-b', 'p-c', 'p-d')
+        $mg = '/providers/Microsoft.Management/managementGroups/root'
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Owner' '/subscriptions/sub-1'), (& $script:Role '/x/b' 'Owner' $mg))
+        & $script:Write $f 'az-05-role-assignments-inherited' @((& $script:Role '/y/b' 'Owner' $mg), (& $script:Role 'c' 'Owner' $mg), (& $script:Role 'd' 'Owner' $mg))
+        $by = & $script:Judge $f
+        $by['AZ-012'].affectedCount | Should -Be 3
+        $by['AZ-011'].status | Should -Be 'fail'; @($by['AZ-011'].affected)[0].detail | Should -Match '^4 owners'
+    }
+
+    It 'gives <Status> on a Role Based Access Control Administrator at the root <Case>' -ForEach @(
+        @{ Case = 'with no condition'; More = @{ Conditional = $false }; Status = 'fail' }
+        @{ Case = 'whose condition limits it, as Microsoft recommends'; More = @{ Conditional = $true }; Status = 'pass' }
+        @{ Case = 'on a row that does not say'; More = @{}; Status = 'notEvaluated' }
+    ) {
+        $f = & $script:Folder "rbac-$([guid]::NewGuid().ToString('n'))"
+        & $script:Write $f 'az-05-role-assignments' @()
+        & $script:Write $f 'az-05-role-assignments-inherited' @((& $script:Role 'a' 'Role Based Access Control Administrator' '/' 'User' $More))
+        (& $script:Judge $f)['AZ-012'].status | Should -Be $Status
+    }
+
+    It 'does not call a partner''s group or an agent deleted, which no list of this tenant holds' {
+        $f = & $script:Folder 'orphan-types'
+        & $script:Lists $f @()
+        & $script:Write $f 'az-05-role-assignments-inherited' @()
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'a' 'Owner' '/subscriptions/sub-1' 'ForeignGroup'), (& $script:Role 'b' 'Reader' '/subscriptions/sub-1' 'AgentServicePrincipal'))
+        (& $script:Judge $f)['AZ-015'].status | Should -Be 'pass'
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Role 'c' 'Owner' '/subscriptions/sub-1' 'Group'))
+        (& $script:Judge $f)['AZ-015'].status | Should -Be 'fail'
+    }
+}
+
+Describe 'Conditional Access over the Azure management plane (AZ-022)' {
+    BeforeAll {
+        # A policy that meets the check; a test changes one thing.
+        $script:CaPolicy = {
+            param([hashtable] $Conditions = @{}, $Grant = @{ builtInControls = @('mfa'); operator = 'OR' })
+            $c = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('797f4846-ba00-4fd7-ba43-dac1f8f63013'); excludeApplications = @() }; clientAppTypes = @('all'); userRiskLevels = @(); signInRiskLevels = @(); platforms = $null; locations = $null }
+            foreach ($k in $Conditions.get_Keys()) { $c[$k] = $Conditions[$k] }
+            @{ id = 'p1'; displayName = 'Azure management'; state = 'enabled'; conditions = $c; grantControls = $Grant }
+        }
+        $script:CaAnswer = { param($Policy) $f = & $script:Folder "ca-$([guid]::NewGuid().ToString('n'))"; & $script:Write $f 'policies' @($Policy); (& $script:Judge $f)['AZ-022'].status }
+    }
+
+    It 'gives <Status> on a policy <Case>' -ForEach @(
+        @{ Case = 'for all users that requires MFA'; C = @{}; G = $null; Status = 'pass' }
+        @{ Case = 'for all resources with an authentication strength'; C = @{ applications = @{ includeApplications = @('All') } }; G = @{ builtInControls = @(); authenticationStrength = @{ id = 's'; requirementsSatisfied = 'mfa' }; operator = 'OR' }; Status = 'pass' }
+        @{ Case = 'with MFA or a compliant device, Microsoft''s own template'; G = @{ builtInControls = @('mfa', 'compliantDevice', 'domainJoinedDevice'); operator = 'OR' }; C = @{}; Status = 'pass' }
+        @{ Case = 'with MFA and terms of use'; G = @{ builtInControls = @('mfa'); termsOfUse = @('t'); operator = 'AND' }; C = @{}; Status = 'pass' }
+        @{ Case = 'that leaves out named locations'; C = @{ locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } }; G = $null; Status = 'pass' }
+        @{ Case = 'with MFA or terms of use'; G = @{ builtInControls = @('mfa'); termsOfUse = @('t'); operator = 'OR' }; C = @{}; Status = 'fail' }
+        @{ Case = 'with MFA or terms of use and no operator in the snapshot'; G = @{ builtInControls = @('mfa'); termsOfUse = @('t') }; C = @{}; Status = 'notEvaluated' }
+        @{ Case = 'with a compliant device alone (MT.1008)'; G = @{ builtInControls = @('compliantDevice'); operator = 'OR' }; C = @{}; Status = 'fail' }
+        @{ Case = 'for one group (MT.1008)'; C = @{ users = @{ includeUsers = @(); includeGroups = @('g') } }; G = $null; Status = 'fail' }
+        @{ Case = 'at high sign-in risk only (MT.1008)'; C = @{ signInRiskLevels = @('high') }; G = $null; Status = 'fail' }
+        @{ Case = 'for all resources but this one'; C = @{ applications = @{ includeApplications = @('All'); excludeApplications = @('797f4846-ba00-4fd7-ba43-dac1f8f63013') } }; G = $null; Status = 'fail' }
+        @{ Case = 'for Windows only'; C = @{ platforms = @{ includePlatforms = @('windows') } }; G = $null; Status = 'fail' }
+        @{ Case = 'with an authentication strength that does not say what it satisfies'; C = @{}; G = @{ builtInControls = @(); authenticationStrength = @{ id = 's' }; operator = 'OR' }; Status = 'notEvaluated' }
+        @{ Case = 'with an authentication strength that does not satisfy MFA'; C = @{}; G = @{ builtInControls = @(); authenticationStrength = @{ id = 's'; requirementsSatisfied = 'none' }; operator = 'OR' }; Status = 'fail' }
+        @{ Case = 'with MFA and a strength that does not say what it satisfies, both required'; C = @{}; G = @{ builtInControls = @('mfa'); authenticationStrength = @{ id = 's' }; operator = 'AND' }; Status = 'pass' }
+        @{ Case = 'with MFA or a strength that does not say what it satisfies'; C = @{}; G = @{ builtInControls = @('mfa'); authenticationStrength = @{ id = 's' }; operator = 'OR' }; Status = 'notEvaluated' }
+        @{ Case = 'for one group with an authentication strength that does not say what it satisfies, which no answer could make enough'; C = @{ users = @{ includeUsers = @(); includeGroups = @('g') } }; G = @{ builtInControls = @(); authenticationStrength = @{ id = 's' }; operator = 'OR' }; Status = 'fail' }
+        @{ Case = 'for nobody'; C = @{ users = @{ includeUsers = @('None') } }; G = $null; Status = 'fail' }
+        @{ Case = 'for legacy clients only'; C = @{ clientAppTypes = @('exchangeActiveSync', 'other') }; G = $null; Status = 'fail' }
+    ) {
+        $p = $(if ($null -ne $G) { & $script:CaPolicy $C $G } else { & $script:CaPolicy $C })
+        & $script:CaAnswer $p | Should -Be $Status
+    }
+
+    It 'has no answer when the snapshot does not say whom the only such policy covers' {
+        $p = & $script:CaPolicy; $p.conditions.Remove('users')
+        & $script:CaAnswer $p | Should -Be 'notEvaluated'
+    }
+}
+
+Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
+    BeforeAll {
+        $script:Diag = { param([string] $Kind, [hashtable] $Set = @{}, [string[]] $Without = @()) $p = [ordered]@{ Kind = $Kind; Name = 'res-1'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; Read = $true; Settings = 1; LogsToDestination = $true; Destinations = 'Log Analytics'; MissingLogs = ''; Metrics = $true }; foreach ($k in $Set.get_Keys()) { $p[$k] = $Set[$k] }; foreach ($k in $Without) { $p.Remove($k) }; $p }
+        $script:JudgeDiag = {
+            param([string] $Name, [System.Collections.IDictionary[]] $Row, [hashtable] $Summary = @{ Resources = 1; Read = 1; NotRead = 0; BeyondLimit = 0; ProtectedUnattached = 0 }, [object] $Addresses = @())
+            $f = & $script:Folder "diag-$Name"
+            if ($null -ne $Addresses) { & $script:Write $f 'az-21-public-ip-ddos' @($Addresses) }
+            & $script:Write $f 'az-20-network-diagnostics' @($Row)
+            & $script:Write $f 'az-20-network-diagnostics-summary' $Summary
+            & $script:Judge $f
+        }
+        $script:Ip = 'Public IP with DDoS protection'
+    }
+
+    It 'fails a Front Door profile that leaves out the firewall log (Zero Trust 26889), and a protected address that leaves out the notifications' {
+        $by = & $script:JudgeDiag 'missing' @((& $script:Diag 'Front Door' @{ MissingLogs = 'FrontDoorWebApplicationFirewallLog' }), (& $script:Diag $script:Ip @{ Name = 'pip'; MissingLogs = 'DDoSProtectionNotifications' }))
+        $by['AZ-037'].status | Should -Be 'fail'
+        @($by['AZ-037'].affected.detail) | Should -Be @('not sent: FrontDoorWebApplicationFirewallLog, Prod (sub-1)', 'not sent: DDoSProtectionNotifications, Prod (sub-1)')
+        (& $script:JudgeDiag 'good' @((& $script:Diag 'Front Door'), (& $script:Diag $script:Ip), (& $script:Diag 'Azure Firewall' @{} @('MissingLogs'))))['AZ-037'].status | Should -Be 'pass' -Because 'a firewall is asked for no log by name'
+    }
+
+    It 'has no answer for AZ-037 when <_> is not there or the missing logs are not known' -ForEach 'Kind', 'Read', 'LogsToDestination', 'MissingLogs' {
+        $by = & $script:JudgeDiag "no-$_" @((& $script:Diag 'Front Door' @{} @($_)))
+        $by['AZ-037'].status | Should -Be 'notEvaluated'
+        if ($_ -eq 'MissingLogs') {
+            $by['AZ-037'].reason | Should -Match 'Collect Azure again'
+            $by = & $script:JudgeDiag 'unknown' @((& $script:Diag 'Front Door' @{ MissingLogs = $null })) @{ Resources = 2; Read = 1; NotRead = 1; BeyondLimit = 0 }
+            $by['AZ-037'].status | Should -Be 'notEvaluated'
+            $by['AZ-037'].reason | Should -Match 'category group other than all logs'
+        }
+    }
+
+    It 'has no answer on older evidence, which left out an address with protection of its own attached to nothing' {
+        $by = & $script:JudgeDiag 'older' @((& $script:Diag 'Azure Firewall' @{} @('MissingLogs', 'Metrics')))
+        foreach ($id in 'AZ-037', 'AZ-055') { $by[$id].status | Should -Be 'notEvaluated' -Because $id; $by[$id].reason | Should -Match 'Collect Azure again' }
+        $by = & $script:JudgeDiag 'older-empty' @() @{ Resources = 0; Read = 0; NotRead = 0; BeyondLimit = 0 }
+        $by['AZ-055'].status | Should -Be 'notEvaluated'
+        $by['AZ-055'].reason | Should -Match 'Collect Azure again'
+        $by = & $script:JudgeDiag 'older-gap' @((& $script:Diag 'Azure Firewall' @{ LogsToDestination = $false } @('MissingLogs', 'Metrics')))
+        $by['AZ-037'].status | Should -Be 'fail' -Because 'a gap that is seen stands'
+    }
+
+    It 'asks every protected address for its metrics (AZ-055, Zero Trust 26885)' {
+        $by = & $script:JudgeDiag 'metrics-off' @((& $script:Diag $script:Ip @{ Metrics = $false; Name = 'pip' }), (& $script:Diag 'Azure Firewall' @{ Metrics = $false }))
+        $by['AZ-055'].status | Should -Be 'fail'
+        @($by['AZ-055'].affected.name) | Should -Be @('pip')
+        $by['AZ-055'].affected[0].detail | Should -Be 'no metrics sent to a workspace, storage account or event hub, Prod (sub-1)'
+        (& $script:JudgeDiag 'metrics-on' @((& $script:Diag $script:Ip)))['AZ-055'].status | Should -Be 'pass'
+        $by = & $script:JudgeDiag 'metrics-none' @((& $script:Diag 'Azure Firewall' @{ Metrics = $false }))
+        $by['AZ-055'].status | Should -Be 'notApplicable'
+        $by = & $script:JudgeDiag 'metrics-empty' @()
+        $by['AZ-055'].status | Should -Be 'notApplicable'
+        $by = & $script:JudgeDiag 'metrics-refused' @((& $script:Diag $script:Ip @{ Read = $false; Metrics = $null }))
+        $by['AZ-055'].status | Should -Be 'notEvaluated' -Because 'a refusal is not a missing setting'
+        $by = & $script:JudgeDiag 'metrics-cut' @((& $script:Diag 'Azure Firewall')) @{ Resources = 230; Read = 200; NotRead = 0; BeyondLimit = 30 }
+        $by['AZ-055'].status | Should -Be 'notEvaluated' -Because 'the 30 left out may be protected addresses'
+        foreach ($gone in 'Metrics', 'Kind', 'Read') { (& $script:JudgeDiag "metrics-no-$gone" @((& $script:Diag $script:Ip @{} @($gone))))['AZ-055'].status | Should -Be 'notEvaluated' -Because $gone }
+    }
+
+    It 'has no answer for AZ-055 where an address may inherit protection and its network is not known, unless a gap is seen' {
+        $address = { param($Protected) [ordered]@{ Id = 'x'; Name = 'pip-lost'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'load balancer'; VirtualNetwork = ''; Protected = $Protected } }
+        $good = & $script:Diag $script:Ip
+        foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
+            $r = (& $script:JudgeDiag "unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-055']
+            $r.status | Should -Be 'notEvaluated' -Because $case.name
+            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+        }
+        $r = (& $script:JudgeDiag 'unplaced-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses @((& $address $null)))['AZ-055']
+        $r.status | Should -Be 'fail'
+        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        foreach ($known in $true, $false) { (& $script:JudgeDiag "placed-$known" @($good) -Addresses @((& $address $known)))['AZ-055'].status | Should -Be 'pass' -Because "Protected is $known" }
+        $unsaid = & $address $true; $unsaid.Remove('Protected')
+        (& $script:JudgeDiag 'placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-055'].status | Should -Be 'notEvaluated'
+        $r = (& $script:JudgeDiag 'no-addresses' @($good) -Addresses $null)['AZ-055']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'az-21-public-ip-ddos\.json was not collected'
+        (& $script:JudgeDiag 'no-addresses-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses $null)['AZ-055'].status | Should -Be 'fail'
     }
 }

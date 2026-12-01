@@ -4,19 +4,21 @@ function Invoke-PostureNetworkAccessCollection {
     .SYNOPSIS
         The Global Secure Access part of the Entra collection: forwarding profiles, security profiles and what is
         linked to them, the Conditional Access policies that hand them out, web filtering, cloud firewall and TLS
-        inspection policies, Private Access applications and the tenant settings. Graph beta, GET only, with
-        NetworkAccess.Read.All, and Policy.Read.All for the Conditional Access policies.
+        inspection policies, Private Access applications with what they publish, and the tenant settings. Graph beta,
+        GET only, with NetworkAccess.Read.All, Policy.Read.All for the Conditional Access policies and Application.Read.All for
+        what an application publishes.
     .DESCRIPTION
         Called by Invoke-PostureEntraCollection only where the subscriptions carry Internet Access or Private Access:
         a tenant without either answers these addresses with errors.
 
         What is saved is settings: names, states, kinds of rule, counts. Not saved: the host names in a filtering
-        rule, who is assigned to a profile or an application, a certificate, or any traffic. Who is assigned is read,
-        for whether anyone is and for how many of the assigned groups hold another group, and only those two answers
+        rule or in what an application publishes, who is assigned to a profile or an application, a certificate, or any
+        traffic. Who is assigned is read, for whether anyone is and for how many of the assigned groups hold another group, and only those two answers
         are kept. A setting that cannot be read is left empty, so a check has no answer for it and never reads it as off.
 
-        The connectors and connector groups of Private Access are not read: Microsoft Graph lists them only with
-        Directory.ReadWrite.All, and the app this run signs in to holds read-only permissions only.
+        The connectors and connector groups of Private Access are not read, nor the sensors on domain controllers:
+        Microsoft Graph lists them only with write permissions (Directory.ReadWrite.All,
+        OnPremisesPublishingProfiles.ReadWrite.All), and the app this run signs in to holds read-only permissions only.
     .PARAMETER Licensed
         Which of the two the tenant holds (internetAccess, privateAccess), recorded with the settings.
     .OUTPUTS
@@ -63,16 +65,22 @@ function Invoke-PostureNetworkAccessCollection {
         }
         $found
     }
+    # What was refused on the way, named in errors.txt by a step of its own once the files are written: who a forwarding
+    # profile or a Private Access application is handed to, and what an assigned group holds (each group once).
+    $lookups = @{ profiles = 0; profilesRefused = [System.Collections.Generic.List[string]]::new(); groups = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); groupsRefused = [ordered]@{} }
     # Which of these groups hold another group as a direct member, twenty groups to a request: true, false, or null where
     # it could not be read. A group that is gone holds none.
     $nestingOf = {
         param([string[]] $Ids)
         $holds = @{}
         if (@($Ids).Count -eq 0) { return $holds }
-        $answers = @(& $try 'groups assigned to it' { Invoke-PostureGraphBatch -Url @($Ids | ForEach-Object { "groups/$_/members/microsoft.graph.group?`$select=id&`$top=999" }) -ApiVersion 'beta' -Label 'Groups assigned in Global Secure Access' } | Where-Object { $_ })
+        $failure = ''
+        $answers = @($(try { Invoke-PostureGraphBatch -Url @($Ids | ForEach-Object { "groups/$_/members/microsoft.graph.group?`$select=id&`$top=999" }) -ApiVersion 'beta' -Label 'Groups assigned in Global Secure Access' } catch { $failure = [string]$_.Exception.Message }) | Where-Object { $_ })
         for ($i = 0; $i -lt @($Ids).Count; $i++) {
             $a = $(if ($i -lt $answers.Count) { $answers[$i] })
             $holds[$Ids[$i]] = $(if ($null -eq $a) { $null } elseif ($a.status -eq 404) { $false } elseif ($a.status -le 0 -or $a.status -ge 400 -or -not (Test-PostureValuePresent $a.body 'value')) { $null } else { @(@(& $v $a.body 'value') | Where-Object { $_ }).Count -gt 0 })
+            $null = $lookups.groups.Add($Ids[$i])
+            if ($null -eq $holds[$Ids[$i]]) { $lookups.groupsRefused[$Ids[$i]] = $(if ($null -eq $a) { $failure } else { "$($a.status) $(if ($a.error) { $a.error } else { 'with no list of members' })" }) }
         }
         $holds
     }
@@ -90,18 +98,26 @@ function Invoke-PostureNetworkAccessCollection {
         # switch, whether anyone is assigned, and how many of the groups assigned hold another group (NET-026; verify
         # the expansion on a live run; without it the three fields stay empty). Maester finds the same service
         # principals by a display name that holds trafficforwardingprofile (verify that they are the same).
-        $fp = $(try { & $get 'networkAccess/forwardingProfiles?$expand=servicePrincipal($select=id,appId)' } catch { Write-Verbose "Forwarding profiles read without their service principals: $($_.Exception.Message)"; & $get 'networkAccess/forwardingProfiles' })
-        $read = @($fp | ForEach-Object {
+        $expansion = ''
+        $fp = $(try { & $get 'networkAccess/forwardingProfiles?$expand=servicePrincipal($select=id,appId)' } catch { $expansion = [string]$_.Exception.Message; & $get 'networkAccess/forwardingProfiles' })
+        $read = @($fp | Where-Object { $_ } | ForEach-Object {
                 $item = $_; $spId = [string](& $v $item 'servicePrincipal.id')
-                $required = $null; $assigned = $null
+                $required = $null; $assigned = $null; $failure = $expansion
                 if ($spId) {
-                    $required = & $try "assignment switch of $(& $v $item 'name')" { & $v (& $one "servicePrincipals/$($spId)?`$select=id,appRoleAssignmentRequired") 'appRoleAssignmentRequired' }
-                    $assigned = & $try "assignments of $(& $v $item 'name')" { & $assignmentsOf $spId }
+                    $required = $(try { & $v (& $one "servicePrincipals/$($spId)?`$select=id,appRoleAssignmentRequired") 'appRoleAssignmentRequired' } catch { $failure = [string]$_.Exception.Message })
+                    $assigned = $(try { & $assignmentsOf $spId } catch { $failure = [string]$_.Exception.Message })
                 }
+                $lookups.profiles++
+                if ($failure) { $lookups.profilesRefused.Add($failure) }
                 @{ item = $item; required = $required; assigned = $assigned }
             })
         $holds = & $nestingOf @($read | Where-Object { $_.assigned } | ForEach-Object { $_.assigned.groups } | Sort-Object -Unique)
         & $save @($read | ForEach-Object { [ordered]@{ Name = (& $given $_.item 'name'); TrafficForwardingType = (& $given $_.item 'trafficForwardingType'); State = (& $given $_.item 'state'); AssignmentRequired = $_.required; Assigned = $(if ($_.assigned) { $_.assigned.any }); NestedGroups = (& $nestedCount $_.assigned $holds) } }) 'gsa-01-forwarding-profiles'
+    } | Out-Null
+    # A lookup that was refused, as for the Private Access applications below: the profiles are whole without it, and
+    # the checks that ask only whether a profile is on keep their answer.
+    Invoke-PostureStep -Label 'Global Secure Access forwarding profile assignments' -Folder $Folder -DependsOn @{ 'Global Secure Access forwarding profiles' = 'the traffic forwarding profiles were not read' } -Script {
+        if ($lookups.profilesRefused.Count -gt 0) { throw "Who $($lookups.profilesRefused.Count) of $($lookups.profiles) traffic forwarding profile(s) reach could not be read: $($lookups.profilesRefused[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access filtering' -Folder $Folder -Script {
         $prof = & $get 'networkAccess/filteringProfiles?$expand=policies'
@@ -190,6 +206,7 @@ function Invoke-PostureNetworkAccessCollection {
                 Certificates     = @($certs | Where-Object { $_ } | ForEach-Object { [ordered]@{ Name = (& $given $_ 'name'); Status = (& $given $_ 'status'); ExpiresUtc = (& $given $_ 'validity.endDateTime' $utc) } })
             }) 'gsa-06-tls-inspection'
     } | Out-Null
+    $privateApps = @{ listed = @(); looked = 0; refused = [System.Collections.Generic.List[string]]::new() }
     Invoke-PostureStep -Label 'Global Secure Access private applications' -Folder $Folder -Script {
         # The applications reached through Private Access, Quick Access among them: whether each is on, whether it
         # asks for an assignment, whether anyone is assigned, and how many of the groups assigned hold another group
@@ -202,12 +219,16 @@ function Invoke-PostureNetworkAccessCollection {
         $apps = @(& $get "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&$select")
         $listed = @($apps | ForEach-Object { [string](& $v $_ 'id') })
         $apps += @(& $get "servicePrincipals?`$filter=tags/any(c:c eq 'NetworkAccessQuickAccessApplication')&$select" | Where-Object { [string](& $v $_ 'id') -notin $listed })
+        # Quick Access first, so that it is among the ones looked up however many there are.
+        $apps = @(@($apps | Where-Object { @(& $v $_ 'tags') -contains 'NetworkAccessQuickAccessApplication' }) + @($apps | Where-Object { @(& $v $_ 'tags') -notcontains 'NetworkAccessQuickAccessApplication' }))
+        $privateApps.listed = $apps
         $cut = Limit-PostureList -InputObject $apps -Limit 500
         # The first ones in the list are the ones looked up, by position.
         $place = @{ n = 0; looked = @($cut.Items).Count }
+        $privateApps.looked = $place.looked
         $read = @($apps | ForEach-Object {
                 $item = $_; $looked = $place.n -lt $place.looked; $place.n++
-                @{ item = $item; assigned = $(if ($looked) { & $try "assignments of $(& $v $item 'displayName')" { & $assignmentsOf ([string](& $v $item 'id')) } }) }
+                @{ item = $item; assigned = $(if ($looked) { try { & $assignmentsOf ([string](& $v $item 'id')) } catch { $privateApps.refused.Add([string]$_.Exception.Message) } }) }
             })
         $holds = & $nestingOf @($read | Where-Object { $_.assigned } | ForEach-Object { $_.assigned.groups } | Sort-Object -Unique)
         & $save @($read | ForEach-Object {
@@ -218,6 +239,62 @@ function Invoke-PostureNetworkAccessCollection {
                 }
             }) 'gsa-07-private-apps' $true
         & $saveOne $cut.Coverage 'gsa-07-private-apps-summary'
+    } | Out-Null
+    # A lookup that was refused is said in errors.txt by a step of its own: the list above is whole without it, and the
+    # checks that do not ask who is assigned keep their answer.
+    Invoke-PostureStep -Label 'Global Secure Access application assignments' -Folder $Folder -DependsOn @{ 'Global Secure Access private applications' = 'the Private Access applications were not read' } -Script {
+        if ($privateApps.refused.Count -gt 0) { throw "Who is assigned to $($privateApps.refused.Count) of $($privateApps.looked) Private Access application(s) could not be read: $($privateApps.refused[0])" }
+    } | Out-Null
+    # And what an assigned group holds (NET-026, NET-027), by count and with Graph's first message. It stands on neither of the two
+    # lists by itself: a group assigned to a profile is said here when the applications were not read.
+    Invoke-PostureStep -Label 'Global Secure Access assigned groups' -Folder $Folder -Script {
+        if ($lookups.groupsRefused.get_Count() -gt 0) { throw "Whether $($lookups.groupsRefused.get_Count()) of $($lookups.groups.Count) assigned group(s) hold another group could not be read: $(@($lookups.groupsRefused.get_Values())[0])" }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Global Secure Access application segments' -Folder $Folder -DependsOn @{ 'Global Secure Access private applications' = 'the Private Access applications were not read' } -Script {
+        # What each of them publishes (NET-028 to NET-030), counted (Measure-PosturePrivateSegment); an address or a host
+        # name is never saved. The segments hang on the application object, found by the application's id, and take a
+        # paged request each, for the same first 500. Beyond them, and where the read was refused, every count is empty,
+        # which is not known. Microsoft names Application Administrator and Global Secure Access Administrator as the
+        # least roles for the read; whether Global Reader is enough is not seen live (verify). What was refused is said in
+        # errors.txt once the file is written. A domain controller is a destination published with both Kerberos (88) and
+        # LDAP (389), each alone or in a run of at most three ports, by whichever applications; Remote Desktop is matched
+        # to it by name. Where either is only in a longer run, whether it is one cannot be told.
+        $cut = Limit-PostureList -InputObject @($privateApps.listed) -Limit 500
+        $looked = @($cut.Items)
+        $ids = @($looked | ForEach-Object { [string](& $v $_ 'appId') })
+        $objects = @($(if ($looked.Count) { Invoke-PostureGraphBatch -Url @($ids | ForEach-Object { "applications(appId='$_')?`$select=id,appId" }) -ApiVersion 'beta' -Label 'Private Access applications' }) | Where-Object { $_ })
+        $hosts = @{}; foreach ($kind in 'kerberos', 'ldap', 'kerberosRun', 'ldapRun') { $hosts[$kind] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+        $whole = $cut.Coverage.Truncated -ne $true
+        $refused = [System.Collections.Generic.List[string]]::new()
+        $measured = @(for ($i = 0; $i -lt $looked.Count; $i++) {
+                $answer = $(if ($i -lt $objects.Count) { $objects[$i] })
+                $objectId = [string]$(if ($ids[$i] -and $answer -and $answer.status -ge 200 -and $answer.status -lt 300) { & $v $answer.body 'id' })
+                $segments = $null
+                if (-not $objectId) { $refused.Add("the application object: $(& $v $answer 'status') $(& $v $answer 'error')") }
+                else {
+                    try { $segments = @(& $get "applications/$objectId/onPremisesPublishing/segmentsConfiguration/microsoft.graph.ipSegmentConfiguration/applicationSegments" | Where-Object { $_ }) }
+                    catch { $refused.Add([string]$_.Exception.Message) }
+                }
+                $m = $(if ($null -ne $segments) { Measure-PosturePrivateSegment -Segment @($segments) })
+                if ($m) { foreach ($kind in @($hosts.get_Keys())) { foreach ($h in $m[$kind]) { $null = $hosts[$kind].Add($h) } } }
+                if (-not $m -or $m.rdpUnsaid) { $whole = $false }
+                @{ count = $(if ($m) { @($segments).Count }); m = $m }
+            })
+        $place = 0
+        & $save @(foreach ($item in @($privateApps.listed)) {
+                $x = $(if ($place -lt $measured.Count) { $measured[$place] }); $place++
+                $m = $(if ($x) { $x.m })
+                # How many domain controllers it takes Remote Desktop to: none only where the segments of every application are known, or it publishes no Remote Desktop.
+                $dc = $(if ($m) { $n = @($m.rdp | Where-Object { $hosts.kerberos.Contains($_) -and $hosts.ldap.Contains($_) }).Count; $(if ($n -gt 0) { $n } elseif ($m.rdpUnsaid -or ($m.rdp.Count -gt 0 -and -not $whole)) { $null } else { 0 }) })
+                [ordered]@{
+                    Name = (& $given $item 'displayName'); AppId = (& $given $item 'appId'); QuickAccess = (@(& $v $item 'tags') -contains 'NetworkAccessQuickAccessApplication'); Enabled = (& $given $item 'accountEnabled')
+                    Segments = $(if ($x) { $x.count }); BroadSegments = $(if ($m) { $m.broad }); BroadKinds = $(if ($m) { $m.broadWhy }); WideSegments = $(if ($m) { $m.wide }); WideKinds = $(if ($m) { $m.wideWhy }); DomainControllerRdp = $dc
+                    # Hosts published with Kerberos and LDAP only as part of a longer run of ports.
+                    MaybeDomainControllerRdp = $(if ($m) { @($m.rdp | Where-Object { $hosts.kerberosRun.Contains($_) -and $hosts.ldapRun.Contains($_) -and -not ($hosts.kerberos.Contains($_) -and $hosts.ldap.Contains($_)) }).Count })
+                }
+            }) 'gsa-10-private-app-segments' $true
+        & $saveOne $cut.Coverage 'gsa-10-private-app-segments-summary'
+        if ($refused.Count -gt 0) { throw "What $($refused.Count) of $($looked.Count) Private Access application(s) publish could not be read: $($refused[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access remote networks and signaling' -Folder $Folder -Script {
         $rn = @(& $get 'networkAccess/connectivity/remoteNetworks')

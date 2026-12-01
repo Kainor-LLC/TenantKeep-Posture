@@ -211,7 +211,7 @@
     {
       "id": "UX-007",
       "domain": "experience",
-      "title": "Sign-in frequency for everyone no shorter than a working day",
+      "title": "Sign-in frequency for everyone no shorter than a day",
       "severityDefault": "Medium",
       "license": [
         "P1"
@@ -228,7 +228,7 @@
       "affected": "facts.shortSignInFrequencyPolicies",
       "remediation": [
         "For each policy listed, raise the sign-in frequency to at least the threshold, or remove it and rely on the default rolling window with a persistent browser session policy.",
-        "Keep short frequencies for administrator roles and risky sign-ins, in their own policies."
+        "Keep short frequencies for administrator roles, risky sign-ins and unmanaged devices (CA-022), in their own policies."
       ],
       "effort": "S",
       "category": "improve",
@@ -238,7 +238,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/authentication/concepts-azure-multi-factor-authentication-prompts-session-lifetime",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Microsoft's guidance is that frequent reauthentication trains people to approve prompts without reading them and takes time all day. Short sign-in frequencies belong on administrator roles and risky sessions; for everyone else the default rolling window with Conditional Access does the work.",
+      "narrative": "Microsoft's guidance is that frequent reauthentication trains people to approve prompts without reading them and takes time all day. Short sign-in frequencies belong on administrator roles and risky sessions; for everyone else the default rolling window with Conditional Access does the work. A policy for some devices, platforms or networks is not for everyone all the time, so it is left out here.",
       "frameworks": {}
     },
     {

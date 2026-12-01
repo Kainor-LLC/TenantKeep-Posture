@@ -43,7 +43,7 @@ Describe 'Journeys' {
                 network = @{ microsoftProfileEnabled = $true; internetProfileEnabled = $false; privateProfileEnabled = $true; webFilteringPolicies = 2; signalingEnabled = $false }
                 hybrid  = @{ krbtgtPasswordAgeDays = 400; seamlessSsoKeyAgeDays = 10; kerberoastableAccounts = 1; asrepRoastableAccounts = 0; unconstrainedDelegationNonDc = 0; gposWithCpassword = 0; staleEnabledUsers = 4; operatorGroupMembers = 0 }
             }
-            $c = Get-PostureChartData -Evidence $D -DomainFacts $facts
+            $c = Get-PostureChartData -Evidence $D -DomainFacts $facts -Threshold @{ maxKrbtgtAgeDays = 180; maxSsoKeyAgeDays = 30 }
             $c.networkProfiles.takeaway | Should -Be '2 of 3 traffic profiles are forwarding through Global Secure Access.'
             @($c.privilegedGroups.item | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Domain Admins=2', 'Schema Admins=1')
             @($c.keyAges.item | ForEach-Object { $_.tone }) | Should -Be @('err', 'ok')

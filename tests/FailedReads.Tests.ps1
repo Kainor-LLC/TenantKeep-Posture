@@ -285,7 +285,7 @@ Describe 'Reads that fail, in every collector' {
 Describe 'The Azure subscription list refused' {
     BeforeAll {
         $script:NoList = & $script:Collect 'Azure' @('Azure subscriptions')
-        $script:PerSubscription = 'Activity log diagnostic settings', 'Azure subscriptions read in detail', 'Classic administrators', 'Defender for Cloud plans', 'Defender for Cloud security contacts', 'Microsoft 365 pay-as-you-go spend', 'Subscription budgets'
+        $script:PerSubscription = 'Activity log diagnostic settings', 'Azure management locks', 'Azure role assignments above the subscriptions', 'Azure subscriptions read in detail', 'Classic administrators', 'Defender for Cloud plans', 'Defender for Cloud security contacts', 'Microsoft 365 pay-as-you-go spend', 'Subscription budgets'
         $script:NoListReport = New-PostureReport -Evidence $script:NoList -OutputPath (Join-Path $script:Root 'nolist-report') -PassThru 3>$null
     }
 
@@ -312,10 +312,10 @@ Describe 'The Azure subscription list refused' {
         @($rh.notAttemptedAfterFailure | ForEach-Object { $_.step }) | Should -Be $script:PerSubscription
         @($rh.notAttemptedAfterFailure | ForEach-Object { $_.reason } | Sort-Object -Unique) | Should -Be @('Not attempted: the subscription list was not read.')
         $html = Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.html')[0]
-        $html | Should -Match '7 step\(s\) were not attempted, because a step they read from failed\.'
+        $html | Should -Match '9 step\(s\) were not attempted, because a step they read from failed\.'
         $html | Should -Match '<td>Azure</td><td>Defender for Cloud plans</td><td>Not attempted: the subscription list was not read\.</td>'
         $html | Should -Not -Match 'because the sign-in they depend on had ended'
-        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match 'Not attempted, because a step they read from failed: 7 step\(s\)\.'
+        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match 'Not attempted, because a step they read from failed: 9 step\(s\)\.'
         $azure = @($script:NoListReport.Report.results | Where-Object { $_.domain -eq 'azure' })
         $azure.Count | Should -BeGreaterThan 0
         @($azure | Where-Object { $_.status -in 'pass', 'fail' }) | Should -BeNullOrEmpty

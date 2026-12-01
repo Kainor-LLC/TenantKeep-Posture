@@ -7,8 +7,9 @@ function Get-PostureCopilotFact {
         restricted access control on the top tier, restricted search, access reviews and packages, DLP for the
         Copilot location, ownerless sites, and the deployed-ahead-of-baseline status.
     .DESCRIPTION
-        The gates with no collector yet (oversharing baseline from the SAM reports, restricted content discovery, site
-        access reviews, DSPM for AI, Copilot settings) come back not evaluated with the reason. The label inheritance
+        The oversharing baseline is dated by the site permissions reports in the client folder. The gates no read answers
+        (restricted content discovery, site access reviews, DSPM for AI, Copilot settings) pass on a dated attestation
+        in the profile and come back not evaluated without one. The label inheritance
         test is a profile answer (operations.copilotLabelInheritanceTestedUtc). Profile read: licenses, copilot,
         operations. Thresholds read: anonymousLinkMaxDays.
     #>
@@ -53,32 +54,34 @@ function Get-PostureCopilotFact {
     $facts.copilotStatus = [string]$(if ($OrgProfile.Contains('copilot')) { $OrgProfile['copilot'] })
     if (@($lic).Count -eq 0) { $notEvaluated['CP-002'] = 'No licences in the profile; run New-PostureProfile -Evidence to discover them.' }
 
-    # C3 oversharing baseline and C17 deployed-ahead read the data access governance reports the admin downloads into the
-    # client folder (imports/sam-dag); C10, C14 and C15 have no read API and read a dated attestation from the profile
+    # C3 oversharing baseline and C17 deployed-ahead read the site permissions report the admin downloads into the client
+    # folder (imports/sam-dag), by the report's own date; C8, C10, C14 and C15 have no read API and read a dated attestation from the profile
     # (profile.attestations, recorded with Set-PostureAttestation; the check's panel copies the command). Nothing here is guessed.
     $maxAge = [int]$(if ($t.Contains('attestationMaxDays')) { $t.attestationMaxDays } else { 90 })
     $baselineMax = [int]$(if ($t.Contains('oversharingBaselineMaxDays')) { $t.oversharingBaselineMaxDays } else { 90 })
     $clientFolder = $(if ($OrgProfile.Contains('path') -and $OrgProfile['path']) { Split-Path -Parent ([string]$OrgProfile['path']) } else { $null })
     $importFolder = $(if ($clientFolder) { Join-Path $clientFolder 'imports' 'sam-dag' } else { $null })
-    $reports = @($(if ($importFolder -and (Test-Path -LiteralPath $importFolder)) { Get-ChildItem -LiteralPath $importFolder -File | Where-Object { $_.Extension -in '.csv', '.xlsx', '.json' } }))
+    # Only Microsoft's "Site permissions across your organization" report of the SharePoint sites is the baseline: the
+    # other data access governance reports show 28 days of activity, and OneDrive's has no sites. It says when it was made
+    # (Report Date); a file's name, or when it was copied here, does not.
+    $csvFiles = @($(if ($importFolder -and (Test-Path -LiteralPath $importFolder)) { Get-ChildItem -LiteralPath $importFolder -File -Filter '*.csv' }))
+    $reports = @($csvFiles | ForEach-Object { $t2 = Test-PostureSharingReport -Path $_.FullName; if ($t2.valid -and -not $t2.empty -and -not $t2.oneDrive) { $t2 } })
+    $dated = @($reports | Where-Object { $_.reportDate } | Sort-Object { $_.reportDate } -Descending)
     $facts.overSharingBaselineRecent = $false; $facts.samReportCount = $reports.Count
-    if ($reports.Count -eq 0) {
+    if ($dated.Count -eq 0) {
         $where = $(if ($importFolder) { $importFolder } else { 'the client folder (no profile.json path known)' })
-        $notEvaluated['CP-003'] = "No data access governance report found. In the SharePoint admin center, run the Data access governance reports and save the downloaded CSV files into $where; the next run reads the newest one."
+        $get = "In the SharePoint admin center, open Reports, Data access governance, run Site permissions across your organization for SharePoint, download the CSV and add it with Import-PostureSharingReport, or save it into $where."
+        $notEvaluated['CP-003'] = $(if ($reports.Count) { $written = @($reports | ForEach-Object { [string]$_.reportDateText } | Where-Object { $_ } | Select-Object -First 1); "The site permissions report in $where $(if ($written.Count) { "has the Report Date '$($written[0])', which is ahead of today or can be read more than one way or not at all" } else { 'has no Report Date' }), so how old it is cannot be told. $get" } elseif ($csvFiles.Count) { "None of the $($csvFiles.Count) CSV file(s) in $where is a site permissions report of the SharePoint sites. $get" } else { "No site permissions report found. $get" })
         $notEvaluated['CP-017'] = "Deployed-ahead cannot be dated without the oversharing baseline (see C3); Copilot status in the profile is '$([string]$(if ($OrgProfile.Contains('copilot')) { $OrgProfile['copilot'] }))'."
     }
     else {
-        # The report's date: from the file name when it carries one (yyyy-MM-dd or yyyyMMdd), else when the file was written.
-        $dates = foreach ($f in $reports) { $m = [regex]::Match($f.Name, '(20\d{2})[-_]?(\d{2})[-_]?(\d{2})'); if ($m.Success) { try { [datetime]::new([int]$m.Groups[1].Value, [int]$m.Groups[2].Value, [int]$m.Groups[3].Value, 0, 0, 0, [System.DateTimeKind]::Utc) } catch { $f.LastWriteTimeUtc } } else { $f.LastWriteTimeUtc } }
-        $newest = ($dates | Sort-Object -Descending | Select-Object -First 1)
-        $facts.overSharingBaselineRunUtc = $newest.ToString('o'); $facts.overSharingBaselineAgeDays = [int]([datetime]::UtcNow - $newest).TotalDays
+        $newest = [datetime]$dated[0].reportDate
+        $facts.overSharingBaselineRunUtc = $newest.ToString('o'); $facts.overSharingBaselineAgeDays = [int][Math]::Max(0, ([datetime]::UtcNow - $newest).TotalDays)
         $facts.overSharingBaselineRecent = $facts.overSharingBaselineAgeDays -le $baselineMax
     }
-    $notEvaluated['CP-008'] = 'Restricted content discovery per site is not collected yet.'   # (verify) the PnP site property
-    $facts.pendingSitesWithoutRcd = 0
     $att = $(if ($OrgProfile.Contains('attestations') -and $OrgProfile['attestations']) { $OrgProfile['attestations'] } else { @{} })
     $attested = { param([string] $key) $d = ConvertTo-PostureUtcDateTime $(if ($att.Contains($key)) { $att[$key] } else { $null }); if ($d) { ([datetime]::UtcNow - $d).TotalDays -le $maxAge } else { $null } }
-    foreach ($pair in @(@('CP-010', 'siteAccessReviewsStartedUtc', 'siteAccessReviewsStarted', 'Record the date site access reviews were started from the data access governance reports (Set-PostureAttestation; this check''s panel copies the command).'), @('CP-014', 'dspmReviewedUtc', 'dspmReviewed', 'DSPM for AI has no read API. Record the date it was reviewed (Set-PostureAttestation; this check''s panel copies the command).'), @('CP-015', 'copilotSettingsReviewedUtc', 'copilotSettingsGoverned', 'Copilot admin settings have no read API yet. Record the date they were reviewed (Set-PostureAttestation; this check''s panel copies the command).'))) {
+    foreach ($pair in @(@('CP-008', 'restrictedDiscoveryReviewedUtc', 'restrictedDiscoveryReviewed', 'Which of the flagged sites still wait for a review is not recorded anywhere a read can find. Record the date you went through them and restricted the discovery of those that do (Set-PostureAttestation; this check''s panel copies the command).'), @('CP-010', 'siteAccessReviewsStartedUtc', 'siteAccessReviewsStarted', 'Record the date site access reviews were started from the data access governance reports (Set-PostureAttestation; this check''s panel copies the command).'), @('CP-014', 'dspmReviewedUtc', 'dspmReviewed', 'DSPM for AI has no read API. Record the date it was reviewed (Set-PostureAttestation; this check''s panel copies the command).'), @('CP-015', 'copilotSettingsReviewedUtc', 'copilotSettingsGoverned', 'Copilot admin settings have no read API yet. Record the date they were reviewed (Set-PostureAttestation; this check''s panel copies the command).'))) {
         $ok = & $attested $pair[1]
         if ($null -eq $ok) { $notEvaluated[$pair[0]] = $pair[3]; $facts[$pair[2]] = $false }
         else { $facts[$pair[2]] = [bool]$ok; if (-not $ok) { $facts["$($pair[2])Stale"] = $true } }

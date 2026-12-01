@@ -13,7 +13,7 @@ function Get-PostureEndpointFact {
         catalog as documented; each is tagged (verify) in the code until a live run confirms it. Effective state from
         Defender (what devices actually do) is a later collector; the gap between the two is the finding the spec
         asks for. Feature update profiles are judged against -AsOf, the time of the evaluation. Thresholds read: maxAsrRulesAudit, minOfficeMacroApps, maxQualityUpdateDeadlineDays, minEffectivePct,
-        minMdeOnboardedPct. The def-* files from the Defender collector carry the effective state.
+        minMdeOnboardedPct, minCloudTimeoutSeconds, maxSignatureIntervalHours, minQuarantineDays. The def-* files from the Defender collector carry the effective state.
         Profile read: platforms, identityModel, byod, thirdParty.edr.
     #>
     [CmdletBinding()]
@@ -26,7 +26,7 @@ function Get-PostureEndpointFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxAsrRulesAudit = 0; minOfficeMacroApps = 3; maxQualityUpdateDeadlineDays = 7; minEffectivePct = 95; minMdeOnboardedPct = 100 }
+    $t = @{ maxAsrRulesAudit = 0; minOfficeMacroApps = 3; maxQualityUpdateDeadlineDays = 7; minEffectivePct = 95; minMdeOnboardedPct = 100; minCloudTimeoutSeconds = 30; maxSignatureIntervalHours = 4; minQuarantineDays = 30 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -128,50 +128,90 @@ function Get-PostureEndpointFact {
         $facts.firewallPublic = & $hasWin 'firewall_mdmstore_publicprofile_enablefirewall$' '_true$'
         $affected.firewallProfilesOff = @(@(@('domain', $facts.firewallDomain), @('private', $facts.firewallPrivate), @('public', $facts.firewallPublic)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = "$($_[0]) profile"; detail = 'firewall not enabled by an assigned policy' } })
 
-        # LAPS (EP-004). Ids confirmed 2026-10-14: backupdirectory _1 is Entra; postauthenticationactions 1, 3, 5 include a password reset
+        # LAPS (EP-004). Ids confirmed 2026-10-14: backupdirectory _1 is Entra; postauthenticationactions 1, 3, 5 and 11
+        # include a password reset (LAPS CSP, ms.date 2026-10-14; the catalog's suffix for 11 is verify)
         $facts.lapsBackupToEntra = & $hasWin 'laps_policies_backupdirectory$' '_1$'
-        $facts.lapsResetAfterUse = & $hasWin 'laps_policies_postauthenticationactions$' '_(1|3|5)$'
+        $facts.lapsResetAfterUse = & $hasWin 'laps_policies_postauthenticationactions$' '_(1|3|5|11)$'
 
-        # Defender Antivirus (EP-005), tamper protection (EP-006), network protection (EP-007). Ids confirmed 2026-10-14.
+        # Defender Antivirus (EP-005, EP-026 to EP-031) and network protection (EP-007). Ids confirmed 2026-10-14.
+        # Every assigned Windows policy that sets one of these is judged: at least one has to set it to a value the check
+        # accepts, and none may set it to another, because the devices that policy reaches do not get the protection
+        # (decided 2026-11-30). A policy that leaves the setting out turns nothing off and is not counted; Maester's
+        # tests count it, so they stay planned. A setting left at its default everywhere is not enforced, and a local
+        # administrator can change it.
+        $avOff = [System.Collections.Generic.List[object]]::new()
+        $everyAv = {
+            param([string] $Ids, [string] $IdPattern, [scriptblock] $Accept, [string] $Label)
+            $set = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern })
+            $bad = @($set | Where-Object { -not (& $Accept ([string](Get-PostureValue $_ 'Value'))) })
+            $unread = @($bad | Where-Object { -not [string](Get-PostureValue $_ 'Value') })
+            foreach ($b in @($bad | Where-Object { [string](Get-PostureValue $_ 'Value') })) { $avOff.Add(@{ ids = $Ids; label = $Label; policy = [string](Get-PostureValue $b 'PolicyName') }) }
+            # An empty value is a kind of setting the collector does not read: it could be either.
+            if ($bad.Count -gt $unread.Count) { $false } elseif ($unread.Count -gt 0) { $null } else { $set.Count -gt 0 }
+        }
+        $choice = { param([string] $Suffix) { param([string] $Value) $Value -match $Suffix }.GetNewClosure() }
+        # What to list for a check: each setting no assigned policy sets, and each policy that turns one off or sets it lower.
+        $avList = {
+            param([string] $Ids, [object[]] $Settings)
+            $here = @($avOff | Where-Object { $_.ids -eq $Ids })
+            @(@($Settings | Where-Object { $label = $_[0]; $_[1] -eq $false -and @($here | Where-Object { $_.label -eq $label }).Count -eq 0 } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy' } }) +
+                @($here | ForEach-Object { [ordered]@{ name = $_.label; detail = "the policy $($_.policy) turns it off or sets it lower than this check asks" } }))
+        }
         # schedulescanday: 0 is every day, 1 to 7 a weekday, 8 never. tamperprotection_options 0 is enabled.
-        $facts.avRealTime = & $hasWin 'defender_allowrealtimemonitoring$' '_1$'
-        $facts.avCloudProtection = & $hasWin 'defender_allowcloudprotection$' '_1$'
-        $facts.avPua = & $hasWin 'defender_puaprotection$' '_1$'
-        $facts.avSampleSubmission = & $hasWin 'defender_submitsamplesconsent$' '_(1|3)$'
-        $facts.avScheduledScan = & $hasWin 'defender_schedulescanday$' '_([0-7])$'
-        $affected.avGaps = @(@(@('real-time protection', $facts.avRealTime), @('cloud-delivered protection', $facts.avCloudProtection), @('PUA protection block', $facts.avPua), @('automatic sample submission', $facts.avSampleSubmission), @('scheduled scan day', $facts.avScheduledScan)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned antivirus policy' } })
+        $facts.avRealTime = & $everyAv 'EP-005' 'defender_allowrealtimemonitoring$' (& $choice '_1$') 'real-time protection'
+        $facts.avCloudProtection = & $everyAv 'EP-005' 'defender_allowcloudprotection$' (& $choice '_1$') 'cloud-delivered protection'
+        $facts.avPua = & $everyAv 'EP-005' 'defender_puaprotection$' (& $choice '_1$') 'PUA protection block'
+        $facts.avSampleSubmission = & $everyAv 'EP-005' 'defender_submitsamplesconsent$' (& $choice '_(1|3)$') 'automatic sample submission'
+        $facts.avScheduledScan = & $everyAv 'EP-005' 'defender_schedulescanday$' (& $choice '_([0-7])$') 'scheduled scan day'
+        $affected.avGaps = @(& $avList 'EP-005' @(@('real-time protection', $facts.avRealTime), @('cloud-delivered protection', $facts.avCloudProtection), @('PUA protection block', $facts.avPua), @('automatic sample submission', $facts.avSampleSubmission), @('scheduled scan day', $facts.avScheduledScan)))
         $facts.tamperProtection = & $hasWin 'tamperprotection' '_0$'
-        # EP-026 to EP-031: the rest of the Defender Antivirus policy. As for EP-005, each is "an assigned policy sets
-        # this": a setting left at its default is not enforced, and a local administrator can change it. Numbers are
-        # read from the settings that carry one (a timeout in seconds, an interval in hours, days of retention).
-        $numbers = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
-        $facts.avArchiveScanning = & $hasWin 'defender_allowarchivescanning$' '_1$'
-        $facts.avEmailScanning = & $hasWin 'defender_allowemailscanning$' '_1$'
-        $facts.avScriptScanning = & $hasWin 'defender_allowscriptscanning$' '_1$'
-        $facts.avRemovableDriveScanning = & $hasWin 'defender_allowfullscanremovabledrivescanning$' '_1$'
-        $facts.avNetworkFileScanning = & $hasWin 'defender_allowscanningnetworkfiles$' '_1$'
-        $affected.avScanGaps = @(@(@('archives', $facts.avArchiveScanning), @('email', $facts.avEmailScanning), @('scripts', $facts.avScriptScanning), @('removable drives in a full scan', $facts.avRemovableDriveScanning), @('files on the network', $facts.avNetworkFileScanning)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'no assigned policy turns this scan on' } })
-        $facts.avBehaviorMonitoring = & $hasWin 'defender_allowbehaviormonitoring$' '_1$'
+        $facts.avArchiveScanning = & $everyAv 'EP-026' 'defender_allowarchivescanning$' (& $choice '_1$') 'archives'
+        $facts.avEmailScanning = & $everyAv 'EP-026' 'defender_allowemailscanning$' (& $choice '_1$') 'email'
+        $facts.avScriptScanning = & $everyAv 'EP-026' 'defender_allowscriptscanning$' (& $choice '_1$') 'scripts'
+        $facts.avRemovableDriveScanning = & $everyAv 'EP-026' 'defender_allowfullscanremovabledrivescanning$' (& $choice '_1$') 'removable drives in a full scan'
+        $facts.avNetworkFileScanning = & $everyAv 'EP-026' 'defender_allowscanningnetworkfiles$' (& $choice '_1$') 'files on the network'
+        $affected.avScanGaps = @(& $avList 'EP-026' @(@('archives', $facts.avArchiveScanning), @('email', $facts.avEmailScanning), @('scripts', $facts.avScriptScanning), @('removable drives in a full scan', $facts.avRemovableDriveScanning), @('files on the network', $facts.avNetworkFileScanning)))
+        $facts.avBehaviorMonitoring = & $everyAv 'EP-027' 'defender_allowbehaviormonitoring$' (& $choice '_1$') 'behaviour monitoring'
         # realtimescandirection: 0 is both directions, 1 incoming files only, 2 outgoing only.
-        $facts.avBothDirections = & $hasWin 'defender_realtimescandirection$' '_0$'
+        $facts.avBothDirections = & $everyAv 'EP-027' 'defender_realtimescandirection$' (& $choice '_0$') 'scanning in both directions'
+        $affected.avWatchGaps = @(& $avList 'EP-027' @(@('behaviour monitoring', $facts.avBehaviorMonitoring), @('scanning in both directions', $facts.avBothDirections)))
         # cloudblocklevel: 0 is the default, 2 High, 4 High Plus, 6 zero tolerance.
-        $facts.avCloudBlockHigh = & $hasWin 'defender_cloudblocklevel$' '_(2|4|6)$'
+        $facts.avCloudBlockHigh = & $everyAv 'EP-028' 'defender_cloudblocklevel$' (& $choice '_(2|4|6)$') 'cloud block level High'
+        # Numbers (a timeout in seconds, an interval in hours, days of retention): the weakest value an assigned policy
+        # sets is the one judged, and none set reads as 0, which no threshold accepts.
+        $numbers = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern } | ForEach-Object { $n = 0; if ([int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n)) { $n } }) }
+        # The policies whose number falls short, by name, once the check's own threshold is known.
+        $short = {
+            param([string] $IdPattern, [string] $Label, [scriptblock] $Enough)
+            @($win | Where-Object { $n = 0; [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n) -and -not (& $Enough $n) } | ForEach-Object { [ordered]@{ name = $Label; detail = "the policy $([string](Get-PostureValue $_ 'PolicyName')) sets it to $(Get-PostureValue $_ 'Value')" } })
+        }
+        # A row with no value (a kind of setting the collector does not read) could be lower: with none of the others
+        # short, there is no answer.
+        $unreadNumber = { param([string] $IdPattern) @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and -not [string](Get-PostureValue $_ 'Value') }).Count -gt 0 }
         $timeouts = @(& $numbers 'defender_cloudextendedtimeout$')
-        $facts.avCloudTimeoutSeconds = $(if ($timeouts.Count) { [int]($timeouts | Measure-Object -Maximum).Maximum } else { 0 })
-        $facts.avSignaturesBeforeScan = & $hasWin 'defender_checkforsignaturesbeforerunningscan$' '_1$'
-        $intervals = @(& $numbers 'defender_signatureupdateinterval$' | Where-Object { $_ -gt 0 })
-        # The shortest interval a policy sets; none set reads as 0, which no threshold accepts.
-        $facts.avSignatureIntervalHours = $(if ($intervals.Count) { [int]($intervals | Measure-Object -Minimum).Minimum } else { 0 })
+        $facts.avCloudTimeoutSeconds = $(if ($timeouts.Count) { [int]($timeouts | Measure-Object -Minimum).Minimum } else { 0 })
+        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if ($timeouts.Count -eq 0) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
+        if ((& $unreadNumber 'defender_cloudextendedtimeout$') -and ($timeouts.Count -eq 0 -or $facts.avCloudTimeoutSeconds -ge [int]$t.minCloudTimeoutSeconds)) { $facts.avCloudTimeoutSeconds = $null }
+        $facts.avSignaturesBeforeScan = & $everyAv 'EP-029' 'defender_checkforsignaturesbeforerunningscan$' (& $choice '_1$') 'signatures checked before a scan'
+        # 0 is no interval of its own (Windows Update decides), so it is the weakest; otherwise the longest is.
+        $intervals = @(& $numbers 'defender_signatureupdateinterval$')
+        $facts.avSignatureIntervalHours = $(if ($intervals.Count -eq 0 -or $intervals -contains 0) { 0 } else { [int]($intervals | Measure-Object -Maximum).Maximum })
+        if ((& $unreadNumber 'defender_signatureupdateinterval$') -and ($intervals.Count -eq 0 -or ($facts.avSignatureIntervalHours -ge 1 -and $facts.avSignatureIntervalHours -le [int]$t.maxSignatureIntervalHours))) { $facts.avSignatureIntervalHours = $null }
+        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if ($intervals.Count -eq 0) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
         # Local admin merge off (EP-030, Zero Trust 41119): an assigned policy turns it off, and none turns it back on for
         # the devices it reaches.
         $facts.avLocalAdminMergeOff = (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_1$') -and -not (& $hasWin 'defender_configuration_disablelocaladminmerge$' '_0$')
         $affected.avLocalAdminMergeOn = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'defender_configuration_disablelocaladminmerge$' -and [string](Get-PostureValue $_ 'Value') -match '_0$' } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyName') } | Sort-Object -Unique | ForEach-Object { [ordered]@{ name = $_; detail = 'sets Disable Local Admin Merge to No, so local administrators can add exclusions' } })
         # daystoretaincleanedmalware: a number of days, and 0 keeps quarantined items until someone removes them
-        # (verify the meaning of 0 against the policy CSP on a device).
+        # (verify the meaning of 0 against the policy CSP on a device). The shortest a policy keeps them is judged.
         $retained = @(& $numbers 'defender_daystoretaincleanedmalware$')
-        $facts.avQuarantineKeptForever = @($retained | Where-Object { $_ -eq 0 }).Count -gt 0
-        $facts.avQuarantineDays = $(if ($retained.Count) { [int]($retained | Measure-Object -Maximum).Maximum } else { 0 })
-        $facts.networkProtectionBlock = & $hasWin 'defender_enablenetworkprotection$' '_1$'
+        $days = @($retained | Where-Object { $_ -ne 0 })
+        $facts.avQuarantineKeptForever = $retained.Count -gt 0 -and $days.Count -eq 0
+        $facts.avQuarantineDays = $(if ($days.Count) { [int]($days | Measure-Object -Minimum).Minimum } else { 0 })
+        if ((& $unreadNumber 'defender_daystoretaincleanedmalware$') -and ($retained.Count -eq 0 -or $facts.avQuarantineKeptForever -or $facts.avQuarantineDays -ge [int]$t.minQuarantineDays)) { $facts.avQuarantineKeptForever = $null; $facts.avQuarantineDays = $null }
+        $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
+        $facts.networkProtectionBlock = & $everyAv 'EP-007' 'defender_enablenetworkprotection$' (& $choice '_1$') 'network protection in block mode'
+        $affected.networkProtectionGaps = @(& $avList 'EP-007' @(, @('network protection in block mode', $facts.networkProtectionBlock)))
 
         # ASR rules (EP-008) and exclusions (EP-009). The 19 rule ids as the settings catalog names them (18 confirmed on a live policy 2026-10-14;
         # blockwebshellcreationforservers (verify)). Per-rule exclusions sit under <rule>_perruleexclusions and count as exclusions.
@@ -205,7 +245,9 @@ function Get-PostureEndpointFact {
         $whfb = & $load '09-intune-windows-hello'
         $tenantWide = [bool]($null -ne $whfb -and (& $v $whfb 'Present') -eq $true -and [string](& $v $whfb 'State') -eq 'enabled')
         # On by the tenant-wide setting or by a policy; unknown when neither says so and the tenant-wide setting was not read.
-        $facts.windowsHelloEnabled = $(if ($tenantWide -or (& $hasWin 'passportforwork_.*_usepassportforwork$' '_true$')) { $true } elseif ($null -eq $whfb) { $null } else { $false })
+        $facts.windowsHelloEnabled = $(if ($tenantWide -or (& $hasWin 'passportforwork_.*_usepassportforwork$' '_true$')) { $true } elseif ($null -eq $whfb -or ((& $v $whfb 'Present') -ne $true -and -not [string](& $v $whfb 'ReadAs'))) { $null } else { $false })
+        # Runs before 0.4.1 looked for the setting under a name Graph does not use, so their "not there" is no answer.
+        if ($null -eq $facts.windowsHelloEnabled -and $null -ne $whfb) { $notEvaluated['EP-012'] = "09-intune-windows-hello.json was collected before 0.4.1, which looked for the tenant-wide setting under a name Microsoft does not use, and no assigned policy turns Windows Hello for Business on. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
         $facts.windowsHelloCloudTrust = & $hasWin 'usecloudtrustforonpremauth$' '_true$'
 
         # macOS (EP-015 FileVault, EP-016 hardening, EP-017 Platform SSO). Gatekeeper, firewall, escrow and Platform SSO ids confirmed 2026-10-14.
@@ -378,10 +420,10 @@ function Get-PostureEndpointFact {
         $notEvaluated['EP-034'] = $(if ($null -eq $settings) { "No assigned macOS update profile was found, and 09-intune-policy-settings.json was not collected, so a declarative software update policy for macOS may be there unseen. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "No assigned macOS update profile was found, and a settings catalog policy or setting does not say its id, its platforms, its technologies or its value, so a declarative software update policy for macOS may be there unseen. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
     }
 
-    # Compliance policies: SIP on macOS (EP-016), jailbreak and root detection (EP-018)
+    # Compliance policies: SIP on macOS (EP-016), jailbreak detection on iOS (EP-018) and root detection on Android (EP-046)
     $comp = & $load '09-intune-compliance-policy-settings'
     # Not collected: unknown, never "off". A fact the settings catalog already answered stays.
-    if ($null -eq $comp) { & $missing @('EP-018') '09-intune-compliance-policy-settings'; if (-not $facts.Contains('macSip')) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
+    if ($null -eq $comp) { & $missing @('EP-018', 'EP-046') '09-intune-compliance-policy-settings'; if (-not $facts.Contains('macSip')) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     else {
         $c = @(& $rows $comp)
         # A row that does not say its policy type or its setting could be the one asked for.
@@ -393,22 +435,28 @@ function Get-PostureEndpointFact {
         if (-not $compKnown) { if ($facts.macSip -ne $true) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     }
     $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
-    # A platform out of scope needs nothing; one in scope is blocked, not blocked, or unknown when the policies were not read.
-    $ios = $(if ($platforms -notcontains 'ios') { $true } else { $facts.iosJailbreakBlocked }); $android = $(if ($platforms -notcontains 'android') { $true } else { $facts.androidRootBlocked })
-    $facts.mobileJailbreakBlocked = $(if ($ios -eq $false -or $android -eq $false) { $false } elseif ($null -eq $ios -or $null -eq $android) { $null } else { $true })
-    $affected.mobilePlatformsWithoutJailbreakDetection = @(@(@('iOS', ($platforms -contains 'ios'), $facts.iosJailbreakBlocked), @('Android', ($platforms -contains 'android'), $facts.androidRootBlocked)) | Where-Object { $_[1] -and $_[2] -eq $false } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'no assigned compliance policy blocks jailbroken or rooted devices' } })
+    # EP-018 is iOS and EP-046 is Android, each judged on its own policies and applied only where the profile names the
+    # platform. A profile that names no platform says nothing about phones, which is no answer, never nothing to protect.
+    if ($platforms.Count -eq 0) { foreach ($id in 'EP-018', 'EP-039', 'EP-040', 'EP-046') { $notEvaluated[$id] = 'The profile names no platforms, so whether phones are in use is not known. Set platforms in profile.json.' } }
+    # Each half that is missing, per platform; one that is not known is not listed.
+    $mobileGaps = {
+        param($Protected, $Blocked, [string] $Platform, [string] $Broken)
+        @(@(, @('app protection policy', $Protected, "no assigned app protection policy for $Platform")) + @(, @('compliance policy', $Blocked, "no assigned compliance policy blocks $Broken")) | Where-Object { $_[1] -eq $false } | ForEach-Object { [ordered]@{ name = "$Platform $($_[0])"; detail = $_[2] } })
+    }
 
-    # App protection (EP-018, with byod mam or mdm)
+    # App protection (EP-018 and EP-046, with byod mam or mdm)
     $app = & $load '09-intune-app-protection-policies'
-    if ($null -eq $app) { & $missing @('EP-018') '09-intune-app-protection-policies' }
+    if ($null -eq $app) { & $missing @('EP-018', 'EP-046') '09-intune-app-protection-policies'; $facts.appProtectionIos = $null; $facts.appProtectionAndroid = $null }
     else {
         $a = @(& $rows $app | Where-Object { (Get-PostureValue $_ 'IsAssigned') -eq $true })
         # A policy that does not say its platform or whether it is assigned could be the one asked for.
         $appKnown = Test-PostureRowValue @(& $rows $app) 'IsAssigned', 'Type'
         $facts.appProtectionIos = $(if ($appKnown) { @($a | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^ios' }).Count -gt 0 } else { $null })
         $facts.appProtectionAndroid = $(if ($appKnown) { @($a | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^android' }).Count -gt 0 } else { $null })
-        $facts.mobileAppProtection = $(if ($appKnown) { (($platforms -notcontains 'ios') -or $facts.appProtectionIos) -and (($platforms -notcontains 'android') -or $facts.appProtectionAndroid) } else { $null })
     }
+
+    $affected.iosProtectionGaps = @(& $mobileGaps $facts.appProtectionIos $facts.iosJailbreakBlocked 'iOS' 'jailbroken devices')
+    $affected.androidProtectionGaps = @(& $mobileGaps $facts.appProtectionAndroid $facts.androidRootBlocked 'Android' 'rooted devices')
 
     # EP-039 (Zero Trust 51013): each phone platform in the profile has an assigned app protection policy that blocks or
     # wipes when the app cannot sign the person in. EP-040 (51019): one that checks access again within 30 minutes
@@ -437,7 +485,7 @@ function Get-PostureEndpointFact {
                 if ($answers -contains 'unsure') { $unsure = $true; continue }
                 $lacking.Add([ordered]@{ name = $platform[1]; detail = [string]$accessTests[$name].detail })
             }
-            $facts[$name] = $(if ($lacking.Count -gt 0) { $false } elseif ($unsure) { $null } else { $true })
+            $facts[$name] = $(if ($lacking.Count -gt 0) { $false } elseif ($unsure -or $platforms.Count -eq 0) { $null } else { $true })
             $affected["$($name)Lacking"] = @($lacking)
         }
     }
@@ -476,10 +524,11 @@ function Get-PostureEndpointFact {
     $defMissing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Defender; needs ThreatHunting.Read.All and Defender for Endpoint)." } }
     # The collector's own record of whether Defender returned every row it has (def-01-devices-summary, since 2026-11-21).
     # A summary that does not say whether the list was cut short is taken as cut short: whole is not known.
-    $short = { param([string] $Summary) $x = & $load $Summary; [bool]($null -ne $x -and (& $v $x 'Truncated') -ne $false) }
+    $cutShort = { param([string] $Summary) $x = & $load $Summary; [bool]($null -ne $x -and (& $v $x 'Truncated') -ne $false) }
     $shortReason = { param([string] $Summary) $x = & $load $Summary; "Defender returned $(& $v $x 'RowsRead') of $(& $v $x 'RowsExpected') device rows, so the list is cut short and devices are missing from it. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
     # Defender's device list a row at a time: the onboarded devices by their Entra device id, and the sensors that
-    # are not healthy. The list has a row per device and is never loaded whole.
+    # are not healthy (the states of Defender's machine healthStatus, NoSensorDataImpairedCommunication being both
+    # faults; that hunting writes them the same way is verify). The list has a row per device and is never loaded whole.
     $mde = @{ n = 0; onboarded = 0; unhealthy = 0; vague = 0 }
     $byAad = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unhealthy = [System.Collections.Generic.List[object]]::new()
@@ -495,13 +544,13 @@ function Get-PostureEndpointFact {
         if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
         $mde.onboarded++
         $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
-        if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData')) {
+        if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {
             $mde.unhealthy++
             if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState'), last seen $([string](& $v $x 'LastSeen'))" }) }
         }
     }
     if (-not $haveDef) { & $defMissing @('EP-019', 'EP-020') 'def-01-devices' }
-    elseif (& $short 'def-01-devices-summary') { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = & $shortReason 'def-01-devices-summary' } }
+    elseif (& $cutShort 'def-01-devices-summary') { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = & $shortReason 'def-01-devices-summary' } }
     elseif ($mde.vague -gt 0) { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = "$($mde.vague) row(s) of def-01-devices do not say whether the device is onboarded, which Entra device it is, or how its sensor is. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
     else {
         $facts.mdeDevices = $mde.n
@@ -536,29 +585,41 @@ function Get-PostureEndpointFact {
         }
         else { $notEvaluated['EP-019'] = '09-intune-managed-devices.json was not collected; the fleet to compare against is unknown.' }
         $facts.mdeSensorUnhealthy = $mde.unhealthy
+        # No onboarded device is no sensor to be healthy.
+        if ($mde.onboarded -eq 0) { $facts.mdeSensorUnhealthy = $null; $notEvaluated['EP-020'] = 'Defender lists no onboarded device, so there is no sensor to judge (EP-019 says which devices are missing).' }
         $affected.mdeSensorUnhealthy = @($unhealthy); $affectedCounts.mdeSensorUnhealthy = $mde.unhealthy
     }
 
     # Antivirus state, a row at a time. (verify) AvMode: 0 active, 1 passive, 2 disabled, 4 EDR block mode
-    $avState = @{ n = 0; notActive = 0; signatureOld = 0; vague = 0 }; $avNotActive = [System.Collections.Generic.List[object]]::new()
+    $avState = @{ n = 0; notActive = 0; noMode = 0; phones = 0; signatureOld = 0; vague = 0 }; $avNotActive = [System.Collections.Generic.List[object]]::new()
     $haveAv = Read-PostureEvidenceRow -Folder $Evidence -Name 'def-02-av-state' -OnRow {
         param($x)
         $avState.n++
         # The mode is empty for a device that did not report one; a row without the mode or the signature state cannot say.
         if (-not (Test-PostureRowPresent $x 'AvMode', 'AvIsSignatureUpToDate')) { $avState.vague++; return }
         $mode = [string](& $v $x 'AvMode')
-        if ($mode -ne '0' -and $mode -ne '') {
+        # A phone has no Defender Antivirus mode to report, so it is not one that is missing. Whether macOS and Linux
+        # always report one is (verify): an empty one there is not known to be active.
+        if ($mode -eq '' -and [string](& $v $x 'OSPlatform') -match '^(?i)(ios|ipados|android)') { $avState.phones++ }
+        elseif ($mode -eq '') { $avState.noMode++ }
+        elseif ($mode -ne '0') {
             $avState.notActive++
             if ($avNotActive.Count -lt 500) { $avNotActive.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "antivirus mode $mode ($(switch ($mode) { '1' { 'passive' } '2' { 'disabled' } '4' { 'EDR block mode' } default { 'unknown' } }))" }) }
         }
         if ([string](& $v $x 'AvIsSignatureUpToDate') -eq 'false') { $avState.signatureOld++ }
     }
     if (-not $haveAv) { & $defMissing @('EP-021') 'def-02-av-state' }
-    elseif (& $short 'def-02-av-state-summary') { $notEvaluated['EP-021'] = & $shortReason 'def-02-av-state-summary' }
+    elseif (& $cutShort 'def-02-av-state-summary') { $notEvaluated['EP-021'] = & $shortReason 'def-02-av-state-summary' }
     elseif ($avState.vague -gt 0) { $notEvaluated['EP-021'] = "$($avState.vague) row(s) of def-02-av-state do not say the antivirus mode or whether its signatures are up to date." }
     else {
         $facts.avDevicesReporting = $avState.n
         $facts.avNotActive = $avState.notActive
+        # A device that reported no mode is not known to run the antivirus, and no device at all is nothing to judge: one
+        # found not active fails all the same.
+        if ($avState.notActive -eq 0 -and ($avState.n -eq $avState.phones -or $avState.noMode -gt 0)) {
+            $facts.avNotActive = $null
+            $notEvaluated['EP-021'] = $(if ($avState.n -eq $avState.phones) { 'No computer reported its antivirus state to Defender, so there is nothing to judge (EP-019 says which devices are missing).' } else { "$($avState.noMode) of $($avState.n) devices in def-02-av-state reported no antivirus mode, so whether Defender Antivirus is active on them is not known." })
+        }
         $affected.avNotActive = @($avNotActive); $affectedCounts.avNotActive = $avState.notActive
         $facts.avSignatureOutOfDate = $avState.signatureOld
     }
@@ -586,7 +647,15 @@ function Get-PostureEndpointFact {
 
     $vul = & $load 'def-04-vulnerabilities-summary'
     if ($null -eq $vul) { & $defMissing @('EP-024') 'def-04-vulnerabilities-summary' }
-    else { $facts.criticalCves = Get-PostureNumber $vul 'CriticalCves'; $facts.criticalCvesOver30d = Get-PostureNumber $vul 'CriticalCvesOver30d'; $facts.devicesWithCriticalCvesOver30d = Get-PostureNumber $vul 'DevicesWithCriticalCvesOver30d' }
+    else {
+        $facts.criticalCves = Get-PostureNumber $vul 'CriticalCves'; $facts.criticalCvesOver30d = Get-PostureNumber $vul 'CriticalCvesOver30d'; $facts.devicesWithCriticalCvesOver30d = Get-PostureNumber $vul 'DevicesWithCriticalCvesOver30d'
+        # No vulnerability is an answer only where Defender Vulnerability Management has devices to find one on.
+        $assessed = Get-PostureNumber $vul 'DevicesAssessed'
+        if ($facts.criticalCvesOver30d -eq 0 -and -not ($assessed -gt 0)) {
+            $facts.criticalCvesOver30d = $null
+            $notEvaluated['EP-024'] = $(if ($null -eq $assessed) { "def-04-vulnerabilities-summary.json does not say how many devices Defender assessed (runs before 0.4.1 did not read it), so no vulnerability found is no answer. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } else { 'Defender Vulnerability Management has no device to assess, so no vulnerability found is no answer (EP-019 says which devices are missing).' })
+        }
+    }
 
     # Exposure management (EP-041 to EP-043, Maester's MT.1087, MT.1089 and MT.1085): each row is a finding, and an answer
     # with no rows is none. A file without its rows says nothing.

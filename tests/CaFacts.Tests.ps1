@@ -38,12 +38,12 @@ Describe 'Get-PostureCaFact on the sample snapshot' {
         @{ Fact = 'reportOnlyOverThreshold'; Expected = 2 }
         @{ Fact = 'exclusionGroupsOverThreshold'; Expected = 1 }
         @{ Fact = 'trustedLocationMfaBypass'; Expected = 1 }
-        @{ Fact = 'adminSessionControlPolicies'; Expected = 1 }   # p-001: admin roles, sign-in frequency 4h, non-persistent browser
+        @{ Fact = 'adminRolesWithoutSessionControls'; Expected = 11 }   # p-001: three of the fourteen roles, sign-in frequency 4h, non-persistent browser
         @{ Fact = 'tokenProtectionPolicies'; Expected = 0 }
         @{ Fact = 'microsoftManagedPolicies'; Expected = 0 }
         @{ Fact = 'microsoftManagedDisabled'; Expected = 0 }
         @{ Fact = 'breakGlassIdentified'; Expected = $true }
-        @{ Fact = 'blockPoliciesMissingBreakGlass'; Expected = 2 }
+        @{ Fact = 'policiesMissingBreakGlass'; Expected = 1 }
         @{ Fact = 'policiesWithDeletedReferences'; Expected = 2 }
         @{ Fact = 'disabledOverThreshold'; Expected = 1 }
         @{ Fact = 'namingPatternConfigured'; Expected = $false }
@@ -61,7 +61,7 @@ Describe 'Get-PostureCaFact on the sample snapshot' {
             $script:F.affected.mfaAllUsersWithExtraExclusions[0].detail | Should -Match 'CA-Exclude-ServiceAccounts'
             $script:F.affected.adminRolesWithoutPhishingResistant.name | Should -Contain 'Conditional Access Administrator'
             $script:F.affected.adminRolesWithoutPhishingResistant.name | Should -Not -Contain 'Global Administrator'
-            @($script:F.affected.blockPoliciesMissingBreakGlass.name | Sort-Object) | Should -Be @('Block legacy authentication', 'CA-007-Users-Register security info from trusted locations')
+            @($script:F.affected.policiesMissingBreakGlass.name) | Should -Be @('Block legacy authentication') -Because 'CA-007 is for a user action, which is not a sign-in'
             $script:F.affected.trustedLocationMfaBypass[0].detail | Should -Match 'All trusted locations'
             $script:F.notEvaluated.ContainsKey('CA-015') | Should -BeFalse -Because 'without a pattern the names themselves are judged'
             $script:F.facts.namingConventionDetected | Should -BeFalse -Because 'six of eight sample names are structured, below eight in ten'
@@ -115,7 +115,7 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         @{ Id = 'CA-006'; Status = 'fail' }
         @{ Id = 'CA-007'; Status = 'fail' }
         @{ Id = 'CA-008'; Status = 'fail' }
-        @{ Id = 'CA-009'; Status = 'pass' }
+        @{ Id = 'CA-009'; Status = 'fail' }   # p-001 holds three of the fourteen administrator roles
         @{ Id = 'CA-010'; Status = 'fail' }
         @{ Id = 'CA-011'; Status = 'pass' }
         @{ Id = 'CA-012'; Status = 'fail' }
@@ -284,7 +284,7 @@ Describe 'The readings CISA''s baseline sets through thresholds' {
         $f = & $script:CaFacts $dir @{}
         $f.facts.phishingResistantAllUsersPolicies | Should -Be 0
         $f.affected.phishingResistantAllUsersWithExclusions[0].detail | Should -Match 'excludes more than break-glass: CA-Exclude-ServiceAccounts'
-        $f.facts.adminRolesPhishingResistant | Should -Be 14 -Because 'the administrator roles are all covered, which is CA-003''s question and not CA-032''s'
+        $f.facts.adminRolesPhishingResistant | Should -Be 3 -Because 'p-001''s three roles; the new policy leaves out a group, and an administrator can be in it'
     }
 }
 

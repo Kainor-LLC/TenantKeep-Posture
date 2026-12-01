@@ -51,7 +51,7 @@ function Get-PostureRegistrationTally {
     if ($written) {
         # An older collector wrote a number even when it had no role files, counted from Graph's flag alone, which
         # misses eligible administrators and those who hold a role through a group: unknown, as on the list path.
-        return @{ Users = [int](Get-PostureValue $written 'Users'); SsprEnabled = (Get-PostureNumber $written 'SsprEnabled'); Phishable = [int](Get-PostureValue $written 'Phishable'); PhishableAdmins = $(if ($holders.available) { Get-PostureNumber $written 'PhishableAdmins' }); source = 'summary' }
+        return @{ Users = (Get-PostureNumber $written 'Users'); SsprEnabled = (Get-PostureNumber $written 'SsprEnabled'); Phishable = (Get-PostureNumber $written 'Phishable'); PhishableAdmins = $(if ($holders.available) { Get-PostureNumber $written 'PhishableAdmins' }); source = 'summary' }
     }
     $tally = @{ Users = 0; SsprEnabled = 0; Phishable = 0; PhishableAdmins = 0; source = 'list' }
     $admins = $holders.upns

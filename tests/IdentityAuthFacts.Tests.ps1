@@ -151,7 +151,7 @@ Describe 'Invoke-PostureChecks for identity and auth on the fixture' {
         @{ Id = 'ID-002'; Status = 'fail' }
         @{ Id = 'ID-003'; Status = 'fail' }
         @{ Id = 'ID-004'; Status = 'fail' }
-        @{ Id = 'ID-005'; Status = 'pass' }
+        @{ Id = 'ID-005'; Status = 'fail' }   # one break-glass account, and Microsoft asks for two
         @{ Id = 'ID-006'; Status = 'fail' }
         @{ Id = 'ID-007'; Status = 'fail' }
         @{ Id = 'ID-008'; Status = 'fail' }

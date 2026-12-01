@@ -6,7 +6,8 @@
 #   stays planned: it reads PIM's alert, whose window the tenant sets);
 #   ID-060 (MT.1021): security defaults on in a tenant without Entra ID P1;
 #   CA-033 (MT.1020): the directory synchronization accounts left out of every enabled policy for all cloud apps;
-#   CA-034 (MT.1036): every object an enabled policy excludes is included by an enabled policy.
+#   CA-034 (Maester's MT.1036, apart from the break-glass and sync accounts): every object an enabled policy excludes is
+#   included by an enabled policy.
 # Maester's code: tests/Maester/Entra/Test-PrivilegedAssignments.Tests.ps1 and Test-ConditionalAccessBaseline.Tests.ps1,
 # powershell/public/maester/entra/Test-MtCaExclusionForDirectorySyncAccount.ps1 and Test-MtCaGap.ps1.
 BeforeAll {
@@ -20,7 +21,8 @@ BeforeAll {
 
     # Role holders and their user rows, as the Entra collector writes them. A person is @{ who; role; held; last;
     # other; created; group }, where last and other are days since the interactive and non-interactive sign-in
-    # (-1 never) and a key set to 'absent' is left out of the user row.
+    # (-1 never) and a key set to 'absent' is left out of the user row. success is days since the last sign-in that
+    # succeeded, the later of the two where the key is not given.
     $script:Tenant = {
         param([string] $Name, [object[]] $People, [object] $Summary = @{ SignInActivityAvailable = $true; StaleDays = 90 }, [string[]] $GroupsNotRead = @(), [string[]] $NoUserRow = @())
         $dir = Join-Path $script:Root $Name
@@ -42,6 +44,8 @@ BeforeAll {
                 $days = $(if ($p.Contains($k[0])) { $p[$k[0]] } else { 1 })
                 if ($days -ne 'absent') { $u[$k[1]] = $(if ($days -lt 0) { $null } else { & $script:Day $days }) }
             }
+            if (-not $p.Contains('success')) { $dates = @($u['LastInteractiveSignIn'], $u['LastNonInteractiveSignIn'] | Where-Object { $_ } | Sort-Object -Descending); $u.LastSuccessfulSignIn = $(if ($dates.Count) { $dates[0] } else { $null }) }
+            elseif ($p.success -ne 'absent') { $u.LastSuccessfulSignIn = $(if ($p.success -is [string]) { $p.success } elseif ($p.success -lt 0) { $null } else { & $script:Day $p.success }) }
             if ($p.Contains('created') -and $p.created -eq 'absent') { $u.Remove('CreatedDateTime') }
             $users.Add($u)
         }
@@ -152,6 +156,42 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
         $f.facts.privilegedHoldersStale | Should -Be 1
         $f.affected.privilegedHoldersStale[0].name | Should -Be 'never'
         $f.affected.privilegedHoldersStale[0].detail | Should -Match 'never signed in, and the account was created \d{4}-\d{2}-\d{2}'
+    }
+
+    It 'does not take an attempt that failed for use, where the list holds the last sign-in that succeeded' {
+        $people = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = 1; $x }) + @(
+            # Somebody tries these accounts every day; nobody has got in.
+            @{ who = 'guessed'; role = 'Global Administrator'; last = 1; other = 1; success = 200 }
+            @{ who = 'batch'; role = 'Global Administrator'; last = 200; other = 2; success = 190 }
+            @{ who = 'noone'; role = 'Global Administrator'; last = 1; other = -1; success = -1 }
+            @{ who = 'yearone'; role = 'Global Administrator'; last = 1; other = -1; success = '0001-01-01T00:00:00Z' }
+            @{ who = 'newcomer'; role = 'Global Administrator'; last = 1; other = -1; success = -1; created = 10 }
+            # In use: the last success counts, of either kind.
+            @{ who = 'used'; role = 'Global Administrator'; last = 300; other = 300; success = 5 }
+        )
+        $dir = & $script:Tenant 'stale-attempt' $people
+        $f = & $script:Facts $dir
+        $f.notEvaluated.Contains('ID-059') | Should -BeFalse
+        @($f.affected.privilegedHoldersStale | ForEach-Object { $_.name }) | Should -Be @('batch', 'guessed', 'noone', 'yearone')
+        $detail = @{}; foreach ($a in $f.affected.privilegedHoldersStale) { $detail[$a.name] = $a.detail }
+        $detail['guessed'] | Should -Match 'last successful sign-in \d{4}-\d{2}-\d{2}, more than 90 days ago; an attempt since did not succeed$'
+        $detail['noone'] | Should -Match 'no successful sign-in on record, and the account was created \d{4}-\d{2}-\d{2}$'
+        $detail['yearone'] | Should -Not -Match '0001'
+        (& $script:Judge $dir 'identity')['ID-059'].status | Should -Be 'fail'
+    }
+
+    It 'has no answer on a recent attempt where the list does not hold the last success, or holds none for anyone' {
+        $before = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = 'absent'; $x })
+        (& $script:Facts (& $script:Tenant 'stale-old-list' $before)).notEvaluated['ID-059'] | Should -Match '3 holder\(s\) .*: eve@contoso\.example, gina@contoso\.example, gus@contoso\.example. Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        $f = & $script:Facts (& $script:Tenant 'stale-old-list-fail' ($before + @(@{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200; success = 'absent' })))
+        @($f.affected.privilegedHoldersStale | ForEach-Object { $_.name }) | Should -Be @('old') -Because 'no attempt is no success'
+        $f.notEvaluated.Contains('ID-059') | Should -BeFalse
+        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 3 holder\(s\) .* Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        $none = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = -1; $x })
+        $f = & $script:Facts (& $script:Tenant 'stale-no-success' $none)
+        $f.notEvaluated['ID-059'] | Should -Match 'no successful sign-in is on record for any administrator' -Because 'a column that is empty for everyone does not say that nobody signed in'
+        $undated = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = 1; $x }) + @(@{ who = 'ghost'; role = 'Global Administrator'; last = 1; other = -1; success = -1; created = 'absent' })
+        (& $script:Facts (& $script:Tenant 'stale-undated' $undated)).notEvaluated['ID-059'] | Should -Match 'ghost@contoso\.example.*Collect Entra again \(Resume' -Because 'the list holds the last success, so this version is not what is missing'
     }
 
     It 'leaves out the break-glass accounts, as Maester does, and holds the window the threshold sets' {
@@ -411,14 +451,15 @@ Describe 'The directory synchronization accounts in Conditional Access (CA-033, 
     }
 }
 
-Describe 'Objects excluded from a policy with no policy that includes them (CA-034, MT.1036)' {
+Describe 'Objects excluded from a policy with no policy that includes them (CA-034)' {
     It 'fails each object an enabled policy excludes that no enabled policy includes, and names it' {
         $dir = & $script:Snapshot 'gap-sample'
         $f = & $script:Ca $dir
-        $f.facts.excludedWithoutFallback | Should -Be 8 -Because 'two break-glass users, four groups and two locations are excluded, and only All users and All locations are included'
-        $bg = @($f.affected.excludedWithoutFallback | Where-Object { $_.name -eq 'BreakGlass-01' })[0]
-        $bg.detail | Should -Be 'user excluded from CA-001-Admins-Require phishing-resistant MFA, CA-002-Users-Require MFA for all cloud apps, CA-005-Users-Require compliant device for Windows and macOS; no enabled policy includes it'
-        @($f.affected.excludedWithoutFallback | ForEach-Object { $_.detail -replace ' excluded from.*$', '' } | Sort-Object -Unique) | Should -Be @('group', 'location', 'user')
+        $f.facts.excludedWithoutFallback | Should -Be 6 -Because 'four groups and two locations are excluded, and only All users and All locations are included; the two break-glass users need no policy that includes them (CA-012)'
+        @($f.affected.excludedWithoutFallback | Where-Object { $_.name -like 'BreakGlass-*' }).Count | Should -Be 0
+        $legacy = @($f.affected.excludedWithoutFallback | Where-Object { $_.name -eq 'CA-Exclude-MFA-Legacy' })[0]
+        $legacy.detail | Should -Be 'group excluded from CA-002-Users-Require MFA for all cloud apps, CA-005-Users-Require compliant device for Windows and macOS; no enabled policy includes it'
+        @($f.affected.excludedWithoutFallback | ForEach-Object { $_.detail -replace ' excluded from.*$', '' } | Sort-Object -Unique) | Should -Be @('group', 'location')
         (& $script:Judge $dir 'ca')['CA-034'].status | Should -Be 'fail'
     }
 
@@ -427,7 +468,7 @@ Describe 'Objects excluded from a policy with no policy that includes them (CA-0
         (& $script:Ca $dir).facts.excludedWithoutFallback | Should -Be 0
         (& $script:Judge $dir 'ca')['CA-034'].status | Should -Be 'pass'
         foreach ($state in 'disabled', 'enabledForReportingButNotEnforced') {
-            (& $script:Ca (& $script:Snapshot "gap-$state" -EditPolicies { param($by) & $script:Fallback $by $state })).facts.excludedWithoutFallback | Should -Be 8
+            (& $script:Ca (& $script:Snapshot "gap-$state" -EditPolicies { param($by) & $script:Fallback $by $state })).facts.excludedWithoutFallback | Should -Be 6
         }
         # An exclusion in a policy that is not enforced needs no fallback either.
         $dir = & $script:Snapshot 'gap-off-excludes' -EditPolicies { param($by) & $script:Fallback $by; $by['p-004'].conditions.users.excludeUsers = @('c0000000-0000-4000-8000-000000000001') }

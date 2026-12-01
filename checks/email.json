@@ -29,7 +29,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.6.1v1"
       },
       "references": {
@@ -73,7 +73,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "attack": [
@@ -110,7 +110,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -158,7 +158,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.2.1v1"
       },
       "references": {
@@ -167,9 +167,7 @@
         ],
         "secureScore": [
           "mdo_enabledomainstoprotect",
-          "mdo_targeteddomainprotectionaction",
           "mdo_targetedusersprotection",
-          "mdo_targeteduserprotectionaction",
           "mdo_enablemailboxintelligence"
         ],
         "maester": [
@@ -219,7 +217,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.7.1v1"
       },
       "references": {
@@ -270,7 +268,7 @@
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.1.2v1"
       },
       "references": {
@@ -313,7 +311,7 @@
       ],
       "pass": "facts.highConfidencePhishAdminOnly && facts.quarantineNotificationsEnabled",
       "affected": "facts.highConfidencePhishReleasable",
-      "remediation": "In every anti-spam policy, set the action for high-confidence phish to Quarantine with the quarantine tag AdminOnlyAccessPolicy, and enable end-user quarantine notifications in a quarantine policy.",
+      "remediation": "In every anti-spam policy, set the action for high-confidence phish to Quarantine with the quarantine tag AdminOnlyAccessPolicy. Where a policy quarantines spam, high-confidence spam or bulk mail, name a quarantine policy with notifications on, such as DefaultFullAccessWithNotificationPolicy.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -322,11 +320,11 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/quarantine-policies",
       "deepLink": "https://security.microsoft.com/quarantinePolicies",
-      "narrative": "A user who can release high-confidence phish to themselves defeats the filter. Notifications let users request release of legitimate mail without an admin.",
+      "narrative": "A user who can release high-confidence phish to themselves defeats the filter. Notifications let users request release of legitimate mail without an admin. They count only on the quarantine policies the anti-spam policies name for spam, high-confidence spam and bulk mail they hold: every tenant has a built-in quarantine policy with notifications on, and one that nothing uses tells nobody. Every anti-spam policy is counted, whether a rule applies it to anyone or not, because which rules apply them is not collected.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -416,7 +414,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.8.1v1"
       },
       "references": {
@@ -446,7 +444,7 @@
       ],
       "pass": "facts.sclBypassRulesUnscoped == 0",
       "affected": "facts.sclBypassRulesUnscoped",
-      "remediation": "Delete bypass rules that no longer have a purpose, and scope the rest to a sender IP range or a header the authenticated connector stamps.",
+      "remediation": "Delete bypass rules that no longer have a purpose. Scope the rest to the sender's IP addresses, or add the condition Microsoft documents: the message header Authentication-Results includes dmarc=pass or dmarc=bestguesspass. A header the sender can write, such as X-Mailer or a subject line, is not a scope.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -455,11 +453,11 @@
       },
       "learn": "https://learn.microsoft.com/exchange/security-and-compliance/mail-flow-rules/mail-flow-rules",
       "deepLink": "https://admin.exchange.microsoft.com/#/transportrules",
-      "narrative": "A rule that sets SCL -1 on all mail from a domain or a scope turns filtering off for anything that claims to come from it. Spoofed senders pass straight through.",
+      "narrative": "A rule that sets SCL -1 on all mail from a domain or a scope turns filtering off for anything that claims to come from it. Spoofed senders pass straight through. A condition on any header but Authentication-Results, which Exchange writes itself, can be met by whoever sends the message.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -467,9 +465,7 @@
           "exo_transportrulesallowlistdomains"
         ],
         "maester": [
-          "ORCA.118.2",
-          "ORCA.118.4",
-          "MT.1043"
+          "ORCA.118.4"
         ]
       },
       "attack": [
@@ -480,18 +476,24 @@
     {
       "id": "EM-011",
       "domain": "email",
-      "title": "Enhanced Filtering on every partner inbound connector",
+      "title": "Enhanced Filtering on the connector a mail gateway uses",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "exo-03-inbound-connectors.json"
+        "exo-03-inbound-connectors.json",
+        "dns-01-mail-records.json"
       ],
-      "pass": "facts.partnerConnectorsWithoutEnhancedFiltering == 0",
-      "affected": "facts.partnerConnectorsWithoutEnhancedFiltering",
-      "remediation": "On each partner connector that fronts the tenant (a third-party gateway), enable Enhanced Filtering with the gateway's IPs so EOP sees the true source.",
+      "pass": "!facts.mxPointsElsewhere || facts.gatewayConnectorsWithoutEnhancedFiltering == 0",
+      "affected": "facts.gatewayConnectorsWithoutEnhancedFiltering",
+      "remediation": [
+        "Find out how internet mail reaches this tenant. If a gateway sends it straight to Microsoft 365, turn on Enhanced Filtering on the partner connector that takes mail for every sender, by skipping the last IP address or the gateway's own addresses; with no such connector, create one for the gateway first.",
+        "Turn it on for the connector from your on-premises servers only if internet mail arrives through them. Microsoft does not support it there when mail reaches Microsoft 365 first and comes back from those servers.",
+        "Apply it to the entire organisation once a test with a few recipients looks right.",
+        "Leave it off on a connector for one partner's domain: skipping a partner's address hides the true sender."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -500,18 +502,12 @@
       },
       "learn": "https://learn.microsoft.com/exchange/mail-flow-best-practices/use-connectors-to-configure-mail-flow/enhanced-filtering-for-connectors",
       "deepLink": "https://admin.exchange.microsoft.com/#/connectors",
-      "narrative": "With a gateway in front, every message arrives from the gateway's IP, SPF fails and spoof intelligence is blind. Enhanced Filtering restores the original connecting IP.",
+      "narrative": "With a gateway in front, every message arrives from the gateway's IP, SPF fails and spoof intelligence is blind. Enhanced Filtering restores the original connecting IP. It belongs on the connector the gateway's mail comes in on, and only where an MX record points to another mail system; with every MX at Microsoft 365 the check passes, whatever partner connectors there are. A test on a few users, or test mode, does not count. The connector from on-premises servers is judged only when no partner connector takes mail for every sender, because Microsoft does not support Enhanced Filtering on it when mail comes back from those servers.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "ORCA.233",
-          "ORCA.233.1"
-        ]
       },
       "attack": [
         "T1684.002"
@@ -806,7 +802,7 @@
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.16",
-        "cmmc": "AC.L1-3.1.1",
+        "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
       },
       "attack": [
@@ -885,7 +881,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/attack-simulation-training-get-started",
       "deepLink": "https://security.microsoft.com/attacksimulator",
-      "narrative": "Users are the last filter. A tenant with the licence and no campaigns has the tooling and not the practice.",
+      "narrative": "Users are the last filter. A tenant with the licence and no campaigns has the tooling and not the practice. A campaign that is scheduled, in draft, failed or canceled has not been run and does not count.",
       "frameworks": {
         "nist-csf-2": "PR.AT-01",
         "iso27001": "A.6.3",
@@ -905,7 +901,7 @@
     {
       "id": "EM-021",
       "domain": "email",
-      "title": "ARC trusted sealers configured for the gateway",
+      "title": "ARC trusted sealer configured where a mail gateway stands in front",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -914,7 +910,7 @@
       "evidence": [
         "exo-01-arc-config.json",
         "exo-01-orgconfig.json",
-        "exo-03-inbound-connectors.json"
+        "dns-01-mail-records.json"
       ],
       "evidenceAnyOf": [
         [
@@ -922,8 +918,8 @@
           "exo-01-orgconfig.json"
         ]
       ],
-      "pass": "facts.partnerInboundConnectors == 0 || facts.arcTrustedSealers > 0",
-      "remediation": "Add the gateway's ARC sealing domain to the trusted ARC sealers list so authentication results survive the hop through it.",
+      "pass": "!facts.mxPointsElsewhere || facts.arcTrustedSealers > 0",
+      "remediation": "If the gateway seals what it forwards with ARC, add its sealing domain, from the vendor's documentation, to the trusted ARC sealers list. Trust no other sealer. If the gateway does not seal, or the domain's mail is delivered to another system and never reaches this tenant, record that as an exception.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -932,11 +928,11 @@
       },
       "learn": "https://learn.microsoft.com/defender-office-365/email-authentication-arc-configure",
       "deepLink": "https://admin.exchange.microsoft.com/#/settings",
-      "narrative": "A gateway that modifies mail breaks DKIM and SPF for the next hop. ARC lets the gateway vouch for the original results; the tenant has to trust the sealer for that to count.",
+      "narrative": "A gateway that modifies mail breaks DKIM and SPF for the next hop. ARC lets the gateway vouch for the original results; the tenant has to trust the sealer for that to count. Asked only where an MX record points to another mail system: with every MX at Microsoft 365 there is no gateway to trust, and a sealer trusted for none only widens what is believed. A domain whose MX is a lone dot takes no mail and is not counted.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1323,7 +1319,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.6.2v1"
       },
       "references": {
@@ -1376,7 +1372,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.7.2v1"
       },
       "references": {
@@ -1424,7 +1420,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.8.2v1"
       },
       "attack": [
@@ -1567,7 +1563,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1631,7 +1627,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1684,11 +1680,13 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
         "secureScore": [
+          "mdo_targeteddomainprotectionaction",
+          "mdo_targeteduserprotectionaction",
           "mdo_mailboxintelligenceprotection",
           "mdo_mailboxintelligenceprotectionaction",
           "mdo_phishthresholdlevel"
@@ -1745,7 +1743,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1792,7 +1790,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -1837,7 +1835,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -2105,7 +2103,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
       },
       "references": {
@@ -2254,7 +2252,7 @@
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
-        "cmmc": "SI.L1-3.14.2",
+        "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": "MS.SECURITYSUITE.2.3v1"
       },
       "attack": [

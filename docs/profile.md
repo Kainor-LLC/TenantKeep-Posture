@@ -76,12 +76,12 @@ measured and what was answered.
 | `copilot` | none, pilot, deployed | Whether the readiness domain renders |
 | `azure` | none, platform, workloads | Whether the Azure domain renders |
 | `thirdParty` | email, edr, mfa, mdm, macMdm, siem, backup, swg, ztna, cspm, training: vendor name, or none. `training` (KnowBe4, Proofpoint Security Awareness) covers the attack simulation check. `cspm` is a cloud security posture product (Wiz, Prisma Cloud, CrowdStrike Falcon Cloud Security, SentinelOne Singularity Cloud) and covers the two Defender CSPM checks; an `edr` answer alone covers neither. Where `edr` names a product, DEV-010 and EP-001 leave out what only configures Microsoft Defender. The wizard asks for it only when the `azure` answer is not none. `mdm` is a vendor for every platform; `macMdm` one for Macs only (Jamf, Kandji, Mosyle), which covers only the macOS checks and is discovered from a partner connected in Intune while it says none | Checks listing the category in `coveredBy` render "Covered by vendor"; the licensing advisor treats the matching Microsoft features (Defender for EDR, Global Secure Access for swg and ztna) as covered and redundant in a bundle |
-| `frameworks` | hipaa, pci, cmmc, soc2, iso27001, nist-800-171, cisa-scuba | Crosswalk appendix and severity lifts |
+| `frameworks` | hipaa, pci, cmmc, soc2, iso27001, nist-800-171, cisa-scuba | Shown in the report. The crosswalk appendix comes from running with a framework baseline (`-Baseline hipaa`); of the baselines shipped, copilot-readiness alone changes severities, of four checks |
 | `thresholds` | numbers, and `namePattern` | Override the catalog default by key; the appendix prints both. Five targets have no default, because any default would pass every tenant: `minCompliancePct` (DEV-001), `maxHybridJoinedPct` (DEV-003), `minAutopilotPct` (DEV-004), `minLinuxDevices` (DEV-014) and `minPasswordlessCapablePct` (AU-007). Until one is set here or in a baseline, its check is "Not evaluated: no target set" |
-| `breakGlass` | UPNs or display names | Exclusion checks know which accounts belong in exclusions; CA-012 fails when none are named or found |
+| `breakGlass` | UPNs or display names | Exclusion checks know which accounts belong in exclusions; CA-012 fails when none are named or found, and asks each one named to be left out of every policy that blocks or restricts sign-in |
 | `partnerDomains` | domains | The suppliers and partners whose mail people act on. EM-048 asks that an anti-phishing policy for everyone protects them all from impersonation; with none named it has no answer. A profile without the key loads as before |
 | `audience`, `cadence` | see above | Template depth; trend window |
-| `attestations` | `siteAccessReviewsStartedUtc`, `dspmReviewedUtc`, `copilotSettingsReviewedUtc` (dates) | The Copilot gates no API can answer pass for 90 days from the date you reviewed the portal page; recorded with `Set-PostureAttestation` (the check's panel copies the command), or by hand as an ISO date, for example `"dspmReviewedUtc": "2026-11-20T00:00:00Z"` |
+| `attestations` | `siteAccessReviewsStartedUtc`, `restrictedDiscoveryReviewedUtc`, `dspmReviewedUtc`, `copilotSettingsReviewedUtc` (dates) | The Copilot gates no API can answer pass for 90 days from the date you reviewed the portal page; recorded with `Set-PostureAttestation` (the check's panel copies the command), or by hand as an ISO date, for example `"dspmReviewedUtc": "2026-11-20T00:00:00Z"` |
 | `outputRoot` | a folder, `~` allowed | Where this client's run folders go: Start-PostureRun and the exception cmdlets use it unless `-OutRoot` is given; unset means ~/tenantkeep/evidence. The wizard asks for it. A rewrite by New-PostureProfile keeps every key it does not own, attestations included |
 
 ## Reports you provide
@@ -91,7 +91,7 @@ Some gates read reports only an admin can download. They live beside profile.jso
 
 | Folder | Report | Used by |
 |---|---|---|
-| `imports/sam-dag/` (also `Import-PostureSharingReport`, which files the site permissions report there by date) | Data access governance CSV exports from the SharePoint admin center (sharing links, everyone-except-external, potentially oversharing sites) | C3 oversharing baseline, C17 deployed ahead of the baseline; the newest file dates the baseline (a yyyy-MM-dd in the file name wins over the file's write time) |
+| `imports/sam-dag/` (also `Import-PostureSharingReport`, which files the site permissions report there by date) | The data access governance report Site permissions across your organization, downloaded as CSV from the SharePoint admin center, for SharePoint and again for OneDrive | C3 oversharing baseline, C17 deployed ahead of the baseline: the Report Date inside the newest SharePoint one dates the baseline. Other files there are not read |
 
 The report's check panel adds the files for you in Edge or Chrome (Add Report Files), or copy them in by hand.
 

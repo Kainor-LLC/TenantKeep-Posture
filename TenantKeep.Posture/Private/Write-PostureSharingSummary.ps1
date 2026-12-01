@@ -15,26 +15,63 @@ $script:PostureSharingColumns = [ordered]@{
     tenant     = 'TenantID'
 }
 
+function ConvertTo-PostureReportDate {
+    <#
+    .SYNOPSIS
+        The date inside a downloaded report, as UTC, or nothing when the text does not say one day and no other.
+    .DESCRIPTION
+        Microsoft documents the column as the time the report was generated, not how it is written (page
+        data-access-governance-site-permissions-report, 2026-07-16; verify against a real export). Read the same way on
+        every machine: year first, a month by name, or month and day by number where only one order is possible. A day
+        that could be a month, a day-first date, a two-digit year or a date ahead of now is nothing. Fourteen hours ahead
+        is allowed, the furthest a zone is from UTC, for text with no zone in it.
+    #>
+    [CmdletBinding()]
+    [OutputType([datetime])]
+    param([AllowNull()] [AllowEmptyString()] [string] $Text)
+
+    $ErrorActionPreference = 'Stop'
+    $t = "$Text".Trim()
+    $slashed = [regex]::Match($t, '^(\d{1,2})/(\d{1,2})/\d{4}(\s|$)')
+    if ($slashed.Success) {
+        $month = [int]$slashed.Groups[1].Value; $day = [int]$slashed.Groups[2].Value
+        if ($month -gt 12 -or ($day -le 12 -and $day -ne $month)) { return $null }
+    }
+    elseif ($t -notmatch '^\d{4}-\d{2}-\d{2}([T ]|$)' -and $t -notmatch '^[A-Za-z]{3,9}\.? \d{1,2},? \d{4}(\s|$)' -and $t -notmatch '^\d{1,2} [A-Za-z]{3,9}\.? \d{4}(\s|$)') { return $null }
+    $read = [System.DateTimeOffset]::MinValue
+    if (-not [System.DateTimeOffset]::TryParse($t, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$read)) { return $null }
+    if ($read.UtcDateTime -gt [datetime]::UtcNow.AddHours(14)) { return $null }
+    return $read.UtcDateTime
+}
+
 function Test-PostureSharingReport {
     <#
     .SYNOPSIS
-        Reads a CSV's header and first row: whether it is a site permissions report, its report date and tenant id.
+        Reads a CSV's header and first row: whether it is a site permissions report, of SharePoint or of OneDrive, its
+        report date and tenant id. A file that cannot be read as a CSV is not one, and problem says why.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param([Parameter(Mandatory)] [string] $Path)
 
     $ErrorActionPreference = 'Stop'
-    $first = @(Import-Csv -LiteralPath $Path | Select-Object -First 1)
-    $header = @((Get-Content -LiteralPath $Path -TotalCount 1) -split ',' | ForEach-Object { $_.Trim().Trim('"') })
-    $missing = @('url', 'anyone', 'org', 'eeeu', 'everyone' | Where-Object { $script:PostureSharingColumns[$_] -notin $header })
-    $date = $null; $tenant = $null
+    $first = @(); $problem = ''; $missing = @()
+    try {
+        $header = @("$(Get-Content -LiteralPath $Path -TotalCount 1)" -split ',' | ForEach-Object { $_.Trim().Trim('"') })
+        $missing = @('url', 'anyone', 'org', 'eeeu', 'everyone' | Where-Object { $script:PostureSharingColumns[$_] -notin $header })
+        if ($missing.Count -eq 0) { $first = @(Import-Csv -LiteralPath $Path | Select-Object -First 1) }
+    }
+    catch { $problem = [string]$_.Exception.Message }
+    $date = $null; $dateText = ''; $tenant = $null; $oneDrive = $false
     if ($first.Count -gt 0) {
         $col = { param($k) $n = $script:PostureSharingColumns[$k]; $p = $first[0].PSObject.Properties | Where-Object { $_.Name -eq $n } | Select-Object -First 1; if ($p) { [string]$p.Value } }
-        $date = ConvertTo-PostureUtcDateTime (& $col 'reportDate')
+        $dateText = [string](& $col 'reportDate')
+        $date = ConvertTo-PostureReportDate -Text $dateText
         $tenant = & $col 'tenant'
+        # SharePoint and OneDrive are separate reports; the first site tells which this is.
+        $oneDrive = [string](& $col 'url') -match '-my\.sharepoint\.'
     }
-    return @{ valid = $missing.Count -eq 0; missing = $missing; reportDate = $date; tenantId = $tenant; empty = $first.Count -eq 0 }
+    return @{ valid = $missing.Count -eq 0 -and -not $problem; missing = $missing; problem = $problem; reportDate = $date; reportDateText = $dateText; tenantId = $tenant; empty = $first.Count -eq 0; oneDrive = $oneDrive }
 }
 
 function Add-PostureSharingReportFile {
@@ -63,6 +100,7 @@ function Add-PostureSharingReportFile {
     $info = Test-PostureSharingReport -Path $full
     if (-not $info.valid) {
         if (-not $Strict) { return $null }
+        if ($info.problem) { throw "$full could not be read as a CSV file: $($info.problem)" }
         throw "$full is not the Site permissions across your organization report: no $($info.missing | ForEach-Object { "'$($script:PostureSharingColumns[$_])'" }) column. In the SharePoint admin center choose Reports, Data access governance, Site permissions across your organization, then Download CSV."
     }
     if ($info.empty) { throw "$full has a header and no sites. Download it again once the report shows as ready." }
@@ -133,7 +171,7 @@ function Write-PostureSharingSummary {
     $ranked = @($exposed | Sort-Object { $_.score } -Descending)
     $summary = [ordered]@{
         source        = 'SharePoint Advanced Management, Site permissions across your organization'
-        reportDateUtc = $(if ($reports[0].info.reportDate) { $reports[0].info.reportDate.ToString('o') } else { $reports[0].file.LastWriteTimeUtc.ToString('o') })
+        reportDateUtc = $(if ($reports[0].info.reportDate) { $reports[0].info.reportDate.ToString('o') } else { $null })
         files         = @($reports | ForEach-Object { $_.file.Name })
         totals        = $totals
         exposedSites  = $count.exposed

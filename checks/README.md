@@ -107,10 +107,14 @@ Catalog text carries no `(verify)`: a customer reads it. What was not confirmed 
 documentation, is listed here.
 
 - AZ-034: the property of an HTTP DDoS rule override that says whether the rule is on (verify). AZ-036, AZ-053: that the
-  HTTP DDoS rule set and bot protection are Premium's on Front Door (verify). AZ-046: that Sentinel lists a deleted
+  HTTP DDoS rule set and bot protection are Premium's on Front Door (verify). AZ-033, AZ-034: that Azure lists a policy
+  on a listener or a path rule under those alone (verify). AZ-037: whether a category group other than allLogs holds
+  the logs asked for (verify). AZ-046: that Sentinel lists a deleted
   watchlist (verify).
 - CA-010: that Microsoft's Apple deployment guide sets Apple devices up in a policy of their own (verify).
-- CP-008: the site property PnP gives for restricted content discovery (verify).
+- CL-010: that Get-CsExternalAccessPolicy returns CommunicationWithExternalOrgs on every policy, Microsoft's own named
+  ones included (verify on a live run).
+- CP-003: how SharePoint writes the Report Date of a site permissions report (verify against a real export).
 - DEV-006: FileVault escrow in Intune's encryption report, for a collector of Intune reports (verify).
 - DEV-011: the template display name the fact matches for Local admin password solution (verify).
 - DEV-035: that WPA Enterprise in the Intune macOS profile covers WPA2 and WPA3 Enterprise (verify).
@@ -133,6 +137,9 @@ documentation, is listed here.
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).
+- NET-020, NET-021, NET-025: whether the "Enable access" box of a Private Access application is the accountEnabled
+  these read, or only isAccessibleViaZTNAClient on the application (verify). NET-028 to NET-030: that Global Reader may
+  read application segments, and their shape on a live tenant (verify).
 - Secure Score chart: that Microsoft's averages are percentages (verify). hipaa.json: the crosswalk rows (verify).
 
 ## Control chains

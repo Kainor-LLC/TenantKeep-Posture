@@ -179,6 +179,11 @@ function Get-PostureRoleHolderGap {
     return (@($parts) -join '; ')
 }
 
+# The catalog's own list of privileged roles, beside the ones Entra marks (Get-PosturePrivilegedRole).
+$script:PosturePrivilegedRoleList = @('Global Administrator', 'Application Administrator', 'Authentication Administrator', 'Billing Administrator', 'Cloud Application Administrator',
+    'Conditional Access Administrator', 'Exchange Administrator', 'Helpdesk Administrator', 'Password Administrator', 'Privileged Authentication Administrator',
+    'Privileged Role Administrator', 'Security Administrator', 'SharePoint Administrator', 'User Administrator', 'Intune Administrator', 'Hybrid Identity Administrator')
+
 function Get-PosturePrivilegedRole {
     <#
     .SYNOPSIS

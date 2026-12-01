@@ -30,7 +30,8 @@ function New-PostureProfile {
     .PARAMETER TenantId
         The tenant this profile belongs to. Invoke-PostureCollection -ProfilePath refuses a session in any other tenant; -FromGraph records the signed-in one.
     .PARAMETER BreakGlassTestedUtc
-        When the break-glass accounts were last signed in and verified (operations answer; OP-003).
+        When the break-glass accounts were last signed in and verified (operations answer; OP-003). A date in the
+        future is refused.
     .PARAMETER MessageCenterOwner
         Who reads the Microsoft 365 Message Center and turns changes into tickets (operations answer; OP-004).
     .PARAMETER SharePointClientId
@@ -96,6 +97,7 @@ function New-PostureProfile {
 
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
+    if ($PSBoundParameters.ContainsKey('BreakGlassTestedUtc') -and $BreakGlassTestedUtc.ToUniversalTime().Date -gt [datetime]::UtcNow.Date) { throw "The break-glass test date $($BreakGlassTestedUtc.ToString('yyyy-MM-dd')) is in the future." }
 
     $defaults = [ordered]@{
         clientName            = $null
@@ -226,7 +228,7 @@ function New-PostureProfile {
         }
         $goalIds = @((Get-PostureLicensingData).goals | ForEach-Object { $_.id })
         $answers.goals = @(& $ask 'Security goals for the licensing advisor?' 'The report says what your licences cover for these and the smallest addition that would. Blank uses the core goals.' $goalIds $answers.goals $true | Where-Object { $_ })
-        $answers.frameworks = @(& $ask 'Regulated frameworks?' 'Adds the crosswalk appendix and severity lifts on mapped checks.' @('none', 'hipaa', 'pci', 'cmmc', 'soc2', 'iso27001', 'nist-800-171', 'cisa-scuba') $(if (@($answers.frameworks).Count -eq 0) { @('none') } else { $answers.frameworks }) $true | Where-Object { $_ -ne 'none' })
+        $answers.frameworks = @(& $ask 'Regulated frameworks?' 'Recorded and shown in the report. The crosswalk appendix comes from a framework baseline (-Baseline hipaa, for example), and those change no severity.' @('none', 'hipaa', 'pci', 'cmmc', 'soc2', 'iso27001', 'nist-800-171', 'cisa-scuba') $(if (@($answers.frameworks).Count -eq 0) { @('none') } else { $answers.frameworks }) $true | Where-Object { $_ -ne 'none' })
         foreach ($t in @($answers.thresholds.Keys)) {
             $v = & $ask "Threshold ${t}?" 'Product default shown; the appendix prints your override next to it.' @() $answers.thresholds[$t] $false
             $answers.thresholds[$t] = $(if ($t -eq 'namePattern') { $(if ($v) { [string]$v } else { $null }) } else { [int]$v })
@@ -237,9 +239,14 @@ function New-PostureProfile {
         $notDomain = @($named | Where-Object { [string]$_ -notmatch '^\s*@?[^@\s]+\.[^@\s.]+\s*$' })
         if ($notDomain.Count) { Write-Warning "Not a domain: $($notDomain -join ', '); left out." }
         $answers.partnerDomains = @($named | Where-Object { $_ -notin $notDomain })
-        $testedAnswer = & $ask 'When were the break-glass accounts last tested (date, or blank)?' 'Sign in with each, confirm the exclusions and the alert; OP-003 wants it within six months.' @() $answers.operations.breakGlassTestedUtc $false
+        $testedAnswer = & $ask 'When were the break-glass accounts last tested (date, or blank)?' 'Sign in with each, confirm the exclusions and the alert; OP-003 wants it within 90 days.' @() $answers.operations.breakGlassTestedUtc $false
         $parsed = [datetime]::MinValue
-        $answers.operations.breakGlassTestedUtc = $(if ($testedAnswer -and [datetime]::TryParse([string]$testedAnswer, [ref]$parsed)) { $parsed.ToUniversalTime().ToString('o') } else { if ($testedAnswer) { Write-Warning "Not a date: $testedAnswer; left blank." }; $null })
+        $answers.operations.breakGlassTestedUtc = $(
+            if (-not $testedAnswer) { $null }
+            elseif (-not [datetime]::TryParse([string]$testedAnswer, [ref]$parsed)) { Write-Warning "Not a date: $testedAnswer; left blank." }
+            elseif ($parsed.ToUniversalTime().Date -gt [datetime]::UtcNow.Date) { Write-Warning "The break-glass test date $testedAnswer is in the future; left blank." }
+            else { $parsed.ToUniversalTime().ToString('o') }
+        )
         $answers.operations.messageCenterOwner = & $ask 'Message Center triage owner (person or team, or blank)?' 'OP-004: who turns Microsoft 365 changes and retirements into tickets.' @() $answers.operations.messageCenterOwner $false
         $answers.audience = & $ask 'Primary audience?' 'executive: the 12-page view. technical: everything. auditor: crosswalk first.' @('executive', 'technical', 'auditor') $answers.audience $false
         $answers.cadence = & $ask 'Report cadence?' 'Sets the trend window and the "what changed" scope.' @('one-off', 'monthly', 'quarterly') $answers.cadence $false

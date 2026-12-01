@@ -7,7 +7,8 @@ function Get-PostureAgentFinding {
         user accounts paired with agents.
     .DESCRIPTION
         Files read: 10-agent-identities, 10-agent-blueprints, 10-agent-blueprint-principals, 10-agent-users,
-        04-role-assignments-active, 04-role-assignments-pim-eligible, 04-role-holders, 10-graph-app-permissions.
+        04-role-assignments-active, 04-role-assignments-pim-eligible, 04-role-holders, 04-role-privilege (through
+        -Privilege), 10-graph-app-permissions.
         None is a long list. Thresholds read: maxAgentCredentialDays, maxAgentActiveSecrets.
 
         A list that was not collected leaves its checks without an answer (the engine names the file). A part of
@@ -16,8 +17,10 @@ function Get-PostureAgentFinding {
         was not read into zero.
 
         A tenant with no agents passes these checks with nothing found.
-    .PARAMETER PrivilegedRole
-        The directory role names the identity checks treat as privileged.
+    .PARAMETER Privilege
+        Which directory roles count as privileged (Get-PosturePrivilegedRole).
+    .PARAMETER OrgProfile
+        The profile; its licences say whether an empty eligible list is the whole answer (Get-PostureEligibleGap).
     .PARAMETER HighPrivilegePermission
         The Microsoft Graph application permissions the identity checks treat as high privilege.
     .OUTPUTS
@@ -28,7 +31,8 @@ function Get-PostureAgentFinding {
     param(
         [Parameter(Mandatory)] [string] $Evidence,
         [hashtable] $Thresholds = @{},
-        [string[]] $PrivilegedRole = @(),
+        [Parameter(Mandatory)] [hashtable] $Privilege,
+        [System.Collections.IDictionary] $OrgProfile = @{},
         [string[]] $HighPrivilegePermission = @()
     )
 
@@ -123,18 +127,23 @@ function Get-PostureAgentFinding {
         foreach ($u in $agentUsers) { $who[[string](Get-PostureValue $u 'Id')] = @{ name = $(if ((Get-PostureValue $u 'UserPrincipalName')) { [string](Get-PostureValue $u 'UserPrincipalName') } else { & $name $u }); kind = 'agent user' } }
         $agentTypes = @{ agentIdentity = 'agent identity'; agentIdentityBlueprintPrincipal = 'agent blueprint principal'; agentUser = 'agent user' }
         $held = [System.Collections.Generic.List[object]]::new(); $seen = @{}
+        # The roles agents hold that the evidence does not classify: one could be privileged.
+        $unsure = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $note = {
             param([string] $Id, [string] $Type, [string] $Shown, [string] $Role, [string] $How)
-            if ($Role -notin $PrivilegedRole) { return }
             $known = $(if ($Id -and $who.ContainsKey($Id)) { $who[$Id] } elseif ($agentTypes.ContainsKey($Type)) { @{ name = $(if ($Shown) { $Shown } else { $Id }); kind = $agentTypes[$Type] } })
             if (-not $known) { return }
+            # Every role Entra marks privileged counts, as for a person (ID-059, ID-062), and Maester's list is Entra's marks
+            # (MT.1207, MT.1209). Without 04-role-privilege a role off the catalog's list is not known either way.
+            $is = Test-PosturePrivilegedRole -Privilege $Privilege -Role $Role
+            if ($is -ne $true) { if ($Role -and ($null -eq $is -or $Privilege.source -ne 'definitions')) { $null = $unsure.Add($Role) }; return }
             $key = "$Id|$Role"
             if ($seen.ContainsKey($key)) { return }
             $seen[$key] = $true
             $held.Add([ordered]@{ name = "$($known.name): $Role"; detail = "$($known.kind), $How" })
         }
         # The eligible assignments and the people who hold a role through a group add to the answer when their files
-        # are there; a run without them is judged on the assignments.
+        # are there. An agent found is a finding without them; none found needs the eligible assignments (below).
         $eligible = & $load '04-role-assignments-pim-eligible'
         $throughGroups = & $load '04-role-holders'
         foreach ($row in $active) { & $note ([string](Get-PostureValue $row 'PrincipalId')) ([string](Get-PostureValue $row 'PrincipalType')) ([string](Get-PostureValue $row 'PrincipalName')) ([string](Get-PostureValue $row 'Role')) 'assigned' }
@@ -148,9 +157,13 @@ function Get-PostureAgentFinding {
         # the rest. One seen holding a role still fails the check; seeing none is no answer. (The active assignments
         # are in the check's evidence, where the engine itself stops on a file read in part.)
         $rolePart = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -in '04-role-assignments-pim-eligible', '04-role-holders' } | ForEach-Object { "$([string]$_.name).json" })
-        if ($rolePart.Count -gt 0 -and $held.Count -eq 0 -and $null -ne $facts.agentsWithPrivilegedRoles) {
+        $gaps = @($(if ($rolePart.Count -gt 0) { "$($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part" }),
+            # Without an agent in the tenant nobody eligible can be one.
+            $(if ($who.Count -gt 0) { Get-PostureEligibleGap -Evidence $Evidence -OrgProfile $OrgProfile }),
+            $(if ($unsure.Count -gt 0) { "$(if ($Privilege.source -eq 'definitions') { '04-role-privilege.json does not say' } else { '04-role-privilege.json was not collected, so it is not known' }) whether $($unsure.Count) role(s) agents hold are privileged ($(@($unsure | Sort-Object | Select-Object -First 5) -join ', '))" })) | Where-Object { $_ }
+        if (@($gaps).Count -gt 0 -and $held.Count -eq 0 -and $null -ne $facts.agentsWithPrivilegedRoles) {
             $facts.agentsWithPrivilegedRoles = $null
-            $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+            $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $(@($gaps) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
         }
     }
 

@@ -124,6 +124,10 @@
       "reason": "outOfScope",
       "note": "Microsoft offers no API for the recipients of the users-at-risk alert, only the Entra admin center, and ScubaGear does not check it either (Not-Implemented)."
     },
+    "MS.AAD.3.9v1": {
+      "reason": "planned",
+      "note": "CA-016 judges that device code sign-in is blocked for all users and all resources, by a policy that blocks device code flow alone or together with authentication transfer, which Microsoft's page allows and CA-018 asks for. ScubaGear v2.0.0 counts only a policy whose authentication flows condition is device code flow and nothing else, and fails a tenant that blocks both flows in one policy. Covering it means failing that tenant, which the publisher chose not to do on 2026-11-30. The policies are collected (policies.json)."
+    },
     "MS.AAD.8.3v1": {
       "reason": "planned",
       "note": "The allow list of domains for guest invitations is in the B2B management policy (beta policies/b2bManagementPolicies). Its read needs Policy.Read.B2BManagementPolicy, and Microsoft supports only the Global Administrator role for it, so a Global Reader run could not read it. The permission also exists as an application permission, which a managed identity run could use without that role. The publisher chose on 2026-11-29 not to add the permission."

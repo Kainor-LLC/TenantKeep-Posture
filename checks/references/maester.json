@@ -3,7 +3,7 @@
   "title": "Maester tests",
   "source": "https://github.com/maester365/maester/tree/2.3.0/tests",
   "version": "2.3.0",
-  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Fifty-five so far (AD-DC-02, AD-DC-04, AD-DCOMP-06, AD-KRBTGT-03, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1009, MT.1010, MT.1014, MT.1020, MT.1021, MT.1027, MT.1030, MT.1035, MT.1041, MT.1044, MT.1050, MT.1051, MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074, MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1095, MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107, MT.1109, MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.124, ORCA.239 and ORCA.242) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases. A covered test's check can show Covered by <vendor> when the profile names another product for the same job, and gives no answer or is not applicable where the profile or the licences say it does not apply; neither is a pass. By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217). Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent. On a root management group whose hierarchy settings answer 404, Maester fails MT.1064 and AZ-054 gives no answer, since Microsoft does not say what that answer means (verify).",
+  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Sixty-five so far (AD-DC-02, AD-DC-04, AD-DCOMP-06, AD-KRBTGT-03, AD-TRUST-04, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1006, MT.1007, MT.1008, MT.1009, MT.1010, MT.1014, MT.1016, MT.1017, MT.1020, MT.1021, MT.1027, MT.1030, MT.1035, MT.1041, MT.1044, MT.1050, MT.1051, MT.1052, MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074, MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1094, MT.1095, MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107, MT.1109, MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.118.4, ORCA.124, ORCA.239, ORCA.242 and ORCA.243) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases. A covered test's check can show Covered by <vendor> when the profile names another product for the same job, and gives no answer or is not applicable where the profile or the licences say it does not apply; neither is a pass. By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217). Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent. On a root management group whose hierarchy settings answer 404, Maester fails MT.1064 and AZ-054 gives no answer, since Microsoft does not say what that answer means (verify).",
   "families": [
     "eidsca",
     "orca",
@@ -876,11 +876,31 @@
     },
     "MT.1034": {
       "reason": "planned",
-      "note": "Maester asks Conditional Access What If whether any policy applies to each emergency account it finds, signing in to Exchange through ActiveSync. CA-012 judges only the policies that block, so a policy that asks an emergency account for MFA passes it and fails this test. The policies are collected (policies.json), and the emergency accounts are the profile's breakGlass list."
+      "note": "The publisher decided to judge this one from the policies themselves, and CA-012 does: each enabled policy that applies to an emergency account the profile names. It stays planned because Maester asks Conditional Access What If about the accounts it finds by itself, the ones left out of the most policies, whatever the profile says. A service account left out of many policies is picked the same way, so a tenant whose emergency accounts are left out of everything can fail the test and pass CA-012. Whether What If also returns report-only policies, which Microsoft says need no exclusion, has not been seen (verify). The policies are collected (policies.json), and the accounts are the profile's breakGlass list."
+    },
+    "AD-SCH-05": {
+      "reason": "planned",
+      "note": "Maester fails a forest whose schema lacks ms-Mcs-AdmPwd, the attribute of the LAPS Microsoft has replaced (Get-MtADDomainState, 2.3.0). A forest on Windows LAPS alone, in Active Directory or in Entra ID, fails it and is what HY-020 asks for, so a check at this bar would fail a setup Microsoft recommends. Planned until the publisher decides. Whether the attribute is there is collected (ad-06-computers-summary.json)."
+    },
+    "MT.1045": {
+      "reason": "planned",
+      "note": "CL-013 passes a global meeting policy that lets people in the organization, with or without guests, skip the lobby; this test asks, by its title, that only those invited do. People in the organization and guests is Microsoft's default, and its baseline for protected meetings lets trusted organizations in as well. Planned until the publisher decides; Maester's code for it was not read (verify). The setting is collected (teams-meeting-policy-global.json)."
+    },
+    "MT.1046": {
+      "reason": "planned",
+      "note": "CL-013 judges the lobby and who may start a meeting, not whether anonymous people may join, which is what this test asks by its title. Microsoft's default lets them. Planned until the publisher decides; Maester's code for it was not read (verify). The setting is collected (teams-meeting-policy-global.json)."
     },
     "MT.1037": {
       "reason": "planned",
       "note": "Maester fails a tenant whose global meeting policy lets participants give or request control of a shared screen (AllowParticipantGiveRequestControl), which is Microsoft's default and lets colleagues hand control to each other; despite its title, the setting does not decide who may present. CL-023 judges the same control for outside participants and leaves colleagues free, so a check holding Maester's bar would fail a setup the catalog counts as sound. Planned until the publisher decides. The global meeting policy, this setting included, is collected (teams-meeting-policy-global.json)."
+    },
+    "MT.1188": {
+      "reason": "planned",
+      "note": "Maester fails a Private Access application that no enabled policy names, by its id or through All, with a managed device required. It does not read application filters, so it fails a tenant whose policy picks the applications by custom attributes, which Microsoft documents for Private Access. NET-025 gives no answer there, as the attributes are not collected, so it does not fail every tenant the test fails."
+    },
+    "MT.1056": {
+      "reason": "planned",
+      "note": "Maester fails every role assignment at the root scope, whatever the role and whoever holds it, and the assignments PIM has activated. AZ-012 fails the ones that can hand out any role (Owner, User Access Administrator, Role Based Access Control Administrator without a condition), so a tenant with Reader or Contributor at the root fails Maester and passes AZ-012. Microsoft's own guidance puts some roles there (deployments at tenant scope), so failing every role is a choice for the owner. The assignments are collected (az-05-role-assignments-inherited.json)."
     },
     "MT.1058": {
       "reason": "planned",
@@ -981,10 +1001,6 @@
     "MT.1190": {
       "reason": "noReadApi",
       "note": "Maester reads the connector group of each Private Access application (beta applications/{id}/connectorGroup). Microsoft lists only Directory.ReadWrite.All, delegated, for reading a connector group, and no application permission, so a read-only sign-in cannot read it."
-    },
-    "MT.1193": {
-      "reason": "planned",
-      "note": "A detail of the Global Secure Access configuration."
     },
     "MT.1195": {
       "reason": "outOfScope",
@@ -2052,7 +2068,7 @@
     },
     "MT.1005": {
       "reason": "planned",
-      "note": "CA-012 judges the policies that block. Maester asks for one emergency account or group left out of every policy, a block or not. The policies are collected (policies.json)."
+      "note": "CA-012 judges the enabled policies known to apply to the emergency accounts. Maester asks for one account or group left out of every policy, one that is off, in report-only or for guests included, which Microsoft's page does not ask. Covering it means failing such a tenant, which is the publisher's decision. The policies are collected (policies.json)."
     },
     "MT.1025": {
       "reason": "planned",
@@ -2070,9 +2086,161 @@
       "reason": "outOfScope",
       "note": "Maester fails a tenant with no enabled retention policy for Microsoft 365 Copilot, whether or not it has Copilot. A check for this would be not applicable, by design, on a tenant without a Copilot licence, where Maester still fails the test, so no check can fail every tenant the test fails."
     },
+    "MT.1012": {
+      "reason": "planned",
+      "note": "CA-004 counts a sign-in risk policy for all users and all resources with the high level ticked that asks for MFA or blocks. Maester asks for one policy that asks for MFA on both medium and high risk, so it fails a tenant that blocks high risk, as CISA asks, and asks for MFA on medium in a policy beside it, and one that acts on high risk alone. Covering it means failing the first, which is the publisher's decision. The policies are collected (policies.json)."
+    },
+    "MT.1013": {
+      "reason": "planned",
+      "note": "CA-004 counts a user risk policy for all users and all resources on high risk that asks for risk remediation, a password change or MFA, or blocks. Maester asks for the password change control by name, so it fails a tenant on Microsoft's present recommendation, Require risk remediation (Risk policies, 2026-10-08), and one that blocks, as CISA asks."
+    },
+    "MT.1018": {
+      "reason": "planned",
+      "note": "CA-022 counts a sign-in frequency for all users and all resources on devices that are not compliant. Maester asks for a filter that names the hybrid join (trustType ServerAD) as well, and for a frequency in hours or days, so it fails a filter on compliance alone in a tenant with no hybrid joined device, and a sign-in every time, which is stricter. Covering it means failing those tenants, which is the publisher's decision."
+    },
+    "MT.1186": {
+      "reason": "planned",
+      "note": "ID-023 accepts a tool closed by requiring assignment, by being turned off or by a Conditional Access block for everyone at every sign-in, and judges seven tools. Maester accepts only required assignment, and also judges Power Platform CLI and the retired Azure AD PowerShell (which ID-064 judges). Covering it means failing a tenant that blocks the tools by policy, which is the publisher's decision. The service principals are collected (10-service-principals.json)."
+    },
+    "MT.1191": {
+      "reason": "planned",
+      "note": "CA-012 judges each enabled policy known to apply to the emergency accounts the profile names, a block outside the compliant network among them, and has no answer where a group's members are not known. Maester asks every such block to leave out each emergency account of its own configuration, one for guests or for a group that does not hold them included, so a tenant can fail it whose accounts no policy reaches. Covering it means failing that tenant, which is the publisher's decision. The policies are collected (policies.json)."
+    },
+    "MT.1081": {
+      "reason": "planned",
+      "note": "ID-003 judges a synced account that holds a directory role now. Maester also fails one that is eligible for a role, so an eligible synced administrator passes ID-003 under the standard baseline and fails this test. ID-003 under syncedAdminScope all (the CISA SCuBA baseline's reading) counts both. Left planned for the same reason as the Zero Trust Assessment's 21814."
+    },
+    "MT.1204": {
+      "reason": "planned",
+      "note": "ID-047 counts the owners of agents and blueprints. Maester also fails one whose owners are all disabled accounts, and whether an owner's account is on is not collected, so such an agent passes ID-047 and fails this test."
+    },
+    "MT.1223": {
+      "reason": "planned",
+      "note": "ID-052 counts application permissions granted to an agent or to its blueprint's service principal. Maester also counts delegated permissions and what an agent inherits from its blueprint, so an agent with a high-privilege delegated grant passes ID-052 and fails this test. The delegated grants are collected (10-oauth2-delegated-grants.json); what each agent inherits is collected as counts only (10-agent-blueprints.json)."
+    },
+    "EIDSCA.CP03": {
+      "reason": "planned",
+      "note": "Maester reads BlockUserConsentForRiskyApps from the consent settings object and wants it set to true. A tenant without that object, which is most of them, has nothing there, while ID-035 reads the authorization policy as well, where the same answer is Microsoft's default, and passes it. TenantKeep keeps its reading."
+    },
+    "EIDSCA.CP04": {
+      "reason": "planned",
+      "note": "Maester reads EnableAdminConsentRequests from the consent settings object. ID-009 reads the admin consent request policy, which is where the workflow is turned on, so a tenant that has it on and has no settings object passes ID-009 and can fail this test. TenantKeep keeps its reading."
+    },
+    "MT.1210": {
+      "reason": "planned",
+      "note": "ID-051 fails an agent's user account that holds a privileged role. Maester also fails one that is a member of any role-assignable group, whatever the group holds, and which groups an agent user is in is not read, so an agent user in a group that holds no role passes ID-051 and fails this test."
+    },
+    "EIDSCA.AP09": {
+      "reason": "planned",
+      "note": "Maester fails the tenant unless allowUserConsentForRiskyApps is set to false in the authorization policy, so an empty value fails there. ID-035 takes an empty value for Microsoft's default, which is false (verify that Graph ever sends it empty), and passes it. TenantKeep keeps its reading."
+    },
     "MT.1036": {
       "reason": "planned",
-      "note": "CA-034 asks for a policy that includes each excluded object, and leaves out the directory synchronization roles, because CA-033 asks for them to be excluded. Maester's Test-MtCaGap (2.3.0) means to leave out Directory Synchronization Accounts too, but compares the policy object, not the role, with that role's id, so the role counts: a tenant that excludes it and includes it in no other policy passes CA-034 and fails the test."
+      "note": "CA-034 asks for a policy that includes each excluded object, and leaves out the break-glass accounts, which Microsoft asks to be left out of every policy that blocks or restricts sign-in (Manage emergency access admin accounts, 2026-06-04), and the directory synchronization roles, because CA-033 asks for them to be excluded. Maester's Test-MtCaGap (2.3.0) means to leave out Directory Synchronization Accounts too, but compares the policy object, not the role, with that role's id, so the role counts: a tenant that excludes it, or a break-glass account, and includes it in no other policy passes CA-034 and fails the test. Covering it would contradict CA-012 and CA-033."
+    },
+    "MT.1150": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1153": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1158": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1164": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1171": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1165": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-007 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1148": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1151": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1152": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1154": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1156": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1149": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-027 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1167": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-027 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1161": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-028 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1162": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-028 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1160": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-029 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1163": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-029 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1166": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-030 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1168": {
+      "reason": "planned",
+      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-031 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+    },
+    "MT.1097": {
+      "reason": "planned",
+      "note": "Maester fails a certificate connector that is not active, not heard from within the hour, or older than 6.2406.0.1001. DEV-024 fails one Intune calls inactive or not heard from in three days, and reads no version: an hour against the time of a read is too tight to act on, so it passes connectors Maester fails."
+    },
+    "MT.1098": {
+      "reason": "planned",
+      "note": "Maester asks that every mobile threat defence connector, whatever the vendor, is enabled with a heartbeat within a day. DEV-012 judges Defender's own connector, with a week, so another vendor's dead connector passes it."
+    },
+    "MT.1216": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no assigned macOS compliance policy that sets Defender's machine risk score. DEV-015 judges the platforms that have an assigned compliance policy and leaves macOS out where there is none, so a tenant without one can pass it."
+    },
+    "MT.1043": {
+      "reason": "planned",
+      "note": "Maester fails any mail flow rule that sets the SCL to -1, disabled ones too. Microsoft documents such a rule, scoped by Authentication-Results, as its second choice of allowlist, and EM-010 accepts one scoped that way or to the sender's addresses."
+    },
+    "ORCA.118.2": {
+      "reason": "planned",
+      "note": "ORCA also fails a rule that sets the SCL to -1 for a sender address range with no sender domain. EM-010 accepts a sender address range as a scope, so it passes rules ORCA fails."
+    },
+    "ORCA.233": {
+      "reason": "planned",
+      "note": "ORCA does not pass a domain whose MX points elsewhere when any inbound connector for every sender, on-premises ones included, has Enhanced Filtering off, in test mode or limited to some users. EM-011 leaves the on-premises connector out where a partner connector takes the gateway's mail, because Microsoft does not support Enhanced Filtering on it when mail comes back from on-premises servers."
+    },
+    "ORCA.233.1": {
+      "reason": "planned",
+      "note": "ORCA fails any inbound connector for every sender, on-premises ones included, whose Enhanced Filtering is off, in test mode or limited to some users, where an MX points elsewhere. EM-011 leaves the on-premises connector out where a partner connector takes the gateway's mail, because Microsoft does not support Enhanced Filtering on it when mail comes back from on-premises servers."
     }
   }
 }

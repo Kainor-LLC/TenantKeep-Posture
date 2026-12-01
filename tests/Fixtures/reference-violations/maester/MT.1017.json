@@ -1,0 +1,20 @@
+{
+  "item": "MT.1017",
+  "breaks": "The policy that ends browser sessions on unmanaged devices covers Office 365 only.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-902"
+        },
+        "conditions",
+        "applications",
+        "includeApplications"
+      ],
+      "set": [
+        "Office365"
+      ]
+    }
+  ]
+}

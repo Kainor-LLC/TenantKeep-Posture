@@ -160,7 +160,7 @@
           "spo-tenant-settings-graph.json"
         ]
       ],
-      "pass": "facts.sharingDomainRestricted",
+      "pass": "facts.externalSharingOff || facts.sharingDomainRestricted",
       "remediation": [
         "Set an allow list of partner domains, or a block list of the consumer domains, under sharing domain restrictions.",
         "CISA's baseline counts only an allow list of the domains people may share with; a block list fails there."
@@ -173,7 +173,7 @@
       },
       "learn": "https://learn.microsoft.com/sharepoint/restricted-domains-sharing",
       "deepLink": "https://admin.microsoft.com/sharepoint?page=sharing&modern=true",
-      "narrative": "The profile says external collaboration is locked or governed. Without a domain list, governed means a guest from any domain, including personal mailboxes.",
+      "narrative": "The profile says external collaboration is locked or governed. Without a domain list, governed means a guest from any domain, including personal mailboxes. Where sharing outside the organisation is off for the tenant there is nothing to limit, and the check passes.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",
@@ -226,7 +226,7 @@
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",
-        "cmmc": "AC.L1-3.1.1",
+        "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
       },
       "attack": [
@@ -254,7 +254,7 @@
           "spo-tenant-settings-graph.json"
         ]
       ],
-      "pass": "facts.guestExpirationOk",
+      "pass": "facts.externalSharingOff || facts.guestExpirationOk",
       "remediation": [
         "Turn on guest access expiration with 60 days or less.",
         "Owners renew the guests who still need access."
@@ -267,7 +267,7 @@
       },
       "learn": "https://learn.microsoft.com/sharepoint/manage-security-groups#guest-expiration",
       "deepLink": "https://admin.microsoft.com/sharepoint?page=sharing&modern=true",
-      "narrative": "Guests outlive projects. Expiration is the only automatic removal SharePoint and OneDrive offer without an access review licence.",
+      "narrative": "Guests outlive projects. Expiration is the only automatic removal SharePoint and OneDrive offer without an access review licence. Where sharing outside the organisation is off for the tenant, no guest reaches a file, and the check passes.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
@@ -406,10 +406,17 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "teams-federation.json"
+        "teams-federation.json",
+        "teams-external-access.json"
+      ],
+      "evidenceOptional": [
+        "teams-external-access.json"
       ],
       "pass": "!facts.teamsFederationOpen",
-      "remediation": "In external access, allow only specific external domains, or turn external access off. Record the business reason as an exception if open federation is required.",
+      "remediation": [
+        "In external access, allow only specific external domains, or turn external access off. Record the business reason as an exception if open federation is required.",
+        "On the Policies tab, open each policy that sets its own external domains: name the domains it allows, or have it use the organisation's settings."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -418,7 +425,7 @@
       },
       "learn": "https://learn.microsoft.com/microsoftteams/trusted-organizations-external-meetings-chat",
       "deepLink": "https://admin.teams.microsoft.com/company-wide-settings/external-communications",
-      "narrative": "Open federation lets any Teams tenant start a chat with your users, which is the delivery path for Teams phishing. An allow list keeps the partners and drops the rest.",
+      "narrative": "Open federation lets any Teams tenant start a chat with your users, which is the delivery path for Teams phishing. An allow list keeps the partners and drops the rest. An external access policy can name domains of its own, which take precedence over the organisation's list for the people it is assigned to. Who holds a policy is not read, so where one lets every domain in, an allow list has no answer here.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.14",
@@ -507,7 +514,7 @@
     {
       "id": "CL-013",
       "domain": "collaboration",
-      "title": "Meeting lobby for external and anonymous participants",
+      "title": "Meeting lobby for anonymous participants and uninvited outsiders",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -516,22 +523,29 @@
         "lobbyCountsDialIn": false
       },
       "evidence": [
-        "teams-meeting-policy-global.json"
+        "teams-meeting-policy-global.json",
+        "teams-federation.json",
+        "teams-external-access.json"
+      ],
+      "evidenceOptional": [
+        "teams-federation.json",
+        "teams-external-access.json"
       ],
       "pass": "facts.lobbyForExternal && !facts.anonymousCanStartMeeting",
       "remediation": [
-        "In the global meeting policy, admit only people in the organisation automatically and do not let anonymous users start meetings.",
+        "In the global meeting policy, let only people in the organisation, with or without its guests, or only people who were invited, bypass the lobby, and do not let anonymous users start meetings.",
+        "To let people in trusted organisations bypass it too, first limit external access to an allow list (CL-010), and look for external access policies that open it wider.",
         "CISA's baseline also asks that people who dial in wait in the lobby (Let people dialing in by phone bypass the lobby set to Off)."
       ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "External and anonymous people wait in the lobby until someone admits them."
+        "text": "People who are not signed in, and people from outside who were not invited or whose organisation is not trusted, wait in the lobby until someone admits them."
       },
       "learn": "https://learn.microsoft.com/microsoftteams/who-can-bypass-meeting-lobby",
       "deepLink": "https://admin.teams.microsoft.com/policies/meetings",
-      "narrative": "Everyone bypassing the lobby means a leaked meeting link is an open door. Anonymous join itself is often needed; the lobby is what makes it safe.",
+      "narrative": "Everyone bypassing the lobby means a leaked meeting link is an open door. Anonymous join itself is often needed; the lobby is what makes it safe. Whether anonymous people may join at all, and whether only those invited skip the lobby, is not judged here. A guest with an account in the tenant signs in with it, and may skip the lobby under Microsoft's default, people in the organisation and guests; the setting without guests makes them wait too. Under people who were invited, anyone signed in who was sent the invite, or was forwarded it, skips the lobby, from another organisation too. Trusted organisations are the domains external access allows: letting them skip the lobby passes where external access is off or limited to an allow list, fails where it is open to every domain, and has no answer where that is not known.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.14",
@@ -543,13 +557,9 @@
           "MS.TEAMS.1.2v2"
         ],
         "secureScore": [
-          "meeting_autoadmitusers_v1",
-          "meeting_restrictanonymousjoin_v1",
           "meeting_anonymousstartmeeting_v1"
         ],
         "maester": [
-          "MT.1045",
-          "MT.1046",
           "MT.1047"
         ]
       },
@@ -800,7 +810,9 @@
       "domain": "collaboration",
       "title": "Idle browser sessions are signed out of SharePoint and OneDrive",
       "severityDefault": "Low",
-      "license": [],
+      "license": [
+        "P1"
+      ],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
@@ -1117,7 +1129,7 @@
           "spo-tenant-settings-graph.json"
         ]
       ],
-      "pass": "!facts.guestsCanReshare",
+      "pass": "facts.externalSharingOff || !facts.guestsCanReshare",
       "remediation": [
         "In the SharePoint admin center, open Policies, Sharing, More external sharing settings.",
         "Clear \"Allow guests to share items they don't own\"."
@@ -1130,7 +1142,7 @@
       },
       "learn": "https://learn.microsoft.com/sharepoint/turn-external-sharing-on-or-off#more-external-sharing-settings",
       "deepLink": "https://admin.microsoft.com/sharepoint?page=sharing&modern=true",
-      "narrative": "When a guest can share on, the people who decide who sees a file are no longer the people who work for you. Access spreads one invitation at a time to names nobody in the organisation chose.",
+      "narrative": "When a guest can share on, the people who decide who sees a file are no longer the people who work for you. Access spreads one invitation at a time to names nobody in the organisation chose. Where sharing outside the organisation is off for the tenant, a guest has nothing to share on, and the check passes.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",
@@ -1209,7 +1221,7 @@
       },
       "learn": "https://learn.microsoft.com/microsoftteams/teams-live-events/set-up-for-teams-live-events",
       "deepLink": "https://admin.teams.microsoft.com/policies/broadcast",
-      "narrative": "With Always record, every live event is kept whether or not anyone wanted a copy, including the ones where something was said that should not have been. Leaving the choice to the organiser keeps the recordings that are wanted and no others.",
+      "narrative": "With Always record, every live event is kept whether or not anyone wanted a copy, including the ones where something was said that should not have been. Leaving the choice to the organiser keeps the recordings that are wanted and no others. Microsoft retired Teams live events on June 30, 2026, and those scheduled before then run until February 28, 2027, so the setting matters for what is still on the calendar. Their replacement, the town hall, has settings of its own, which this check does not judge.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.12",

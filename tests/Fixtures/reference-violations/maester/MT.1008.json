@@ -1,0 +1,32 @@
+{
+  "item": "MT.1008",
+  "breaks": "The policies that ask everyone for MFA on all apps accept a compliant device instead, so no policy requires MFA for Azure management.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-002"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "compliantDevice"
+      ]
+    },
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-901"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "compliantDevice"
+      ]
+    }
+  ]
+}

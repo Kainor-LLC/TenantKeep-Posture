@@ -1043,7 +1043,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-mfa-strength",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Private Access replaces the VPN, and what made the VPN dangerous comes with it unless you decide otherwise: one password, and the internal network is open. Each Private Access application is an enterprise application that Conditional Access can protect. The applications listed are covered by no enabled policy that asks for multifactor authentication or an authentication strength.",
+      "narrative": "Private Access replaces the VPN, and what made the VPN dangerous comes with it unless you decide otherwise: one password, and the internal network is open. Each Private Access application is an enterprise application that Conditional Access can protect. The applications listed are covered by no enabled policy that asks for multifactor authentication or an authentication strength. A policy that asks only at a risk level, or accepts something weaker in its place, does not count; one that accepts a managed device in its place does, as in Microsoft's own template. An application with only a policy for some users, platforms or locations has no answer, since who that leaves out is not known.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -1222,7 +1222,7 @@
       "affected": "facts.privateAppsFromAnyDevice",
       "remediation": [
         "Create a Conditional Access policy whose target resources are your Private Access applications, Quick Access included.",
-        "Under Grant, require the device to be marked as compliant, or to be Microsoft Entra hybrid joined.",
+        "For All users, under Grant, require the device to be marked as compliant, or to be Microsoft Entra hybrid joined, and offer nothing else as an alternative.",
         "Run it report-only first: a contractor on their own laptop is who it will stop, and you should decide that on purpose."
       ],
       "effort": "M",
@@ -1233,17 +1233,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-compliance",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "The Global Secure Access client can be installed on any Windows device that is joined or registered, and a private application is your internal network by another name. Without a device requirement, a valid sign-in on a personal or infected machine reaches file shares and servers directly. The applications listed are covered by no enabled policy that asks for a compliant or hybrid joined device.",
+      "narrative": "The Global Secure Access client can be installed on any Windows device that is joined or registered, and a private application is your internal network by another name. Without a device requirement, a valid sign-in on a personal or infected machine reaches file shares and servers directly. The applications listed are covered by no enabled policy that requires a compliant or hybrid joined device. A policy that accepts MFA in its place lets any device in and does not count. An application with only a policy for some users, platforms or locations, or one that picks its applications by a filter on their attributes, has no answer, since what that leaves out is not known.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1188"
-        ]
       },
       "attack": [
         "T1133",
@@ -1343,6 +1338,145 @@
           "MT.1192"
         ]
       }
+    },
+    {
+      "id": "NET-028",
+      "domain": "network",
+      "title": "Private Access applications publish no broad or risky destination",
+      "severityDefault": "Medium",
+      "license": [
+        "PrivateAccess",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "ztna:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "gsa-10-private-app-segments.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.privateAppsBroadSegments == 0",
+      "affected": "facts.privateAppsBroadSegments",
+      "remediation": [
+        "In Global Secure Access, Applications, Enterprise applications, open each application listed, Network access properties. Quick Access is under Applications, Quick Access.",
+        "Replace a wildcard name with the full names people use, a name with no domain with its full name, and an address range wider than /16 with the addresses or subnets the servers are on. Application discovery shows what people connect to.",
+        "Under Private DNS, replace a suffix that is a whole top-level domain with your own domain."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Addresses that nobody named stop being reachable through Private Access, so find out what people use before you narrow a destination."
+      },
+      "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-quick-access",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/EnterpriseApplicationListBladeV3/fromNav/globalSecureAccess/applicationType/GlobalSecureAccessApplication",
+      "narrative": "Private Access gives people the addresses you publish, and nothing else. Some destinations are broad: an application that publishes a wildcard, a DNS suffix that is a whole top-level domain, or a range wider than /16 gives them most of a network, which is the VPN again, and one stolen session can look for a way on from there. Microsoft describes Quick Access, where such destinations usually are, as a transition state on the way to one application for each thing people reach. One is risky for another reason: a name with no domain points at one host, but it is resolved with a suffix Global Secure Access adds, which Microsoft says might break the Kerberos sign-in, and it recommends full names there. The result says which of these each application publishes. Every application is judged, on or off; a service principal name is not an address and is left out. Microsoft lists a wildcard name as supported, and one under a narrow name is counted too.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-01",
+        "iso27001": "A.8.22",
+        "cmmc": "SC.L2-3.13.6",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1193"
+        ]
+      },
+      "attack": [
+        "T1133"
+      ]
+    },
+    {
+      "id": "NET-029",
+      "domain": "network",
+      "title": "Private Access applications publish one application's addresses and ports",
+      "severityDefault": "Low",
+      "license": [
+        "PrivateAccess",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "ztna:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "gsa-10-private-app-segments.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.privateAppsWideSegments == 0",
+      "affected": "facts.privateAppsWideSegments",
+      "remediation": [
+        "In Global Secure Access, Applications, Enterprise applications, open each application listed, Network access properties.",
+        "Replace a range wider than /24 with the addresses of the servers, and a run of more than ten ports with the ports the application uses.",
+        "Give servers that do different work an application each, so that assignment and Conditional Access can differ."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "A port or an address nobody listed stops working for that application, so check what it uses first."
+      },
+      "learn": "https://learn.microsoft.com/entra/global-secure-access/how-to-configure-per-app-access",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/EnterpriseApplicationListBladeV3/fromNav/globalSecureAccess/applicationType/GlobalSecureAccessApplication",
+      "narrative": "An application made for one purpose should reach one purpose's servers. A subnet wider than /24, or a run of more than ten ports, lets everyone assigned try everything else in it. Quick Access is not judged here, since Microsoft means it to be broad while you move off a VPN. The dynamic ports Microsoft lists for domain controllers are left out where the application publishes Kerberos and LDAP to the same host. Other software that uses dynamic ports, such as remote management over RPC, is listed: leave it when you have looked at it and the host is a single server.",
+      "frameworks": {
+        "nist-csf-2": "PR.IR-01",
+        "iso27001": "A.8.22",
+        "cmmc": "SC.L2-3.13.6",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1133"
+      ]
+    },
+    {
+      "id": "NET-030",
+      "domain": "network",
+      "title": "Remote Desktop to domain controllers asks for phishing-resistant sign-in",
+      "severityDefault": "High",
+      "license": [
+        "PrivateAccess",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "ztna:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "gsa-10-private-app-segments.json",
+        "policies.json"
+      ],
+      "pass": "facts.domainControllerRdpWithoutPhishingResistant == 0",
+      "affected": "facts.domainControllerRdpWithoutPhishingResistant",
+      "remediation": [
+        "Create a Conditional Access policy for All users whose target resource is each application listed.",
+        "Under Grant, choose Require authentication strength, Phishing-resistant MFA, and offer nothing else as an alternative.",
+        "Where the result names a host it cannot tell, publish only the ports the host uses in place of the long run.",
+        "Better still, take Remote Desktop to domain controllers out of Private Access, and manage them from a privileged access workstation."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators who reach a domain controller this way sign in with a passkey, Windows Hello for Business or a certificate."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-mfa-strength",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "Whoever holds a domain controller holds every account in the domain. A prompt on a phone can be relayed by a fake sign-in page; a passkey, Windows Hello for Business or a certificate cannot. A destination counts as a domain controller when Private Access applications publish both Kerberos (88) and LDAP (389) to it, each alone or in a run of at most three ports, and the applications listed publish Remote Desktop to the same name, address or range. A server whose Kerberos or LDAP port is published only inside a longer run may be one or not, so it leaves no answer. A domain controller published under two names, or an address inside a published range, is not recognised. A custom authentication strength counts when it allows nothing weaker. An application with only a policy for some users, platforms or locations, or one that picks its applications by a filter on their attributes, has no answer.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1133",
+        "T1021.001"
+      ]
     }
   ]
 }

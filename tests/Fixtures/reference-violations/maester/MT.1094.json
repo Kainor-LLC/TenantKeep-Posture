@@ -1,0 +1,14 @@
+{
+  "item": "MT.1094",
+  "breaks": "A VPP token last synced a month ago.",
+  "edits": [
+    {
+      "file": "evidence/09-apple-vpp-tokens.json",
+      "path": [
+        "*",
+        "DaysSinceLastSync"
+      ],
+      "set": 30
+    }
+  ]
+}

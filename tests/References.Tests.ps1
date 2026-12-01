@@ -12,8 +12,8 @@ BeforeDiscovery {
     # Azure (AZ-012, ID-073, the firewall, WAF, Sentinel and Defender plan checks), Global Secure Access (NET-*), Defender for Identity
     # (HY-034, HY-036) and a Workload ID licence (CA-026). A fixture for one takes its id off this list; the cases below fail
     # on an id here that has a fixture, or that no check covers.
-    $zeroTrustPending = @('21788', '21860', '21883', '25370', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26882', '26884', '26887',
-        '26888', '27001', '27002', '27015', '27016', '27017', '27018', '41002', '41003', '41018', '41020', '41204', '41205', '41206', '41207', '41208', '41209', '41210', '41211', '41212', '41213', '41217', '61004', '61022')
+    $zeroTrustPending = @('21788', '21860', '21883', '25370', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26882', '26884', '26885', '26887',
+        '26888', '26889', '27001', '27002', '27015', '27016', '27017', '27018', '27019', '27020', '27024', '41002', '41003', '41018', '41020', '41204', '41205', '41206', '41207', '41208', '41209', '41210', '41211', '41212', '41213', '41217', '61004', '61022')
     $zeroTrust = @($coverage | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
     $script:ZeroTrustPendingCases = foreach ($id in $zeroTrustPending) {
         @{ Id = $id; Covered = [bool]@($zeroTrust.items | Where-Object { $_.id -eq $id -and $_.checks.Count -gt 0 }); File = (Join-Path $fixtures 'zero-trust-assessment' "$id.json") }
@@ -53,7 +53,7 @@ Describe 'Public references the catalog is measured against' {
             $scuba = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'cisa-scuba' })[0]
             $scuba.version | Should -Be 'v2.0.0'
             $scuba.counts.total | Should -Be 109
-            $scuba.counts.covered | Should -Be 100 -Because 'a covered policy is one whose checks fail when it fails (the violation fixtures below); change this number and the changelog says why'
+            $scuba.counts.covered | Should -Be 99 -Because 'a covered policy is one whose checks fail when it fails (the violation fixtures below); change this number and the changelog says why'
             @($scuba.items | Where-Object { $_.id -eq 'MS.AAD.1.1v1' })[0].checks | Should -Be @('CA-001') -Because 'ID-016 (no legacy sign-ins in the log) passes a tenant that does not block legacy authentication'
             @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.5.1v1' })[0].checks | Should -Be @('EM-019', 'PV-001')
             @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.3.1v1' })[0].checks | Should -Be @('PV-014') -Because 'the sensitive information types of a DLP rule are collected, and PV-014 judges them'
@@ -96,11 +96,11 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '2.3.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 617 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests, the four whose ids are built at run time included'
-            $maester.counts.covered | Should -Be 257 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 215 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
-            @($maester.items | Where-Object { $_.id -eq 'MT.1005' })[0].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester asks for an emergency account left out of every policy'
+            @($maester.items | Where-Object { $_.id -eq 'MT.1005' })[0].reason | Should -Be 'planned' -Because 'CA-012 judges the enabled policies known to apply to the emergency accounts, and Maester asks for one left out of every policy, one that is off included'
             @($maester.items | Where-Object { $_.id -eq 'EIDSCA.AT01' })[0].checks | Should -Be @('AU-005')
             @($maester.items | Where-Object { $_.id -eq 'ORCA.120.1' })[0].checks | Should -Be @('EM-006')
             @($maester.items | Where-Object { $_.id -eq 'ORCA.239' })[0].checks | Should -Be @('EM-045') -Because 'the Exchange collector reads the built-in protection rule, and EM-045 fails on any exception to it'
@@ -119,7 +119,7 @@ Describe 'Public references the catalog is measured against' {
             $item['MT.1059'].checks | Should -Be @('HY-034') -Because 'Maester fails a Defender for Identity health issue that is open, and so does HY-034'
             $item['MT.1033'].reason | Should -Be 'planned' -Because 'CA-038 allows the break-glass accounts, and Maester can pick one it does not work out as an emergency account'
             $item['MT.1033'].note | Should -Match 'CA-038'
-            $item['MT.1034'].reason | Should -Be 'planned' -Because 'CA-012 judges only the policies that block, and Maester fails any policy that applies to an emergency account'
+            $item['MT.1034'].reason | Should -Be 'planned' -Because 'CA-012 judges the accounts the profile names, and Maester the ones it finds left out of the most policies'
             $item['MT.1024'].reason | Should -Be 'planned'
         }
     }
@@ -350,7 +350,7 @@ Describe 'Public references the catalog is measured against' {
             $zta = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
             $zta.version | Should -Be '3.1.0'
             $zta.counts.total | Should -Be 364
-            $zta.counts.covered | Should -Be 157 -Because 'a covered test is one whose checks fail when it fails (the violation fixtures below); read against release 3.1.0, the rest of the 202 once named are weak, placeholders or never fail. Change this number and the changelog says why'
+            $zta.counts.covered | Should -Be 165 -Because 'a covered test is one whose checks fail when it fails (the violation fixtures below); read against release 3.1.0, the rest of the 202 once named are weak, placeholders or never fail. Change this number and the changelog says why'
             $item = @{}
             foreach ($i in @($zta.items)) { $item[$i.id] = $i }
             $item['21808'].checks | Should -Be @('CA-016')
@@ -426,7 +426,7 @@ Describe 'Public references the catalog is measured against' {
             '24576' = 'userExperienceAnalytics'; '24794' = 'termsAndConditions'; '35007' = 'IrmEnabled'
             '35009' = 'Get-PolicyConfig'; '35011' = 'Get-AipService'; '35022' = 'Get-SensitiveInformationScan'; '35023' = 'Get-OcrConfiguration'
             '35026' = 'SimplifiedClientAccessEnabled'; '35027' = 'Get-OMEConfiguration'
-            '35033' = 'Get-DlpSensitiveInformationType'; '35034' = 'Get-DlpEdmSchema'; '35039' = 'Get-SupervisoryReviewRule'; '35040' = 'Get-SupervisoryReviewRule'
+            '35033' = 'Get-DlpSensitiveInformationType'; '35034' = 'Get-DlpEdmSchema'; '35040' = 'Get-FeatureConfiguration'
             '41114' = 'Get-TeamsProtectionPolicy'; '41203' = 'dataConnectorDefinitions'
         }
         InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
@@ -638,7 +638,7 @@ Describe 'A covered reference item fails its checks when it fails' {
     }
 
     It 'keeps the Maester tests with a fixture at or above the floor' {
-        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 73 -Because 'the number only rises while a test stays covered (MT.1036 left when it was refiled): AD-DC-02, AD-DC-04, AD-DCOMP-06 (two readings), AD-KRBTGT-03, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1009, MT.1010, MT.1014 (five readings), MT.1020, MT.1021, MT.1027, MT.1030, MT.1035 (two readings), MT.1041, MT.1044, MT.1050 (two readings), MT.1051 (two readings), MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074 (two readings), MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1095 (two readings), MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107 (three readings), MT.1109 (seven readings), MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.124, ORCA.239 and ORCA.242 have theirs, the rest follow over the next releases'
+        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 89 -Because 'the number only rises while a test stays covered (MT.1036 left when it was refiled): AD-DC-02, AD-DC-04, AD-DCOMP-06 (two readings), AD-KRBTGT-03, AD-TRUST-04 (two readings), EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1006, MT.1007, MT.1008 (two readings), MT.1009, MT.1010, MT.1014 (five readings), MT.1016, MT.1017 (two readings), MT.1020, MT.1021, MT.1027, MT.1030, MT.1035 (two readings), MT.1041, MT.1044, MT.1050 (two readings), MT.1051 (two readings), MT.1052 (two readings), MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074 (two readings), MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1094, MT.1095 (two readings), MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107 (three readings), MT.1109 (seven readings), MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107 (two readings), ORCA.110, ORCA.118.4, ORCA.124, ORCA.239, ORCA.242 and ORCA.243 (two readings) have theirs, the rest follow over the next releases'
     }
 }
 

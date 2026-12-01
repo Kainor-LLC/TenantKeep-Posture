@@ -34,7 +34,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/monitoring-health/howto-manage-inactive-user-accounts",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
-      "narrative": "An enabled account nobody uses is an account nobody watches. The share of enabled members with no sign-in in the stale window is the backlog the leaver process left behind.",
+      "narrative": "An enabled account nobody uses is an account nobody watches. The share of enabled members with no sign-in that succeeded in the stale window, those who never signed in included, is the backlog the leaver process left behind.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.18",
@@ -189,7 +189,7 @@
     {
       "id": "GV-006",
       "domain": "governance",
-      "title": "PIM for Groups on role-assignable groups",
+      "title": "PIM for Groups on the groups that give people a role",
       "severityDefault": "Medium",
       "license": [
         "P2"
@@ -199,10 +199,19 @@
       "thresholds": {},
       "evidence": [
         "07-groups.json",
-        "gov-04-pim-groups-summary.json"
+        "gov-04-pim-groups-summary.json",
+        "gov-04-pim-groups.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
       ],
-      "pass": "facts.roleAssignableGroups == 0 || facts.pimManagedGroups > 0",
-      "remediation": "Bring the role-assignable groups under PIM for Groups so membership is eligible and activated with MFA and justification, not permanent.",
+      "evidenceOptional": [
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "gov-04-pim-groups.json"
+      ],
+      "pass": "facts.roleGroupsWithoutPim == 0",
+      "affected": "facts.roleGroupsWithoutPim",
+      "remediation": "Bring each group listed under PIM for Groups and make its members eligible for membership, activated with MFA and justification, not permanent. Or make the group itself eligible for the role, so that each member activates it.",
       "effort": "M",
       "category": "fix",
       "userImpact": {
@@ -211,7 +220,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/concept-pim-for-groups",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
-      "narrative": "A role-assignable group carries admin roles to everyone in it. Permanent membership in such a group is a permanent admin, however the role itself is configured.",
+      "narrative": "A group that is assigned an admin role carries it to everyone in it. Permanent membership in such a group is a permanent admin. This check asks that every group that gives someone a role today has people eligible to join it through PIM; a group that is only eligible for a role is left out, because its members activate the role, and so is one whose only members are the break-glass accounts. Members who are still permanent in a group under PIM are ID-002's to find.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",

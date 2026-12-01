@@ -134,8 +134,29 @@ function Get-PostureEmailFact {
         $phishLoose = { param($p) [string](Get-PostureValue $p 'HighConfidencePhishAction') -ne 'Quarantine' -or [string](Get-PostureValue $p 'HighConfidencePhishQuarantineTag') -ne 'AdminOnlyAccessPolicy' }
         $facts.highConfidencePhishAdminOnly = & $either (& $carry $cfRows 'HighConfidencePhishAction', 'HighConfidencePhishQuarantineTag') (@($cfRows | Where-Object { & $phishLoose $_ }).Count -eq 0 -and $cfRows.Count -gt 0)
         $affected.highConfidencePhishReleasable = @($cfRows | Where-Object { & $phishLoose $_ } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "high-confidence phish action $((Get-PostureValue $_ 'HighConfidencePhishAction')), quarantine tag $((Get-PostureValue $_ 'HighConfidencePhishQuarantineTag'))" } })
+        # Who is told of what was held: the quarantine policy each anti-spam policy names for spam, high-confidence spam
+        # and bulk mail, where its action is Quarantine (Maester's ORCA.107). A quarantine policy with notifications that
+        # nothing uses, which every tenant has (DefaultFullAccessWithNotificationPolicy; quarantine policies page, ms.date
+        # 2026-08-31), tells nobody. Mail that goes to Junk needs no notice.
         $q = & $load 'exo-05-quarantine-policies'
-        $facts.quarantineNotificationsEnabled = $(if ($null -eq $q) { $null } else { & $anyOf @(& $rows $q) @('ESNEnabled') { (Get-PostureValue $_ 'ESNEnabled') -eq $true } })
+        $facts.quarantineNotificationsEnabled = $null
+        if ($null -ne $q) {
+            $notices = @{}; foreach ($x in @(& $rows $q)) { $notices[[string](Get-PostureValue $x 'Name')] = Get-PostureFlag $x 'ESNEnabled' }
+            $silent = [System.Collections.Generic.List[object]]::new(); $noticeUnsaid = 0
+            foreach ($p in $cfRows) {
+                foreach ($verdict in @(@('SpamAction', 'SpamQuarantineTag', 'spam'), @('HighConfidenceSpamAction', 'HighConfidenceSpamQuarantineTag', 'high-confidence spam'), @('BulkSpamAction', 'BulkQuarantineTag', 'bulk mail'))) {
+                    $action = [string](Get-PostureValue $p $verdict[0])
+                    if (-not $action) { $noticeUnsaid++; continue }
+                    if ($action -ne 'Quarantine') { continue }
+                    $tag = [string](Get-PostureValue $p $verdict[1])
+                    # A policy that names no quarantine policy, or one that is not in the list, cannot say.
+                    if (-not $tag -or -not $notices.ContainsKey($tag) -or $null -eq $notices[$tag]) { $noticeUnsaid++ }
+                    elseif (-not $notices[$tag]) { $silent.Add([ordered]@{ name = [string](Get-PostureValue $p 'Name'); detail = "$($verdict[2]) is held with the quarantine policy $tag, which notifies nobody" }) }
+                }
+            }
+            $facts.quarantineNotificationsEnabled = $(if ($silent.Count -gt 0) { $false } elseif ($noticeUnsaid -gt 0 -or $cfRows.Count -eq 0) { $null } else { $true })
+            $affected.highConfidencePhishReleasable = @(@($affected.highConfidencePhishReleasable) + @($silent))
+        }
     }
 
     # Automatic external forwarding (EM-008), and what happens at the sending limits (EM-022)
@@ -403,28 +424,93 @@ function Get-PostureEmailFact {
     if ($null -eq $tr) { & $missing @('EM-010') 'exo-03-transport-rules' }
     else {
         $bypass = @(& $rows $tr | Where-Object { [string](Get-PostureValue $_ 'State') -eq 'Enabled' -and [string](Get-PostureValue $_ 'SetSCL') -eq '-1' })
-        $unscoped = @($bypass | Where-Object { @((Get-PostureValue $_ 'SenderIpRanges') | Where-Object { $_ }).Count -eq 0 -and @((Get-PostureValue $_ 'HeaderContainsMessageHeader') | Where-Object { $_ }).Count -eq 0 })
-        # SetSCL and the header condition are empty on a rule that does not set or test them.
-        $trKnown = (& $carry (& $rows $tr) 'State' -Present 'SetSCL') -and (& $carry $bypass 'SenderIpRanges' -Present 'HeaderContainsMessageHeader')
+        # Scoped: to the sender's addresses, or to Exchange's own verdict in the Authentication-Results header, which is
+        # what Microsoft's safe sender page asks (ms.date 2026-07-24, read 2026-11-30). Any other header is the sender's
+        # to write. The four forms are a condition or an exception, by words or by pattern, as Maester's ORCA.118.4
+        # reads them. The conditions are empty on a rule that does not test them; one collected before 0.4.1 carries
+        # only the first.
+        $headerForms = @(@('HeaderContainsMessageHeader', 'HeaderContainsWords'), @('HeaderMatchesMessageHeader', 'HeaderMatchesPatterns'), @('ExceptIfHeaderContainsMessageHeader', 'ExceptIfHeaderContainsWords'), @('ExceptIfHeaderMatchesMessageHeader', 'ExceptIfHeaderMatchesPatterns'))
+        $scopeOf = {
+            param($Rule)
+            if (@((Get-PostureValue $Rule 'SenderIpRanges') | Where-Object { $_ }).Count -gt 0) { return 'scoped' }
+            $unsaid = -not (Test-PostureRowValue @($Rule) 'SenderIpRanges')
+            foreach ($form in $headerForms) {
+                if (-not (Test-PostureValuePresent $Rule $form[0])) { $unsaid = $true; continue }
+                if ([string](@(Get-PostureValue $Rule $form[0]) -join ' ') -notmatch '(?i)^\s*Authentication-Results\s*$') { continue }
+                if (@((Get-PostureValue $Rule $form[1]) | Where-Object { $_ }).Count -gt 0) { return 'scoped' }
+                if (-not (Test-PostureValuePresent $Rule $form[1])) { $unsaid = $true }
+            }
+            if ($unsaid) { 'unsaid' } else { 'open' }
+        }
+        $judgedRules = @($bypass | ForEach-Object { @{ rule = $_; scope = (& $scopeOf $_) } })
+        $unscoped = @($judgedRules | Where-Object { $_.scope -eq 'open' } | ForEach-Object { $_.rule })
+        $ruleUnsaid = @($judgedRules | Where-Object { $_.scope -eq 'unsaid' }).Count
+        # SetSCL is empty on a rule that does not set it.
+        $trKnown = & $carry (& $rows $tr) 'State' -Present 'SetSCL'
         $facts.sclBypassRules = & $either $trKnown $bypass.Count
-        $facts.sclBypassRulesUnscoped = & $either $trKnown $unscoped.Count
-        $affected.sclBypassRulesUnscoped = @($unscoped | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "SCL -1 with no sender IP range or header condition (from scope $((Get-PostureValue $_ 'FromScope')))" } })
+        $facts.sclBypassRulesUnscoped = & $either ($unscoped.Count -gt 0 -or ($trKnown -and $ruleUnsaid -eq 0)) $unscoped.Count
+        if ($null -eq $facts.sclBypassRulesUnscoped -and $trKnown) { $notEvaluated['EM-010'] = "$ruleUnsaid rule(s) in exo-03-transport-rules.json skip filtering and do not carry every header condition (runs before 0.4.1 did not read them). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+        $affected.sclBypassRulesUnscoped = @($unscoped | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "SCL -1 with no sender IP range and no Authentication-Results condition (from scope $((Get-PostureValue $_ 'FromScope')))" } })
     }
+
+    # Whether another mail system stands in front of Exchange Online: an MX record of one of the domains points elsewhere.
+    # Without it there is nothing for Enhanced Filtering or a trusted ARC sealer to undo: Microsoft's page says Enhanced
+    # Filtering is for a domain whose MX does not point to Microsoft 365 (ms.date 2026-10-15, read 2026-11-30), and a
+    # sealer trusted for no gateway is trust for nothing. A vendor named in the profile says nothing about the MX (one
+    # may read mail through an API), so it is not asked here.
+    # Which hosts are Exchange Online, the sovereign clouds' included, is Get-PostureMxHost's to say; a lone dot is a
+    # domain that takes no mail.
+    $mxRows = & $load 'dns-01-mail-records'
+    # The collector joins a domain's hosts with a bar: one host elsewhere is mail that arrives elsewhere, whatever else
+    # is listed. Maester's ORCA.243 counts a lone dot as elsewhere; there is no mail there to seal.
+    $mxElsewhere = @(& $rows $mxRows | Where-Object { (Get-PostureMxHost -Mx ([string](& $v $_ 'MX'))).elsewhere.Count -gt 0 })
+    $mxUnknown = @(& $rows $mxRows | Where-Object { 'MX' -in @(([string](& $v $_ 'LookupFailed')) -split ';') -or -not (Test-PostureValuePresent $_ 'MX') })
+    $facts.mxPointsElsewhere = $(if ($mxElsewhere.Count -gt 0) { $true } elseif ($null -eq $mxRows -or $mxUnknown.Count -gt 0) { $null } else { $false })
+    if ($null -eq $facts.mxPointsElsewhere) { foreach ($id in 'EM-011', 'EM-021') { $notEvaluated[$id] = "The MX records were not read (dns-01-mail-records.json), so whether another mail system stands in front of Microsoft 365 is not known. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." } }
+
+    # A connector for every sender: Exchange writes its sender domains as smtp:*;1. One for *.partner.example is not.
+    $isDefault = { param($Connector) @(@(& $v $Connector 'SenderDomains') | ForEach-Object { ([string]$_) -split '[,\s]+' } | Where-Object { $_ -match '(?i)^(smtp:)?\*(;\d*)?$' }).Count -gt 0 }
 
     # Inbound connectors: Enhanced Filtering (EM-011) and ARC (EM-021)
     $ic = & $load 'exo-03-inbound-connectors'
-    if ($null -eq $ic) { & $missing @('EM-011', 'EM-021', 'EM-024') 'exo-03-inbound-connectors' }
+    if ($null -eq $ic) { & $missing @('EM-011', 'EM-024') 'exo-03-inbound-connectors' }
     else {
         $partner = @(& $rows $ic | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and [string](Get-PostureValue $_ 'ConnectorType') -eq 'Partner' })
-        $noEf = @($partner | Where-Object { (Get-PostureValue $_ 'EFSkipLastIP') -ne $true -and @(Get-PostureValue $_ 'EFSkipIPs' | Where-Object { $_ }).Count -eq 0 })
         $icKnown = & $carry (& $rows $ic) 'Enabled', 'ConnectorType'
-        $facts.partnerInboundConnectors = & $either $icKnown $partner.Count
-        $facts.partnerConnectorsWithoutEnhancedFiltering = & $either ($icKnown -and (& $carry $partner 'EFSkipLastIP', 'EFSkipIPs')) $noEf.Count
+        # The connector the gateway's mail comes in on: a partner connector for every sender, or, with none, the one from
+        # the organisation's own servers (internet mail routed through on-premises Exchange). Where a partner connector
+        # is there, the on-premises one is left out: Microsoft does not support Enhanced Filtering on it when mail comes
+        # back from on-premises servers. A connector for one partner's domain carries no gateway's mail. EFUsers and
+        # EFTestMode limit Enhanced Filtering to a test: it counts when neither does.
+        $everyone = @(& $rows $ic | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false -and (& $isDefault $_) })
+        $fronting = @($everyone | Where-Object { [string](Get-PostureValue $_ 'ConnectorType') -eq 'Partner' })
+        if ($fronting.Count -eq 0) { $fronting = @($everyone | Where-Object { [string](Get-PostureValue $_ 'ConnectorType') -eq 'OnPremises' }) }
+        $efGaps = [System.Collections.Generic.List[object]]::new(); $efUnsaid = 0
+        foreach ($c in $fronting) {
+            # EFSkipIPs and EFUsers are empty, and null, on a connector where nothing was set: "The default value is
+            # blank ($null), which means Enhanced Filtering for Connectors is applied to all recipients".
+            $users = @(Get-PostureValue $c 'EFUsers' | Where-Object { $_ }).Count
+            $set = $(if ((Get-PostureValue $c 'EFSkipLastIP') -eq $true -or @(Get-PostureValue $c 'EFSkipIPs' | Where-Object { $_ }).Count -gt 0) { $true } elseif ((Test-PostureRowValue @($c) 'EFSkipLastIP') -and (Test-PostureValuePresent $c 'EFSkipIPs')) { $false } else { $null })
+            $test = Get-PostureFlag $c 'EFTestMode'
+            $why = $(if ($set -eq $false) { 'Enhanced Filtering is off' } elseif ($test -eq $true) { 'Enhanced Filtering is in test mode' } elseif ($users -gt 0) { "Enhanced Filtering is on for $users recipient address(es) only" } else { '' })
+            if ($why -and [string](Get-PostureValue $c 'ConnectorType') -eq 'OnPremises') { $why += '. Turn it on here only if internet mail arrives through your on-premises servers; otherwise create a partner connector for the gateway' }
+            if ($why) { $efGaps.Add([ordered]@{ name = [string](Get-PostureValue $c 'Name'); detail = "$why, senders $(@(Get-PostureValue $c 'SenderIPAddresses') -join ' ')" }) }
+            elseif ($null -eq $set -or $null -eq $test -or -not (Test-PostureValuePresent $c 'EFUsers')) { $efUnsaid++ }
+        }
+        # With no such connector, every domain elsewhere is mail that arrives with no connector to filter by. With some
+        # domains at Microsoft, the others may have their mailboxes in another system altogether: not known.
+        $mxHere = @(& $rows $mxRows | Where-Object { [string](& $v $_ 'MX') }).Count - $mxElsewhere.Count
+        if ($facts.mxPointsElsewhere -and $fronting.Count -eq 0 -and $mxHere -gt 0) { $efUnsaid++ }
+        elseif ($facts.mxPointsElsewhere -and $fronting.Count -eq 0) { $efGaps.Add([ordered]@{ name = 'No inbound connector'; detail = 'the MX points to another mail system, and no enabled connector accepts its mail (sender domains *), so Enhanced Filtering is on nowhere' }) }
+        $efKnown = $icKnown -and (& $carry @(& $rows $ic | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }) 'SenderDomains')
+        $facts.gatewayConnectorsWithoutEnhancedFiltering = & $either ($efKnown -and ($efGaps.Count -gt 0 -or $efUnsaid -eq 0)) $efGaps.Count
+        $affected.gatewayConnectorsWithoutEnhancedFiltering = $efGaps.ToArray()
+        if ($facts.mxPointsElsewhere -and $efKnown -and $null -eq $facts.gatewayConnectorsWithoutEnhancedFiltering -and $fronting.Count -eq 0) { $notEvaluated['EM-011'] = "The MX of $(@($mxElsewhere | ForEach-Object { [string](& $v $_ 'Domain') }) -join ', ') points to another mail system and no inbound connector takes mail for every sender, so whether that mail reaches this tenant at all is not known." }
+        elseif ($facts.mxPointsElsewhere -and $efKnown -and $null -eq $facts.gatewayConnectorsWithoutEnhancedFiltering) { $notEvaluated['EM-011'] = "A connector in exo-03-inbound-connectors.json does not say whether its Enhanced Filtering is in test mode or limited to some users (runs before 0.4.1 did not read it). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         # EM-024: a partner connector should accept mail only from that partner's addresses or certificate.
         $open = @($partner | Where-Object { (Get-PostureValue $_ 'RestrictDomainsToIPAddresses') -ne $true -and (Get-PostureValue $_ 'RestrictDomainsToCertificate') -ne $true })
         $facts.partnerConnectorsUnrestricted = & $either ($icKnown -and (& $carry $partner 'RestrictDomainsToIPAddresses', 'RestrictDomainsToCertificate')) $open.Count
         $affected.partnerConnectorsUnrestricted = @($open | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'accepts any sender address and certificate' } })
-        $affected.partnerConnectorsWithoutEnhancedFiltering = @($noEf | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "partner connector, Enhanced Filtering off, senders $(@(Get-PostureValue $_ 'SenderIPAddresses') -join ' ')" } })
     }
     $org = & $load 'exo-01-orgconfig'
     if ($null -eq $org) { & $missing @('EM-019', 'EM-028') 'exo-01-orgconfig' }
@@ -468,7 +554,7 @@ function Get-PostureEmailFact {
     # organisation config's ArcTrustedSealers, which
     # Get-OrganizationConfig may not carry at all (verify): there and with a value, it is judged on and the result
     # says so; not there, or null (the collector before 0.4.1 wrote a property it did not get as null), it is no
-    # answer. With no partner connector there is nothing to seal for, so the check passes on that alone.
+    # answer. With every MX at Microsoft there is nothing to seal for, so the check passes on that alone.
     $sealerCount = { param($x) @(@($x) | ForEach-Object { ([string]$_).Split(',') } | Where-Object { $_.Trim() }).Count }
     $again = "Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange)), which reads them from Get-ArcConfig."
     # No ARC config file has two causes the folder cannot tell apart: a run from before 0.4.1, or a later run whose
@@ -487,9 +573,8 @@ function Get-PostureEmailFact {
         if (-not (Test-PostureRowValue @($org) 'ArcTrustedSealers')) { $arcUnknown = "$noArc, and its organisation configuration does not say which ARC sealers are trusted. $again" }
         else { $facts.arcTrustedSealers = & $sealerCount (& $v $org 'ArcTrustedSealers'); $arcFromOrg = $true }
     }
-    # Only where the sealers decide it: with no partner connector the check passes on that alone. A count of
-    # partner connectors that is not known leaves them deciding.
-    if ($facts.Contains('partnerInboundConnectors') -and $facts.partnerInboundConnectors -ne 0) {
+    # Only where the sealers decide it: with the MX at Microsoft the check passes on that alone.
+    if ($facts.mxPointsElsewhere) {
         if ($arcUnknown) { $notEvaluated['EM-021'] = $arcUnknown }
         # Another source, read whole, not part of the data: a plain reason, not a note Run Health lists.
         elseif ($arcFromOrg) { $reasons['EM-021'] = "Judged on the organisation configuration's ArcTrustedSealers. $noArc, and Microsoft keeps the sealers in Get-ArcConfig. $again" }
@@ -659,26 +744,33 @@ function Get-PostureEmailFact {
     if ($null -eq $sim) { & $missing @('EM-020') 'exo-11-attack-simulations' }
     else {
         $window = $AsOf.AddDays(-[int]$t.maxDaysSinceSimulation)
-        $recent = @(& $rows $sim | Where-Object { $d = ConvertTo-PostureUtcDateTime $(if ((Get-PostureValue $_ 'CompletionDateTime')) { (Get-PostureValue $_ 'CompletionDateTime') } else { (Get-PostureValue $_ 'LaunchDateTime') }); $d -and $d -ge $window })
+        # A campaign that ran: one that succeeded, finished (or, with no completion date, launched) inside the window, or
+        # one running now that launched inside it. Scheduled, draft, failed, canceled and excluded ones have not run
+        # (simulationStatus, Graph v1.0, ms.date 2024-03-27, read 2026-11-30), and no date may be after the evaluation.
+        $at = { param($Row, [string] $Name) ConvertTo-PostureUtcDateTime (Get-PostureValue $Row $Name) }
+        $inWindow = { param($When) [bool]($When -and $When -ge $window -and $When -le $AsOf) }
+        $recent = @(& $rows $sim | Where-Object {
+                $done = & $at $_ 'CompletionDateTime'; $launched = & $at $_ 'LaunchDateTime'
+                switch ([string](Get-PostureValue $_ 'Status')) { 'succeeded' { & $inWindow $(if ($done) { $done } elseif (Test-PostureValuePresent $_ 'CompletionDateTime') { $launched }) } 'running' { & $inWindow $launched } default { $false } }
+            })
         $facts.attackSimulations = @(& $rows $sim).Count
         # A simulation that has not finished has no completion date; one that does not carry the dates cannot say.
-        $facts.attackSimulationsInWindow = $(if (Test-PostureRowPresent @(& $rows $sim) 'CompletionDateTime', 'LaunchDateTime') { $recent.Count } else { $null })
+        $facts.attackSimulationsInWindow = $(if ($recent.Count -gt 0 -or ((Test-PostureRowPresent @(& $rows $sim) 'CompletionDateTime', 'LaunchDateTime') -and (Test-PostureRowValue @(& $rows $sim) 'Status'))) { $recent.Count } else { $null })
     }
 
     # EM-026: with a gateway in front (MX pointing elsewhere, or an email vendor in the profile), mail must not be able
     # to reach Exchange Online directly and skip it: an enabled partner connector for every sender (*) that accepts mail
     # only from the gateway's addresses or certificate.
-    $mxRows = & $load 'dns-01-mail-records'; $inbound = & $load 'exo-03-inbound-connectors'
+    $inbound = & $load 'exo-03-inbound-connectors'
     $tp = $(if ($OrgProfile.Contains('thirdParty') -and $OrgProfile['thirdParty']) { $OrgProfile['thirdParty'] } else { @{} })
     $emailVendor = $(if ($tp.Contains('email')) { [string]$tp['email'] } else { '' })
     if ($null -eq $inbound) { & $missing @('EM-026') 'exo-03-inbound-connectors' }
     else {
-        $elsewhere = @(& $rows $mxRows | Where-Object { [string](& $v $_ 'MX') -and [string](& $v $_ 'MX') -notmatch '(?i)mail\.protection\.outlook\.com' })
+        $elsewhere = $mxElsewhere
         # A gateway is in front when an MX record points elsewhere or the profile names a vendor. Without the DNS
         # records and without a vendor it is unknown: no records is not the same as records that point at Microsoft.
-        $mxUnknown = @(& $rows $mxRows | Where-Object { 'MX' -in @(([string](& $v $_ 'LookupFailed')) -split ';') -or -not (Test-PostureValuePresent $_ 'MX') })
         $facts.gatewayInFront = $(if ($elsewhere.Count -gt 0 -or ($emailVendor -and $emailVendor -ne 'none')) { $true } elseif ($null -eq $mxRows -or $mxUnknown.Count -gt 0) { $null } else { $false })
-        $lock = @(& $rows $inbound | Where-Object { (& $v $_ 'Enabled') -eq $true -and [string](& $v $_ 'ConnectorType') -eq 'Partner' -and [string](& $v $_ 'SenderDomains') -match '\*' -and ((& $v $_ 'RestrictDomainsToIPAddresses') -eq $true -or (& $v $_ 'RestrictDomainsToCertificate') -eq $true) })
+        $lock = @(& $rows $inbound | Where-Object { (& $v $_ 'Enabled') -eq $true -and [string](& $v $_ 'ConnectorType') -eq 'Partner' -and (& $isDefault $_) -and ((& $v $_ 'RestrictDomainsToIPAddresses') -eq $true -or (& $v $_ 'RestrictDomainsToCertificate') -eq $true) })
         $facts.gatewayLockedDown = $lock.Count -gt 0
         $affected.gatewayBypass = @($(if ($facts.gatewayInFront -and -not $facts.gatewayLockedDown) {
                     if ($elsewhere.Count) { $elsewhere | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Domain'); detail = "MX $([string](& $v $_ 'MX')); nothing stops mail sent straight to Exchange Online" } } }

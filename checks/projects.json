@@ -546,6 +546,7 @@
       "what": "App protection for work apps on phones, with jailbroken and rooted devices blocked.",
       "checks": [
         "EP-018",
+        "EP-046",
         "UX-018",
         "EP-039",
         "EP-040"
@@ -725,7 +726,11 @@
         "PV-007",
         "PV-010",
         "PV-011",
-        "PV-014"
+        "PV-014",
+        "PV-024",
+        "PV-025",
+        "PV-026",
+        "PV-027"
       ],
       "needs": [
         {
@@ -891,7 +896,9 @@
         "AZ-035",
         "AZ-036",
         "AZ-053",
+        "AZ-056",
         "AZ-037",
+        "AZ-055",
         "AZ-038"
       ],
       "needs": [],
@@ -933,7 +940,10 @@
         "NET-024",
         "NET-025",
         "NET-026",
-        "NET-027"
+        "NET-027",
+        "NET-028",
+        "NET-029",
+        "NET-030"
       ],
       "needs": [],
       "after": []

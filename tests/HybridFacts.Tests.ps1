@@ -14,18 +14,20 @@ BeforeAll {
     & $w 'az-08-entra-connect-health' @(@{ Name = 'AadSyncService-contoso'; Type = 'AadSyncService'; Health = 'Healthy'; ActiveAlerts = 2 })
     # AD side, as the Windows collector writes it. Every value is made up.
     & $w 'ad-01-forest-domain' @{ ForestFunctionalLevel = 'Windows2016Forest'; DomainFunctionalLevel = 'Windows2012R2Domain'; RecycleBinEnabled = $true; MachineAccountQuota = 10; PasswordPolicy = @{ MaxPasswordAgeDays = 42; MinPasswordLength = 8; LockoutThreshold = 10; ReversibleEncryptionEnabled = $false } }
-    & $w 'ad-01-trusts' @(@{ Name = 'partner.example'; Direction = 'Outbound'; TrustType = 'Uplevel'; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $false }, @{ Name = 'child.contoso.example'; Direction = 'BiDirectional'; TrustType = 'Uplevel'; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $true })
+    & $w 'ad-01-trusts' @(@{ Name = 'partner.example'; Direction = 'Outbound'; TrustType = 'Uplevel'; TrustAttributes = 0; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $false }, @{ Name = 'child.contoso.example'; Direction = 'BiDirectional'; TrustType = 'Uplevel'; TrustAttributes = 32; SidFilteringQuarantined = $false; SidFilteringForestAware = $false; IntraForest = $true })
     & $w 'ad-02-domain-controllers' @(@{ Name = 'DC01'; OperatingSystem = 'Windows Server 2022 Standard'; Supported = $true }, @{ Name = 'DC02'; OperatingSystem = 'Windows Server 2012 R2 Standard'; Supported = $false })
     & $w 'ad-03-privileged-groups' @(
         @{ Group = 'Domain Admins'; SamAccountName = 'adm-alice'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'adm-bob'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'svc-backup'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'adm-carol'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'adm-dave'; ObjectClass = 'user' }, @{ Group = 'Domain Admins'; SamAccountName = 'adm-erin'; ObjectClass = 'user' }
         @{ Group = 'Schema Admins'; SamAccountName = 'adm-alice'; ObjectClass = 'user' }, @{ Group = 'DnsAdmins'; SamAccountName = 'svc-dns'; ObjectClass = 'user' }
     )
+    & $w 'ad-03-privileged-groups-summary' @(foreach ($g in 'Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators', 'Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners') { @{ Group = $g; FoundName = $g; State = 'read' } })
     & $w 'ad-03-admin-accounts' @(@{ SamAccountName = 'adm-alice'; Enabled = $true; PasswordAgeDays = 900; HasSpn = $false; AccountNotDelegated = $true; InProtectedUsers = $true; HasMailbox = $false }, @{ SamAccountName = 'adm-bob'; Enabled = $true; PasswordAgeDays = 30; HasSpn = $false; AccountNotDelegated = $false; InProtectedUsers = $false; HasMailbox = $true }, @{ SamAccountName = 'krbtgt'; Enabled = $false; PasswordAgeDays = 400; HasSpn = $true; AccountNotDelegated = $false; InProtectedUsers = $false; HasMailbox = $false })
     & $w 'ad-04-builtin-accounts' @{ KrbtgtPasswordAgeDays = 400; BuiltinAdministratorEnabled = $true; GuestEnabled = $false }
     & $w 'ad-05-delegation' @(@{ Name = 'DC01'; ObjectClass = 'computer'; IsDomainController = $true; Unconstrained = $true }, @{ Name = 'APP01'; ObjectClass = 'computer'; IsDomainController = $false; Unconstrained = $true })
     & $w 'ad-05-kerberoastable' @(@{ SamAccountName = 'svc-sql'; Enabled = $true; Spns = 2; PasswordAgeDays = 1200; AesOnly = $false; Privileged = $false })
     & $w 'ad-05-asrep-roastable' @()
     & $w 'ad-06-computers-summary' @{ EnabledComputers = 120; ActiveWindowsNonDc = 100; WindowsLaps = 80; LegacyLaps = 10 }
+    & $w '02-device-registration-policy' @{ id = 'deviceRegistrationPolicy'; localAdminPassword = @{ isEnabled = $false } }
     & $w 'ad-07-users-summary' @{ Users = 700; Enabled = 600; StaleEnabled = 40; PasswordNeverExpiresEnabledHumans = 3 }
     & $w 'ad-08-gpos' @(@{ Name = 'Default Domain Policy'; Links = 1; HasCpassword = $false }, @{ Name = 'Old drive maps'; Links = 0; HasCpassword = $true })
     & $w 'ad-09-adcs' @{ Present = $true; EnrollmentServices = @(@{ Name = 'contoso-CA' }) }
@@ -202,3 +204,84 @@ Describe 'The hybrid scorecard and when Active Directory was read' {
     }
 }
 
+Describe 'SID filtering by what a trust is set to (HY-027)' {
+    BeforeAll {
+        $script:TrustRun = {
+            param([object[]] $Trusts)
+            $d = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            Copy-Item -LiteralPath $script:Ev -Destination $d -Recurse
+            ConvertTo-Json -InputObject $Trusts -Depth 5 | Set-Content -LiteralPath (Join-Path $d 'ad-01-trusts.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $d -ProfilePath $script:ProfilePath -Domain hybrid -PassThru
+            @($run.results | Where-Object { $_.id -eq 'HY-027' })[0]
+        }
+        $script:Trust = {
+            param($Attributes, [string] $Type = 'Uplevel', [string] $Name = 'partner.example')
+            $row = [ordered]@{ Name = $Name; Direction = 'BiDirectional'; TrustType = $Type; SidFilteringQuarantined = ($null -ne $Attributes -and ($Attributes -band 4) -ne 0); SidFilteringForestAware = ($null -ne $Attributes -and ($Attributes -band 0x40) -ne 0); IntraForest = $false }
+            if ($null -ne $Attributes) { $row.TrustAttributes = $Attributes }
+            $row
+        }
+    }
+
+    It 'gives <Status> on <Case>' -ForEach @(
+        @{ Case = 'a forest trust as it is made (0x8), which is filtered by default'; Attributes = 0x8; Type = 'Uplevel'; Status = 'pass' }
+        @{ Case = 'a forest trust treated as external (0x8, 0x40)'; Attributes = 0x48; Type = 'Uplevel'; Status = 'fail' }
+        @{ Case = 'a forest trust treated as external and quarantined too (0x8, 0x4, 0x40)'; Attributes = 0x4C; Type = 'Uplevel'; Status = 'fail' }
+        @{ Case = 'an external trust that is quarantined (0x4)'; Attributes = 0x4; Type = 'Uplevel'; Status = 'pass' }
+        @{ Case = 'an external trust that is not'; Attributes = 0; Type = 'Uplevel'; Status = 'fail' }
+        @{ Case = 'an external trust to a Windows NT 4 domain that is not'; Attributes = 0; Type = 'Downlevel'; Status = 'fail' }
+        @{ Case = 'a trust to a Kerberos realm, which SID filtering does not apply to'; Attributes = 0; Type = 'MIT'; Status = 'pass' }
+        @{ Case = 'a kind of trust this version does not know'; Attributes = 0; Type = 'AAD'; Status = 'notEvaluated' }
+        @{ Case = 'a forest trust of a kind this version does not know'; Attributes = 0x8; Type = 'AAD'; Status = 'pass' }
+        @{ Case = 'evidence from before the attributes were read'; Attributes = $null; Type = 'Uplevel'; Status = 'notEvaluated' }
+    ) {
+        $r = & $script:TrustRun @((& $script:Trust $Attributes $Type))
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It 'names the weak trust and how it is weak, and still fails beside one that does not say' {
+        $r = & $script:TrustRun @((& $script:Trust 0x8 'Uplevel' 'sound.example'), (& $script:Trust 0x48 'Uplevel' 'relaxed.example'), (& $script:Trust $null 'Uplevel' 'old.example'))
+        $r.status | Should -Be 'fail'
+        @($r.affected).name | Should -Be @('relaxed.example')
+        @($r.affected)[0].detail | Should -Match 'treated as external'
+    }
+}
+
+Describe 'Privileged groups that were read, and those that were not (HY-010, HY-011, HY-012)' {
+    BeforeAll {
+        $script:AllGroups = 'Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators', 'Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners'
+        $script:GroupRun = {
+            param([object[]] $Members, [System.Collections.IDictionary] $State)
+            $d = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            Copy-Item -LiteralPath $script:Ev -Destination $d -Recurse
+            ConvertTo-Json -InputObject @($Members) -Depth 5 | Set-Content -LiteralPath (Join-Path $d 'ad-03-privileged-groups.json')
+            $file = Join-Path $d 'ad-03-privileged-groups-summary.json'
+            if ($null -eq $State) { Remove-Item -LiteralPath $file } else { ConvertTo-Json -InputObject @($script:AllGroups | ForEach-Object { @{ Group = $_; State = $(if ($State.Contains($_)) { $State[$_] } else { 'read' }) } }) | Set-Content -LiteralPath $file }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $d -ProfilePath $script:ProfilePath -Domain hybrid -PassThru).results) { $by[$x.id] = $x }; $by
+        }
+        $script:OneAdmin = @(@{ Group = 'Domain Admins'; SamAccountName = 'adm-alice'; ObjectClass = 'user' })
+    }
+
+    It 'passes on groups that were read, and on a domain with no DnsAdmins group' {
+        $by = & $script:GroupRun $script:OneAdmin @{ DnsAdmins = 'absent' }
+        foreach ($id in 'HY-010', 'HY-011', 'HY-012') { $by[$id].status | Should -Be 'pass' -Because "$id $($by[$id].reason)" }
+        $by['HY-012'].reason | Should -Match 'No group is named DnsAdmins.*renamed' -Because 'it is looked up by name, so a renamed one looks absent'
+        (& $script:GroupRun $script:OneAdmin @{})['HY-012'].reason | Should -Not -Match 'DnsAdmins'
+    }
+
+    It 'has no answer on evidence from before the groups were looked up by SID, where no member was listed' {
+        $by = & $script:GroupRun @() $null
+        foreach ($id in 'HY-010', 'HY-011', 'HY-012') { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: a renamed or translated group was skipped and looked empty" }
+        (& $script:GroupRun $script:OneAdmin $null)['HY-010'].status | Should -Be 'pass' -Because 'a member listed shows that the group was read'
+    }
+
+    It 'has no answer for a group that was not found or could not be read, and keeps a member that was seen' {
+        $by = & $script:GroupRun $script:OneAdmin @{ 'Domain Admins' = 'failed'; 'Schema Admins' = 'absent'; 'Backup Operators' = 'failed' }
+        foreach ($id in 'HY-010', 'HY-011', 'HY-012') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+        $by['HY-011'].reason | Should -Match 'Schema Admins'
+        $by = & $script:GroupRun @(@{ Group = 'Enterprise Admins'; SamAccountName = 'adm-bob'; ObjectClass = 'user' }) @{ 'Schema Admins' = 'failed' }
+        $by['HY-011'].status | Should -Be 'fail'
+        $by['HY-011'].reason | Should -Match 'Schema Admins'
+    }
+}

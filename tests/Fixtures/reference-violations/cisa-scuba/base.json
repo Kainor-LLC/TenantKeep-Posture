@@ -173,55 +173,6 @@
       }
     },
     {
-      "for": "MS.AAD.3.9v1",
-      "file": "evidence/policies.json",
-      "append": {
-        "id": "p-104",
-        "displayName": "CA-104-Users-Block device code flow",
-        "state": "enabled",
-        "createdDateTime": "2026-06-01T09:00:00Z",
-        "modifiedDateTime": "2026-06-01T09:00:00Z",
-        "conditions": {
-          "authenticationFlows": {
-            "transferMethods": "deviceCodeFlow"
-          },
-          "users": {
-            "includeUsers": [
-              "All"
-            ],
-            "excludeUsers": [],
-            "includeGroups": [],
-            "excludeGroups": [],
-            "includeRoles": [],
-            "excludeRoles": []
-          },
-          "applications": {
-            "includeApplications": [
-              "All"
-            ],
-            "excludeApplications": [],
-            "includeUserActions": []
-          },
-          "clientAppTypes": [
-            "all"
-          ],
-          "platforms": null,
-          "locations": null,
-          "signInRiskLevels": [],
-          "userRiskLevels": []
-        },
-        "grantControls": {
-          "operator": "OR",
-          "builtInControls": [
-            "block"
-          ],
-          "customAuthenticationFactors": [],
-          "termsOfUse": []
-        },
-        "sessionControls": null
-      }
-    },
-    {
       "for": "MS.AAD.3.8v1",
       "file": "evidence/policies.json",
       "path": [
@@ -885,6 +836,47 @@
         },
         "servicePlans": []
       }
+    },
+    {
+      "for": "MS.AAD.1.1v1",
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-003"
+        },
+        "conditions",
+        "users",
+        "excludeGroups"
+      ],
+      "set": []
+    },
+    {
+      "for": "MS.AAD.3.7v1",
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-005"
+        },
+        "conditions",
+        "users",
+        "excludeGroups"
+      ],
+      "set": []
+    },
+    {
+      "for": "MS.AAD.3.7v1",
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-005"
+        },
+        "grantControls",
+        "builtInControls"
+      ],
+      "set": [
+        "compliantDevice",
+        "domainJoinedDevice"
+      ]
     }
   ]
 }

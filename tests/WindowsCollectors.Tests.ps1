@@ -360,3 +360,44 @@ Describe 'A site list whose labels were not read' {
         $by['PV-004'].status | Should -Be 'notEvaluated'
     }
 }
+
+Describe 'The AD collector finds the privileged groups by SID' {
+    BeforeAll {
+        # The step lifted out of the script and run against a made-up German domain, as it would be on the jump box.
+        $step = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-Step' -and $n.CommandElements[1].Extent.Text -eq "'Privileged groups'" }, $true))[0]
+        $script:GroupStep = $step.CommandElements[2].ScriptBlock.EndBlock.Extent.Text
+        $script:RunGroups = {
+            $saved = @{}
+            $srv = @{}; $domain = [pscustomobject]@{ DomainSID = 'S-1-5-21-1-2-3' }; $errorsPath = Join-Path $script:Root "errors-$([guid]::NewGuid().ToString('n')).txt"
+            $null = $srv, $domain, $errorsPath
+            function Save-Evidence { param([string] $Name, [Parameter(ValueFromPipeline)] $InputObject, [switch] $Csv, [switch] $Single) begin { $l = [System.Collections.Generic.List[object]]::new() } process { if ($null -ne $InputObject) { $l.Add($InputObject) } } end { $null = $Csv, $Single; $saved[$Name] = $l.ToArray() } }
+            function Get-ADGroup {
+                param([string] $Identity, [string] $LDAPFilter)
+                if ($Identity) { throw "Cannot find an object with identity: '$Identity'" }
+                $names = @{ 'S-1-5-21-1-2-3-512' = 'Domaenen-Admins'; 'S-1-5-21-1-2-3-518' = 'Schema-Admins'; 'S-1-5-21-1-2-3-520' = 'Richtlinien-Ersteller-Besitzer'; 'S-1-5-32-544' = 'Administratoren'; 'S-1-5-32-548' = 'Konten-Operatoren'; 'S-1-5-32-549' = 'Server-Operatoren'; 'S-1-5-32-550' = 'Druck-Operatoren'; 'S-1-5-32-551' = 'Sicherungs-Operatoren' }
+                foreach ($s in $names.Keys) { if ($LDAPFilter -like "*objectSid=$s))") { [pscustomobject]@{ Name = $names[$s]; DistinguishedName = "CN=$($names[$s])" } } }
+            }
+            function Get-ADGroupMember {
+                param([string] $Identity, [switch] $Recursive)
+                $null = $Recursive
+                if ($Identity -eq 'CN=Server-Operatoren') { throw 'The server was unable to process the request' }
+                if ($Identity -eq 'CN=Domaenen-Admins') { [pscustomobject]@{ Name = 'A'; SamAccountName = 'adm-a'; objectClass = 'user'; DistinguishedName = 'CN=A' } }
+                elseif ($Identity -notlike 'CN=*') { throw "Cannot find an object with identity: '$Identity'" }
+            }
+            . ([scriptblock]::Create($script:GroupStep))
+            $saved
+        }
+    }
+
+    It 'lists the members of a translated group under its English name, and says how each group was read' {
+        $saved = & $script:RunGroups
+        @($saved['ad-03-privileged-groups'] | ForEach-Object { "$($_.Group): $($_.SamAccountName)" }) | Should -Be @('Domain Admins: adm-a')
+        $state = @{}; foreach ($x in $saved['ad-03-privileged-groups-summary']) { $state[$x.Group] = $x.State }
+        $state.Count | Should -Be 10
+        $state['Domain Admins'] | Should -Be 'read'
+        $state['Schema Admins'] | Should -Be 'read'
+        $state['Enterprise Admins'] | Should -Be 'absent' -Because 'a child domain does not have it'
+        $state['DnsAdmins'] | Should -Be 'absent'
+        $state['Server Operators'] | Should -Be 'failed'
+    }
+}

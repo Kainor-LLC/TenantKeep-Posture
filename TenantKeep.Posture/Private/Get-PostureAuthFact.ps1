@@ -284,6 +284,13 @@ function Get-PostureAuthFact {
     if ($null -eq $summary) { foreach ($id in 'AU-006', 'AU-007') { $notEvaluated[$id] = '05-auth-registration-summary.json was not collected (needs AuditLog.Read.All and UserAuthenticationMethod.Read.All).' } }
     else {
         $facts.mfaRegisteredPct = Get-PostureNumber $summary 'MfaRegisteredPct'
+        # A summary from before 0.4.1 rounded the share to the nearest tenth, so in a tenant of 2,000 members or more a
+        # 100 can hide people without MFA. It carries no count of who is registered; one that does was rounded down.
+        $mfaMembers = Get-PostureNumber $summary 'TotalMembers'
+        if ($facts.mfaRegisteredPct -eq 100 -and $mfaMembers -ge 2000 -and -not (Test-PostureRowValue $summary 'MfaRegistered')) {
+            $facts.mfaRegisteredPct = $null
+            $notEvaluated['AU-006'] = "05-auth-registration-summary.json was collected before TenantKeep stopped rounding the share up, so 100 per cent of $mfaMembers members may leave out a few. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+        }
         $facts.passwordlessCapablePct = Get-PostureNumber $summary 'PasswordlessCapablePct'
         $facts.ssprRegisteredPct = Get-PostureNumber $summary 'SsprRegisteredPct'
         $facts.totalMembers = Get-PostureNumber $summary 'TotalMembers'
@@ -320,15 +327,31 @@ function Get-PostureAuthFact {
         # read in part (its step wrote it and then failed) leaves out whoever was not read.
         $roleFiles = '04-role-assignments-active', '04-role-assignments-pim-eligible', '04-role-holders', '04-role-holders-summary'
         $rolePart = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -in $roleFiles } | ForEach-Object { "$([string]$_.name).json" })
+        # An administrator the report has no row for, such as a new account (the report runs up to 36 hours behind,
+        # howto-authentication-methods-activity, updated 2026-11-17), is not known to have a method. The report lists no
+        # disabled account (same page), so one known to be off is left out by name.
+        $rowUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@($reg | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'UserPrincipalName') }), [System.StringComparer]::OrdinalIgnoreCase)
+        $off = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $adminUsers = Get-PostureAdminRow -Folder $Evidence -List Users
+        foreach ($u in @($adminUsers | Where-Object { $_ -and (Get-PostureValue $_ 'AccountEnabled') -eq $false })) { $null = $off.Add([string](Get-PostureValue $u 'UserPrincipalName')) }
+        foreach ($person in $holders.people.get_Values()) { if ($person.enabled -eq $false) { $null = $off.Add([string]$person.upn) } }
+        $rowless = @($adminUpns | Where-Object { $_ -and -not $rowUpns.Contains($_) } | Sort-Object)
+        $rowlessOff = @($rowless | Where-Object { $off.Contains($_) }); $rowless = @($rowless | Where-Object { -not $off.Contains($_) })
+        $some = { param([string[]] $List) "$(@($List | Select-Object -First 5) -join ', ')$(if ($List.Count -gt 5) { " and $($List.Count - 5) more" })" }
         $gap = @(
             $gap
+            $(if ($rowless.Count -gt 0) { "$($rowless.Count) administrator(s) have no row in the registration report ($(& $some $rowless))" })
+            # Without the role files the gap below says so already.
+            $(if ($holders.available) { Get-PostureEligibleGap -Evidence $Evidence -OrgProfile $OrgProfile })
             $(if (-not $holders.available) { 'the role assignments were not collected (04-role-assignments-active.json, 04-role-holders.json), so only the administrators Graph flags in the registration report are known' })
             $(if ($rolePart.Count -gt 0) { "$($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part" })
         ) | Where-Object { $_ }
         $gap = $(if (@($gap).Count -gt 0) { @($gap) -join '; ' } else { $null })
         if ($regUnknown -gt 0) { $gap = @(@($gap) + @("$regUnknown administrator row(s) of the registration report do not say who they are or what is registered") | Where-Object { $_ }) -join '; ' }
+        $offNote = $(if ($rowlessOff.Count -gt 0) { "Left out as disabled, which the registration report does not list: $(& $some $rowlessOff)." })
         if ($gap -and $without.Count -gt 0) { $notes['AU-008'] = "Judged on the $($adminUpns.Count) administrators that were read; $gap." }
         elseif ($gap) { $notEvaluated['AU-008'] = "No administrator without a phishing-resistant method among the $($adminUpns.Count) that were read, but $gap. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        if ($offNote -and -not $notEvaluated.Contains('AU-008')) { $notes['AU-008'] = (@([string]$notes['AU-008'], $offNote) | Where-Object { $_ }) -join ' ' }
     }
 
     $perUser = & $load '05-per-user-mfa-summary'
@@ -341,14 +364,22 @@ function Get-PostureAuthFact {
         $facts.perUserMfaEnforced = Get-PostureNumber $perUser 'Enforced'
         $facts.perUserMfaEnabled = Get-PostureNumber $perUser 'Enabled'
         $facts.perUserMfaReadErrors = Get-PostureNumber $perUser 'Errors'
+        # A read that failed is an account whose state is unknown: one found on per-user MFA is a finding all the same,
+        # none found is no answer.
+        if ($facts.perUserMfaReadErrors -gt 0) {
+            $failed = "$($facts.perUserMfaReadErrors) of the $(& $v $perUser 'Users') per-user MFA reads failed ($(& $v $perUser 'FirstError'))"
+            if (($facts.perUserMfaEnforced + $facts.perUserMfaEnabled) -gt 0) { $notes['AU-009'] = "Judged on the accounts that were read; $failed." }
+            elseif ($null -ne $facts.perUserMfaEnforced -and $null -ne $facts.perUserMfaEnabled) { $notEvaluated['AU-009'] = "No account on per-user MFA among those that were read, but $failed. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        }
         # Above 5,000 members the read is a sample: every administrator and 1,000 members at random. The answer
         # says so, either way.
         if ([string](& $v $perUser 'Mode') -eq 'sample') {
             $read = [int](& $v $perUser 'Users'); $all = [int](& $v $perUser 'Members'); $with = $facts.perUserMfaEnforced + $facts.perUserMfaEnabled
             $admins = & $v $perUser 'SampledAdmins'
             $who = $(if ($null -ne $admins) { "every administrator ($([int]$admins)) and $([int](& $v $perUser 'SampledMembers')) other members at random" } else { 'every administrator and 1,000 other members at random' })
-            $notes['AU-009'] = $(if ($with -gt 0) { "$with of the $read accounts sampled have per-user MFA; the tenant has $all members, and the sample is $who. Collect with -FullPerUserMfa to list every account." }
+            $sampleNote = $(if ($with -gt 0) { "$with of the $read accounts sampled have per-user MFA; the tenant has $all members, and the sample is $who. Collect with -FullPerUserMfa to list every account." }
                 else { "None of the $read accounts sampled has per-user MFA; the tenant has $all members, and the sample is $who. With none in 1,000 the rate is under 0.3 percent (95 percent confidence)." })
+            $notes['AU-009'] = (@([string]$notes['AU-009'], $sampleNote) | Where-Object { $_ }) -join ' '
         }
         # The accounts behind those counts, a row at a time: the first 500 are kept for the report.
         $perUserList = [System.Collections.Generic.List[object]]::new(); $perUserCount = @{ n = 0 }

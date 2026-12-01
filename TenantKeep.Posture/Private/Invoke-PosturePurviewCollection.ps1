@@ -4,7 +4,7 @@ function Invoke-PosturePurviewCollection {
     .SYNOPSIS
         The A.2 Purview collector through Security and Compliance PowerShell: sensitivity labels and policies,
         auto-labeling, DLP policies and rules, retention policies, rules and labels, insider risk, communication
-        compliance, information barriers, audit retention policies, eDiscovery cases, alert policies, role groups.
+        compliance policies and rules, information barriers, audit retention policies, eDiscovery cases, alert policies, role groups.
     .DESCRIPTION
         Needs a Connect-IPPSSession session (ExchangeOnlineManagement 3.x; Compliance Administrator, or Global Reader
         for most reads, verify). Never connects. Purview and Exchange share cmdlet names such as Get-RoleGroup, so run
@@ -29,14 +29,17 @@ function Invoke-PosturePurviewCollection {
         ('Label policies', 'Get-LabelPolicy', @{}, 'pv-01-label-policies', $false, @('Name', 'Enabled', 'Mode', 'Type', 'Labels', 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'ModernGroupLocation', 'Settings', 'WhenChanged')),
         ('Auto-labeling policies', 'Get-AutoSensitivityLabelPolicy', @{}, 'pv-01-autolabel-policies', $false, @('Name', 'Enabled', 'Mode', 'ApplySensitivityLabel', 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'WhenChanged')),
         ('DLP policies', 'Get-DlpCompliancePolicy', @{}, 'pv-02-dlp-policies', $true, @('Name', 'Enabled', 'Mode', 'Priority', 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation', 'Locations', 'EnforcementPlanes', 'WhenCreated', 'WhenChanged')),
-        # What a rule looks for comes in the same response: SensitiveInformationTypes, by name and id (PV-014).
+        # What a rule looks for comes in the same response: SensitiveInformationTypes, by name and id (PV-014), and
+        # whether it looks at the insider risk level of the person (PV-024).
         # The CSV beside it is for people, so the list of types goes in as one line of text ($csvCells above).
-        ('DLP rules', 'Get-DlpComplianceRule', @{}, 'pv-02-dlp-rules', $true, @('Name', 'ParentPolicyName', 'Disabled', 'Priority', 'ReportSeverityLevel', 'BlockAccess', 'BlockAccessScope', 'NotifyUser', 'Mode', 'IsAdvancedRule'), { param($Object, $Row) $Row['SensitiveInformationTypes'] = ConvertTo-PostureDlpSensitiveType -Rule $Object }),
+        ('DLP rules', 'Get-DlpComplianceRule', @{}, 'pv-02-dlp-rules', $true, @('Name', 'ParentPolicyName', 'Disabled', 'Priority', 'ReportSeverityLevel', 'BlockAccess', 'BlockAccessScope', 'NotifyUser', 'Mode', 'IsAdvancedRule'), { param($Object, $Row) $Row['SensitiveInformationTypes'] = ConvertTo-PostureDlpSensitiveType -Rule $Object; $Row['UsesInsiderRiskLevel'] = Test-PostureDlpInsiderRisk -Rule $Object }),
         ('Retention policies', 'Get-RetentionCompliancePolicy', @{ DistributionDetail = $true }, 'pv-03-retention-policies', $false, @('Name', 'Enabled', 'Mode', 'Workload', 'DistributionStatus', 'RestrictiveRetention', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsChatLocation', 'TeamsChannelLocation', 'WhenChanged')),
         ('Retention rules', 'Get-RetentionComplianceRule', @{}, 'pv-03-retention-rules', $true, @('Name', 'Policy', 'RetentionDuration', 'RetentionComplianceAction', 'ExpirationDateOption', 'Disabled')),
         ('Retention labels', 'Get-ComplianceTag', @{}, 'pv-03-retention-labels', $true, @('Name', 'RetentionAction', 'RetentionDuration', 'RetentionType', 'IsRecordLabel', 'IsRegulatoryRecord')),
-        ('Insider Risk policies', 'Get-InsiderRiskPolicy', @{}, 'pv-04-insider-risk-policies', $false, @('Name', 'Enabled', 'InsiderRiskScenario', 'WhenChanged')),
-        ('Communication Compliance', 'Get-SupervisoryReviewPolicyV2', @{}, 'pv-04-communication-compliance', $false, @('Name', 'Enabled', 'WhenChanged')),
+        ('Insider Risk policies', 'Get-InsiderRiskPolicy', @{}, 'pv-04-insider-risk-policies', $false, @('Name', 'Enabled', 'InsiderRiskScenario', 'OptInDrpForDlp', 'WhenChanged')),
+        ('Communication Compliance', 'Get-SupervisoryReviewPolicyV2', @{}, 'pv-04-communication-compliance', $false, @('Name', 'Enabled', 'Guid', 'WhenChanged'), { param($Object, $Row) $Row['HasReviewMailbox'] = Get-PostureReturnedValue $Object 'ReviewMailbox' -Then { param($v) [bool]@(@($v) | Where-Object { $_ }).Count } }),
+        # A rule's XML holds its conditions, words people are searched for among them. Only whether it reads Copilot is kept.
+        ('Communication Compliance rules', 'Get-SupervisoryReviewRule', @{ IncludeRuleXml = $true }, 'pv-04-communication-compliance-rules', $false, @('Name', 'Policy'), { param($Object, $Row) $Row['ReadsCopilot'] = Test-PostureReviewRuleCopilot -Rule $Object }),
         ('Information barriers', 'Get-InformationBarrierPolicy', @{}, 'pv-04-information-barriers', $false, @('Name', 'State', 'AssignedSegment', 'SegmentsBlocked', 'SegmentsAllowed')),
         ('Audit retention policies', 'Get-UnifiedAuditLogRetentionPolicy', @{}, 'pv-05-audit-retention-policies', $false, @('Name', 'Priority', 'RetentionDuration', 'RecordTypes', 'UserIds')),
         ('eDiscovery cases', 'Get-ComplianceCase', @{}, 'pv-06-ediscovery-cases', $true, @('Name', 'Status', 'CaseType', 'CreatedDateTime')),
@@ -125,6 +128,87 @@ function ConvertTo-PostureDlpSensitiveType {
         & $walk $tree
     }
     return , $types.ToArray()
+}
+
+function Test-PostureDlpInsiderRisk {
+    <#
+    .SYNOPSIS
+        Whether a DLP rule, from a Get-DlpComplianceRule object, applies by the insider risk level Adaptive Protection
+        gave the person: true, false, or the not-returned marker when the object does not say.
+    .DESCRIPTION
+        New-DlpComplianceRule takes the levels in SharedByIRMUserRisk (Microsoft's page, read 2026-12-01); a rule made in
+        the advanced editor carries them in AdvancedRule as a condition of that name (as Microsoft's Zero Trust
+        Assessment 3.1.0 looks for it; verify both on a live tenant). Under a Not condition it is an exception, not a
+        condition. A rule keeps its conditions in one of the two, so "no" needs the one this rule uses.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter(Mandatory)] [object] $Rule)
+
+    $ErrorActionPreference = 'Stop'
+    $plain = Get-PostureReturnedValue $Rule 'SharedByIRMUserRisk'
+    $plainSaid = -not (Test-PostureNotReturned $plain)
+    if ($plainSaid -and @(@($plain) | Where-Object { $_ }).Count -gt 0) { return $true }
+    $advanced = Get-PostureReturnedValue $Rule 'AdvancedRule'
+    $advancedSaid = -not (Test-PostureNotReturned $advanced)
+    $text = $(if ($advancedSaid) { [string]$advanced } else { '' })
+    if (-not $text.Trim()) {
+        if ($plainSaid -and ($advancedSaid -or (Get-PostureValue $Rule 'IsAdvancedRule') -eq $false)) { return $false }
+        return $script:PostureNotReturned
+    }
+    try { $tree = ConvertFrom-Json -InputObject $text -AsHashtable -Depth 64 }
+    catch { Write-Verbose "AdvancedRule is not JSON: $($_.Exception.Message)"; return $script:PostureNotReturned }
+    $todo = [System.Collections.Generic.Stack[object]]::new()
+    $todo.Push($tree)
+    while ($todo.Count -gt 0) {
+        $node = $todo.Pop()
+        if ($node -is [System.Collections.IDictionary]) {
+            # Microsoft's casing of the keys is not relied on (verify it on a live tenant).
+            $named = @{}
+            foreach ($k in @($node.get_Keys())) { $named[([string]$k).ToLowerInvariant()] = $node[$k] }
+            if ([string]$named['operator'] -ieq 'Not') { continue }
+            if ([string]$named['conditionname'] -ieq 'SharedByIRMUserRisk') { return $true }
+            foreach ($child in @($named.get_Values())) { if ($null -ne $child) { $todo.Push($child) } }
+        }
+        elseif ($node -is [System.Collections.IEnumerable] -and $node -isnot [string]) { foreach ($child in $node) { if ($null -ne $child) { $todo.Push($child) } } }
+    }
+    return $false
+}
+
+function Test-PostureReviewRuleCopilot {
+    <#
+    .SYNOPSIS
+        Whether a communication compliance rule, from a Get-SupervisoryReviewRule -IncludeRuleXml object, reads
+        Microsoft Copilot interactions: true, false, or the not-returned marker when the object does not say.
+    .DESCRIPTION
+        As Microsoft's Zero Trust Assessment 3.1.0 (35039) reads it: RuleXml is one or more rule elements, and a value
+        element whose own text (#text: not a child element's, nor a CDATA section) is JSON lists what the rule reads in
+        Workloads, in any casing, Copilot among them (verify on a live tenant). A value that is not JSON is passed over,
+        as it is there.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter(Mandatory)] [object] $Rule)
+
+    $ErrorActionPreference = 'Stop'
+    $text = Get-PostureReturnedValue $Rule 'RuleXml'
+    if (Test-PostureNotReturned $text) { return $script:PostureNotReturned }
+    if ([string]::IsNullOrWhiteSpace([string]$text)) { return $false }
+    $doc = [System.Xml.XmlDocument]::new()
+    $doc.XmlResolver = $null
+    try { $doc.LoadXml("<root>$text</root>") }
+    catch { Write-Verbose "RuleXml is not XML: $($_.Exception.Message)"; return $script:PostureNotReturned }
+    foreach ($element in $doc.GetElementsByTagName('value')) {
+        $json = (@($element.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Text } | ForEach-Object { $_.Value }) -join '').Trim()
+        if ($json -notmatch '^[\{\[]') { continue }
+        try { $data = ConvertFrom-Json -InputObject $json -AsHashtable -Depth 64 }
+        catch { Write-Verbose "A value of the rule is not JSON: $($_.Exception.Message)"; continue }
+        foreach ($entry in @($data)) {
+            if ($entry -isnot [System.Collections.IDictionary]) { continue }
+            foreach ($k in @($entry.get_Keys())) { if ([string]$k -ieq 'Workloads' -and @($entry[$k]) -contains 'Copilot') { return $true } }
+        }
+    }
+    return $false
 }
 
 function ConvertTo-PostureDlpTypeText {

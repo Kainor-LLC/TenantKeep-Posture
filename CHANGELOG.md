@@ -1113,6 +1113,201 @@ work landed on main.
 - ID-080 has no answer, unless another application fails it, where a privileged role is held for good by a kind of
   principal the run does not know, or one whose kind is empty (2026-11-30). Such a row was passed over, so the check
   could pass on it.
+- Azure, Active Directory and Private Access checks read what they say they read (2026-11-30). Trusts are judged by
+  their attributes: a forest trust as it is made passes HY-027 and one set to let SID history through fails, where it
+  was the other way round. The privileged groups are looked up by SID, so a translated or renamed group no longer
+  looks empty (HY-010 to HY-012). Delete locks come from Resource Manager, as Resource Graph lists none (AZ-007), and
+  so do the role assignments above the subscriptions (AZ-011 to AZ-015), without which nothing found is no answer. A
+  trust of a kind the version does not know has no answer, and neither does AZ-007 where every vault is in a
+  subscription that is not enabled. A setting a storage account, a vault or a SQL server never made reads as Azure's
+  documented default (AZ-019 to AZ-021), and one subscription that refuses the SQL server read costs its own servers
+  only. A NAT gateway's public IP is not unused (AZ-010), every rule of a network security group is read and `::/0`
+  counts as the internet (AZ-024), and a partner's group is not called deleted (AZ-015). Conditional Access counts for
+  Azure management (AZ-022) and Private Access (NET-021, NET-025) only when the policy asks everyone at every sign-in;
+  MFA or a managed device, Microsoft's own template, counts where MFA is asked, and anything weaker does not. A policy
+  for nobody does not count, an authentication strength that does not say what it satisfies is no answer, and
+  neither is a policy that picks its applications by a filter on attributes, which are not read. Maester's MT.1056 and
+  MT.1188 are planned and a Secure Score action is no longer filed under AZ-022, as no check holds them, which takes
+  Maester coverage from 257 to 255 of 617. Two new reads, role assignments and locks for each subscription, and one for SQL servers,
+  all covered by Reader (verify live).
+- Mail checks no longer ask a tenant for settings it should not have, and no longer pass ones they should not
+  (2026-11-30). EM-011 and EM-021 took every partner connector for a mail gateway: a tenant with its MX at Microsoft
+  365 and a connector that requires TLS from its bank was told to turn on Enhanced Filtering there and to trust an ARC
+  sealer, both of which do harm. They now ask only where an MX record points to another mail system, EM-011 of the
+  connector that takes mail for every sender, with Enhanced Filtering on for everyone and not as a test. An MX host in
+  a sovereign Microsoft cloud (GCC High, DoD or 21Vianet) counts as Microsoft 365 there and in EM-026, and the
+  appendix calls it and `mx.microsoft` Exchange Online Protection. EM-010 accepts a sender address range or Exchange's
+  own Authentication-Results header as a scope, and no header a sender can write. EM-007 counts notifications on the
+  quarantine policies in use, EM-020 only campaigns that ran, and EM-026 no longer takes a connector for
+  `*.partner.example` as one for every sender. Two Secure Score actions moved from EM-004 to EM-036, which reads the
+  action. The connector's test mode and the header conditions of mail flow rules are new in the collection.
+  ORCA.118.2, ORCA.233, ORCA.233.1 and MT.1043 are planned again: what the checks ask is what Microsoft documents,
+  which is not what those tests ask.
+- Defender Antivirus checks judge every assigned policy (2026-11-30). EP-005, EP-007, EP-026 to EP-029 and EP-031 were
+  met by one policy, so a pilot policy with everything on hid another that turned real-time protection off for the
+  rest. One assigned Windows policy that turns a setting off, or sets it lower than the check asks, now fails it and
+  is named. A policy that leaves the setting out turns nothing off and does not. Maester fails that too, so the 19
+  tests concerned (MT.1148 to MT.1154, MT.1156, MT.1158, MT.1160 to MT.1168 and MT.1171) are planned again.
+- Device checks read the setting they name (2026-11-30). DEV-009 judges the platform restriction that governs
+  everyone, by priority and by whom it is assigned to, where an iOS restriction for one group passed it, and DEV-016
+  asks for the Android work profile as well as device administrator; a platform blocked altogether counts as closed,
+  and two restrictions of the same priority that disagree are no answer. DEV-015 reads Defender's own risk level on
+  macOS, iOS and Android, not the mobile threat defence partner's, and accepts Clear and Low alone. DEV-012 asks for
+  Defender's own connector, enabled and heard from within a week; DEV-008 also for VPP tokens that sync. DEV-002 no
+  longer passes on an Intune cleanup rule, which removes nothing from Entra. EP-012 finds the tenant-wide Windows
+  Hello setting, which it looked for under a wrong type name (the test fixture had the same name). EP-004 accepts the
+  strongest action after use. MT.1097, MT.1098 and MT.1216 are planned again, which with the others takes Maester
+  coverage from 255 to 229 of 617.
+- Missing devices and platforms are no answer (2026-11-30). EP-018 is split: it judges iOS, and the new EP-046
+  Android, each where the profile names the platform, which takes the catalog from 529 to 530 checks; with no platform
+  named these two, EP-039 and EP-040 have no answer, where they passed. EP-020, EP-021 and EP-024 have none where no
+  device is onboarded, reports an antivirus mode or was assessed. EP-020 no longer promises devices silent for more
+  than seven days, which the list it reads does not hold.
+- ID-080 knows an agent's user account, which is a user account and ID-051's to judge, so it no longer leaves the
+  check without an answer (2026-12-01).
+- The Conditional Access checks count a policy only for whom, what and when it applies to (2026-11-30). A policy on
+  risk, one platform or one location, or one that left out guests or Exchange Online, passed "MFA required for all
+  users" (CA-002, CA-032); it no longer does. Policies that share out the device platforms or the client apps count
+  together, with a block on the rest, and what they leave open is named. A block that leaves out any location, the
+  trusted networks included, is not counted there, nor by CA-001, CA-018 or CA-021; CA-016 still counts one, as
+  Microsoft's page allows device code from a specific network location. The Directory Synchronization Accounts role,
+  which Microsoft's template leaves out, is no longer an exclusion too many. CA-003 holds administrators to the same.
+  CA-004 asks both risk policies for all users, all resources, the high level and one risk each, and counts Require
+  risk remediation, which Microsoft now recommends. CA-005, and CA-017 under CISA, no longer count a device offered
+  beside MFA. CA-009 asks its two session controls of every administrator role, on all resources, within a day. CA-001,
+  CA-016, CA-018, CA-021, CA-022, CA-025 and CA-029 no longer count a policy for a pilot, one app, some guests or some
+  clients. UX-007 no longer fails the policy for unmanaged devices that CA-022 asks for. A Conditional Access block
+  closes a command-line tool only when it applies to every sign-in (ID-023, EM-025). The CISA SCuBA baseline lets only
+  the break-glass accounts out of the policies it judges (`policyExclusions`), and takes a group for theirs only when
+  it has ten members at most. Five Maester tests that these checks do not hold are planned again (MT.1012, MT.1013,
+  MT.1018, MT.1186, MT.1191), so Maester coverage goes from 229 to 224 of 617, and five that they do hold got a violation
+  fixture. CISA's MS.AAD.3.9 is planned too, 100 to 99 of 109: ScubaGear fails a policy that blocks device code flow
+  together with authentication transfer. No new permission and no new read.
+- Emergency accounts are held to Microsoft's current guidance (2026-11-30): its page on them, dated 2026-06-04. ID-005
+  passed on one account and advised a long password stored offline. It now asks for two or more, cloud-only and
+  enabled, each a permanent Global Administrator with a passkey or certificate registered: MFA is mandatory for
+  Microsoft's admin portals, so a password alone locks the account out. What the run did not read, such as the
+  registered methods without Entra ID P1, is no answer. CA-012 asks for the accounts to be left out of every enabled
+  policy that blocks or restricts sign-in and applies to them, not only the blocks, and for each account the profile
+  names; where it is not known whether a group or role holds them, there is no answer. An account left out through a
+  group counts when the snapshot shows the group holds it: a group of those accounts alone is known by the hash of its
+  members, so nothing new is read or stored. CA-003 and CA-012 no longer advise a policy of their own for these
+  accounts, and CA-034 no longer asks for one. CA-038 takes such a group for a break-glass group too.
+- ID-006, ID-008, GV-001 and GV-006 read a setup as it is (2026-11-30). ID-008 failed a tenant that had turned user
+  consent off the way Microsoft's page says to, because the list still held the consent policies for resources people
+  own; it now reads the entries about people's own consent. A wider policy beside the low-impact one fails, and so, as
+  before, does letting Microsoft manage the setting, which allows consent to unverified publishers within Microsoft's
+  list. ID-006 failed a role that asks for a Conditional Access authentication context, which Microsoft recommends over
+  plain MFA on activation; the collection reads the rule, and the policies say what the context asks. A policy that is
+  off or report-only leaves the activation without MFA and fails; one that is not for all users, or leaves out more
+  than the break-glass accounts, is no answer, as who is eligible is not matched to it. GV-001 takes a non-interactive
+  sign-in for use, but not an attempt that failed, where the run holds the last successful sign-ins, and GV-006 leaves
+  out a group that is only eligible for a role.
+- Identity, authentication and governance checks that passed what they had not seen, or too little (2026-11-30). ID-007
+  counts a service principal that holds Global Administrator through a group. ID-011 reads the application permissions
+  on Exchange Online and SharePoint Online, which a new read under Application.Read.All collects
+  (`10-exchange-sharepoint-app-permissions`), each judged by that API's own names, and its title says it fails on any.
+  Graph's Sites.Manage.All joins its list, beside SharePoint's, and Exchange.ManageAsApp, which opens nothing without a
+  role beside it, is off it. ID-017 has no answer on a root domain whose password period was never set, which it passed
+  and Microsoft's page gives 90 days (verify what Graph sends). ID-051 counts every role Entra marks privileged. AU-006's share is rounded
+  down, so 9,996 of 10,000 is not 100. GV-001 counts the accounts that never signed in, and the share is of the enabled
+  members. GV-006 judges each group that gives people a role, not one of many. And no answer in place of a pass:
+  AU-008, ID-051, ID-059 and ID-062 where who is eligible for a role was not read, AU-008 where an administrator has no
+  row in the registration report, and AU-009 where some of its reads failed.
+- Seven Maester tests go back to planned, each with a note saying what the check filed under it does not judge
+  (2026-11-30): MT.1081 (ID-003), MT.1204 (ID-047), MT.1223 (ID-052), MT.1210 (ID-051), EIDSCA.AP09 and EIDSCA.CP03
+  (ID-035), and EIDSCA.CP04 (ID-009). Maester coverage goes from 224 to 217 of 617.
+- A chart draws what nobody read as not read (2026-11-30). A number the evidence did not carry was drawn as 0, and
+  several unknowns took the colour of an answer: every guest read as never signed in where sign-in activity was not
+  collected, a DNS lookup that failed showed as a missing SPF, DMARC or MTA-STS record and counted as a gap, a krbtgt
+  age nobody read showed as 0 days in green, and a device that does not report its disk, its antivirus mode or its
+  state was red. Each is now grey and dashed or hatched, says so in words, and is left out of the total, which says
+  that too. Ages count from the collection, so a report built a month later says the same. The compliance figure is
+  one number everywhere, over the devices with a known state. The limits on the key ages are the ones HY-014 and
+  HY-028 judged by. The Privileged Roles card counts privileged roles only, and the inventory's role table says which
+  are. The sharing headline and the External Exposure view are filled from the sites that were read. Sensitivity
+  labels and subscriptions are named where a tenant has more than one (they showed as ids), and a copy made to share
+  hides both. A Global Secure Access profile that does not say its state leaves NET-001 to NET-003 without an answer,
+  the users moved from AD to Entra are written by the collector, which counted them and dropped the count (collect
+  Entra again), and a vulnerability query that returned nothing is not a count of 0. Charts keep their colours on
+  paper, with their numbers in words, and a dark screen prints as the light page. Device Ownership, DLP Policies by
+  Mode and the second copies of four charts on Overview and Domains are gone. Sign-ins Through Conditional Access is
+  now on Domains alone, so Executive Mode, which shows no domain charts, no longer has it.
+- Collaboration answers the contradiction audit corrected (2026-12-01, catalog 2026.12.0). CL-004, CL-006 and CL-026
+  pass a tenant with sharing outside the organisation off, which they failed for a domain list, a guest expiry and a
+  limit on resharing it has no use for. CL-010 has no answer where the organisation has an allow list and an external
+  access policy lets in other domains for whoever it is assigned to, which is not read; nor where the policies were
+  not collected. CL-013 is titled for what it judges, anonymous participants and uninvited outsiders, says that guests
+  skip the lobby under Microsoft's default, and passes trusted organisations skipping it, as in Microsoft's baseline
+  for meetings, only where external access is off or an allow list (no answer where that is not known). It no longer
+  counts as Secure Score's meeting_autoadmitusers_v1 and meeting_restrictanonymousjoin_v1 or Maester's MT.1045 and
+  MT.1046, which ask for more; the two Maester tests are planned. CL-019 needs Entra ID P1, as the setting does.
+  CL-028 says live events were retired on June 30, 2026.
+- HY-020 has no answer, where it failed, when too few computers keep their Windows LAPS password in Active Directory
+  and Entra ID takes LAPS passwords too, since the check's own advice, Intune, can keep them there (2026-12-01). It
+  still fails where Entra ID takes none. Maester's AD-SCH-05, which asks for the schema of the LAPS Microsoft has
+  replaced, goes back to planned; with MT.1045 and MT.1046, Maester coverage goes from 217 to 214 of 617.
+- Copilot and operations checks say and judge the same thing (2026-12-01, catalog 2026.12.0). CP-003 and CP-017 date
+  the oversharing baseline by the Report Date inside the site permissions report of the SharePoint sites, where any
+  CSV, XLSX or JSON file copied in that day passed; a date that can be read two ways, or lies ahead, is no answer.
+  CP-008, which never had an answer, passes for 90 days from a date recorded with `Set-PostureAttestation -Key
+  restrictedDiscoveryReviewedUtc`. OP-001 is titled for the profile answer it reads, and OP-007 for the service it
+  looks for; HY-004 and OP-007 say that one missing service fails both. The expiry calendar (OP-006) dates an
+  application by the next of its credentials to end, which the Entra collector now writes (`NextExpiry`,
+  `LatestExpiry`), where a secret that lapsed years ago beside a valid one was an outage to come.
+- The HIPAA and NIST 800-171 baselines no longer promise severity lifts they did not make, nor does the profile's
+  question on frameworks, which says where the crosswalk comes from (2026-12-01). Neither framework ranks what it asks
+  for. Each CMMC practice has one id, the Level 2 one: the 44 checks filed as L1 are filed as L2, CP.L2-3.8.9, which
+  does not exist, is MP.L2-3.8.9 (AZ-007, OP-002), and the AD Recycle Bin (HY-023) is under incident response,
+  IR.L2-3.6.1. The crosswalk's "Contingency planning" group is gone, and its "Security assessment" group is there, for
+  seven checks (CA.L2-3.12.1 and 3.12.3) it left out.
+- Three more tests of Microsoft's Zero Trust Assessment are covered, all of Purview, and one check is built beside a
+  fourth (2026-12-01, catalog 2026.12.0). PV-025 asks for an insider risk policy that is on and feeds Adaptive
+  Protection (35038), PV-026 for a communication compliance policy that is on, reads Copilot and has a review mailbox
+  (35039), and PV-027 for an enforced DLP policy with a rule that works in the browser (35041). PV-024 asks for an
+  enforced DLP rule that follows the insider risk level of the person; it is not filed under 35032, which fails a rule
+  made with that condition outside the advanced editor. All four are Low, are gated on the licence that brings the
+  feature, and say who does not need it: a tenant that holds the licence and has not set the feature up fails a check
+  it did not have. The Purview collector reads the communication compliance rules as well
+  (`pv-04-communication-compliance-rules`, `Get-SupervisoryReviewRule`), of which it saves whether each reads Copilot
+  and never its conditions. On a run made before this version PV-026 has no answer, and PV-024 and PV-025 have one, a
+  fail, only where no DLP rule or no insider risk policy is on; PV-027 reads what was already collected. Nothing of it
+  has been seen on a live tenant (verify). 35009, 35033, 35034, 35035 and 35036 stay planned, each note saying why.
+  Zero Trust Assessment coverage goes from 157 to 160 of 364, and the catalog from 530 to 534 checks.
+- The break-glass accounts' test and the stale administrators follow the rest of the catalog (2026-12-01). OP-003 asks
+  for a test within 90 days, where it took 180, as Microsoft's emergency access page (2026-06-04) asks and as ID-005
+  and CA-012 already advise: a tenant whose last test is between 91 and 180 days old starts failing, unless its
+  profile sets `breakGlassTestMaxDays`. ID-059 no longer takes an attempt that failed for use: the last sign-in that
+  succeeded counts, and a privileged role holder with attempts alone in the window starts failing. It has no answer
+  where no success is on record for any administrator, nor, unless a stale holder is found, on a run made before the
+  list held the last success, where it now says to collect Entra again with this version.
+- A break-glass test dated in the future no longer passes OP-003, which has no answer and says so (2026-12-01).
+  New-PostureProfile refuses such a date, as Set-PostureAttestation does, and its questions leave it blank.
+- What Private Access applications publish is read and judged (2026-12-01). NET-028 asks that no application publishes
+  a broad or risky destination: a wildcard, a top-level DNS suffix, a range wider than /16, or a name with no domain.
+  NET-029 asks that one besides Quick Access publishes one application's addresses and ports, and NET-030 that Remote
+  Desktop to a destination published with Kerberos and LDAP asks for phishing-resistant sign-in; where those ports are
+  only inside a longer run of ports there is no answer. The application segments are a new read under
+  Application.Read.All, and only counts are saved, no host name or address. A read that is refused is named in
+  errors.txt and leaves the three without an answer, unless what was read already fails NET-028 or NET-029 (verify
+  live whether Global Reader may read them). Who is assigned to Quick Access is looked up first. A refused lookup of
+  who a Private Access application or a forwarding profile is assigned to, or of what an assigned group holds, is named
+  in errors.txt, where none of them was (NET-016, NET-020, NET-026, NET-027). The catalog goes from 534 to 537
+  checks and Maester coverage from 214 to 215 of 617 (MT.1193). Twelve Zero Trust Assessment tests on Global Secure
+  Access stay planned, with the reason for each. A tenant without Global Secure Access is not judged.
+- Azure network checks are stricter (2026-12-01). A new check, AZ-056 (Low), fails a WAF policy attached to nothing
+  that is off or not in Prevention mode, and a gateway policy attached only to a listener or a path rule counts as in
+  use in AZ-033 and AZ-034. A Front Door policy on the Standard tier fails AZ-035 and AZ-036, where it had no answer,
+  because the tier cannot run the default rules, bot protection or the challenges; AZ-036 also fails a Premium policy
+  with rules 500100 and 500110 of the HTTP DDoS rule set both off. AZ-037 asks a Front Door profile with a WAF policy
+  for the firewall's log, and a DDoS-protected address for the attack notifications and the flow logs; an address with
+  protection of its own that is attached to nothing is read too. A new check, AZ-055 (Low), asks that protected
+  addresses send their metrics; where no gap is seen and it is not known whether an address inherits protection from
+  its network, it has no answer. AZ-036, AZ-037, AZ-055 and AZ-056 need a new Azure collection. No new permission. Zero
+  Trust 26885, 26889, 27019, 27020 and 27024 are covered, from 160 to 165 of 364, and the catalog goes from 537 to 539
+  checks. 25533 (it fails addresses Azure cannot protect), 26883 (it fails a default rule set tuned by turning off one
+  rule), 26886 (it asks for a log Microsoft is retiring) and 25541 and 25543 (each asks what two checks answer between
+  them) stay planned. Read from Microsoft's pages and tested on made-up evidence only (verify on a tenant).
 
 ## 0.4.0-alpha (2026-11-24)
 

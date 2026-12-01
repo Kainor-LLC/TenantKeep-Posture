@@ -48,24 +48,20 @@
     {
       "id": "DEV-002",
       "domain": "devices",
-      "title": "No stale Entra devices, or a cleanup rule is on",
+      "title": "No stale Entra devices",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "08-entra-devices.json",
-        "09-intune-device-cleanup.json"
+        "08-entra-devices.json"
       ],
-      "evidenceOptional": [
-        "09-intune-device-cleanup.json"
-      ],
-      "pass": "facts.staleEntraDevices == 0 || facts.deviceCleanupRuleEnabled",
+      "pass": "facts.staleEntraDevices == 0",
       "affected": "facts.staleEntraDevices",
       "remediation": [
-        "Enable the Intune device cleanup rule (DEV-013) at 90 days or less.",
-        "Clean up the stale Entra device objects listed once: disable them first and delete after a grace period."
+        "Clean up the stale Entra device objects listed: disable them first and delete them after a grace period. Keep the BitLocker recovery key of any that may come back.",
+        "Repeat it on a schedule. An Intune cleanup rule (DEV-013) tidies Intune's own list and removes nothing from Entra."
       ],
       "effort": "S",
       "category": "fix",
@@ -310,7 +306,7 @@
     {
       "id": "DEV-008",
       "domain": "devices",
-      "title": "Apple push certificate and VPP tokens well before expiry",
+      "title": "Apple push certificate and VPP tokens well before expiry, and the tokens syncing",
       "severityDefault": "High",
       "license": [
         "Intune"
@@ -325,7 +321,8 @@
         "mdm:*"
       ],
       "thresholds": {
-        "minAppleCertDays": 60
+        "minAppleCertDays": 60,
+        "maxVppSyncDays": 1
       },
       "evidence": [
         "09-apple-push-cert.json",
@@ -334,11 +331,12 @@
       "evidenceOptional": [
         "09-apple-vpp-tokens.json"
       ],
-      "pass": "facts.applePushCertPresent && facts.applePushCertDays >= thresholds.minAppleCertDays && facts.vppTokensExpiringSoon == 0",
+      "pass": "facts.applePushCertPresent && facts.applePushCertDays >= thresholds.minAppleCertDays && facts.vppTokensExpiringSoon == 0 && facts.vppTokensNotSyncing == 0",
       "affected": "facts.appleExpiry",
       "remediation": [
         "Renew the Apple push certificate with the same Apple ID it was created with. A different ID means re-enrolling every Apple device.",
         "Renew the VPP tokens in Apple Business Manager.",
+        "Open each VPP token that has not synced for a day, read its last sync status and sync it. A token that no longer syncs is usually one whose location or managed Apple ID changed.",
         "Put both expiry dates in the team calendar with a 60-day reminder."
       ],
       "effort": "S",
@@ -349,7 +347,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/enrollment/apple-mdm-push-certificate-get",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/appleEnrollment",
-      "narrative": "When the Apple push certificate lapses, every iPhone, iPad and Mac silently stops receiving management. If it is renewed with a different Apple ID, all of them must be re-enrolled by hand. It expires yearly and the person who created it has often left.",
+      "narrative": "When the Apple push certificate lapses, every iPhone, iPad and Mac silently stops receiving management. If it is renewed with a different Apple ID, all of them must be re-enrolled by hand. It expires yearly and the person who created it has often left. A VPP token that stops syncing hands out no new licences, so an app bought today reaches nobody.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.9",
@@ -383,7 +381,8 @@
         "09-intune-enrollment-restrictions.json"
       ],
       "pass": "facts.windowsPersonalEnrollmentBlocked",
-      "remediation": "In Intune enrollment device platform restrictions, block personally owned Windows devices in the default restriction, and only allow them for a named group if the BYOD stance in the profile changes to MDM.",
+      "affected": "facts.windowsPersonalOpen",
+      "remediation": "In Intune enrollment device platform restrictions, block personally owned Windows devices in the restriction listed: the default, the one assigned to all users, or the one that allows a group. Only allow them for a named group if the BYOD stance in the profile changes to MDM.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -392,7 +391,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/enrollment/enrollment-restrictions-set",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Enrollment/EnrollmentMenu/~/deviceEnrollmentRestrictions",
-      "narrative": "With personal Windows enrollment open, anyone with a work account can enroll their home PC, which then counts as managed, may satisfy compliance, and pulls corporate data onto hardware nobody controls. The restriction keeps the managed fleet the organisation's own.",
+      "narrative": "With personal Windows enrollment open, anyone with a work account can enroll their home PC, which then counts as managed, may satisfy compliance, and pulls corporate data onto hardware nobody controls. The restriction keeps the managed fleet the organisation's own. The restriction that governs is the one judged: the first by priority assigned to all users, or the default where none is. One assigned to a group that lets personal devices in is a way in for that group, and one that closes it for a group leaves everyone else as they were. One that blocks Windows enrollment altogether counts as blocked.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
@@ -493,7 +492,9 @@
       "coveredBy": [
         "edr:*"
       ],
-      "thresholds": {},
+      "thresholds": {
+        "maxMdeHeartbeatDays": 7
+      },
       "evidence": [
         "09-intune-mde-connector.json"
       ],
@@ -501,7 +502,8 @@
       "remediation": [
         "In Intune endpoint security, open the Microsoft Defender for Endpoint connector and enable the connection for Windows and macOS (and Linux where managed).",
         "Turn on compliance policy evaluation on device risk.",
-        "Enable the Intune connection in the Defender portal too."
+        "Enable the Intune connection in the Defender portal too.",
+        "If the connector is on and has not been heard from for a week, sign in to both portals, turn the connection off and on again, and check that devices are onboarded."
       ],
       "effort": "S",
       "category": "fix",
@@ -511,17 +513,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/advanced-threat-protection-configure",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/mdeConnector",
-      "narrative": "The connector is what lets Intune onboard devices to Defender for Endpoint automatically and use device risk in compliance. Without it, onboarding is manual and a device under attack still reports compliant.",
+      "narrative": "The connector is what lets Intune onboard devices to Defender for Endpoint automatically and use device risk in compliance. Without it, onboarding is manual and a device under attack still reports compliant. Only Defender's own connector counts, in the state enabled, with a platform turned on and heard from in the last week: another threat defence partner's connector carries nothing from Defender.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1098"
-        ]
       }
     },
     {
@@ -546,7 +543,7 @@
         "level": "none",
         "text": "Devices inactive for months leave the console; active devices are not touched."
       },
-      "learn": "https://learn.microsoft.com/mem/intune/remote-actions/devices-wipe",
+      "learn": "https://learn.microsoft.com/intune/intune-service/fundamentals/device-cleanup-rules",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/deviceCleanup",
       "narrative": "Without a cleanup rule, every device that was ever enrolled stays in the console, and the compliance and encryption percentages drift toward meaningless. The rule is a one-time setting that keeps the inventory honest.",
       "frameworks": {
@@ -648,17 +645,12 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/advanced-threat-protection-configure",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
-      "narrative": "Defender for Endpoint scores each device's risk from what it sees on the machine. A compliance policy can require that score to be Low or Clear, which is how an attack in progress cuts the device off from Microsoft 365 until it is cleaned up. The setting is per platform and off by default.",
+      "narrative": "Defender for Endpoint scores each device's risk from what it sees on the machine. A compliance policy can require that score to be Low or Clear, which is how an attack in progress cuts the device off from Microsoft 365 until it is cleaned up. The setting is per platform and off by default. On Windows the level is the device threat protection one. On macOS, iOS and Android it is Defender's own, apart from the level a mobile threat defence partner reports, which does not count here. A platform with no assigned compliance policy is DEV-027's to find. An AOSP Android policy has no such setting and is not asked for one.",
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.8.7",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1216"
-        ]
       }
     },
     {
@@ -680,8 +672,8 @@
       "pass": "facts.personalPlatformsOpen == 0",
       "affected": "facts.personalPlatformsOpen",
       "remediation": [
-        "In Intune, Devices, Enrollment, Device platform restriction, block personally owned devices for each platform listed in the default restriction.",
-        "Protect company data on personal phones with app protection policies instead (EP-018), which needs no enrollment.",
+        "In Intune, Devices, Enrollment, Device platform restriction, block personally owned devices for each platform listed, in the restriction named. For Android that is two rows, device administrator and work profile.",
+        "Protect company data on personal phones with app protection policies instead (EP-018 and EP-046), which needs no enrollment.",
         "If personal devices should enrol, set the profile's BYOD stance to mdm so this check agrees."
       ],
       "effort": "S",
@@ -692,7 +684,7 @@
       },
       "learn": "https://learn.microsoft.com/intune/intune-service/enrollment/enrollment-restrictions-set",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesEnrollmentMenu/~/enrollmentRestrictions",
-      "narrative": "Enrolling a personal device gives the organisation management of hardware it does not own and the person a reason to object, while the device still counts as managed for Conditional Access. Where the stance is app protection, personal enrollment should be closed so the two do not mix.",
+      "narrative": "Enrolling a personal device gives the organisation management of hardware it does not own and the person a reason to object, while the device still counts as managed for Conditional Access. Where the stance is app protection, personal enrollment should be closed so the two do not mix. Android has two ways in, device administrator and the work profile, and both have to be closed. A platform blocked altogether counts as closed. The restriction that governs is judged, as in DEV-009.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.1",
@@ -1071,11 +1063,6 @@
         "iso27001": "A.8.24",
         "cmmc": "SC.L2-3.13.10",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1097"
-        ]
       }
     },
     {

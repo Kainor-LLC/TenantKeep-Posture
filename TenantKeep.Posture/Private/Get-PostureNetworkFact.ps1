@@ -69,7 +69,13 @@ function Get-PostureNetworkFact {
 
     # ---- Forwarding profiles: which are on (NET-001 to NET-003), and whether one that asks for an assignment has anyone assigned (NET-016) ----
     $profilesOn = @($fp | Where-Object { $_ -and (& $enabled $_) })
-    $on = { param([string] $type) @($profilesOn | Where-Object { [string](& $v $_ 'TrafficForwardingType') -eq $type }).Count -gt 0 }
+    # A profile that does not say whether it is on, or which traffic it forwards, could be the one asked for: with none
+    # known to be on, the answer is not known.
+    $on = {
+        param([string] $type)
+        $states = @($fp | Where-Object { $_ -and (& $v $_ 'TrafficForwardingType') -in $type, $null } | ForEach-Object { $s = & $isOn $_; if ($s -eq $true -and $null -eq (& $v $_ 'TrafficForwardingType')) { $null } else { $s } })
+        & $any @states
+    }
     $facts.microsoftProfileEnabled = & $on 'm365'
     $facts.internetProfileEnabled = & $on 'internet'
     $facts.privateProfileEnabled = & $on 'private'
@@ -318,8 +324,7 @@ function Get-PostureNetworkFact {
     # ---- Conditional Access and the network: the compliant network (NET-018), Private Access applications (NET-021) ----
     $raw = & $load 'policies'
     $caPolicies = $(if ($null -eq $raw) { $null } else { @($(if ($raw -is [System.Collections.IDictionary] -and $raw.Contains('value')) { $raw['value'] } else { $raw }) | Where-Object { $_ -and [string](& $v $_ 'state') -eq 'enabled' }) })
-    $list = { param($policy, [string] $path) @(& $v $policy $path | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
-    if ($null -eq $caPolicies) { & $missing @('NET-018', 'NET-021', 'NET-025') 'policies' }
+    if ($null -eq $caPolicies) { & $missing @('NET-018', 'NET-021', 'NET-025', 'NET-030') 'policies' }
     else {
         # Read straight from the object: an empty list (the location does not exist) is an answer, and passing it
         # through a script block would turn it into nothing, which here means "not read".
@@ -349,11 +354,37 @@ function Get-PostureNetworkFact {
         }
     }
 
+    # What the enabled policies ask of each application, on every one of the list.
+    # Asked of everyone, of this application or of all, at every sign-in (Test-PostureCaAppRequirement). A policy
+    # for named people, a platform, a location or one kind of client asks some: whether that is everyone the
+    # application is assigned to, from everywhere, is not in the evidence, so it neither passes nor fails.
+    $coverage = {
+        param([object[]] $List, [string] $Requirement, [string] $Id, [string] $Fact, [string] $Detail, [string] $What)
+        $bare = [System.Collections.Generic.List[object]]::new(); $open = [System.Collections.Generic.List[string]]::new(); $why = [System.Collections.Generic.List[string]]::new()
+        foreach ($app in $List) {
+            $reads = @($caPolicies | ForEach-Object { Test-PostureCaAppRequirement -Policy $_ -AppId ([string](& $v $app 'AppId')) -Requirement $Requirement })
+            if (@($reads | Where-Object { $_.answer -eq 'covers' }).Count -gt 0) { continue }
+            $some = @($reads | Where-Object { $_.answer -in 'partly', 'unsaid' })
+            if ($some.Count -eq 0) { $bare.Add($app); continue }
+            $open.Add([string](& $v $app 'Name')); foreach ($x in $some) { foreach ($y in $x.why) { if (-not $why.Contains($y)) { $why.Add($y) } } }
+        }
+        $facts[$Fact] = $(if ($bare.Count -gt 0 -or $open.Count -eq 0) { $bare.Count } else { $null })
+        $affected[$Fact] = @($bare | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = $Detail } })
+        if ($open.Count -eq 0) { return }
+        $said = "$($open.Count) application(s) have only a policy that asks some for $What, or one the snapshot does not settle (by $($why -join ', ')): $(@($open | Select-Object -First 5) -join ', ')$(if ($open.Count -gt 5) { " and $($open.Count - 5) more" })."
+        if ($bare.Count -gt 0) { $notes[$Id] = (@($notes[$Id], "Not counted: $said") | Where-Object { $_ }) -join ' ' }
+        else { $notEvaluated[$Id] = "$said Whether that covers everyone who reaches them is not in the evidence. A policy for all users settles it." }
+    }
+
     # ---- Private Access applications: assigned to someone (NET-020), and under Conditional Access with strong authentication (NET-021) ----
     $apps = & $load 'gsa-07-private-apps'
     if ($null -eq $apps) { & $missing @('NET-020', 'NET-021', 'NET-025', 'NET-027') 'gsa-07-private-apps' }
     else {
         $listed = @($apps | Where-Object { $_ })
+        # NET-020, NET-021 and NET-025 judge the applications that are on: Microsoft's deployment guide for Private Access
+        # ends with disabling Quick Access. Whether its "Enable access" box is the accountEnabled read here, or only
+        # isAccessibleViaZTNAClient on the application, was not seen (verify); while the two differ, an application
+        # turned off with the box counts as on.
         $pa = @($listed | Where-Object { (& $v $_ 'Enabled') -ne $false })
         $facts.privateApps = $pa.Count
         if ($listed.Count -eq 0) { $notEvaluated['NET-027'] = 'No Private Access application is published; NET-003 asks whether private apps are reached this way.' }
@@ -380,16 +411,8 @@ function Get-PostureNetworkFact {
                 else { $notEvaluated['NET-020'] = "No application without an assignment among the $($known.Count) of $($pa.Count) whose assignments are known; who is assigned to the other $unknown is not known ($why), so there is no answer for the tenant yet." }
             }
             if ($null -ne $caPolicies) {
-                # Strong authentication: multifactor authentication or an authentication strength, asked of this application or of all.
-                $strong = @($caPolicies | Where-Object { @(& $list $_ 'grantControls.builtInControls') -contains 'mfa' -or (& $v $_ 'grantControls.authenticationStrength.id') })
-                $bare = @($pa | Where-Object { $id = [string](& $v $_ 'AppId'); @($strong | Where-Object { $inc = @(& $list $_ 'conditions.applications.includeApplications'); ($inc -contains 'All' -or $inc -contains $id) -and @(& $list $_ 'conditions.applications.excludeApplications') -notcontains $id }).Count -eq 0 })
-                $facts.privateAppsWithoutStrongAuth = $bare.Count
-                # NET-025: the same question for the device: a policy that asks for a compliant or hybrid joined device.
-                $managed = @($caPolicies | Where-Object { $controls = @(& $list $_ 'grantControls.builtInControls'); $controls -contains 'compliantDevice' -or $controls -contains 'domainJoinedDevice' })
-                $anyDevice = @($pa | Where-Object { $id = [string](& $v $_ 'AppId'); @($managed | Where-Object { $inc = @(& $list $_ 'conditions.applications.includeApplications'); ($inc -contains 'All' -or $inc -contains $id) -and @(& $list $_ 'conditions.applications.excludeApplications') -notcontains $id }).Count -eq 0 })
-                $facts.privateAppsFromAnyDevice = $anyDevice.Count
-                $affected.privateAppsFromAnyDevice = @($anyDevice | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'no enabled Conditional Access policy asks for a managed device for it' } })
-                $affected.privateAppsWithoutStrongAuth = @($bare | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'no enabled Conditional Access policy asks for multifactor authentication for it' } })
+                & $coverage $pa 'mfa' 'NET-021' 'privateAppsWithoutStrongAuth' 'no enabled Conditional Access policy asks for multifactor authentication for it' 'multifactor authentication'
+                & $coverage $pa 'managedDevice' 'NET-025' 'privateAppsFromAnyDevice' 'no enabled Conditional Access policy requires a managed device for it' 'a managed device'
             }
             # A file from before the summary, at the old cap: a gap among the applications in it is a finding, and
             # with none there is no answer.
@@ -407,6 +430,62 @@ function Get-PostureNetworkFact {
         }
     }
 
+    # ---- What the Private Access applications publish: nothing broad (NET-028), one application's worth (NET-029), and
+    # phishing-resistant sign-in before Remote Desktop to a domain controller (NET-030). The counts are empty where an
+    # application was not looked up, was refused, or has a segment that does not say. NET-028 and NET-029 judge every
+    # application, on or off, as Maester and Microsoft's Zero Trust Assessment do; NET-030 those that are on.
+    # NET-028 and NET-029 keep a finding on a file read in part (evidencePartial). NET-030 does not: the engine allows
+    # that for every file a check needs or for none, and NET-030 also needs policies.json. A part of that may lack the
+    # policy that covers an application, and would fail a sound tenant. So a refused segments read leaves it no answer.
+    $segments = & $load 'gsa-10-private-app-segments'
+    if ($null -eq $segments) { & $missing @('NET-028', 'NET-029', 'NET-030') 'gsa-10-private-app-segments' }
+    else {
+        $segmentRows = @($segments | Where-Object { $_ })
+        # What is known of a list of applications: a count above 0 fails whatever the others say, and an application whose
+        # count is empty leaves no answer where none is.
+        $published = {
+            param([string] $Id, [string] $Fact, [object[]] $Rows, [string] $Count, [string] $Kinds, [string] $What)
+            $found = @($Rows | Where-Object { (Get-PostureNumber $_ $Count) -gt 0 })
+            $silent = @($Rows | Where-Object { $null -eq (& $v $_ $Count) }).Count
+            $facts[$Fact] = $found.Count
+            $affected[$Fact] = @($found | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = [string](& $v $_ $Kinds) } })
+            if ($silent -gt 0) {
+                $short = "What $silent of $($Rows.Count) applications publish is not known ($What; gsa-10-private-app-segments.json). TenantKeep reads it for the first 500 applications. An account that may not read it, or an application that does not say, leaves it empty: Microsoft names Application Administrator and Global Secure Access Administrator as the least roles for it"
+                $partial[$Id] = @{ note = "Judged on the others. $short."; noAnswer = "$short. $again" }
+            }
+        }
+        $noApps = 'No Private Access application is published; NET-003 asks whether private apps are reached this way.'
+        $perApp = @($segmentRows | Where-Object { (& $v $_ 'QuickAccess') -ne $true })
+        $kindUnsaid = @($segmentRows | Where-Object { $null -eq (& $v $_ 'QuickAccess') }).Count
+        if ($segmentRows.Count -eq 0) { $notEvaluated['NET-028'] = $noApps }
+        elseif (@($segmentRows | Where-Object { (Get-PostureNumber $_ 'Segments') -gt 0 -or $null -eq (& $v $_ 'Segments') }).Count -eq 0) { $notEvaluated['NET-028'] = 'No Private Access application publishes an address.' }
+        else { & $published 'NET-028' 'privateAppsBroadSegments' $segmentRows 'BroadSegments' 'BroadKinds' 'its destinations' }
+        if ($kindUnsaid -gt 0) { $notEvaluated['NET-029'] = "$kindUnsaid of $($segmentRows.Count) applications do not say whether they are Quick Access, which is not judged here (gsa-10-private-app-segments.json). $again" }
+        elseif ($perApp.Count -eq 0) { $notEvaluated['NET-029'] = 'No Private Access application besides Quick Access is published.' }
+        elseif (@($perApp | Where-Object { (Get-PostureNumber $_ 'Segments') -gt 0 -or $null -eq (& $v $_ 'Segments') }).Count -eq 0) { $notEvaluated['NET-029'] = 'No Private Access application besides Quick Access publishes an address.' }
+        else { & $published 'NET-029' 'privateAppsWideSegments' $perApp 'WideSegments' 'WideKinds' 'its addresses and ports' }
+        $onRows = @($segmentRows | Where-Object { (& $v $_ 'Enabled') -ne $false })
+        $dcApps = @($onRows | Where-Object { (& $v $_ 'Enabled') -eq $true -and (Get-PostureNumber $_ 'DomainControllerRdp') -gt 0 })
+        # Not known: what it takes Remote Desktop to, or whether it is on.
+        $dcSilent = @($onRows | Where-Object { $null -eq (& $v $_ 'DomainControllerRdp') -or $null -eq (& $v $_ 'MaybeDomainControllerRdp') -or ($null -eq (& $v $_ 'Enabled') -and (Get-PostureNumber $_ 'DomainControllerRdp') -gt 0) }).Count
+        # Remote Desktop to a host published on a run of ports wide enough to hold 88 and 389: a domain controller or not.
+        $dcMaybe = @($onRows | Where-Object { (Get-PostureNumber $_ 'DomainControllerRdp') -le 0 -and (Get-PostureNumber $_ 'MaybeDomainControllerRdp') -gt 0 })
+        $notTold = @(
+            if ($dcMaybe.Count -gt 0) { "$($dcMaybe.Count) application(s) take Remote Desktop to a host that is published on a run of ports that would include a domain controller's (88 and 389), so whether it is one cannot be told: $(@($dcMaybe | Select-Object -First 5 | ForEach-Object { [string](& $v $_ 'Name') }) -join ', ')$(if ($dcMaybe.Count -gt 5) { " and $($dcMaybe.Count - 5) more" }). Publishing only the ports the host uses settles it." }
+            if ($dcSilent -gt 0) { "Whether $dcSilent of $($onRows.Count) applications take Remote Desktop to a domain controller is not known (gsa-10-private-app-segments.json). $again" }
+        ) -join ' '
+        if ($dcApps.Count -eq 0) {
+            if ($notTold) { $notEvaluated['NET-030'] = $notTold }
+            elseif ($segmentRows.Count -eq 0) { $notEvaluated['NET-030'] = $noApps }
+            elseif ($onRows.Count -eq 0) { $notEvaluated['NET-030'] = 'Every Private Access application is turned off.' }
+            else { $notEvaluated['NET-030'] = 'No Private Access application that is on takes Remote Desktop to a name, an address or a range that is published under the same name with both Kerberos (88) and LDAP (389). A domain controller published under two names is not recognised.' }
+        }
+        elseif ($null -ne $caPolicies) {
+            & $coverage $dcApps 'phishingResistant' 'NET-030' 'domainControllerRdpWithoutPhishingResistant' 'no enabled Conditional Access policy asks for a phishing-resistant authentication strength for it' 'a phishing-resistant strength'
+            if ($notTold -and -not $notEvaluated.ContainsKey('NET-030')) { $partial['NET-030'] = @{ note = "Judged on the others. $notTold"; noAnswer = $notTold } }
+        }
+    }
+
     # ---- NET-024: the network access logs leave Entra for a workspace, from the Azure collector's read of the Entra diagnostic settings ----
     $diag = & $load 'az-09-entra-diagnostic-settings'
     if ($null -eq $diag) { $notEvaluated['NET-024'] = "az-09-entra-diagnostic-settings.json was not collected (the Azure collector reads the Entra diagnostic settings; $(Get-PostureResumeCommand -Collector Azure))." }
@@ -418,5 +497,5 @@ function Get-PostureNetworkFact {
         $affected.networkLogCategoriesMissing = @($lost | ForEach-Object { [ordered]@{ name = $_; detail = 'not sent to a workspace or an event hub' } })
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; partial = $partial; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notes = $notes; partial = $partial; evidence = @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json', 'gsa-10-private-app-segments.json') }
 }

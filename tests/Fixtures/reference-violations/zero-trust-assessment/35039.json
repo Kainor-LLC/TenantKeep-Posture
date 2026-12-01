@@ -1,0 +1,14 @@
+{
+  "item": "35039",
+  "breaks": "The communication compliance rule no longer reads Copilot.",
+  "edits": [
+    {
+      "file": "evidence/pv-04-communication-compliance-rules.json",
+      "path": [
+        0,
+        "ReadsCopilot"
+      ],
+      "set": false
+    }
+  ]
+}

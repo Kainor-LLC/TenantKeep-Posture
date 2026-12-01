@@ -41,6 +41,32 @@ Describe 'Admin command-line tools' {
     }
 }
 
+Describe 'A block that does not apply to every sign-in closes no tool (ID-023)' {
+    It 'leaves Azure CLI and Azure PowerShell open under a block narrowed by <Name>' -ForEach @(
+        @{ Name = 'one country'; Narrow = @{ locations = @{ includeLocations = @('loc-1'); excludeLocations = @() } } }
+        @{ Name = 'every network but the trusted ones'; Narrow = @{ locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } } }
+        @{ Name = 'risk'; Narrow = @{ signInRiskLevels = @('high') } }
+        @{ Name = 'user risk'; Narrow = @{ userRiskLevels = @('high') } }
+        @{ Name = 'a platform'; Narrow = @{ platforms = @{ includePlatforms = @('linux'); excludePlatforms = @() } } }
+        @{ Name = 'a client type'; Narrow = @{ clientAppTypes = @('browser') } }
+        @{ Name = 'a device filter'; Narrow = @{ devices = @{ deviceFilter = @{ mode = 'exclude'; rule = 'device.isCompliant -eq True' } } } }
+        @{ Name = 'an authentication flow'; Narrow = @{ authenticationFlows = @{ transferMethods = 'deviceCodeFlow' } } }
+    ) {
+        $d = Join-Path $TestDrive "narrow-$([guid]::NewGuid().ToString('n'))"
+        & $script:Write $d '10-service-principals' @((& $script:Sp '04b07795-8ddb-461a-bbee-02f9e1bf7b46' $false), (& $script:Sp '1950a258-227b-4e31-a9cf-717495945fc2' $false))
+        foreach ($narrow in $null, $Narrow) {
+            $conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('797f4846-ba00-4fd7-ba43-dac1f8f63013') }; clientAppTypes = @('all') }
+            if ($narrow) { foreach ($k in $narrow.Keys) { $conditions[$k] = $narrow[$k] } }
+            & $script:Write $d 'policies' @{ value = @(@{ displayName = 'Block Azure management'; state = 'enabled'; grantControls = @{ builtInControls = @('block') }; conditions = $conditions }) }
+            InModuleScope TenantKeep.Posture -Parameters @{ D = $d; Want = ($null -eq $narrow) } {
+                Clear-PostureEvidenceCache
+                $t = @(Get-PostureAdminToolRestriction -Evidence $D)
+                foreach ($id in '04b07795-8ddb-461a-bbee-02f9e1bf7b46', '1950a258-227b-4e31-a9cf-717495945fc2') { ($t | Where-Object appId -eq $id).restricted | Should -Be $Want }
+            }
+        }
+    }
+}
+
 Describe 'Device code sign-in' {
     BeforeAll {
         $script:Ca = {

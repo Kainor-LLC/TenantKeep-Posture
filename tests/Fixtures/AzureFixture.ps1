@@ -110,7 +110,8 @@ function Get-AzureFixtureQuery {
         "microsoft\.network/publicipaddresses'" { & $o @{ Count = 0 }; break }
         "microsoft\.network/networkinterfaces'" { & $o @{ Count = 1 }; break }
         'subscriptions/resourcegroups' { & $o @{ Count = 0 }; break }
-        "microsoft\.authorization/locks'" { & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv1/providers/Microsoft.Authorization/locks/keep'; name = 'keep'; level = 'CanNotDelete' }; break }
+        # Resource Graph lists no lock in any table (Azure Resource Graph table and resource type reference, 2026-11-10).
+        "microsoft\.authorization/locks'" { @(); break }
         "microsoft\.dataprotection/backupvaults'" { & $o @{ name = 'rsv1'; type = 'microsoft.recoveryservices/vaults'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; softDelete = 'AlwaysON'; immutability = 'Disabled' }; break }
         "microsoft\.network/networksecuritygroups'" { & $o @{ nsg = 'nsg-web'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-rdp'; port = '3389'; ports = '[]' }; & $o @{ nsg = 'nsg-web'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-https'; port = '443'; ports = '[]' }; & $o @{ nsg = 'nsg-app'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-range'; port = ''; ports = '["20-25","8080"]' }; break }
         "microsoft\.operationsmanagement/solutions'" { & $o @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec'; subscriptionId = 'sub-1' }; break }
@@ -187,7 +188,7 @@ function Get-AzureFixtureRequest {
         'azureFirewalls/fw1/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ categoryGroup = 'allLogs'; enabled = $true }) } }; break }
         'applicationGateways/agw1/providers/Microsoft\.Insights/diagnosticSettings' { @(); break }
         'profiles/fd1/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'empty'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'FrontDoorAccessLog'; enabled = $false }) } }; break }
-        'publicipaddresses/pip-fw/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'to-storage'; properties = @{ storageAccountId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/logs'; logs = @(@{ category = 'DDoSProtectionNotifications'; enabled = $true }) } }; break }
+        'publicipaddresses/pip-fw/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'to-storage'; properties = @{ storageAccountId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.Storage/storageAccounts/logs'; logs = @(@{ category = 'DDoSProtectionNotifications'; enabled = $true }); metrics = @(@{ category = 'AllMetrics'; enabled = $true }) } }; @{ name = 'flows'; properties = @{ eventHubAuthorizationRuleId = '/subscriptions/sub-1/hub'; logs = @(@{ category = 'DDoSMitigationFlowLogs'; enabled = $true }) } }; break }
         'publicipaddresses/pip-lb/providers/Microsoft\.Insights/diagnosticSettings' { throw 'GET returned 403: AuthorizationFailed' }
         '/subscriptions/sub-1/providers/Microsoft\.Security/pricings' { @{ name = 'VirtualMachines'; properties = @{ pricingTier = 'Standard'; subPlan = 'P2' } }, @{ name = 'StorageAccounts'; properties = @{ pricingTier = 'Free' } }, @{ name = 'Arm'; properties = @{ pricingTier = 'Standard' } }, @{ name = 'CloudPosture'; properties = @{ pricingTier = 'Free' } }; break }
         '/subscriptions/sub-2/providers/Microsoft\.Security/pricings' { @{ name = 'StorageAccounts'; properties = @{ pricingTier = 'Standard' } }, @{ name = 'Arm'; properties = @{ pricingTier = 'Free' } }; break }
@@ -195,6 +196,21 @@ function Get-AzureFixtureRequest {
         '/subscriptions/sub-2/providers/Microsoft\.Security/securityContacts' { @(); break }
         '/subscriptions/sub-1/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'Administrative'; enabled = $true }, @{ category = 'Security'; enabled = $true }) } }; break }
         '/subscriptions/sub-2/providers/Microsoft\.Insights/diagnosticSettings' { @(); break }
+        # The locks of each subscription, those on its resource groups and resources included.
+        '/subscriptions/sub-1/providers/Microsoft\.Authorization/locks' { @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv1/providers/Microsoft.Authorization/locks/keep'; name = 'keep'; type = 'Microsoft.Authorization/locks'; properties = @{ level = 'CanNotDelete' } }; break }
+        '/providers/Microsoft\.Authorization/locks' { @(); break }
+        # At or above the subscription: the Owner at the root that Resource Graph lists too, and one on a management group it does not.
+        '/providers/Microsoft\.Authorization/roleAssignments\?\$filter=atScope\(\)' {
+            @{ id = '/providers/Microsoft.Authorization/roleAssignments/ra2'; properties = @{ principalId = 'u2'; principalType = 'User'; roleDefinitionId = '/subscriptions/sub-1/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; scope = '/'; createdOn = '2025-01-01'; condition = $null } }
+            @{ id = '/providers/Microsoft.Management/managementGroups/root/providers/Microsoft.Authorization/roleAssignments/ra7'; properties = @{ principalId = 'u7'; principalType = 'User'; roleDefinitionId = '/subscriptions/sub-1/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; scope = '/providers/Microsoft.Management/managementGroups/root'; createdOn = '2025-01-01' } }
+            @{ id = '/subscriptions/sub-1/providers/Microsoft.Authorization/roleAssignments/ra1'; properties = @{ principalId = 'u1'; principalType = 'User'; roleDefinitionId = '/subscriptions/sub-1/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'; scope = '/subscriptions/sub-1'; createdOn = '2025-01-01' } }
+            break
+        }
+        '/subscriptions/sub-sql/providers/Microsoft\.Sql/servers\?\$expand=administrators/activedirectory' {
+            @{ id = '/subscriptions/sub-sql/resourceGroups/rg1/providers/Microsoft.Sql/servers/sql-passwords'; properties = @{ administratorLogin = 'sa1' } }
+            @{ id = '/subscriptions/sub-sql/resourceGroups/rg1/providers/Microsoft.Sql/servers/sql-entra'; properties = @{ administrators = @{ azureADOnlyAuthentication = $true } } }
+            break
+        }
         '/providers/Microsoft\.Authorization/classicAdministrators' { if ($Path -match 'sub-2') { @{ properties = @{ emailAddress = 'old@contoso.example'; role = 'CoAdministrator' } } } else { @() }; break }
         '/providers/Microsoft\.ADHybridHealthService/services' { @{ serviceName = 'AadSyncService-contoso'; type = 'AadSyncService'; health = 'Healthy'; activeAlerts = 0 }; break }
         # The hierarchy settings of the root group. TKP_AZ_MGROOT 'unset': there are none (404); 'refuse': a 403.

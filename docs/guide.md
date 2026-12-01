@@ -317,8 +317,8 @@ most exposed sites to the newest run (check CL-015) and rebuilds the report. Lat
 their own. Without a report, CL-015 says what to do instead of reading zero; its panel copies the command.
 
 A few Copilot readiness gates have no API behind them. Their check panels say exactly what to provide and link to the
-portal page: the data access governance CSV reports go into `imports/sam-dag/` in the client folder, and the portal
-reviews (DSPM for AI, Copilot settings, site access reviews) are dates: the check's panel copies the
+portal page: the site permissions report, as CSV, goes into `imports/sam-dag/` in the client folder, and the portal
+reviews (DSPM for AI, Copilot settings, site access reviews, restricted content discovery) are dates: the check's panel copies the
 `Set-PostureAttestation -TenantId <id> -Key <key>` command that records today and rebuilds the report. Both count on
 the next run.
 
@@ -436,7 +436,7 @@ Before handing a report to an AI service or anyone outside, run with `-Redact` (
 New-PostureReport): share/ gets copies with email addresses, sign-in names, SharePoint addresses, IP addresses, the partner
 domains of the profile and the names of affected accounts, devices and sites replaced by placeholders (user-003,
 site-014), the same placeholder for the same value throughout. share/ holds the report and findings.json only: the CSV
-of each check's affected objects (affected/<id>.csv, which findings.json names) is not redacted, so keep it.
+of each check's affected objects (affected/<id>.csv, which findings.json names) is not redacted, so keep it private.
 logs/redaction-key.csv maps the placeholders back; keep that too. Replacement is by pattern and by the names
 the report lists, so read the copy before sending it.
 

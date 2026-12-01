@@ -120,7 +120,7 @@ try {
     }
 
     Invoke-Step 'Trusts' {
-        Get-ADTrust -Filter * @srv | ForEach-Object { [ordered]@{ Name = $_.Name; Direction = [string]$_.Direction; TrustType = [string]$_.TrustType; SidFilteringQuarantined = $_.SIDFilteringQuarantined; SidFilteringForestAware = $_.SIDFilteringForestAware; SelectiveAuthentication = $_.SelectiveAuthentication; IntraForest = $_.IntraForest; TgtDelegation = $_.TGTDelegation } } | Save-Evidence -Name 'ad-01-trusts' -Csv
+        Get-ADTrust -Filter * @srv | ForEach-Object { [ordered]@{ Name = $_.Name; Direction = [string]$_.Direction; TrustType = [string]$_.TrustType; TrustAttributes = $(if ($null -ne $_.TrustAttributes) { [int]$_.TrustAttributes } else { $null }); SidFilteringQuarantined = $_.SIDFilteringQuarantined; SidFilteringForestAware = $_.SIDFilteringForestAware; SelectiveAuthentication = $_.SelectiveAuthentication; IntraForest = $_.IntraForest; TgtDelegation = $_.TGTDelegation } } | Save-Evidence -Name 'ad-01-trusts' -Csv
     }
 
     Invoke-Step 'Domain controllers' {
@@ -146,15 +146,36 @@ try {
     }
 
     Invoke-Step 'Privileged groups' {
-        $groups = @('Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Administrators', 'Account Operators', 'Server Operators', 'Print Operators', 'Backup Operators', 'DnsAdmins', 'Group Policy Creator Owners')
-        $rows = foreach ($g in $groups) {
-            $members = @()
-            try { $members = @(Get-ADGroupMember -Identity $g -Recursive @srv) } catch { if ($_.Exception.Message -notmatch 'Cannot find') { throw } else { continue } }
-            foreach ($m in $members) { [ordered]@{ Group = $g; Name = $m.Name; SamAccountName = $m.SamAccountName; ObjectClass = $m.objectClass; DistinguishedName = $m.DistinguishedName } }
+        # Looked up by SID, which is the same in every domain: the names are translated on a domain installed in another
+        # language and can be changed. Enterprise Admins and Schema Admins are the forest root domain's. DnsAdmins has no
+        # SID of its own and is looked up by name; a domain without the DNS role does not have it.
+        $sid = [string]$domain.DomainSID
+        $groups = [ordered]@{
+            'Domain Admins' = "$sid-512"; 'Enterprise Admins' = "$sid-519"; 'Schema Admins' = "$sid-518"; 'Administrators' = 'S-1-5-32-544'; 'Account Operators' = 'S-1-5-32-548'
+            'Server Operators' = 'S-1-5-32-549'; 'Print Operators' = 'S-1-5-32-550'; 'Backup Operators' = 'S-1-5-32-551'; 'DnsAdmins' = $null; 'Group Policy Creator Owners' = "$sid-520"
         }
-        @($rows) | Save-Evidence -Name 'ad-03-privileged-groups' -Csv
-        $nested = foreach ($g in $groups) { try { @(Get-ADGroupMember -Identity $g @srv | Where-Object { $_.objectClass -eq 'group' }) | ForEach-Object { [ordered]@{ Group = $g; NestedGroup = $_.Name } } } catch { $null } }
-        @($nested | Where-Object { $_ }) | Save-Evidence -Name 'ad-03-nested-privileged-groups' -Csv
+        $state = New-Object 'System.Collections.Generic.List[object]'; $rows = New-Object 'System.Collections.Generic.List[object]'; $nested = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($g in $groups.get_Keys()) {
+            # read: its members are in ad-03-privileged-groups. absent: the domain has no such group. failed: errors.txt says why.
+            $found = $null; $how = 'failed'
+            try {
+                # By filter, which answers with nothing for a group that is not there; a read that fails throws.
+                $filter = $(if ($groups[$g]) { "(&(objectClass=group)(objectSid=$($groups[$g])))" } else { "(&(objectClass=group)(sAMAccountName=$g))" })
+                $found = @(Get-ADGroup -LDAPFilter $filter @srv) | Select-Object -First 1
+                if ($null -eq $found) { $how = 'absent' }
+                else {
+                    $members = @(Get-ADGroupMember -Identity $found.DistinguishedName -Recursive @srv)
+                    foreach ($m in $members) { $rows.Add([ordered]@{ Group = $g; Name = $m.Name; SamAccountName = $m.SamAccountName; ObjectClass = $m.objectClass; DistinguishedName = $m.DistinguishedName }) }
+                    $how = 'read'
+                    foreach ($n in @(Get-ADGroupMember -Identity $found.DistinguishedName @srv | Where-Object { $_.objectClass -eq 'group' })) { $nested.Add([ordered]@{ Group = $g; NestedGroup = $n.Name }) }
+                }
+            }
+            catch { Add-Content -Path $errorsPath -Value "Privileged groups, $g :: $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" -Encoding UTF8 }
+            $state.Add([ordered]@{ Group = $g; FoundName = $(if ($null -ne $found) { $found.Name } else { $null }); State = $how })
+        }
+        $rows | Save-Evidence -Name 'ad-03-privileged-groups' -Csv
+        $state | Save-Evidence -Name 'ad-03-privileged-groups-summary' -Csv
+        $nested | Save-Evidence -Name 'ad-03-nested-privileged-groups' -Csv
     }
 
     Invoke-Step 'Admin accounts' {

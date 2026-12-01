@@ -6,9 +6,9 @@ BeforeAll {
     $script:Ev = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-inventory-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Ev | Out-Null
     $put = { param([string] $Name, [string] $Json) Set-Content -LiteralPath (Join-Path $script:Ev "$Name.json") -Value $Json }
-    & $put 'exo-02-accepted-domains' '[ { "DomainName": "contoso.example", "DomainType": "Authoritative", "Default": true }, { "DomainName": "contoso.onmicrosoft.com", "DomainType": "Authoritative", "Default": false }, { "DomainName": "old.example", "DomainType": "InternalRelay", "Default": false } ]'
+    & $put 'exo-02-accepted-domains' '[ { "DomainName": "contoso.example", "DomainType": "Authoritative", "Default": true }, { "DomainName": "contoso.onmicrosoft.com", "DomainType": "Authoritative", "Default": false }, { "DomainName": "old.example", "DomainType": "InternalRelay", "Default": false }, { "DomainName": "gov.example", "DomainType": "Authoritative", "Default": false }, { "DomainName": "mixed.example", "DomainType": "Authoritative", "Default": false }, { "DomainName": "nomail.example", "DomainType": "Authoritative", "Default": false } ]'
     & $put 'exo-02-dkim' '[ { "Domain": "contoso.example", "Enabled": true, "Status": "Valid" }, { "Domain": "old.example", "Enabled": false, "Status": "CnameMissing" } ]'
-    & $put 'dns-01-mail-records' '[ { "Domain": "contoso.example", "MX": "0 contoso-example.mail.protection.outlook.com", "SPF": "v=spf1 include:spf.protection.outlook.com -all", "DMARC": "v=DMARC1; p=quarantine; rua=mailto:d@contoso.example" }, { "Domain": "old.example", "MX": "10 mx.old.example", "SPF": "", "DMARC": "" } ]'
+    & $put 'dns-01-mail-records' '[ { "Domain": "contoso.example", "MX": "0 contoso-example.mail.protection.outlook.com", "SPF": "v=spf1 include:spf.protection.outlook.com -all", "DMARC": "v=DMARC1; p=quarantine; rua=mailto:d@contoso.example" }, { "Domain": "old.example", "MX": "10 mx.old.example", "SPF": "", "DMARC": "" }, { "Domain": "gov.example", "MX": "0 gov-example.a-v1.usgovcloud-mx.microsoft", "SPF": "", "DMARC": "" }, { "Domain": "mixed.example", "MX": "10 mx.old.example | 20 mixed-example.mail.protection.outlook.com", "SPF": "", "DMARC": "" }, { "Domain": "nomail.example", "MX": "0 .", "SPF": "", "DMARC": "" } ]'
     & $put 'exo-03-transport-rules' ''
     & $put '09-intune-summary-compliance' '[ { "Name": "Windows, compliant", "Count": 7 }, { "Name": "Windows, noncompliant", "Count": 2 }, { "Name": "Windows, inGracePeriod", "Count": 1 }, { "Name": "iOS, compliant", "Count": 3 } ]'
     & $put '04-role-assignments-active' '[ { "Role": "Global Administrator", "AssignmentType": "Assigned" }, { "Role": "Global Administrator", "AssignmentType": "Activated" }, { "Role": "Security Reader", "AssignmentType": "Assigned" } ]'
@@ -33,6 +33,9 @@ Describe 'Get-PostureInventory' {
         $c.DMARC | Should -Be 'quarantine'
         $c.MX | Should -Be 'Exchange Online Protection'
         $o = $m | Where-Object Domain -eq 'old.example'
+        ($m | Where-Object Domain -eq 'gov.example').MX | Should -Be 'Exchange Online Protection'
+        ($m | Where-Object Domain -eq 'mixed.example').MX | Should -Match '^10 mx\.old\.example' -Because 'mail arrives at another system too'
+        ($m | Where-Object Domain -eq 'nomail.example').MX | Should -Be '0 .'
         $o.DKIM | Should -Be 'off (CnameMissing)'
         $o.SPF | Should -Be 'missing'
         $o.DMARC | Should -Be 'missing'

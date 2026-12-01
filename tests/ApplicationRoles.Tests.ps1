@@ -175,6 +175,7 @@ Describe 'An application with a permanent privileged role (ID-080)' {
         foreach ($type in 'user', 'group') { (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = $type })) @((& $script:Sp 'a'))).status | Should -Be 'pass' -Because $type }
         (& $script:Judge @((& $script:Assign 'Reports Reader' 'a' @{ PrincipalType = 'somethingNew' }))).status | Should -Be 'pass' -Because 'the role is not privileged'
         (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'somethingNew'; AssignmentType = 'Activated' }))).status | Should -Be 'pass' -Because 'an activated role ends'
+        (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'agentUser' }))).status | Should -Be 'pass' -Because 'an agent user is a user account, which ID-051 judges'
         (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'somethingNew' }))).reason | Should -Match '1 assignment\(s\) of a privileged role.*kind of principal'
     }
 

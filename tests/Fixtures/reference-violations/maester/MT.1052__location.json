@@ -1,0 +1,22 @@
+{
+  "item": "MT.1052",
+  "breaks": "Device code flow is blocked from one location only.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-903"
+        },
+        "conditions",
+        "locations"
+      ],
+      "set": {
+        "includeLocations": [
+          "55555555-5555-5555-5555-555555555501"
+        ],
+        "excludeLocations": []
+      }
+    }
+  ]
+}

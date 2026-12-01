@@ -1,0 +1,16 @@
+{
+  "item": "AD-TRUST-04",
+  "breaks": "The trust is a forest trust treated as external (0x8 and 0x40), so SID history is let through it.",
+  "edits": [
+    {
+      "file": "evidence/ad-01-trusts.json",
+      "path": [
+        {
+          "Name": "meridian-survey.example"
+        },
+        "TrustAttributes"
+      ],
+      "set": 72
+    }
+  ]
+}

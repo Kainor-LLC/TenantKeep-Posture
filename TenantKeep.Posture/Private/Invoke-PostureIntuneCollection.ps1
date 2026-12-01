@@ -145,7 +145,7 @@ function Invoke-PostureIntuneCollection {
     $onBeta = { param([object[]] $Rows, [string] $Name) & $saveOne ([ordered]@{ ApiVersion = 'beta'; Rows = @($Rows | Where-Object { $_ }).Count }) $Name }
     $compliance = @(Invoke-PostureStep -Label 'Intune compliance policies' -Folder $Folder -Script {
             $rows = & $get 'deviceManagement/deviceCompliancePolicies?$expand=assignments' 'beta'
-            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Version = (& $given $_ 'version'); Assignments = @(& $v $_ 'assignments').Count; DeviceThreatProtectionEnabled = (& $given $_ 'deviceThreatProtectionEnabled'); DeviceThreatProtectionRequiredSecurityLevel = (& $given $_ 'deviceThreatProtectionRequiredSecurityLevel') } }) '09-intune-compliance-policies' $true
+            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Version = (& $given $_ 'version'); Assignments = @(& $v $_ 'assignments').Count; DeviceThreatProtectionEnabled = (& $given $_ 'deviceThreatProtectionEnabled'); DeviceThreatProtectionRequiredSecurityLevel = (& $given $_ 'deviceThreatProtectionRequiredSecurityLevel'); AdvancedThreatProtectionRequiredSecurityLevel = (& $given $_ 'advancedThreatProtectionRequiredSecurityLevel') } }) '09-intune-compliance-policies' $true
             & $onBeta $rows '09-intune-compliance-policies-summary'
             $rows
         })
@@ -178,8 +178,9 @@ function Invoke-PostureIntuneCollection {
         & $saveOne ([ordered]@{ AppleIdentifier = (& $given $c 'appleIdentifier'); ExpirationDateTime = (& $given $c 'expirationDateTime'); LastModifiedDateTime = (& $given $c 'lastModifiedDateTime'); TopicIdentifier = (& $given $c 'topicIdentifier'); Present = [bool](& $v $c 'expirationDateTime') }) '09-apple-push-cert'
     } | Out-Null
     Invoke-PostureStep -Label 'Apple VPP tokens' -Folder $Folder -Script {
+        # DaysSinceLastSync is worked out now, against the time of this read, as for the certificate connectors.
         $rows = & $get 'deviceAppManagement/vppTokens'
-        & $save @($rows | ForEach-Object { [ordered]@{ OrganizationName = (& $given $_ 'organizationName'); AppleId = (& $given $_ 'appleId'); VppTokenAccountType = (& $given $_ 'vppTokenAccountType'); State = (& $given $_ 'state'); ExpirationDateTime = (& $given $_ 'expirationDateTime'); LastSyncDateTime = (& $given $_ 'lastSyncDateTime'); LastSyncStatus = (& $given $_ 'lastSyncStatus'); AutomaticallyUpdateApps = (& $given $_ 'automaticallyUpdateApps') } }) '09-apple-vpp-tokens' $true
+        & $save @($rows | ForEach-Object { $synced = ConvertTo-PostureUtcDateTime (& $v $_ 'lastSyncDateTime'); [ordered]@{ OrganizationName = (& $given $_ 'organizationName'); AppleId = (& $given $_ 'appleId'); VppTokenAccountType = (& $given $_ 'vppTokenAccountType'); State = (& $given $_ 'state'); ExpirationDateTime = (& $given $_ 'expirationDateTime'); LastSyncDateTime = (& $given $_ 'lastSyncDateTime'); DaysSinceLastSync = $(if ($synced) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $synced).TotalDays)) } else { $null }); LastSyncStatus = (& $given $_ 'lastSyncStatus'); AutomaticallyUpdateApps = (& $given $_ 'automaticallyUpdateApps') } }) '09-apple-vpp-tokens' $true
     } | Out-Null
     $adeTokens = @(Invoke-PostureStep -Label 'Apple ADE tokens' -Folder $Folder -Script {
             # Automated Device Enrollment (the old DEP) tokens: each lasts a year, and new Apple devices stop enrolling
@@ -274,14 +275,33 @@ function Invoke-PostureIntuneCollection {
 
     # ---------- 4.4 additions ----------
     $enrollment = @(Invoke-PostureStep -Label 'Enrollment restrictions' -Folder $Folder -Script {
-            # deviceEnrollmentPlatformRestrictionsConfiguration carries per-platform personalDeviceEnrollmentBlocked. (verify) beta shape for the newer per-platform configurations
+            # deviceEnrollmentPlatformRestrictionsConfiguration carries a restriction for each platform. The newer
+            # deviceEnrollmentPlatformRestrictionConfiguration is for one platform, named by platformType (allPlatforms,
+            # ios, windows, windowsPhone, android, androidForWork, mac, linux; learn.microsoft.com, beta, ms.date
+            # 2024-08-01, read 2026-11-30), so its restriction is written for that platform alone.
+            # Whom each restriction reaches, for DEV-009 and DEV-016: the kind of every assignment target and whether a
+            # filter narrows it, never which group or filter. A target that does not say its kind is unknown.
+            $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded' }
+            $targetOf = {
+                param($Assignment)
+                $target = & $v $Assignment 'target'
+                $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
+                $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
+                "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
+            }
+            $onePlatform = @{ windows = 'windows'; mac = 'macOS'; ios = 'ios'; android = 'android'; androidForWork = 'androidForWork' }
             $rows = & $get 'deviceManagement/deviceEnrollmentConfigurations?$expand=assignments' 'beta'
             $flat = @($rows | ForEach-Object {
                     $type = & $odataType $_
                     $entry = [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = $type; Priority = (& $given $_ 'priority'); Assignments = @(& $v $_ 'assignments').Count }
+                    if ($type -like 'deviceEnrollmentPlatformRestriction*') {
+                        $entry.ConfigurationType = (& $given $_ 'deviceEnrollmentConfigurationType')
+                        if (Test-PostureValuePresent $_ 'assignments') { $entry.Targets = @(@(& $v $_ 'assignments') | Where-Object { $_ } | ForEach-Object { & $targetOf $_ } | Sort-Object -Unique) }
+                    }
+                    $single = [string](& $v $_ 'platformType')
                     foreach ($plat in 'windows', 'macOS', 'ios', 'android', 'androidForWork') {
                         $r = & $v $_ "${plat}Restriction"
-                        if ($null -eq $r -and $type -eq 'deviceEnrollmentPlatformRestrictionConfiguration') { $r = & $v $_ 'platformRestriction' }
+                        if ($null -eq $r -and $type -eq 'deviceEnrollmentPlatformRestrictionConfiguration' -and ($single -eq 'allPlatforms' -or $onePlatform[$single] -eq $plat)) { $r = & $v $_ 'platformRestriction' }
                         if ($null -ne $r) { $entry["$plat`PlatformBlocked"] = (& $given $r 'platformBlocked' $asFlag); $entry["$plat`PersonalBlocked"] = (& $given $r 'personalDeviceEnrollmentBlocked' $asFlag) }
                     }
                     if ($type -eq 'deviceEnrollmentPlatformRestrictionConfiguration') { $entry.PlatformType = (& $given $_ 'platformType') }
@@ -391,8 +411,10 @@ function Invoke-PostureIntuneCollection {
     Invoke-PostureStep -Label 'Compliance policy settings' -Folder $Folder -DependsOn @{ 'Intune compliance policies' = 'the compliance policies were not read' } -Script { & $save (& $scalarRows $compliance) '09-intune-compliance-policy-settings' $true } | Out-Null
 
     Invoke-PostureStep -Label 'Windows Hello for Business' -Folder $Folder -DependsOn @{ 'Enrollment restrictions' = 'the enrollment configurations were not read' } -Script {
-        $whfb = @($enrollment | Where-Object { $_ -and (& $odataType $_) -eq 'windowsHelloForBusinessConfiguration' } | Select-Object -First 1)
-        & $saveOne $(if ($whfb.Count -gt 0) { [ordered]@{ Present = $true; State = (& $given $whfb[0] 'state'); PinMinimumLength = (& $given $whfb[0] 'pinMinimumLength'); SecurityDeviceRequired = (& $given $whfb[0] 'securityDeviceRequired'); UnlockWithBiometricsEnabled = (& $given $whfb[0] 'unlockWithBiometricsEnabled'); EnhancedBiometricsState = (& $given $whfb[0] 'enhancedBiometricsState'); SecurityKeyForSignIn = (& $given $whfb[0] 'securityKeyForSignIn') } } else { [ordered]@{ Present = $false } }) '09-intune-windows-hello'
+        # ReadAs is the kind the read looked for: runs before 0.4.1 looked for one Graph does not have, found none whatever
+        # the tenant has, and do not say it (EP-012).
+        $whfb = @($enrollment | Where-Object { $_ -and (& $odataType $_) -eq 'deviceEnrollmentWindowsHelloForBusinessConfiguration' } | Select-Object -First 1)
+        & $saveOne $(if ($whfb.Count -gt 0) { [ordered]@{ ReadAs = 'deviceEnrollmentWindowsHelloForBusinessConfiguration'; Present = $true; State = (& $given $whfb[0] 'state'); PinMinimumLength = (& $given $whfb[0] 'pinMinimumLength'); SecurityDeviceRequired = (& $given $whfb[0] 'securityDeviceRequired'); UnlockWithBiometricsEnabled = (& $given $whfb[0] 'unlockWithBiometricsEnabled'); EnhancedBiometricsState = (& $given $whfb[0] 'enhancedBiometricsState'); SecurityKeyForSignIn = (& $given $whfb[0] 'securityKeyForSignIn') } } else { [ordered]@{ ReadAs = 'deviceEnrollmentWindowsHelloForBusinessConfiguration'; Present = $false } }) '09-intune-windows-hello'
     } | Out-Null
 
     Invoke-PostureStep -Label 'App protection policies' -Folder $Folder -Script {
@@ -420,8 +442,9 @@ function Invoke-PostureIntuneCollection {
 
     Invoke-PostureStep -Label 'MDE connector' -Folder $Folder -Script {
         # The Defender for Endpoint connector state lives on the mobileThreatDefenseConnectors collection as the Microsoft Defender partner. (verify) partner identification
+        # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors.
         $rows = & $get 'deviceManagement/mobileThreatDefenseConnectors' 'beta'
-        & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled') } }) '09-intune-mde-connector' $true
+        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled') } }) '09-intune-mde-connector' $true
     } | Out-Null
 
     # Who can do what in Intune itself, beside the Entra roles: role assignments with their scope, the scope tags,

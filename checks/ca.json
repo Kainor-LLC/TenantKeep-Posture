@@ -12,18 +12,28 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "maxExclusionGroupMembers": 25
+        "maxExclusionGroupMembers": 25,
+        "policyExclusions": "microsoft"
       },
       "evidence": [
         "policies.json",
-        "group-scope.json"
+        "named-locations.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.legacyAuthBlockPolicies >= 1 && facts.legacyAuthClientTypesOpen == 0",
       "affected": "facts.legacyAuthGaps",
       "remediation": [
         "Check the sign-in logs for legacy protocol use (ID-016 lists the accounts) and move those accounts or devices to modern authentication.",
         "Create an enabled policy for all users and all cloud apps with client app types Exchange ActiveSync clients and Other clients, grant control Block.",
-        "Exclude only the break-glass accounts."
+        "Exclude only the break-glass accounts, and the few accounts that still need a legacy protocol until they are moved."
       ],
       "effort": "M",
       "category": "fix",
@@ -33,7 +43,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-legacy-authentication",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Legacy protocols such as basic-auth IMAP, POP and SMTP cannot complete a multifactor prompt, so a password spray or a stolen password signs in without any second factor. Blocking them is the single control that removes most password-only sign-ins from the tenant. A policy in report-only mode or with a broad exclusion group leaves the door open for exactly the accounts an attacker will try.",
+      "narrative": "Legacy protocols such as basic-auth IMAP, POP and SMTP cannot complete a multifactor prompt, so a password spray or a stolen password signs in without any second factor. Blocking them is the single control that removes most password-only sign-ins from the tenant. A policy in report-only mode or with a broad exclusion group leaves the door open for exactly the accounts an attacker will try. The check counts a block for all users and all cloud apps, whatever the platform or network. The accounts that still need a legacy protocol may be left out, up to the size threshold, as Microsoft's page allows; a block that leaves out a directory role, guests, an app or any location, a trusted one included, is not counted. CISA's baseline lets only the break-glass accounts out.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -66,16 +76,29 @@
       "coveredBy": [
         "mfa:*"
       ],
-      "thresholds": {},
+      "thresholds": {
+        "policyExclusions": "microsoft"
+      },
       "evidence": [
         "policies.json",
-        "auth-strengths.json"
+        "auth-strengths.json",
+        "named-locations.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.mfaAllUsersPolicies >= 1",
       "affected": "facts.mfaAllUsersWithExtraExclusions",
       "remediation": [
-        "Create an enabled policy for all users and all cloud apps that requires multifactor authentication or an authentication strength.",
-        "Exclude only the break-glass accounts.",
+        "Create an enabled policy for all users and all resources that requires multifactor authentication or an authentication strength, with no condition that narrows it (risk, location, device filter). Policies for some platforms or client apps count together when nothing is left open between them, a block on the rest included.",
+        "Exclude only the break-glass accounts and, in a hybrid tenant, the Directory Synchronization Accounts role (CA-033). Guests may be left out when a policy for guests asks the same of every kind of guest.",
+        "Leave no app out, or hold it with a policy of its own for all users. The apps that Microsoft's guidance leaves out (Microsoft Rights Management Services, and Windows Store for Business for Windows subscription activation) may stay out.",
         "Move service accounts to workload identities or managed identities instead of excluding them.",
         "Move any legacy exclusion group into a scoped policy with an end date."
       ],
@@ -87,7 +110,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-mfa-strength",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A tenant-wide MFA policy is the baseline every other control assumes. Per-user MFA and security defaults cover fewer scenarios and cannot be scoped or reported on. Every account excluded from the policy is an account that signs in with a password alone, which is why the check counts a policy as passing only when its exclusions are limited to the break-glass accounts.",
+      "narrative": "A tenant-wide MFA policy is the baseline every other control assumes. Per-user MFA and security defaults cover fewer scenarios and cannot be scoped or reported on. Every account excluded from the policy is an account that signs in with a password alone, which is why the check counts a policy as passing only when its exclusions are limited to the break-glass accounts. Together the policies have to reach every sign-in: policies may share out the device platforms or the client apps between them, with a block on the rest that leaves out no location, and one that acts on risk or on some apps asks nobody for MFA the rest of the time. What they leave open is named. An MFA policy that leaves out the trusted networks still counts here, and CA-008 judges that exclusion. CISA's baseline allows the break-glass accounts out and nothing else.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -124,19 +147,30 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "adminRoleList": "microsoft"
+        "adminRoleList": "microsoft",
+        "policyExclusions": "microsoft"
       },
       "evidence": [
         "policies.json",
         "auth-strengths.json",
-        "resolved-names.json"
+        "resolved-names.json",
+        "named-locations.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.adminRolesPhishingResistant >= facts.adminRolesTotal",
       "affected": "facts.adminRolesWithoutPhishingResistant",
       "remediation": [
         "Issue passkeys or FIDO2 keys to every administrator and have them register (AU-008).",
         "Create an enabled policy that targets the privileged directory roles for all cloud apps and grants access only with the built-in Phishing-resistant MFA authentication strength.",
-        "Keep the break-glass accounts on a separate policy with the same strength.",
+        "Leave the break-glass accounts out, as Microsoft asks (CA-012): the passkey or certificate registered on them is their protection.",
         "CISA's baseline adds Hybrid Identity Administrator to the roles the policy has to cover."
       ],
       "effort": "M",
@@ -147,7 +181,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-admin-phish-resistant-mfa",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Push notifications and one-time codes can be relayed by an adversary-in-the-middle kit, which captures the session as soon as the administrator approves. Phishing-resistant methods bind the credential to the site, so the relayed prompt fails. Administrators are the accounts those kits are aimed at, and the roles listed here are the ones Microsoft recommends protecting first.",
+      "narrative": "Push notifications and one-time codes can be relayed by an adversary-in-the-middle kit, which captures the session as soon as the administrator approves. Phishing-resistant methods bind the credential to the site, so the relayed prompt fails. Administrators are the accounts those kits are aimed at, and the roles listed here are the ones Microsoft recommends protecting first. The check counts a policy only for all resources, when it leaves out nobody but the break-glass accounts and the directory sync accounts; for each role the policies are taken together, by device platform and client app, as in CA-002.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.2",
@@ -176,19 +210,24 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "riskPolicyControl": "any"
+        "riskPolicyControl": "any",
+        "policyExclusions": "microsoft"
       },
       "evidence": [
         "policies.json",
-        "02-authentication-methods-policy.json"
+        "named-locations.json",
+        "02-authentication-methods-policy.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json"
       ],
       "evidenceOptional": [
-        "02-authentication-methods-policy.json"
+        "02-authentication-methods-policy.json",
+        "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.signInRiskPolicies >= 1 && facts.userRiskPolicies >= 1",
       "remediation": [
         "Create a policy for all users and all cloud apps that requires multifactor authentication for medium and high sign-in risk.",
-        "Create a second policy that requires multifactor authentication and a secure password change for high user risk.",
+        "Create a second policy for high user risk that requires risk remediation, which Microsoft now recommends: people with a password change it after MFA, and passwordless people sign in again. Requiring MFA and a password change also counts.",
         "Exclude the break-glass accounts from both.",
         "Run both in report-only mode for a week, watch the Identity Protection reports, then enable them.",
         "CISA's baseline asks for a block instead: one policy that blocks high user risk and one that blocks high sign-in risk, for all users and all cloud apps, so MFA or a password change does not pass there."
@@ -201,7 +240,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-risk-based-sign-in",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response. For sign-in risk, the check counts an enabled policy for all users that asks for MFA or blocks and has the high level ticked, as Microsoft's Zero Trust Assessment does: one on medium risk alone lets the riskiest sign-ins through.",
+      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response. The check counts an enabled policy for all users and all resources on each of the two risks, with the high level ticked: one on a lower level alone lets the riskiest sign-ins through, and one with both risks acts only when both are met (CA-020).",
       "frameworks": {
         "nist-csf-2": "DE.CM-03",
         "iso27001": "A.8.16",
@@ -218,10 +257,6 @@
         "secureScore": [
           "SigninRiskPolicy",
           "UserRiskPolicy"
-        ],
-        "maester": [
-          "MT.1012",
-          "MT.1013"
         ]
       },
       "attack": [
@@ -246,10 +281,16 @@
       },
       "coveredBy": [],
       "thresholds": {
-        "compliantDeviceScope": "office365Desktop"
+        "compliantDeviceScope": "office365Desktop",
+        "policyExclusions": "microsoft"
       },
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.devicePlatformsWithCompliance >= facts.devicePlatformsRequired",
       "affected": "facts.devicePlatformsWithoutCompliance",
@@ -267,7 +308,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-compliance",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A stolen password with a valid MFA approval still lands on whatever machine the attacker chooses. Requiring a compliant device ties access to a managed, patched, encrypted endpoint with endpoint protection reporting in, which is the control that keeps session theft and credential phishing from turning into data access.",
+      "narrative": "A stolen password with a valid MFA approval still lands on whatever machine the attacker chooses. Requiring a compliant device ties access to a managed, patched, encrypted endpoint with endpoint protection reporting in, which is the control that keeps session theft and credential phishing from turning into data access. The check counts a policy only when the device is required: offered as one choice beside MFA, an unmanaged computer gets in. How many people a policy leaves out is judged by CA-007.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
@@ -416,12 +457,16 @@
       ],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "maxAdminSessionHours": 24
+      },
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "resolved-names.json",
+        "named-locations.json"
       ],
-      "pass": "facts.adminSessionControlPolicies >= 1",
-      "remediation": "Create an enabled policy targeting the privileged directory roles for all cloud apps with the session controls sign-in frequency (for example 4 to 12 hours) and persistent browser session set to never persistent. Administrators then re-authenticate on a schedule and shared machines keep no admin session.",
+      "pass": "facts.adminRolesWithoutSessionControls == 0",
+      "remediation": "Create an enabled policy targeting the privileged directory roles for all resources with the session controls sign-in frequency (4 hours where you have Entra ID P2, a day at most) and persistent browser session set to never persistent. Administrators then re-authenticate on a schedule and shared machines keep no admin session.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -430,7 +475,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/concept-conditional-access-session",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "An administrator session that persists for weeks is a token worth stealing. Limiting how long the session lives and preventing the browser from keeping it caps what a stolen cookie is worth, and it is the control that makes a token replay noticeable rather than silent.",
+      "narrative": "An administrator session that persists for weeks is a token worth stealing. Limiting how long the session lives and preventing the browser from keeping it caps what a stolen cookie is worth, and it is the control that makes a token replay noticeable rather than silent. The check asks both controls for each of the administrator roles CA-003 lists, on all resources, in one policy or several; a policy for all users counts too.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.2",
@@ -445,7 +490,8 @@
       "attack": [
         "T1539",
         "T1550.004"
-      ]
+      ],
+      "affected": "facts.adminRolesWithoutSessionControls"
     },
     {
       "id": "CA-010",
@@ -537,7 +583,7 @@
     {
       "id": "CA-012",
       "domain": "ca",
-      "title": "Break-glass accounts excluded from every blocking policy",
+      "title": "Break-glass accounts excluded from every policy that blocks or restricts sign-in",
       "severityDefault": "High",
       "license": [
         "P1"
@@ -547,15 +593,26 @@
       "thresholds": {},
       "evidence": [
         "policies.json",
-        "resolved-names.json"
+        "resolved-names.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-holders.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
-      "pass": "facts.breakGlassIdentified && facts.blockPoliciesMissingBreakGlass == 0",
-      "affected": "facts.blockPoliciesMissingBreakGlass",
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-holders.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "pass": "facts.breakGlassIdentified && facts.policiesMissingBreakGlass == 0",
+      "affected": "facts.policiesMissingBreakGlass",
       "remediation": [
-        "Name the break-glass accounts in the profile and keep them in a dedicated group.",
-        "Exclude that group from every policy with a Block control.",
-        "Protect the accounts with a separate phishing-resistant policy and alert on their sign-ins.",
-        "Test one of them every quarter."
+        "Name the break-glass accounts, two or more (ID-005), in the profile and keep them in a security group of their own, such as EmergencyAccess.",
+        "Exclude that group from every enabled policy that blocks or restricts sign-in: a block, MFA, a device requirement or a session limit. Report-only policies need no exclusion.",
+        "Protect the accounts with a passkey (FIDO2) or a certificate registered on each, which also meets Microsoft's mandatory MFA, and alert on their sign-ins.",
+        "Test that each can sign in at least every 90 days."
       ],
       "effort": "S",
       "category": "fix",
@@ -565,17 +622,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/security-emergency-access",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A blocking policy that applies to the break-glass accounts can lock every administrator out of the tenant at once, typically during the incident the policy was written for. A policy misfire, an MFA outage or a mistaken location change then has no way back in. Excluding the emergency accounts from every Block is what keeps Conditional Access recoverable.",
+      "narrative": "A policy that applies to the break-glass accounts can lock every administrator out of the tenant at once, typically during the incident the policy was written for. A block is the plain case; a policy that asks for MFA or a compliant device does the same when the MFA service or the device is what failed. Microsoft asks that the accounts are left out of every Conditional Access policy that blocks or restricts sign-in, with the phishing-resistant method registered on them as their protection. Each account the profile names has to be left out, by name, through a group known to hold it, or through a group the profile names beside it. Without names in the profile, one account or group that reads as break-glass has to be. A policy counts when it is for all users, or for a group or role the accounts are known to be in, a role they can activate included; where that is not known there is no answer, unless another policy is known to apply.",
       "frameworks": {
         "nist-csf-2": "RC.RP-01",
         "iso27001": "A.5.30",
         "cmmc": "",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1191"
-        ]
       },
       "attack": [
         "T1531"
@@ -717,7 +769,13 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "named-locations.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.deviceCodeFlowBlockPolicies >= 1",
       "remediation": [
@@ -733,12 +791,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-authentication-flows",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Device code phishing is a sign-in on the attacker's behalf: the attacker starts a device code sign-in with a trusted app, sends the code to a user as an urgent request, and the user signs in with MFA on the real Microsoft page, handing the attacker a token. MFA does not stop it because the user completes MFA. Few organisations need device code sign-in at all, so blocking it closes the attack and disturbs almost no one.",
+      "narrative": "Device code phishing is a sign-in on the attacker's behalf: the attacker starts a device code sign-in with a trusted app, sends the code to a user as an urgent request, and the user signs in with MFA on the real Microsoft page, handing the attacker a token. MFA does not stop it because the user completes MFA. Few organisations need device code sign-in at all, so blocking it closes the attack and disturbs almost no one. The check counts a block for all users and all resources, for every client app, network and platform. The people and devices that need the flow may be left out, as Microsoft's page allows, and so may the trusted networks: its page on authentication flows (2026-03-24) lets conference room devices use device code from a specific network location.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
-        "cisa-scuba": "MS.AAD.3.9v1"
+        "cisa-scuba": ""
       },
       "references": {
         "maester": [
@@ -764,11 +822,17 @@
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "registrationControl": "any"
+        "registrationControl": "any",
+        "policyExclusions": "microsoft"
       },
       "evidence": [
         "policies.json",
-        "auth-strengths.json"
+        "auth-strengths.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.registrationProtected",
       "remediation": [
@@ -784,7 +848,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-security-info-registration",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "The page where a person adds an authenticator is the page an attacker wants most. With a stolen password and no rule on registration, the attacker registers their own phone on an account that has not set up MFA yet, and from then on passes every MFA prompt. A policy on that one action closes it.",
+      "narrative": "The page where a person adds an authenticator is the page an attacker wants most. With a stolen password and no rule on registration, the attacker registers their own phone on an account that has not set up MFA yet, and from then on passes every MFA prompt. A policy on that one action closes it. CISA's baseline counts only a managed device, required and not offered beside MFA.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -813,9 +877,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "named-locations.json"
       ],
       "pass": "facts.authTransferBlockPolicies >= 1",
+      "affected": "facts.authTransferBlocksShort",
       "remediation": [
         "Open the Conditional Access policy that blocks device code sign-in (CA-016), or create one, and make sure it is for all users and all resources.",
         "Under Conditions, Authentication flows, tick Authentication transfer as well, with the grant Block access.",
@@ -829,7 +895,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-authentication-flows",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Authentication transfer hands a signed-in session from a computer to a phone through a QR code. It skips the checks a fresh sign-in on the phone would meet, the device check among them, and a person can be talked into scanning a code that signs an attacker's phone in. Few organisations depend on it. This check counts an enabled policy that blocks it for all users on all resources.",
+      "narrative": "Authentication transfer hands a signed-in session from a computer to a phone through a QR code. It skips the checks a fresh sign-in on the phone would meet, the device check among them, and a person can be talked into scanning a code that signs an attacker's phone in. Few organisations depend on it. This check counts an enabled policy that blocks it for all users on all resources. A block for one client app, network or platform, or one that leaves out any location, is not counted.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -947,9 +1013,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "policies.json"
+        "policies.json",
+        "named-locations.json"
       ],
       "pass": "facts.unknownPlatformBlockPolicies >= 1",
+      "affected": "facts.unknownPlatformBlocksShort",
       "remediation": [
         "Read the sign-in log for the device platforms people really use.",
         "Create a Conditional Access policy for all users and all resources: Device platforms, include Any device, exclude the platforms you support, grant Block access.",
@@ -963,7 +1031,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-unknown-unsupported",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Your device rules are written per platform: compliant Windows, managed iPhones. A platform nobody wrote a rule for meets none of them. An attacker's tooling can claim to be any platform it likes, and the ones with no rule are the ones it picks.",
+      "narrative": "Your device rules are written per platform: compliant Windows, managed iPhones. A platform nobody wrote a rule for meets none of them. An attacker's tooling can claim to be any platform it likes, and the ones with no rule are the ones it picks. The check counts a block for all users and all resources, in every client app and from every location.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
@@ -995,8 +1063,8 @@
       ],
       "pass": "facts.unmanagedNonPersistentPolicies >= 1 && facts.unmanagedSignInFrequencyPolicies >= 1",
       "remediation": [
-        "Create a Conditional Access policy for all users and all resources with a device filter that picks out unmanaged devices (for example, include devices where isCompliant is not True).",
-        "Under Session, set Persistent browser session to Never persistent and Sign-in frequency to a number of hours.",
+        "Create a Conditional Access policy for all users and all resources with a device filter that picks out unmanaged devices. Microsoft's template includes device.trustType -ne \"ServerAD\" -or device.isCompliant -ne True.",
+        "Under Session, set Persistent browser session to Never persistent and Sign-in frequency to a number of hours (Microsoft's template uses one).",
         "Start in report-only mode and exclude the break-glass accounts."
       ],
       "effort": "M",
@@ -1007,7 +1075,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-persistent-browser",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A browser on a home or hotel computer keeps a session for weeks unless told otherwise, and the next person at that keyboard, or malware that copies the cookie, has the mailbox. On a device you manage you can protect the session; on one you do not, the only control is to make it short.",
+      "narrative": "A browser on a home or hotel computer keeps a session for weeks unless told otherwise, and the next person at that keyboard, or malware that copies the cookie, has the mailbox. On a device you manage you can protect the session; on one you do not, the only control is to make it short. The check counts a policy for all users and all resources whose device filter picks out the devices that are not compliant.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.2",
@@ -1016,8 +1084,7 @@
       },
       "references": {
         "maester": [
-          "MT.1017",
-          "MT.1018"
+          "MT.1017"
         ]
       },
       "attack": [
@@ -1126,7 +1193,7 @@
       "evidence": [
         "policies.json"
       ],
-      "pass": "facts.guestSessionPolicies >= 1",
+      "pass": "facts.guestKindsWithoutSessionLimit == 0",
       "remediation": [
         "Create a Conditional Access policy for Guest or external users, all types, on all resources.",
         "Under Session, set Sign-in frequency to 24 hours or less.",
@@ -1140,7 +1207,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/concept-session-lifetime",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A guest's account lives in another organisation, which you cannot see: you do not know when they left it, or when their password was last stolen. A short session is the one control on your side that limits how long a token taken from a guest stays useful. This check looks for an enabled policy that reaches guests and sets a sign-in frequency within the threshold.",
+      "narrative": "A guest's account lives in another organisation, which you cannot see: you do not know when they left it, or when their password was last stolen. A short session is the one control on your side that limits how long a token taken from a guest stays useful. This check looks for a sign-in frequency within the threshold, on all resources, for every kind of guest, in one enabled policy or several.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -1149,7 +1216,8 @@
       },
       "attack": [
         "T1550.004"
-      ]
+      ],
+      "affected": "facts.guestKindsWithoutSessionLimit"
     },
     {
       "id": "CA-026",
@@ -1250,7 +1318,7 @@
       ],
       "pass": "facts.trustedNamedLocations >= 1",
       "remediation": [
-        "In Entra, Protection, Conditional Access, Named locations, add an IP ranges location for each office and data centre egress address you control.",
+        "In Entra, Entra ID, Conditional Access, Named locations, add an IP ranges location for each office and data centre egress address you control.",
         "Tick Mark as trusted location for those.",
         "Use it to judge risk and to restrict the riskiest actions, not to skip multifactor authentication (CA-008)."
       ],
@@ -1299,8 +1367,8 @@
       ],
       "pass": "facts.appProtectionForIos && facts.appProtectionForAndroid",
       "remediation": [
-        "Create app protection policies in Intune for iOS and Android first, assigned to the people who use a phone for work (EP-018).",
-        "Create a Conditional Access policy for Office 365 on the device platforms iOS and Android with the grant Require app protection policy.",
+        "Create app protection policies in Intune for iOS and Android first, assigned to the people who use a phone for work (EP-018 and EP-046).",
+        "Create a Conditional Access policy for all users and Office 365 (or all resources) on the device platforms iOS and Android with the grant Require app protection policy.",
         "Run it report-only for a week: it stops the built-in mail app and any app Intune cannot protect."
       ],
       "effort": "M",
@@ -1311,7 +1379,7 @@
       },
       "learn": "https://learn.microsoft.com/intune/device-security/conditional-access-integration/create-app-based-policy",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A phone that is not enrolled can still hold your mail and files in whatever app the person chose, with no control over copying, backup or what happens when they leave. Requiring an app protection policy keeps work data inside apps you can protect and wipe, without managing the phone itself. This check looks for an enabled policy with that grant for iOS and for Android, in one policy or two, where the grant is required: offered as one choice beside MFA, an authentication strength or the retired approved client app grant, it lets any app in. Beside a compliant device it still counts, since that phone is managed, and beside a hybrid joined device, which a phone cannot be.",
+      "narrative": "A phone that is not enrolled can still hold your mail and files in whatever app the person chose, with no control over copying, backup or what happens when they leave. Requiring an app protection policy keeps work data inside apps you can protect and wipe, without managing the phone itself. This check looks for an enabled policy for all users, on Office 365 or all resources, with that grant for iOS and for Android, in one policy or two, where the grant is required: offered as one choice beside MFA, an authentication strength or the retired approved client app grant, it lets any app in. Beside a compliant device it still counts, since that phone is managed, and beside a hybrid joined device, which a phone cannot be.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.1",
@@ -1427,17 +1495,29 @@
       ],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "policyExclusions": "microsoft"
+      },
       "evidence": [
         "policies.json",
-        "auth-strengths.json"
+        "auth-strengths.json",
+        "named-locations.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.phishingResistantAllUsersPolicies >= 1",
       "affected": "facts.phishingResistantAllUsersWithExclusions",
       "remediation": [
         "Issue passkeys, security keys or Windows Hello for Business to everyone, and have each person register one before the policy is turned on (AU-003).",
         "Create a policy for all users and all cloud apps that grants access only with the built-in Phishing-resistant MFA authentication strength, and run it in report-only first to see who would be refused.",
-        "Exclude only the break-glass accounts, and turn the policy on."
+        "Exclude only the break-glass accounts, whose own passkey or certificate protects them (CA-012), and turn the policy on."
       ],
       "effort": "L",
       "category": "improve",
@@ -1447,7 +1527,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-mfa-strength",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "CISA's baseline asks for phishing-resistant MFA for every user, not only for administrators (CA-003). A push approval or a one-time code can be relayed by an adversary-in-the-middle kit, which takes the session as soon as the person approves; a passkey or a security key is bound to the real site, so the relayed prompt fails. The check counts a policy only when its exclusions are limited to the break-glass accounts.",
+      "narrative": "CISA's baseline asks for phishing-resistant MFA for every user, not only for administrators (CA-003). A push approval or a one-time code can be relayed by an adversary-in-the-middle kit, which takes the session as soon as the person approves; a passkey or a security key is bound to the real site, so the relayed prompt fails. The check counts a policy only when its exclusions are limited to the break-glass accounts. As for CA-002, it has to apply to every sign-in, and leaving out the directory sync accounts, or guests that another policy holds to the same strength, is allowed outside CISA's baseline.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -1520,13 +1600,22 @@
       "thresholds": {},
       "evidence": [
         "policies.json",
-        "resolved-names.json"
+        "resolved-names.json",
+        "group-scope.json",
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "06-users-breakglass-candidates.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.excludedWithoutFallback == 0",
       "affected": "facts.excludedWithoutFallback",
       "remediation": [
         "For each object listed, decide which control it should meet in place of the one it is excluded from.",
-        "Write a policy that includes it by name with that control: for the break-glass accounts, the policy that asks them for phishing-resistant MFA; for an exclusion group, one that asks its members for what they can meet, such as a compliant device or a sign-in from a named location.",
+        "Write a policy that includes it by name with that control: for an exclusion group, one that asks its members for what they can meet, such as a compliant device or a sign-in from a named location. The break-glass accounts need none.",
         "For a trusted location excluded from an MFA policy, include the location in a policy that asks for something there, such as a compliant device, or take the exclusion out."
       ],
       "effort": "M",
@@ -1537,7 +1626,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/plan-conditional-access",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "An exclusion takes someone out of a control, and nothing puts them back in. Each excluded user, group, role, app, location or platform that no policy names is a gap, and it grows quietly as people join the group. Maester asks that every object an enabled policy excludes is included by another enabled policy, so what is left out of one control is held to another. It compares names only: All users does not count as including an account excluded by name. One difference: the directory synchronization roles need no such policy here, because CA-033 asks for them to be left out; Maester's own test does count them, against what its code says it means to do.",
+      "narrative": "An exclusion takes someone out of a control, and nothing puts them back in. Each excluded user, group, role, app, location or platform that no policy names is a gap, and it grows quietly as people join the group. The check asks that every object an enabled policy excludes is included by another enabled policy, so what is left out of one control is held to another. It compares names only: All users does not count as including an account excluded by name. The break-glass accounts need no such policy, because Microsoft asks for them to be left out of every policy that restricts sign-in (CA-012), and neither do the directory sync accounts, which CA-033 asks for the same.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.15",

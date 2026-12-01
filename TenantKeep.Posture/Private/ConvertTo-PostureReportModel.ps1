@@ -388,7 +388,11 @@ function ConvertTo-PostureReportModel {
     if ($null -ne $regTally) {
         $memberCount = $regTally.Users; $phishable = $regTally.Phishable; $adminPhishable = $regTally.PhishableAdmins
         # Without the role files the administrators are not known, and their step is left out rather than shown as 0.
-        $funnel = $(if ($null -ne $adminPhishable) {
+        # A summary that does not carry a count has not said, and the sentence has no number to give.
+        $funnel = $(if ($null -eq $memberCount -or $null -eq $phishable) {
+                [ordered]@{ steps = @(@([ordered]@{ label = 'Members'; value = $memberCount }, [ordered]@{ label = 'Phishable members'; value = $phishable }) + @(if ($null -ne $adminPhishable) { [ordered]@{ label = 'Phishable admins'; value = $adminPhishable } })); takeaway = 'How many members have no device-bound phishing-resistant method was not read.' }
+            }
+            elseif ($null -ne $adminPhishable) {
                 [ordered]@{ steps = @([ordered]@{ label = 'Members'; value = $memberCount }, [ordered]@{ label = 'Phishable members'; value = $phishable }, [ordered]@{ label = 'Phishable admins'; value = $adminPhishable }); takeaway = "$phishable of $memberCount members have no device-bound phishing-resistant method; $adminPhishable of them $(if ($adminPhishable -eq 1) { 'is an administrator' } else { 'are administrators' }), the shortest path from a stolen password to the tenant." }
             }
             else {
@@ -573,13 +577,19 @@ function ConvertTo-PostureReportModel {
         }
     }
 
-    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
+    # The limits the checks judged by, the profile's and the baseline's included, so a chart's colour and the check agree.
+    $chartLimits = @{}
+    foreach ($x in @($results | Where-Object { $_.id -in 'HY-014', 'HY-028' -and $_.Contains('thresholds') -and $_['thresholds'] })) { foreach ($k in @($x['thresholds'].get_Keys())) { $chartLimits[$k] = $x['thresholds'][$k] } }
+    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Threshold $chartLimits -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
     if ($charts.Contains('secureScoreActions') -and $charts['secureScoreActions'].Contains('all')) {
         # Which of Microsoft's open actions a check here also judges, with this run's answer. The ten on the card are
         # the same rows as the first ten of the full list, so both carry it.
         $covering = Get-PostureSecureScoreCheck -Catalog $Catalog -Result @($results)
         foreach ($action in @($charts['secureScoreActions']['all'])) { $action['checks'] = @($(if ($covering.ContainsKey([string]$action['id'])) { $covering[[string]$action['id']] })) }
     }
+
+    # The sites that allow Anyone links: a number where every site was read, words where some were not.
+    if ($charts.Contains('siteSharing')) { $headline.externalExposure = $charts['siteSharing']['anyone'] }
 
     return [ordered]@{
         title        = "Microsoft Security Posture Report: $clientName"

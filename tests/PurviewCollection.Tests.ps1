@@ -44,6 +44,16 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $rule = @(& $script:Read 'pv-02-dlp-rules')[0]
             @($rule.SensitiveInformationTypes | ForEach-Object { "$($_.Name)|$($_.Id)" }) | Should -Be @('Credit Card Number|50842eb7-edc8-4019-85dd-5a5c1f2bb085') -Because 'PV-014 reads which sensitive information types a rule looks for, from the same response'
             $rule.IsAdvancedRule | Should -BeFalse
+            $rule.UsesInsiderRiskLevel | Should -BeFalse -Because 'the rule''s own condition came back empty, and it is not an advanced rule'
+            @(& $script:Read 'pv-04-insider-risk-policies')[0].OptInDrpForDlp | Should -BeFalse -Because 'PV-025 reads whether a policy feeds Adaptive Protection'
+            $review = @(& $script:Read 'pv-04-communication-compliance')[0]
+            $review.Guid | Should -Be '5d5d0000-0000-4000-8000-000000000001'
+            $review.HasReviewMailbox | Should -BeTrue
+            $review.Contains('ReviewMailbox') | Should -BeFalse -Because 'PV-026 needs whether there is one, not its address'
+            $reviewRule = @(& $script:Read 'pv-04-communication-compliance-rules')[0]
+            $reviewRule.Policy | Should -Be '5d5d0000-0000-4000-8000-000000000001'
+            $reviewRule.ReadsCopilot | Should -BeTrue
+            $reviewRule.Contains('RuleXml') | Should -BeFalse -Because 'the rule''s conditions are not needed, only whether it reads Copilot'
             $rule.Contains('ContentContainsSensitiveInformation') | Should -BeFalse -Because 'the types are saved by name and id, not as the list of dictionaries the cmdlet returns'
         }
 
@@ -84,6 +94,10 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $by['PV-017'].status | Should -Be 'fail' -Because 'the policy sets no default label'
             $by['PV-018'].status | Should -Be 'fail' -Because 'the policy does not ask why a label is lowered'
             $by['PV-019'].status | Should -Be 'notEvaluated' -Because 'the SharePoint settings were not collected here'
+            $by['PV-024'].status | Should -Be 'fail' -Because 'no rule looks at the insider risk level'
+            $by['PV-025'].status | Should -Be 'fail' -Because 'the one policy is off'
+            $by['PV-026'].status | Should -Be 'pass' -Because "a policy that is on reads Copilot and has a reviewer ($($by['PV-026'].reason))"
+            $by['PV-027'].status | Should -Be 'fail' -Because 'no policy works in the browser'
         }
 
         It 'does not fail audit retention it could not read' {
@@ -267,5 +281,137 @@ Describe 'The label policy settings and container labels Microsoft''s Zero Trust
         foreach ($id in 'PV-022', 'PV-023') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect SharePoint again' }
         $none = & $run $null
         foreach ($id in 'PV-022', 'PV-023') { $none[$id].status | Should -Be 'notEvaluated'; $none[$id].reason | Should -Match 'spo-tenant-settings' }
+    }
+}
+
+Describe 'Insider risk, Copilot review and browser DLP (PV-024 to PV-027)' {
+    # PV-025 (35038), PV-026 (35039) and PV-027 (35041) as Microsoft's Zero Trust Assessment 3.1.0 reads them. PV-024 is
+    # beside 35032, which reads AdvancedRule alone and so fails a rule made with -SharedByIRMUserRisk; it is not filed there.
+    BeforeAll {
+        $script:Guid = '5d5d0000-0000-4000-8000-000000000001'
+        # A file is left out where its value is $null; -Drop takes a property out of every row of the file it names.
+        $script:Run4 = {
+            param($Irm = @(), $Review = @(), $ReviewRules = @(), $Dlp = @(), $Rules = @(), [string[]] $Licenses = @('E5'))
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            $files = @{ 'pv-04-insider-risk-policies' = $Irm; 'pv-04-communication-compliance' = $Review; 'pv-04-communication-compliance-rules' = $ReviewRules; 'pv-02-dlp-policies' = $Dlp; 'pv-02-dlp-rules' = $Rules }
+            foreach ($n in @($files.get_Keys())) { if ($null -ne $files[$n]) { ConvertTo-Json -InputObject @($files[$n]) -Depth 8 | Set-Content (Join-Path $dir "$n.json") } }
+            '[]' | Set-Content (Join-Path $dir 'pv-05-audit-retention-policies.json')
+            ConvertTo-Json -InputObject @{ version = 1; licenses = $Licenses } | Set-Content (Join-Path $dir 'profile.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            $run = Invoke-PostureChecks -Evidence $dir -Domain purview -ProfilePath (Join-Path $dir 'profile.json') -OutputPath (Join-Path $dir 'out') -PassThru
+            $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
+            $by
+        }
+        # A row with some of its properties set, and those given as '-' taken out.
+        $script:With = { param([hashtable] $Row, [hashtable] $Set = @{}) $x = $Row.Clone(); foreach ($k in @($Set.get_Keys())) { if ([string]$Set[$k] -eq '-') { $x.Remove($k) } else { $x[$k] = $Set[$k] } }; $x }
+        $script:IrmRow = @{ Name = 'Data leaks'; Enabled = $true; OptInDrpForDlp = $true; InsiderRiskScenario = 'LeakOfInformation' }
+        $script:ReviewRow = @{ Name = 'Copilot'; Enabled = $true; Guid = $script:Guid; HasReviewMailbox = $true }
+        $script:ReviewRuleRow = @{ Name = 'Copilot rule'; Policy = $script:Guid; ReadsCopilot = $true }
+        $script:DlpRow = @{ Name = 'Browser'; Enabled = $true; Mode = 'Enable'; Workload = 'Applications'; EnforcementPlanes = @('Browser') }
+        $script:RuleRow = @{ Name = 'Block'; ParentPolicyName = 'Browser'; Disabled = $false; UsesInsiderRiskLevel = $true; BlockAccess = $true }
+        $script:Is = { param([string] $Id, [hashtable] $With) [string](& $script:Run4 @With)[$Id].status }
+    }
+
+    It 'PV-025 asks for an insider risk policy that is on and feeds Adaptive Protection (35038)' {
+        $s = { param($Rows, [string[]] $Licenses = @('E5')) & $script:Is 'PV-025' @{ Irm = $Rows; Licenses = $Licenses } }
+        & $s @($script:IrmRow) | Should -Be 'pass'
+        & $s @((& $script:With $script:IrmRow @{ Enabled = $false })) | Should -Be 'fail'
+        & $s @((& $script:With $script:IrmRow @{ OptInDrpForDlp = $false })) | Should -Be 'fail'
+        & $s @((& $script:With $script:IrmRow @{ Enabled = $false }), (& $script:With $script:IrmRow @{ OptInDrpForDlp = $false })) | Should -Be 'fail' -Because 'it must be one policy that is both'
+        & $s @() | Should -Be 'fail' -Because 'Microsoft''s test fails a tenant with no policy'
+        & $s @((& $script:With $script:IrmRow @{ OptInDrpForDlp = '-' })) | Should -Be 'notEvaluated'
+        & $s @((& $script:With $script:IrmRow @{ Enabled = '-' })) | Should -Be 'notEvaluated'
+        & $s @((& $script:With $script:IrmRow @{ Enabled = $false; OptInDrpForDlp = '-' })) | Should -Be 'fail' -Because 'a policy that is off feeds nothing, whatever it says'
+        & $s $null | Should -Be 'notEvaluated'
+        & $s @() @('E3') | Should -Be 'notEvaluated' -Because 'Insider Risk Management is not in E3'
+        & $s @() @('InsiderRisk') | Should -Be 'fail'
+    }
+
+    It 'PV-024 asks for a rule on the insider risk level in a DLP policy that is on and enforced' {
+        $s = { param($Policy, $Rules) & $script:Is 'PV-024' @{ Dlp = $Policy; Rules = $Rules } }
+        & $s @($script:DlpRow) @($script:RuleRow) | Should -Be 'pass'
+        & $s @((& $script:With $script:DlpRow @{ Mode = 'TestWithNotifications' })) @($script:RuleRow) | Should -Be 'fail' -Because 'quick setup leaves the policy in simulation'
+        & $s @((& $script:With $script:DlpRow @{ Enabled = $false })) @($script:RuleRow) | Should -Be 'fail'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ Disabled = $true })) | Should -Be 'fail'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ ParentPolicyName = 'Other' })) | Should -Be 'fail'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ UsesInsiderRiskLevel = $false })) | Should -Be 'fail'
+        & $s @() @() | Should -Be 'fail'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ UsesInsiderRiskLevel = '-' })) | Should -Be 'notEvaluated'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ UsesInsiderRiskLevel = '-' }), $script:RuleRow) | Should -Be 'pass' -Because 'one that says so is enough'
+        foreach ($k in 'ParentPolicyName', 'Disabled') { & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ $k = '-' })) | Should -Be 'notEvaluated' -Because $k }
+        foreach ($k in 'Name', 'Enabled', 'Mode') { & $s @((& $script:With $script:DlpRow @{ $k = '-' })) @($script:RuleRow) | Should -Be 'notEvaluated' -Because $k }
+        & $s $null @() | Should -Be 'notEvaluated'
+        & $s @() $null | Should -Be 'notEvaluated'
+    }
+
+    It 'PV-027 asks for a browser DLP policy that is on, enforced and has a rule that is on (35041)' {
+        $s = { param($Policy, $Rules) & $script:Is 'PV-027' @{ Dlp = $Policy; Rules = $Rules } }
+        & $s @($script:DlpRow) @($script:RuleRow) | Should -Be 'pass'
+        & $s @((& $script:With $script:DlpRow @{ EnforcementPlanes = 'Entra, Browser' })) @($script:RuleRow) | Should -Be 'pass' -Because 'a list saved as text reads the same'
+        & $s @((& $script:With $script:DlpRow @{ EnforcementPlanes = @('CopilotExperiences') })) @($script:RuleRow) | Should -Be 'fail'
+        & $s @((& $script:With $script:DlpRow @{ EnforcementPlanes = @() })) @($script:RuleRow) | Should -Be 'fail'
+        & $s @((& $script:With $script:DlpRow @{ EnforcementPlanes = $null })) @($script:RuleRow) | Should -Be 'fail' -Because 'returned empty is an answer'
+        & $s @((& $script:With $script:DlpRow @{ Enabled = $false })) @($script:RuleRow) | Should -Be 'fail'
+        & $s @((& $script:With $script:DlpRow @{ Mode = 'TestWithoutNotifications' })) @($script:RuleRow) | Should -Be 'fail'
+        & $s @($script:DlpRow) @() | Should -Be 'fail' -Because 'Microsoft''s test fails a policy with no rule'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ Disabled = $true })) | Should -Be 'fail'
+        & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ ParentPolicyName = 'Other' })) | Should -Be 'fail'
+        & $s @() @() | Should -Be 'fail'
+        foreach ($k in 'Name', 'Enabled', 'Mode', 'EnforcementPlanes') { & $s @((& $script:With $script:DlpRow @{ $k = '-' })) @($script:RuleRow) | Should -Be 'notEvaluated' -Because $k }
+        foreach ($k in 'ParentPolicyName', 'Disabled') { & $s @($script:DlpRow) @((& $script:With $script:RuleRow @{ $k = '-' })) | Should -Be 'notEvaluated' -Because $k }
+        & $s $null @() | Should -Be 'notEvaluated'
+        & $s @() $null | Should -Be 'notEvaluated'
+    }
+
+    It 'PV-026 asks for a communication compliance policy on Copilot that is on and has a reviewer (35039)' {
+        $s = { param($Policy, $Rules, [string[]] $Licenses = @('E5')) & $script:Is 'PV-026' @{ Review = $Policy; ReviewRules = $Rules; Licenses = $Licenses } }
+        & $s @($script:ReviewRow) @($script:ReviewRuleRow) | Should -Be 'pass'
+        & $s @($script:ReviewRow) @((& $script:With $script:ReviewRuleRow @{ Policy = $script:Guid.ToUpperInvariant() })) | Should -Be 'pass'
+        & $s @((& $script:With $script:ReviewRow @{ Enabled = $false })) @($script:ReviewRuleRow) | Should -Be 'fail'
+        & $s @((& $script:With $script:ReviewRow @{ HasReviewMailbox = $false })) @($script:ReviewRuleRow) | Should -Be 'fail'
+        & $s @((& $script:With $script:ReviewRow @{ Guid = '5d5d0000-0000-4000-8000-000000000002' })) @($script:ReviewRuleRow) | Should -Be 'fail' -Because 'the rule is another policy''s'
+        & $s @($script:ReviewRow) @((& $script:With $script:ReviewRuleRow @{ ReadsCopilot = $false })) | Should -Be 'fail'
+        & $s @() @() | Should -Be 'fail'
+        foreach ($k in 'Enabled', 'Guid', 'HasReviewMailbox') { & $s @((& $script:With $script:ReviewRow @{ $k = '-' })) @($script:ReviewRuleRow) | Should -Be 'notEvaluated' -Because $k }
+        foreach ($k in 'Policy', 'ReadsCopilot') { & $s @($script:ReviewRow) @((& $script:With $script:ReviewRuleRow @{ $k = '-' })) | Should -Be 'notEvaluated' -Because $k }
+        & $s $null @() | Should -Be 'notEvaluated'
+        & $s @() $null | Should -Be 'notEvaluated'
+        & $s @() @() @('E3') | Should -Be 'notEvaluated'
+        & $s @() @() @('CommsCompliance') | Should -Be 'fail'
+    }
+
+    It 'reads the insider risk level of a DLP rule from its own condition and from an advanced rule' {
+        InModuleScope TenantKeep.Posture {
+            $of = { param([hashtable] $Rule) $v = Test-PostureDlpInsiderRisk -Rule ([pscustomobject]$Rule); if (Test-PostureNotReturned $v) { 'unknown' } else { [string]$v } }
+            $advanced = '{ "Version": "1.0", "Condition": { "Operator": "And", "SubConditions": [ { "ConditionName": "SharedByIRMUserRisk", "Value": [ "FCB9FA93-6269-4ACF-A756-832E79B36A2A" ] } ] } }'
+            & $of @{ AdvancedRule = $advanced } | Should -Be 'True'
+            & $of @{ AdvancedRule = $null; SharedByIRMUserRisk = @('FCB9FA93-6269-4ACF-A756-832E79B36A2A') } | Should -Be 'True'
+            & $of @{ SharedByIRMUserRisk = @('FCB9FA93-6269-4ACF-A756-832E79B36A2A') } | Should -Be 'True'
+            & $of @{ AdvancedRule = ''; SharedByIRMUserRisk = $null } | Should -Be 'False'
+            & $of @{ AdvancedRule = '{ "Condition": { "Operator": "And", "SubConditions": [ { "ConditionName": "ContentContainsSensitiveInformation", "Value": [] } ] } }' } | Should -Be 'False'
+            & $of @{ AdvancedRule = '{ "Condition": { "Operator": "Not", "SubConditions": [ { "ConditionName": "SharedByIRMUserRisk", "Value": [ "x" ] } ] } }' } | Should -Be 'False' -Because 'under Not it is an exception'
+            & $of @{ AdvancedRule = 'not json' } | Should -Be 'unknown'
+            & $of @{ AdvancedRule = $null } | Should -Be 'unknown' -Because 'a plain rule''s condition was not returned'
+            & $of @{ SharedByIRMUserRisk = @() } | Should -Be 'unknown' -Because 'an advanced rule keeps its conditions in AdvancedRule, which was not returned'
+            & $of @{ SharedByIRMUserRisk = @(); IsAdvancedRule = $false } | Should -Be 'False'
+            & $of @{ Name = 'x' } | Should -Be 'unknown'
+        }
+    }
+
+    It 'reads whether a communication compliance rule reads Copilot from its XML' {
+        InModuleScope TenantKeep.Posture {
+            $of = { param([hashtable] $Rule) $v = Test-PostureReviewRuleCopilot -Rule ([pscustomobject]$Rule); if (Test-PostureNotReturned $v) { 'unknown' } else { [string]$v } }
+            & $of @{ RuleXml = '<rule><value>{"Workloads":["Exchange","Copilot"]}</value></rule><rule name="b"/>' } | Should -Be 'True' -Because 'the text can hold more than one rule element'
+            & $of @{ RuleXml = '<rule><value>[{"Workloads":["Teams"]},{"Workloads":["Copilot"]}]</value></rule>' } | Should -Be 'True'
+            & $of @{ RuleXml = '<rule><value>{"Workloads":["Exchange"],"Note":"Copilot"}</value></rule>' } | Should -Be 'False'
+            & $of @{ RuleXml = '<rule><value>Copilot</value><value>{not json</value></rule>' } | Should -Be 'False' -Because 'Microsoft''s test passes over a value that is not JSON'
+            & $of @{ RuleXml = '<rule><value>{"workloads":["Teams","copilot"]}</value></rule>' } | Should -Be 'True' -Because 'a property is found in any casing, as Microsoft''s test finds it'
+            & $of @{ RuleXml = '<rule><value><note>{"Workloads":["Copilot"]}</note></value></rule>' } | Should -Be 'False' -Because 'Microsoft''s test reads the value''s own text, not what an element in it says'
+            & $of @{ RuleXml = '<rule><value><![CDATA[{"Workloads":["Copilot"]}]]></value></rule>' } | Should -Be 'False' -Because 'a CDATA section is not #text'
+            & $of @{ RuleXml = '' } | Should -Be 'False' -Because 'a rule returned with no conditions reads nothing'
+            & $of @{ RuleXml = '<rule>' } | Should -Be 'unknown'
+            & $of @{ Name = 'x' } | Should -Be 'unknown'
+        }
     }
 }

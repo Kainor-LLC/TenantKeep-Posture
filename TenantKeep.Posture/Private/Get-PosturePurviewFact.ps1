@@ -3,7 +3,8 @@ function Get-PosturePurviewFact {
     <#
     .SYNOPSIS
         Fact provider for the purview domain (spec 4.5): audit log and retention, sensitivity labels published,
-        auto-labeling, container labels in use, DLP by workload, retention policies, insider risk, Purview role groups.
+        auto-labeling, container labels in use, DLP by workload, retention policies, insider risk, communication
+        compliance for Copilot, Purview role groups.
     .DESCRIPTION
         Reads exo-01-audit-config and the pv-* files, plus spo-sites-summary for labeled sites and spo-tenant-settings
         for labels on SharePoint and OneDrive files. Thresholds read: maxComplianceAdmins, minAuditRetentionMonths,
@@ -291,6 +292,34 @@ function Get-PosturePurviewFact {
         }
     }
 
+    # PV-024: a rule that is on, in an enforced policy, that applies by the insider risk level of the person (Adaptive
+    # Protection). PV-027 (Zero Trust 35041): an enforced policy that works in the browser (enforcement plane Browser)
+    # and has a rule that is on. Only a policy or a rule that could be the one asked for has to say what it is.
+    if ($null -eq $dlp) { & $missing @('PV-024', 'PV-027') 'pv-02-dlp-policies' }
+    elseif ($null -eq $dlpRules) { & $missing @('PV-024', 'PV-027') 'pv-02-dlp-rules' }
+    elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'ParentPolicyName', 'Disabled')) {
+        foreach ($id in 'PV-024', 'PV-027') { $notEvaluated[$id] = "A DLP policy or rule does not say its name, its policy, or whether it is on. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+    }
+    else {
+        $on = @(& $rows $dlp | Where-Object { (Get-PostureValue $_ 'Enabled') -eq $true -and [string](Get-PostureValue $_ 'Mode') -match '(?i)^Enable' })
+        $onNames = @($on | ForEach-Object { [string](Get-PostureValue $_ 'Name') })
+        $onRules = @(& $rows $dlpRules | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true -and [string](Get-PostureValue $_ 'ParentPolicyName') -in $onNames })
+        $byRisk = @($onRules | Where-Object { (Get-PostureValue $_ 'UsesInsiderRiskLevel') -eq $true })
+        $facts.dlpRulesByInsiderRisk = $byRisk.Count
+        if ($byRisk.Count -eq 0 -and -not (Test-PostureRowValue $onRules 'UsesInsiderRiskLevel')) {
+            $facts.dlpRulesByInsiderRisk = $null
+            $notEvaluated['PV-024'] = "pv-02-dlp-rules.json does not say of every rule whether it looks at the insider risk level of the person, which is saved since 0.4.1. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))."
+        }
+        $ruled = @($on | Where-Object { [string](Get-PostureValue $_ 'Name') -in @($onRules | ForEach-Object { [string](Get-PostureValue $_ 'ParentPolicyName') }) })
+        $browser = @($ruled | Where-Object { @(& $list (Get-PostureValue $_ 'EnforcementPlanes')) -contains 'Browser' })
+        $facts.dlpPoliciesInBrowser = $browser.Count
+        # EnforcementPlanes there and empty is a policy with no plane of its own; not there is not known.
+        if ($browser.Count -eq 0 -and -not (Test-PostureRowPresent $ruled 'EnforcementPlanes')) {
+            $facts.dlpPoliciesInBrowser = $null
+            $notEvaluated['PV-027'] = "An enforced DLP policy does not say where it is enforced (EnforcementPlanes). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))."
+        }
+    }
+
     # Alert policies (PV-012, PV-013): six of the built-in policies CISA's baseline names, which tell an administrator
     # that the tenant is sending spam, that a connector or a forwarding rule looks hijacked, or that mail is held up.
     # A policy counts when it is in the list and not turned off. A tenant always has built-in policies, so an empty
@@ -366,6 +395,32 @@ function Get-PosturePurviewFact {
     $irm = & $load 'pv-04-insider-risk-policies'
     if ($null -eq $irm) { & $missing @('PV-007') 'pv-04-insider-risk-policies' }
     else { $facts.insiderRiskPoliciesEnabled = $(if (Test-PostureRowValue @(& $rows $irm) 'Enabled') { @(& $rows $irm | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }).Count } else { $null }) }
+
+    # PV-025 (Zero Trust 35038): a policy that is on and opted in to Adaptive Protection (OptInDrpForDlp, as the test
+    # names it; verify on a live tenant). There and empty is not opted in, as the test reads it; not there is not known.
+    if ($null -eq $irm) { & $missing @('PV-025') 'pv-04-insider-risk-policies' }
+    else {
+        $isOn = { param($x) $x -eq $true -or [string]$x -ieq 'true' }
+        $onIrm = @(& $rows $irm | Where-Object { & $isOn (Get-PostureValue $_ 'Enabled') })
+        $feeding = @($onIrm | Where-Object { & $isOn (Get-PostureValue $_ 'OptInDrpForDlp') })
+        $facts.insiderRiskPoliciesFeedingAdaptiveProtection = $(if ($feeding.Count -gt 0 -or ((Test-PostureRowValue @(& $rows $irm) 'Enabled') -and (Test-PostureRowPresent $onIrm 'OptInDrpForDlp'))) { $feeding.Count } else { $null })
+        if ($null -eq $facts.insiderRiskPoliciesFeedingAdaptiveProtection) { $notEvaluated['PV-025'] = "An insider risk policy does not say whether it is on, or whether it is used for Adaptive Protection, which is saved since 0.4.1. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+    }
+
+    # PV-026 (Zero Trust 35039): a communication compliance policy that is on, has a review mailbox and has a rule that
+    # reads Copilot. A rule belongs to its policy by the policy's id.
+    $review = & $load 'pv-04-communication-compliance'; $reviewRules = & $load 'pv-04-communication-compliance-rules'
+    if ($null -eq $review) { & $missing @('PV-026') 'pv-04-communication-compliance' }
+    elseif ($null -eq $reviewRules) { & $missing @('PV-026') 'pv-04-communication-compliance-rules' }
+    else {
+        $policyId = { param($x) ([string]$x).Trim().ToLowerInvariant() }
+        $copilotRuleRows = @(& $rows $reviewRules | Where-Object { (Get-PostureValue $_ 'ReadsCopilot') -eq $true })
+        $copilotPolicies = @($copilotRuleRows | ForEach-Object { & $policyId (Get-PostureValue $_ 'Policy') } | Where-Object { $_ })
+        $reviewed = @(& $rows $review | Where-Object { (Get-PostureValue $_ 'Enabled') -eq $true -and (Get-PostureValue $_ 'HasReviewMailbox') -eq $true -and (& $policyId (Get-PostureValue $_ 'Guid')) -in $copilotPolicies })
+        $reviewKnown = (Test-PostureRowValue @(& $rows $review) 'Enabled', 'Guid', 'HasReviewMailbox') -and (Test-PostureRowValue @(& $rows $reviewRules) 'ReadsCopilot') -and (Test-PostureRowValue $copilotRuleRows 'Policy')
+        $facts.copilotReviewPolicies = $(if ($reviewed.Count -gt 0 -or $reviewKnown) { $reviewed.Count } else { $null })
+        if ($null -eq $facts.copilotReviewPolicies) { $notEvaluated['PV-026'] = "A communication compliance policy or rule does not say whether it is on, what it reads or who reviews it, which is saved since 0.4.1. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+    }
 
     # Purview role groups (PV-008)
     $rg = & $load 'pv-08-role-groups'

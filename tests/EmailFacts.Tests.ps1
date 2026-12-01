@@ -357,11 +357,12 @@ Describe 'Get-PostureEmailFact' {
 
     Context 'ARC trusted sealers (EM-021)' {
         BeforeAll {
-            # One enabled partner connector, as the collector writes it: EM-021 then turns on the sealers.
+            # An MX at a gateway, as the collector writes it: EM-021 then turns on the sealers. Without, the MX is at Microsoft.
             $script:ArcCase = {
                 param([string] $Name, $Arc, $Org, [bool] $Partner = $true)
                 $d = Join-Path $script:Root "arc-$Name"
                 & $script:Write $d 'exo-02-accepted-domains' @()
+                & $script:Write $d 'dns-01-mail-records' @(@{ Domain = 'contoso.example'; MX = $(if ($Partner) { 'mx1.gateway.example' } else { 'contoso-example.mail.protection.outlook.com' }); LookupFailed = '' })
                 & $script:Write $d 'exo-03-inbound-connectors' @(@{ Name = 'Gateway inbound'; Enabled = $Partner; ConnectorType = 'Partner'; EFSkipLastIP = $true; EFSkipIPs = @(); RestrictDomainsToIPAddresses = $true; RestrictDomainsToCertificate = $false; SenderIPAddresses = @('203.0.113.10') })
                 if ($null -ne $Arc) { & $script:Write $d 'exo-01-arc-config' $Arc }
                 if ($null -ne $Org) { & $script:Write $d 'exo-01-orgconfig' $Org }
@@ -400,7 +401,7 @@ Describe 'Get-PostureEmailFact' {
             $old.result.reason | Should -Match 'Collect Exchange again'
             # The collector before 0.4.1 wrote a property it did not get as null.
             (& $script:ArcCase 'old-null' $null @{ Name = 'contoso.example'; ArcTrustedSealers = $null }).result.status | Should -Be 'notEvaluated'
-            (& $script:ArcCase 'old-no-partner' $null @{ Name = 'contoso.example' } $false).result.status | Should -Be 'pass' -Because 'with no partner connector there is nothing to seal for'
+            (& $script:ArcCase 'old-no-partner' $null @{ Name = 'contoso.example' } $false).result.status | Should -Be 'pass' -Because 'with the MX at Microsoft there is nothing to seal for'
             (& $script:ArcCase 'nothing' $null $null).result.status | Should -Be 'notEvaluated'
         }
 
@@ -738,8 +739,8 @@ Describe 'Get-PostureEmailFact' {
         $d = Join-Path $script:Root 'sim'
         & $script:Write $d 'exo-02-accepted-domains' @()
         & $script:Write $d 'exo-11-attack-simulations' @(
-            @{ DisplayName = 'old'; LaunchDateTime = '2026-01-01T00:00:00Z'; CompletionDateTime = '2026-01-10T00:00:00Z' }
-            @{ DisplayName = 'recent'; LaunchDateTime = '2026-09-01T00:00:00Z'; CompletionDateTime = $null }
+            @{ DisplayName = 'old'; Status = 'succeeded'; LaunchDateTime = '2026-01-01T00:00:00Z'; CompletionDateTime = '2026-01-10T00:00:00Z' }
+            @{ DisplayName = 'recent'; Status = 'running'; LaunchDateTime = '2026-09-01T00:00:00Z'; CompletionDateTime = $null }
         )
         $f = (& $script:Facts $d).facts
         $f.attackSimulations | Should -Be 2

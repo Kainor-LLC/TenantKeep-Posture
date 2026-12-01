@@ -264,6 +264,80 @@
       "for": "35030"
     },
     {
+      "file": "evidence/pv-04-insider-risk-policies.json",
+      "write": [
+        {
+          "Name": "Data leaks",
+          "Enabled": true,
+          "InsiderRiskScenario": "LeakOfInformation",
+          "OptInDrpForDlp": true
+        }
+      ],
+      "for": "35038"
+    },
+    {
+      "file": "evidence/pv-04-communication-compliance.json",
+      "write": [
+        {
+          "Name": "Copilot interactions",
+          "Enabled": true,
+          "Guid": "5d5d0000-0000-4000-8000-000000000001",
+          "HasReviewMailbox": true
+        }
+      ],
+      "for": "35039"
+    },
+    {
+      "file": "evidence/pv-04-communication-compliance-rules.json",
+      "write": [
+        {
+          "Name": "Copilot interactions rule",
+          "Policy": "5d5d0000-0000-4000-8000-000000000001",
+          "ReadsCopilot": true
+        }
+      ],
+      "for": "35039"
+    },
+    {
+      "file": "evidence/pv-02-dlp-policies.json",
+      "append": {
+        "Name": "AI apps in Edge",
+        "Enabled": true,
+        "Mode": "Enable",
+        "Priority": 2,
+        "Workload": "Applications",
+        "ExchangeLocation": [],
+        "SharePointLocation": [],
+        "OneDriveLocation": [],
+        "TeamsLocation": [],
+        "EndpointDlpLocation": [],
+        "EnforcementPlanes": [
+          "Browser"
+        ]
+      },
+      "for": "35041"
+    },
+    {
+      "file": "evidence/pv-02-dlp-rules.json",
+      "append": {
+        "Name": "Sensitive data to AI apps",
+        "ParentPolicyName": "AI apps in Edge",
+        "Disabled": false,
+        "Priority": 0,
+        "ReportSeverityLevel": "Medium",
+        "BlockAccess": true,
+        "BlockAccessScope": "All",
+        "NotifyUser": [
+          "LastModifier"
+        ],
+        "Mode": "Enable",
+        "IsAdvancedRule": false,
+        "UsesInsiderRiskLevel": false,
+        "SensitiveInformationTypes": []
+      },
+      "for": "35041"
+    },
+    {
       "file": "client/profile.json",
       "path": [
         "byod"

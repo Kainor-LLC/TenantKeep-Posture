@@ -94,10 +94,12 @@ function Get-PostureExperienceFact {
         $facts.signInPageBranded = $(if ($present -eq $false -or $logo -eq $false -or $text -eq $false) { $false } elseif ($null -eq $present -or $null -eq $logo -or $null -eq $text) { $null } else { $true })
     }
 
-    # Sign-in frequency on policies for everyone, all the time, for every app: shorter than a working day means
+    # Sign-in frequency on policies for everyone, all the time, for every app: shorter than a day means
     # prompts all day. Left out because short is right there: admin roles, sign-in and user risk (Microsoft recommends
-    # every time), user actions and authentication contexts, and policies on particular apps.
+    # every time), user actions and authentication contexts, policies on particular apps, and policies for some devices,
+    # platforms or networks: Microsoft's template for unmanaged devices asks them for one hour (CA-022).
     $pol = & $load 'policies'
+    # A condition that is not there is not set (-AbsentIsAnswer, as ConvertTo-PostureCaPolicyModel reads it).
     if ($null -eq $pol) { & $missing @('UX-007') 'policies' 'Conditional Access snapshot' }
     else {
         $items = @($(if ($pol -is [System.Collections.IDictionary] -and $pol.Contains('value')) { $pol['value'] } else { $pol }) | Where-Object { $_ })
@@ -108,6 +110,11 @@ function Get-PostureExperienceFact {
                 @(& $v $_ 'conditions.signInRiskLevels' | Where-Object { $_ }).Count -eq 0 -and @(& $v $_ 'conditions.userRiskLevels' | Where-Object { $_ }).Count -eq 0 -and
                 @(& $v $_ 'conditions.applications.includeUserActions' | Where-Object { $_ }).Count -eq 0 -and @(& $v $_ 'conditions.applications.includeAuthenticationContextClassReferences' | Where-Object { $_ }).Count -eq 0 -and
                 @(& $v $_ 'conditions.applications.includeApplications') -contains 'All' -and
+                -not [string](Get-PostureValue $_ 'conditions.devices.deviceFilter.mode' -AbsentIsAnswer) -and
+                @(Get-PostureValue $_ 'conditions.platforms.includePlatforms' -AbsentIsAnswer | Where-Object { $_ -and $_ -ne 'all' }).Count -eq 0 -and
+                @(Get-PostureValue $_ 'conditions.platforms.excludePlatforms' -AbsentIsAnswer | Where-Object { $_ }).Count -eq 0 -and
+                @(Get-PostureValue $_ 'conditions.locations.includeLocations' -AbsentIsAnswer | Where-Object { $_ -and $_ -ne 'All' }).Count -eq 0 -and
+                @(Get-PostureValue $_ 'conditions.locations.excludeLocations' -AbsentIsAnswer | Where-Object { $_ }).Count -eq 0 -and
                 ([string](& $v $f 'frequencyInterval') -eq 'everyTime' -or ([string](& $v $f 'type') -eq 'hours' -and [int](& $v $f 'value') -lt [int]$t.minSignInFrequencyHours))
             })
         $facts.shortSignInFrequencyPolicies = $short.Count

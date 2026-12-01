@@ -46,7 +46,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
         }
 
         It 'writes the az-* files and records the subscriptions' {
-            foreach ($n in 'az-01-subscriptions', 'az-01-management-groups', 'az-02-defender-pricings', 'az-02-security-contacts', 'az-02-secure-scores', 'az-02-assessments-summary', 'az-02-assessments-top', 'az-03-policy-assignments', 'az-04-activity-log-exports', 'az-05-role-definitions-custom', 'az-05-role-assignments', 'az-05-classic-administrators', 'az-06-resources-by-type', 'az-06-resources-summary', 'az-06-locks', 'az-06-vaults', 'az-07-keyvaults', 'az-07-storage', 'az-07-sql-servers', 'az-08-entra-connect-health', 'az-09-entra-diagnostic-settings') {
+            foreach ($n in 'az-01-subscriptions', 'az-01-management-groups', 'az-02-defender-pricings', 'az-02-security-contacts', 'az-02-secure-scores', 'az-02-assessments-summary', 'az-02-assessments-top', 'az-03-policy-assignments', 'az-04-activity-log-exports', 'az-05-role-definitions-custom', 'az-05-role-assignments', 'az-05-classic-administrators', 'az-06-resources-by-type', 'az-06-resources-summary', 'az-06-management-locks', 'az-05-role-assignments-inherited', 'az-06-vaults', 'az-07-keyvaults', 'az-07-storage', 'az-07-sql-servers', 'az-08-entra-connect-health', 'az-09-entra-diagnostic-settings') {
                 Join-Path $script:Folder "$n.json" | Should -Exist
             }
             $script:Result.Collectors | Should -Be @('Azure')
@@ -100,6 +100,55 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @($ra | Where-Object { $_.Id -eq 'ra6' })[0].ScopeLevel | Should -Be 'resource'
             @($ra | Where-Object { $_.Id -eq 'ra6' })[0].SubscriptionId | Should -Be 'sub-1'
             @(& $script:Read 'az-05-role-definitions-custom')[0].Wildcard | Should -BeTrue
+        }
+
+        It 'reads the assignments above the subscriptions and the locks from Resource Manager, each assignment once' {
+            $above = @(& $script:Read 'az-05-role-assignments-inherited')
+            @($above | ForEach-Object { "$(($_.Id -split '/')[-1]) $($_.RoleName) $($_.ScopeLevel)" }) | Should -Be @('ra2 Owner root', 'ra7 Owner managementGroup') -Because 'both subscriptions list them, and one at a subscription is not above it'
+            $locks = @(& $script:Read 'az-06-management-locks')
+            $locks.Count | Should -Be 1
+            $locks[0].LockedScope | Should -Be '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv1'
+            Join-Path $script:Folder 'az-06-locks.json' | Should -Not -Exist
+        }
+
+        It 'asks for what the questions mean: a NAT gateway''s address is in use, and every rule of a group is read' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -Scope Context -ParameterFilter { $Query -match 'publicipaddresses.*isnull\(properties\.ipConfiguration\) and isnull\(properties\.natGateway\)' }
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -Scope Context -ParameterFilter { $Query -match 'mv-expand rule = properties\.securityRules limit 2000' -and $Query -match "'::/0'" -and $Query.Contains("contains '`"::/0`"'") }
+        }
+
+        It 'asks Resource Manager about a SQL server whose Entra-only setting Resource Graph leaves out' {
+            $folder = Join-Path $script:Root 'sql'
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -ParameterFilter { $Query -match 'microsoft\.sql/servers' } {
+                foreach ($n in 'sql-passwords', 'sql-entra', 'sql-unseen') { [pscustomobject]@{ id = "/subscriptions/sub-sql/resourceGroups/rg1/providers/Microsoft.Sql/servers/$n"; name = $n; subscriptionId = 'sub-sql'; aadOnly = $null; publicNetworkAccess = 'Enabled' } }
+                [pscustomobject]@{ id = '/subscriptions/sub-1/x/sql-said'; name = 'sql-said'; subscriptionId = 'sub-1'; aadOnly = $false; publicNetworkAccess = 'Enabled' }
+            }
+            $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            $sql = @{}; foreach ($x in @(Get-Content -Raw (Join-Path $folder 'az-07-sql-servers.json') | ConvertFrom-Json -AsHashtable)) { $sql[$x.Name] = $x.EntraOnlyAuthentication }
+            $sql['sql-passwords'] | Should -BeExactly $false -Because 'asked to expand the administrators, it has none'
+            $sql['sql-entra'] | Should -BeTrue
+            $sql['sql-said'] | Should -BeFalse
+            $null -eq $sql['sql-unseen'] | Should -BeTrue
+        }
+
+        It 'keeps the SQL servers of the other subscriptions when one refuses, and a server signed in to with passwords still fails AZ-021' {
+            $folder = Join-Path $script:Root 'sql-refused'
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -ParameterFilter { $Query -match 'microsoft\.sql/servers' } {
+                foreach ($s in 'sub-no', 'sub-sql') { foreach ($n in 'sql-passwords', 'sql-entra') { [pscustomobject]@{ id = "/subscriptions/$s/resourceGroups/rg1/providers/Microsoft.Sql/servers/$n"; name = "$s $n"; subscriptionId = $s; aadOnly = $null; publicNetworkAccess = 'Enabled' } } }
+            }
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest -ParameterFilter { $Path -match '/subscriptions/sub-no/providers/Microsoft\.Sql/' } { throw 'Forbidden: no read on this subscription.' }
+            $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            $sql = @{}; foreach ($x in @(Get-Content -Raw (Join-Path $folder 'az-07-sql-servers.json') | ConvertFrom-Json -AsHashtable)) { $sql[$x.Name] = $x.EntraOnlyAuthentication }
+            $sql['sub-sql sql-passwords'] | Should -BeExactly $false
+            $sql['sub-sql sql-entra'] | Should -BeTrue
+            $null -eq $sql['sub-no sql-entra'] | Should -BeTrue
+            @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt') | Where-Object { $_ -match 'Azure SQL servers could not be read for 1 of 2 subscriptions' }).Count | Should -Be 1
+            $pf = Join-Path $folder 'profile.json'; '{ "version": 1, "azure": "workloads" }' | Set-Content -LiteralPath $pf
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $r = @((Invoke-PostureChecks -Evidence $folder -Domain azure -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'AZ-021' })[0]
+            $r.status | Should -Be 'fail' -Because $r.reason
+            @($r.affected).name | Should -Be @('sub-sql sql-passwords')
         }
 
         It 'leaves out of a row what Azure did not return, and writes a destination that is not set as none' {
@@ -211,7 +260,10 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by['AZ-032'].status | Should -Be 'fail'
             @($by['AZ-032'].affected.name) | Should -Be @('fw-hub') -Because 'TLS inspection is judged on Premium policies only'
             $by['AZ-033'].status | Should -Be 'fail'
-            @($by['AZ-033'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('waf-shop: mode Detection, Prod (sub-1)') -Because 'a policy attached to nothing is not judged'
+            @($by['AZ-033'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('waf-shop: mode Detection, Prod (sub-1)') -Because 'a policy attached to nothing is judged by AZ-056'
+            $by['AZ-056'].status | Should -Be 'fail'
+            @($by['AZ-056'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('waf-unused: Application Gateway policy: the policy is off; mode Detection, Prod (sub-1)')
+            @((& $script:Read 'az-19-waf-policies').AttachedForContainers) | Should -Be @(0, 0, 0)
             $by['AZ-034'].status | Should -Be 'fail'
             $by['AZ-034'].affected[0].detail | Should -Match '^mode Detection; no HTTP DDoS rule set; no JavaScript challenge rule,'
             $by['AZ-035'].status | Should -Be 'pass'
@@ -227,10 +279,11 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
                     both = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500110'; state = 'Disabled' }) })
                     half = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500110'; action = 'Log' }) })
                     odd  = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500100'; action = 'Log' }) })
+                    geo  = @([pscustomobject]@{ ruleGroupName = 'ExcessiveRequests'; rules = @([pscustomobject]@{ ruleId = '500310'; state = 'Disabled' }, [pscustomobject]@{ ruleId = '500320'; state = 'Disabled' }) })
                 }
                 Mock Invoke-PostureAzureQuery {
                     if ($Query -notmatch "applicationgatewaywebapplicationfirewallpolicies'") { return }
-                    foreach ($name in 'none', 'odd', 'off', 'both', 'half') {
+                    foreach ($name in 'none', 'odd', 'off', 'both', 'half', 'geo') {
                         [pscustomobject]@{ name = $name; subscriptionId = 'sub-1'; resourceGroup = 'rg'; attached = 1; state = 'Enabled'; mode = 'Prevention'; bodyCheck = 'true'; customRules = @(); ruleSets = @([pscustomobject]@{ ruleSetType = 'Microsoft_HTTPDDoSRuleSet'; ruleSetVersion = '1.0'; ruleGroupOverrides = $script:PostureTestRules[$name] }) }
                     }
                 }
@@ -241,6 +294,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
                 $rows = @(Get-Content -Raw (Join-Path $folder 'az-19-waf-policies.json') | ConvertFrom-Json -AsHashtable)
                 $by = @{}; foreach ($r in $rows) { $by[$r.Name] = $r }
                 $by.none.HttpDdosRulesOff | Should -Be 0
+                $by.geo.HttpDdosRulesOff | Should -Be 0 -Because 'the geo rules are in preview and are not counted'
                 $by.off.HttpDdosRulesOff | Should -Be 1
                 $by.both.HttpDdosRulesOff | Should -Be 2
                 $by.half.HttpDdosRulesOff | Should -BeNullOrEmpty -Because 'the other rule may be off as well, which fails AZ-034'
@@ -262,13 +316,90 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
                 'Azure Firewall/fw1: True True Log Analytics'
                 'Application Gateway/agw1: True False'
                 'Front Door/fd1: True False'
-                'Public IP with DDoS protection/pip-fw: True True Storage'
+                'Public IP with DDoS protection/pip-fw: True True Storage, Event Hub'
                 'Public IP with DDoS protection/pip-lb: False False'
             ) -Because 'a setting with every category off sends nothing, and a refusal is not a missing setting'
+            @($rows | ForEach-Object { "$($_.Name)|$($_.MissingLogs)|$($_.Metrics)" }) | Should -Be @('fw1||False', 'agw1||False', 'fd1|FrontDoorWebApplicationFirewallLog|False', 'pip-fw||True', 'pip-lb||') -Because 'the two DDoS logs may come from two settings, and what was not read is not known'
             $summary = & $script:Read 'az-20-network-diagnostics-summary'
             $summary.Resources | Should -Be 5
             $summary.NotRead | Should -Be 1
             $summary.BeyondLimit | Should -Be 0
+        }
+
+        It 'names every place a gateway policy can be attached to in its query' {
+            InModuleScope TenantKeep.Posture {
+                Mock Invoke-PostureAzureRequest { }
+                Mock Invoke-PostureAzureQuery { }
+                $folder = Join-Path $TestDrive 'gateway-query'
+                New-Item -ItemType Directory -Path $folder | Out-Null
+                $null = Invoke-PostureAzureCollection -Folder $folder -WarningAction SilentlyContinue
+                foreach ($on in 'httpListeners', 'pathBasedRules', 'applicationGatewayForContainers') {
+                    Should -Invoke Invoke-PostureAzureQuery -Times 1 -Exactly -ParameterFilter { $Query -match "applicationgatewaywebapplicationfirewallpolicies'" -and $Query.Contains("coalesce(array_length(properties.$on), 0)") } -Because $on
+                }
+            }
+        }
+
+        It 'counts a gateway policy on a listener or a path rule as attached, and one for containers apart' {
+            InModuleScope TenantKeep.Posture {
+                Mock Invoke-PostureAzureRequest { }
+                Mock Invoke-PostureAzureQuery {
+                    if ($Query -notmatch "applicationgatewaywebapplicationfirewallpolicies'") { return }
+                    # Azure answers what was asked: a policy on one listener, one on one path rule, one on a whole
+                    # gateway and one on an Application Gateway for Containers. A column not asked for is not there.
+                    $attachedText = [regex]::Match($Query, ' attached = (.*?), (containers|state) = ').Groups[1].Value
+                    foreach ($on in 'applicationGateways', 'httpListeners', 'pathBasedRules', 'applicationGatewayForContainers') {
+                        $row = [ordered]@{ name = $on; subscriptionId = 'sub-1'; resourceGroup = 'rg'; attached = [int]($attachedText -match [regex]::Escape("array_length(properties.$on)")); state = 'Enabled'; mode = 'Prevention'; bodyCheck = 'true'; ruleSets = @(); customRules = @() }
+                        if ($Query -match 'containers = coalesce\(array_length\(properties\.applicationGatewayForContainers\), 0\)') { $row.containers = [int]($on -eq 'applicationGatewayForContainers') }
+                        [pscustomobject]$row
+                    }
+                }
+                $folder = Join-Path $TestDrive 'gateway-places'
+                New-Item -ItemType Directory -Path $folder | Out-Null
+                $null = Invoke-PostureAzureCollection -Folder $folder -WarningAction SilentlyContinue
+                @(Get-Content -Raw (Join-Path $folder 'az-19-waf-policies.json') | ConvertFrom-Json | ForEach-Object { "$($_.Name) $($_.Attached) $($_.AttachedForContainers)" }) | Should -Be @('applicationGateways 1 0', 'httpListeners 1 0', 'pathBasedRules 1 0', 'applicationGatewayForContainers 0 1')
+            }
+        }
+
+        It 'asks for the firewall log only where a WAF policy is attached, takes all logs, and does not guess at another category group' {
+            InModuleScope TenantKeep.Posture {
+                $script:PostureTestLink = @([pscustomobject]@{ id = '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Cdn/profiles/waf/securityPolicies/x' })
+                Mock Invoke-PostureAzureQuery {
+                    if ($Query -match "frontdoorwebapplicationfirewallpolicies'" -and $Query -match '^resources . where type =~ .microsoft.network/frontdoorwebapplicationfirewallpolicies. . project id,') { return [pscustomobject]@{ id = 'p'; securityPolicies = $script:PostureTestLink } }
+                    if ($Query -match "microsoft.network/azurefirewalls', 'microsoft.network/applicationgateways', 'microsoft.cdn/profiles'") {
+                        foreach ($n in 'waf', 'nowaf') { [pscustomobject]@{ id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Cdn/profiles/$n"; name = $n; type = 'microsoft.cdn/profiles'; subscriptionId = 's'; resourceGroup = 'rg'; tier = ''; skuName = 'Premium_AzureFrontDoor' } }
+                    }
+                    if ($Query -match "microsoft.network/publicipaddresses' . project id = tolower") {
+                        # Attached to nothing: one with protection of its own, whose settings are read, and one without.
+                        [pscustomobject]@{ id = '/pip/own'; name = 'own'; subscriptionId = 's'; resourceGroup = 'rg'; mode = 'Enabled'; ipConfig = '' }
+                        [pscustomobject]@{ id = '/pip/spare'; name = 'spare'; subscriptionId = 's'; resourceGroup = 'rg'; mode = 'VirtualNetworkInherited'; ipConfig = '' }
+                    }
+                }
+                Mock Invoke-PostureAzureRequest { if ($Path -match 'diagnosticSettings' -and $Path -match '/profiles/|/pip/') { @{ name = 'd'; properties = @{ workspaceId = 'w'; logs = $script:PostureTestLogs } } } }
+                $read = {
+                    param([string] $Name, $Logs)
+                    $script:PostureTestLogs = @($Logs)
+                    $folder = Join-Path $TestDrive "diag-$Name"
+                    New-Item -ItemType Directory -Path $folder | Out-Null
+                    $null = Invoke-PostureAzureCollection -Folder $folder -WarningAction SilentlyContinue
+                    @(Get-Content -Raw (Join-Path $folder 'az-21-public-ip-ddos.json') | ConvertFrom-Json).Count | Should -Be 0
+                    $by = @{}; foreach ($r in @(Get-Content -Raw (Join-Path $folder 'az-20-network-diagnostics.json') | ConvertFrom-Json -AsHashtable)) { $by[$r.Name] = $r }
+                    $by
+                }
+                $r = & $read 'access' @(@{ category = 'FrontDoorAccessLog'; enabled = $true })
+                (Get-Content -Raw (Join-Path $TestDrive 'diag-access/az-20-network-diagnostics-summary.json') | ConvertFrom-Json).ProtectedUnattached | Should -Be 1
+                @($r.get_Keys() | Sort-Object) | Should -Be @('nowaf', 'own', 'waf')
+                $r['waf'].MissingLogs | Should -Be 'FrontDoorWebApplicationFirewallLog'
+                $r['nowaf'].MissingLogs | Should -Be ''
+                $r['own'].MissingLogs | Should -Be 'DDoSProtectionNotifications, DDoSMitigationFlowLogs'
+                $r = & $read 'all' @(@{ categoryGroup = 'allLogs'; enabled = $true })
+                foreach ($n in 'waf', 'own') { $r[$n].MissingLogs | Should -Be '' }
+                $r = & $read 'audit' @(@{ categoryGroup = 'audit'; enabled = $true })
+                foreach ($n in 'waf', 'own') { $r[$n].MissingLogs | Should -BeNullOrEmpty; $null -eq $r[$n].MissingLogs | Should -BeTrue }
+                $script:PostureTestLink = @([pscustomobject]@{ name = 'no id' })
+                $r = & $read 'unlinked' @(@{ category = 'FrontDoorAccessLog'; enabled = $true })
+                foreach ($n in 'waf', 'nowaf') { $null -eq $r[$n].MissingLogs | Should -BeTrue -Because 'either profile could have the WAF policy' }
+                Remove-Variable -Scope Script -Name PostureTestLogs, PostureTestLink
+            }
         }
 
         It 'judges logging and DDoS protection, and leaves out what it could not read or place' {

@@ -59,7 +59,16 @@ Describe 'Invoke-PostureCollection' {
             ($sc | Where-Object Name -eq 'LAPS').TemplateFamily | Should -Be 'endpointSecurityAccountProtection'
             ($sc | Where-Object Name -eq 'Firewall draft').Assignments | Should -Be 0
             (& $script:Read '09-intune-enrollment-restrictions')[0].windowsPersonalBlocked | Should -BeTrue
-            (& $script:Read '09-intune-mde-connector')[0].PartnerState | Should -Be 'available'
+            $single = @(& $script:Read '09-intune-enrollment-restrictions' | Where-Object Type -eq 'deviceEnrollmentPlatformRestrictionConfiguration')[0]
+            $single.iosPersonalBlocked | Should -BeTrue
+            @($single.Targets) | Should -Be @('allUsers', 'group+filter') -Because 'whom it reaches, by kind'
+            "$($single | ConvertTo-Json -Depth 5)" | Should -Not -Match 'FIXTURE-GROUP' -Because 'which group is not needed'
+            (& $script:Read '09-intune-windows-hello').ReadAs | Should -Be 'deviceEnrollmentWindowsHelloForBusinessConfiguration'
+            @($single.PSObject.Properties.Name | Where-Object { $_ -like '*Blocked' }) | Should -Be @('iosPlatformBlocked', 'iosPersonalBlocked') -Because 'a restriction for one platform says nothing about another'
+            (& $script:Read '09-intune-mde-connector')[0].PartnerState | Should -Be 'enabled'
+            (& $script:Read '09-intune-mde-connector')[0].DaysSinceLastHeartbeat | Should -BeOfType [long]
+            (& $script:Read '09-apple-vpp-tokens')[0].DaysSinceLastSync | Should -BeOfType [long]
+            @(& $script:Read '09-intune-compliance-policies' | Where-Object Type -eq 'androidDeviceOwnerCompliancePolicy')[0].AdvancedThreatProtectionRequiredSecurityLevel | Should -Be 'low'
             (& $script:Read '09-intune-device-cleanup').Enabled | Should -BeTrue
             (& $script:Read '09-intune-device-cleanup').DeviceInactivityBeforeRetirementInDays | Should -Be 90
             (& $script:Read '08-bitlocker-keys-summary').DevicesWithKeys | Should -Be 1
@@ -304,6 +313,7 @@ Describe 'Invoke-PostureCollection' {
             (& $script:Read 'def-02-av-state-summary').SignatureOutOfDate | Should -Be 1
             @(& $script:Read 'def-03-secure-config' | Where-Object { $_.ConfigurationId -eq 'scid-1' })[0].CompliantPct | Should -Be 50
             (& $script:Read 'def-04-vulnerabilities-summary').CriticalCvesOver30d | Should -Be 1
+            (& $script:Read 'def-04-vulnerabilities-summary').DevicesAssessed | Should -Be 3
             (& $script:Read 'def-05-incidents-summary').OpenOver7DaysUnassigned | Should -Be 1
             $wk = & $script:Read 'def-05-incidents-weekly'
             $wk.Incidents | Should -Be 2
@@ -321,6 +331,8 @@ Describe 'Invoke-PostureCollection' {
 
         It 'records the verified domains with their authentication type' {
             @(& $script:Read '01-domains')[0].AuthenticationType | Should -Be 'Managed'
+            @(& $script:Read '01-domains')[0].IsRoot | Should -BeTrue
+            @(@(& $script:Read '01-domains')[0].SupportedServices) | Should -Be @('Email')
         }
 
         It 'records the group expiration policy and the ownerless Microsoft 365 groups' {
@@ -364,6 +376,8 @@ Describe 'Invoke-PostureCollection' {
             $sec = $pim | Where-Object Role -eq 'Security Administrator'
             $sec.MaxActivationHours | Should -Be 24
             $sec.ActivationMfaRequired | Should -BeFalse
+            $sec.ActivationAuthContext | Should -Be 'c1' -Because 'the role asks for an authentication context in place of plain MFA'
+            $ga.ActivationAuthContext | Should -Be '' -Because 'a rule that is off asks for nothing'
         }
 
         It 'saves who each role alert goes to as a flag and a count, never an address' {
@@ -553,7 +567,8 @@ Describe 'Invoke-PostureCollection' {
         It 'computes the registration summary' {
             $s = & $script:Read '05-auth-registration-summary'
             $s.TotalMembers | Should -Be 3
-            $s.MfaRegisteredPct | Should -Be 66.7
+            $s.MfaRegisteredPct | Should -Be 66.6 -Because 'two of three is rounded down, so that a share never reads higher than it is'
+            $s.MfaRegistered | Should -Be 2
             $s.Admins | Should -Be 2
             $s.AdminsNoMfa | Should -Be 1
             $s.AdminsNotPasswordless | Should -Be 1
@@ -567,6 +582,7 @@ Describe 'Invoke-PostureCollection' {
             $s.Members | Should -Be 3
             $s.Guests | Should -Be 1
             $s.Synced | Should -Be 1
+            $s.EntraManagedFromAd | Should -Be 1 -Because 'a member with an AD identifier and no sync left AD for Entra; the count was kept and never written'
             $s.DisabledWithLicenses | Should -Be 1
             $s.PendingGuestInvites | Should -Be 1
             $s.SignInActivityAvailable | Should -BeFalse
@@ -600,6 +616,8 @@ Describe 'Invoke-PostureCollection' {
             $apps[0].Secrets | Should -Be 2
             $apps[0].ExpiredCredentials | Should -Be 1
             ([datetime]$apps[0].EarliestExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2024-01-01'
+            ([datetime]$apps[0].NextExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2030-01-01' -Because 'the next end still ahead, past the secret that lapsed'
+            ([datetime]$apps[0].LatestExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2030-01-01'
             $apps[0].PropertyLockEnabled | Should -BeFalse -Because 'a lock sent as null is none'
             $apps[1].PropertyLockEnabled | Should -BeTrue
             $apps[2].PSObject.Properties['PropertyLockEnabled'] | Should -BeNullOrEmpty -Because 'a lock Graph did not send is not known'
@@ -629,6 +647,8 @@ Describe 'Invoke-PostureCollection' {
             $saml = @($sps | Where-Object { $_.DisplayName -eq 'Payroll SAML' })[0]
             "$($saml.Secrets) $($saml.Certs) $($saml.SigningCredentials)" | Should -Be '0 0 3' -Because 'the Sign key, its Verify key and the password of the key belong to the token signing certificate'
             (& $script:Read '10-graph-app-permissions')[0].Permission | Should -Be 'Directory.Read.All'
+            $other = @(& $script:Read '10-exchange-sharepoint-app-permissions')
+            "$($other.Count) $($other[0].Resource) $($other[0].Permission)" | Should -Be '1 Office 365 Exchange Online full_access_as_app' -Because 'a default access assignment grants nothing, and a tenant without SharePoint has nothing to read'
         }
 
         It 'logs a denied step to errors.txt and keeps going' {
@@ -673,7 +693,7 @@ Describe 'Invoke-PostureCollection' {
             $d['DEV-015'].status | Should -Be 'fail' -Because 'the iOS policy does not ask Defender for a risk level'
             $d['DEV-015'].affected.name | Should -Be @('iOS')
             $d['DEV-017'].status | Should -Be 'fail' -Because 'secureByDefault is off: a device with no policy reports compliant'
-            $d['DEV-002'].status | Should -Be 'pass' -Because 'stale devices exist but the cleanup rule is on'
+            $d['DEV-002'].status | Should -Be 'fail' -Because 'stale devices exist, and an Intune cleanup rule removes nothing from Entra'
             $d['DEV-008'].status | Should -Be 'fail' -Because 'the push certificate expires within 60 days of the run'
             $rep = New-PostureReport -Evidence $script:R.Folder -OutputPath (Join-Path $script:Root 'rep') -Format Markdown -PassThru
             $rep.Report.headline.intuneCompliancePct | Should -Be 66.7 -Because 'two of three devices with a known state are compliant'
@@ -770,6 +790,7 @@ Describe 'Invoke-PostureCollection' {
             Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
                 $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
                 $guest = { param([string] $Id, $Activity, [int] $Made = 400) $g = @{ id = $Id; userPrincipalName = "$Id#EXT#@contoso.example"; accountEnabled = $true; userType = 'Guest'; createdDateTime = (& $ago $Made) }; if ($Activity) { $g.signInActivity = $Activity }; $g }
+                $member = { param([string] $Id, $Activity, [int] $Made = 400, [bool] $On = $true) $m = @{ id = $Id; userPrincipalName = "$Id@contoso.example"; accountEnabled = $On; userType = 'Member'; createdDateTime = (& $ago $Made) }; if ($Activity) { $m.signInActivity = $Activity }; $m }
                 @{ value = @(
                         (& $guest 'good' @{ lastSignInDateTime = (& $ago 2); lastSuccessfulSignInDateTime = (& $ago 3) })
                         (& $guest 'oldSuccess' @{ lastSignInDateTime = (& $ago 2); lastSuccessfulSignInDateTime = '2025-01-01T00:00:00Z' })
@@ -778,7 +799,18 @@ Describe 'Invoke-PostureCollection' {
                         (& $guest 'absent' @{ lastSignInDateTime = (& $ago 2) })
                         (& $guest 'absentNew' @{ lastSignInDateTime = (& $ago 2) } 10)
                         (& $guest 'never' $null)
-                        (& $guest 'neverNew' $null 10))
+                        (& $guest 'neverNew' $null 10)
+                        # Members, for GV-001: in use, in use by its apps alone, unused, never signed in, too new to tell, and off;
+                        # then those somebody tries to sign in to: none succeeded lately, none ever, and none yet on a new account.
+                        (& $member 'm-used' @{ lastSignInDateTime = (& $ago 2); lastSuccessfulSignInDateTime = (& $ago 3) })
+                        (& $member 'm-apps' @{ lastSignInDateTime = (& $ago 300); lastNonInteractiveSignInDateTime = (& $ago 2); lastSuccessfulSignInDateTime = (& $ago 2) })
+                        (& $member 'm-old' @{ lastSignInDateTime = (& $ago 300); lastNonInteractiveSignInDateTime = (& $ago 200) })
+                        (& $member 'm-never' $null)
+                        (& $member 'm-new' $null 10)
+                        (& $member 'm-off' $null 400 $false)
+                        (& $member 'm-failed' @{ lastSignInDateTime = (& $ago 2); lastNonInteractiveSignInDateTime = (& $ago 2); lastSuccessfulSignInDateTime = (& $ago 300) })
+                        (& $member 'm-sprayed' @{ lastSignInDateTime = (& $ago 2) })
+                        (& $member 'm-newFailed' @{ lastSignInDateTime = (& $ago 2) } 10))
                 }
             }
         }
@@ -793,6 +825,36 @@ Describe 'Invoke-PostureCollection' {
                     $by[$id].LastSuccessfulSignIn | Should -Be $null -Because "$id in $list"
                 }
             }
+        }
+
+        It 'counts the enabled members nobody has used since the window began, for GV-001' {
+            $r = & $script:GuestRun 'unused-members'
+            $sum = Get-Content -Raw (Join-Path $r.Folder '06-users-summary.json') | ConvertFrom-Json
+            "$($sum.EnabledMembers) $($sum.EnabledMembersUnused) $($sum.EnabledMembersUndated)" | Should -Be '8 4 0' -Because 'm-old and m-never are unused, and so are m-failed and m-sprayed, whose attempts do not succeed; m-apps is in use, m-new and m-newFailed are too new to tell, and m-off is not enabled'
+        }
+
+        It 'takes an attempt for use where no success is on record for anyone, as the list cannot tell them apart' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+                $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+                @{ value = @(
+                        @{ id = 'm1'; userPrincipalName = 'm1@contoso.example'; accountEnabled = $true; userType = 'Member'; createdDateTime = (& $ago 400); signInActivity = @{ lastSignInDateTime = (& $ago 2) } }
+                        @{ id = 'm2'; userPrincipalName = 'm2@contoso.example'; accountEnabled = $true; userType = 'Member'; createdDateTime = (& $ago 400); signInActivity = @{ lastSignInDateTime = (& $ago 300) } })
+                }
+            }
+            $sum = Get-Content -Raw (Join-Path (& $script:GuestRun 'unused-no-success').Folder '06-users-summary.json') | ConvertFrom-Json
+            "$($sum.EnabledMembers) $($sum.EnabledMembersUnused) $($sum.EnabledMembersUndated)" | Should -Be '2 1 0'
+        }
+
+        It 'cannot tell a member with attempts alone that does not say when it was made' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+                $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+                @{ value = @(
+                        @{ id = 'm1'; userPrincipalName = 'm1@contoso.example'; accountEnabled = $true; userType = 'Member'; createdDateTime = (& $ago 400); signInActivity = @{ lastSuccessfulSignInDateTime = (& $ago 2) } }
+                        @{ id = 'm2'; userPrincipalName = 'm2@contoso.example'; accountEnabled = $true; userType = 'Member'; signInActivity = @{ lastSignInDateTime = (& $ago 2) } })
+                }
+            }
+            $sum = Get-Content -Raw (Join-Path (& $script:GuestRun 'unused-undated').Folder '06-users-summary.json') | ConvertFrom-Json
+            "$($sum.EnabledMembers) $($sum.EnabledMembersUnused) $($sum.EnabledMembersUndated)" | Should -Be '2 0 1'
         }
 
         It 'counts the inactive guests in the summary as ID-012 does' {
@@ -1080,6 +1142,14 @@ Describe 'Invoke-PostureCollection' {
             $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'mdo-none') -Collector Entra, Defender -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue
             Join-Path $r.Folder 'def-07-onmicrosoft-outbound.json' | Should -Not -Exist -Because 'without Plan 2 the mailboxes are read instead, as Maester reads them'
             Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 0 -Exactly -Scope It -ParameterFilter { $Uri -like '*runHuntingQuery' -and [string]$Body -match 'EmailEvents' }
+        }
+
+        It 'leaves the vulnerability counts out when the query answers with no row' {
+            $env:TKP_HUNT_EMPTY = '1'
+            try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'hunt-empty') -Collector Defender -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_HUNT_EMPTY -ErrorAction SilentlyContinue }
+            $v = Get-Content -Raw (Join-Path $r.Folder 'def-04-vulnerabilities-summary.json') | ConvertFrom-Json -AsHashtable
+            foreach ($k in 'CriticalCves', 'CriticalCvesOver30d', 'DevicesWithCriticalCves', 'DevicesWithCriticalCvesOver30d') { $v.Contains($k) | Should -BeFalse -Because 'no answer is not a count of 0' }
         }
 
         It 'counts the days in 14 on which a domain ending onmicrosoft.com sent 100 messages or more' {

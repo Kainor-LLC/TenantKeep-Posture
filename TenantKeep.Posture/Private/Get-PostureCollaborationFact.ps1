@@ -79,8 +79,12 @@ function Get-PostureCollaborationFact {
         if ($null -eq (& $v $spo 'LegacyAuthProtocolsEnabled')) { $notEvaluated['CL-025'] = 'The SharePoint settings that were read did not say whether legacy authentication is allowed.' }
         # CL-026: whether a guest may share on something they do not own.
         $reshare = & $v $spo 'PreventExternalUsersFromResharing'
-        if ($null -eq $reshare) { $notEvaluated['CL-026'] = 'The SharePoint settings that were read did not say whether guests may share items they do not own.' }
+        if ($null -eq $reshare) { if ((& $text $spo 'SharingCapability') -ne 'Disabled') { $notEvaluated['CL-026'] = 'The SharePoint settings that were read did not say whether guests may share items they do not own.' } }
         else { $facts.guestsCanReshare = [bool]($reshare -ne $true) }
+        # CL-004, CL-006 and CL-026: with sharing off there is nothing a domain list, a guest expiry or a limit on sharing on
+        # would hold back. Kept apart from
+        # guestExpirationOk, which CL-012 reads for the guests of Teams.
+        $facts.externalSharingOff = & $isIn $cap 'Disabled'
         $facts.externalSharingToNewPeople = & $isIn $cap 'ExternalUserSharingOnly', 'ExternalUserAndGuestSharing'
     }
     # CL-017 to CL-019: three settings Graph carries whichever way the rest was read. A departed user's OneDrive
@@ -123,7 +127,7 @@ function Get-PostureCollaborationFact {
         else { & $adminOnly 'CL-016' 'the OneDrive sharing level' }
         & $adminOnly 'CL-003' 'the default sharing link'
         & $adminOnly 'CL-005' 'the Everyone claims in the people picker'
-        & $adminOnly 'CL-006' 'the guest access expiry'
+        if ($facts.externalSharingOff -ne $true) { & $adminOnly 'CL-006' 'the guest access expiry' }
         & $adminOnly 'CL-008' 'restricted access control'
         if ($facts.anyoneLinksAllowed) { & $adminOnly 'CL-021' 'what an Anyone link may do' }
         if ($facts.externalSharingToNewPeople) { & $adminOnly 'CL-022' 'verification code reauthentication' }
@@ -215,6 +219,25 @@ function Get-PostureCollaborationFact {
         $listKnown = Test-PostureValuePresent $teamsFed 'AllowedDomains'
         $facts.teamsFederationAllowList = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationEnabled -or -not $listKnown) { $null } else { $allowed -notmatch 'AllowAllKnownDomains' -and $allowed -ne '' })
         $facts.teamsFederationOpen = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationAllowList) { $null } else { -not $facts.teamsFederationAllowList })
+        # CL-010: an external access policy may name domains of its own, which take precedence over the organisation's
+        # list for whoever holds it, while external access is on (Microsoft's page on trusted organisations, 2025-11-19,
+        # updated 2026-08-07). Who holds a policy is not read, so one that lets every domain in leaves an allow list with
+        # no answer, never a pass. The policies are not asked about where external access is open or off anyway.
+        if ($facts.teamsFederationOpen -eq $false -and $facts.teamsFederationEnabled -ne $false) {
+            $accessPolicies = & $load 'teams-external-access'
+            if ($null -eq $accessPolicies) { & $missing @('CL-010') 'teams-external-access' 'Teams' }
+            else {
+                $ownDomains = 'AllowAllExternalDomains', 'BlockSpecificExternalDomains'
+                $closed = 'OrganizationDefault', 'AllowSpecificExternalDomains', 'BlockAllExternalDomains'
+                $opening = @(& $rows $accessPolicies | Where-Object { [string](& $v $_ 'CommunicationWithExternalOrgs') -in $ownDomains -and (& $flag $_ 'EnableFederationAccess') -eq $true })
+                $vague = @(& $rows $accessPolicies | Where-Object { (& $flag $_ 'EnableFederationAccess') -ne $false -and $_ -notin $opening -and [string](& $v $_ 'CommunicationWithExternalOrgs') -notin $closed })
+                $facts.teamsPoliciesOpenToAllDomains = $opening.Count
+                # Teams always has the Global policy, so a list with no row in it was not read.
+                if (@(& $rows $accessPolicies).Count -eq 0) { $notEvaluated['CL-010'] = "teams-external-access.json is empty, and Teams always has a Global policy, so the external access policies were not read. Collect Teams again ($(Get-PostureResumeCommand -Collector Teams))." }
+                elseif ($opening.Count) { $notEvaluated['CL-010'] = "The organization's external access is limited to an allow list, but $($opening.Count) external access $(if ($opening.Count -eq 1) { 'policy lets' } else { 'policies let' }) in domains that are not on it ($(@($opening | Select-Object -First 5 | ForEach-Object { ([string](& $v $_ 'Identity')) -replace '^Tag:' }) -join ', ')), for whoever $(if ($opening.Count -eq 1) { 'it is' } else { 'they are' }) assigned to. Who that is was not read: look in the Teams admin center under Users, External access, Policies." }
+                elseif ($vague.Count) { $notEvaluated['CL-010'] = "$($vague.Count) external access $(if ($vague.Count -eq 1) { 'policy does' } else { 'policies do' }) not say which outside domains $(if ($vague.Count -eq 1) { 'it allows' } else { 'they allow' }). Collect Teams again ($(Get-PostureResumeCommand -Collector Teams))." }
+            }
+        }
         $consumer = & $flag $teamsFed 'AllowTeamsConsumer'; $public = & $flag $teamsFed 'AllowPublicUsers'
         $facts.teamsConsumerBlocked = $(if ($consumer -eq $true -or $public -eq $true) { $false } elseif ($null -eq $consumer -or $null -eq $public) { $null } else { $true })
     }
@@ -237,12 +260,24 @@ function Get-PostureCollaborationFact {
         $facts.anonymousCanStartMeeting = & $flag $meeting 'AllowAnonymousUsersToStartMeeting'
         $facts.autoAdmittedUsers = & $text $meeting 'AutoAdmittedUsers'
         $facts.lobbyForExternal = & $isIn $facts.autoAdmittedUsers 'EveryoneInCompany', 'EveryoneInCompanyExcludingGuests', 'OrganizerOnly', 'InvitedUsers'
+        # People in trusted organisations are those external access allows (Microsoft's lobby page, 2025-06-30, updated
+        # 2026-07-09: "a trusted organization, as defined in Teams external access"; its page on trusted organisations,
+        # 2025-11-19: the allowed and blocked domains define which are trusted). Letting them skip the lobby, as Microsoft's
+        # baseline for meetings does (2024-12-13), holds where external access is off or an allow list, and where it is
+        # open to every domain the lobby is open to every organisation. As unsure as CL-010 is, so is this.
+        $trustedUnknown = $false
+        if ($facts.autoAdmittedUsers -eq 'EveryoneInSameAndFederatedCompany') {
+            $facts.lobbyForExternal = $(if (-not $facts.Contains('teamsFederationOpen') -or $null -eq $facts.teamsFederationOpen) { $null } elseif ($facts.teamsFederationOpen) { $false } elseif ($notEvaluated.ContainsKey('CL-010')) { $null } else { $true })
+            $trustedUnknown = $null -eq $facts.lobbyForExternal
+        }
         # thresholds.lobbyCountsDialIn (CISA's baseline, MS.TEAMS.1.3, which names dial-in callers beside anonymous
         # users) holds callers by phone to the lobby as well: one who walks past it is admitted automatically.
         if ($t.lobbyCountsDialIn -eq $true -and $facts.lobbyForExternal -ne $false) {
             $pstnBypass = & $flag $meeting 'AllowPSTNUsersToBypassLobby'
             $facts.lobbyForExternal = $(if ($pstnBypass -eq $true) { $false } elseif ($null -eq $pstnBypass -or $null -eq $facts.lobbyForExternal) { $null } else { $true })
         }
+        # A lobby found open, or a start by anonymous users, still fails.
+        if ($trustedUnknown -and $facts.lobbyForExternal -ne $false -and $facts.anonymousCanStartMeeting -ne $true) { $notEvaluated['CL-013'] = "The lobby lets in people from trusted organizations, and which those are is not known. $(if ($notEvaluated.ContainsKey('CL-010')) { $notEvaluated['CL-010'] } else { 'The external access settings that were read do not say.' })" }
         # CL-023 and CL-024: an outside participant taking control of a shared screen, and callers by phone walking
         # past the lobby. Each is one setting of the global meeting policy; one that did not come back is no answer.
         $control = & $v $meeting 'AllowExternalParticipantGiveRequestControl'

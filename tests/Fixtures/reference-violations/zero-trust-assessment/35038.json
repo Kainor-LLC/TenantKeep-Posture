@@ -1,0 +1,14 @@
+{
+  "item": "35038",
+  "breaks": "The insider risk policy that is on is not used for Adaptive Protection.",
+  "edits": [
+    {
+      "file": "evidence/pv-04-insider-risk-policies.json",
+      "path": [
+        0,
+        "OptInDrpForDlp"
+      ],
+      "set": false
+    }
+  ]
+}

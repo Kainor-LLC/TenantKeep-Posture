@@ -4,8 +4,9 @@ function ConvertTo-PostureRedactedReport {
     .SYNOPSIS
         A copy of the report model with the tenant's people and places replaced by stable placeholders, for a report
         that goes to an AI service or a third party: the tenant id and name, every email address and sign-in name,
-        SharePoint and OneDrive addresses, IP addresses, the partner domains the profile names, administrators' names
-        and the name of every affected object. The affected CSVs beside the report are not made from it.
+        SharePoint and OneDrive addresses, IP addresses, the partner domains the profile names, administrators' names,
+        the name of every affected object, and the sensitivity labels and subscriptions the charts name. The affected
+        CSVs beside the report are not made from it.
         Returns the redacted model and the key (value, placeholder, kind) to keep private.
     .DESCRIPTION
         Best effort, by pattern and by the names the report itself lists: a name typed into free text the report
@@ -64,6 +65,33 @@ function ConvertTo-PostureRedactedReport {
         $pattern = $(if ($map[$value].kind -eq 'domain') { "(?i)(?<![A-Za-z0-9-])$([regex]::Escape($escaped))(?![A-Za-z0-9-])" } elseif ($map[$value].kind -in 'person', 'object', 'tenant' -and $value -notmatch '^[0-9a-fA-F-]{36}$') { "(?<![A-Za-z0-9])$([regex]::Escape($escaped))(?![A-Za-z0-9])" } else { [regex]::Escape($escaped) })
         $json = [regex]::Replace($json, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $map[$value].placeholder })
     }
-    $key = @($map.get_Keys() | ForEach-Object { [pscustomobject]@{ Placeholder = $map[$_].placeholder; Kind = $map[$_].kind; Value = $_ } })
-    return @{ report = ($json | ConvertFrom-Json -AsHashtable -Depth 40); key = $key }
+    $copy = $json | ConvertFrom-Json -AsHashtable -Depth 40
+    # The subscriptions and the sensitivity labels the charts name are the tenant's own words whatever the word: a label
+    # called Keys, or HR, is as much its own as any other, and replacing Keys across the report would rewrite the
+    # catalog's text. They are replaced where the charts hold them and nowhere else. Read from the report itself, since
+    # the pass above may have changed a part of a name.
+    $chartKey = [System.Collections.Generic.List[object]]::new()
+    $charts = $(if ($Report.Contains('charts')) { $Report['charts'] })
+    if ($charts -is [System.Collections.IDictionary] -and $charts.Contains('azureSecureScore')) {
+        $items = @($charts['azureSecureScore']['item']); $n = 0
+        $copy['charts']['azureSecureScore']['item'] = @($items | ForEach-Object {
+                $n++
+                $hidden = 'subscription-{0:000}' -f $n
+                $chartKey.Add([pscustomobject]@{ Placeholder = $hidden; Kind = 'subscription'; Value = [string]$_['label'] })
+                [ordered]@{ label = $hidden; value = $_['value']; tone = $_['tone'] }
+            })
+    }
+    if ($charts -is [System.Collections.IDictionary] -and $charts.Contains('sensitivityExposure')) {
+        $grid = $charts['sensitivityExposure']; $rows = @($grid['rows']); $cells = [ordered]@{}; $n = 0
+        $copy['charts']['sensitivityExposure']['rows'] = @($rows | ForEach-Object {
+                $row = [string]$_
+                if ($row -eq 'No label') { $hidden = $row }
+                else { $n++; $hidden = 'label-{0:000}' -f $n; $chartKey.Add([pscustomobject]@{ Placeholder = $hidden; Kind = 'label'; Value = $row }) }
+                foreach ($column in @($grid['columns'])) { if ($grid['cells'].Contains("$row|$column")) { $cells["$hidden|$column"] = $grid['cells']["$row|$column"] } }
+                $hidden
+            })
+        $copy['charts']['sensitivityExposure']['cells'] = $cells
+    }
+    $key = @($map.get_Keys() | ForEach-Object { [pscustomobject]@{ Placeholder = $map[$_].placeholder; Kind = $map[$_].kind; Value = $_ } }) + @($chartKey)
+    return @{ report = $copy; key = $key }
 }

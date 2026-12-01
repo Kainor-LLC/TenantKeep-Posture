@@ -112,7 +112,8 @@ function Get-PostureLayerSetResult {
     <#
     .SYNOPSIS
         Judges each layer from a run's results: passed and total count the evaluated checks (pass, accepted or
-        covered hold; fail does not); holds, partial, missing, or not applicable when none could be judged. A set
+        covered hold; fail does not); holds, partial, missing; unknown when none could be judged and one has no answer;
+        or not applicable. notEvaluated counts the checks with no answer. A set
         with no layer that applies is left out.
     #>
     [CmdletBinding()]
@@ -129,16 +130,18 @@ function Get-PostureLayerSetResult {
         $layers = @($set.layers | ForEach-Object {
                 $judged = @($_.checks | Where-Object { $byId.ContainsKey($_) -and [string]$byId[$_].status -in @($holds + 'fail') })
                 $passed = @($judged | Where-Object { [string]$byId[$_].status -in $holds }).Count
-                $status = $(if ($judged.Count -eq 0) { 'na' } elseif ($passed -eq $judged.Count) { 'pass' } elseif ($passed -eq 0) { 'fail' } else { 'partial' })
-                [ordered]@{ label = $_.name; passed = $passed; total = $judged.Count; status = $status; checks = @($_.checks) }
+                $open = @($_.checks | Where-Object { $byId.ContainsKey($_) -and [string]$byId[$_].status -eq 'notEvaluated' }).Count
+                $status = $(if ($judged.Count -eq 0) { if ($open) { 'unknown' } else { 'na' } } elseif ($passed -eq $judged.Count) { 'pass' } elseif ($passed -eq 0) { 'fail' } else { 'partial' })
+                [ordered]@{ label = $_.name; passed = $passed; total = $judged.Count; status = $status; notEvaluated = $open; checks = @($_.checks) }
             })
-        $live = @($layers | Where-Object { $_.status -ne 'na' })
+        $live = @($layers | Where-Object { $_.status -notin 'na', 'unknown' })
+        $blank = @($layers | Where-Object { $_.status -eq 'unknown' }).Count
         if ($live.Count -eq 0) { continue }
         $hold = @($live | Where-Object { $_.status -eq 'pass' }).Count
         $worst = @($live | Where-Object { $_.status -eq 'fail' } | Select-Object -First 1)
         [ordered]@{
             id = $set.id; name = $set.name; domain = $set.domain; layers = $layers
-            takeaway = "$hold of $($live.Count) layers hold$(if ($worst.Count) { "; the $($worst[0].label.Split(':')[0].ToLowerInvariant()) layer is missing" })."
+            takeaway = "$hold of $($live.Count) layers hold$(if ($worst.Count) { "; the $($worst[0].label.Split(':')[0].ToLowerInvariant()) layer is missing" })$(if ($blank) { "; $blank $(if ($blank -eq 1) { 'has' } else { 'have' }) no answer yet" })."
         }
     }
     return @($out)

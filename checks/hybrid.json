@@ -163,7 +163,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/how-to-connect-health-operations",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "Sync errors, an aging sync server and a stale export show up in Connect Health first, long before users notice.",
+      "narrative": "Sync errors, an aging sync server and a stale export show up in Connect Health first, long before users notice. A tenant without the service fails here and in OP-007, which asks for the service alone.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -192,7 +192,11 @@
         "maxDomainAdmins": 5
       },
       "evidence": [
-        "ad-03-privileged-groups.json"
+        "ad-03-privileged-groups.json",
+        "ad-03-privileged-groups-summary.json"
+      ],
+      "evidenceOptional": [
+        "ad-03-privileged-groups-summary.json"
       ],
       "pass": "facts.domainAdmins <= thresholds.maxDomainAdmins",
       "affected": "facts.domainAdmins",
@@ -205,7 +209,7 @@
       },
       "learn": "https://learn.microsoft.com/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "Every Domain Admin is a path to every system. Service accounts and daily-use accounts in the group are the usual excess.",
+      "narrative": "Every Domain Admin is a path to every system. Service accounts and daily-use accounts in the group are the usual excess. The group is found by its SID, whatever the domain calls it.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -233,7 +237,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "ad-03-privileged-groups.json"
+        "ad-03-privileged-groups.json",
+        "ad-03-privileged-groups-summary.json"
+      ],
+      "evidenceOptional": [
+        "ad-03-privileged-groups-summary.json"
       ],
       "pass": "facts.enterpriseAndSchemaAdmins == 0",
       "affected": "facts.enterpriseAndSchemaAdmins",
@@ -274,7 +282,11 @@
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
-        "ad-03-privileged-groups.json"
+        "ad-03-privileged-groups.json",
+        "ad-03-privileged-groups-summary.json"
+      ],
+      "evidenceOptional": [
+        "ad-03-privileged-groups-summary.json"
       ],
       "pass": "facts.operatorGroupMembers == 0",
       "affected": "facts.operatorGroupMembers",
@@ -287,7 +299,7 @@
       },
       "learn": "https://learn.microsoft.com/windows-server/identity/ad-ds/plan/security-best-practices/best-practices-for-securing-active-directory",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "These groups grant quiet paths to domain control: a Backup Operator can read the AD database, a DnsAdmin can load a DLL on a DC.",
+      "narrative": "These groups grant quiet paths to domain control: a Backup Operator can read the AD database, a DnsAdmin can load a DLL on a DC. DnsAdmins has no SID of its own to look it up by, so one that was renamed looks as if the domain had none; the result says when no group of that name was found.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -645,10 +657,14 @@
         "minLapsPct": 95
       },
       "evidence": [
-        "ad-06-computers-summary.json"
+        "ad-06-computers-summary.json",
+        "02-device-registration-policy.json"
+      ],
+      "evidenceOptional": [
+        "02-device-registration-policy.json"
       ],
       "pass": "facts.lapsPct >= thresholds.minLapsPct",
-      "remediation": "Deploy Windows LAPS through Intune or GPO to every workstation and member server, and retire legacy LAPS.",
+      "remediation": "Deploy Windows LAPS through Intune or GPO to every workstation and member server, and retire legacy LAPS. The password is kept in Active Directory or in Entra ID; a server that is only domain joined can keep it in Active Directory alone.",
       "effort": "M",
       "category": "fix",
       "userImpact": {
@@ -657,7 +673,7 @@
       },
       "learn": "https://learn.microsoft.com/windows-server/identity/laps/laps-overview",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "Without LAPS the local administrator password is shared across the fleet and one workstation compromise is every workstation.",
+      "narrative": "Without LAPS the local administrator password is shared across the fleet and one workstation compromise is every workstation. The check counts the computers whose password is in Active Directory. Where Entra ID takes LAPS passwords too, a share under the threshold has no answer, since the rest may keep theirs there: computers under the Entra switch are judged by DEV-045 and EP-004, and not counted one by one.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.17",
@@ -667,9 +683,6 @@
       "references": {
         "secureScore": [
           "AATP_PwdLAPS"
-        ],
-        "maester": [
-          "AD-SCH-05"
         ]
       },
       "attack": [
@@ -746,7 +759,7 @@
       "frameworks": {
         "nist-csf-2": "PR.PS-02",
         "iso27001": "A.8.8",
-        "cmmc": "SI.L1-3.14.1",
+        "cmmc": "SI.L2-3.14.1",
         "cisa-scuba": ""
       },
       "attack": [
@@ -786,7 +799,7 @@
       "frameworks": {
         "nist-csf-2": "RC.RP-01",
         "iso27001": "A.8.13",
-        "cmmc": "CP.L2-3.8.9",
+        "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": ""
       },
       "attack": [
@@ -937,7 +950,7 @@
     {
       "id": "HY-027",
       "domain": "hybrid",
-      "title": "SID filtering on every external trust",
+      "title": "SID filtering on every external and forest trust",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {
@@ -954,7 +967,12 @@
       ],
       "pass": "facts.trustsWithoutSidFiltering == 0",
       "affected": "facts.trustsWithoutSidFiltering",
-      "remediation": "Enable SID filtering quarantine on the listed trusts, and selective authentication where the trust is external.",
+      "remediation": [
+        "On each external trust listed, turn SID filtering on in the trusting domain: netdom trust with /quarantine:yes.",
+        "On each forest trust listed, stop letting SID history through: netdom trust with /enablesidhistory:no. Do not quarantine a forest trust, which breaks access for its child domains.",
+        "SID filtering is set in the domain that trusts. On an inbound-only trust that is the partner's, so ask them to set it, or record the trust as an exception.",
+        "Where migrated accounts still rely on SID history, move their permissions first. Keep a privileged access management trust as a recorded exception."
+      ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -963,7 +981,7 @@
       },
       "learn": "https://learn.microsoft.com/windows-server/identity/ad-ds/manage/understand-security-identifiers",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "A trust without SID filtering lets the other forest inject your privileged SIDs into its tokens.",
+      "narrative": "A trust without SID filtering lets the other forest inject your privileged SIDs into its tokens. An external trust is filtered when it is quarantined. A forest trust is filtered by default, until it is set to be treated as an external one.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.14",

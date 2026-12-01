@@ -401,7 +401,7 @@
     },
     {
       "collector": "Entra",
-      "match": "^(App registrations|App registration owners|Service principals|Application Proxy applications|Graph application permissions|Delegated OAuth2 grants)$",
+      "match": "^(App registrations|App registration owners|Service principals|Application Proxy applications|Graph application permissions|Exchange and SharePoint application permissions|Delegated OAuth2 grants)$",
       "roles": [
         "Global Reader",
         "Application Administrator"
@@ -734,7 +734,7 @@
     },
     {
       "collector": "Purview",
-      "match": "^Communication Compliance$",
+      "match": "^Communication Compliance( rules)?$",
       "roles": [
         "Communication Compliance Analysts (role group)",
         "Communication Compliance Admins"
@@ -922,6 +922,31 @@
         "DeviceManagementConfiguration.Read.All"
       ],
       "licence": "Microsoft Intune Plan 1"
+    },
+    {
+      "collector": "Entra",
+      "match": "^Global Secure Access application segments$",
+      "roles": [
+        "Application Administrator",
+        "Global Secure Access Administrator"
+      ],
+      "scopes": [
+        "Application.Read.All"
+      ],
+      "licence": "Microsoft Entra Private Access (Entra Suite)",
+      "note": "Beta: applications/{id}/onPremisesPublishing/segmentsConfiguration, paged, for the first 500 applications. Microsoft names these two as the least privileged roles; whether Global Reader may read them is not yet seen on a live tenant (verify). A refusal leaves the counts empty and fails the step, so the role is named. Read only where the tenant holds Internet Access or Private Access."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Global Secure Access (forwarding profile assignments|application assignments|assigned groups)$",
+      "roles": [
+        "Global Reader"
+      ],
+      "scopes": [
+        "Directory.Read.All"
+      ],
+      "licence": "Microsoft Entra Internet Access or Private Access (Entra Suite)",
+      "note": "Who is assigned to a profile or an application, and whether an assigned group holds another group, are directory reads. A refusal leaves the answer empty and fails the step, so the lookup is named; the lists are whole without it. Read only where the tenant holds Internet Access or Private Access."
     },
     {
       "collector": "Entra",

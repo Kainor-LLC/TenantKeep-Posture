@@ -6,7 +6,7 @@ function Get-PostureGovernanceFact {
         access packages and their policies, lifecycle workflows, PIM for Groups, the SSO protocol mix, SAML certificate expiry,
         administrative units, application owners and an HR-driven provisioning connector.
     .DESCRIPTION
-        Reads 06-users-summary, 07-groups, 10-service-principals and the gov-* files. Thresholds read:
+        Reads 06-users-summary, 07-groups, 04-role-holders, 10-service-principals and the gov-* files. Profile read: breakGlass. Thresholds read:
         maxInactiveMemberPct, maxPasswordSsoPct, samlCertWarningDays, adminUnitScaleUsers. The interview items in the
         spec (deprovisioning SLA, orphan accounts against an HR extract, SCIM error review) are not checks yet.
     #>
@@ -34,7 +34,7 @@ function Get-PostureGovernanceFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $pct = { param($n, $d) if ($null -eq $n -or $null -eq $d) { $null } elseif ($d -le 0) { 0 } else { [Math]::Round(100.0 * $n / $d, 1) } }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
     # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
     $partial = @{}
     $missing = { param([string[]] $Ids, [string] $File, [string] $Scope) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Entra collector; needs $Scope; check errors.txt)." } }
@@ -44,7 +44,16 @@ function Get-PostureGovernanceFact {
     $facts.members = Get-PostureNumber $users 'Members'
     $facts.guests = Get-PostureNumber $users 'Guests'
     $facts.enabledInactiveMembers = Get-PostureNumber $users 'EnabledInactiveMembers'
-    $facts.inactiveMemberPct = & $pct $facts.enabledInactiveMembers $facts.members
+    # GV-001: the share of enabled members with no sign-in since the stale window began. EnabledInactiveMembers holds only
+    # those whose last sign-in is old; an enabled account that never signed in and was made before the window is as
+    # unused, and the share is of the enabled members, as the narrative says.
+    $facts.enabledMembers = Get-PostureNumber $users 'EnabledMembers'
+    $facts.enabledMembersUnused = Get-PostureNumber $users 'EnabledMembersUnused'
+    # Rounded up: over the limit is over the limit, by however little.
+    $facts.inactiveMemberPct = $(if ($null -eq $facts.enabledMembersUnused -or $null -eq $facts.enabledMembers) { $null } elseif ($facts.enabledMembers -le 0) { 0 } else { [Math]::Ceiling(1000.0 * $facts.enabledMembersUnused / $facts.enabledMembers) / 10 })
+    if ($null -eq $facts.inactiveMemberPct) { $notEvaluated['GV-001'] = "06-users-summary.json was collected before TenantKeep counted the enabled members and those who never signed in. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+    $undatedMembers = Get-PostureNumber $users 'EnabledMembersUndated'
+    if (($null -eq $undatedMembers -or $undatedMembers -gt 0) -and $null -ne $facts.inactiveMemberPct -and $facts.inactiveMemberPct -le [double]$t.maxInactiveMemberPct) { $notEvaluated['GV-001'] = "$(if ($null -eq $undatedMembers) { 'An unknown number of' } else { $undatedMembers }) enabled member(s) never signed in and the users list does not say when the account was made. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     # Not said is not available: inactive members are only counted when the summary says sign-in activity was read.
     if ((& $v $users 'SignInActivityAvailable') -ne $true) { $notEvaluated['GV-001'] = 'Sign-in activity was not collected (AuditLog.Read.All), or the users summary does not say whether it was; inactive members cannot be counted.' }
     $facts.staleDays = & $v $users 'StaleDays'
@@ -254,10 +263,49 @@ function Get-PostureGovernanceFact {
         $facts.roleAssignableGroups = $(if ($assignable.vague -eq 0) { $assignable.n } else { $null })
         $facts.pimManagedGroups = Get-PostureNumber $pim 'Groups'
         $facts.pimEligibleGroupAssignments = Get-PostureNumber $pim 'EligibleAssignments'
+        # GV-006 asks it of each group that gives someone a role for good: assigned to the group, with members who hold it
+        # now (04-role-holders). A group eligible for a role, whose members activate it, and a group nobody is a member of
+        # make nobody a permanent administrator. A group is under PIM when someone is eligible to become a member of it
+        # (gov-04-pim-groups); owning it does not make a membership eligible. Members still permanent in such a group are
+        # ID-002's. A group whose only members are the break-glass accounts is left out, as ID-002 leaves them out.
         # How many groups the eligibility read covered: the collector's count, or 100 for evidence from before it
         # read them all. Groups it never asked about are not groups without PIM.
+        $facts.roleGroupsWithoutPim = $null
         $groupsRead = $(if ($null -ne (& $v $pim 'GroupsRead')) { [int](& $v $pim 'GroupsRead') } else { [Math]::Min(100, $assignable.n) })
-        if ($groupsRead -lt $assignable.n -and $facts.pimManagedGroups -eq 0) { $notEvaluated['GV-006'] = "No PIM for Groups among the $groupsRead role-assignable groups that were read; the other $($assignable.n - $groupsRead) were not read. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        $again = "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
+        $pimRows = & $load 'gov-04-pim-groups'
+        $roleHolders = Get-PostureRoleHolder -Folder $Evidence
+        if ($assignable.vague -eq 0 -and $assignable.n -eq 0) { $facts.roleGroupsWithoutPim = 0 }
+        elseif ($assignable.vague -gt 0) { $notEvaluated['GV-006'] = "07-groups does not say of $($assignable.vague) group(s) whether they can be assigned a role. $again" }
+        elseif ($null -eq $pimRows) { & $missing @('GV-006') 'gov-04-pim-groups' 'PrivilegedEligibilitySchedule.Read.AzureADGroup' }
+        elseif ($roleHolders.source -ne 'holders') { $notEvaluated['GV-006'] = "04-role-holders.json was not collected, so which groups give people a role is not known. $again" }
+        else {
+            $emergency = @($OrgProfile['breakGlass'] | Where-Object { $_ })
+            $isEmergency = { param($Person) if ($emergency.Count -gt 0) { $Person.upn -in $emergency -or $Person.name -in $emergency } else { "$($Person.upn) $($Person.name)" -match '(?i)break.?glass|emergency' } }
+            $giving = [ordered]@{}; $nameless = 0
+            foreach ($person in $roleHolders.people.get_Values()) {
+                if (& $isEmergency $person) { continue }
+                foreach ($r in $person.roles) {
+                    if ($r.held -ne 'Group' -or $r.assignmentType -eq 'Activated') { continue }
+                    if (-not $r.groupId) { $nameless++; continue }
+                    if (-not $giving.Contains([string]$r.groupId)) { $giving[[string]$r.groupId] = @{ name = [string]$r.groupName; roles = [System.Collections.Generic.SortedSet[string]]::new(); people = [System.Collections.Generic.HashSet[string]]::new() } }
+                    $null = $giving[[string]$r.groupId].roles.Add([string]$r.role); $null = $giving[[string]$r.groupId].people.Add([string]$person.upn)
+                }
+            }
+            $underPim = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($r in @(& $rows $pimRows | Where-Object { [string](Get-PostureValue $_ 'AccessId') -eq 'member' })) { $null = $underPim.Add([string](Get-PostureValue $r 'GroupId')) }
+            $bare = @($giving.get_Keys() | Where-Object { -not $underPim.Contains($_) })
+            $affected.roleGroupsWithoutPim = @($bare | ForEach-Object { [ordered]@{ name = $(if ($giving[$_].name) { $giving[$_].name } else { $_ }); detail = "gives $($giving[$_].people.Count) member(s) $(@($giving[$_].roles) -join ', ') for good, and nobody is eligible for its membership" } })
+            $facts.roleGroupsWithoutPim = $bare.Count
+            # A group not asked about, or a row that does not say its group, could be the one that answers; a group whose
+            # members were not read, or whose name a row leaves out, could be one more without PIM.
+            $unsaid = (Test-PostureRowValue @(& $rows $pimRows) 'GroupId', 'AccessId') -eq $false
+            $memberGap = @(@(Get-PostureRoleHolderGap -Holder $roleHolders -Standing) + @($(if ($nameless -gt 0) { "$nameless row(s) of 04-role-holders.json do not say which group gives the role" })) | Where-Object { $_ }) -join '; '
+            if ($bare.Count -gt 0 -and $groupsRead -lt $assignable.n) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "No PIM for Groups on $($bare.Count) group(s) that give a role, among the $groupsRead role-assignable groups that were read; the other $($assignable.n - $groupsRead) were not read. $again" }
+            elseif ($bare.Count -gt 0 -and $unsaid) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "A row of gov-04-pim-groups.json does not say which group it is for, or whether it is for membership. $again" }
+            elseif ($bare.Count -gt 0 -and $memberGap) { $notes['GV-006'] = "Judged on the groups that were read; $memberGap." }
+            elseif ($memberGap) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "No group without PIM among those that were read, but $memberGap. $again" }
+        }
     }
 
     # Service principals: SSO mix (GV-007), SAML certificates (GV-008), owners (GV-010), HR connector (GV-011)
@@ -310,5 +358,5 @@ function Get-PostureGovernanceFact {
     if ($null -eq $aus) { & $missing @('GV-009') 'gov-05-administrative-units' 'AdministrativeUnit.Read.All' }
     else { $facts.administrativeUnits = @(& $rows $aus).Count }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; partial = $partial; evidence = @('06-users-summary.json', '10-service-principals.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; partial = $partial; notes = $notes; evidence = @('06-users-summary.json', '10-service-principals.json') }
 }

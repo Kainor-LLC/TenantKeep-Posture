@@ -34,6 +34,14 @@ Describe 'Get-PostureLicenseToken' {
 
 Describe 'New-PostureProfile' {
     Context 'non-interactive' {
+        It 'refuses a break-glass test date in the future, as Set-PostureAttestation does, and writes nothing' {
+            $path = Join-Path $script:Root 'future.json'
+            { New-PostureProfile -Path $path -NonInteractive -ClientName 'Contoso' -BreakGlassTestedUtc ([datetime]::UtcNow.AddDays(3)) } | Should -Throw '*in the future*'
+            $path | Should -Not -Exist
+            $null = New-PostureProfile -Path $path -NonInteractive -ClientName 'Contoso' -BreakGlassTestedUtc ([datetime]::UtcNow)
+            (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json).operations.breakGlassTestedUtc | Should -Not -BeNullOrEmpty
+        }
+
         It 'writes defaults plus parameters and reads back through Import-PostureProfile' {
             $path = Join-Path $script:Root 'a' 'profile.json'
             $out = New-PostureProfile -Path $path -NonInteractive -Licenses P1, Intune -Platforms windows, macOS -BreakGlass 'bg01@contoso.example' -Thresholds @{ namePattern = '^CA\d{3} - '; maxExclusionGroupMembers = 10 } -ThirdParty @{ mfa = 'duo' } -Frameworks cisa-scuba -ClientName 'Contoso Ltd'
@@ -157,6 +165,17 @@ Describe 'New-PostureProfile' {
     }
 
     Context 'interactive' {
+        It 'leaves a break-glass test date in the future blank, with a warning, and takes one of today' {
+            Mock -ModuleName TenantKeep.Posture Read-PostureAnswer { if ($Question -like 'When were the break-glass*') { '2999-01-01' } else { $Default } }
+            $p = New-PostureProfile -Path (Join-Path $script:Root 'bg-ahead.json') -PassThru -WarningVariable warned -WarningAction SilentlyContinue
+            @($warned | Where-Object { $_ -match '2999-01-01 is in the future; left blank' }).Count | Should -Be 1
+            $p.operations.breakGlassTestedUtc | Should -BeNullOrEmpty
+            Mock -ModuleName TenantKeep.Posture Read-PostureAnswer { if ($Question -like 'When were the break-glass*') { [datetime]::UtcNow.ToString('o') } else { $Default } }
+            $p = New-PostureProfile -Path (Join-Path $script:Root 'bg-today.json') -PassThru -WarningVariable warned -WarningAction SilentlyContinue
+            @($warned).Count | Should -Be 0
+            $p.operations.breakGlassTestedUtc | Should -Not -BeNullOrEmpty
+        }
+
         It 'asks every question with defaults and writes the answers' {
             Mock -ModuleName TenantKeep.Posture Read-PostureAnswer {
                 switch -Wildcard ($Question) {
