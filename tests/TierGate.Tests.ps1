@@ -7,6 +7,9 @@ BeforeAll {
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-tier-$([guid]::NewGuid().ToString('n'))"
     $script:Ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'evidence')
     Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' '*.json') -Destination $script:Ev
+    # The licence is looked for under the home root too: a temporary one, so no test reads the real home folder.
+    $script:FakeHome = Join-Path $script:Root 'home'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
 }
 
 AfterAll {

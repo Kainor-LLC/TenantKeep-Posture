@@ -1,0 +1,19 @@
+{
+  "item": "MS.SECURITYSUITE.3.1v1",
+  "breaks": "The one DLP rule that blocks stops looking for U.S. Social Security numbers, so no rule of an enforced policy blocks them.",
+  "edits": [
+    {
+      "file": "evidence/pv-02-dlp-rules.json",
+      "path": [
+        {
+          "Name": "High volume of financial data"
+        },
+        "SensitiveInformationTypes",
+        {
+          "Name": "U.S. Social Security Number (SSN)"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

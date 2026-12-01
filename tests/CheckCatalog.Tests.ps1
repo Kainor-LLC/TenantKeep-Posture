@@ -80,6 +80,16 @@ Describe 'Shipped check catalog' {
         }
     }
 
+    It 'runs the per-file tests on every domain file (<Checks>) and every baseline (<Baselines>)' -ForEach @(@{ Checks = $script:CheckFiles.Count; CheckNames = @($script:CheckFiles | ForEach-Object { $_.Name }); Baselines = $script:BaselineFiles.Count; BaselineNames = @($script:BaselineFiles | ForEach-Object { $_.Name }) }) {
+        # The contexts below run once per file found; a filter gone wrong would leave them with nothing to test.
+        $domains = @((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'checks' 'catalog.json') | ConvertFrom-Json -AsHashtable -Depth 10)['domains'])
+        $domains.Count | Should -BeGreaterThan 15
+        $Checks | Should -Be $domains.Count -Because 'one file per domain'
+        foreach ($expected in 'identity.json', 'ca.json', 'email.json', 'hybrid.json') { $CheckNames | Should -Contain $expected }
+        $Baselines | Should -BeGreaterOrEqual 8
+        foreach ($expected in 'standard.json', 'cisa-scuba.json', 'copilot-readiness.json') { $BaselineNames | Should -Contain $expected }
+    }
+
     Context 'file <Name>' -ForEach $script:CheckFiles -AllowNullOrEmptyForEach {
         BeforeAll { $script:Doc = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 20 }
 

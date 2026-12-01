@@ -124,14 +124,6 @@
       "reason": "planned",
       "note": "Whether the recipients of the users-at-risk alert can be read is not yet known (verify)."
     },
-    "MS.AAD.7.2v1": {
-      "reason": "planned",
-      "note": "A comparison of Global Administrators with the holders of narrower roles."
-    },
-    "MS.AAD.7.5v1": {
-      "reason": "planned",
-      "note": "Role assignments made outside Privileged Identity Management."
-    },
     "MS.AAD.8.3v1": {
       "reason": "planned",
       "note": "The allow list of domains for guest invitations."
@@ -152,10 +144,6 @@
       "reason": "planned",
       "note": "Impersonation protection for partner domains, which needs the organisation to name them."
     },
-    "MS.SECURITYSUITE.3.1v1": {
-      "reason": "planned",
-      "note": "Which sensitive information types a DLP rule looks for (credit card numbers, ITIN, SSN) is not collected yet, so no check can tell whether a policy blocks those three. PV-005 judges where the policies apply, which is MS.SECURITYSUITE.3.2."
-    },
     "MS.SECURITYSUITE.3.5v1": {
       "reason": "planned",
       "note": "Restricted apps in endpoint DLP."
@@ -166,7 +154,7 @@
     },
     "MS.TEAMS.5.1v2": {
       "reason": "outOfScope",
-      "note": "Which Microsoft apps an organisation has approved is its own decision, and the baseline's instruction is to leave Microsoft apps on, so there is no setting to pass or fail."
+      "note": "ScubaGear v2.0.0 passes this policy only when the org-wide setting for Microsoft apps (DefaultApp, from Get-M365UnifiedTenantSettings) is None, so that no Microsoft app is available by default, or, where the org-wide settings cannot be read, when no app permission policy allows every Microsoft app (DefaultCatalogAppsType BlockedAppList). CISA's own instructions for the policy say to set Microsoft apps to On. Both settings are collected (teams-app-settings, teams-app-permission-policies), so a check could fail where ScubaGear fails; which of the two readings to hold a tenant to is a decision still to make, so none is filed here yet (verify what None and All mean for DefaultApp on a live tenant)."
     }
   }
 }

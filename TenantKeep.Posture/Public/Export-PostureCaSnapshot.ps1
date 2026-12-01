@@ -44,6 +44,10 @@ function Export-PostureCaSnapshot {
         request and not hashed (a page per 999 members otherwise, on every run), and the diff compares it by count.
     .PARAMETER ApiVersion
         Graph API version for the four Conditional Access endpoints. v1.0 (default) or beta. Recorded in metadata.json.
+    .PARAMETER Force
+        Write into the folder even when another process holds its run lock and looks alive. Without it the snapshot
+        refuses before it reads anything while another collection is writing into the folder, naming the process,
+        its machine and when it started. A lock whose process has ended is taken over with a warning.
     .PARAMETER PassThru
         Return a summary object (Folder, PolicyCount, Files, Errors) instead of the folder path.
     .EXAMPLE
@@ -63,11 +67,12 @@ function Export-PostureCaSnapshot {
     [CmdletBinding()]
     [OutputType([string], [pscustomobject])]
     param(
-        [Parameter()] [ValidateNotNullOrEmpty()] [string] $OutRoot = (Join-Path $HOME 'tenantkeep' 'evidence'),
+        [Parameter()] [ValidateNotNullOrEmpty()] [string] $OutRoot = (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'evidence'),
         [string] $OutputFolder,
         [switch] $IncludeMembers,
         [switch] $HashLargeGroups,
         [ValidateSet('v1.0', 'beta')] [string] $ApiVersion = 'v1.0',
+        [switch] $Force,
         [switch] $PassThru
     )
 
@@ -86,7 +91,10 @@ function Export-PostureCaSnapshot {
     $script:GraphApiVersionsUsed.Clear()
     Write-Verbose "Writing CA snapshot to $folder"
 
+    $runLock = $null
     try {
+        # One collection per folder (Enter-PostureRunLock): shared with Invoke-PostureCollection when it is the caller.
+        $runLock = Enter-PostureRunLock -Folder $folder -Command 'Export-PostureCaSnapshot' -Force:$Force
         $files = [System.Collections.Generic.List[string]]::new()
         # A file an earlier export left under the same name (a run taken again into its folder, two runs in one minute
         # under OutRoot) would be taken for this run's read: a file this run does not write goes.
@@ -190,6 +198,7 @@ function Export-PostureCaSnapshot {
         return $folder
     }
     finally {
+        Exit-PostureRunLock -Path $runLock
         if (-not $OutputFolder) { try { Stop-Transcript | Out-Null } catch { Write-Verbose 'No transcript to stop.' } }
     }
 }

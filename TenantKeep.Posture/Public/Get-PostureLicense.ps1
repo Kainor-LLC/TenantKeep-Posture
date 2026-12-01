@@ -34,7 +34,7 @@ function Get-PostureLicense {
         }
         if (-not $TenantId) { throw "No tenant id recorded in $Evidence (collection.json or metadata.json)." }
     }
-    $candidates = @($(if ($Path) { $Path }), $env:TENANTKEEP_LICENSE, (Join-Path $HOME 'tenantkeep' 'tenantkeep.lic')) | Where-Object { $_ }
+    $candidates = @($(if ($Path) { $Path }), $env:TENANTKEEP_LICENSE, (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'tenantkeep.lic')) | Where-Object { $_ }
     $found = $null
     foreach ($c in $candidates) { $p = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($c); if (Test-Path -LiteralPath $p -PathType Leaf) { $found = $p; break } }
     if (-not $found) {

@@ -94,12 +94,14 @@ function Get-PostureGovernanceFact {
     }
 
     # Service principals: SSO mix (GV-007), SAML certificates (GV-008), owners (GV-010), HR connector (GV-011)
-    $sps = & $load '10-service-principals'
+    # The list read a row at a time into a summary the other domains share (Get-PostureServicePrincipalSummary): the
+    # enterprise apps and the HR connectors are its rows, and whether every row says it is listed and on.
+    $sps = Get-PostureServicePrincipalSummary -Evidence $Evidence
     if ($null -eq $sps) { & $missing @('GV-007', 'GV-008', 'GV-010', 'GV-011', 'GV-012') '10-service-principals' 'Directory.Read.All' }
     else {
-        $apps = @(& $rows $sps | Where-Object { (Get-PostureValue $_ 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $_ 'AccountEnabled') -ne $false })
+        $apps = @($sps.enterpriseApps)
         # Which service principals are enterprise apps is only known when each says whether it is listed and on.
-        $listed = Test-PostureRowValue @(& $rows $sps) 'IsEnterpriseAppListed', 'AccountEnabled'
+        $listed = $sps.listedKnown
         # Graph's preferredSingleSignOnMode is empty on an app with no single sign-on set up; not there is no answer.
         $ssoKnown = $listed -and (Test-PostureRowPresent $apps 'PreferredSingleSignOnMode')
         $facts.enterpriseApps = $(if ($listed) { $apps.Count } else { $null })
@@ -132,9 +134,8 @@ function Get-PostureGovernanceFact {
             $affected.enterpriseAppsWithoutOwner = @($ownerless | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = 'enterprise application with no owner' } })
         }
 
-        # (verify) HR connector detection by name; API-driven inbound provisioning apps carry the template name
-        $hr = @(& $rows $sps | Where-Object { [string](Get-PostureValue $_ 'DisplayName') -match '(?i)workday|successfactors|api-driven|oracle hcm|oracle fusion|\bukg\b|bamboohr|\badp\b' })
-        $facts.hrProvisioningConnectors = $hr.Count
+        # (verify) HR connector detection by name (the pattern is in Get-PostureServicePrincipalSummary)
+        $facts.hrProvisioningConnectors = @($sps.hrConnectors).Count
     }
 
     # Administrative units (GV-009)

@@ -720,10 +720,19 @@ Write-Demo 'pv-02-dlp-policies' @(
     @{ Name = 'U.S. Financial Data'; Enabled = $true; Mode = 'Enable'; Priority = 0; Workload = 'Exchange, SharePoint, OneDriveForBusiness'; ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @(); EndpointDlpLocation = @(); WhenCreated = Get-DemoDate 400; WhenChanged = Get-DemoDate 90 }
     @{ Name = 'Project drawings leaving the company'; Enabled = $true; Mode = 'TestWithNotifications'; Priority = 1; Workload = 'Exchange, SharePoint, OneDriveForBusiness, EndpointDevices'; ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @(); EndpointDlpLocation = @('All'); WhenCreated = Get-DemoDate 60; WhenChanged = Get-DemoDate 12 }
 )
+# The sensitive information types each rule looks for, as the collector saves them: Microsoft's built-in name and id
+# (the three PV-014 judges as ScubaGear's tests carry them; verify the ids of the other two).
+# The financial policy was widened from Microsoft's template to the tax and Social Security numbers.
+$sit = { param([string] $Name, [string] $Id) [ordered]@{ Name = $Name; Id = $Id } }
+$financialTypes = @(
+    (& $sit 'Credit Card Number' '50842eb7-edc8-4019-85dd-5a5c1f2bb085'), (& $sit 'U.S. Bank Account Number' 'a2ce32a8-f935-4bb6-8e96-2a5157672e2c')
+    (& $sit 'ABA Routing Number' 'cb353f78-2b72-4c3c-8827-92ebe4f69fdf'), (& $sit 'U.S. Individual Taxpayer Identification Number (ITIN)' 'e55e2a32-f92d-4985-a35d-a0b269eb687b')
+    (& $sit 'U.S. Social Security Number (SSN)' 'a44669fe-0d48-453d-a9b1-2cc83f2cba77')
+)
 Write-Demo 'pv-02-dlp-rules' @(
-    @{ Name = 'High volume of financial data'; ParentPolicyName = 'U.S. Financial Data'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; BlockAccessScope = 'PerUser'; NotifyUser = @('LastModifier', 'Owner'); Mode = 'Enable' }
-    @{ Name = 'Low volume of financial data'; ParentPolicyName = 'U.S. Financial Data'; Disabled = $false; Priority = 1; ReportSeverityLevel = 'Low'; BlockAccess = $false; BlockAccessScope = $null; NotifyUser = @('LastModifier'); Mode = 'Enable' }
-    @{ Name = 'Drawings shared outside'; ParentPolicyName = 'Project drawings leaving the company'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'Medium'; BlockAccess = $false; BlockAccessScope = $null; NotifyUser = @('LastModifier'); Mode = 'TestWithNotifications' }
+    @{ Name = 'High volume of financial data'; ParentPolicyName = 'U.S. Financial Data'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; BlockAccessScope = 'PerUser'; NotifyUser = @('LastModifier', 'Owner'); Mode = 'Enable'; IsAdvancedRule = $false; SensitiveInformationTypes = $financialTypes }
+    @{ Name = 'Low volume of financial data'; ParentPolicyName = 'U.S. Financial Data'; Disabled = $false; Priority = 1; ReportSeverityLevel = 'Low'; BlockAccess = $false; BlockAccessScope = $null; NotifyUser = @('LastModifier'); Mode = 'Enable'; IsAdvancedRule = $false; SensitiveInformationTypes = $financialTypes }
+    @{ Name = 'Drawings shared outside'; ParentPolicyName = 'Project drawings leaving the company'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'Medium'; BlockAccess = $false; BlockAccessScope = $null; NotifyUser = @('LastModifier'); Mode = 'TestWithNotifications'; IsAdvancedRule = $false; SensitiveInformationTypes = @((& $sit 'Fernquill drawing number' (Get-DemoId 'd1a90000' 1))) }
 )
 Write-Demo 'pv-07-alert-policies' @(
     'Suspicious email sending patterns detected', 'Suspicious connector activity', 'Suspicious email forwarding activity', 'Messages have been delayed',

@@ -105,7 +105,7 @@ BeforeAll {
         @{ File = 'Invoke-PostureAzureCollection.ps1'; Kind = 'query'; Text = 'take 50'; Why = 'the fifty policy assignments most resources break (az-03-policy-noncompliant-assignments) name the worst; AZ-029 judges the percentage in az-03-policy-compliance, which is whole' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'query'; Text = 'top 50'; Why = 'the fifty critical vulnerabilities on most devices name the worst; EP-024 judges the counts in def-04-vulnerabilities-summary, which are whole' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'window'; Text = 'ago(30d)'; Why = 'the age at which a critical vulnerability counts as old (EP-024), not a stretch of time the read covers' }
-        @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$members.Count -le 5000'; Why = "chooses between reading every member's per-user MFA state and a sample; the summary says which (Mode, SampleSize)" }
+        @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$count.members -le 5000'; Why = "chooses between reading every member's per-user MFA state and a sample; the summary says which (Mode, SampleSize)" }
         @{ File = 'Invoke-PostureListRead.ps1'; Kind = 'ceiling'; Text = '([datetime]::UtcNow - $listRun.lastSave).TotalSeconds -ge 60'; Why = 'how often the cursor is saved, in seconds' }
         @{ File = 'Invoke-PosturePowerRequest.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of an error message is quoted' }
         @{ File = 'Invoke-PostureExoCommand.ps1'; Kind = 'break'; Text = "if ([string]`$l -match 'status:\s*([A-Z]+)') { `$status = `$Matches[1]; break }"; Why = "a DNS answer's status is on its first status line" }
@@ -215,6 +215,8 @@ Describe 'Caps in the collectors' {
     }
 
     It 'still finds everything it allows, so no allowance outlives its reason' {
+        @($script:ScannedPaths).Count | Should -BeGreaterThan 15 -Because 'every collector and every reader the collectors go through'
+        @($script:ScannedPaths | ForEach-Object { Split-Path $_ -Leaf }) | Should -Contain 'Invoke-PostureEntraCollection.ps1'
         $all = @($script:ScannedPaths | ForEach-Object { & $script:Scan $_ } | ForEach-Object { & $script:Key $_ })
         @($script:Allowed | Where-Object { (& $script:Key $_) -notin $all } | ForEach-Object { & $script:Key $_ }) | Should -BeNullOrEmpty
         @($script:Allowed | Where-Object { -not $_.Why }) | Should -BeNullOrEmpty -Because 'every allowance says why it is not a cap'

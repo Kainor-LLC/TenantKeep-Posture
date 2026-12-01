@@ -124,7 +124,9 @@ function Export-PostureCollector {
             ''
             '   The script refuses to read any tenant but that one. It writes a folder named spo-baseline-<date and time>'
             '   here, with a bundle.json that lists every file and its SHA-256. Add -SkipSiteEnumeration to leave the site'
-            '   list out on a tenant with tens of thousands of sites.'
+            '   list out on a tenant with tens of thousands of sites. Each site is then read on its own, one request per'
+            '   site, which can take hours there; -SkipSiteDetails leaves that out, and the checks on site sharing and'
+            '   labels then have no answer.'
             '3. Bring that folder, or a zip of it, back to the machine that has the run, and there run:'
             ''
             "       $bringBack"

@@ -1,0 +1,26 @@
+{
+  "item": "MT.1029",
+  "breaks": "Morgan Fairbanks, a Billing Administrator, has not signed in since June 2025.",
+  "edits": [
+    {
+      "file": "evidence/06-users-admins.json",
+      "path": [
+        {
+          "UserPrincipalName": "morgan.fairbanks@fernquill.example"
+        },
+        "LastInteractiveSignIn"
+      ],
+      "set": "2025-06-02T08:15:00Z"
+    },
+    {
+      "file": "evidence/06-users-admins.json",
+      "path": [
+        {
+          "UserPrincipalName": "morgan.fairbanks@fernquill.example"
+        },
+        "LastNonInteractiveSignIn"
+      ],
+      "set": "2025-06-02T08:16:00Z"
+    }
+  ]
+}

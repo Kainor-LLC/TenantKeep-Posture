@@ -300,6 +300,92 @@ work landed on main.
   limit is written down as one limit across Microsoft's Business plans together. The Copilot Studio trial carries
   its new name in the seat count, and Communications Credits, which come with a purchase of credits, are no longer
   left out of it. In the data, a base an add-on needs can now be two licences together, which both advisors read.
+- Two collections can no longer write into one run folder at the same time (2026-11-28). A second one, such as
+  `Resume-PostureRun` started in another window on a run that only looked stuck, could delete the list the first
+  was writing and leave its own half-written list under the final name. Start-PostureRun, Resume-PostureRun,
+  Invoke-PostureCollection, Export-PostureCaSnapshot and Import-PostureEvidence now hold a lock in the run's `logs/`
+  (process, machine, start time, the run's second process and a heartbeat refreshed every minute) and refuse while
+  another process holds it and is alive, naming that process. A lock whose processes have ended, or from another
+  machine with no heartbeat for ten minutes, is taken over with a warning, and `-Force` collects anyway, except on
+  Import-PostureEvidence, whose `-Force` is about the files and never takes a live run's lock. A run that fails while
+  its second process is collecting stops that process before it lets go of the lock. A run folder with no lock
+  collects as before.
+- The service principal and app registration lists are read a row at a time, and the service principals once per
+  evaluation (2026-11-28). Four readers parsed `10-service-principals.json` whole, each on its own, and a file over
+  8 MB was parsed again for each; the identity, operations and chart code did the same with
+  `10-app-registrations.json`. One pass over the JSON now makes a summary that the identity, email, governance and
+  operations checks share, holding a service principal's row only when a check names it. AZ-002 and AZ-008 index the
+  policy assignments by scope once, and ID-024 each holder's Graph permissions. No result changes, with one
+  narrowing: a service principal whose credential count is not a number leaves ID-045 and ID-046 with no answer, as
+  before, and no longer stops the other identity checks with it. The test that holds the module to this reads every
+  file as a syntax tree, follows a file name through variables, loops and the module's own readers, covers the
+  collectors, and lists the service principal, app registration, app sign-in, delegated grant and Intune app lists
+  beside the sixteen it had.
+- The per-user MFA read holds no member list and carries on where it stopped (2026-11-28). It kept an id and a name
+  for every member while it ran, copied the list twice more to draw a sample, and with `-FullPerUserMfa` a failure
+  late in a large tenant read everyone again. It now reads the user list from disk a row at a time, draws the sample
+  as positions among the members from a saved seed, and saves a cursor after every batch, so a run collected again
+  asks again only about the batch that was cut off, and writes each account once; a cursor from another user list,
+  or none, starts over as before. Every Resource Graph query that can run past one page ends in an `order by` on a
+  key that tells its rows apart, so that a page read by position repeats and misses no row, as far as Resource
+  Graph keeps that order from one request to the next (verify). `docs/collection.md` names the lists that still
+  start over after a stop.
+- `deploy/setup/New-PostureSharePointApp.ps1` no longer prints an adminconsent address when consent is left to do
+  (2026-11-28). That address names no permission, so it approves whatever the registration lists, and it fails for
+  this app (AADSTS500113). The script now names the permissions to approve and the two ways to approve them: a rerun
+  with a Graph session that grants them, or the registration's API permissions page in Entra, after removing any
+  other permission there (verify the portal path). What the script grants is unchanged.
+- The Windows collectors write what they read on Windows PowerShell 5.1, and the SharePoint one reads each site on
+  its own (2026-11-28). `Get-ADBaseline.ps1` handed its CSV rows to `Export-Csv` as dictionaries, which 5.1 writes as
+  the dictionary's own properties (Count, Keys, Values) instead of its fields (verify on the Windows runner, whose
+  test now runs the writer under 5.1); the module reads `ad-06-computers.csv`, so DEV-020 had no answer from such a
+  file. Rows are now objects with the same columns, the same as PowerShell 7 wrote, and both collectors write
+  errors.txt as UTF-8 instead of the system code page. `Get-SpoBaseline.ps1` took each site's sharing level,
+  sensitivity label and custom script setting from the site list, which Microsoft says leaves them at a default
+  value: a site open to Anyone links could count as not shared and a labeled one as unlabeled, so CP-007 could pass
+  and PV-004 fail on values the list never carried. It now reads each site with `Get-SPOSite -Identity`, one request per site, and
+  `-SkipSiteDetails` leaves that out; then, or when a site cannot be read, the three columns are empty and the
+  anonymous sharing and labeled counts unknown, and CP-007 and PV-004 have no answer. The site list goes to disk a
+  row at a time instead of being held whole.
+- Two new checks for CISA's privileged role policies, from the role files every Entra collection already saves
+  (2026-11-28). ID-057 fails when Global Administrators outnumber the people who hold a narrower privileged role and
+  not Global Administrator, every person who holds a role counted, eligible and through a group included, and no
+  application (MS.AAD.7.2); with no Global Administrator among the role holders read, it has no answer. ID-058 fails
+  an active assignment to a privileged role with no start time, which is how an assignment made outside PIM reads
+  (MS.AAD.7.5, verify on a live tenant that Graph sends no start time there); a run that read plain role assignments
+  because PIM was refused has no answer. The CISA SCuBA baseline counts CISA's eight highly privileged roles for
+  both, the standard baseline the catalog's privileged roles. SCuBA coverage goes to 99 of 109, each new policy
+  broken on purpose like the others.
+- A new check for CISA's DLP policy, MS.SECURITYSUITE.3.1 (2026-11-28): PV-014 fails when credit card numbers, ITINs
+  or Social Security numbers are not each looked for by a DLP rule that blocks, in a policy that is on and enforced.
+  The Purview collector now saves which sensitive information types each DLP rule looks for, from the
+  `Get-DlpComplianceRule` response it already read, so no permission is added; a collection from before has no answer
+  until Purview is collected again. Under the CISA SCuBA baseline CA-031 asks for the risky agent policy in every
+  tenant that holds Agent 365 or Microsoft 365 E7, agents or none, and is not applicable without one, as ScubaGear
+  does; the standard baseline is unchanged. MS.TEAMS.5.1 stays out of the coverage: ScubaGear fails Microsoft apps
+  left on by default while CISA's instructions say to leave them on, and its note now says so. SCuBA coverage goes to
+  100 of 109.
+- Four new checks for Maester tests, from what every Entra collection already saves, with no new request or
+  permission (2026-11-28). ID-059 fails when someone who holds a privileged role, eligible or through a group
+  included, has not signed in within 90 days (MT.1029; Maester reads PIM's alert, which needs a permission the app
+  does not hold, so this reads the last sign-ins instead; the break-glass accounts are left out). ID-060 fails
+  security defaults that are off in a tenant whose subscriptions hold no Entra ID P1, and is not applicable where
+  they do (MT.1021). CA-033 fails an enabled policy for all cloud apps that leaves in a user who holds a directory
+  synchronization role, active or eligible, and is not applicable when no user holds one (MT.1020). CA-034 fails each user, group, role, app, workload identity, location or platform
+  an enabled policy excludes and no enabled policy includes (MT.1036); unlike Maester it does not ask for a fallback
+  for the directory synchronization role, which CA-033 asks to be left out. MT.1030, MT.1063, MT.1077 and MT.1078
+  stay planned, each note saying what is not read. Maester coverage goes to 214 of 617, each new test broken on
+  purpose in the demo tenant's evidence. A tenant can start failing the four; catalog 2026.12.0 lists them.
+- The rest of the Maester tests the second review took for collected stay planned, and their notes now say what is
+  not read (2026-11-28): the custom Safe Links, Safe Attachments and anti-phishing rules and the built-in
+  protection rule (ORCA.226, 227, 230, 239), the device registration policy (MT.1070, MT.1090, MT.1091), whether a
+  group is management-restricted where a restricted management unit exists (MT.1035), the Windows data processor setting and the MDM authority (MT.1099,
+  MT.1105), the Exposure Management tables (MT.1080, MT.1085 to MT.1089) and the app retention policies for Copilot
+  (MT.1176). Each needs a request or a property no collector reads, so no check is added. ID-060 no longer takes E3
+  or E5 alone in a profile written by hand for Entra ID P1, since each also names an Office 365 suite without it:
+  with the subscriptions not read whole it has no answer, whatever the profile says its licences came from. CA-033 has no answer when the eligible role assignments may
+  be incomplete (PIM refused, a summary that does not say it read PIM, or the list read in part), unless a policy
+  leaves in a sync account that was read.
 
 ## 0.4.0-alpha (2026-11-24)
 

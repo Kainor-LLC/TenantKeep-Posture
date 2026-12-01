@@ -1405,15 +1405,19 @@
       ],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "agentRiskPolicyWhen": "agents"
+      },
       "evidence": [
         "10-agent-ca-policies.json",
-        "10-agent-summary.json"
+        "10-agent-summary.json",
+        "01-subscribed-skus.json"
       ],
       "evidenceOptional": [
-        "10-agent-summary.json"
+        "10-agent-summary.json",
+        "01-subscribed-skus.json"
       ],
-      "pass": "facts.agentIdentities == 0 || facts.agentRiskPolicies >= 1",
+      "pass": "(facts.riskPolicyOnlyWithAgents && facts.agentIdentities == 0) || facts.agentRiskPolicies >= 1",
       "remediation": [
         "Create a Conditional Access policy assigned to agents, all agent identities.",
         "Under Conditions, Agent risk, choose High.",
@@ -1427,7 +1431,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-protection/concept-risky-agents",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "ID Protection rates agents for risk as it does people: an agent reaching resources it never used before, a burst of sign-ins, failed attempts across many resources, or an administrator confirming a compromise. Without a policy that acts on the rating, Entra records that an agent is at high risk and keeps issuing it tokens.",
+      "narrative": "ID Protection rates agents for risk as it does people: an agent reaching resources it never used before, a burst of sign-ins, failed attempts across many resources, or an administrator confirming a compromise. Without a policy that acts on the rating, Entra records that an agent is at high risk and keeps issuing it tokens. The standard baseline asks for the policy once the tenant has agents; CISA's baseline asks for it in every tenant that holds Agent 365 or Microsoft 365 E7, before the first agent arrives.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.5",
@@ -1487,6 +1491,99 @@
         "T1539",
         "T1566.002",
         "T1621"
+      ]
+    },
+    {
+      "id": "CA-033",
+      "domain": "ca",
+      "title": "Directory sync accounts left out of policies for all cloud apps",
+      "severityDefault": "Medium",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json",
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "evidenceOptional": [
+        "04-role-assignments-pim-eligible.json"
+      ],
+      "pass": "facts.syncAccountPoliciesNotExcluding == 0",
+      "affected": "facts.syncAccountPoliciesNotExcluding",
+      "remediation": [
+        "Check how Microsoft Entra Connect signs in: on each Connect server, Get-ADSyncEntraConnectorCredential shows the ConnectorIdentityType. Application means a service principal, which policies for users do not reach; move to it where the version allows.",
+        "Until then, exclude the Directory Synchronization Accounts role from each policy listed (Users, Exclude, Directory roles).",
+        "Hold the sync account to the Connect servers' network another way, with a policy that blocks it everywhere except a named location for those servers."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Only the sync account is affected; people see nothing."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/authenticate-application-id",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "Older installations of Microsoft Entra Connect sign in to Entra as a user account that holds the Directory Synchronization Accounts role. A policy for all cloud apps that asks that account for MFA or a compliant device stops the sync, and with it new accounts, password changes and leavers. Maester asks that each such policy leaves the sync accounts out, by the role or by name. The better end state is Connect signing in as an application, which policies for users do not reach.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.5",
+        "cmmc": "",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1020"
+        ]
+      }
+    },
+    {
+      "id": "CA-034",
+      "domain": "ca",
+      "title": "Everything excluded from a policy is included in another",
+      "severityDefault": "Medium",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json",
+        "resolved-names.json"
+      ],
+      "pass": "facts.excludedWithoutFallback == 0",
+      "affected": "facts.excludedWithoutFallback",
+      "remediation": [
+        "For each object listed, decide which control it should meet in place of the one it is excluded from.",
+        "Write a policy that includes it by name with that control: for the break-glass accounts, the policy that asks them for phishing-resistant MFA; for an exclusion group, one that asks its members for what they can meet, such as a compliant device or a sign-in from a named location.",
+        "For a trusted location excluded from an MFA policy, include the location in a policy that asks for something there, such as a compliant device, or take the exclusion out."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People in an exclusion meet a control of their own, often one they already meet."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/conditional-access/plan-conditional-access",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "An exclusion takes someone out of a control, and nothing puts them back in. Each excluded user, group, role, app, location or platform that no policy names is a gap, and it grows quietly as people join the group. Maester asks that every object an enabled policy excludes is included by another enabled policy, so what is left out of one control is held to another. It compares names only: All users does not count as including an account excluded by name. One difference: the directory synchronization roles need no such policy here, because CA-033 asks for them to be left out; Maester's own test does count them, against what its code says it means to do.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.15",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1036"
+        ]
+      },
+      "attack": [
+        "T1556.009"
       ]
     }
   ]

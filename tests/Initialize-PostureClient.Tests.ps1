@@ -14,6 +14,9 @@ BeforeAll {
     $script:Lic = & $issuer -TenantId $script:Tenant -Tier full -Customer 'Contoso Ltd' -KeyId test-key -PrivateKeyPath $script:PrivatePem -OutputPath (Join-Path $script:Root 'download' 'tenantkeep.lic')
     # The module trusts the throwaway key for the duration of this file only.
     InModuleScope TenantKeep.Posture -Parameters @{ Pem = $script:PublicPem } { $script:PostureLicenceKeys['test-key'] = $Pem }
+    # The home folder is a temporary one for every test here, so a default never reaches a real client folder.
+    $script:FakeHome = Join-Path $script:Root 'home'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
 }
 
 AfterAll {
@@ -41,13 +44,9 @@ Describe 'Initialize-PostureClient' {
     }
 
     It 'names the default folder after the licence customer under ~/tenantkeep/clients' {
-        $saved = $HOME
-        try {
-            Set-Variable -Name HOME -Value (Join-Path $script:Root 'home') -Scope Global -Force
-            $r = Initialize-PostureClient -LicensePath $script:Lic -PassThru
-            $r.Path | Should -Be (Join-Path $script:Root 'home' 'tenantkeep' 'clients' 'contoso-ltd')
-        }
-        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+        $r = Initialize-PostureClient -LicensePath $script:Lic -PassThru
+        $r.Path | Should -Be (Join-Path $script:Root 'home' 'tenantkeep' 'clients' 'contoso-ltd')
+        Should -Invoke -ModuleName TenantKeep.Posture Get-PostureHomeRoot -Scope It -Because 'the default folder starts at the home root'
     }
 
     It 'refuses an unusable licence before writing anything, and needs a name when there is none' {

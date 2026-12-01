@@ -10,7 +10,7 @@ function Resolve-PostureClientFolder {
     param(
         [string] $Client,
         [string] $TenantId,
-        [string] $ClientsRoot = (Join-Path $HOME 'tenantkeep' 'clients')
+        [string] $ClientsRoot = (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients')
     )
 
     $ErrorActionPreference = 'Stop'
@@ -72,7 +72,7 @@ function Resolve-PostureClientPath {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [string] $Client,
-        [string] $ClientsRoot = (Join-Path $HOME 'tenantkeep' 'clients')
+        [string] $ClientsRoot = (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients')
     )
 
     $ErrorActionPreference = 'Stop'
@@ -102,8 +102,8 @@ function Get-PostureOutputRoot {
             if ($p -is [System.Collections.IDictionary] -and $p['outputRoot']) { $value = [string]$p['outputRoot'] }
         }
     }
-    if (-not $value) { $value = Join-Path $HOME 'tenantkeep' 'evidence' }
-    if ($value -like '~*') { $value = $HOME + $value.Substring(1) }
+    if (-not $value) { $value = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'evidence' }
+    if ($value -like '~*') { $value = (Get-PostureHomeRoot) + $value.Substring(1) }
     return $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($value)
 }
 
@@ -165,7 +165,7 @@ function Find-PostureLatestRun {
     param(
         [string] $Client,
         [string] $TenantId,
-        [string] $ClientsRoot = (Join-Path $HOME 'tenantkeep' 'clients')
+        [string] $ClientsRoot = (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients')
     )
 
     $ErrorActionPreference = 'Stop'

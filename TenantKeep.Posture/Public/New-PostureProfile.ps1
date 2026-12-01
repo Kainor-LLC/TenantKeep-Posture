@@ -115,10 +115,14 @@ function New-PostureProfile {
         outputRoot            = $null
     }
 
+    # A leading ~ is the home root, as everywhere else in the module; the file writer would not expand it.
+    $full = $(if ($Path -match '^~(?=$|[\\/])') { (Get-PostureHomeRoot) + $Path.Substring(1) } else { $Path })
+    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full)
+
     # Existing file: its answers become the defaults.
     $existing = $null
-    if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        $existing = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable -Depth 10
+    if (Test-Path -LiteralPath $full -PathType Leaf) {
+        $existing = Get-Content -Raw -LiteralPath $full | ConvertFrom-Json -AsHashtable -Depth 10
         foreach ($k in @($defaults.Keys)) {
             if (-not $existing.Contains($k)) { continue }
             if ($defaults[$k] -is [System.Collections.IDictionary]) { foreach ($sub in @($existing[$k].Keys)) { $defaults[$k][$sub] = $existing[$k][$sub] } }
@@ -242,7 +246,6 @@ function New-PostureProfile {
         $ok = Read-PostureAnswer -Question "Overwrite ${Path}?" -Choices @('yes', 'no') -Default 'yes'
         if ($ok -ne 'yes') { Write-Warning 'Not written.'; if ($PassThru) { return $written }; return $null }
     }
-    $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)   # expands ~ too
     if ($PSCmdlet.ShouldProcess($full, 'Write profile.json')) {
         $dir = Split-Path $full -Parent
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }

@@ -191,8 +191,18 @@ if ($ProfilePath) {
 $short = $Tenant -replace '\.onmicrosoft\.com$', ''
 Write-Host ''
 Write-Host 'Remaining steps, by hand:'
-Write-Host "  1. Admin consent. $(if ($consentGranted) { 'Granted through Graph; nothing to do.' } elseif ($consentNeeded) { 'The permission list changed, so grant consent again, from Entra > Enterprise applications > the app > Permissions:' } else { 'If the consent page did not appear or you declined it, grant it from Entra > Enterprise applications > the app > Permissions, or open:' })"
-Write-Host "     https://login.microsoftonline.com/$Tenant/adminconsent?client_id=$clientId"
+Write-Host "  1. Admin consent. $(if ($consentGranted) { 'Granted through Graph; nothing to do.' } elseif ($consentNeeded) { 'The permission list changed, so grant consent again.' } else { 'If the consent page did not appear or you declined it, grant it now.' })"
+# No adminconsent address: it fails for this app (AADSTS500113, its only reply address is localhost; seen on
+# 2026-10-14), and the address without a scope list approves whatever the registration lists, which for an app
+# registered before 2026-11-24 includes Graph Group.Read.All. The consent is named instead, with the two ways to give it.
+if (-not $consentGranted) {
+    Write-Host "     Approve delegated $($sharePointPermissions -join ', ') on SharePoint and $($graphPermissions -join ', ') on Microsoft Graph. Either rerun this script with a Graph session that grants it:"
+    Write-Host "       Connect-MgGraph -TenantId $Tenant -Scopes Application.ReadWrite.All, DelegatedPermissionGrant.ReadWrite.All"
+    Write-Host "       ./New-PostureSharePointApp.ps1 -Tenant $Tenant -ClientId $clientId$(if ($ReadOnlyPermission) { ' -ReadOnlyPermission' })"
+    # The Enterprise applications page lists what is already granted, which is nothing before consent, and its grant
+    # button approves whatever the registration requests (verify). The registration's own page is where both show.
+    Write-Host "     or open Entra > App registrations > $ApplicationName > API permissions (verify the path), remove any permission other than those, then grant admin consent there."
+}
 Write-Host '  2. The account that runs the collection needs the SharePoint Administrator role (Global Reader does not reach the tenant admin settings). Assign it through PIM if you have it.'
 Write-Host '  3. If a Conditional Access policy blocks unknown apps or requires a compliant device, the app sign-in is subject to it like any other; run from a device that passes.'
 Write-Host '  4. Connect before each collection, then run the collector:'

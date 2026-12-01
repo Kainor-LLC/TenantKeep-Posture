@@ -593,6 +593,51 @@
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": "MS.SECURITYSUITE.4.2v1"
       }
+    },
+    {
+      "id": "PV-014",
+      "domain": "purview",
+      "title": "Credit card numbers, ITINs and Social Security numbers are blocked by DLP",
+      "severityDefault": "High",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "pv-02-dlp-policies.json",
+        "pv-02-dlp-rules.json"
+      ],
+      "pass": "facts.dlpSensitiveTypesUnblocked == 0",
+      "affected": "facts.dlpSensitiveTypesUnblocked",
+      "remediation": [
+        "In the Purview portal, open Data loss prevention, Policies, and edit the policy that holds your financial and personal data rules, or create one from the U.S. Personally Identifiable Information (PII) Data template.",
+        "Add each sensitive information type listed to a rule: Credit Card Number, U.S. Individual Taxpayer Identification Number (ITIN), U.S. Social Security Number (SSN).",
+        "Under Actions, restrict access or encrypt the content, so that the rule blocks. Then turn the policy on, after a short run in simulation mode with policy tips if it is new."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "A message or a share that holds card numbers, ITINs or Social Security numbers is stopped, and the person sees why."
+      },
+      "learn": "https://learn.microsoft.com/purview/sit-sensitive-information-type-entity-definitions",
+      "deepLink": "https://purview.microsoft.com/dlp/policies",
+      "narrative": "Card numbers and Social Security numbers are the data whose loss is easiest to prove and hardest to explain. A DLP policy can look for them by Microsoft's built-in detectors, but only a rule that names them finds them, and only one that blocks keeps them in. CISA's baseline asks for a policy that blocks at least these three. The check reads which sensitive information types each rule looks for; a rule in a policy that is off or in simulation, or a rule that only reports, does not count.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.12",
+        "cmmc": "SC.L2-3.13.16",
+        "cisa-scuba": "MS.SECURITYSUITE.3.1v1"
+      },
+      "attack": [
+        "T1537",
+        "T1567"
+      ]
     }
   ]
 }

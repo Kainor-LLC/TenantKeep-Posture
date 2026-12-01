@@ -396,6 +396,13 @@ A failure that needs a licence or role the tenant does not have (a Purview featu
 for example) is left alone, since collecting again would say the same; after granting it, `-Collector Purview`
 names that domain. `-Path <run folder>` resumes an older run. The Run Health view copies the exact command.
 
+Only one collection writes into a run folder at a time. While a run is collecting, `Resume-PostureRun` (or any
+other collection into the same folder) refuses and names the process, its machine and when it started, so a run
+that only looks stuck in another window is left to finish. The lock is `logs/.tenantkeep-run.lock`. When that
+process has ended (the window was closed, the machine restarted), the next collection takes the lock over with a
+warning; a lock from another machine is taken over once its heartbeat is ten minutes old. `-Force` collects anyway
+(not on `Import-PostureEvidence`, which always refuses while the run is collecting).
+
 When a failure needs someone else to look at it, Run Health has a Copy for Support button on each failure (and one
 for all of them): a block of text with the module, PowerShell and OS versions, the step and its cause, the request it
 was making, Microsoft's message and where in the module it stopped, with names, addresses and ids taken out by

@@ -243,6 +243,8 @@ Describe 'What a run still lacks' {
 
     It 'says nothing in the Conditional Access tier, where the other domains are not waiting for evidence' {
         $run = & $script:NewRun 'free-tier'
+        # No licence: the one under the home root is looked for in a temporary folder, not the real home folder.
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { Join-Path $script:Root 'home' }
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
         try { $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null 3>$null }
         finally { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } } }

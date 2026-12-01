@@ -35,7 +35,9 @@ function Import-PostureEvidence {
     .PARAMETER Force
         Replace files already in the run that differ from the imported ones, and accept Active Directory evidence
         none of whose UPN suffixes is a verified domain of the run's tenant (a forest whose people sign in to
-        Microsoft 365 with another name than their AD one).
+        Microsoft 365 with another name than their AD one). It does not override the run's lock: while another
+        process is collecting into the run, the import refuses before it copies anything, -Force or not, and names
+        that process, its machine and when it started.
     .PARAMETER Client
         Active Directory evidence only: also file it in this client folder's hybrid/, where every later run of
         that client picks it up. A domain changes slowly; SharePoint evidence is for one run and is not filed.
@@ -87,6 +89,7 @@ function Import-PostureEvidence {
     # The source: a folder, a zip of one (unpacked to a temporary folder), or another run.
     $source = & $resolve $Path
     $temp = $null
+    $runLock = $null
     if ((Test-Path -LiteralPath $source -PathType Leaf) -and $source -match '\.zip$') {
         $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-import-$([guid]::NewGuid().ToString('n'))"
         # .NET refuses entries that would land outside the folder.
@@ -181,6 +184,9 @@ function Import-PostureEvidence {
 
         $label = @{ sharepoint = 'SharePoint admin read'; ad = 'Active Directory' }[$kind]
         if ($PSCmdlet.ShouldProcess($layout.root, "Import $($copy.Count) $label file(s)")) {
+            # One collection per folder (Enter-PostureRunLock): shared with Start-PostureRun when it is the caller. Never
+            # forced: -Force here is about the files, and an import that took a live run's lock would end it for that run.
+            $runLock = Enter-PostureRunLock -Folder $layout.root -Command 'Import-PostureEvidence'
             foreach ($name in $copy) { Copy-Item -LiteralPath (Join-Path $from $name) -Destination (Join-Path $layout.evidence $name) -Force }
             $sourceErrors = @(@((Join-Path $source 'errors.txt'), (Join-Path $sourceLayout.errors 'errors.txt')) | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
             if ($sourceErrors.Count) {
@@ -225,5 +231,8 @@ function Import-PostureEvidence {
         }
         return [pscustomobject]@{ Run = $layout.root; Kind = $kind; Source = $source; Files = @($copy); Unchanged = @($same); Checked = $(if ($bundle) { 'sha256' } else { 'names only' }); TenantCheck = $tenantCheck; Filed = $filed; Report = $rebuilt }
     }
-    finally { if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Recurse -Force } }
+    finally {
+        Exit-PostureRunLock -Path $runLock
+        if ($temp -and (Test-Path -LiteralPath $temp)) { Remove-Item -LiteralPath $temp -Recurse -Force }
+    }
 }

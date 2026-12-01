@@ -28,11 +28,12 @@ function Get-PostureAdminToolRestriction {
     param([Parameter(Mandatory)] [string] $Evidence)
 
     $ErrorActionPreference = 'Stop'
-    $sps = Read-PostureEvidenceFile -Folder $Evidence -Name '10-service-principals'
+    # The tools' own rows of the service principal list, from the summary made a row at a time.
+    $sps = Get-PostureServicePrincipalSummary -Evidence $Evidence
     if ($null -eq $sps) { return $null }
-    $byAppId = @{}; foreach ($sp in @($sps | Where-Object { $_ })) { $byAppId[[string](Get-PostureValue $sp 'AppId')] = $sp }
+    $byAppId = $sps.toolsByAppId
     # A service principal that does not say which app it is could be any of the tools.
-    $nameless = -not (Test-PostureRowValue @($sps | Where-Object { $_ }) 'AppId')
+    $nameless = -not $sps.appIdKnown
     $pol = Read-PostureEvidenceFile -Folder $Evidence -Name 'policies'
     $items = @($(if ($pol -is [System.Collections.IDictionary] -and $pol.Contains('value')) { $pol['value'] } else { $pol }) | Where-Object { $_ })
     $blockedApps = @{}

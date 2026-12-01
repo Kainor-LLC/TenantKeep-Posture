@@ -84,6 +84,10 @@ function Start-PostureRun {
         Let the machine sleep during the run. Default: it is kept awake until the run ends.
     .PARAMETER SkipReport
         Collect only.
+    .PARAMETER Force
+        With -Folder: collect into the run even when another process holds its run lock and looks alive. Without it
+        the run refuses before it writes anything while another collection is writing into the folder, naming the
+        process, its machine and when it started. A lock whose process has ended is taken over with a warning.
     .PARAMETER PassThru
         Return a summary object: Folder, Client, Report, Skipped, Errors, Duration.
     .EXAMPLE
@@ -113,6 +117,7 @@ function Start-PostureRun {
         [switch] $TeamsAppSignIn,
         [switch] $Redact,
         [switch] $SkipReport,
+        [switch] $Force,
         [switch] $PassThru
     )
 
@@ -153,7 +158,7 @@ function Start-PostureRun {
     if (-not $Client) {
         $slug = (([string]$session.tenantDisplayName).ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
         if (-not $slug) { $slug = [string]$session.tenantId }
-        $Client = Join-Path $HOME 'tenantkeep' 'clients' $slug
+        $Client = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients' $slug
     }
     $Client = Resolve-PostureClientPath -Client $Client
     New-Item -ItemType Directory -Path $Client, (Join-Path $Client 'imports'), (Join-Path $Client 'hybrid') -Force | Out-Null
@@ -277,10 +282,15 @@ function Start-PostureRun {
     $tokenServer = $null
     $reportFile = $null; $report = $null
     $hybridImport = $null
+    $runLock = $null
+    $childProcess = $null; $childId = $null; $childStart = $null
     try {
         # $folder is where evidence goes (what the collectors and the report read); $runLayout has the rest.
         $runLayout = $(if ($into) { Get-PostureRunLayout -Folder $into } else { New-PostureRunFolder -OutRoot $OutRoot -Name $Name -Confirm:$false })
         $folder = $runLayout.evidence
+        # One collection per folder (Enter-PostureRunLock), before anything is written into it. Every collection
+        # below shares it; the second process is handed its id and joins it.
+        $runLock = Enter-PostureRunLock -Folder $runLayout.root -Command 'Start-PostureRun' -Force:$Force
         try { Start-Transcript -Path (Join-Path $runLayout.logs 'transcript.txt') -Append | Out-Null } catch { Write-Verbose "Transcript not started: $($_.Exception.Message)" }
         Write-Host "Run folder:    $($runLayout.root)"
         # How big the tenant is and what that means for this run, before anything long starts. Three small reads;
@@ -311,11 +321,21 @@ function Start-PostureRun {
                 clientId = $session.clientId; tenantId = $session.tenantId; tenantName = $session.tenantName; account = $session.account; folder = $folder
                 profilePath = $(if ($profileParam.Count -gt 0) { $profilePath } else { '' }); collectors = $child; tokens = $tokens
                 purviewSignIn = $(if ($DeviceCode -or $NoBrowser) { 'device' } else { 'browser' }); progressFile = $childFile; estimates = $childEstimates
+                runLockId = [string]$script:PostureRunLocks[$runLock].id
             }
             # A fresh Graph token for the second process on request, so it never meets an expired one.
             $tokenServer = Start-PostureTokenServer -Resource @($tokens.Keys) -Confirm:$false
             if ($tokenServer) { $request.tokenPipe = $tokenServer.pipe; $request.tokenSecret = $tokenServer.secret }
             $childProcess = Start-PostureChildCollection -Request $request -NoWait
+            # The lock names the second process too, so it stays live while that process collects, whatever happens to this one.
+            if ($childProcess) {
+                # Its id and start time, for the finally: the process object may be disposed by then (the wait disposes
+                # it). Taken before the lock is told, so that if telling it fails the finally still stops the process
+                # rather than freeing the folder while it collects.
+                $childId = $(try { $childProcess.Id } catch { $null })
+                $childStart = $(try { $childProcess.StartTime.ToUniversalTime() } catch { $null })
+                Add-PostureRunLockProcess -Path $runLock -Process $childProcess
+            }
             Write-Host "Started $($child -join ' and ') in a second process.$(if ('Purview' -in $child) { ' Purview may open one more sign-in now; after that the run needs nothing from you.' })"
         }
 
@@ -334,6 +354,7 @@ function Start-PostureRun {
         if ($childProcess) {
             Set-PostureProgressPhase -Name 'Second' -Label 'waiting for the second process' -Confirm:$false
             $exit = Wait-PostureChildCollection -Process $childProcess
+            $childProcess = $null; $childId = $null
             if ($exit -ne 0) { $skipped['Exchange or Purview'] = "The second process reported $exit failed collector(s); see errors.txt in the run folder." }
             # The second process lists nothing as it goes (it would write over this process's progress display).
             $secondFiles = @(Get-ChildItem -LiteralPath $folder -File -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(exo|pv)-' }).Count
@@ -387,7 +408,27 @@ function Start-PostureRun {
     }
     finally {
         $script:PostureTeamsAppSignIn = $false; $script:PostureTeamsOwnSession = $false; $script:PostureTeamsOwnSessionRefused = $null
+        # The run stopped before the second process finished: it is stopped too, before the lock goes, so nothing
+        # writes into the folder without it. What it was writing stays a .part file, which no reader opens, and
+        # Resume-PostureRun collects Exchange and Purview again.
+        # One that cannot be stopped keeps the lock file, which names it, so the folder stays locked while it runs;
+        # this session lets go of it, and judges it by that process like any other collection.
+        # By id and start time, not the process object, which the wait has disposed when it was interrupted.
+        $childLeft = $false
+        if ($childId) {
+            $running = Get-Process -Id $childId -ErrorAction SilentlyContinue
+            $sameProcess = $running -and ($null -eq $childStart -or $(try { $running.StartTime.ToUniversalTime() -le $childStart.AddSeconds(5) } catch { $true }))
+            if ($sameProcess) {
+                Write-Warning "The run stopped before the second process (Exchange and Purview, process $childId) finished; it is being stopped too. Resume-PostureRun collects them again."
+                try { $running.Kill($true); $childLeft = -not $running.WaitForExit(30000) }
+                catch { $childLeft = [bool](Get-Process -Id $childId -ErrorAction SilentlyContinue); Write-Verbose "The second process could not be stopped: $($_.Exception.Message)" }
+                if ($childLeft) { Write-Warning "The second process (process $childId) could not be stopped. The run folder stays locked until it ends." }
+            }
+            if ($running) { $running.Dispose() }
+        }
+        if ($childProcess) { try { $childProcess.Dispose() } catch { Write-Verbose 'The second process was already let go.' } }
         Stop-PostureTokenServer -Server $tokenServer -Confirm:$false
+        Exit-PostureRunLock -Path $runLock -KeepFile:$childLeft
         Complete-PostureProgress -Confirm:$false
         Disable-PostureKeepAwake -Handle $awake
         try { Stop-Transcript | Out-Null } catch { Write-Verbose 'No transcript to stop.' }
@@ -416,7 +457,7 @@ function Start-PostureRun {
         # Only when collecting again can change something: a licence the tenant does not have, or a read Microsoft
         # does not give this sign-in, says the same the second time.
         if (@($failures | Where-Object { [string]$_['cause'] -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) {
-            $defaultClients = Join-Path $HOME 'tenantkeep' 'clients'
+            $defaultClients = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients'
             $resume = $(if ((Split-Path $Client -Parent) -eq $defaultClients) { "Resume-PostureRun -Client $(Split-Path $Client -Leaf)" } else { "Resume-PostureRun -Path '$($runLayout.root -replace "'", "''")'" })
             Write-Host "  Then collect only what failed, into this run: $resume" -ForegroundColor Cyan
         }

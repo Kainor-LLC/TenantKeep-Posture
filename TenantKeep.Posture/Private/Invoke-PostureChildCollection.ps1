@@ -12,7 +12,7 @@ function Start-PostureChildCollection {
         parent when it ends, not listed as they arrive. The exit code says whether every named collector ran.
     .PARAMETER Request
         tokens (graph), account, tenantId, tenantName, folder, profilePath, collectors, purviewSignIn
-        (browser or device), progressFile and estimates (optional).
+        (browser or device), progressFile, estimates and runLockId (optional).
     .PARAMETER Command
         The command the child runs. Default: import this module and run Invoke-PostureChildCollection in it.
     .PARAMETER NoWait
@@ -75,7 +75,8 @@ function Invoke-PostureChildCollection {
         token that expires mid-way is a clear error. Purview goes first: its sign-in is the one that may
         need the admin, so it comes while they are still at the screen, and the run needs nothing from them after.
         Each collector is its own try; a failure is written to errors.txt and the process exits non-zero after
-        running the others.
+        running the others. The run folder's lock is the main process's: with its id (runLockId) this process
+        collects under it, and leaves it for the main process to remove.
     .PARAMETER InputJson
         The request as JSON. Default: everything on standard input.
     #>
@@ -103,6 +104,8 @@ function Invoke-PostureChildCollection {
         # Fresh tokens come from the main process's token service; this process never holds a refresh token.
         tokenPipe = [string]$(if ($request.ContainsKey('tokenPipe')) { $request['tokenPipe'] }); tokenSecret = [string]$(if ($request.ContainsKey('tokenSecret')) { $request['tokenSecret'] })
     }
+    # The main process holds the run folder's lock (Enter-PostureRunLock); this process is part of the same run.
+    $script:PostureRunLockJoin = $(if ($request.ContainsKey('runLockId') -and $request['runLockId']) { [string]$request['runLockId'] } else { $null })
     $order = @('Purview', 'Exchange' | Where-Object { $_ -in @($request['collectors']) })
     $folder = [string]$request['folder']
     if ($request.ContainsKey('progressFile') -and $request['progressFile']) {

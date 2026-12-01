@@ -36,6 +36,8 @@ Describe 'Test-PostureReadOnly.ps1' {
         $src | Should -Not -Match 'Import-Module\s+.*TenantKeep'
         $src | Should -Not -Match "-Method\s+['`"]?(POST|PATCH|PUT|DELETE)"
         $commands = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -match '-' } | Sort-Object -Unique)
+        $commands.Count | Should -BeGreaterThan 5 -Because 'the commands the script runs were found'
+        $commands | Should -Contain 'Search-UnifiedAuditLog'
         foreach ($c in $commands) { $c | Should -Match '^(Get-|Search-UnifiedAuditLog$|Invoke-MgGraphRequest$|Write-|Select-|Sort-|Group-|Where-|ForEach-|Export-Csv$|ConvertTo-Json$|ConvertFrom-Json$|Join-Path$|Split-Path$|Resolve-Path$|New-Item$|Set-StrictMode$|Out-Null$)' -Because "$c must not change anything" }
     }
 

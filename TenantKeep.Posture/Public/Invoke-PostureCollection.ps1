@@ -67,6 +67,11 @@ function Invoke-PostureCollection {
     .PARAMETER SkipFinished
         With -OutputFolder: a collector the run already records as finished is not collected again. For a run that
         is being continued by something other than Resume-PostureRun, which works this out itself.
+    .PARAMETER Force
+        Collect into the folder even when another process holds its run lock and looks alive. Without it a second
+        collection into a folder another one is writing into refuses before it writes anything, naming the process,
+        its machine and when it started: two at once can leave a half-written list under a final name. A lock whose
+        process has ended is taken over with a warning, -Force or not.
     .PARAMETER PassThru
         Return a summary object instead of the folder path.
     .EXAMPLE
@@ -105,7 +110,7 @@ function Invoke-PostureCollection {
     [CmdletBinding()]
     [OutputType([string], [pscustomobject])]
     param(
-        [ValidateNotNullOrEmpty()] [string] $OutRoot = (Join-Path $HOME 'tenantkeep' 'evidence'),
+        [ValidateNotNullOrEmpty()] [string] $OutRoot = (Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'evidence'),
         [string] $OutputFolder,
         [ValidateSet('Entra', 'SignIns', 'Intune', 'Exchange', 'SharePoint', 'Teams', 'Defender', 'Purview', 'Azure', 'PowerBI', 'PowerPlatform')] [string[]] $Collector = @('Entra', 'SignIns', 'Intune', 'Exchange', 'SharePoint', 'Teams', 'Defender', 'Purview', 'Azure'),
         [ValidateRange(1, 30)] [int] $SignInDays = 7,
@@ -120,6 +125,7 @@ function Invoke-PostureCollection {
         [switch] $IncludeOneDriveSites,
         [scriptblock] $StepCompleted,
         [switch] $SkipFinished,
+        [switch] $Force,
         [switch] $PassThru
     )
 
@@ -236,6 +242,7 @@ function Invoke-PostureCollection {
         (Resolve-Path -LiteralPath $OutputFolder).Path
     }
     else { New-PostureEvidenceFolder -OutRoot $OutRoot }
+    $runLock = $null
     $script:GraphApiVersionsUsed.Clear()
     # The journal of this collection (logs/journal.jsonl): steps, files and finished collectors as they happen.
     $journalBefore = $script:PostureJournalFolder
@@ -243,15 +250,18 @@ function Invoke-PostureCollection {
     $stepCompletedBefore = $script:PostureStepCompleted
     $script:PostureStepCompleted = $StepCompleted
     $script:PostureStepFiles.Clear(); $script:PostureStepCompletedWarned = $false
-    # -SkipFinished: what the run's manifest and journal record as finished before this collection adds to them.
-    $finishedBefore = @()
-    if ($SkipFinished -and $OutputFolder) {
-        $manifestBefore = $(try { Get-Content -Raw -LiteralPath (Join-Path $folder 'collection.json') -ErrorAction Stop | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $null })
-        $finishedBefore = @(Get-PostureFinishedCollector -Folder $folder -Manifest @($(if ($manifestBefore) { $manifestBefore['collectors'] })))
-        if ($finishedBefore.Count -gt 0) { Write-Verbose "Finished earlier in this run, not collected again: $($finishedBefore -join ', ')." }
-    }
 
     try {
+        # One collection per folder: refused here, before anything is written, while another process is collecting
+        # into it. Let go in the finally, whatever fails.
+        $runLock = Enter-PostureRunLock -Folder $folder -Command 'Invoke-PostureCollection' -Force:$Force
+        # -SkipFinished: what the run's manifest and journal record as finished before this collection adds to them.
+        $finishedBefore = @()
+        if ($SkipFinished -and $OutputFolder) {
+            $manifestBefore = $(try { Get-Content -Raw -LiteralPath (Join-Path $folder 'collection.json') -ErrorAction Stop | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $null })
+            $finishedBefore = @(Get-PostureFinishedCollector -Folder $folder -Manifest @($(if ($manifestBefore) { $manifestBefore['collectors'] })))
+            if ($finishedBefore.Count -gt 0) { Write-Verbose "Finished earlier in this run, not collected again: $($finishedBefore -join ', ')." }
+        }
         $files = [System.Collections.Generic.List[string]]::new()
         $ran = [System.Collections.Generic.List[string]]::new()
         Write-PostureJournal -Folder $folder -Entry @{ kind = 'run'; state = 'started'; collectors = @($Collector); moduleVersion = [string]$script:ModuleVersion }
@@ -387,6 +397,7 @@ function Invoke-PostureCollection {
         return $folder
     }
     finally {
+        Exit-PostureRunLock -Path $runLock
         $script:PostureJournalFolder = $journalBefore
         $script:PostureStepCompleted = $stepCompletedBefore
         $script:PostureStepFiles.Clear()

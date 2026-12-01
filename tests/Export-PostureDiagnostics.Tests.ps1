@@ -5,15 +5,18 @@ BeforeAll {
     Set-StrictMode -Version Latest
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    # A made-up home folder: the zip must take it out of everything it copies.
+    $script:FakeHome = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-diag-home-$([guid]::NewGuid().ToString('n'))"
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
     # A run as Start-PostureRun leaves it, with one failed step recorded the way Invoke-PostureStep records it.
     $script:NewRun = {
         param([string] $Root)
         foreach ($p in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $Root $p) -Force | Out-Null }
-        @{ tenantId = '0b1c2d3e-0000-4000-8000-000000000001'; client = (Join-Path $HOME 'tenantkeep' 'clients' 'contoso-ltd'); planned = @('Entra', 'Intune'); skipped = @{ SharePoint = 'not granted' }; runAs = @{ account = 'jane.admin@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-11-20T14:00:00Z'; coverage = @() } } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Root 'logs' 'run.json')
+        @{ tenantId = '0b1c2d3e-0000-4000-8000-000000000001'; client = (Join-Path $script:FakeHome 'tenantkeep' 'clients' 'contoso-ltd'); planned = @('Entra', 'Intune'); skipped = @{ SharePoint = 'not granted' }; runAs = @{ account = 'jane.admin@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-11-20T14:00:00Z'; coverage = @() } } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Root 'logs' 'run.json')
         @(@{ displayName = 'Contoso Ltd' }) | ConvertTo-Json | Set-Content (Join-Path $Root 'evidence' '01-organization.json')
         @{ users = 'a list of users' } | ConvertTo-Json | Set-Content (Join-Path $Root 'evidence' 'evidence-sample.json')
         # The prompt line names the home folder with no path after it: the zip takes it out all the same.
-        @("Transcript: signed in as jane.admin@contoso.example to Contoso Ltd (0b1c2d3e-0000-4000-8000-000000000001), files in $HOME/tenantkeep", "PS $HOME> Start-PostureRun") | Set-Content (Join-Path $Root 'logs' 'transcript.txt')
+        @("Transcript: signed in as jane.admin@contoso.example to Contoso Ltd (0b1c2d3e-0000-4000-8000-000000000001), files in $($script:FakeHome)/tenantkeep", "PS $($script:FakeHome)> Start-PostureRun") | Set-Content (Join-Path $Root 'logs' 'transcript.txt')
         '{"results":[]}' | Set-Content (Join-Path $Root 'logs' 'checks.json')
         $Root
     }
@@ -47,7 +50,7 @@ Describe 'Export-PostureDiagnostics' {
         Expand-Archive -LiteralPath $r.Path -DestinationPath $out
         @(Get-ChildItem $out -Name | Sort-Object) | Should -Be @('calls.json', 'errors.jsonl', 'errors.txt', 'run.json', 'summary.txt', 'transcript.txt')
         $all = (Get-ChildItem $out -File | ForEach-Object { Get-Content -Raw $_.FullName }) -join "`n"
-        foreach ($leak in 'jane.admin@contoso.example', 'Contoso Ltd', 'contoso-ltd', '0b1c2d3e-0000-4000-8000-000000000001', '11111111-2222-3333-4444-555555555555', '203.0.113.9', $HOME) { $all | Should -Not -Match ([regex]::Escape($leak)) -Because "$leak names the tenant or the machine" }
+        foreach ($leak in 'jane.admin@contoso.example', 'Contoso Ltd', 'contoso-ltd', '0b1c2d3e-0000-4000-8000-000000000001', '11111111-2222-3333-4444-555555555555', '203.0.113.9', $script:FakeHome) { $all | Should -Not -Match ([regex]::Escape($leak)) -Because "$leak names the tenant or the machine" }
         $summary = Get-Content -Raw (Join-Path $out 'summary.txt')
         $summary | Should -Match 'Step: Autopilot profiles'
         $summary | Should -Match 'Request: graph GET beta/deviceManagement/windowsAutopilotDeploymentProfiles'
@@ -77,21 +80,14 @@ Describe 'Export-PostureDiagnostics' {
         @{ Why = 'a folder beside it whose name starts with the same letters: better too much than too little'; Folder = '/Users/made-up'; Text = 'Moved to /Users/made-up2/run'; Shown = 'Moved to ~2/run' }
         @{ Why = 'a Windows path in a JSON file, in another case'; Folder = 'C:\Users\Made-Up'; Text = '{"client":"c:\\users\\made-up\\tenantkeep\\clients"}'; Shown = '{"client":"~\\tenantkeep\\clients"}' }
     ) {
-        $saved = $HOME
-        try {
-            Set-Variable -Name HOME -Value $Folder -Scope Global -Force
-            InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } { ConvertTo-PostureSupportText -Text $T } | Should -Be $Shown
-        }
-        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+        $script:CaseHome = $Folder
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:CaseHome }
+        InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } { ConvertTo-PostureSupportText -Text $T } | Should -Be $Shown
     }
 
     It 'changes nothing when the home folder is a root' {
-        $saved = $HOME
-        try {
-            Set-Variable -Name HOME -Value '/' -Scope Global -Force
-            InModuleScope TenantKeep.Posture { ConvertTo-PostureSupportText -Text 'PS /Users/made-up> /tmp/run' } | Should -Be 'PS /Users/made-up> /tmp/run'
-        }
-        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { '/' }
+        InModuleScope TenantKeep.Posture { ConvertTo-PostureSupportText -Text 'PS /Users/made-up> /tmp/run' } | Should -Be 'PS /Users/made-up> /tmp/run'
     }
 
     It 'honours -WhatIf and refuses a folder that is not a run' {

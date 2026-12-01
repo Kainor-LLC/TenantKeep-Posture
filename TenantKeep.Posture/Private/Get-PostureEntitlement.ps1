@@ -43,7 +43,7 @@ function Get-PostureEntitlement {
     if ($LicensePath) { $candidates.Add($LicensePath) }
     if ($env:TENANTKEEP_LICENSE) { $candidates.Add($env:TENANTKEEP_LICENSE) }
     if ($ClientFolder) { $candidates.Add((Join-Path $ClientFolder 'tenantkeep.lic')) }
-    $candidates.Add((Join-Path $HOME 'tenantkeep' 'tenantkeep.lic'))
+    $candidates.Add((Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'tenantkeep.lic'))
     $path = $null
     foreach ($c in $candidates) { $p = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($c); if (Test-Path -LiteralPath $p -PathType Leaf) { $path = $p; break } }
     if (-not $path) { return & $free "No licence file found (looked for $($candidates -join ', ')). The Conditional Access domain is evaluated; the other domains need a TenantKeep Posture licence (docs/licensing.md)." }

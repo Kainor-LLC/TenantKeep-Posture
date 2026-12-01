@@ -72,7 +72,10 @@ Describe 'Licensing data' {
     }
 
     It 'has no em dash and was reviewed against Microsoft within 180 days' {
-        foreach ($f in Get-ChildItem $script:Dir -Filter '*.json') { Get-Content -Raw $f.FullName | Should -Not -Match ([char]0x2014) }
+        $files = @(Get-ChildItem $script:Dir -Filter '*.json')
+        $files.Count | Should -BeGreaterOrEqual 5
+        @($files.Name) | Should -Contain 'bundle-list.json'
+        foreach ($f in $files) { Get-Content -Raw $f.FullName | Should -Not -Match ([char]0x2014) }
         $stale = @(Get-ChildItem $script:Dir -Filter '*.json' | ForEach-Object { $j = Get-Content -Raw $_.FullName | ConvertFrom-Json; if ($j.PSObject.Properties['reviewed'] -and ([datetime]::UtcNow - [datetime]$j.reviewed).TotalDays -gt 180) { $_.Name } })
         if ($stale.Count) { Set-ItResult -Skipped -Because "review against Microsoft's service plan list and bump 'reviewed': $($stale -join ', ')" }
     }

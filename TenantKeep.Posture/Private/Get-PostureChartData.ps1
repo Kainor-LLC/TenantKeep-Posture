@@ -30,13 +30,13 @@ function Get-PostureChartData {
     $tiles = [System.Collections.Generic.List[object]]::new()
     $users = & $load '06-users-summary'
     if ($users) { $tiles.Add([ordered]@{ label = 'Members'; value = (& $num (& $v $users 'Members')); sub = "$(& $fmt (& $num (& $v $users 'Guests'))) guests" }) }
-    # The big lists are counted a row at a time and never loaded: each has a row per group, device, guest or site.
+    # The big lists are counted a row at a time and never loaded: each has a row per group, device, guest, site or app.
     $countRows = { param([string] $Name) $n = @{ n = 0 }; if (Read-PostureEvidenceRow -Folder $Evidence -Name $Name -OnRow { param($row) $n.n++ }) { $n.n } else { $null } }
     $groupsSummary = & $load '07-groups-summary'
     $groupCount = $(if ($groupsSummary -and $null -ne (& $v $groupsSummary 'Groups')) { [int](& $v $groupsSummary 'Groups') } else { & $countRows '07-groups' })
     if ($null -ne $groupCount) { $tiles.Add([ordered]@{ label = 'Groups'; value = [double]$groupCount; sub = '' }) }
-    $apps = & $load '10-app-registrations'
-    if ($null -ne $apps) { $tiles.Add([ordered]@{ label = 'App registrations'; value = [double]@($apps | Where-Object { $_ }).Count; sub = '' }) }
+    $appCount = & $countRows '10-app-registrations'
+    if ($null -ne $appCount) { $tiles.Add([ordered]@{ label = 'App registrations'; value = [double]$appCount; sub = '' }) }
     $joinOs = & $load '08-entra-devices-by-join-os'
     if ($null -ne $joinOs) { $tiles.Add([ordered]@{ label = 'Entra devices'; value = [double](@($joinOs | Where-Object { $_ } | ForEach-Object { & $num (& $v $_ 'Count') }) | Measure-Object -Sum).Sum; sub = '' }) }
     # Managed devices: every chart below that reads the list is tallied here, in one pass.

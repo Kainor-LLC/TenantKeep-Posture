@@ -10,7 +10,12 @@ BeforeDiscovery {
     $script:ViolationCases = foreach ($reference in @($coverage | Where-Object { $_.name -in 'cisa-scuba', 'maester' })) {
         foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) {
             $file = Join-Path $fixtures $reference.name "$($item.id).json"
-            if ($reference.name -eq 'cisa-scuba' -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', ') } }
+            if ($reference.name -eq 'cisa-scuba' -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', '); Case = '' } }
+            # A second way to break the same item, where one fixture cannot show every reading: <item id>__<case>.json
+            # (no item id holds two underscores; Maester's hold hyphens).
+            foreach ($more in @(Get-ChildItem -LiteralPath (Join-Path $fixtures $reference.name) -Filter "$($item.id)__*.json" -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $more.FullName; CheckList = ($item.checks -join ', '); Case = " ($($more.BaseName.Substring($item.id.Length + 2)))" }
+            }
         }
     }
 }
@@ -36,10 +41,10 @@ Describe 'Public references the catalog is measured against' {
             $scuba = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'cisa-scuba' })[0]
             $scuba.version | Should -Be 'v2.0.0'
             $scuba.counts.total | Should -Be 109
-            $scuba.counts.covered | Should -Be 97 -Because 'a covered policy is one whose checks fail when it fails (the violation fixtures below); change this number and the changelog says why'
+            $scuba.counts.covered | Should -Be 100 -Because 'a covered policy is one whose checks fail when it fails (the violation fixtures below); change this number and the changelog says why'
             @($scuba.items | Where-Object { $_.id -eq 'MS.AAD.1.1v1' })[0].checks | Should -Be @('CA-001') -Because 'ID-016 (no legacy sign-ins in the log) passes a tenant that does not block legacy authentication'
             @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.5.1v1' })[0].checks | Should -Be @('EM-019', 'PV-001')
-            @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.3.1v1' })[0].reason | Should -Be 'planned' -Because 'the sensitive information types in a DLP rule are not collected yet'
+            @($scuba.items | Where-Object { $_.id -eq 'MS.SECURITYSUITE.3.1v1' })[0].checks | Should -Be @('PV-014') -Because 'the sensitive information types of a DLP rule are collected, and PV-014 judges them'
             @($scuba.items | Where-Object { $_.id -eq 'MS.EXO.4.3v1' })[0].reason | Should -Be 'outOfScope'
         }
     }
@@ -51,7 +56,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '2.3.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 617 -Because 'every family of Maester 2.3.0 except its CIS and CISA tests, the four whose ids are built at run time included'
-            $maester.counts.covered | Should -Be 210 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 214 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -116,6 +121,37 @@ Describe 'Public references the catalog is measured against' {
             }
             @($maester.items | Where-Object { $_.id -eq 'MT.1176' })[0].reason | Should -Be 'planned' -Because 'CP-001 judges the audit log, not retention for the Copilot location'
             @($maester.items | Where-Object { $_.id -eq 'ORCA.124' })[0].checks | Should -Be @('EM-037') -Because 'ORCA passes Dynamic Delivery as EM-037 does, and fails an action such as Allow'
+        }
+    }
+
+    It 'says, for each Maester test the second review took for collected and that is not, the read it would need' {
+        # The second pre-release review (F4) listed these as planned with the data already collected. Read against
+        # Maester 2.3.0's code, each needs a request no collector makes or a property no request selects, so each
+        # stays planned (decision D5: no new request, no new permission), and its note names that read instead of
+        # saying the data is there.
+        $needs = [ordered]@{
+            'ORCA.226' = 'Get-SafeLinksRule'; 'ORCA.227' = 'Get-SafeAttachmentRule'; 'ORCA.230' = 'Get-AntiPhishRule'; 'ORCA.239' = 'Get-ATPBuiltInProtectionRule'
+            'MT.1070' = 'policies/deviceRegistrationPolicy'; 'MT.1090' = 'policies/deviceRegistrationPolicy'; 'MT.1091' = 'policies/deviceRegistrationPolicy'
+            'MT.1035' = 'isManagementRestricted'; 'MT.1099' = 'dataProcessorServiceForWindowsFeaturesOnboarding'; 'MT.1105' = 'mobileDeviceManagementAuthority'
+            'MT.1080' = 'ExposureGraph'; 'MT.1085' = 'ExposureGraphNodes'; 'MT.1086' = 'ExposureGraph'; 'MT.1087' = 'ExposureGraph'; 'MT.1088' = 'ExposureGraph'; 'MT.1089' = 'ExposureGraph'
+            'MT.1176' = 'Get-AppRetentionCompliancePolicy'
+        }
+        InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
+            param($Needs)
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            foreach ($id in @($Needs.get_Keys())) {
+                $item = @($maester.items | Where-Object { $_.id -eq $id })[0]
+                $item.reason | Should -Be 'planned' -Because "$id needs a read no collector makes"
+                $item.note | Should -Not -Match 'already collected' -Because "the data $id needs is not collected"
+                $item.note | Should -Match ([regex]::Escape($Needs[$id])) -Because "the note for $id names what is not read"
+            }
+        }
+        # Nothing the notes name is read today: if a collector starts to, the item is due a check.
+        $collectors = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
+        $read = @(Get-ChildItem -LiteralPath $collectors -Filter 'Invoke-Posture*Collection.ps1')
+        $read.Count | Should -BeGreaterThan 5
+        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'Get-AntiPhishRule', 'Get-ATPBuiltInProtectionRule', 'Get-AppRetentionCompliancePolicy', 'deviceRegistrationPolicy', 'dataProcessorServiceForWindowsFeaturesOnboarding', 'mobileDeviceManagementAuthority', 'isManagementRestricted', 'ExposureGraph') {
+            @($read | Select-String -SimpleMatch $name).Count | Should -Be 0 -Because "a collector that reads $name makes its Maester test due a check"
         }
     }
 
@@ -242,14 +278,15 @@ Describe 'A covered reference item fails its checks when it fails' {
     It 'has a fixture only for an item a check covers' {
         $known = @{}
         foreach ($reference in @($script:Coverage)) { foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) { $known["$($reference.name)/$($item.id)"] = $true } }
-        $stray = @(Get-ChildItem -LiteralPath $script:FixtureRoot -Recurse -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object { "$($_.Directory.Name)/$($_.BaseName)" } | Where-Object { -not $known.ContainsKey($_) })
+        # A second case of an item is named <item id>__<case>.json.
+        $stray = @(Get-ChildItem -LiteralPath $script:FixtureRoot -Recurse -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object { "$($_.Directory.Name)/$(($_.BaseName -split '__', 2)[0])" } | Where-Object { -not $known.ContainsKey($_) })
         $stray | Should -BeNullOrEmpty -Because 'a fixture for an item no check names any more, or for a reference this test does not run, tests nothing'
     }
 
     It 'starts from a base where every check a fixture judges passes' {
         foreach ($name in @($script:BaseRun.get_Keys())) {
             $judged = @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot $name) -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object {
-                    $id = $_.BaseName
+                    $id = ($_.BaseName -split '__', 2)[0]
                     @(@($script:Coverage | Where-Object { $_.name -eq $name })[0].items | Where-Object { $_.id -eq $id })[0].checks
                 } | Sort-Object -Unique)
             $status = & $script:Evaluate $script:BaseRun[$name] $name $judged
@@ -258,21 +295,21 @@ Describe 'A covered reference item fails its checks when it fails' {
         }
     }
 
-    It 'fails <CheckList> when <Reference> <Id> is broken' -ForEach $script:ViolationCases {
+    It 'fails <CheckList> when <Reference> <Id> is broken<Case>' -ForEach $script:ViolationCases {
         Test-Path -LiteralPath $File | Should -BeTrue -Because "a covered item has a violation fixture: tests/Fixtures/reference-violations/$Reference/$Id.json"
         $script:BaseRun.ContainsKey($Reference) | Should -BeTrue -Because "the fixtures of $Reference start from tests/Fixtures/reference-violations/$Reference/base.json"
         $fixture = Read-ReferenceViolationFixture -Path $File
         [string]$fixture['item'] | Should -Be $Id
-        $run = Join-Path $TestDrive "$Reference-$Id"
+        $run = Join-Path $TestDrive "$Reference-$([System.IO.Path]::GetFileNameWithoutExtension($File))"
         Copy-Item -LiteralPath $script:BaseRun[$Reference] -Destination $run -Recurse
-        Set-ReferenceViolationEdit -RunFolder $run -Fixture $fixture -Name "$Reference/$Id.json" -Confirm:$false
+        Set-ReferenceViolationEdit -RunFolder $run -Fixture $fixture -Name "$Reference/$(Split-Path -Leaf $File)" -Confirm:$false
         $status = & $script:Evaluate $run $Reference $Checks
         $notFailing = @($Checks | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'fail' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']) $($status[$_]['reason'])".Trim() } else { 'not in the baseline' })" })
         $notFailing | Should -BeNullOrEmpty -Because "$($fixture['breaks']) A check that names $Id and still passes holds a lower bar than the item"
     }
 
     It 'keeps the Maester tests with a fixture at or above the floor' {
-        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 6 -Because 'the number only rises: MT.1002, MT.1009, MT.1010, ORCA.104, ORCA.107 and ORCA.124 have theirs, the rest follow over the next releases'
+        @(Get-ChildItem -LiteralPath (Join-Path $script:FixtureRoot 'maester') -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'base.json' }).Count | Should -BeGreaterOrEqual 10 -Because 'the number only rises: MT.1002, MT.1009, MT.1010, MT.1020, MT.1021, MT.1029, MT.1036, ORCA.104, ORCA.107 and ORCA.124 have theirs, the rest follow over the next releases'
     }
 }
 

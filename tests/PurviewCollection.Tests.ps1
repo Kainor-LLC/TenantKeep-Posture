@@ -41,6 +41,10 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             @(& $script:Read 'pv-01-label-policies')[0].ExchangeLocation | Should -Be @('All')
             @(& $script:Read 'pv-01-label-policies')[0].Settings | Should -Contain '[attachmentaction, Automatic]' -Because 'a label policy''s settings are where PV-009 finds its answer'
             @(& $script:Read 'pv-07-alert-policies')[0].NotifyUser | Should -Be @('TenantAdmins') -Because 'PV-013 reads who an alert is sent to'
+            $rule = @(& $script:Read 'pv-02-dlp-rules')[0]
+            @($rule.SensitiveInformationTypes | ForEach-Object { "$($_.Name)|$($_.Id)" }) | Should -Be @('Credit Card Number|50842eb7-edc8-4019-85dd-5a5c1f2bb085') -Because 'PV-014 reads which sensitive information types a rule looks for, from the same response'
+            $rule.IsAdvancedRule | Should -BeFalse
+            $rule.Contains('ContentContainsSensitiveInformation') | Should -BeFalse -Because 'the types are saved by name and id, not as the list of dictionaries the cmdlet returns'
         }
 
         It 'feeds the purview checks' {
@@ -59,6 +63,8 @@ Describe 'Invoke-PostureCollection -Collector Purview' {
             $by['PV-008'].status | Should -Be 'fail' -Because 'six distinct members across the two admin groups'
             $by['PV-008'].affectedCount | Should -Be 6
             $by['PV-009'].status | Should -Be 'pass' -Because 'the label policy gives an email the label of its attachment'
+            $by['PV-014'].status | Should -Be 'fail' -Because 'the one blocking rule looks for credit card numbers, not ITINs or Social Security numbers'
+            @($by['PV-014'].affected | ForEach-Object { $_.name }) | Should -Be @('U.S. Individual Taxpayer Identification Number (ITIN)', 'U.S. Social Security Number (SSN)')
         }
 
         It 'does not fail audit retention it could not read' {

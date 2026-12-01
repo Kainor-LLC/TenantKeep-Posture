@@ -159,6 +159,44 @@ function Get-PosturePurviewFact {
         }
     }
 
+    # PV-014 (CISA's MS.SECURITYSUITE.3.1): credit card numbers, ITINs and Social Security numbers, each looked for by
+    # a rule that is on and blocks, in a DLP policy that is on and enforced. ScubaGear v2.0.0 asks that each of the
+    # three is in a rule that is on, of a policy that is on and enforced; this check also asks that the rule blocks, as
+    # CISA's statement does ("blocking at a minimum"). Where the policy applies is PV-005's (MS.SECURITYSUITE.3.2). A
+    # type counts by Microsoft's built-in name or by its id (verify the ids against Microsoft's sensitive information
+    # type definitions; these are the ones ScubaGear's tests carry). The collector saves the types of a rule as
+    # SensitiveInformationTypes from catalog 2026.12.0; a rule without it, or with a type that gives neither a name nor
+    # an id, does not say what it looks for, and a result stands only when such rules could not change it.
+    $wantedTypes = @(
+        @{ name = 'Credit Card Number'; id = '50842eb7-edc8-4019-85dd-5a5c1f2bb085' }
+        @{ name = 'U.S. Individual Taxpayer Identification Number (ITIN)'; id = 'e55e2a32-f92d-4985-a35d-a0b269eb687b' }
+        @{ name = 'U.S. Social Security Number (SSN)'; id = 'a44669fe-0d48-453d-a9b1-2cc83f2cba77' }
+    )
+    if ($null -eq $dlp) { & $missing @('PV-014') 'pv-02-dlp-policies' }
+    elseif ($null -eq $dlpRules) { & $missing @('PV-014') 'pv-02-dlp-rules' }
+    # BlockAccess there and null is a rule that does not block, as PV-010 reads it; not there is not known.
+    elseif (-not (Test-PostureRowValue @(& $rows $dlp) 'Name', 'Enabled', 'Mode') -or -not (Test-PostureRowValue @(& $rows $dlpRules) 'Name', 'ParentPolicyName', 'Disabled') -or -not (Test-PostureRowPresent @(& $rows $dlpRules) 'BlockAccess')) {
+        $notEvaluated['PV-014'] = 'A DLP policy or rule does not say its name, its policy, whether it is on, or whether it blocks. Collect Purview again (Resume-PostureRun -Collector Purview).'
+    }
+    else {
+        $enforcedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($d in @(& $rows $dlp)) { if ((Get-PostureValue $d 'Enabled') -eq $true -and [string](Get-PostureValue $d 'Mode') -match '(?i)^Enable') { $null = $enforcedNames.Add([string](Get-PostureValue $d 'Name')) } }
+        $blockingRules = @(& $rows $dlpRules | Where-Object { (Get-PostureValue $_ 'Disabled') -ne $true -and (Get-PostureValue $_ 'BlockAccess') -eq $true -and $enforcedNames.Contains([string](Get-PostureValue $_ 'ParentPolicyName')) })
+        $typesSaid = { param($r) (Test-PostureValuePresent $r 'SensitiveInformationTypes') -and @(@(Get-PostureValue $r 'SensitiveInformationTypes') | Where-Object { $null -eq $_ -or -not ((Get-PostureValue $_ 'Name') -or (Get-PostureValue $_ 'Id')) }).Count -eq 0 }
+        $said = @($blockingRules | Where-Object { & $typesSaid $_ })
+        $unsaid = @($blockingRules | Where-Object { $_ -notin $said })
+        $isType = { param($t, $w) ([string](Get-PostureValue $t 'Name')).Trim() -ieq $w.name -or ([string](Get-PostureValue $t 'Id')).Trim() -ieq $w.id }
+        $unblocked = @($wantedTypes | Where-Object { $w = $_; @($said | Where-Object { @(@(Get-PostureValue $_ 'SensitiveInformationTypes') | Where-Object { & $isType $_ $w }).Count -gt 0 }).Count -eq 0 })
+        $facts.dlpSensitiveTypesUnblocked = $unblocked.Count
+        $affected.dlpSensitiveTypesUnblocked = @($unblocked | ForEach-Object { [ordered]@{ name = $_.name; detail = 'no rule that blocks it in a DLP policy that is on and enforced' } })
+        # A rule that does not say its types could block any of those not found; with none missing it changes nothing.
+        if ($unblocked.Count -gt 0 -and $unsaid.Count -gt 0) {
+            $facts.dlpSensitiveTypesUnblocked = $null
+            if (@(& $rows $dlpRules | Where-Object { Test-PostureValuePresent $_ 'SensitiveInformationTypes' }).Count -eq 0) { $notEvaluated['PV-014'] = 'pv-02-dlp-rules.json was collected before TenantKeep read which sensitive information types a rule looks for. Collect Purview again (Resume-PostureRun -Collector Purview).' }
+            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types are not blocked by a rule that says what it looks for, but $($unsaid.Count) blocking rule(s) of an enforced DLP policy do not say which types they look for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again (Resume-PostureRun -Collector Purview)." }
+        }
+    }
+
     # Alert policies (PV-012, PV-013): six of the built-in policies CISA's baseline names, which tell an administrator
     # that the tenant is sending spam, that a connector or a forwarding rule looks hijacked, or that mail is held up.
     # A policy counts when it is in the list and not turned off. A tenant always has built-in policies, so an empty

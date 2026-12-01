@@ -24,7 +24,7 @@ function ConvertTo-PostureTildePath {
     .PARAMETER Text
         The text to change. Empty text comes back empty.
     .PARAMETER HomeFolder
-        Default: $HOME, read when the function is called.
+        Default: the home folder (Get-PostureHomeRoot), read when the function is called.
     .PARAMETER Replacement
         What the home folder is written as. Default: ~. The Markdown report writes \~ in its text, where a bare tilde
         can start struck-through text.
@@ -38,7 +38,7 @@ function ConvertTo-PostureTildePath {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [AllowEmptyString()] [AllowNull()] [string] $Text,
-        [AllowEmptyString()] [string] $HomeFolder = $HOME,
+        [AllowEmptyString()] [string] $HomeFolder = (Get-PostureHomeRoot),
         [ValidateSet('~', '\~')] [string] $Replacement = '~',
         [switch] $Anywhere
     )

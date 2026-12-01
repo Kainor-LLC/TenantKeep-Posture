@@ -143,10 +143,11 @@ function Get-PostureOperationsFact {
     $calendar = [System.Collections.Generic.List[object]]::new()
     $add = { param([string] $Kind, [string] $Name, $When) $d = ConvertTo-PostureUtcDateTime $When; if ($d) { $calendar.Add([ordered]@{ kind = $Kind; name = $Name; expiresUtc = $d.ToString('o'); days = [int][Math]::Floor(($d - $AsOf).TotalDays) }) } }
     $sources = 0
-    $apps = & $load '10-app-registrations'
-    if ($null -ne $apps) { $sources++; foreach ($a in @(& $rows $apps)) { & $add 'Application credential' ([string](Get-PostureValue $a 'DisplayName')) (Get-PostureValue $a 'EarliestExpiry') } }
-    $sps = & $load '10-service-principals'
-    if ($null -ne $sps) { $sources++; foreach ($s in @(& $rows $sps | Where-Object { (Get-PostureValue $_ 'SamlCertExpiry') -and [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' })) { & $add 'SAML signing certificate' ([string](Get-PostureValue $s 'DisplayName')) (Get-PostureValue $s 'SamlCertExpiry') } }
+    # The two lists with a row per application, a row at a time: each registration from its JSON, and the SAML
+    # applications from the service principal summary the other domains share (Get-PostureServicePrincipalSummary).
+    if (Read-PostureEvidenceJsonRow -Folder $Evidence -Name '10-app-registrations' -OnRow { param($a) & $add 'Application credential' ([string](Get-PostureValue $a 'DisplayName')) (Get-PostureValue $a 'EarliestExpiry') }) { $sources++ }
+    $sps = Get-PostureServicePrincipalSummary -Evidence $Evidence
+    if ($null -ne $sps) { $sources++; foreach ($s in @($sps.samlWithExpiry)) { & $add 'SAML signing certificate' ([string](Get-PostureValue $s 'DisplayName')) (Get-PostureValue $s 'SamlCertExpiry') } }
     $apns = & $load '09-apple-push-cert'
     if ($null -ne $apns) { $sources++; if ((& $v $apns 'Present') -eq $true) { & $add 'Apple push certificate' ([string](& $v $apns 'AppleIdentifier')) (& $v $apns 'ExpirationDateTime') } }
     $vpp = & $load '09-apple-vpp-tokens'

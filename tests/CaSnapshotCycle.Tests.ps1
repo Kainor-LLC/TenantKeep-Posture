@@ -15,11 +15,14 @@ BeforeAll {
     $env:TKP_TEST_AFTER = $script:Fx.After
     $env:TKP_TEST_POSTED = Join-Path $script:Root 'posted.json'
     Mock Invoke-RestMethod { Set-Content -LiteralPath $env:TKP_TEST_POSTED -Value $Body; $null }
+    # The licence is looked for under the home root too: a temporary one, so no test reads the real home folder.
+    $env:TKP_TEST_HOME_ROOT = Join-Path $script:Root 'home'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $env:TKP_TEST_HOME_ROOT }
 }
 
 AfterAll {
     if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
-    Remove-Item Env:TKP_TEST_AFTER, Env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
+    Remove-Item Env:TKP_TEST_AFTER, Env:TKP_TEST_POSTED, Env:TKP_TEST_HOME_ROOT -ErrorAction SilentlyContinue
 }
 
 Describe 'ca-snapshot-cycle.ps1' {

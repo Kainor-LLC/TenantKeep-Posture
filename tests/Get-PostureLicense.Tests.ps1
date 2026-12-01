@@ -6,6 +6,9 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force   # a fresh import: no entitlement override from earlier files
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-lic-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
+    # The licence is looked for under the home root too: a temporary one, so no test reads the real home folder.
+    $script:FakeHome = Join-Path $script:Root 'home'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
     # A throwaway key pair: the module is told to trust it through the private -PublicKeys parameter only.
     $k = [System.Security.Cryptography.ECDsa]::Create(); $k.GenerateKey([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
     $script:PrivatePem = Join-Path $script:Root 'test.private.pem'

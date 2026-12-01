@@ -411,6 +411,228 @@ Describe 'Per-user MFA on a large tenant' {
         }
     }
 
+    Context 'stopped part way and collected again' {
+        BeforeAll {
+            # 300 members, so every one is read (15 batches of 20). The batch call in failAt times out; every member a
+            # batch asks about is recorded, by id. One member has per-user MFA on.
+            InModuleScope TenantKeep.Posture {
+                $script:MfaRun = @{ failAt = 0; calls = 0; asked = [System.Collections.Generic.List[string]]::new() }
+                $script:MfaUsers = @(for ($i = 0; $i -lt 300; $i++) { @{ id = "u$i"; userPrincipalName = "user$i@contoso.example"; userType = 'Member'; accountEnabled = $true } })
+            }
+            $script:MfaCollect = {
+                param([string] $Folder, [int] $FailAt)
+                InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; FailAt = $FailAt } {
+                    param($F, $FailAt)
+                    $script:MfaRun.failAt = $FailAt; $script:MfaRun.calls = 0; $script:MfaRun.asked.Clear()
+                    Mock Write-Host { }
+                    Mock Assert-PostureGraphScope { @{ Scopes = @('Directory.Read.All') } }
+                    Mock Invoke-PostureGraphRequest {
+                        if ($Uri -like 'users?*') { $null = & $OnPage $script:MfaUsers @{ number = 1; count = 300; nextLink = $null }; return 300 }
+                        if ($Uri -eq '$batch') {
+                            $script:MfaRun.calls++
+                            if ($script:MfaRun.calls -eq $script:MfaRun.failAt) { throw 'The operation has timed out.' }
+                            foreach ($r in $Body.requests) { $script:MfaRun.asked.Add(($r.url -replace '^/users/([^/]+)/.*$', '$1')) }
+                            return @{ responses = @($Body.requests | ForEach-Object { @{ id = $_.id; status = 200; body = @{ perUserMfaState = $(if ($_.url -like '/users/u7/*') { 'enforced' } else { 'disabled' }) } } }) }
+                        }
+                        if ($OnPage) { return 0 }
+                        return @()
+                    }
+                    $null = Invoke-PostureEntraCollection -Folder $F -WarningAction SilentlyContinue
+                    @($script:MfaRun.asked)
+                }
+            }
+            $script:MfaFolder = Join-Path $script:Root 'mfa-resume'; New-Item -ItemType Directory -Path $script:MfaFolder | Out-Null
+            $script:MfaFirst = @(& $script:MfaCollect $script:MfaFolder 5)
+            $script:MfaLeft = @(Get-ChildItem -LiteralPath $script:MfaFolder -Name)
+            $script:MfaSecond = @(& $script:MfaCollect $script:MfaFolder 0)
+        }
+
+        It 'keeps what it read with a cursor, where no reader takes it for the list' {
+            $script:MfaFirst.Count | Should -Be 80 -Because 'four batches of 20 answered before the fifth timed out'
+            $script:MfaLeft | Should -Contain '05-per-user-mfa.csv.part'
+            $script:MfaLeft | Should -Contain 'cursor-05-per-user-mfa.json'
+            $script:MfaLeft | Should -Not -Contain '05-per-user-mfa.json'
+            $script:MfaLeft | Should -Not -Contain '05-per-user-mfa-summary.json' -Because 'a summary of 80 accounts would be read as the tenant'
+        }
+
+        It 'carries on from its cursor, asks about no member twice, and has every member once' {
+            $script:MfaSecond.Count | Should -Be 220
+            @($script:MfaSecond | Where-Object { $_ -in $script:MfaFirst }) | Should -BeNullOrEmpty -Because 'the members read before the stop are not asked about again'
+            $rows = @(Import-Csv -LiteralPath (Join-Path $script:MfaFolder '05-per-user-mfa.csv'))
+            @($rows.UserPrincipalName | Sort-Object) | Should -Be @(0..299 | ForEach-Object { "user$_@contoso.example" } | Sort-Object)
+            @(Get-Content -Raw (Join-Path $script:MfaFolder '05-per-user-mfa.json') | ConvertFrom-Json).Count | Should -Be 300
+            $sum = Get-Content -Raw (Join-Path $script:MfaFolder '05-per-user-mfa-summary.json') | ConvertFrom-Json
+            $sum.Users | Should -Be 300
+            $sum.Members | Should -Be 300
+            $sum.Mode | Should -Be 'full'
+            $sum.Enforced | Should -Be 1 -Because 'the member with it was read before the stop, and the tally came back from the cursor'
+            $sum.Disabled | Should -Be 299
+            Get-ChildItem -LiteralPath $script:MfaFolder -Name | Should -Not -Contain 'cursor-05-per-user-mfa.json'
+            @(Get-ChildItem -LiteralPath $script:MfaFolder -Filter '*.part').Count | Should -Be 0
+        }
+
+        It 'starts over when the user list is not the one the cursor was read from' {
+            $f = Join-Path $script:Root 'mfa-other-list'; New-Item -ItemType Directory -Path $f | Out-Null
+            $null = & $script:MfaCollect $f 3
+            InModuleScope TenantKeep.Posture { $script:MfaUsers[0].userPrincipalName = 'renamed0@contoso.example' }
+            try { $again = @(& $script:MfaCollect $f 0) }
+            finally { InModuleScope TenantKeep.Posture { $script:MfaUsers[0].userPrincipalName = 'user0@contoso.example' } }
+            $again.Count | Should -Be 300 -Because 'positions in another list name other people'
+            @(Import-Csv -LiteralPath (Join-Path $f '05-per-user-mfa.csv')).Count | Should -Be 300
+        }
+
+        It 'closes the stream it opened from the cursor before starting over, when the cursor cannot be carried on from' {
+            # The cursor's stream opens, and the cursor then fails to be read (a seed that is not a number). The
+            # writers of the resumed stream are closed before the fresh stream removes the .part files under them,
+            # which Windows refuses for a file still open.
+            $f = Join-Path $script:Root 'mfa-bad-cursor'; New-Item -ItemType Directory -Path $f | Out-Null
+            $null = & $script:MfaCollect $f 3
+            $cursorPath = Join-Path $f 'cursor-05-per-user-mfa.json'
+            $cursor = Get-Content -Raw $cursorPath | ConvertFrom-Json -AsHashtable -Depth 10
+            $cursor['seed'] = 'not a number'
+            $cursor | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $cursorPath
+            InModuleScope TenantKeep.Posture {
+                Mock Suspend-PostureEvidenceStream { $Stream.json.Dispose(); if ($Stream.csv) { $Stream.csv.Dispose() } }
+            }
+            $again = @(& $script:MfaCollect $f 0)
+            Should -Invoke -ModuleName TenantKeep.Posture Suspend-PostureEvidenceStream -Times 1 -Exactly -Scope It -ParameterFilter { $Stream.name -eq '05-per-user-mfa' }
+            $again.Count | Should -Be 300 -Because 'the read started over'
+            @(Import-Csv -LiteralPath (Join-Path $f '05-per-user-mfa.csv')).Count | Should -Be 300
+        }
+
+        It 'starts over, as before, when a partial read left no cursor' {
+            $f = Join-Path $script:Root 'mfa-no-cursor'; New-Item -ItemType Directory -Path $f | Out-Null
+            $null = & $script:MfaCollect $f 3
+            Remove-Item -LiteralPath (Join-Path $f 'cursor-05-per-user-mfa.json')
+            $again = @(& $script:MfaCollect $f 0)
+            $again.Count | Should -Be 300
+            @(Import-Csv -LiteralPath (Join-Path $f '05-per-user-mfa.csv')).Count | Should -Be 300
+        }
+    }
+
+    Context 'stopped part way through a sample and collected again' {
+        # 6,000 members, so 1,000 are read, drawn at random (50 batches of 20). The attempt that carries on has to draw
+        # the same 1,000 from the seed in the cursor: drawn again, it would ask about members of another sample.
+        BeforeAll {
+            InModuleScope TenantKeep.Posture {
+                $script:SampleRun = @{ failAt = 0; partial = $false; calls = 0; asked = [System.Collections.Generic.List[string]]::new() }
+                $script:SampleUsers = @(for ($i = 0; $i -lt 6000; $i++) { @{ id = "u$i"; userPrincipalName = "user$i@contoso.example"; userType = 'Member'; accountEnabled = $true } })
+            }
+            # The batch call numbered FailAt times out. With -Partial it answers half its members first and has Graph
+            # throttle the other half, so their rows are written; the batch sent again for them then times out.
+            $script:SampleCollect = {
+                param([string] $Folder, [int] $FailAt, [switch] $Partial)
+                InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; FailAt = $FailAt; Partial = [bool]$Partial } {
+                    param($F, $FailAt, $Partial)
+                    $script:SampleRun.failAt = $FailAt; $script:SampleRun.partial = $Partial; $script:SampleRun.calls = 0; $script:SampleRun.asked.Clear()
+                    Mock Write-Host { }
+                    Mock Start-Sleep { }
+                    Mock Assert-PostureGraphScope { @{ Scopes = @('Directory.Read.All') } }
+                    Mock Invoke-PostureGraphRequest {
+                        if ($Uri -like 'users?*') { $null = & $OnPage $script:SampleUsers @{ number = 1; count = 6000; nextLink = $null }; return 6000 }
+                        if ($Uri -eq '$batch') {
+                            $script:SampleRun.calls++
+                            $call = $script:SampleRun.calls
+                            if ($script:SampleRun.partial -and $call -eq $script:SampleRun.failAt) {
+                                $responses = @(foreach ($r in $Body.requests) {
+                                        if ([int]$r.id % 2 -eq 0) { $script:SampleRun.asked.Add(($r.url -replace '^/users/([^/]+)/.*$', '$1')); @{ id = $r.id; status = 200; body = @{ perUserMfaState = 'disabled' } } }
+                                        else { @{ id = $r.id; status = 429; headers = @{ 'Retry-After' = '0' }; body = @{ error = @{ message = 'Too many requests' } } } }
+                                    })
+                                return @{ responses = $responses }
+                            }
+                            if ($call -eq $script:SampleRun.failAt -or ($script:SampleRun.partial -and $call -eq $script:SampleRun.failAt + 1)) { throw 'The operation has timed out.' }
+                            foreach ($r in $Body.requests) { $script:SampleRun.asked.Add(($r.url -replace '^/users/([^/]+)/.*$', '$1')) }
+                            return @{ responses = @($Body.requests | ForEach-Object { @{ id = $_.id; status = 200; body = @{ perUserMfaState = 'disabled' } } }) }
+                        }
+                        if ($OnPage) { return 0 }
+                        return @()
+                    }
+                    $null = Invoke-PostureEntraCollection -Folder $F -WarningAction SilentlyContinue
+                    @($script:SampleRun.asked)
+                }
+            }
+            $script:RowsIn = { param([string] $Path) @(Import-Csv -LiteralPath $Path) }
+        }
+
+        It 'carries on with the same sample: 180 asked, then the other 820, none twice' {
+            $f = Join-Path $script:Root 'mfa-sample-resume'; New-Item -ItemType Directory -Path $f | Out-Null
+            $first = @(& $script:SampleCollect $f 10)
+            $first.Count | Should -Be 180 -Because 'nine batches of 20 answered before the tenth timed out'
+            Join-Path $f 'cursor-05-per-user-mfa.json' | Should -Exist
+            $second = @(& $script:SampleCollect $f 0)
+            $second.Count | Should -Be 820 -Because 'the rest of the same sample of 1,000'
+            @($second | Where-Object { $_ -in $first }) | Should -BeNullOrEmpty -Because 'the members read before the stop are not asked about again'
+            $rows = & $script:RowsIn (Join-Path $f '05-per-user-mfa.csv')
+            $rows.Count | Should -Be 1000
+            @($rows.UserPrincipalName | Sort-Object -Unique).Count | Should -Be 1000 -Because 'a sample drawn again would leave members of the first one beside members of another'
+            $sum = Get-Content -Raw (Join-Path $f '05-per-user-mfa-summary.json') | ConvertFrom-Json
+            $sum.Mode | Should -Be 'sample'
+            $sum.Users | Should -Be 1000
+            $sum.SampleSize | Should -Be 1000
+        }
+
+        It 'cuts off the rows a batch wrote after the cursor was saved, and asks that batch again' {
+            $f = Join-Path $script:Root 'mfa-sample-cut'; New-Item -ItemType Directory -Path $f | Out-Null
+            $first = @(& $script:SampleCollect $f 10 -Partial)
+            $first.Count | Should -Be 190 -Because 'nine batches, and half of the tenth before Graph throttled the rest'
+            $cursor = Get-Content -Raw (Join-Path $f 'cursor-05-per-user-mfa.json')
+            [long](@(($cursor | ConvertFrom-Json).streams)[0].count) | Should -Be 180 -Because 'the cursor was saved after the ninth batch'
+            (& $script:RowsIn (Join-Path $f '05-per-user-mfa.csv.part')).Count | Should -Be 190 -Because 'the ten rows of the tenth batch are on disk past the cursor'
+            $second = @(& $script:SampleCollect $f 0)
+            $second.Count | Should -Be 820 -Because 'the tenth batch is asked again in full, with the rest of the sample'
+            @($second | Where-Object { $_ -in $first }).Count | Should -Be 10 -Because 'only the ten whose rows were cut off are asked again'
+            $rows = & $script:RowsIn (Join-Path $f '05-per-user-mfa.csv')
+            $rows.Count | Should -Be 1000 -Because 'the rows past the cursor were cut off before the batch was asked again'
+            @($rows.UserPrincipalName | Sort-Object -Unique).Count | Should -Be 1000
+            @(Get-Content -Raw (Join-Path $f '05-per-user-mfa.json') | ConvertFrom-Json).Count | Should -Be 1000
+            (Get-Content -Raw (Join-Path $f '05-per-user-mfa-summary.json') | ConvertFrom-Json).Users | Should -Be 1000 -Because 'the tally came back from the cursor, not from the rows on disk'
+        }
+    }
+
+    It 'picks its sample as it reads the user list, without holding the list' {
+        # The user list is handed to the step a row at a time, once with 6,000 members and once with 60,000, and what
+        # the process holds when the first batch goes out is measured each time. A step that kept an id and a name
+        # for each member would hold tens of megabytes more for the larger list; one that keeps the sample's
+        # positions and one batch holds the same for both.
+        InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+            param($root)
+            Mock Write-Host { }
+            Mock Assert-PostureGraphScope { @{ Scopes = @('Directory.Read.All') } }
+            $script:Held = @{ size = 0; before = 0; atFirst = $null; asked = [System.Collections.Generic.HashSet[string]]::new() }
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -like 'users?*') { $null = & $OnPage @(@{ id = 'u0'; userPrincipalName = 'user0@contoso.example'; userType = 'Member' }) @{ number = 1; count = 1; nextLink = $null }; return 1 }
+                if ($Uri -eq '$batch') {
+                    if ($null -eq $script:Held.atFirst) { $script:Held.atFirst = [GC]::GetTotalMemory($true) }
+                    foreach ($r in $Body.requests) { $null = $script:Held.asked.Add([string]$r.url) }
+                    return @{ responses = @($Body.requests | ForEach-Object { @{ id = $_.id; status = 200; body = @{ perUserMfaState = 'disabled' } } }) }
+                }
+                if ($OnPage) { return 0 }
+                return @()
+            }
+            Mock Read-PostureEvidenceRow -ParameterFilter { $Name -eq '06-users' } {
+                for ($i = 0; $i -lt $script:Held.size; $i++) { & $OnRow ([pscustomobject]@{ Id = "u$i"; UserPrincipalName = "user$i@contoso.example"; UserType = 'Member' }) }
+                $true
+            }
+            $measure = {
+                param([int] $Size)
+                $script:Held.size = $Size; $script:Held.atFirst = $null; $script:Held.asked.Clear()
+                $f = Join-Path $root "mfa-sample-memory-$Size"; New-Item -ItemType Directory -Path $f | Out-Null
+                $script:Held.before = [GC]::GetTotalMemory($true)
+                $null = Invoke-PostureEntraCollection -Folder $f -WarningAction SilentlyContinue
+                $sum = Get-Content -Raw (Join-Path $f '05-per-user-mfa-summary.json') | ConvertFrom-Json
+                $sum.Mode | Should -Be 'sample'
+                $sum.Members | Should -Be $Size
+                $sum.SampleSize | Should -Be 1000
+                $sum.SampledMembers | Should -Be 1000
+                $script:Held.asked.Count | Should -Be 1000 -Because 'each member of the sample is asked about once'
+                $script:Held.atFirst - $script:Held.before
+            }
+            $small = & $measure 6000
+            $large = & $measure 60000
+            ($large - $small) / 1MB | Should -BeLessThan 8 -Because 'the step holds the sample positions and one batch, not the members'
+        }
+    }
+
     It 'says in the check that it judged a sample, whether it found one or none' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             param($root)

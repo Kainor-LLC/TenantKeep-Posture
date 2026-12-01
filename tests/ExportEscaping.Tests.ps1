@@ -199,12 +199,13 @@ Describe 'Every string the Markdown report takes from the model' {
         $script:FakeHome = Join-Path $script:Root 'operator'
         $sep = [System.IO.Path]::DirectorySeparatorChar
         $script:Hostile = Add-PostureTestSuffix $model " <img src=x onerror=alert(1)> & </script><!--<script>alert(1)// $($script:FakeHome)$($sep)secret" '&next=1 <img src=x onerror=alert-1>|`end'
-        $saved = $HOME
-        try {
-            Set-Variable -Name HOME -Value $script:FakeHome -Scope Global -Force
-            $script:HostileMd = InModuleScope TenantKeep.Posture -Parameters @{ M = $script:Hostile } { ConvertTo-PostureReportMarkdown -Report $M }
+        $script:HostileMd = InModuleScope TenantKeep.Posture -Parameters @{ M = $script:Hostile; H = $script:FakeHome } {
+            param($M, $H)
+            # Through the module's own variable: the mock runs inside the renderer, whose own variables would hide $H.
+            $script:TestHomeRoot = $H
+            Mock Get-PostureHomeRoot { $script:TestHomeRoot }
+            ConvertTo-PostureReportMarkdown -Report $M
         }
-        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
     }
 
     It 'writes no angle bracket at all, and the markup is still there as text' {

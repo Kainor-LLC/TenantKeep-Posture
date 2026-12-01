@@ -1,0 +1,88 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+function Get-PostureServicePrincipalSummary {
+    <#
+    .SYNOPSIS
+        What the readers of 10-service-principals need from it, from one pass over the list a row at a time; $null
+        when the list was not collected.
+    .DESCRIPTION
+        The list has a row for every application the tenant knows, Microsoft's own among them: thousands on a large
+        tenant. Four readers used to parse it whole, each on its own, and a file over the evidence cache's limit
+        (8 MB) was parsed again for each. Now one pass, through Read-PostureEvidenceJsonRow, makes this summary, and
+        inside an evaluation the first reader to ask makes it and the others share it (PostureEvaluationShared).
+        Outside one (a provider called on its own, the Exchange collector) each call makes its own. While the
+        property contract test records the reads, each call makes its own too, so the test sees every domain read
+        the rows it depends on.
+
+        The JSON rather than the CSV: the readers tell a property that is there and null from one that is not there
+        (a collection from before the collector wrote it), which a CSV cell cannot.
+
+        It holds, for each service principal, nothing, unless the row is one a reader goes on to look at by itself;
+        then it holds that row as the evidence reader parsed it (about twenty properties):
+        - toolsByAppId: Microsoft's admin command-line tools (Get-PostureAdminToolRestriction: ID-023, EM-025), by app id.
+        - withCredentials: those with a secret or a certificate of their own (ID-045, ID-046).
+        - enterpriseApps: those listed as enterprise applications and not turned off (GV-007, GV-008, GV-010, GV-012).
+        - samlWithExpiry: SAML applications with a signing certificate date (OP-006).
+        - hrConnectors: those named like an HR provisioning connector (GV-011).
+        And, over every row: count, and flags for whether every row says what a reader judges on (a row that does
+        not leaves that reader's checks with no answer, as it did when the reader saw every row).
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [string] $Evidence)
+
+    $ErrorActionPreference = 'Stop'
+    $share = $null -ne $script:PostureEvaluationShared -and $null -eq $script:PostureReadRecorder
+    $key = "10-service-principals|$Evidence"
+    if ($share -and $script:PostureEvaluationShared.ContainsKey($key)) { return $script:PostureEvaluationShared[$key] }
+
+    $tools = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:PostureAdminTools.get_Keys()), [System.StringComparer]::OrdinalIgnoreCase)
+    # (verify) HR connector detection by name; API-driven inbound provisioning apps carry the template name
+    $hrName = '(?i)workday|successfactors|api-driven|oracle hcm|oracle fusion|\bukg\b|bamboohr|\badp\b'
+    $s = @{
+        count = 0
+        toolsByAppId = @{}
+        withCredentials = [System.Collections.Generic.List[object]]::new()
+        enterpriseApps = [System.Collections.Generic.List[object]]::new()
+        samlWithExpiry = [System.Collections.Generic.List[object]]::new()
+        hrConnectors = [System.Collections.Generic.List[object]]::new()
+        # Some row has Secrets: a collection from before the credentials of a service principal were counted has none.
+        credentialsCounted = $false
+        # Every row has a value for Secrets and Certs, and has AppOwnerOrganizationId, with a value or Microsoft's null.
+        credentialsKnown = $true
+        ownerKnown = $true
+        # Every row has SigningCredentials: a collection from before the token signing set of a SAML application was
+        # counted apart has none.
+        signingCounted = $true
+        # Every row says whether it is listed as an enterprise application and whether it is on.
+        listedKnown = $true
+        # Every row says which application it is.
+        appIdKnown = $true
+    }
+    $read = Read-PostureEvidenceJsonRow -Folder $Evidence -Name '10-service-principals' -OnRow {
+        param($row)
+        $s.count++
+        if ($row -is [System.Collections.IDictionary] -and $row.Contains('Secrets')) { $s.credentialsCounted = $true }
+        if (-not (Test-PostureRowValue @($row) 'Secrets', 'Certs')) { $s.credentialsKnown = $false }
+        if (-not (Test-PostureValuePresent $row 'AppOwnerOrganizationId')) { $s.ownerKnown = $false }
+        if (-not (Test-PostureValuePresent $row 'SigningCredentials')) { $s.signingCounted = $false }
+        if (-not (Test-PostureRowValue @($row) 'IsEnterpriseAppListed', 'AccountEnabled')) { $s.listedKnown = $false }
+        if (-not (Test-PostureRowValue @($row) 'AppId')) { $s.appIdKnown = $false }
+        $appId = [string](Get-PostureValue $row 'AppId')
+        if ($tools.Contains($appId)) { $s.toolsByAppId[$appId] = $row }
+        # A count that is not a number says no more than one that is not there: the credentials are unknown, and
+        # ID-045 and ID-046 have no answer, while the other readers carry on.
+        $secrets = (Get-PostureValue $row 'Secrets') -as [int]; $certs = (Get-PostureValue $row 'Certs') -as [int]
+        if ($null -eq $secrets -or $null -eq $certs) { $s.credentialsKnown = $false }
+        elseif ($secrets + $certs -gt 0) { $s.withCredentials.Add($row) }
+        if ((Get-PostureValue $row 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $row 'AccountEnabled') -ne $false) { $s.enterpriseApps.Add($row) }
+        if ((Get-PostureValue $row 'SamlCertExpiry') -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { $s.samlWithExpiry.Add($row) }
+        if ([string](Get-PostureValue $row 'DisplayName') -match $hrName) { $s.hrConnectors.Add($row) }
+    }
+    $summary = $null
+    if ($read) {
+        foreach ($list in 'withCredentials', 'enterpriseApps', 'samlWithExpiry', 'hrConnectors') { $s[$list] = $s[$list].ToArray() }
+        $summary = $s
+    }
+    if ($share) { $script:PostureEvaluationShared[$key] = $summary }
+    return $summary
+}

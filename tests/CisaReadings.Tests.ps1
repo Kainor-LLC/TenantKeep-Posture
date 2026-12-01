@@ -149,6 +149,7 @@ Describe 'The same refusal in the other providers that take a reading' {
         @{ Provider = 'Ca'; Check = 'CA-003'; Name = 'adminRoleList'; Value = 'cisa' }
         @{ Provider = 'Ca'; Check = 'CA-004'; Name = 'riskPolicyControl'; Value = 'block' }
         @{ Provider = 'Ca'; Check = 'CA-005'; Name = 'compliantDeviceScope'; Value = 'all' }
+        @{ Provider = 'Ca'; Check = 'CA-031'; Name = 'agentRiskPolicyWhen'; Value = 'always' }
         @{ Provider = 'Email'; Check = 'EM-023'; Name = 'fileFilterTypes'; Value = 'scuba' }
         @{ Provider = 'Identity'; Check = 'ID-003'; Name = 'syncedAdminScope'; Value = 'eligible' }
         @{ Provider = 'Identity'; Check = 'ID-008'; Name = 'userConsentAllowed'; Value = 'never' }

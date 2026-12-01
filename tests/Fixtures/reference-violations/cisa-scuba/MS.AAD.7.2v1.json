@@ -1,0 +1,41 @@
+{
+  "item": "MS.AAD.7.2v1",
+  "breaks": "Morgan Fairbanks is made eligible for Global Administrator, so five people hold it and three people hold one of CISA's narrower roles without it.",
+  "edits": [
+    {
+      "file": "evidence/04-role-assignments-pim-eligible.json",
+      "append": {
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "AssignmentType": "Eligible",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-10-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "Morgan Fairbanks",
+        "PrincipalUpn": "morgan.fairbanks@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "a0000000-0000-4000-8000-000000000004"
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "a0000000-0000-4000-8000-000000000004",
+        "UserPrincipalName": "morgan.fairbanks@fernquill.example",
+        "DisplayName": "Morgan Fairbanks",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    }
+  ]
+}

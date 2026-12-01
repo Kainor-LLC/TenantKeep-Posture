@@ -14,6 +14,7 @@ BeforeAll {
     # A made-up home folder for the run, and beside it a folder whose name starts with the same letters.
     $script:FakeHome = Join-Path $script:Root 'operator'
     $script:Sibling = Join-Path $script:Root 'operator2'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
     $script:Ev = Initialize-CollectionFixture -Root (Join-Path $script:FakeHome 'tenantkeep' 'evidence' 'run-01')
     @{ tenantId = 'tenant-guid'; account = 'reader@contoso.example'; collectors = @('Entra'); timestampUtc = '2026-10-14T01:00:00Z' } | ConvertTo-Json | Set-Content (Join-Path $script:Ev 'collection.json')
     New-Item -ItemType Directory -Path $script:Sibling -Force | Out-Null
@@ -42,13 +43,8 @@ BeforeAll {
         $n = 0
         foreach ($m in $Forms) { $n++; $null = Invoke-PostureStep -Label "Group settings $n" -Folder $Ev -Script { throw $m } 3>$null }
     }
-    $saved = $HOME
-    try {
-        Set-Variable -Name HOME -Value $script:FakeHome -Scope Global -Force
-        $r = New-PostureReport -Evidence $script:Ev -ProfilePath $script:ProfilePath -OutputPath (Join-Path $script:Root 'out') -PassThru
-        $r2 = New-PostureReport -Evidence $script:Ev2 -Format Html -OutputPath (Join-Path $script:Root 'out2') -PassThru
-    }
-    finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+    $r = New-PostureReport -Evidence $script:Ev -ProfilePath $script:ProfilePath -OutputPath (Join-Path $script:Root 'out') -PassThru
+    $r2 = New-PostureReport -Evidence $script:Ev2 -Format Html -OutputPath (Join-Path $script:Root 'out2') -PassThru
     $script:Report = $r.Report
     $script:Html = Get-Content -Raw -LiteralPath (@($r.Files) -like '*report.html')[0]
     $script:FormsHtml = Get-Content -Raw -LiteralPath (@($r2.Files) -like '*report.html')[0]
@@ -141,12 +137,9 @@ Describe 'ConvertTo-PostureTildePath' {
             Should -Be "-Run '\~/run' -Client '\~/clients/a' https://example.com/~/x"
     }
 
-    It 'reads $HOME when no folder is given' {
-        $saved = $HOME
-        try {
-            Set-Variable -Name HOME -Value '/Users/made-up' -Scope Global -Force
-            InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text '/Users/made-up/tenantkeep' } | Should -Be '~/tenantkeep'
-        }
-        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+    It 'takes the home root when no folder is given' {
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { '/Users/made-up' }
+        InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text '/Users/made-up/tenantkeep' } | Should -Be '~/tenantkeep'
+        Should -Invoke -ModuleName TenantKeep.Posture Get-PostureHomeRoot -Scope It
     }
 }

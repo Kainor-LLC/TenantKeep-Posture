@@ -63,6 +63,34 @@ Describe 'Orphaned role assignments (AZ-015)' {
     }
 }
 
+Describe 'Policy assignments by scope (AZ-002, AZ-008)' {
+    It 'covers a subscription from the root, from itself, or from a management group above it, whatever the case of the name' {
+        $f = & $script:Folder 'policy-scope'
+        & $script:Write $f 'az-01-subscriptions' @(
+            @{ SubscriptionId = 'sub-a'; Name = 'Alpha'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null; ManagementGroupNames = @('Corp') }
+            @{ SubscriptionId = 'sub-b'; Name = 'Beta'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true; DetailError = $null; ManagementGroupNames = @('Corp', 'Tenant Root') }
+            @{ SubscriptionId = 'sub-c'; Name = 'Gamma'; State = 'Enabled'; AtTenantRoot = $true; DetailRead = $true; DetailError = $null; ManagementGroupNames = @() }
+        )
+        & $script:Write $f 'az-03-policy-assignments' @(
+            @{ Id = 'p1'; DisplayName = 'Benchmark on Alpha'; Scope = '/subscriptions/SUB-A'; IsMcsb = $true }
+            @{ Id = 'p2'; DisplayName = 'Benchmark on Corp'; Scope = '/providers/Microsoft.Management/managementGroups/corp/'; IsMcsb = $true }
+            @{ Id = 'p3'; DisplayName = 'Tags on Corp'; Scope = '/providers/Microsoft.Management/managementGroups/Corp'; IsMcsb = $false }
+            # A resource group is under a subscription, and covers only itself.
+            @{ Id = 'p4'; DisplayName = 'Tags on a group of Gamma'; Scope = '/subscriptions/sub-c/resourceGroups/rg'; IsMcsb = $false }
+        )
+        $r = & $script:Azure $f
+        $r.facts.subscriptionsWithoutMcsb | Should -Be 1
+        @($r.affected.subscriptionsWithoutMcsb | ForEach-Object { $_.name }) | Should -Be @('Gamma')
+        $r.facts.subscriptionsWithoutOwnPolicy | Should -Be 1
+        @($r.affected.subscriptionsWithoutOwnPolicy | ForEach-Object { $_.name }) | Should -Be @('Gamma')
+        & $script:Write $f 'az-03-policy-assignments' @(@{ Id = 'p5'; DisplayName = 'Everything'; Scope = '/'; IsMcsb = $false })
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = & $script:Azure $f
+        $r.facts.subscriptionsWithoutOwnPolicy | Should -Be 0 -Because 'an assignment at the root covers every subscription'
+        $r.facts.subscriptionsWithoutMcsb | Should -Be 3
+    }
+}
+
 Describe 'Delete locks on vaults (AZ-007)' {
     It 'counts a lock only for its own scope and what is under it, not a resource group whose name starts the same' {
         $f = & $script:Folder 'locks'

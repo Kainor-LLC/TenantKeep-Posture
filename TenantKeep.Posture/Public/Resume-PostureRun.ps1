@@ -34,6 +34,11 @@ function Resume-PostureRun {
     .PARAMETER TeamsAppSignIn
         With -Collector Teams: let the Teams module sign in by itself, in a browser window on Windows and with a
         device code elsewhere, to read the two app settings the one sign-in cannot (Start-PostureRun -TeamsAppSignIn).
+    .PARAMETER Force
+        Resume even when another process holds the run's lock and looks alive. Without it Resume-PostureRun refuses
+        before it signs in or changes anything while another collection is writing into the run (a run started in
+        another window that only looks stuck), naming the process, its machine and when it started. A lock whose
+        process has ended (the window was closed, the machine restarted) is taken over with a warning.
     .PARAMETER PassThru
         Return the Start-PostureRun summary, with the collectors that were collected again.
     .EXAMPLE
@@ -58,6 +63,7 @@ function Resume-PostureRun {
         [switch] $AllowSleep,
         # Passed on to Start-PostureRun: with -Collector Teams it collects the two app settings the one sign-in cannot.
         [switch] $TeamsAppSignIn,
+        [switch] $Force,
         [switch] $PassThru
     )
 
@@ -114,21 +120,27 @@ function Resume-PostureRun {
     foreach ($c in $again) { Write-Host "Collecting $c again: $($why[$c])" }
     if (-not $PSCmdlet.ShouldProcess($folder, "Collect $($again -join ', ') again and rebuild the report")) { return }
 
-    # The failures being retried leave the live files, so the report shows only what is still wrong.
-    Invoke-PostureFolderLock -Folder $folder -Script {
-        $jsonl = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.jsonl'; $txt = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
-        $retry = @($failures | Where-Object { [string]$_['collector'] -in $again })
-        $keys = [System.Collections.Generic.HashSet[string]]::new()
-        foreach ($f in $retry) { $null = $keys.Add("$($f['step']) :: $($f['message'])") }
-        if ($retry.Count -gt 0) { Add-Content -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors-previous.jsonl') -Value @($retry | ForEach-Object { $_['retriedUtc'] = [datetime]::UtcNow.ToString('o'); $_ | ConvertTo-Json -Compress -Depth 5 }) }
-        $keepJson = @($failures | Where-Object { [string]$_['collector'] -notin $again } | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
-        if (Test-Path -LiteralPath $jsonl) { Set-Content -LiteralPath $jsonl -Value $keepJson }
-        if (Test-Path -LiteralPath $txt) { Set-Content -LiteralPath $txt -Value @(Get-Content -LiteralPath $txt | Where-Object { $_.Trim() -and -not $keys.Contains($_.Trim()) }) }
-    }
+    # One collection per folder (Enter-PostureRunLock): refused before the sign-in and before any file changes while
+    # another process is collecting into the run. Start-PostureRun, called below, shares the lock.
+    $runLock = Enter-PostureRunLock -Folder $folder -Command 'Resume-PostureRun' -Force:$Force
+    try {
+        # The failures being retried leave the live files, so the report shows only what is still wrong.
+        Invoke-PostureFolderLock -Folder $folder -Script {
+            $jsonl = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.jsonl'; $txt = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
+            $retry = @($failures | Where-Object { [string]$_['collector'] -in $again })
+            $keys = [System.Collections.Generic.HashSet[string]]::new()
+            foreach ($f in $retry) { $null = $keys.Add("$($f['step']) :: $($f['message'])") }
+            if ($retry.Count -gt 0) { Add-Content -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors-previous.jsonl') -Value @($retry | ForEach-Object { $_['retriedUtc'] = [datetime]::UtcNow.ToString('o'); $_ | ConvertTo-Json -Compress -Depth 5 }) }
+            $keepJson = @($failures | Where-Object { [string]$_['collector'] -notin $again } | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 })
+            if (Test-Path -LiteralPath $jsonl) { Set-Content -LiteralPath $jsonl -Value $keepJson }
+            if (Test-Path -LiteralPath $txt) { Set-Content -LiteralPath $txt -Value @(Get-Content -LiteralPath $txt | Where-Object { $_.Trim() -and -not $keys.Contains($_.Trim()) }) }
+        }
 
-    $runArgs = @{ TenantId = $runTenant; Client = $clientFolder; Folder = $folder; Collector = $again; PassThru = $true; Confirm = $false }
-    foreach ($s in 'DeviceCode', 'NoBrowser', 'AllowSleep', 'TeamsAppSignIn') { if ($PSBoundParameters.ContainsKey($s)) { $runArgs[$s] = $PSBoundParameters[$s] } }
-    $result = Start-PostureRun @runArgs
+        $runArgs = @{ TenantId = $runTenant; Client = $clientFolder; Folder = $folder; Collector = $again; PassThru = $true; Confirm = $false }
+        foreach ($s in 'DeviceCode', 'NoBrowser', 'AllowSleep', 'TeamsAppSignIn') { if ($PSBoundParameters.ContainsKey($s)) { $runArgs[$s] = $PSBoundParameters[$s] } }
+        $result = Start-PostureRun @runArgs
+    }
+    finally { Exit-PostureRunLock -Path $runLock }
     if ($PassThru) { $result | Add-Member -NotePropertyName Recollected -NotePropertyValue $again -PassThru; return }
     return $result.Folder
 }

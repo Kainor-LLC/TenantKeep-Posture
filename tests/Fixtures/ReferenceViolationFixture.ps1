@@ -4,7 +4,8 @@
 # every check naming the item fails when the item fails.
 #
 # One folder per reference. In it, base.json brings the demo tenant up to every item the fixtures there break, and
-# <item id>.json is the smallest change to that base that breaks the one item. Both hold a sentence and a list of
+# <item id>.json is the smallest change to that base that breaks the one item. Where one break cannot show every
+# reading of the item, <item id>__<case>.json is another, judged the same way. Each holds a sentence and a list of
 # edits:
 #
 #   { "item": "MS.AAD.1.1v1", "breaks": "Why this fails the item.", "edits": [ { ... }, ... ] }

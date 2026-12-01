@@ -96,24 +96,31 @@ function Invoke-PostureCheckEvaluation {
     if ($Entitlement -and $Entitlement.Contains('domains') -and -not ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*')) {
         $licensedDomains = @($Entitlement['domains']); $unlicensedReason = "Not licensed. $($Entitlement['reason'])"
     }
-    foreach ($d in @($domainThresholds.Keys)) {
-        if ($null -ne $licensedDomains -and $d -notin $licensedDomains) { $domainFacts[$d] = @{ available = $false; reason = $unlicensedReason }; continue }
-        $provider = $FactProvider[$d]
-        if (-not $provider) {
-            $name = "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact"
-            $cmd = Get-Command -Name $name -ErrorAction SilentlyContinue
-            if ($cmd) { $provider = $cmd }
+    # The providers share what they make from a large list for this evaluation only (PostureEvaluationShared,
+    # Read-PostureEvidenceFile.ps1): the first to ask makes it, and it is gone when the last has answered.
+    $outerShared = $script:PostureEvaluationShared
+    $script:PostureEvaluationShared = @{}
+    try {
+        foreach ($d in @($domainThresholds.Keys)) {
+            if ($null -ne $licensedDomains -and $d -notin $licensedDomains) { $domainFacts[$d] = @{ available = $false; reason = $unlicensedReason }; continue }
+            $provider = $FactProvider[$d]
+            if (-not $provider) {
+                $name = "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact"
+                $cmd = Get-Command -Name $name -ErrorAction SilentlyContinue
+                if ($cmd) { $provider = $cmd }
+            }
+            if (-not $provider) { $domainFacts[$d] = @{ available = $false; reason = "No fact provider for domain '$d'." }; continue }
+            try {
+                $r = & $provider -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $domainThresholds[$d]
+                if (-not $r.Contains('available')) { $r['available'] = $true }
+                if (-not $r.Contains('affected')) { $r['affected'] = @{} }
+                if (-not $r.Contains('evidence')) { $r['evidence'] = @() }
+                $domainFacts[$d] = $r
+            }
+            catch { $domainFacts[$d] = @{ available = $false; reason = "Fact provider for '$d' failed: $($_.Exception.Message)" } }
         }
-        if (-not $provider) { $domainFacts[$d] = @{ available = $false; reason = "No fact provider for domain '$d'." }; continue }
-        try {
-            $r = & $provider -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $domainThresholds[$d]
-            if (-not $r.Contains('available')) { $r['available'] = $true }
-            if (-not $r.Contains('affected')) { $r['affected'] = @{} }
-            if (-not $r.Contains('evidence')) { $r['evidence'] = @() }
-            $domainFacts[$d] = $r
-        }
-        catch { $domainFacts[$d] = @{ available = $false; reason = "Fact provider for '$d' failed: $($_.Exception.Message)" } }
     }
+    finally { $script:PostureEvaluationShared = $outerShared }
 
     # What is in the folder, by evidence name (the JSON or the CSV), and what was still being written when a run stopped.
     $present = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)

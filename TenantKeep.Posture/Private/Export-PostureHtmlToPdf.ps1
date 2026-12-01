@@ -10,12 +10,13 @@ function Find-PostureHeadlessBrowser {
 
     $ErrorActionPreference = 'Stop'
     $candidates = if ($IsMacOS) {
+        $userApps = Join-Path (Get-PostureHomeRoot) 'Applications'
         @(
             '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
             '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
             '/Applications/Chromium.app/Contents/MacOS/Chromium'
-            "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
-            "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            "$userApps/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+            "$userApps/Google Chrome.app/Contents/MacOS/Google Chrome"
         )
     }
     elseif ($IsWindows) {

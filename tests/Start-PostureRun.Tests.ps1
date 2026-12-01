@@ -8,6 +8,10 @@ BeforeAll {
     $script:Client = Join-Path $script:Root 'clients' 'contoso'
     New-Item -ItemType Directory -Path $script:OutRoot | Out-Null
     $script:Tid = '33333333-3333-3333-3333-333333333333'
+    # The home folder is a temporary one for every test here, so a default client folder or licence never reaches a
+    # real one.
+    $script:FakeHome = Join-Path $script:Root 'home'
+    Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
 }
 
 AfterAll {
@@ -85,9 +89,91 @@ Describe 'Start-PostureRun' {
             $script:ChildRequest['purviewSignIn'] | Should -Be 'browser'
             $script:ChildRequest['tokens']['graph']['accessToken'] | Should -Be 'g'
             $script:ChildRequest.Keys | Should -Not -Contain 'refreshToken'
+            $script:ChildRequest['runLockId'] | Should -Match '^[0-9a-f]{32}$' -Because 'the second process joins the run''s lock rather than refusing it'
+            Join-Path $result.Folder 'logs' '.tenantkeep-run.lock' | Should -Not -Exist -Because 'the run lets go of its lock when it ends'
             Test-Path (Join-Path $client 'profile.json') | Should -BeTrue
             Test-Path (Join-Path $client 'imports') | Should -BeTrue
             Should -Invoke New-PostureProfile -Times 1 -Exactly -ParameterFilter { $NonInteractive -and $ClientName -eq 'Contoso Ltd' -and $TenantId -eq $script:TestTid }
+        }
+    }
+
+    It 'refuses to collect into a run another process is collecting into, before it writes anything there' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $into = Join-Path $script:TestOutRoot 'busy-run'
+            foreach ($p in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $into $p) -Force | Out-Null }
+            $lock = Join-Path $into 'logs' '.tenantkeep-run.lock'
+            @{ id = 'a1'; pid = 4242; machine = 'OTHER-HOST'; command = 'Resume-PostureRun'; startedUtc = [datetime]::UtcNow.AddMinutes(-20).ToString('o'); heartbeatUtc = [datetime]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath $lock
+            { Start-PostureRun -Client $client -Folder $into -Collector Entra, Exchange -NoBrowser -AllowSleep 6>$null } | Should -Throw '*process 4242 on OTHER-HOST*-Force*'
+            @($script:Calls | Where-Object { $_ -like 'collect:*' -or $_ -like 'child:*' }).Count | Should -Be 0
+            Join-Path $into 'logs' 'run.json' | Should -Not -Exist
+            (Get-Content -Raw -LiteralPath $lock | ConvertFrom-Json).id | Should -Be 'a1' -Because 'the refused run leaves the other process''s lock alone'
+        }
+    }
+
+    It 'stops the second process before it lets go of the lock when the run fails while that process is collecting' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $script:NextStamp = '20261023-1200'
+            # A real second process that is still collecting when this one fails.
+            $psi = [System.Diagnostics.ProcessStartInfo]::new([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+            foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120') { $psi.ArgumentList.Add($a) }
+            $psi.UseShellExecute = $false
+            $script:SecondProcess = [System.Diagnostics.Process]::Start($psi)
+            $script:SecondPid = $script:SecondProcess.Id
+            Mock Start-PostureChildCollection { $script:SecondProcess }
+            Mock Invoke-PostureCollection { $script:LockDuring = Get-Content -Raw -LiteralPath (Join-Path (Get-PostureRunLayout -Folder $OutputFolder).logs '.tenantkeep-run.lock') | ConvertFrom-Json -AsHashtable; throw 'the main collection broke' }
+            try {
+                { Start-PostureRun -Client $client -OutRoot $script:TestOutRoot -Collector Entra, Exchange -NoBrowser -AllowSleep -WarningVariable script:RunWarnings -WarningAction SilentlyContinue 6>$null } | Should -Throw '*the main collection broke*'
+                @($script:LockDuring['processes'] | ForEach-Object { [int]$_['pid'] }) | Should -Be @($script:SecondPid) -Because 'the lock names the second process while it collects'
+                Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'nothing may write into the folder after its lock is gone'
+                @($script:RunWarnings | Where-Object { "$_" -like "*second process*$($script:SecondPid)*stopped*" }).Count | Should -Be 1
+                Join-Path $script:TestOutRoot '20261023-1200' 'logs' '.tenantkeep-run.lock' | Should -Not -Exist
+            }
+            finally { Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'stops the second process when the lock cannot be told about it' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $script:NextStamp = '20261023-1230'
+            $psi = [System.Diagnostics.ProcessStartInfo]::new([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+            foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120') { $psi.ArgumentList.Add($a) }
+            $psi.UseShellExecute = $false
+            $script:SecondProcess = [System.Diagnostics.Process]::Start($psi)
+            $script:SecondPid = $script:SecondProcess.Id
+            Mock Start-PostureChildCollection { $script:SecondProcess }
+            # As when Write-PostureRunLockFile gives up after its ten replaces.
+            Mock Add-PostureRunLockProcess { throw 'the lock file could not be replaced' }
+            try {
+                { Start-PostureRun -Client $client -OutRoot $script:TestOutRoot -Collector Entra, Exchange -NoBrowser -AllowSleep -WarningAction SilentlyContinue 6>$null } | Should -Throw '*the lock file could not be replaced*'
+                Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'the lock is let go, so the process that collects into the folder is stopped first'
+            }
+            finally { Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'stops the second process, and lets go of the lock, when the run is stopped while it waits for that process' {
+        InModuleScope TenantKeep.Posture -Parameters @{ client = $script:Client } {
+            $script:Calls.Clear()
+            $script:NextStamp = '20261023-1300'
+            $psi = [System.Diagnostics.ProcessStartInfo]::new([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+            foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120') { $psi.ArgumentList.Add($a) }
+            $psi.UseShellExecute = $false
+            $script:SecondProcess = [System.Diagnostics.Process]::Start($psi)
+            $script:SecondPid = $script:SecondProcess.Id
+            Mock Start-PostureChildCollection { $script:SecondProcess }
+            # What the module's own Wait-PostureChildCollection does when it is interrupted: its finally disposes the process.
+            Mock Wait-PostureChildCollection { try { throw 'stopped while waiting' } finally { $Process.Dispose() } }
+            try {
+                { Start-PostureRun -Client $client -OutRoot $script:TestOutRoot -Collector Entra, Exchange -NoBrowser -AllowSleep -WarningAction SilentlyContinue 6>$null } | Should -Throw '*stopped while waiting*'
+                $lockThere = Test-Path -LiteralPath (Join-Path $script:TestOutRoot '20261023-1300' 'logs' '.tenantkeep-run.lock')
+                $alive = [bool](Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue)
+                "second process alive: $alive; lock still there: $lockThere" | Should -Be 'second process alive: False; lock still there: False'
+                $script:PostureRunLocks.get_Count() | Should -Be 0 -Because 'the session holds no lock after the run'
+            }
+            finally { Get-Process -Id $script:SecondPid -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
         }
     }
 
@@ -184,12 +270,7 @@ Describe 'Start-PostureRun' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             $script:Calls.Clear()
             Mock Get-Module { $false } -ParameterFilter { $ListAvailable }
-            $saved = $HOME
-            try {
-                Set-Variable -Name HOME -Value (Join-Path $root 'home') -Scope Global -Force
-                $result = Start-PostureRun -OutRoot $script:TestOutRoot -SkipReport -NoBrowser -PassThru 6>$null
-            }
-            finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+            $result = Start-PostureRun -OutRoot $script:TestOutRoot -SkipReport -NoBrowser -PassThru 6>$null
             $result.Client | Should -Be (Join-Path $root 'home' 'tenantkeep' 'clients' 'contoso-ltd')
             $result.Skipped['Exchange'] | Should -Match 'Install-Module ExchangeOnlineManagement'
             $result.Skipped['SharePoint'] | Should -Match 'Install-Module PnP.PowerShell'

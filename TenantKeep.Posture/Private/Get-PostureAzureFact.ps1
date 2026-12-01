@@ -120,12 +120,27 @@ function Get-PostureAzureFact {
         $p = @(& $rows $pol)
         # An assignment that does not say its scope or whether it is the benchmark could be either.
         $polKnown = (Test-PostureRowValue $p 'Scope', 'IsMcsb') -and (Test-PostureRowPresent $s 'ManagementGroupNames')
-        # An assignment covers a subscription at root scope, at the subscription itself, or at a management group in the subscription's ancestor chain.
-        $covers = { param($assignment, $sub) $scope = [string](Get-PostureValue $assignment 'Scope'); if ($scope -eq '/') { return $true }; if ($scope -match "^/subscriptions/$([regex]::Escape([string](Get-PostureValue $sub 'SubscriptionId')))/?$") { return $true }; if ($scope -match '^/providers/Microsoft\.Management/managementGroups/([^/]+)/?$') { return (@((Get-PostureValue $sub 'ManagementGroupNames') | ForEach-Object { [string]$_ }) -contains $Matches[1]) }; $false }
-        $noMcsb = @($s | Where-Object { $sub = $_; @($p | Where-Object { (Get-PostureValue $_ 'IsMcsb') -eq $true -and (& $covers $_ $sub) }).Count -eq 0 })
+        # An assignment covers a subscription at root scope, at the subscription itself, or at a management group in
+        # the subscription's ancestor chain. The assignments are indexed by scope once, the benchmark apart from the
+        # rest, so each subscription is a few lookups rather than a pass over every assignment.
+        $atScope = @{ mcsb = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase); other = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+        foreach ($assignment in $p) {
+            $scope = [string](Get-PostureValue $assignment 'Scope')
+            $benchmark = $(if ((Get-PostureValue $assignment 'IsMcsb') -eq $true) { 'mcsb' } else { 'other' })
+            $at = $(if ($scope -eq '/') { 'root' } elseif ($scope -match '^/subscriptions/([^/]*)/?$') { "sub|$($Matches[1])" } elseif ($scope -match '^/providers/Microsoft\.Management/managementGroups/([^/]+)/?$') { "mg|$($Matches[1])" })
+            if ($at) { $null = $atScope[$benchmark].Add($at) }
+        }
+        $covered = {
+            param([string] $Kind, $sub)
+            $set = $atScope[$Kind]
+            if ($set.Contains('root') -or $set.Contains("sub|$([string](Get-PostureValue $sub 'SubscriptionId'))")) { return $true }
+            foreach ($mg in @(Get-PostureValue $sub 'ManagementGroupNames')) { if ($set.Contains("mg|$([string]$mg)")) { return $true } }
+            $false
+        }
+        $noMcsb = @($s | Where-Object { -not (& $covered 'mcsb' $_) })
         $facts.subscriptionsWithoutMcsb = $(if ($polKnown) { $noMcsb.Count } else { $null })
         $affected.subscriptionsWithoutMcsb = @($noMcsb | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no Microsoft cloud security benchmark assignment at subscription, management group or root scope' } })
-        $noPolicy = @($s | Where-Object { $sub = $_; @($p | Where-Object { (Get-PostureValue $_ 'IsMcsb') -ne $true -and (& $covers $_ $sub) }).Count -eq 0 })
+        $noPolicy = @($s | Where-Object { -not (& $covered 'other' $_) })
         $facts.subscriptionsWithoutOwnPolicy = $(if ($polKnown) { $noPolicy.Count } else { $null })
         $affected.subscriptionsWithoutOwnPolicy = @($noPolicy | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'no policy assignment beyond the benchmark' } })
     }

@@ -2,8 +2,8 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # The two entry points for Azure reads under load: Resource Manager throttles per subscription and per tenant, and
-# Resource Graph hands out a page token only when the rows carry an id. A run over hundreds of subscriptions meets
-# both. The Az commands are stood in for, so these run where Az is not installed.
+# Resource Graph can answer a full page with no page token (when is not stated plainly by Microsoft, (verify)), which
+# is then paged by position. A run over hundreds of subscriptions meets both. The Az commands are stood in for, so these run where Az is not installed.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
 }
@@ -68,6 +68,25 @@ Describe 'Azure requests under load' {
         $rows = InModuleScope TenantKeep.Posture { @(Invoke-PostureAzureQuery -Query 'resources | project id' -PageSize 2) }
         @($rows | ForEach-Object { $_.id }) | Should -Be @(1, 2, 3, 4, 5)
         @($script:GraphAsked | ForEach-Object { [int]$_.Skip }) | Should -Be @(0, 2, 4)
+    }
+
+    It 'orders every Azure collector query that can run to more than one page, so paging by position is stable' {
+        # Paging by position (-Skip) is only as good as the order of the rows: without an order by, two requests for
+        # rows 1,001 on can rank the rows differently, and a page then repeats or misses rows. A query is exempt when
+        # its answer cannot fill one page: a summarize with no by (one row), or a top or take of at most 1,000.
+        $file = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Invoke-PostureAzureCollection.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+        $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.InvocationOperator -eq 'Ampersand' -and $n.CommandElements[0].Extent.Text -eq '$q' }, $true))
+        $calls.Count | Should -BeGreaterThan 30 -Because 'the collector sends its Resource Graph queries through $q'
+        $unordered = @(foreach ($c in $calls) {
+                $kql = [string]$c.CommandElements[1].Value
+                $last = (($kql -split '\|') | Select-Object -Last 1).Trim()
+                $oneRow = $last -match '^summarize\b' -and $last -notmatch '\bby\b'
+                $bounded = $last -match '^(take|limit)\s+(\d+)$' -and [int]$Matches[2] -le 1000
+                if (-not $bounded -and $last -match '^top\s+(\d+)\s+by\b') { $bounded = [int]$Matches[1] -le 1000 }
+                if (-not ($oneRow -or $bounded -or $last -match '^order by \S+ asc(, \S+ asc)*$')) { "line $($c.Extent.StartLineNumber): $kql" }
+            })
+        $unordered | Should -BeNullOrEmpty
     }
 
     It 'fails a query Resource Graph marks as cut short with no way to page it' {

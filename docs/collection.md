@@ -9,12 +9,14 @@ for the manual path, where you open each session yourself.
 original scripts. Read-only. Every step is independent: a permission failure is one line in `errors.txt` and the
 run continues.
 
-A list marked (+csv) is written twice, as a JSON array and as a CSV with the same rows. Everything that runs
-after collection reads the lists with a row per user, device, group, mailbox or site from the CSV, a row at a
-time, or reads a summary the collector counted while writing the list; none of them is loaded whole, which keeps
-the report's memory about the same on a tenant of 300 users and one of 300,000. Dates in the CSV are ISO
-8601 in UTC (`2026-11-15T02:03:22Z`), the same instant the JSON carries. CSV files written before 2026-11-21 carry
-dates with no zone (`11/15/2026 02:03:22`); those are UTC too, and are read as UTC.
+A list marked (+csv) is written twice, as a JSON array and as a CSV with the same rows. Everything that runs after
+collection reads the lists with a row per user, device, group, mailbox, site, service principal or app a row at a
+time, or reads a summary the collector counted while writing the list. Most are read from the CSV; the service
+principals and the app registrations from the JSON, a few hundred rows at a time, because their checks tell a
+property Microsoft did not return from one it returned empty, which a CSV cell cannot. None of them is loaded
+whole, which keeps the report's memory about the same on a tenant of 300 users and one of 300,000. Dates in the
+CSV are ISO 8601 in UTC (`2026-11-15T02:03:22Z`), the same instant the JSON carries. CSV files written before
+2026-11-21 carry dates with no zone (`11/15/2026 02:03:22`); those are UTC too, and are read as UTC.
 
 A property Microsoft did not return is left out of the JSON row, and one it returned empty is written as null, so
 the JSON tells the two apart. A CSV keeps every column on every row and writes both as an empty cell; an empty cell is
@@ -25,9 +27,18 @@ are written as null either way: the query names its columns, and a destination o
 
 A list is written to `<name>.json.part` and `<name>.csv.part` and takes its name when it is finished, so nothing
 ever reads half a list. Collected again into the same run folder (`Resume-PostureRun`, or `-OutputFolder`), a long
-list that finished there less than a day ago is kept, and a Graph list that stopped part way carries on from its
-cursor in `logs/`. The run's journal, `logs/journal.jsonl`, records every step, file and domain as it happens; it is
+list that finished there less than a day ago is kept, and a list with a cursor that stopped part way carries on from
+it (in `logs/`). These lists have a cursor: users, authentication method registration, groups, Entra devices and Intune
+managed devices (the link to Graph's next page), and per-user MFA (how far through the user list on disk it got,
+saved after every batch, so only the batch that was cut off is asked about again); the sign-in log has its own
+checkpoint (below). Every other list starts over when it stopped part way. Among them, applications, service
+principals with their owners, app sign-in activity, delegated permission grants, ownerless groups, Autopilot devices,
+Intune apps and the Defender device lists have no cursor yet. The Exchange and PnP lists cannot have one: their cmdlets hand over a list with no way to ask for
+the rest of it. The run's journal, `logs/journal.jsonl`, records every step, file and domain as it happens; it is
 what says a list finished, and what says a file is left from an earlier attempt and must not be read.
+One collection writes into a run folder at a time: a second, started while the first is alive, refuses before it
+writes anything (`logs/.tenantkeep-run.lock` records the process, its machine and a heartbeat), since it could
+otherwise replace a list the first is still writing with a half-written one. `-Force` overrides.
 
 A step that reads many things (the settings of every assigned policy, the plans of every subscription) writes what it
 could read and then fails, saying what it could not. The journal has the file under that attempt and the failure after
@@ -56,7 +67,7 @@ with exactly as many rows as the cap, is taken as one that may have stopped ther
 | `04-role-holders` (+csv), `04-role-holders-summary` | groups/{id}/transitiveMembers for each group that holds a role; PIM for Groups eligibilitySchedules for the same groups where the tenant has PIM | One row per person and role: `Held` is Direct, Eligible, Group or EligibleGroup, with the group and the kind of membership. Every admin set (registration, users, sign-in tallies, the checks, the admins table) reads it. A group that could not be opened is named in the summary (`GroupsNotRead`, `EligibleMembersNotRead`), the step is logged as failed, and the checks that count administrators say what they did not see. Needs Directory.Read.All (Group.Read.All before 2026-11-24) and, for who can join, PrivilegedEligibilitySchedule.Read.AzureADGroup (verify: a Global Reader can read the members of a role-assignable group) |
 | `04-pim-role-policies` (+csv) | roleManagementPolicyAssignments with rules | Activation MFA, justification, max duration, approval per role; feeds ID-006. For the three alerts (made eligible, made active, activated): whether the default recipients get it and how many further addresses do, counted and not saved; feeds ID-026 and ID-027 |
 | `05-auth-registration` (+csv), `05-auth-registration-summary` | userRegistrationDetails report | Needs AuditLog.Read.All and UserAuthenticationMethod.Read.All. The summary carries `Tally` (users, self-service reset enabled, phishable, phishable administrators), counted in the same pass, so the report reads the counts and never the list |
-| `05-per-user-mfa` (+csv), `05-per-user-mfa-summary` | users/{id}/authentication/requirements, batched 20 per request | Legacy per-user MFA state; feeds AU-009. Every member up to 5,000. Above that a sample: every administrator and 1,000 other members at random, and the summary (`Mode`, `SampledAdmins`, `SampledMembers`) and the check say so. `-FullPerUserMfa` reads everyone, a request per account; `-SkipPerUserMfa` leaves it out |
+| `05-per-user-mfa` (+csv), `05-per-user-mfa-summary` | users/{id}/authentication/requirements, batched 20 per request | Legacy per-user MFA state; feeds AU-009. Every member up to 5,000. Above that a sample: every administrator and 1,000 other members at random, and the summary (`Mode`, `SampledAdmins`, `SampledMembers`) and the check say so. `-FullPerUserMfa` reads everyone, a request per account, and a read that stopped carries on after the last batch that answered; `-SkipPerUserMfa` leaves it out |
 | `08-entra-devices` (+csv), `08-entra-devices-by-join-os`, `08-entra-devices-stale` | devices | Join type and staleness against StaleDays; feeds the devices domain |
 | `06-users` (+csv), `06-users-summary` | users with signInActivity; retried without it when AuditLog.Read.All is missing | `SignInActivityAvailable` in the summary says which |
 | `07-groups` (+csv), `07-groups-summary` | groups with Kind and Dynamic | The summary is counted as the list is written: groups, by kind, role-assignable, synced, licensed, dynamic |
@@ -228,7 +239,10 @@ subscription whether every read went through (`DetailRead`, and `DetailError` wi
 those files judge the subscriptions that were read and no others: a gap among them is a finding whose reason says
 "Judged on N of M subscriptions", and with no gap among them the check has no answer for the tenant. Throttling
 (429) and a busy service are waited out, after Retry-After when Azure sends one. Resource Graph is paged by its
-skip token, and by position when a full page comes with none ((verify) live). Both go through Get-only entry
+skip token, and by position when a full page comes with none ((verify) live). Every query that can run past one
+page ends in an `order by` on a key that tells its rows apart, so that pages read by position repeat and miss no
+row, as far as Resource Graph keeps that order from one request to the next ((verify)); without one, Resource Graph
+does not promise two requests the same order ((verify)). Both go through Get-only entry
 points. Sign in to Graph before importing Az.Accounts in the same
 process: imported first, Az breaks `Connect-MgGraph` with "Entry point was not found" (observed 2026-10-15 on macOS). On macOS the Az browser sign-in can hit the same MSAL
 conflicts as the others. What works (confirmed 2026-10-15): a token from the Azure CLI with the classic Resource
@@ -304,6 +318,13 @@ the forest's domains and the one that was read, and on a forest with more than o
 policies and computers say which domain they judged: a finding stands with that note, and where nothing was found
 there is no answer for the forest. bundle.json carries the forest name, its domains and its UPN suffixes.
 
+It runs on Windows PowerShell 5.1 and PowerShell 7. Each CSV row is written as an object with one column per field, in
+the JSON's order: Windows PowerShell 5.1 writes a dictionary's own properties (Count, Keys, Values) as the columns, so
+a CSV from a collector before 0.4.1 run there has the wrong columns. The module reads `ad-06-computers.csv` itself (the
+other AD files from their JSON). On such a file DEV-020 is judged without those computers, so it never passes on them,
+and it asks for the collector to be run again.
+errors.txt is written as UTF-8 on both.
+
 ## What the Windows SharePoint collector writes
 
 collectors/windows/Get-SpoBaseline.ps1 is the SharePoint admin read without any third-party app: Windows-only, outside
@@ -314,6 +335,18 @@ It writes the files the module's SharePoint collector writes, with the same name
 `spo-tenant-settings.json`, `spo-restricted-search.json`, `spo-sites.csv` and `spo-sites-summary.json` (the site list
 is left out with `-SkipSiteEnumeration`, and lists the OneDrives only with `-IncludeOneDriveSites`), plus errors.txt, a
 transcript and bundle.json.
+
+The site list comes in two passes. Microsoft's Get-SPOSite page says that with `-Limit` "the following site collection
+properties will not be populated and may contain a default value", and the list names SharingCapability,
+SensitivityLabel and DenyAddAndCustomizePages among them; `-Detailed` is deprecated. So the collector lists the sites,
+then reads each site (not each OneDrive) on its own with `Get-SPOSite -Identity`, and takes every column from that
+read. That is one request per site: a tenant with 10,000 sites makes 10,000 more, which can add hours to the run
+(verify the time per request). `-SkipSiteDetails` leaves the second pass out: the three columns are then empty, never
+the list's default value, and the summary's AnonymousSharingAllowed and Labeled counts are unknown, so CP-007 and
+PV-004 have no answer. A site that cannot be read on its own is named in errors.txt and leaves the same counts
+unknown. The summary's `SiteDetailsRead` says whether every site was read. RestrictedAccessControl,
+RestrictContentOrgWideSearch, the owner columns and StorageUsageCurrent are not on Microsoft's list and are taken from
+the list when a site is not read on its own (verify).
 
 Split collection, for example most of a run on a Mac and SharePoint on a Windows cloud PC:
 
@@ -352,6 +385,13 @@ Administrator, or Global Reader for most reads, verify). The A.2 pv-* files: `pv
 Purview and Exchange share cmdlet names (Get-RoleGroup is one), so run `-Collector Purview` in a process of its own
 after `Connect-IPPSSession`, into the run folder the other collectors filled. The same Get-only entry point as
 Exchange carries every call.
+
+Each row of `pv-02-dlp-rules` carries `SensitiveInformationTypes`, the sensitive information types the rule looks
+for, as a list of `Name` and `Id`, taken from the same `Get-DlpComplianceRule` response: from
+`ContentContainsSensitiveInformation`, including the types inside a grouped condition, or for a rule made in the
+advanced editor from `AdvancedRule`, leaving out a type named only as an exception (verify both shapes on a live
+tenant). A rule whose response says neither, or whose advanced rule cannot be read, has no `SensitiveInformationTypes`
+at all, which PV-014 reads as not known. A collection made before 0.4.1 has none on any rule: collect Purview again.
 
 ## What the SharePoint and Teams collectors write
 

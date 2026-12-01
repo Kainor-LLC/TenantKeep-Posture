@@ -86,18 +86,24 @@ function Get-PostureListCursor {
         The cursor a list read left in the run, when there is one that can still be carried on from: it parses, it is
         less than a day old, and every file it points into is there and at least as long as the cursor says.
         Nothing otherwise.
+    .PARAMETER ByPosition
+        For a list that is not a Graph list (per-user MFA, read from the user list on disk): the cursor holds the
+        number of source rows dealt with (position) in place of the link to the next page.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.IDictionary])]
     param(
         [Parameter(Mandatory)] [string] $Folder,
-        [Parameter(Mandatory)] [string] $ListName
+        [Parameter(Mandatory)] [string] $ListName,
+        [switch] $ByPosition
     )
 
     $path = Join-Path (Get-PostureRunLayout -Folder $Folder).logs "cursor-$ListName.json"
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     try { $cursor = ConvertFrom-PostureJsonExact -Json ([System.IO.File]::ReadAllText($path)) } catch { return $null }
-    if ($cursor -isnot [System.Collections.IDictionary] -or [string]$cursor['list'] -ne $ListName -or -not $cursor['nextLink']) { return $null }
+    if ($cursor -isnot [System.Collections.IDictionary] -or [string]$cursor['list'] -ne $ListName) { return $null }
+    if ($ByPosition) { if ($cursor['position'] -isnot [long] -or $cursor['position'] -lt 0) { return $null } }
+    elseif (-not $cursor['nextLink']) { return $null }
     $saved = [datetime]::MinValue
     if (-not [datetime]::TryParse([string]$cursor['savedUtc'], [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$saved)) { return $null }
     if (([datetime]::UtcNow - $saved).TotalHours -gt $script:PostureKeepHours) { return $null }

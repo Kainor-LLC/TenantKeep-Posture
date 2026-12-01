@@ -1,0 +1,37 @@
+{
+  "item": "MS.AAD.7.5v1",
+  "breaks": "Jordan Lindqvist is given Exchange Administrator directly, outside PIM: the active assignment has no start time.",
+  "edits": [
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "path": [
+        {
+          "PrincipalName": "Jordan Lindqvist"
+        },
+        "StartDateTime"
+      ],
+      "set": null
+    },
+    {
+      "file": "evidence/04-role-assignments-active.json",
+      "path": [
+        {
+          "PrincipalName": "Jordan Lindqvist"
+        },
+        "AssignmentType"
+      ],
+      "set": "Assigned"
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "path": [
+        {
+          "UserPrincipalName": "jordan.lindqvist@fernquill.example",
+          "Role": "Exchange Administrator"
+        },
+        "AssignmentType"
+      ],
+      "set": "Assigned"
+    }
+  ]
+}

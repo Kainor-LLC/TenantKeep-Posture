@@ -1,5 +1,5 @@
 {
-  "meets": "The demo tenant brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change.",
+  "meets": "The demo tenant brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1036, a policy names each account, group and location the other enabled policies leave out. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged.",
   "edits": [
     {
       "for": "MT.1002",
@@ -39,6 +39,136 @@
           "maxLifetime": "P180D",
           "restrictForAppsCreatedAfterDateTime": null
         }
+      ]
+    },
+    {
+      "for": "MT.1036",
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-900",
+        "displayName": "CA-900-Exclusions-Require phishing-resistant MFA",
+        "state": "enabled",
+        "createdDateTime": "2025-03-04T10:00:00Z",
+        "modifiedDateTime": "2026-01-15T09:30:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "11111111-1111-1111-1111-111111111111",
+              "11111111-1111-1111-1111-111111111112"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [
+              "22222222-2222-2222-2222-222222222201",
+              "22222222-2222-2222-2222-222222222202",
+              "22222222-2222-2222-2222-222222222203",
+              "22222222-2222-2222-2222-222222222299"
+            ],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": [
+              "d29b2b05-8046-44ba-8758-1e26182fcf32"
+            ]
+          },
+          "applications": {
+            "includeApplications": [
+              "All"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": {
+            "includeLocations": [
+              "AllTrusted",
+              "55555555-5555-5555-5555-555555555599"
+            ],
+            "excludeLocations": []
+          },
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [],
+          "customAuthenticationFactors": [],
+          "termsOfUse": [],
+          "authenticationStrength": {
+            "id": "00000000-0000-0000-0000-000000000004",
+            "displayName": "Phishing-resistant MFA"
+          }
+        },
+        "sessionControls": null
+      }
+    },
+    {
+      "for": "MT.1021",
+      "file": "evidence/01-subscribed-skus.json",
+      "path": [
+        {
+          "skuPartNumber": "SPE_E5"
+        },
+        "skuPartNumber"
+      ],
+      "set": "ENTERPRISEPREMIUM"
+    },
+    {
+      "for": "MT.1021",
+      "file": "evidence/02-security-defaults.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": true
+    },
+    {
+      "for": "MT.1020",
+      "file": "evidence/04-role-assignments-active.json",
+      "append": {
+        "Role": "Directory Synchronization Accounts",
+        "RoleDefinitionId": "d29b2b05-8046-44ba-8758-1e26182fcf32",
+        "AssignmentType": "Assigned",
+        "MemberType": "Direct",
+        "DirectoryScopeId": "/",
+        "StartDateTime": "2026-02-01T09:00:00Z",
+        "EndDateTime": null,
+        "PrincipalType": "user",
+        "PrincipalName": "On-Premises Directory Synchronization Service Account",
+        "PrincipalUpn": "sync_fq-connect01_3f2a1b@fernquill.example",
+        "PrincipalSynced": false,
+        "PrincipalId": "e5000000-0000-4000-8000-000000000001"
+      }
+    },
+    {
+      "for": "MT.1020",
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-001"
+        },
+        "conditions",
+        "users",
+        "excludeRoles"
+      ],
+      "set": [
+        "d29b2b05-8046-44ba-8758-1e26182fcf32"
+      ]
+    },
+    {
+      "for": "MT.1020",
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-002"
+        },
+        "conditions",
+        "users",
+        "excludeRoles"
+      ],
+      "set": [
+        "d29b2b05-8046-44ba-8758-1e26182fcf32"
       ]
     }
   ]

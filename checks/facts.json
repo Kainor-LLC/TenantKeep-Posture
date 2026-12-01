@@ -410,6 +410,7 @@
     "dlpPoliciesBlocking": "Enforced DLP policies with a rule that blocks",
     "dlpPoliciesReportOnly": "Enforced DLP policies that only report",
     "dlpPoliciesBlockingSilently": "DLP policies that block without telling the person",
+    "dlpSensitiveTypesUnblocked": "Of credit card numbers, ITINs and Social Security numbers, those no DLP rule blocks",
     "alertPoliciesExpected": "Alert policies looked for",
     "alertPoliciesOff": "Of those, turned off or not found",
     "alertPoliciesWithoutRecipient": "Alert policies that email nobody",
@@ -596,7 +597,16 @@
     "agentUsers": "Agents' user accounts in the tenant",
     "agentIdentityBlockPolicies": "Policies that block all agent identities",
     "agentUserBlockPolicies": "Policies that block agents' user accounts",
-    "agentRiskPolicies": "Policies that block all agent identities at high risk"
+    "agentRiskPolicies": "Policies that block all agent identities at high risk",
+    "riskPolicyOnlyWithAgents": "The agent risk policy is asked for only once the tenant has agents",
+    "globalAdminsBeyondRatio": "Global Administrators beyond what the narrower roles allow",
+    "globalAdminHolders": "Global Administrators, eligible and through groups included",
+    "narrowerRoleHolders": "Holders of a narrower privileged role and not Global Administrator",
+    "privilegedAssignedOutsidePim": "Privileged role assignments made outside PIM",
+    "privilegedHoldersStale": "Holders of a privileged role with no sign-in within the window",
+    "securityDefaultsEnabled": "Security defaults on",
+    "syncAccountPoliciesNotExcluding": "Policies for all cloud apps that leave the directory sync accounts in",
+    "excludedWithoutFallback": "Objects excluded from a policy that no policy includes"
   },
   "thresholds": {
     "adminRoleList": "Administrator roles held to phishing-resistant MFA (microsoft, or microsoftAndCisa)",
@@ -606,6 +616,7 @@
     "attestationMaxDays": "Attestation, maximum age (days)",
     "breakGlassTestMaxDays": "Break-glass test, maximum age (days)",
     "compliantDeviceScope": "Where a managed device is required (office365Desktop, or allAppsAllPlatforms)",
+    "agentRiskPolicyWhen": "When the agent risk policy is asked for (agents, once the tenant has one, or licensed, once it holds Agent 365 or Microsoft 365 E7)",
     "credentialExpiryWarningDays": "Credential expiry warning (days)",
     "disabledMaxDays": "Disabled policy, maximum age (days)",
     "expiryWarningDays": "Expiry warning (days)",
@@ -698,6 +709,10 @@
     "maxAgentCredentialDays": "Days an agent blueprint's credential may be valid, at most",
     "maxAgentActiveSecrets": "Working secrets an agent blueprint may hold, at most",
     "userConsentAllowed": "User consent allowed (lowImpact, or none)",
-    "weakMethodsScope": "Where SMS and voice must be off (allUsers, or any for SMS, voice and email codes everywhere)"
+    "weakMethodsScope": "Where SMS and voice must be off (allUsers, or any for SMS, voice and email codes everywhere)",
+    "maxGlobalAdminRatio": "Global Administrators allowed for each holder of a narrower role",
+    "narrowerRoleList": "Roles counted as narrower (the catalog's privileged roles, or CISA's eight)",
+    "pimRoleList": "Roles judged (the catalog's privileged roles, or CISA's eight)",
+    "staleAdminDays": "Days without a sign-in before a role holder counts as stale"
   }
 }

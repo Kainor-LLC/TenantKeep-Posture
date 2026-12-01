@@ -2607,6 +2607,207 @@
       "attack": [
         "T1098.001"
       ]
+    },
+    {
+      "id": "ID-057",
+      "domain": "identity",
+      "title": "No more Global Administrators than administrators in narrower roles",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "maxGlobalAdminRatio": 1,
+        "narrowerRoleList": "privileged"
+      },
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
+      ],
+      "pass": "facts.globalAdminsBeyondRatio == 0",
+      "affected": "facts.globalAdminHolders",
+      "remediation": [
+        "For each Global Administrator listed, find the narrower role that covers the work they do: Exchange Administrator, User Administrator, SharePoint Administrator, Privileged Role Administrator and so on.",
+        "Assign that role, eligible in PIM where the tenant has it, and remove Global Administrator.",
+        "Keep Global Administrator for the break-glass accounts and the few people who need the whole tenant."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators moved to a narrower role can still do their own work; tasks outside it go to someone who holds the right role."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "Most administrators need one service, not the whole tenant. When Global Administrators outnumber the people in narrower roles, the role is being handed out by default, and every one of those accounts is a full takeover if it is phished. CISA's baseline asks for at least as many people in narrower privileged roles as in Global Administrator, counting every person who holds a role: directly, as eligible in PIM or through a group.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": "MS.AAD.7.2v1"
+      },
+      "attack": [
+        "T1078.004",
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-058",
+      "domain": "identity",
+      "title": "No privileged role assigned outside PIM",
+      "severityDefault": "High",
+      "license": [
+        "P2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "pimRoleList": "privileged"
+      },
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-assignments-summary.json"
+      ],
+      "pass": "facts.privilegedAssignedOutsidePim == 0",
+      "affected": "facts.privilegedAssignedOutsidePim",
+      "remediation": [
+        "For each assignment listed, open the role in PIM (Microsoft Entra roles, Roles) and create the same assignment there: eligible for people, active only where it has to be, such as the break-glass accounts.",
+        "Then remove the assignment that was made outside PIM.",
+        "Make new role assignments in PIM only, so that each one carries PIM's activation rules, approvals and alerts."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators whose role becomes eligible activate it in PIM before admin work; an assignment kept active works as before."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-configure",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
+      "narrative": "A role assigned outside PIM, in the role's own page without PIM or by PowerShell, skips everything PIM adds: activation rules, approval, alerts and the record of who asked for it and why. In PIM such an assignment shows a start time of \"-\" among the active assignments, and that is how this check finds it. CISA's baseline asks that highly privileged roles are given out through PIM only.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": "MS.AAD.7.5v1"
+      },
+      "attack": [
+        "T1098.003"
+      ]
+    },
+    {
+      "id": "ID-059",
+      "domain": "identity",
+      "title": "No privileged role held by an account that has stopped signing in",
+      "severityDefault": "High",
+      "license": [
+        "P1"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "staleAdminDays": 90
+      },
+      "evidence": [
+        "04-role-assignments-active.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "06-users-admins.json",
+        "06-users.json",
+        "06-users-summary.json"
+      ],
+      "evidenceOptional": [
+        "04-role-holders.json",
+        "04-role-holders-summary.json"
+      ],
+      "evidenceAnyOf": [
+        [
+          "06-users-admins.json",
+          "06-users.json"
+        ]
+      ],
+      "pass": "facts.privilegedHoldersStale == 0",
+      "affected": "facts.privilegedHoldersStale",
+      "remediation": [
+        "For each account listed, find out whether the person still needs the role. Most often they have left, moved to other work, or do their admin work from another account.",
+        "Remove the role, or the eligible assignment in PIM, from each account that does not need it, and disable the account if nobody uses it.",
+        "Turn on PIM's alert for potential stale accounts in a privileged role, or a regular access review of the privileged roles, so the next one is found sooner."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Only accounts nobody uses lose their roles; an administrator who comes back asks for the role again."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
+      "narrative": "An administrator account nobody uses is one nobody would notice being used. It keeps its role after its owner has left or moved on, and an attacker who takes it over gets that role without anyone looking twice. PIM raises an alert for accounts in a privileged role that have not signed in for a while; this check asks the same of every holder of a privileged role, eligible and through a group included, from the last sign-in Entra keeps for each. The break-glass accounts are left out, because they are meant to sit unused.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1029"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-060",
+      "domain": "identity",
+      "title": "Security defaults on where there is no Conditional Access",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "02-security-defaults.json",
+        "01-subscribed-skus.json"
+      ],
+      "evidenceOptional": [
+        "01-subscribed-skus.json"
+      ],
+      "pass": "facts.securityDefaultsEnabled",
+      "remediation": [
+        "In the Microsoft Entra admin center, open Overview, then Properties, and select Manage security defaults.",
+        "Set security defaults to Enabled and save. Everyone who has not set up MFA is asked to register Microsoft Authenticator at sign-in, and has 14 days to do it.",
+        "Once the tenant has Entra ID P1, through Microsoft 365 Business Premium for example, replace security defaults with Conditional Access policies: the two cannot be on at once."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Everyone registers Microsoft Authenticator and is asked for MFA when Microsoft judges it needed, administrators every time; apps that sign in with a password alone, such as old mail clients, stop working."
+      },
+      "learn": "https://learn.microsoft.com/entra/fundamentals/security-defaults",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/Properties",
+      "narrative": "A tenant without Entra ID P1 has no Conditional Access, so nothing asks for MFA or stops a password-only sign-in unless security defaults are on. They are Microsoft's fixed baseline for such a tenant: MFA for everyone, every time for administrators, and legacy sign-in blocked. Off, a stolen or guessed password is a working account. With P1, Conditional Access takes their place and this check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.5",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1021"
+        ]
+      },
+      "attack": [
+        "T1078.004",
+        "T1110.003"
+      ]
     }
   ]
 }

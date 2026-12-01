@@ -1,0 +1,13 @@
+{
+  "item": "MT.1021",
+  "breaks": "Security defaults are off in a tenant whose subscriptions hold no Entra ID P1, so nothing asks for MFA.",
+  "edits": [
+    {
+      "file": "evidence/02-security-defaults.json",
+      "path": [
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

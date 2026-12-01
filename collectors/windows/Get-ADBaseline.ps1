@@ -62,7 +62,17 @@ function Save-Evidence {
         $json = ConvertTo-Json -InputObject $data -Depth 10
         [System.IO.File]::WriteAllText((Join-Path $out "$Name.json"), $json, [System.Text.UTF8Encoding]::new($false))
         $written.Add("$Name.json")
-        if ($Csv -and $items.Count -gt 0) { $items | Export-Csv -Path (Join-Path $out "$Name.csv") -NoTypeInformation -Encoding UTF8; $written.Add("$Name.csv") }
+        if ($Csv -and $items.Count -gt 0) {
+            # Each row as an object with one property per key, in order: given a dictionary, Windows PowerShell 5.1's
+            # Export-Csv writes the dictionary's own properties (Count, Keys, Values, ...) as the columns.
+            $items | ForEach-Object {
+                if ($_ -isnot [System.Collections.IDictionary]) { return $_ }
+                $o = New-Object PSObject
+                foreach ($k in $_.get_Keys()) { $o.PSObject.Properties.Add((New-Object System.Management.Automation.PSNoteProperty ([string]$k), $_[$k])) }
+                $o
+            } | Export-Csv -Path (Join-Path $out "$Name.csv") -NoTypeInformation -Encoding UTF8
+            $written.Add("$Name.csv")
+        }
         Write-Host ("{0,-40} {1,6}" -f "$Name.json", $items.Count)
     }
 }
@@ -71,7 +81,7 @@ function Invoke-Step {
     try { & $Script }
     catch {
         $message = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
-        Add-Content -Path $errorsPath -Value "$Label :: $message"
+        Add-Content -Path $errorsPath -Value "$Label :: $message" -Encoding UTF8
         Write-Warning "$Label failed: $message"
     }
 }
@@ -252,7 +262,7 @@ try {
                 $scanned = $true
             }
         }
-        catch { Add-Content -Path $errorsPath -Value "Group Policy preference files :: $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
+        catch { Add-Content -Path $errorsPath -Value "Group Policy preference files :: $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" -Encoding UTF8 }
         $rows = foreach ($g in $gpos) {
             $id = ([string]$g.Id).ToLowerInvariant()
             $links = @($(if ($linksById.ContainsKey($id)) { $linksById[$id] }))

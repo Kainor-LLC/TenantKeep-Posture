@@ -113,7 +113,7 @@ Describe 'deploy scripts' {
         $src | Should -Not -Match 'ApplicationPermissions' -Because 'delegated only; application permissions would outlive the signed-in user'
         $src | Should -Match 'GraphDelegatePermissions = \$graphPermissions'
         $src | Should -Match '\$graphPermissions = @\(''User\.Read'', ''Sites\.Read\.All''\)' -Because 'the Graph permissions the app requests are reads; Application.ReadWrite.All is the admin session scope for updating the registration, not an app permission'
-        $src | Should -Match 'adminconsent\?client_id='
+        $src | Should -Not -Match 'Write-Host .*adminconsent\?client_id=' -Because 'the address fails for this app and approves whatever the registration lists; the consent is named instead (SharePointAppSetup.Tests.ps1)'
         $src | Should -Match 'SharePoint Administrator'
         $src | Should -Match 'sharePointClientId'
         $src | Should -Match 'DelegatedPermissionGrant\.ReadWrite\.All' -Because 'consent is granted through Graph when the admin session allows it; the adminconsent URL fails for a localhost-only public client'
@@ -125,7 +125,7 @@ Describe 'deploy scripts' {
         try {
             & pwsh -NoProfile -File (Join-Path $PSScriptRoot '..' 'build.ps1') -Task Catalog -CatalogPath $out 2>&1 | Out-Null
             $md = Get-Content -Raw (Join-Path $out 'catalog.md')
-            $md | Should -Match '## Conditional Access \(32\)'
+            $md | Should -Match '## Conditional Access \(34\)'
             $md | Should -Match '\| CA-001 \|'
             $md | Should -Not -Match 'facts\.[a-zA-Z]' -Because 'no pass logic on the public page'
             $md | Should -Not -Match 'nist-csf-2'

@@ -137,6 +137,8 @@ function Get-PostureCopilotFact {
         $top = @($encrypting | Sort-Object { [int](Get-PostureValue $_ 'Priority') } -Descending | Select-Object -First 1)
         $facts.topTierLabel = $(if ($top.Count -gt 0) { [string](Get-PostureValue $top[0] 'DisplayName') } else { $null })
         if (-not $sitesCollected) { $notEvaluated['CP-007'] = 'spo-sites.json was not collected (SharePoint collector without -SkipSiteEnumeration).' }
+        # Get-SpoBaseline.ps1 says when it did not read every site on its own, which is where a site's label comes from.
+        elseif ((Get-PostureFlag $siteSummary 'SiteDetailsRead') -eq $false) { $notEvaluated['CP-007'] = 'The site list does not carry every site''s sensitivity label: Get-SpoBaseline.ps1 ran with -SkipSiteDetails, or a site could not be read on its own (errors.txt names it). The sites carrying the top-tier label are not known.' }
         elseif (-not $labelsKnown -or -not (Test-PostureRowValue $encrypting 'Priority', 'Guid', 'DisplayName') -or -not (Test-PostureRowPresent $l 'EncryptionEnabled')) { $notEvaluated['CP-007'] = 'A label in pv-01-sensitivity-labels.json does not say whether it is turned off, whether it encrypts, its id or its priority, so the top tier is not known.' }
         elseif ($top.Count -eq 0) { $notEvaluated['CP-007'] = 'No encrypting sensitivity label defines a top tier yet (C6).' }
         else {

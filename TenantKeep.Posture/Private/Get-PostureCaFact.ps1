@@ -7,8 +7,10 @@ function Get-PostureCaFact {
         Called once per run by the check engine. Returns facts (numbers, booleans, lists) that the checks/ca.json pass
         expressions compare against thresholds, plus the affected-object lists behind them. Thresholds read:
         maxExclusionGroupMembers, reportOnlyMaxDays, disabledMaxDays, namePattern, registrationControl,
-        maxGuestSessionHours, adminRoleList, riskPolicyControl, compliantDeviceScope. Profile read: breakGlass (UPNs or
-        display names), platforms, thresholds.namePattern.
+        maxGuestSessionHours, adminRoleList, riskPolicyControl, compliantDeviceScope, agentRiskPolicyWhen. Profile read:
+        breakGlass (UPNs or display names), platforms, thresholds.namePattern. Also read: 01-subscribed-skus, for
+        CA-031 under agentRiskPolicyWhen licensed, and 04-role-assignments-active, 04-role-assignments-pim-eligible and
+        04-role-assignments-summary, for CA-033.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -48,7 +50,7 @@ function Get-PostureCaFact {
     if ($vague.Count -gt 0 -or $locationsVague.Count -gt 0 -or $scopeVague.Count -gt 0 -or -not (Test-PostureRowValue $snap.Metadata 'timestampUtc')) {
         return @{ available = $false; reason = 'A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again (Resume-PostureRun -Collector Entra, or Export-PostureCaSnapshot).' }
     }
-    $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24; adminRoleList = 'microsoft'; riskPolicyControl = 'any'; compliantDeviceScope = 'office365Desktop' }
+    $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24; adminRoleList = 'microsoft'; riskPolicyControl = 'any'; compliantDeviceScope = 'office365Desktop'; agentRiskPolicyWhen = 'agents' }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     $namePattern = $t.namePattern
     if (-not $namePattern -and $OrgProfile.Contains('thresholds') -and $OrgProfile.thresholds -and $OrgProfile.thresholds.Contains('namePattern')) { $namePattern = $OrgProfile.thresholds.namePattern }
@@ -93,7 +95,7 @@ function Get-PostureCaFact {
 
     $facts = [ordered]@{}
     $affected = [ordered]@{}
-    $notEvaluated = @{}
+    $notEvaluated = @{}; $notApplicable = @{}
 
     # CA-001 legacy auth: both legacy client types, Exchange ActiveSync and Other clients, blocked for all users and
     # all cloud apps, by one policy or two. A block on one type leaves the other signing in with a password alone,
@@ -383,6 +385,103 @@ function Get-PostureCaFact {
         $notEvaluated['CA-029'] = "$($undecided.Count) enabled policy(ies) ask for an app protection policy beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again"
     }
 
+    # CA-033 (Maester's MT.1020): the directory synchronization accounts left out of every enabled policy for all
+    # cloud apps. Older installations of Microsoft Entra Connect sign in as a user that holds Directory
+    # Synchronization Accounts or On Premises Directory Sync Account, and a policy that asks that user for MFA or a
+    # compliant device stops the sync; since version 2.5.76.0 a new installation signs in as a service principal,
+    # which the user conditions of a policy do not reach. Read as Maester 2.3.0 reads it
+    # (Test-MtCaExclusionForDirectorySyncAccount): the holders of those two roles that are not service principals,
+    # from the active and eligible role assignments (by role id: built-in roles keep their template id); then each enabled policy
+    # for all cloud apps, skipping one that names only guests, one that blocks only legacy clients, and one that
+    # includes a sync account or role by name, and failing one that leaves them out neither by role nor each of
+    # them by name. (verify) on a tenant that syncs with a user account: that the role's schedule instances list it.
+    $syncRoleIds = @('d29b2b05-8046-44ba-8758-1e26182fcf32', 'a92aed5d-d78a-4d16-b381-09adb37eb3b0')
+    $facts.syncAccountPoliciesNotExcluding = $null
+    # Without the active assignments the fact stays empty, and the check, which lists the file among its evidence,
+    # has no answer that names it. The eligible ones are read beside them, as Maester's Get-MtRoleMember reads both.
+    # The check lists the eligible file as optional, so the engine does not hold it to a file read in part; that is
+    # asked here, with the other ways the list can fall short (Get-PostureEligibleGap: not collected, or empty when
+    # PIM was refused or the summary does not say it was read). A sync account the run did not read can be left in a
+    # policy, so with such a gap a policy that leaves out every account read is no answer, and one that leaves in an
+    # account read still fails.
+    $roleRows = Read-PostureEvidenceFile -Folder $Evidence -Name '04-role-assignments-active'
+    $eligibleRoleRows = Read-PostureEvidenceFile -Folder $Evidence -Name '04-role-assignments-pim-eligible'
+    $eligibleGap = $(if (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '04-role-assignments-pim-eligible' }).Count -gt 0) { '04-role-assignments-pim-eligible.json was read in part (Run Health says why), so who is eligible for a role is not known whole' } else { Get-PostureEligibleGap -Evidence $Evidence -OrgProfile $OrgProfile })
+    if ($null -ne $roleRows) {
+        $assigned = @(@($roleRows) + @($eligibleRoleRows) | Where-Object { $_ })
+        $roleUnsaid = @($assigned | Where-Object { -not (Test-PostureRowValue $_ 'RoleDefinitionId') })
+        $syncRows = @($assigned | Where-Object { [string](Get-PostureValue $_ 'RoleDefinitionId') -in $syncRoleIds })
+        $holderUnsaid = @($syncRows | Where-Object { -not (Test-PostureRowValue $_ 'PrincipalType', 'PrincipalId') })
+        if ($roleUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($roleUnsaid.Count) row(s) of the role assignments do not say which role they assign, so who holds the directory synchronization roles is not known. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        elseif ($holderUnsaid.Count -gt 0) { $notEvaluated['CA-033'] = "$($holderUnsaid.Count) assignment(s) of a directory synchronization role do not say what holds it. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+        else {
+            $syncUsers = @($syncRows | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -ne 'servicePrincipal' } | ForEach-Object { [string](Get-PostureValue $_ 'PrincipalId') } | Sort-Object -Unique)
+            # The policy as Graph sends it: a part that is not there is not set up (-AbsentIsAnswer).
+            $list = { param($p, [string] $path) @(Get-PostureValue $p $path -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+            # No user holds either role: Connect signs in as an application, or the tenant does not sync. There is no
+            # account to leave out, which Maester reports as not applicable; so does this check, once the eligible
+            # assignments were read too.
+            if ($syncUsers.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "No user holds a directory synchronization role among the assignments read, and $eligibleGap. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+            elseif ($syncUsers.Count -eq 0) { $notApplicable['CA-033'] = 'No user holds Directory Synchronization Accounts or On Premises Directory Sync Account: Microsoft Entra Connect signs in as an application, or the tenant does not sync, so no policy has a sync account to leave out.' }
+            $leftIn = @(if ($syncUsers.Count -gt 0) {
+                    foreach ($p in $rawOn) {
+                        if (@(& $list $p 'conditions.applications.includeApplications') -notcontains 'All') { continue }
+                        $guestsOnly = @(& $list $p 'conditions.users.includeUsers').Count -eq 0 -and @(& $list $p 'conditions.users.includeGroups').Count -eq 0 -and @(& $list $p 'conditions.users.includeRoles').Count -eq 0 -and $null -ne (Get-PostureValue $p 'conditions.users.includeGuestsOrExternalUsers' -AbsentIsAnswer)
+                        $types = @(& $list $p 'conditions.clientAppTypes')
+                        $legacyBlock = @(& $list $p 'grantControls.builtInControls') -contains 'block' -and $types -contains 'exchangeActiveSync' -and $types -contains 'other'
+                        if ($guestsOnly -or $legacyBlock) { continue }
+                        $includeUsers = @(& $list $p 'conditions.users.includeUsers')
+                        if (@($syncUsers | Where-Object { $_ -in $includeUsers }).Count -gt 0 -or @(& $list $p 'conditions.users.includeRoles' | Where-Object { $_ -in $syncRoleIds }).Count -gt 0) { continue }
+                        $excludeUsers = @(& $list $p 'conditions.users.excludeUsers')
+                        $byRole = @(& $list $p 'conditions.users.excludeRoles' | Where-Object { $_ -in $syncRoleIds }).Count -gt 0
+                        $byName = @($syncUsers | Where-Object { $_ -notin $excludeUsers }).Count -eq 0
+                        if (-not $byRole -and -not $byName) { [ordered]@{ name = [string](Get-PostureValue $p 'displayName'); id = [string](Get-PostureValue $p 'id'); detail = "applies to all cloud apps and does not leave out the directory synchronization accounts ($($syncUsers.Count)) by role or by name" } }
+                    }
+                })
+            $affected.syncAccountPoliciesNotExcluding = @($leftIn | Sort-Object { $_.name })
+            if ($syncUsers.Count -gt 0 -and $leftIn.Count -eq 0 -and $eligibleGap) { $notEvaluated['CA-033'] = "Every enabled policy for all cloud apps leaves out the directory synchronization accounts read, but $eligibleGap, and an account eligible for the role may be left in. Collect Entra again (Resume-PostureRun -Collector Entra)." }
+            else { $facts.syncAccountPoliciesNotExcluding = $leftIn.Count }
+        }
+    }
+
+    # CA-034 (Maester's MT.1036): every object an enabled policy excludes is included by an enabled policy, so that
+    # what is left out of one control is held to another. Read as Maester 2.3.0 reads it (Test-MtCaGap): users,
+    # groups, roles, applications, workload identities, locations and platforms, each id an enabled policy excludes
+    # against every id an enabled policy of the same kind includes, by name ("All" is not a fallback for one user).
+    # One reading differs: the Directory Synchronization Accounts and On Premises Directory Sync Account roles need
+    # no fallback, as CA-033 asks for them to be left out. Maester's code means to skip the first (its comment says
+    # so) but compares the policy, not the role, so its test fails a tenant that leaves the sync role out.
+    $gapKinds = [ordered]@{
+        user = 'conditions.users.{0}Users'; group = 'conditions.users.{0}Groups'; role = 'conditions.users.{0}Roles'
+        application = 'conditions.applications.{0}Applications'; 'workload identity' = 'conditions.clientApplications.{0}ServicePrincipals'
+        location = 'conditions.locations.{0}Locations'; platform = 'conditions.platforms.{0}Platforms'
+    }
+    $gapList = { param($p, [string] $path) @(Get-PostureValue $p $path -AbsentIsAnswer | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    $resolved = Get-PostureValue $snap 'ResolvedNames'
+    $gapName = {
+        param([string] $Kind, [string] $Id)
+        if ($Id -eq 'AllTrusted') { return 'All trusted locations' }
+        if ($resolved -is [System.Collections.IDictionary] -and $resolved.Contains($Id)) { $n = [string](Get-PostureValue $resolved[$Id] 'displayName'); if ($n) { return $n } }
+        if ($Kind -eq 'location') { $n = [string](Get-PostureValue (@(Get-PostureValue $snap 'NamedLocations') | Where-Object { [string](Get-PostureValue $_ 'id') -eq $Id } | Select-Object -First 1) 'displayName'); if ($n) { return $n } }
+        return $Id
+    }
+    $gaps = [System.Collections.Generic.List[object]]::new()
+    foreach ($kind in @($gapKinds.get_Keys())) {
+        $included = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($p in $rawOn) { foreach ($x in (& $gapList $p ($gapKinds[$kind] -f 'include'))) { $null = $included.Add($x) } }
+        $without = [ordered]@{}
+        foreach ($p in $rawOn) {
+            foreach ($x in (& $gapList $p ($gapKinds[$kind] -f 'exclude'))) {
+                if ($included.Contains($x) -or ($kind -eq 'role' -and $x -in $syncRoleIds)) { continue }
+                if (-not $without.Contains($x)) { $without[$x] = [System.Collections.Generic.List[string]]::new() }
+                $without[$x].Add([string](Get-PostureValue $p 'displayName'))
+            }
+        }
+        foreach ($x in @($without.get_Keys())) { $gaps.Add([ordered]@{ name = (& $gapName $kind $x); id = $x; detail = "$kind excluded from $(@($without[$x] | Select-Object -Unique) -join ', '); no enabled policy includes it" }) }
+    }
+    $facts.excludedWithoutFallback = $gaps.Count
+    $affected.excludedWithoutFallback = @($gaps)
+
     # CA-030 and CA-031: agents under Conditional Access. The conditions that name agents are in the beta form of a
     # policy, which the snapshot above does not carry, so the Entra collector saves the policies that name agents
     # as a few fields each (10-agent-ca-policies), and how many agents there are (10-agent-summary). A count that
@@ -410,16 +509,34 @@ function Get-PostureCaFact {
         $facts.agentUserBlockPolicies = @($blocking | Where-Object { (Get-PostureValue $_ 'AgentUsers') -eq $true }).Count
         $facts.agentRiskPolicies = & $agentCount 'CA-031' @($blocking | Where-Object { (([string](Get-PostureValue $_ 'RiskLevels')) -split ',') -contains 'high' })
     }
+    # When CA-031 asks for the policy. thresholds.agentRiskPolicyWhen 'agents' (the default): once the tenant has an
+    # agent identity. 'licensed' (CISA's baseline): once it holds Agent 365 or Microsoft 365 E7, agents or none, as
+    # ScubaGear v2.0.0 judges MS.AAD.9.1 (AADConfig.rego: not applicable without one of those SKUs with enabled units,
+    # otherwise an enabled policy that blocks all agent identities at high risk). The licence is read from the run's
+    # subscribed SKUs (Get-PostureOwnedFeature: Agent 365 by itself or inside Microsoft 365 E7, a suspended or deleted
+    # subscription not counted); the profile has no licence name for Agent 365, so it cannot say. A policy that is
+    # there passes either way, as ScubaGear passes it; without one, a list that was not read, or read empty, is no
+    # answer, never "not licensed".
+    $facts.riskPolicyOnlyWithAgents = [string]$t.agentRiskPolicyWhen -ne 'licensed'
+    if ([string]$t.agentRiskPolicyWhen -eq 'licensed' -and -not ($facts.Contains('agentRiskPolicies') -and $facts['agentRiskPolicies'] -ge 1)) {
+        $skus = Read-PostureEvidenceFile -Folder $Evidence -Name '01-subscribed-skus'
+        $skuRows = @($skus | Where-Object { $_ })
+        if ($null -eq $skus) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was not collected (Resume-PostureRun -Collector Entra).' }
+        elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read in part (Run Health says why; Resume-PostureRun -Collector Entra).' }
+        elseif ($skuRows.Count -eq 0) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again (Resume-PostureRun -Collector Entra).' }
+        elseif ('agent365' -notin @(Get-PostureOwnedFeature -Sku $skuRows)) { $notApplicable['CA-031'] = 'The tenant holds neither Agent 365 nor Microsoft 365 E7, which CISA''s baseline asks for before a risk policy for agents (MS.AAD.9.1).' }
+    }
 
     # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
-    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'CA-003' = @{ name = 'adminRoleList'; values = 'microsoft', 'microsoftAndCisa' }; 'CA-004' = @{ name = 'riskPolicyControl'; values = 'any', 'blockHigh' }; 'CA-005' = @{ name = 'compliantDeviceScope'; values = 'office365Desktop', 'allAppsAllPlatforms' } }
+    $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'CA-003' = @{ name = 'adminRoleList'; values = 'microsoft', 'microsoftAndCisa' }; 'CA-004' = @{ name = 'riskPolicyControl'; values = 'any', 'blockHigh' }; 'CA-005' = @{ name = 'compliantDeviceScope'; values = 'office365Desktop', 'allAppsAllPlatforms' }; 'CA-031' = @{ name = 'agentRiskPolicyWhen'; values = 'agents', 'licensed' } }
     foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
     return @{
-        available    = $true
-        facts        = $facts
-        affected     = $affected
-        notEvaluated = $notEvaluated
-        partial      = $partial
-        evidence     = @('policies.json', 'named-locations.json', 'auth-strengths.json', 'resolved-names.json', 'group-scope.json', '10-agent-ca-policies.json', '10-agent-summary.json')
+        available     = $true
+        facts         = $facts
+        affected      = $affected
+        notEvaluated  = $notEvaluated
+        notApplicable = $notApplicable
+        partial       = $partial
+        evidence      = @('policies.json', 'named-locations.json', 'auth-strengths.json', 'resolved-names.json', 'group-scope.json', '10-agent-ca-policies.json', '10-agent-summary.json')
     }
 }

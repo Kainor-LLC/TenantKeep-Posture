@@ -29,6 +29,11 @@
     Folder to write into. Default: .\spo-baseline-<yyyyMMdd-HHmm>.
 .PARAMETER SkipSiteEnumeration
     Leaves out the site list (Get-SPOSite), the slow read on a tenant with tens of thousands of sites.
+.PARAMETER SkipSiteDetails
+    Lists the sites without reading each one on its own. Microsoft's Get-SPOSite page says a list leaves a site's
+    sharing level, sensitivity label and custom script setting unfilled, so each site (not each OneDrive) is read with
+    Get-SPOSite -Identity: one request per site. With this switch those three columns are empty in spo-sites.csv and
+    the summary's anonymous sharing and labeled counts are unknown, so the checks that read them have no answer.
 .PARAMETER IncludeOneDriveSites
     Lists every OneDrive as well. No check reads them and there is one per user, so they are left out unless this
     is given.
@@ -43,6 +48,7 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $TenantId,
     [string] $OutputPath = (Join-Path (Get-Location) "spo-baseline-$((Get-Date).ToString('yyyyMMdd-HHmm'))"),
     [switch] $SkipSiteEnumeration,
+    [switch] $SkipSiteDetails,
     [switch] $IncludeOneDriveSites
 )
 
@@ -78,7 +84,7 @@ function Invoke-Step {
     try { & $Script }
     catch {
         $message = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
-        Add-Content -Path $errorsPath -Value "SharePoint (Windows collector) $Label :: $message"
+        Add-Content -Path $errorsPath -Value "SharePoint (Windows collector) $Label :: $message" -Encoding UTF8
         Write-Warning "$Label failed: $message"
     }
 }
@@ -93,6 +99,30 @@ function Get-Plain {
     if ($v -is [datetime]) { return $v.ToUniversalTime().ToString('o') }
     if ($v -is [System.Collections.IEnumerable] -and -not ($v -is [string])) { return (@($v) | ForEach-Object { [string]$_ }) -join ' ' }
     return $v
+}
+
+# One row of spo-sites.csv, from a site in the list or from its own read (-Own). The list leaves SharingCapability,
+# SensitivityLabel and DenyAddAndCustomizePages at a default value, so they are taken only from a site's own read.
+# Ownerless, as the module's collector decides it: not group-connected, not a system site, no owner at all.
+function ConvertTo-SiteRow {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $Site, [Parameter(Mandatory)] [bool] $Own)
+    $system = '^(SRCHCEN|SPSMSITEHOST|APPCATALOG|POINTPUBLISHINGHUB|POINTPUBLISHINGTOPIC|EDISC|REDIRECTSITE|TEAMCHANNEL|SPSPERS|BDR|OFFILE|STS#-1)'
+    $ownValue = { param([string] $Name) if ($Own) { [string](Get-Plain $Site $Name) } else { '' } }
+    $group = [string](Get-Plain $Site 'GroupId'); if ($group -eq [guid]::Empty.ToString()) { $group = '' }
+    $template = [string](Get-Plain $Site 'Template')
+    $row = [ordered]@{
+        Url = [string]$Site.Url; Title = [string](Get-Plain $Site 'Title'); Template = $template; SharingCapability = (& $ownValue 'SharingCapability'); StorageUsageCurrent = Get-Plain $Site 'StorageUsageCurrent'
+        LastContentModifiedDate = Get-Plain $Site 'LastContentModifiedDate'; Owner = [string](Get-Plain $Site 'Owner'); OwnerEmail = [string](Get-Plain $Site 'OwnerEmail'); OwnerLoginName = [string](Get-Plain $Site 'OwnerLoginName'); OwnerName = [string](Get-Plain $Site 'OwnerName')
+        GroupId = $group; SensitivityLabel = (& $ownValue 'SensitivityLabel'); LockState = [string](Get-Plain $Site 'LockState')
+        RestrictedAccessControl = Get-Plain $Site 'RestrictedAccessControl'; RestrictContentOrgWideSearch = Get-Plain $Site 'RestrictContentOrgWideSearch'; DenyAddAndCustomizePages = (& $ownValue 'DenyAddAndCustomizePages')
+        IsOneDrive = ($template -like 'SPSPERS*'); IsSystem = ($template -match $system)
+    }
+    $row.Ownerless = (-not $row.IsOneDrive -and -not $row.IsSystem -and -not $row.GroupId -and -not ($row.Owner -or $row.OwnerEmail -or $row.OwnerLoginName -or $row.OwnerName))
+    # An object with one property per key, in order, for Export-Csv.
+    $o = New-Object PSObject
+    foreach ($k in $row.get_Keys()) { $o.PSObject.Properties.Add((New-Object System.Management.Automation.PSNoteProperty $k, $row[$k])) }
+    $o
 }
 
 Start-Transcript -Path (Join-Path $out 'transcript.txt') -Append | Out-Null
@@ -120,38 +150,64 @@ try {
     if (-not $SkipSiteEnumeration) {
         Invoke-Step 'Sites' {
             # OneDrives is a count only when they were listed; without them it is unknown, not zero.
-            $sum = [ordered]@{ Total = 0; OneDrivesIncluded = [bool]$IncludeOneDriveSites; OneDrives = $(if ($IncludeOneDriveSites) { 0 } else { $null }); Sites = 0; AnonymousSharingAllowed = 0; Ownerless = 0; Labeled = 0; RestrictedAccessControl = 0 }
+            $sum = [ordered]@{ Total = 0; OneDrivesIncluded = [bool]$IncludeOneDriveSites; OneDrives = $(if ($IncludeOneDriveSites) { 0 } else { $null }); Sites = 0; AnonymousSharingAllowed = 0; Ownerless = 0; Labeled = 0; RestrictedAccessControl = 0; SiteDetailsRead = $false }
             $byTemplate = @{}
-            $system = '^(SRCHCEN|SPSMSITEHOST|APPCATALOG|POINTPUBLISHINGHUB|POINTPUBLISHINGTOPIC|EDISC|REDIRECTSITE|TEAMCHANNEL|SPSPERS|BDR|OFFILE|STS#-1)'
             $csv = Join-Path $out 'spo-sites.csv'
-            $rows = Get-SPOSite -Limit All -IncludePersonalSite ([bool]$IncludeOneDriveSites) | ForEach-Object {
-                $site = $_
-                $group = [string](Get-Plain $site 'GroupId'); if ($group -eq [guid]::Empty.ToString()) { $group = '' }
-                $template = [string](Get-Plain $site 'Template')
-                $row = [ordered]@{
-                    Url = [string]$site.Url; Title = [string](Get-Plain $site 'Title'); Template = $template; SharingCapability = [string](Get-Plain $site 'SharingCapability'); StorageUsageCurrent = Get-Plain $site 'StorageUsageCurrent'
-                    LastContentModifiedDate = Get-Plain $site 'LastContentModifiedDate'; Owner = [string](Get-Plain $site 'Owner'); OwnerEmail = [string](Get-Plain $site 'OwnerEmail'); OwnerLoginName = [string](Get-Plain $site 'OwnerLoginName'); OwnerName = [string](Get-Plain $site 'OwnerName')
-                    GroupId = $group; SensitivityLabel = [string](Get-Plain $site 'SensitivityLabel'); LockState = [string](Get-Plain $site 'LockState')
-                    RestrictedAccessControl = Get-Plain $site 'RestrictedAccessControl'; RestrictContentOrgWideSearch = Get-Plain $site 'RestrictContentOrgWideSearch'; DenyAddAndCustomizePages = [string](Get-Plain $site 'DenyAddAndCustomizePages')
-                    IsOneDrive = ($template -like 'SPSPERS*'); IsSystem = ($template -match $system)
-                }
-                # Ownerless, as the module's collector decides it: not group-connected, not a system site, no owner at all.
-                $row.Ownerless = (-not $row.IsOneDrive -and -not $row.IsSystem -and -not $row.GroupId -and -not ($row.Owner -or $row.OwnerEmail -or $row.OwnerLoginName -or $row.OwnerName))
-                $sum.Total++
-                if ($row.IsOneDrive) { $sum.OneDrives = 1 + [int]$sum.OneDrives }
-                else {
-                    $sum.Sites++
-                    $byTemplate[$template] = 1 + $(if ($byTemplate.ContainsKey($template)) { $byTemplate[$template] } else { 0 })
-                    if ($row.SharingCapability -eq 'ExternalUserAndGuestSharing') { $sum.AnonymousSharingAllowed++ }
-                    if ($row.Ownerless) { $sum.Ownerless++ }
-                    if ($row.SensitivityLabel) { $sum.Labeled++ }
-                    if ($row.RestrictedAccessControl -eq $true) { $sum.RestrictedAccessControl++ }
-                }
-                [pscustomobject]$row
+            $listPart = Join-Path $out 'spo-sites.list.part'
+            $part = "$csv.part"
+            $failed = @{ n = 0; first = '' }
+            try {
+                # First the list, a row at a time to a file of its own. Microsoft's Get-SPOSite page: "If the Limit or
+                # Filter parameters are provided then the following site collection properties will not be populated
+                # and may contain a default value", SharingCapability, SensitivityLabel and DenyAddAndCustomizePages
+                # among them. Those three are left empty here, never the list's default (Disabled reads as no
+                # sharing at all).
+                Get-SPOSite -Limit All -IncludePersonalSite ([bool]$IncludeOneDriveSites) | ForEach-Object { ConvertTo-SiteRow -Site $_ -Own $false } | Export-Csv -Path $listPart -NoTypeInformation -Encoding UTF8
+                if (-not (Test-Path -LiteralPath $listPart)) { [System.IO.File]::WriteAllText($listPart, '') }
+                # Then each site, not each OneDrive, read on its own (Get-SPOSite -Identity), which fills every
+                # property. Not inside the list's own pipeline: under PowerShell 7 the module runs in a Windows
+                # PowerShell session of its own, which takes one command at a time (verify).
+                Import-Csv -LiteralPath $listPart | ForEach-Object {
+                    $listed = $_
+                    $row = $null
+                    if (-not $SkipSiteDetails -and [string]$listed.IsOneDrive -ne 'True') {
+                        try { $row = ConvertTo-SiteRow -Site (Get-SPOSite -Identity ([string]$listed.Url)) -Own $true }
+                        catch {
+                            $failed.n++
+                            if (-not $failed.first) { $failed.first = "$([string]$listed.Url): $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
+                        }
+                    }
+                    if ($null -eq $row) { $row = ConvertTo-SiteRow -Site $listed -Own $false }
+                    $sum.Total++
+                    if ($row.IsOneDrive) { $sum.OneDrives = 1 + [int]$sum.OneDrives }
+                    else {
+                        $sum.Sites++
+                        $template = $row.Template
+                        $byTemplate[$template] = 1 + $(if ($byTemplate.ContainsKey($template)) { $byTemplate[$template] } else { 0 })
+                        if ($row.SharingCapability -eq 'ExternalUserAndGuestSharing') { $sum.AnonymousSharingAllowed++ }
+                        if ($row.Ownerless) { $sum.Ownerless++ }
+                        if ($row.SensitivityLabel) { $sum.Labeled++ }
+                        if ([string]$row.RestrictedAccessControl -eq 'True') { $sum.RestrictedAccessControl++ }
+                    }
+                    $row
+                } | Export-Csv -Path $part -NoTypeInformation -Encoding UTF8
+                if (-not (Test-Path -LiteralPath $part)) { [System.IO.File]::WriteAllText($part, '') }
+                Move-Item -LiteralPath $part -Destination $csv -Force
             }
-            @($rows) | Export-Csv -Path $csv -NoTypeInformation -Encoding UTF8
+            finally {
+                foreach ($f in $listPart, $part) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
+            }
             $written.Add('spo-sites.csv')
             Write-Host ('{0,-40} {1,6}' -f 'spo-sites.csv', $sum.Total)
+            # A count over the sites that were read could be short: when any site was not read on its own, the
+            # counts that need its own read are unknown.
+            $sum.SiteDetailsRead = (-not $SkipSiteDetails -and $failed.n -eq 0)
+            if (-not $sum.SiteDetailsRead) { $sum.AnonymousSharingAllowed = $null; $sum.Labeled = $null }
+            if ($failed.n -gt 0) {
+                $message = "$($failed.n) of $($sum.Sites) sites could not be read on their own (the first, $($failed.first)). Their sharing level, label and custom script setting are empty in spo-sites.csv, and the summary's anonymous sharing and labeled counts are unknown."
+                Add-Content -Path $errorsPath -Value "SharePoint (Windows collector) Site details :: $message" -Encoding UTF8
+                Write-Warning "Site details: $message"
+            }
             $sum.ByTemplate = @($byTemplate.Keys | ForEach-Object { [ordered]@{ Name = $_; Count = $byTemplate[$_] } })
             Save-Evidence -Name 'spo-sites-summary' -InputObject $sum
         }

@@ -74,17 +74,19 @@ Describe 'New-PostureProfile' {
             $j.createdUtc | Should -Be $before
         }
 
-        It 'expands a tilde in -Path, because the file writer does not' {
-            $rel = "~/.tkp-test-$([guid]::NewGuid().ToString('n'))"
-            $expected = Join-Path $HOME ($rel.Substring(2)) 'profile.json'
-            try {
-                $out = New-PostureProfile -Path "$rel/profile.json" -NonInteractive -ClientName 'Tilde' -SharePointClientId '99999999-8888-7777-6666-555555555555' -TenantId '11111111-2222-3333-4444-555555555555'
-                $out | Should -Be $expected
-                $written = Get-Content -Raw $expected | ConvertFrom-Json
-                $written.sharePointClientId | Should -Be '99999999-8888-7777-6666-555555555555'
-                $written.tenantId | Should -Be '11111111-2222-3333-4444-555555555555'
-            }
-            finally { Remove-Item -LiteralPath (Join-Path $HOME ($rel.Substring(2))) -Recurse -Force -ErrorAction SilentlyContinue }
+        It 'expands a tilde in -Path to the home root, because the file writer does not' {
+            # The home root is a temporary folder: the test writes nothing under the real home folder.
+            $script:FakeHome = Join-Path $script:Root 'home'
+            Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $script:FakeHome }
+            $expected = Join-Path $script:FakeHome 'tilde' 'profile.json'
+            $out = New-PostureProfile -Path '~/tilde/profile.json' -NonInteractive -ClientName 'Tilde' -SharePointClientId '99999999-8888-7777-6666-555555555555' -TenantId '11111111-2222-3333-4444-555555555555'
+            $out | Should -Be $expected
+            $written = Get-Content -Raw $expected | ConvertFrom-Json
+            $written.sharePointClientId | Should -Be '99999999-8888-7777-6666-555555555555'
+            $written.tenantId | Should -Be '11111111-2222-3333-4444-555555555555'
+            # Written again: the file under the home root is the existing one, and its answers are kept.
+            $null = New-PostureProfile -Path '~/tilde/profile.json' -NonInteractive -Copilot pilot
+            (Get-Content -Raw $expected | ConvertFrom-Json).clientName | Should -Be 'Tilde' -Because 'the existing file was read through the same ~'
         }
 
         It 'discovers licenses, platforms, identity model, BYOD, collaboration, Copilot, tenant and name from an evidence folder, and asks only the rest' {

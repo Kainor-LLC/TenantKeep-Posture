@@ -89,13 +89,13 @@ BeforeAll {
 
     # A folder of evidence judged by the engine: only the files named are there.
     $script:Judge = {
-        param([string] $Domain, [System.Collections.IDictionary] $Files, [switch] $WithPolicies)
+        param([string] $Domain, [System.Collections.IDictionary] $Files, [switch] $WithPolicies, [string] $Baseline = 'standard')
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         if ($WithPolicies) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $dir -Recurse } else { New-Item -ItemType Directory -Path $dir | Out-Null }
         foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject $Files[$name] -Depth 8 | Set-Content (Join-Path $dir "$name.json") }
         '{ "version": 1, "licenses": ["E5", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
-        $run = Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath (Join-Path $dir 'profile.json') -PassThru
+        $run = Invoke-PostureChecks -Evidence $dir -Domain $Domain -Baseline $Baseline -ProfilePath (Join-Path $dir 'profile.json') -PassThru
         $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
         $by
     }
@@ -472,5 +472,53 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         # Without the file of policies that name agents there is nothing to judge.
         $absent = & $script:Judge 'ca' ([ordered]@{ '10-agent-summary' = (& $summary 3 1) }) -WithPolicies
         foreach ($id in 'CA-030', 'CA-031') { $absent[$id].status | Should -Be 'notEvaluated' -Because $id }
+    }
+
+    It 'CA-031 under the CISA SCuBA baseline asks a tenant with Agent 365 or Microsoft 365 E7 for the policy, agents or none, as ScubaGear does' {
+        # ScubaGear v2.0.0 (AADConfig.rego, MS.AAD.9.1v1) never looks at whether agents exist: without an Agent 365 or
+        # Microsoft 365 E7 SKU with enabled units the policy is not applicable, otherwise a policy that blocks all agent
+        # identities at high risk is needed.
+        $sku = { param([string] $Part, [string] $Status = 'Enabled') [ordered]@{ skuPartNumber = $Part; skuId = "id-$Part"; capabilityStatus = $Status; consumedUnits = 1; prepaidUnits = [ordered]@{ enabled = 10; suspended = 0; warning = 0 }; servicePlans = @() } }
+        $risk = [ordered]@{ Name = 'Agents at risk'; State = 'enabled'; AgentIdentities = $true; AllAgentIdentities = $true; CoversAllAgentIdentities = $true; AgentUsers = $false; RiskLevels = 'high'; Blocks = $true }
+        $files = {
+            param($Skus, $Agents = 0, [object[]] $Policies = @())
+            $f = [ordered]@{ '10-agent-ca-policies' = @($Policies); '10-agent-summary' = [ordered]@{ AgentIdentities = $Agents; Blueprints = 0; BlueprintPrincipals = 0; AgentUsers = 0; PoliciesForAgents = @($Policies).Count; NotRead = @() } }
+            if ($null -ne $Skus) { $f['01-subscribed-skus'] = @($Skus) }
+            $f
+        }
+        $scuba = { param($Files) (& $script:Judge 'ca' $Files -WithPolicies -Baseline 'cisa-scuba')['CA-031'] }
+        # Licensed, no agent and no policy: SCuBA fails it; the standard baseline asks only a tenant that has agents.
+        $licensed = & $files @((& $sku 'SPE_E5'), (& $sku 'AGENT_365'))
+        (& $scuba $licensed).status | Should -Be 'fail' -Because 'a tenant licensed for agents needs the policy before its first agent'
+        (& $script:Judge 'ca' $licensed -WithPolicies)['CA-031'].status | Should -Be 'pass' -Because 'the standard baseline is unchanged'
+        (& $scuba (& $files @((& $sku 'MICROSOFT_365_E7')))).status | Should -Be 'fail' -Because 'Microsoft 365 E7 carries Agent 365'
+        (& $scuba (& $files @((& $sku 'AGENT_365')) 0 @($risk))).status | Should -Be 'pass'
+        # Not licensed: not applicable, agents or none, unless a policy is there anyway.
+        $r = & $scuba (& $files @((& $sku 'SPE_E5')) 3)
+        $r.status | Should -Be 'notApplicable'
+        $r.reason | Should -Match 'neither Agent 365 nor Microsoft 365 E7'
+        (& $scuba (& $files @((& $sku 'AGENT_365' 'Suspended'))))['status'] | Should -Be 'notApplicable' -Because 'a suspended subscription grants nothing'
+        (& $scuba (& $files @((& $sku 'SPE_E5')) 0 @($risk))).status | Should -Be 'pass' -Because 'ScubaGear passes a tenant that has the policy, licence or none'
+        # Licences not known: no answer, unless the policy is there.
+        foreach ($case in @(@{ Skus = $null; Why = '01-subscribed-skus.json was not collected' }, @{ Skus = @(); Why = '01-subscribed-skus.json lists no subscription' })) {
+            $r = & $scuba (& $files $case.Skus)
+            $r.status | Should -Be 'notEvaluated' -Because $case.Why
+            $r.reason | Should -Match ([regex]::Escape($case.Why))
+            (& $scuba (& $files $case.Skus 0 @($risk))).status | Should -Be 'pass' -Because "$($case.Why), and the policy is there"
+        }
+        # Without the file of policies that name agents: no answer, and the rest of the domain still answers.
+        $noPolicies = & $files @((& $sku 'AGENT_365')); $noPolicies.Remove('10-agent-ca-policies')
+        $by = & $script:Judge 'ca' $noPolicies -WithPolicies -Baseline 'cisa-scuba'
+        $by['CA-031'].status | Should -Be 'notEvaluated'
+        $by['CA-031'].reason | Should -Match '10-agent-ca-policies'
+        @($by.Values | Where-Object { [string]$_.reason -match 'Fact provider' }) | Should -BeNullOrEmpty
+    }
+
+    It 'CA-031 has no answer when agentRiskPolicyWhen is set to a reading the provider does not know' {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $dir -Recurse
+        ConvertTo-Json -InputObject @() | Set-Content (Join-Path $dir '10-agent-ca-policies.json')
+        $f = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { Clear-PostureEvidenceCache; Get-PostureCaFact -Evidence $D -Thresholds @{ agentRiskPolicyWhen = 'always' } }
+        $f.notEvaluated['CA-031'] | Should -Match '^The threshold agentRiskPolicyWhen is set to ''always'''
     }
 }

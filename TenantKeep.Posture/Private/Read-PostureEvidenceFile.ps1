@@ -5,6 +5,11 @@
 # not stay in memory for the rest of the run.
 $script:PostureEvidenceCache = @{}
 $script:PostureEvidenceCacheLimit = 8MB
+# What the fact providers make from a large list and share for one evaluation (Get-PostureServicePrincipalSummary):
+# a table that Invoke-PostureCheckEvaluation opens before the first provider and closes after the last, and $null
+# outside one, where each caller makes its own. Not the evidence cache, which outlives an evaluation: a summary kept
+# there would not see a change made to the parsed rows in place, as tests/PropertyContract.Tests.ps1 makes them.
+$script:PostureEvaluationShared = $null
 
 function Read-PostureEvidenceFile {
     <#
@@ -144,6 +149,77 @@ function Read-PostureEvidenceRow {
     $all = Read-PostureEvidenceFile -Folder $Folder -Name $Name
     if ($null -eq $all) { return $false }
     foreach ($row in $all) { if ($row) { & $OnRow $row } }
+    return $true
+}
+
+function Read-PostureEvidenceJsonRow {
+    <#
+    .SYNOPSIS
+        Hands every row of an evidence list's JSON to -OnRow, a row at a time, each as Read-PostureEvidenceFile parses
+        it (a hashtable, dates as dates, a property the collector left out not there), without holding the list.
+        Returns $false when the file was not collected.
+    .DESCRIPTION
+        For a list whose readers tell a property that is there and null from one that is not there, which the CSV
+        cannot (an empty cell is both), so Read-PostureEvidenceRow would change their answers. The file is read from
+        disk a few hundred rows at a time, and nothing is kept: memory stays flat whatever the size of the list.
+        A row that is null is skipped, as the readers have always skipped it.
+
+        Two cases go through Read-PostureEvidenceFile instead. When the parsed file is already in the evidence cache
+        (another reader loaded it), its rows are handed on from there, so a reader sees the same rows as the rest.
+        And while tests/PropertyContract.Tests.ps1 records the reads ($script:PostureReadRecorder), so that the
+        test is told every row and can change it in the cache.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [string] $Folder,
+        [Parameter(Mandatory)] [string] $Name,
+        [Parameter(Mandatory)] [scriptblock] $OnRow
+    )
+
+    if ($Name -in @(Get-PostureStaleEvidence -Folder $Folder)) { return $false }
+    $item = Get-Item -LiteralPath (Join-Path $Folder "$Name.json") -ErrorAction SilentlyContinue
+    if (-not $item) { return $false }
+    $whole = {
+        $all = Read-PostureEvidenceFile -Folder $Folder -Name $Name
+        foreach ($row in $all) { if ($row) { & $OnRow $row } }
+        return $true
+    }
+    if ($null -ne $script:PostureReadRecorder -or $script:PostureEvidenceCache.ContainsKey("$($item.FullName)|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)")) { return (& $whole) }
+    $stream = [System.IO.File]::OpenRead($item.FullName)
+    try {
+        # The first character past any white space and byte order mark: nothing is an empty list, as the whole-file
+        # reader takes it, and anything but a list is one object, read whole like any small file.
+        $first = -1
+        while (($b = $stream.ReadByte()) -ge 0) { if ($b -notin 0x20, 0x09, 0x0A, 0x0D, 0xEF, 0xBB, 0xBF) { $first = $b; break } }
+        if ($first -lt 0) { return $true }
+        if ($first -ne 0x5B) { $stream.Dispose(); return (& $whole) }
+        $stream.Position = 0
+        # Run on PowerShell 7.7 (.NET 11) only; the overload (Stream, JsonSerializerOptions, CancellationToken) is in
+        # .NET 6 and later, so PowerShell 7.4 on .NET 8 should have it (verify on 7.4).
+        $none = [System.Threading.CancellationToken]::None
+        $elements = [System.Text.Json.JsonSerializer]::DeserializeAsyncEnumerable[System.Text.Json.JsonElement]($stream, [System.Text.Json.JsonSerializerOptions]::new(), $none).GetAsyncEnumerator($none)
+        # Rows are parsed in batches, as one small list each: ConvertFrom-Json is called a few hundred times fewer
+        # than once a row, and gives the rows exactly as it gives them from the whole file.
+        $batch = [System.Text.StringBuilder]::new()
+        $inBatch = 0
+        $handOn = {
+            if ($inBatch -eq 0) { return }
+            $null = $batch.Append(']')
+            foreach ($row in (ConvertFrom-Json -InputObject $batch.ToString() -AsHashtable -Depth 20)) { if ($row) { & $OnRow $row } }
+            $null = $batch.Clear()
+        }
+        try {
+            while ($elements.MoveNextAsync().AsTask().GetAwaiter().GetResult()) {
+                $null = $batch.Append($(if ($inBatch -eq 0) { '[' } else { ',' })).Append($elements.Current.GetRawText())
+                $inBatch++
+                if ($inBatch -ge 500 -or $batch.Length -ge 1MB) { . $handOn; $inBatch = 0 }
+            }
+            . $handOn
+        }
+        finally { $elements.DisposeAsync().AsTask().GetAwaiter().GetResult() }
+    }
+    finally { $stream.Dispose() }
     return $true
 }
 

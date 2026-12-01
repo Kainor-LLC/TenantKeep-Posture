@@ -123,7 +123,11 @@ function Invoke-PostureAzureQuery {
     .DESCRIPTION
         A full page that comes with no skip token is followed by asking for the rows after it by position (-Skip),
         until a page comes back short. When Resource Graph leaves the token out is not something Microsoft's page
-        states plainly (verify); the fallback does not depend on why. An answer
+        states plainly (verify); the fallback does not depend on why. Paging by position is only as good as the
+        order of the rows: Resource Graph does not promise the same order to two requests for a query without an
+        order by (verify), and pages could then repeat or miss rows. So every query the Azure collector sends
+        that can run past one page ends in an order by on a key that tells its rows apart (tests/AzureRequests).
+        An answer
         Resource Graph itself marks as truncated, with no way to page it, is an error: a short list must not be
         read as the whole one. (verify) live: -Skip paging and the truncation flag, plan check 6.
     #>

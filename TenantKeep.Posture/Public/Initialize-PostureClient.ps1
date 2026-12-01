@@ -61,7 +61,7 @@ function Initialize-PostureClient {
         if (-not $ClientName) { throw 'Pass -Path, or -ClientName, or a licence that names the customer, so the folder has a name.' }
         $slug = ($ClientName.ToLowerInvariant() -replace '[^a-z0-9]+', '-').Trim('-')
         if (-not $slug) { throw "'$ClientName' leaves nothing usable for a folder name; pass -Path." }
-        $Path = Join-Path $HOME 'tenantkeep' 'clients' $slug
+        $Path = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients' $slug
     }
     $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     if (-not $PSCmdlet.ShouldProcess($Path, 'Create the client folder')) { return }

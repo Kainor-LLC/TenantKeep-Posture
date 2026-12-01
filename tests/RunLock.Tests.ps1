@@ -1,0 +1,275 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# One collection per run folder. A second collection into a folder another process is collecting into could delete
+# the first one's open .part file and leave its own half-written list to be renamed as whole (the review's C3). The
+# run lock (logs/.tenantkeep-run.lock) makes the second refuse while the first is alive.
+BeforeAll {
+    $script:Psd1 = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1'
+    Import-Module $script:Psd1 -Force
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-runlock-$([guid]::NewGuid().ToString('n'))"
+    New-Item -ItemType Directory -Path $script:Root | Out-Null
+    $script:Tid = '66666666-6666-6666-6666-666666666666'
+
+    # A run folder in the layout Start-PostureRun makes: evidence/, errors/, logs/.
+    $script:NewRun = {
+        param([string] $Name)
+        $f = Join-Path $script:Root $Name
+        foreach ($p in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $f $p) -Force | Out-Null }
+        $f
+    }
+    $script:LockOf = { param([string] $Run) Join-Path $Run 'logs' '.tenantkeep-run.lock' }
+    $script:ReadLock = { param([string] $Run) Get-Content -Raw -LiteralPath (& $script:LockOf $Run) | ConvertFrom-Json -AsHashtable }
+    # A lock as another process leaves it: what the file says, written by hand.
+    $script:WriteLock = {
+        param([string] $Run, [hashtable] $Fields)
+        $doc = [ordered]@{ id = [guid]::NewGuid().ToString('n'); pid = 999999; machine = 'OTHER-HOST'; command = 'Start-PostureRun'; startedUtc = [datetime]::UtcNow.AddMinutes(-5).ToString('o'); heartbeatUtc = [datetime]::UtcNow.ToString('o') }
+        foreach ($k in $Fields.Keys) { $doc[$k] = $Fields[$k] }
+        Set-Content -LiteralPath (& $script:LockOf $Run) -Value ($doc | ConvertTo-Json)
+        $doc
+    }
+
+    # A second PowerShell process that is collecting into a run folder: the module's own Invoke-PostureCollection,
+    # with an Entra collector that says it has started and then takes its time, as a long list does.
+    $script:StartHolder = {
+        param([string] $Run)
+        $marker = Join-Path $Run 'holder-started.txt'
+        $q = { param([string] $s) "'" + ($s -replace "'", "''") + "'" }
+        $command = @"
+`$ErrorActionPreference = 'Stop'
+Import-Module $(& $q $script:Psd1) -Force
+& (Get-Module TenantKeep.Posture) {
+    function script:Assert-PostureGraphScope { [pscustomobject]@{ TenantId = '$script:Tid'; Account = 'reader@contoso.example'; AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
+    function script:Invoke-PostureEntraCollection { Set-Content -LiteralPath $(& $q $marker) -Value `$PID; Start-Sleep -Seconds 120 }
+    Invoke-PostureCollection -OutputFolder $(& $q (Join-Path $Run 'evidence')) -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue | Out-Null
+} *> $(& $q (Join-Path $script:Root "holder-$([guid]::NewGuid().ToString('n')).log"))
+"@
+        $psi = [System.Diagnostics.ProcessStartInfo]::new([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+        foreach ($a in '-NoProfile', '-NonInteractive', '-Command', $command) { $psi.ArgumentList.Add($a) }
+        $psi.UseShellExecute = $false
+        $process = [System.Diagnostics.Process]::Start($psi)
+        $script:Holders.Add($process)
+        $deadline = [datetime]::UtcNow.AddSeconds(60)
+        while (-not (Test-Path -LiteralPath $marker) -and -not $process.HasExited -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path -LiteralPath $marker)) { throw "The holding process did not start collecting (exited: $($process.HasExited))." }
+        $process
+    }
+    $script:Holders = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
+    # A process that does nothing but stay alive, for a lock that names it.
+    $script:StartSleeper = {
+        $psi = [System.Diagnostics.ProcessStartInfo]::new([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+        foreach ($a in '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 120') { $psi.ArgumentList.Add($a) }
+        $psi.UseShellExecute = $false
+        $process = [System.Diagnostics.Process]::Start($psi)
+        $script:Holders.Add($process)
+        $process
+    }
+    # What a takeover leaves in logs/ besides the lock: nothing.
+    $script:LockLeftovers = { param([string] $Run) @(Get-ChildItem -LiteralPath (Join-Path $Run 'logs') -Force -File | Where-Object { $_.Name -like '.tenantkeep-run.lock?*' }) }
+
+    Mock -ModuleName TenantKeep.Posture Assert-PostureGraphScope { [pscustomobject]@{ TenantId = '66666666-6666-6666-6666-666666666666'; Account = 'reader@contoso.example'; AuthType = 'AppOnly'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureEntraCollection { $null }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest { @() }
+    Mock -ModuleName TenantKeep.Posture Start-Transcript { }
+    Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
+    Mock -ModuleName TenantKeep.Posture Write-Host { }
+}
+
+AfterAll {
+    foreach ($p in $script:Holders) { try { if (-not $p.HasExited) { $p.Kill($true); $null = $p.WaitForExit(10000) } } catch { Write-Verbose "Holder already gone: $($_.Exception.Message)" }; $p.Dispose() }
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+    if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Describe 'Two processes collecting into one run folder' {
+    BeforeAll {
+        $script:Run = & $script:NewRun 'shared'
+        @{ tenantId = $script:Tid; client = $script:Root; planned = @('Entra', 'Exchange'); skipped = @{}; resumes = @() } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $script:Run 'logs' 'run.json')
+        Set-Content -LiteralPath (Join-Path $script:Run 'errors' 'errors.jsonl') -Value (@{ collector = 'Exchange'; step = 'Mailboxes'; cause = 'network'; message = 'The remote server did not answer.' } | ConvertTo-Json -Compress)
+        Set-Content -LiteralPath (Join-Path $script:Run 'errors' 'errors.txt') -Value 'Mailboxes :: The remote server did not answer.'
+        $script:Holder = & $script:StartHolder $script:Run
+    }
+
+    It 'refuses the second collection while the first is alive, naming the process, its machine and -Force, and collects nothing' {
+        { Invoke-PostureCollection -OutputFolder (Join-Path $script:Run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } |
+            Should -Throw "*process $($script:Holder.Id) on $([Environment]::MachineName)*-Force*"
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        (& $script:ReadLock $script:Run)['pid'] | Should -Be $script:Holder.Id -Because 'the first process keeps its lock'
+        @(Get-Content -LiteralPath (Join-Path $script:Run 'logs' 'journal.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'run' }).Count | Should -Be 1 -Because 'only the first collection recorded a start'
+    }
+
+    It 'refuses Resume-PostureRun before it signs in or moves the failures it would retry' {
+        Mock -ModuleName TenantKeep.Posture Start-PostureRun { [pscustomobject]@{ Folder = $Folder } }
+        $before = Get-Content -Raw -LiteralPath (Join-Path $script:Run 'errors' 'errors.jsonl')
+        { Resume-PostureRun -Path $script:Run -Confirm:$false } | Should -Throw "*process $($script:Holder.Id)*"
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        Get-Content -Raw -LiteralPath (Join-Path $script:Run 'errors' 'errors.jsonl') | Should -Be $before
+        Join-Path $script:Run 'errors' 'errors-previous.jsonl' | Should -Not -Exist
+    }
+
+    It 'refuses the Conditional Access snapshot into the folder before it reads anything' {
+        { Export-PostureCaSnapshot -OutputFolder (Join-Path $script:Run 'evidence') } | Should -Throw "*process $($script:Holder.Id)*"
+        Should -Invoke Invoke-PostureGraphRequest -ModuleName TenantKeep.Posture -Times 0 -Exactly
+    }
+
+    It 'refuses Import-PostureEvidence into the folder before it copies anything' {
+        $source = Join-Path $script:Root 'ad-source'
+        New-Item -ItemType Directory -Path $source -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $source 'ad-01-forest.json') -Value '{ "Name": "corp.contoso.example" }'
+        { Import-PostureEvidence -Path $source -Run $script:Run -NoReport -Confirm:$false -WarningAction SilentlyContinue } | Should -Throw "*process $($script:Holder.Id)*"
+        # -Force on the import is about the files; it never takes a live run's lock.
+        { Import-PostureEvidence -Path $source -Run $script:Run -NoReport -Force -Confirm:$false -WarningAction SilentlyContinue } | Should -Throw "*process $($script:Holder.Id)*"
+        Join-Path $script:Run 'evidence' 'ad-01-forest.json' | Should -Not -Exist
+        (& $script:ReadLock $script:Run)['pid'] | Should -Be $script:Holder.Id
+    }
+
+    It 'takes the lock over, with a warning, once the first process is gone, and leaves none behind' {
+        $deadPid = $script:Holder.Id
+        $script:Holder.Kill($true); $null = $script:Holder.WaitForExit(10000)
+        Test-Path -LiteralPath (& $script:LockOf $script:Run) | Should -BeTrue -Because 'a killed process leaves its lock'
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $script:Run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like "*process $deadPid*no longer running*" }).Count | Should -Be 1
+        & $script:LockOf $script:Run | Should -Not -Exist
+        @(& $script:LockLeftovers $script:Run).Count | Should -Be 0
+    }
+}
+
+Describe 'The run lock' {
+    It 'is not there before or after a collection into a folder that never had one' {
+        $run = & $script:NewRun 'plain'
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        & $script:LockOf $run | Should -Not -Exist
+        @($w | Where-Object { "$_" -like '*lock*' }).Count | Should -Be 0
+        Join-Path $run 'evidence' 'collection.json' | Should -Exist
+    }
+
+    It 'is held while the collection runs, with this process, this machine and a heartbeat that moves' {
+        $run = & $script:NewRun 'heartbeat'
+        $script:Seen = $null
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureEntraCollection {
+            $path = Join-Path (Split-Path $Folder -Parent) 'logs' '.tenantkeep-run.lock'
+            $first = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable
+            $deadline = [datetime]::UtcNow.AddSeconds(10)
+            do { Start-Sleep -Milliseconds 200; $now = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable }
+            while (([datetime]$now['heartbeatUtc']).ToUniversalTime() -le ([datetime]$first['heartbeatUtc']).ToUniversalTime() -and [datetime]::UtcNow -lt $deadline)
+            $script:Seen = @{ first = $first; now = $now }
+        }
+        InModuleScope TenantKeep.Posture { $script:PostureRunLockHeartbeatSeconds = 1 }
+        try { $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue }
+        finally { InModuleScope TenantKeep.Posture { $script:PostureRunLockHeartbeatSeconds = 60 } }
+        $script:Seen.first['pid'] | Should -Be $PID
+        $script:Seen.first['machine'] | Should -Be ([Environment]::MachineName)
+        $script:Seen.first['command'] | Should -Be 'Invoke-PostureCollection'
+        ([datetime]$script:Seen.now['heartbeatUtc']).ToUniversalTime() | Should -BeGreaterThan ([datetime]$script:Seen.first['heartbeatUtc']).ToUniversalTime() -Because 'the heartbeat is refreshed on a timer while the collection runs'
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'is gone after a collection that ended in an error' {
+        $run = & $script:NewRun 'failed'
+        # The collector fails while the lock is held: the lock was there, and the failure does not leave it behind.
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureEntraCollection { if (-not (Test-Path -LiteralPath (Join-Path (Split-Path $Folder -Parent) 'logs' '.tenantkeep-run.lock'))) { throw 'no run lock was held' }; throw 'the collector broke' }
+        { Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } | Should -Throw '*the collector broke*'
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'refuses while another machine''s heartbeat is recent' {
+        $run = & $script:NewRun 'other-live'
+        $held = & $script:WriteLock $run @{}
+        { Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } | Should -Throw '*process 999999 on OTHER-HOST*-Force*'
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        (& $script:ReadLock $run)['id'] | Should -Be $held.id
+    }
+
+    It 'takes over another machine''s lock whose heartbeat stopped, with a warning' {
+        $run = & $script:NewRun 'other-stale'
+        $null = & $script:WriteLock $run @{ heartbeatUtc = [datetime]::UtcNow.AddMinutes(-30).ToString('o') }
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like '*process 999999 on OTHER-HOST*heartbeat*' }).Count | Should -Be 1
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'takes over a lock whose process id now belongs to a process started after it' {
+        $run = & $script:NewRun 'reused'
+        $sleeper = & $script:StartSleeper
+        $null = & $script:WriteLock $run @{ pid = $sleeper.Id; machine = [Environment]::MachineName; startedUtc = [datetime]::UtcNow.AddHours(-1).ToString('o'); heartbeatUtc = [datetime]::UtcNow.AddHours(-1).ToString('o') }
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like "*process $($sleeper.Id)*started*after*" }).Count | Should -Be 1
+    }
+
+    It 'takes over a lock that names this process but that this process does not hold' {
+        $run = & $script:NewRun 'own-session'
+        $null = & $script:WriteLock $run @{ pid = $PID; machine = [Environment]::MachineName; startedUtc = (Get-Process -Id $PID).StartTime.ToUniversalTime().AddSeconds(1).ToString('o') }
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like "*process $PID*earlier command in this PowerShell session*" }).Count | Should -Be 1
+    }
+
+    It 'stays live while it names this process but its second process is alive (a run whose second process could not be stopped)' {
+        $run = & $script:NewRun 'own-session-second-alive'
+        $sleeper = & $script:StartSleeper
+        $null = & $script:WriteLock $run @{ pid = $PID; machine = [Environment]::MachineName; processes = @(@{ pid = $sleeper.Id; startedUtc = $sleeper.StartTime.ToUniversalTime().ToString('o') }) }
+        { Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } | Should -Throw "*process $PID*-Force*"
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        $sleeper.Kill($true); $null = $sleeper.WaitForExit(10000)
+    }
+
+    It 'stays live while the run''s second process is alive after the first was killed, and is taken over once both are gone' {
+        $run = & $script:NewRun 'second-alive'
+        $sleeper = & $script:StartSleeper
+        $sleeperStart = $sleeper.StartTime.ToUniversalTime().ToString('o')
+        $null = & $script:WriteLock $run @{ pid = 999999; machine = [Environment]::MachineName; heartbeatUtc = [datetime]::UtcNow.AddHours(-1).ToString('o'); processes = @(@{ pid = $sleeper.Id; startedUtc = $sleeperStart }) }
+        { Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue } | Should -Throw '*process 999999*-Force*'
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        $sleeper.Kill($true); $null = $sleeper.WaitForExit(10000)
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like '*process 999999*no longer running*second process*' }).Count | Should -Be 1
+    }
+
+    It 'takes over a lock it cannot read, with a warning' {
+        $run = & $script:NewRun 'unreadable'
+        Set-Content -LiteralPath (& $script:LockOf $run) -Value 'not json {'
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like '*could not be read*' }).Count | Should -Be 1
+    }
+
+    It '-Force collects while another process holds the lock, with a warning naming it' {
+        $run = & $script:NewRun 'forced'
+        $null = & $script:WriteLock $run @{}
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -Force -WarningVariable w -WarningAction SilentlyContinue
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like '*-Force*process 999999 on OTHER-HOST*' }).Count | Should -Be 1
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'lets the second process of the same run in, and leaves the run''s lock to the run' {
+        $run = & $script:NewRun 'joined'
+        $held = & $script:WriteLock $run @{}
+        InModuleScope TenantKeep.Posture -Parameters @{ Id = $held.id } { $script:PostureRunLockJoin = $Id }
+        try { $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue }
+        finally { InModuleScope TenantKeep.Posture { $script:PostureRunLockJoin = $null } }
+        Should -Invoke Invoke-PostureEntraCollection -ModuleName TenantKeep.Posture -Times 1 -Exactly
+        @($w | Where-Object { "$_" -like '*lock*' }).Count | Should -Be 0
+        (& $script:ReadLock $run)['id'] | Should -Be $held.id -Because 'the process that started the run removes the lock when the run ends'
+    }
+
+    It 'is taken once by a run that collects through several entry points in one process' {
+        $run = & $script:NewRun 'nested'
+        $script:Inner = $null
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureEntraCollection { $script:Inner = Get-Content -Raw -LiteralPath (Join-Path (Split-Path $Folder -Parent) 'logs' '.tenantkeep-run.lock') | ConvertFrom-Json -AsHashtable }
+        $lock = InModuleScope TenantKeep.Posture -Parameters @{ Run = $run } { Enter-PostureRunLock -Folder $Run -Command 'Start-PostureRun' }
+        try {
+            $outer = & $script:ReadLock $run
+            $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue
+            $script:Inner['id'] | Should -Be $outer['id']
+            $lock | Should -Exist -Because 'the inner collection does not remove the run''s lock'
+        }
+        finally { InModuleScope TenantKeep.Posture -Parameters @{ Lock = $lock } { Exit-PostureRunLock -Path $Lock } }
+        $lock | Should -Not -Exist
+    }
+}

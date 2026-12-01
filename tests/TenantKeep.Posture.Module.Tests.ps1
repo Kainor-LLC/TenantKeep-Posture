@@ -5,9 +5,13 @@ BeforeDiscovery {
     $script:ModuleRoot = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture'
     $script:PublicNames = @(Get-ChildItem -Path (Join-Path $script:ModuleRoot 'Public') -Filter '*.ps1' -ErrorAction SilentlyContinue |
             ForEach-Object { @{ Name = $_.BaseName; Path = $_.FullName } })
-    $script:SourceFiles = @(Get-ChildItem -Path (Join-Path $PSScriptRoot '..') -Recurse -Include '*.ps1', '*.psm1', '*.psd1' |
-            Where-Object { $_.FullName -notmatch '[\\/](out|docs|\.git)[\\/]' } |
-            ForEach-Object { @{ Name = $_.FullName.Substring((Resolve-Path (Join-Path $PSScriptRoot '..')).Path.Length + 1); Path = $_.FullName } })
+    # Every script of the repository, the hidden folders (.githooks, .github) included through -Force. Not the
+    # repository's own .git, the local .claude, the build output or the planning docs. The scans below and the test
+    # of what they read both take this one list.
+    $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+    $script:SourceFiles = @(Get-ChildItem -Path $root -Recurse -Force -Include '*.ps1', '*.psm1', '*.psd1' |
+            Where-Object { $_.FullName -notmatch '[\\/](out|docs|\.git|\.claude)[\\/]' } |
+            ForEach-Object { @{ Name = $_.FullName.Substring($root.Length + 1).Replace('\', '/'); Path = $_.FullName } })
 }
 
 BeforeAll {
@@ -45,6 +49,27 @@ Describe 'Module manifest' {
         $data = Import-PowerShellDataFile -Path $script:ManifestPath
         $data.PowerShellVersion | Should -Be '7.4'
         $data.CompatiblePSEditions | Should -Be @('Core')
+    }
+}
+
+Describe 'What the file scans read' -ForEach @(@{ SourceFiles = $script:SourceFiles }) {
+    # The scans below run once per file found. A path or a filter gone wrong finds fewer files, or none, and every
+    # test of a file that was not found is a test that never ran: so the lists are held to what they must hold.
+    It 'finds every script of the repository for the per-file tests, the module''s, the tests'' and the setup scripts among them' {
+        # The list the per-file tests run on, as discovery made it.
+        $files = @($SourceFiles | ForEach-Object { $_.Name })
+        $files.Count | Should -BeGreaterThan 250
+        foreach ($expected in '.githooks/Test-StagedSecrets.ps1', 'build.ps1', 'TenantKeep.Posture/TenantKeep.Posture.psd1', 'TenantKeep.Posture/TenantKeep.Posture.psm1', 'TenantKeep.Posture/Public/Start-PostureRun.ps1', 'TenantKeep.Posture/Private/Invoke-PostureGraphRequest.ps1', 'tests/HomeRoot.Tests.ps1', 'collectors/windows/Get-ADBaseline.ps1', 'deploy/setup/New-PostureSharePointApp.ps1') {
+            $files | Should -Contain $expected
+        }
+        @($files | Where-Object { $_ -match '^\.(git|claude)/' }) | Should -BeNullOrEmpty -Because 'the repository''s own .git and the local .claude are not its source'
+    }
+
+    It 'finds every public cmdlet for the per-cmdlet tests' {
+        $names = @(Get-ChildItem -Path (Join-Path $script:ModuleRoot 'Public') -Filter '*.ps1' | ForEach-Object BaseName)
+        $names.Count | Should -BeGreaterThan 20
+        foreach ($expected in 'Start-PostureRun', 'Export-PostureCaSnapshot', 'New-PostureReport', 'Invoke-PostureCollection') { $names | Should -Contain $expected }
+        @((Get-Module TenantKeep.Posture).ExportedFunctions.Keys).Count | Should -Be $names.Count
     }
 }
 
@@ -134,6 +159,16 @@ Describe 'Read-only guard' {
         function Find-Code([string] $Pattern, [string[]] $ExcludeFile) {
             $script:CodeLines | Where-Object { $_.Filename -notin @($ExcludeFile) -and $_.Code -match $Pattern }
         }
+    }
+
+    It 'reads every script of the module, the request entry points among them' {
+        @($script:ModuleFiles).Count | Should -BeGreaterThan 100
+        $names = @($script:ModuleFiles | ForEach-Object Name)
+        foreach ($expected in 'Invoke-PostureGraphRequest.ps1', 'Invoke-PostureTokenRequest.ps1', 'Invoke-PosturePowerRequest.ps1', 'Connect-PostureService.ps1', 'Invoke-PostureExoCommand.ps1', 'Invoke-PostureAzureCommand.ps1', 'Invoke-PosturePnpCommand.ps1', 'Invoke-PostureEntraCollection.ps1') {
+            $names | Should -Contain $expected
+        }
+        @($script:CodeLines).Count | Should -BeGreaterThan 10000 -Because 'the guards below match a line at a time'
+        @($script:CodeLines | Where-Object { $_.Filename -eq 'Connect-PostureService.ps1' -and $_.Code -match 'Connect-' }).Count | Should -BeGreaterThan 0 -Because 'the code of a file is read, not only its name'
     }
 
     It 'never calls a Graph cmdlet that writes' {

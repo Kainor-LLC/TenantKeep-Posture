@@ -1,0 +1,264 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# The two Windows collectors run outside the module, on a jump box or a cloud PC, under Windows PowerShell 5.1 or
+# PowerShell 7. Nothing here signs in: the AD collector's file writer is lifted out of the script and run on made-up
+# rows, and the SharePoint collector runs whole against stand-in SPO commands. Every value is made up.
+
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-wincollect-$([guid]::NewGuid().ToString('n'))"
+    New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
+    $script:AdPath = Join-Path $PSScriptRoot '..' 'collectors' 'windows' 'Get-ADBaseline.ps1'
+    $script:SpoPath = (Resolve-Path (Join-Path $PSScriptRoot '..' 'collectors' 'windows' 'Get-SpoBaseline.ps1')).Path
+    $script:Pwsh = (Get-Process -Id $PID).Path
+    $script:WindowsPowerShell = Get-Command powershell.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+
+    $tokens = $null; $errors = $null
+    $script:AdAst = [System.Management.Automation.Language.Parser]::ParseFile($script:AdPath, [ref]$tokens, [ref]$errors)
+    $script:Writer = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Save-Evidence' }, $true))[0].Extent.Text
+
+    # Rows as the collector builds them: ordered dictionaries, with a null, booleans and text.
+    $script:RowsText = @'
+@(
+    [ordered]@{ Name = 'PC-01'; OperatingSystem = 'Windows 11 Enterprise'; IsServer = $false; IsDomainController = $false; LastLogon = '2026-11-15T02:03:22.0000000Z'; Stale = $false }
+    [ordered]@{ Name = 'DC-01'; OperatingSystem = 'Windows Server 2022 Standard'; IsServer = $true; IsDomainController = $true; LastLogon = $null; Stale = $true }
+)
+'@
+    $script:Columns = @('Name', 'OperatingSystem', 'IsServer', 'IsDomainController', 'LastLogon', 'Stale')
+
+    # Runs the collector's own Save-Evidence on the rows above, in a PowerShell of its own ($Exe), into a new folder.
+    # Export-Csv is wrapped to record the type of every object it was handed, then passes them on unchanged.
+    $script:RunWriter = {
+        param([string] $Exe, [string] $Label)
+        $dir = Join-Path $script:Root $Label
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $script = @"
+`$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+`$out = '$dir'
+`$written = New-Object System.Collections.Generic.List[string]
+function Export-Csv {
+    [CmdletBinding()]
+    param([Parameter(ValueFromPipeline)] `$InputObject, [string] `$Path, [switch] `$NoTypeInformation, [string] `$Encoding)
+    begin { `$seen = New-Object System.Collections.Generic.List[object] }
+    process { `$seen.Add(`$InputObject) }
+    end {
+        [System.IO.File]::WriteAllLines("`$Path.types", [string[]]@(`$seen | ForEach-Object { `$_.GetType().FullName }))
+        `$seen | Microsoft.PowerShell.Utility\Export-Csv -Path `$Path -NoTypeInformation -Encoding `$Encoding
+    }
+}
+$script:Writer
+`$rows = $script:RowsText
+`$rows | Save-Evidence -Name 'ad-06-computers' -Csv 6>`$null
+"@
+        $file = Join-Path $dir 'writer.ps1'
+        Set-Content -LiteralPath $file -Value $script -Encoding utf8BOM
+        $arguments = @('-NoProfile', '-NonInteractive')
+        if ($Exe -match 'powershell\.exe$') { $arguments += @('-ExecutionPolicy', 'Bypass') }
+        $output = & $Exe @arguments -File $file 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "The writer failed under ${Exe}: $($output -join ' ')" }
+        $dir
+    }
+    $script:Header = { param([string] $Dir) ((Get-Content -LiteralPath (Join-Path $Dir 'ad-06-computers.csv') -TotalCount 1) -replace '"', '') -split ',' }
+}
+
+AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force } }
+
+Describe 'The AD collector writes CSV columns from the row keys' {
+    It 'has one Export-Csv, in Save-Evidence, so every CSV goes through the same conversion' {
+        $calls = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Export-Csv' }, $true))
+        $calls.Count | Should -Be 1
+        $parent = $calls[0].Parent
+        while ($parent -and $parent -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $parent = $parent.Parent }
+        $parent.Name | Should -Be 'Save-Evidence'
+    }
+
+    It 'hands Export-Csv objects, not dictionaries, and keeps the columns in order under PowerShell 7' {
+        $dir = & $script:RunWriter $script:Pwsh 'pwsh'
+        # Windows PowerShell 5.1 writes a dictionary's own properties (Count, Keys, Values, ...) as the columns.
+        Get-Content -LiteralPath (Join-Path $dir 'ad-06-computers.csv.types') | Should -Be @('System.Management.Automation.PSCustomObject', 'System.Management.Automation.PSCustomObject') -Because 'Windows PowerShell 5.1 writes the properties of a dictionary, not its keys'
+        & $script:Header $dir | Should -Be $script:Columns
+        $csv = @(Import-Csv -LiteralPath (Join-Path $dir 'ad-06-computers.csv'))
+        $csv[0].Name | Should -Be 'PC-01'
+        $csv[1].IsDomainController | Should -Be 'True'
+        $csv[1].LastLogon | Should -Be '' -Because 'a null is an empty cell'
+    }
+
+    It 'writes the same CSV and JSON under PowerShell 7 as the dictionaries did' {
+        $dir = Join-Path $script:Root 'pwsh'
+        if (-not (Test-Path (Join-Path $dir 'ad-06-computers.csv'))) { $dir = & $script:RunWriter $script:Pwsh 'pwsh' }
+        $rows = & ([scriptblock]::Create($script:RowsText))
+        Get-Content -LiteralPath (Join-Path $dir 'ad-06-computers.csv') | Should -Be @($rows | ConvertTo-Csv -NoTypeInformation)
+        (Get-Content -Raw -LiteralPath (Join-Path $dir 'ad-06-computers.json')) | Should -Be (ConvertTo-Json -InputObject @($rows) -Depth 10)
+    }
+
+    It 'writes the row keys as the CSV header under Windows PowerShell 5.1' {
+        if (-not $script:WindowsPowerShell) {
+            Set-ItResult -Skipped -Because 'Windows PowerShell 5.1 (powershell.exe) exists only on Windows; the Windows CI runner runs this'
+            return
+        }
+        $dir = & $script:RunWriter $script:WindowsPowerShell.Source 'powershell'
+        & $script:Header $dir | Should -Be $script:Columns -Because 'Windows PowerShell 5.1 writes the properties of a dictionary, not its keys'
+        $csv = @(Import-Csv -LiteralPath (Join-Path $dir 'ad-06-computers.csv'))
+        $csv.Count | Should -Be 2
+        $csv[0].Name | Should -Be 'PC-01'
+        $csv[1].Stale | Should -Be 'True'
+        # The JSON twin carries the same rows and keys as under PowerShell 7.
+        $json = @(Get-Content -Raw -LiteralPath (Join-Path $dir 'ad-06-computers.json') | ConvertFrom-Json)
+        $json.Count | Should -Be 2
+        @($json[0].PSObject.Properties.Name) | Should -Be $script:Columns
+        $json[1].IsDomainController | Should -BeTrue
+        $json[1].LastLogon | Should -BeNullOrEmpty
+    }
+
+    It 'writes errors.txt as UTF-8 in both collectors, which Windows PowerShell 5.1 does not do by default' {
+        foreach ($path in $script:AdPath, $script:SpoPath) {
+            $tokens = $null; $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
+            $adds = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Add-Content' }, $true))
+            $adds.Count | Should -BeGreaterThan 0
+            foreach ($a in $adds) { $a.Extent.Text | Should -Match '-Encoding UTF8\b' -Because "$(Split-Path -Leaf $path) line $($a.Extent.StartLineNumber): 5.1 writes the system code page, and an error message in another language reads wrong in the run" }
+        }
+    }
+}
+
+Describe 'The SharePoint collector reads each site on its own for what the site list leaves out' {
+    BeforeAll {
+        $script:Tid = '33333333-3333-3333-3333-333333333333'
+        # Runs Get-SpoBaseline.ps1 in a PowerShell of its own against stand-ins for the SPO commands. The site list
+        # carries what Microsoft says a list with -Limit leaves at its default value (SharingCapability Disabled, no
+        # label); each site's own read carries the real values.
+        $script:RunSpo = {
+            param([string] $Label, [string[]] $Extra = @(), [string[]] $FailSites = @())
+            $dir = Join-Path $script:Root $Label
+            $log = Join-Path $script:Root "$Label-calls.txt"
+            $fail = ($FailSites | ForEach-Object { "'$_'" }) -join ', '
+            $extraText = ($Extra | ForEach-Object { "-$_" }) -join ' '
+            $script = @"
+`$ErrorActionPreference = 'Stop'
+function Get-Module { [pscustomobject]@{ Name = 'Microsoft.Online.SharePoint.PowerShell'; Version = [version]'16.0.25000.12000' } }
+function Import-Module { }
+function Invoke-RestMethod { [pscustomobject]@{ issuer = 'https://login.microsoftonline.com/$($script:Tid)/v2.0' } }
+function Connect-SPOService { }
+function Disconnect-SPOService { }
+function Get-SPOTenant { [pscustomobject]@{ SharingCapability = 'ExternalUserSharingOnly' } }
+function Get-SPOTenantRestrictedSearchMode { [pscustomobject]@{ Mode = 'Disabled' } }
+function Get-SPOTenantRestrictedSearchAllowedList { }
+function Get-SPOSite {
+    param([string] `$Identity, [string] `$Limit, [object] `$IncludePersonalSite, [switch] `$Detailed)
+    Add-Content -LiteralPath '$log' -Value "Get-SPOSite `$(if (`$Identity) { '-Identity ' + `$Identity } else { '-Limit ' + `$Limit })"
+    `$list = @(
+        [pscustomobject]@{ Url = 'https://contoso.sharepoint.example/sites/Board'; Title = 'Board'; Template = 'STS#3'; SharingCapability = 'Disabled'; SensitivityLabel = ''; DenyAddAndCustomizePages = 'Unknown'; Owner = 'board.owner@contoso.example'; GroupId = [guid]::Empty; LockState = 'Unlock'; RestrictedAccessControl = `$false; StorageUsageCurrent = 10 }
+        [pscustomobject]@{ Url = 'https://contoso.sharepoint.example/sites/Team'; Title = 'Team'; Template = 'GROUP#0'; SharingCapability = 'Disabled'; SensitivityLabel = ''; DenyAddAndCustomizePages = 'Unknown'; Owner = ''; GroupId = [guid]'11111111-2222-3333-4444-555555555555'; LockState = 'Unlock'; RestrictedAccessControl = `$false; StorageUsageCurrent = 20 }
+    )
+    if (-not `$Identity) { return `$list }
+    if (`$Identity -in @($fail)) { throw "Access denied to `$Identity" }
+    `$site = @(`$list | Where-Object { `$_.Url -eq `$Identity })[0]
+    `$own = `$site.PSObject.Copy()
+    if (`$Identity -like '*/Board') { `$own.SharingCapability = 'ExternalUserAndGuestSharing'; `$own.SensitivityLabel = 'hc'; `$own.DenyAddAndCustomizePages = 'Enabled'; `$own.RestrictedAccessControl = `$true }
+    else { `$own.SharingCapability = 'ExternalUserSharingOnly'; `$own.DenyAddAndCustomizePages = 'Enabled' }
+    `$own
+}
+& '$($script:SpoPath)' -Tenant contoso -TenantId $($script:Tid) -OutputPath '$dir' $extraText 6>`$null 3>`$null
+"@
+            $file = Join-Path $script:Root "$Label.ps1"
+            Set-Content -LiteralPath $file -Value $script
+            $output = & $script:Pwsh -NoProfile -NonInteractive -File $file 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "Get-SpoBaseline.ps1 failed: $($output -join ' ')" }
+            [pscustomobject]@{
+                Dir = $dir
+                Calls = @(Get-Content -LiteralPath $log -ErrorAction SilentlyContinue)
+                Sites = @(Import-Csv -LiteralPath (Join-Path $dir 'spo-sites.csv'))
+                Summary = Get-Content -Raw -LiteralPath (Join-Path $dir 'spo-sites-summary.json') | ConvertFrom-Json
+                Errors = @(Get-Content -LiteralPath (Join-Path $dir 'errors.txt') -ErrorAction SilentlyContinue)
+                Bundle = Get-Content -Raw -LiteralPath (Join-Path $dir 'bundle.json') | ConvertFrom-Json
+            }
+        }
+    }
+
+    It 'takes sharing, label and custom scripts from the site''s own read, one read per site' {
+        $r = & $script:RunSpo 'spo-default'
+        @($r.Calls | Where-Object { $_ -like '*-Identity*' }).Count | Should -Be 2 -Because 'one read for each site in the list'
+        $board = @($r.Sites | Where-Object { $_.Title -eq 'Board' })[0]
+        $board.SharingCapability | Should -Be 'ExternalUserAndGuestSharing' -Because 'the list leaves SharingCapability at its default, Disabled'
+        $board.SensitivityLabel | Should -Be 'hc'
+        $board.DenyAddAndCustomizePages | Should -Be 'Enabled'
+        $board.RestrictedAccessControl | Should -Be 'True'
+        $board.Owner | Should -Be 'board.owner@contoso.example'
+        $r.Summary.AnonymousSharingAllowed | Should -Be 1
+        $r.Summary.Labeled | Should -Be 1
+        $r.Summary.SiteDetailsRead | Should -BeTrue
+        $r.Errors | Should -BeNullOrEmpty
+        @($r.Bundle.files.name) | Should -Contain 'spo-sites.csv'
+        Join-Path $r.Dir 'spo-sites.csv.part' | Should -Not -Exist
+    }
+
+    It 'leaves the values the list does not carry empty with -SkipSiteDetails, and the counts unknown' {
+        $r = & $script:RunSpo 'spo-skip' -Extra 'SkipSiteDetails'
+        @($r.Calls | Where-Object { $_ -like '*-Identity*' }) | Should -BeNullOrEmpty
+        foreach ($s in $r.Sites) {
+            $s.SharingCapability | Should -Be '' -Because 'the list''s Disabled is a default value, not the site''s setting'
+            $s.SensitivityLabel | Should -Be ''
+            $s.DenyAddAndCustomizePages | Should -Be ''
+        }
+        @($r.Sites | Where-Object { $_.Title -eq 'Board' })[0].Owner | Should -Be 'board.owner@contoso.example'
+        $r.Summary.AnonymousSharingAllowed | Should -BeNullOrEmpty
+        $r.Summary.Labeled | Should -BeNullOrEmpty
+        $r.Summary.SiteDetailsRead | Should -BeFalse
+        $r.Summary.Sites | Should -Be 2
+    }
+
+    It 'leaves the counts unknown and says so in errors.txt when a site cannot be read on its own' {
+        $r = & $script:RunSpo 'spo-fail' -FailSites 'https://contoso.sharepoint.example/sites/Team'
+        @($r.Sites | Where-Object { $_.Title -eq 'Board' })[0].SharingCapability | Should -Be 'ExternalUserAndGuestSharing'
+        @($r.Sites | Where-Object { $_.Title -eq 'Team' })[0].SharingCapability | Should -Be ''
+        $r.Summary.AnonymousSharingAllowed | Should -BeNullOrEmpty -Because 'a count over the sites that could be read could be short'
+        $r.Summary.Labeled | Should -BeNullOrEmpty
+        $r.Summary.SiteDetailsRead | Should -BeFalse
+        ($r.Errors -join ' ') | Should -Match '1 of 2 sites'
+        ($r.Errors -join ' ') | Should -Match 'sites/Team'
+    }
+}
+
+Describe 'A computer list an older collector wrote under Windows PowerShell 5.1' {
+    It 'gives the AD side of DEV-020 no answer, never a pass' {
+        # The module reads ad-06-computers a row at a time from its CSV. Before 0.4.1, 5.1 wrote the dictionary's own
+        # properties there; the JSON twin was right, and is not what is read.
+        $ev = Join-Path $script:Root 'old-csv'
+        New-Item -ItemType Directory -Path $ev -Force | Out-Null
+        $w = { param([string] $Name, $Data) ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $ev "$Name.json") }
+        & $w '08-entra-devices' @(@{ DeviceId = 'e3'; DisplayName = 'INTUNE-1'; OperatingSystem = 'Windows'; JoinType = 'HybridJoined'; AccountEnabled = $true; ApproximateLastSignInDateTime = '2026-11-01T00:00:00Z'; IsManaged = $true; Stale = $false })
+        & $w '09-intune-managed-devices' @(@{ DeviceName = 'INTUNE-1'; OperatingSystem = 'Windows'; OSVersion = '10.0.26100.1'; UserPrincipalName = 'user@contoso.example'; AutopilotEnrolled = $false; IsEncrypted = $true; ManagementAgent = 'mdm'; AzureAdDeviceId = 'e3'; ComplianceState = 'compliant'; IntuneWorkloads = '' })
+        & $w 'ad-06-computers' @(@{ Name = 'DESK-NOENTRA'; OperatingSystem = 'Windows 11 Enterprise'; IsServer = $false; IsDomainController = $false; Stale = $false })
+        Set-Content -LiteralPath (Join-Path $ev 'ad-06-computers.csv') -Value @('"IsReadOnly","IsFixedSize","IsSynchronized","Keys","Values","SyncRoot","Count"', '"False","False","False","System.Collections.Specialized.OrderedDictionary+OrderedDictionaryKeyValueCollection","System.Collections.Specialized.OrderedDictionary+OrderedDictionaryKeyValueCollection","System.Object","8"')
+        $pf = Join-Path $ev 'profile.json'
+        '{ "version": 1, "identityModel": "hybrid-connect", "platforms": ["windows"], "licenses": ["Intune", "P1"] }' | Set-Content -LiteralPath $pf
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = @((Invoke-PostureChecks -Evidence $ev -Domain devices -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'DEV-020' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because 'the rows do not say what the computers are, so a workstation Entra never heard of could be among them'
+        $r.reason | Should -Match 'Get-ADBaseline\.ps1 again'
+    }
+}
+
+Describe 'A site list whose labels were not read' {
+    It 'leaves the top-tier sites check and the labeled sites check without an answer' {
+        $ev = Join-Path $script:Root 'labels-unread'
+        New-Item -ItemType Directory -Path $ev -Force | Out-Null
+        $w = { param([string] $Name, $Data) ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $ev "$Name.json") }
+        & $w 'pv-01-sensitivity-labels' @(@{ DisplayName = 'Highly Confidential'; Guid = 'hc'; Priority = 3; EncryptionEnabled = $true; SiteAndGroupProtectionEnabled = $true; Disabled = $false })
+        & $w 'pv-01-label-policies' @(@{ Name = 'Global'; Enabled = $true })
+        & $w 'exo-01-audit-config' @{ UnifiedAuditLogIngestionEnabled = $true }
+        @([pscustomobject]@{ Url = 'https://contoso.sharepoint.example/sites/Board'; SensitivityLabel = ''; RestrictedAccessControl = 'False'; IsOneDrive = 'False'; Ownerless = 'False' }) | Export-Csv -LiteralPath (Join-Path $ev 'spo-sites.csv')
+        & $w 'spo-sites-summary' ([ordered]@{ Total = 1; Sites = 1; AnonymousSharingAllowed = $null; Ownerless = 0; Labeled = $null; RestrictedAccessControl = 0; SiteDetailsRead = $false })
+        $profilePath = Join-Path $ev 'profile.json'
+        '{ "version": 1, "licenses": ["E5", "Copilot", "SAM", "P2"], "copilot": "deployed" }' | Set-Content -LiteralPath $profilePath
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $by = @{}
+        foreach ($r in (Invoke-PostureChecks -Evidence $ev -ProfilePath $profilePath -Domain copilot, purview -PassThru).results) { $by[$r.id] = $r }
+        $by['CP-007'].status | Should -Be 'notEvaluated' -Because 'a site with no label read could carry the top-tier label'
+        $by['CP-007'].reason | Should -Match 'SkipSiteDetails'
+        $by['PV-004'].status | Should -Be 'notEvaluated'
+    }
+}

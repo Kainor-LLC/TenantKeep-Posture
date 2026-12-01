@@ -1,0 +1,36 @@
+{
+  "item": "MS.AAD.9.1v1",
+  "breaks": "A tenant that holds Agent 365 has no agent yet and no policy that blocks agent identities at high risk. ScubaGear fails it all the same: the policy is asked for wherever the licence is, before the first agent.",
+  "edits": [
+    {
+      "file": "evidence/10-agent-ca-policies.json",
+      "path": [
+        {
+          "Name": "CA-110-Agents-Block high agent risk"
+        }
+      ],
+      "remove": true
+    },
+    {
+      "file": "evidence/10-agent-summary.json",
+      "path": [
+        "AgentIdentities"
+      ],
+      "set": 0
+    },
+    {
+      "file": "evidence/10-agent-summary.json",
+      "path": [
+        "AgentUsers"
+      ],
+      "set": 0
+    },
+    {
+      "file": "evidence/10-agent-summary.json",
+      "path": [
+        "PoliciesForAgents"
+      ],
+      "set": 0
+    }
+  ]
+}

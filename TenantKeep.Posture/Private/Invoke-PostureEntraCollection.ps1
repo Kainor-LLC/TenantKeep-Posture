@@ -14,6 +14,7 @@ function Invoke-PostureEntraCollection {
         Returns the list of files written and the step failures.
     #>
     [CmdletBinding()]
+    [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'One line that says the per-user MFA read is carrying on from where it stopped, as Invoke-PostureListRead says it for a Graph list.')]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)] [string] $Folder,
@@ -565,71 +566,142 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 6b. Legacy per-user MFA state (AU-009) ----------
     if (-not $SkipPerUserMfa) {
-        Invoke-PostureStep -Label 'Per-user MFA state' -Folder $Folder -KeepDone -KeepKey "$usersKey, full $([bool]$FullPerUserMfa)" -WhenKept $keepFiles -Script {
+        $mfaKey = "$usersKey, full $([bool]$FullPerUserMfa)"
+        Invoke-PostureStep -Label 'Per-user MFA state' -Folder $Folder -KeepDone -KeepKey $mfaKey -WhenKept $keepFiles -Script {
             # One read per user, batched 20 at a time through $batch. authentication/requirements is beta-only (confirmed 2026-10-14).
             # (verify) scope: UserAuthenticationMethod.Read.All
-            # The members, from the user list on disk a row at a time: an id and a name each is all that is held.
-            # Without the list there is no one to ask about, and the step says so; it never writes a summary of zero.
-            $members = [System.Collections.Generic.List[object]]::new()
-            $haveUsers = Read-PostureEvidenceRow -Folder $Folder -Name '06-users' -OnRow { param($u) if ([string](& $v $u 'UserType') -eq 'Member') { $members.Add(@{ Id = [string](& $v $u 'Id'); UserPrincipalName = [string](& $v $u 'UserPrincipalName') }) } }
+            # The members come from the user list on disk, a row at a time, twice: once to count them, once to read
+            # them. What is held is the batch being asked about (20 accounts) and, for a sample, the positions chosen
+            # (1,000 numbers). Without the list there is no one to ask about, and the step says so; it never writes
+            # a summary of zero.
+            $count = @{ members = 0; admins = 0 }
+            $haveUsers = Read-PostureEvidenceRow -Folder $Folder -Name '06-users' -OnRow { param($u) if ([string](& $v $u 'UserType') -eq 'Member') { $count.members++; if ($adminUpns.Contains([string](& $v $u 'UserPrincipalName'))) { $count.admins++ } } }
             if (-not $haveUsers) { throw 'The user list (06-users) was not collected, so there is no one to read the per-user MFA state of.' }
-            # Rows are written and counted as each batch answers; nothing is held for the whole tenant.
-            $tally = @{ rows = 0; enforced = 0; enabled = 0; disabled = 0; errors = 0; firstError = $null }
-            $stream = Open-PostureEvidenceStream -Folder $Folder -Name '05-per-user-mfa' -Csv -Confirm:$false
-            # Graph throttles inside a batch per sub-request: a 429 or 503 there is sent again, after its Retry-After.
-            $scan = {
-                param($members)
-                for ($i = 0; $i -lt $members.Count; $i += 20) {
-                    $chunk = @($members[$i..([Math]::Min($i + 20, $members.Count) - 1)])
-                    $pending = @(0..($chunk.Count - 1))
-                    for ($try = 1; $pending.Count -gt 0; $try++) {
-                        $requests = @(foreach ($n in $pending) { @{ id = [string]$n; method = 'GET'; url = "/users/$($chunk[$n].Id)/authentication/requirements" } })
-                        $batch = Invoke-PostureGraphRequest -Uri '$batch' -Method 'POST' -Body @{ requests = $requests } -ApiVersion 'beta' -Single   # posture:read-only-post
-                        $again = [System.Collections.Generic.List[int]]::new(); $wait = 0
-                        foreach ($resp in @(& $v $batch 'responses')) {
-                            $idx = [int](& $v $resp 'id'); $m = $chunk[$idx]; $status = [int](& $v $resp 'status')
-                            if ($status -in 429, 503 -and $try -lt $script:PostureGraphRetry.maxAttempts) {
-                                $again.Add($idx)
-                                $ra = 0; if ([int]::TryParse([string](& $v $resp 'headers.Retry-After'), [ref]$ra)) { $wait = [Math]::Max($wait, $ra) }
-                                continue
-                            }
-                            $row = [ordered]@{ UserPrincipalName = $m.UserPrincipalName; Status = $status; PerUserMfaState = (& $given $resp 'body.perUserMfaState'); Error = (& $given $resp 'body.error.message') }
-                            Add-PostureEvidenceRow -Stream $stream -Row $row
-                            $tally.rows++
-                            if ($status -ge 400) { $tally.errors++; if (-not $tally.firstError) { $tally.firstError = "$status $(& $v $row 'Error')" } }
-                            switch ([string](& $v $row 'PerUserMfaState')) { 'enforced' { $tally.enforced++ } 'enabled' { $tally.enabled++ } 'disabled' { $tally.disabled++ } }
-                        }
-                        $pending = @($again)
-                        if ($pending.Count -gt 0) {
-                            $delay = [Math]::Min($script:PostureGraphRetry.maxWaitSeconds, [Math]::Max($wait, $script:PostureGraphRetry.baseSeconds * [Math]::Pow(2, $try - 1)))
-                            if ($delay -gt 0) { Start-Sleep -Seconds $delay }
-                        }
-                    }
-                    # After every batch: the display draws at most four times a second by itself. Every 500 accounts, as it
-                    # was, left a sample of 1,000 standing at "20 of 1,004" for most of the step.
-                    if ($script:PostureProgress) { $script:PostureProgress.label = "Per-user MFA state: $('{0:N0}' -f $tally.rows) of $('{0:N0}' -f $members.Count) accounts"; Write-PostureProgress }
-                }
-            }
+
             # Per-user MFA is legacy and Microsoft is retiring it, so most tenants have none. Up to 5,000 members, or with
             # -FullPerUserMfa, every member is read. Above that the read is a sample, and the summary says so: every
             # administrator and 1,000 other members at random. None among 1,000 puts the rate under 0.3% (95%); one
             # among them fails the check on the sample. Reading everyone takes a request per account, hours on a
             # tenant of hundreds of thousands, so it happens only when it is asked for.
-            $mode = 'full'; $sampleSize = $members.Count; $sampledAdmins = $null; $sampledMembers = $null
-            try {
-                if ($FullPerUserMfa -or $members.Count -le 5000) { & $scan $members }
-                else {
-                    $admins = @($members | Where-Object { $adminUpns.Contains([string]$_.UserPrincipalName) })
-                    $rest = @($members | Where-Object { -not $adminUpns.Contains([string]$_.UserPrincipalName) })
-                    $sample = @($admins) + @($rest | Get-Random -Count ([Math]::Min(1000, $rest.Count)))
-                    & $scan $sample
-                    $mode = 'sample'; $sampleSize = $sample.Count; $sampledAdmins = $admins.Count; $sampledMembers = $sample.Count - $admins.Count
+            $full = $FullPerUserMfa -or $count.members -le 5000
+            $rest = $count.members - $count.admins
+            $sampled = [Math]::Min(1000, $rest)
+
+            # A cursor (logs/cursor-05-per-user-mfa.json), saved after every batch, as Invoke-PostureListRead saves one
+            # for a Graph list: how far the file has got, how many members of the user list have been dealt with, the
+            # tallies and the seed the sample was drawn with. The file first, then the cursor that points into it, so
+            # a cursor never points past what is on disk; a batch that was written and not yet saved is cut off when
+            # the read carries on, and asked for again. It is used only for the same user list (the file's hash), the
+            # same role holders and the same -FullPerUserMfa: a position in another list names other people.
+            $source = Join-Path $Folder '06-users.csv'
+            if (-not (Test-Path -LiteralPath $source)) { $source = Join-Path $Folder '06-users.json' }
+            $cursorKey = "$mfaKey, users $((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash)"
+            $cursorPath = Join-Path (Get-PostureRunLayout -Folder $Folder).logs 'cursor-05-per-user-mfa.json'
+            # Rows are written and counted as each batch answers; nothing is held for the whole tenant.
+            $tally = @{ rows = 0; enforced = 0; enabled = 0; disabled = 0; errors = 0; firstError = $null }
+            $run = @{ from = [long]0; member = [long]0; rest = 0; saved = $false; seed = 0 }
+            $stream = $null
+            $cursor = Get-PostureListCursor -Folder $Folder -ListName '05-per-user-mfa' -ByPosition
+            if ($cursor -and [string]$cursor['key'] -eq $cursorKey -and @($cursor['streams']).Count -eq 1 -and [string]@($cursor['streams'])[0]['name'] -eq '05-per-user-mfa') {
+                try {
+                    $stream = Resume-PostureEvidenceStream -Folder $Folder -Mark @($cursor['streams'])[0]
+                    foreach ($k in @($tally.get_Keys())) { if ($cursor['state'] -is [System.Collections.IDictionary] -and $cursor['state'].Contains($k)) { $tally[$k] = $cursor['state'][$k] } }
+                    $run.from = [long]$cursor['position']; $run.seed = [int]$cursor['seed']; $run.saved = $true
+                    Write-Host "Per-user MFA state: carrying on after $('{0:N0}' -f $run.from) members ($('{0:N0}' -f $tally.rows) accounts already read)"
+                    Write-PostureJournal -Folder $Folder -Entry @{ kind = 'list'; state = 'resumed'; list = '05-per-user-mfa'; collector = [string]$script:PostureCurrentCollector; step = [string]$script:PostureCurrentStep; rows = [long]$tally.rows }
                 }
-                $files.Add((Close-PostureEvidenceStream -Stream $stream))
+                catch {
+                    Write-Verbose "05-per-user-mfa could not carry on from its cursor ($($_.Exception.Message)); reading it from the start."
+                    # The writers a resumed stream opened are closed before the fresh stream removes its .part files:
+                    # Windows does not delete a file that is still open.
+                    Suspend-PostureEvidenceStream -Stream $stream
+                    $stream = $null
+                    $tally = @{ rows = 0; enforced = 0; enabled = 0; disabled = 0; errors = 0; firstError = $null }
+                    $run.from = 0; $run.saved = $false
+                }
             }
-            catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
+            if (-not $stream) {
+                if (Test-Path -LiteralPath $cursorPath) { Remove-Item -LiteralPath $cursorPath -Force }
+                $stream = Open-PostureEvidenceStream -Folder $Folder -Name '05-per-user-mfa' -Csv -Confirm:$false
+                $run.seed = Get-Random -Minimum 0 -Maximum ([int]::MaxValue)
+            }
+            # The sample, as positions among the members who hold no role: $sampled distinct numbers below $rest, drawn
+            # from the seed (Floyd's method, one draw each), so an attempt that carries on draws the same ones.
+            $chosen = [System.Collections.Generic.HashSet[int]]::new()
+            if (-not $full) {
+                $random = [System.Random]::new($run.seed)
+                for ($j = $rest - $sampled; $j -lt $rest; $j++) { $t = $random.Next(0, $j + 1); if (-not $chosen.Add($t)) { $null = $chosen.Add($j) } }
+            }
+            $asking = $(if ($full) { $count.members } else { $count.admins + $sampled })
+            $saveCursor = {
+                param([long] $Position)
+                $mark = Get-PostureEvidenceStreamMark -Stream $stream
+                Save-PostureJsonFile -Path $cursorPath -Confirm:$false -InputObject ([ordered]@{
+                        list = '05-per-user-mfa'; key = $cursorKey; savedUtc = [datetime]::UtcNow.ToString('o'); position = $Position; seed = $run.seed; streams = @($mark); state = $tally
+                    })
+                $run.saved = $true
+            }
+            # Graph throttles inside a batch per sub-request: a 429 or 503 there is sent again, after its Retry-After.
+            $chunk = [System.Collections.Generic.List[hashtable]]::new()
+            $send = {
+                param([long] $Position)
+                $pending = @(0..($chunk.Count - 1))
+                for ($try = 1; $pending.Count -gt 0; $try++) {
+                    $requests = @(foreach ($n in $pending) { @{ id = [string]$n; method = 'GET'; url = "/users/$($chunk[$n].Id)/authentication/requirements" } })
+                    $batch = Invoke-PostureGraphRequest -Uri '$batch' -Method 'POST' -Body @{ requests = $requests } -ApiVersion 'beta' -Single   # posture:read-only-post
+                    $again = [System.Collections.Generic.List[int]]::new(); $wait = 0
+                    foreach ($resp in @(& $v $batch 'responses')) {
+                        $idx = [int](& $v $resp 'id'); $m = $chunk[$idx]; $status = [int](& $v $resp 'status')
+                        if ($status -in 429, 503 -and $try -lt $script:PostureGraphRetry.maxAttempts) {
+                            $again.Add($idx)
+                            $ra = 0; if ([int]::TryParse([string](& $v $resp 'headers.Retry-After'), [ref]$ra)) { $wait = [Math]::Max($wait, $ra) }
+                            continue
+                        }
+                        $row = [ordered]@{ UserPrincipalName = $m.UserPrincipalName; Status = $status; PerUserMfaState = (& $given $resp 'body.perUserMfaState'); Error = (& $given $resp 'body.error.message') }
+                        Add-PostureEvidenceRow -Stream $stream -Row $row
+                        $tally.rows++
+                        if ($status -ge 400) { $tally.errors++; if (-not $tally.firstError) { $tally.firstError = "$status $(& $v $row 'Error')" } }
+                        switch ([string](& $v $row 'PerUserMfaState')) { 'enforced' { $tally.enforced++ } 'enabled' { $tally.enabled++ } 'disabled' { $tally.disabled++ } }
+                    }
+                    $pending = @($again)
+                    if ($pending.Count -gt 0) {
+                        $delay = [Math]::Min($script:PostureGraphRetry.maxWaitSeconds, [Math]::Max($wait, $script:PostureGraphRetry.baseSeconds * [Math]::Pow(2, $try - 1)))
+                        if ($delay -gt 0) { Start-Sleep -Seconds $delay }
+                    }
+                }
+                $chunk.Clear()
+                & $saveCursor $Position
+                # After every batch: the display draws at most four times a second by itself. Every 500 accounts, as it
+                # was, left a sample of 1,000 standing at "20 of 1,004" for most of the step.
+                if ($script:PostureProgress) { $script:PostureProgress.label = "Per-user MFA state: $('{0:N0}' -f $tally.rows) of $('{0:N0}' -f $asking) accounts"; Write-PostureProgress }
+            }
+            try {
+                # Every member is counted in the order of the file, the ones before the cursor too, so a position means the
+                # same member on every attempt; only the ones after it are asked about.
+                $null = Read-PostureEvidenceRow -Folder $Folder -Name '06-users' -OnRow {
+                    param($u)
+                    if ([string](& $v $u 'UserType') -ne 'Member') { return }
+                    $at = $run.member; $run.member++
+                    $upn = [string](& $v $u 'UserPrincipalName')
+                    $take = $true
+                    if (-not $full -and -not $adminUpns.Contains($upn)) { $take = $chosen.Contains($run.rest); $run.rest++ }
+                    if ($at -lt $run.from -or -not $take) { return }
+                    $chunk.Add(@{ Id = [string](& $v $u 'Id'); UserPrincipalName = $upn })
+                    if ($chunk.Count -eq 20) { & $send ($at + 1) }
+                }
+                if ($chunk.Count -gt 0) { & $send $run.member }
+                $files.Add((Close-PostureEvidenceStream -Stream $stream))
+                if (Test-Path -LiteralPath $cursorPath) { Remove-Item -LiteralPath $cursorPath -Force }
+            }
+            catch {
+                # With a cursor on disk, what was read stays for the next attempt to carry on from. Without one there is
+                # nothing to carry on from, and the unfinished file goes.
+                if ($run.saved) { Suspend-PostureEvidenceStream -Stream $stream } else { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false }
+                throw
+            }
             & $saveOne ([ordered]@{
-                    Users = $tally.rows; Members = $members.Count; Mode = $mode; SampleSize = $sampleSize; SampledAdmins = $sampledAdmins; SampledMembers = $sampledMembers
+                    Users = $tally.rows; Members = $count.members; Mode = $(if ($full) { 'full' } else { 'sample' }); SampleSize = $asking
+                    SampledAdmins = $(if ($full) { $null } else { $count.admins }); SampledMembers = $(if ($full) { $null } else { $sampled })
                     Enforced = $tally.enforced; Enabled = $tally.enabled; Disabled = $tally.disabled; Errors = $tally.errors; FirstError = $tally.firstError
                 }) '05-per-user-mfa-summary'
         } | Out-Null

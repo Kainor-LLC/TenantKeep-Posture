@@ -1,0 +1,18 @@
+{
+  "item": "MT.1036",
+  "breaks": "Riley Okonkwo is excluded from the policy that asks everyone for MFA, and no policy names him.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-002"
+        },
+        "conditions",
+        "users",
+        "excludeUsers"
+      ],
+      "append": "a0000000-0000-4000-8000-000000000003"
+    }
+  ]
+}

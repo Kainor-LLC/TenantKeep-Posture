@@ -19,7 +19,10 @@ function Get-PurviewFixtureObject {
             & $o @{ Name = 'Credit cards'; Enabled = $true; Mode = 'Enable'; Priority = 0; Workload = 'Exchange, SharePoint, OneDriveForBusiness'; ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @(); EndpointDlpLocation = @() }
             & $o @{ Name = 'Teams test'; Enabled = $true; Mode = 'TestWithNotifications'; Priority = 1; Workload = 'Teams'; TeamsLocation = @('All') }
         }
-        'Get-DlpComplianceRule' { & $o @{ Name = 'Block CC external'; ParentPolicyName = 'Credit cards'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; NotifyUser = @('LastModifier') } }
+        'Get-DlpComplianceRule' {
+            # The sensitive information types come as a list of dictionaries (verify the shape on a live tenant).
+            & $o @{ Name = 'Block CC external'; ParentPolicyName = 'Credit cards'; Disabled = $false; Priority = 0; ReportSeverityLevel = 'High'; BlockAccess = $true; NotifyUser = @('LastModifier'); IsAdvancedRule = $false; ContentContainsSensitiveInformation = @(@{ name = 'Credit Card Number'; id = '50842eb7-edc8-4019-85dd-5a5c1f2bb085'; mincount = '1'; maxcount = '-1'; confidencelevel = 'High' }) }
+        }
         'Get-RetentionCompliancePolicy' { & $o @{ Name = 'Mail 7y'; Enabled = $true; Mode = 'Enforce'; Workload = 'Exchange'; DistributionStatus = 'Success'; ExchangeLocation = @('All'); SharePointLocation = @() } }
         'Get-RetentionComplianceRule' { & $o @{ Name = 'Mail 7y rule'; Policy = 'Mail 7y'; RetentionDuration = 2555; RetentionComplianceAction = 'Keep'; ExpirationDateOption = 'ModificationAgeInDays'; Disabled = $false } }
         'Get-ComplianceTag' { & $o @{ Name = 'Contract'; RetentionAction = 'KeepAndDelete'; RetentionDuration = 3650; RetentionType = 'ModificationAgeInDays'; IsRecordLabel = $true; IsRegulatoryRecord = $false } }

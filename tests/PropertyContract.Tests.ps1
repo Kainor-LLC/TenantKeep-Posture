@@ -125,6 +125,7 @@ BeforeAll {
         }
     }
     $script:CsvNames = @($csvNames | Sort-Object)
+    $script:CsvScanned = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Get-Posture*.ps1' | ForEach-Object Name)
     # The CSV of a list, from its rows: the columns every row has between them, in the order they first appear, and
     # each cell as Add-PostureEvidenceRow writes it (null empty, a flag True or False, a date ISO 8601 in UTC, the rest
     # as text). Text, so a worker process makes it again with the same rules.
@@ -282,6 +283,7 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
                 foreach ($x in $l..($l + 3)) { if ($byLine.ContainsKey($x)) { foreach ($n in $byLine[$x]) { if (-not $compared[$key].Contains($n)) { $compared[$key].Add($n) } } } }
             }
         }
+        $compared.get_Count() | Should -BeGreaterThan 50 -Because 'the providers'' source was read for the values they compare properties with'
 
         # The work, in jobs: a property read (change it, then take it out), or a file's unread properties (take them out).
         $byFile = @{}
@@ -554,6 +556,9 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
     }
 
     It 'reads the long lists from their CSV, as a real run does' {
+        $script:CsvScanned.Count | Should -BeGreaterThan 40 -Because 'the readers'' source was read for the names they pass'
+        $script:CsvScanned | Should -Contain 'Get-PostureIdentityFact.ps1'
+        $script:CsvNames.Count | Should -BeGreaterThan 10
         # Every list a reader reads a row at a time has its CSV here, and the providers read their rows from it.
         @($script:CsvNames | Where-Object { -not $script:CsvColumns.Contains($_) }) | Should -BeNullOrEmpty -Because 'the demo, with the made-up Active Directory files, has every such list'
         foreach ($read in 'auth|05-per-user-mfa', 'collaboration|spo-sites', 'devices|08-entra-devices', 'devices|09-intune-managed-devices', 'devices|ad-06-computers', 'email|exo-09-mailboxes', 'endpoint|def-01-devices', 'endpoint|def-02-av-state', 'experience|06-users', 'hybrid|07-groups', 'identity|06-users-guests', 'identity|10-service-principals', 'identity|11-risky-users') {
@@ -578,7 +583,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         'ID-008', 'ID-016', 'ID-020', 'ID-021', 'EM-019', 'CL-002', 'CL-016', 'CL-021', 'CL-022', 'CP-005',
         'ID-054', 'ID-055', 'ID-056', 'HY-014', 'HY-015', 'HY-016', 'HY-024', 'HY-026', 'HY-031', 'CL-005', 'CL-010', 'CL-011', 'CL-012',
         'EP-024', 'EP-025', 'GV-001', 'CA-001', 'CA-007', 'AZ-028', 'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008',
-        'CL-013', 'EM-017', 'CP-012', 'GV-003', 'GV-004', 'PV-004', 'AU-008'
+        'CL-013', 'EM-017', 'CP-012', 'GV-003', 'GV-004', 'PV-004', 'AU-008', 'ID-057', 'ID-058', 'PV-014', 'ID-059', 'CA-033', 'CA-034'
     ) {
         $id = $_
         @(& $script:Of 'dependent' | Where-Object { $_.Check -eq $id }) | Should -Not -BeNullOrEmpty
@@ -611,7 +616,7 @@ Describe 'Row properties read only through the helper' {
             elseif ($node -is [System.Collections.IList]) { foreach ($i in $node) { $todo.Push($i) } }
         }
         $private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
-        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureAgentFinding', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
+        $files = @(Get-ChildItem -LiteralPath $private -Filter 'Get-Posture*Fact.ps1') + @('Get-PostureRoleHolder', 'Get-PostureAdminRow', 'Get-PostureAdminToolRestriction', 'Get-PostureServicePrincipalSummary', 'Get-PostureAgentFinding', 'Get-PostureRegistrationTally', 'Resolve-PostureCaRef', 'ConvertTo-PostureCaPolicyModel', 'Import-PostureCaSnapshot' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private "$_.ps1") })
         # The reads that are not of a row, each with why: a file on disk, a regular expression's match, and two of the
         # providers' own tables that happen to use a collector's name.
         $allowed = @(
@@ -622,6 +627,7 @@ Describe 'Row properties read only through the helper' {
         )
         $script:RawReads = [System.Collections.Generic.List[string]]::new()
         $script:NamesSeen = $names.Count
+        $script:RawScanned = @($files | ForEach-Object { $_.Name })
         foreach ($f in $files) {
             $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
             $hits = $ast.FindAll({ param($n)
@@ -650,6 +656,8 @@ Describe 'Row properties read only through the helper' {
     }
 
     It 'reads no such property by member access or by index' {
+        $script:RawScanned.Count | Should -BeGreaterThan 20 -Because 'every fact provider and the readers they share'
+        foreach ($expected in 'Get-PostureIdentityFact.ps1', 'Get-PostureEmailFact.ps1', 'Get-PostureAdminRow.ps1') { $script:RawScanned | Should -Contain $expected }
         @($script:RawReads) | Should -BeNullOrEmpty
     }
 }
