@@ -4,6 +4,120 @@
 # waits to zero.
 $script:PostureGraphRetry = @{ maxAttempts = 8; maxWaitSeconds = 300; baseSeconds = 2; maxTokenRenewals = 5 }
 
+# The POSTs this module sends, by service. Each is a read that carries its question in the body: a Graph batch of
+# GETs, an advanced hunting query, a lookup of directory objects by id, the Cost Management query, and the listing of
+# the Power Platform tenant settings. The functions that send requests refuse any other POST before it goes
+# (Assert-PostureGraphRead, Assert-PostureAzureRead, Invoke-PosturePowerRest), and the call ledger counts these and
+# no other POST as reads (Get-PostureCallSummary), all from this one table. A pattern is matched against the address
+# without its host, its leading slash and its query string (Test-PostureReadPost), so a whole address and the
+# ledger's cleaned target are judged alike.
+$script:PostureReadPost = @{
+    graph         = '^(v1\.0|beta)/(\$batch|security/runHuntingQuery|directoryObjects/getByIds)$'
+    azure         = '^subscriptions/[^/]+/providers/Microsoft\.CostManagement/query$'
+    powerplatform = '^providers/Microsoft\.BusinessAppPlatform/listTenantSettings$'
+}
+
+function Test-PostureReadPost {
+    <#
+    .SYNOPSIS
+        True when a POST to this address is one of the module's reads (PostureReadPost), for the service named. The
+        address can be whole or the call ledger's cleaned target; its host and query string are not part of the match.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Service,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Target
+    )
+
+    if (-not $script:PostureReadPost.ContainsKey($Service)) { return $false }
+    $path = ($Target -replace '^https?://[^/]+', '' -replace '\?.*$', '').TrimStart('/')
+    return [bool]($path -match $script:PostureReadPost[$Service])
+}
+
+function Test-PostureUrlHost {
+    <#
+    .SYNOPSIS
+        True when a web address goes to this host, over https on the usual port. The host compared is the name .NET
+        resolves (IdnHost), compared character by character: graph.microsoft.com.attacker.example,
+        graph.microsoft.com@attacker.example, http://graph.microsoft.com and a name with a character inside it that a
+        linguistic comparison ignores (graph.micro<U+0640>soft.com, which .NET resolves as graph.xn--microsoft-z9l.com)
+        all answer false, and a link that writes the port out (https://management.azure.com:443/) answers true.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Url,
+        [Parameter(Mandatory)] [string] $HostName
+    )
+
+    $parsed = $null
+    if ($Url -notmatch '^https://' -or -not [uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$parsed)) { return $false }
+    # Not -eq: PowerShell compares text by culture, which gives some characters no weight at all.
+    $resolved = $(try { [string]$parsed.IdnHost } catch { '' })
+    return [bool]([string]::Equals($parsed.Scheme, 'https', [System.StringComparison]::Ordinal) -and
+        [string]::Equals($resolved, $HostName, [System.StringComparison]::OrdinalIgnoreCase) -and $parsed.Port -eq 443 -and -not $parsed.UserInfo)
+}
+
+function Get-PostureUrlOrigin {
+    <#
+    .SYNOPSIS
+        The scheme and host a web address would really go to ('https://attacker.example' for
+        'https://graph.microsoft.com@attacker.example/v1.0/users'), for saying where a refused request was going
+        without repeating its path. The host is written as .NET resolves it (IdnHost), so a name that only looks like
+        Graph's reads as the name it is. An address that names no host is said to be one.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Url)
+
+    $parsed = $null
+    if ($Url -match '^[A-Za-z][A-Za-z0-9+.-]*://' -and [uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$parsed)) {
+        $resolved = $(try { [string]$parsed.IdnHost } catch { '' })
+        if ($resolved) { return "$($parsed.Scheme)://$resolved$(if (-not $parsed.IsDefaultPort) { ":$($parsed.Port)" })" }
+    }
+    return 'an address that names no host'
+}
+
+function Assert-PostureGraphRead {
+    <#
+    .SYNOPSIS
+        Throws unless a Graph request is one of the module's reads: a GET, or a POST in PostureReadPost, to
+        https://graph.microsoft.com/. A $batch passes only when every request inside it is a GET to an address
+        relative to the batch.
+    .DESCRIPTION
+        Invoke-PostureGraphPage calls it before each request it sends, the first page and every next link alike, so a
+        mistake at a call site cannot write, and a next link, a -StartAt address or an absolute -Uri cannot carry the
+        Graph token to another host. Nothing refused is sent or counted in the call ledger.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Url,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string] $Method,
+        [hashtable] $Body
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-PostureUrlHost -Url $Url -HostName 'graph.microsoft.com')) {
+        throw "Refused: a Graph request goes only to https://graph.microsoft.com/, and this one goes to $(Get-PostureUrlOrigin -Url $Url)."
+    }
+    # Methods compared character by character too: "GE<U+200B>T" -eq 'GET' is true.
+    $verb = $Method.ToUpperInvariant()
+    if ([string]::Equals($verb, 'GET', [System.StringComparison]::Ordinal)) { return }
+    $target = ConvertTo-PostureCallTarget -Target $Url
+    if (-not [string]::Equals($verb, 'POST', [System.StringComparison]::Ordinal) -or -not (Test-PostureReadPost -Service graph -Target $Url)) { throw "Refused: $verb to $target is not one of the reads this module makes." }
+    if ($target -notmatch '/\$batch$') { return }
+    $inner = @(@(if ($Body -and $Body.ContainsKey('requests')) { $Body['requests'] }) | Where-Object { $null -ne $_ })
+    if ($inner.Count -eq 0) { throw 'Refused: a Graph batch with no requests in it is not one this module sends.' }
+    foreach ($request in $inner) {
+        $innerVerb = $(if ($request -is [System.Collections.IDictionary]) { ([string]$request['method']).ToUpperInvariant() } else { '' })
+        $innerUrl = $(if ($request -is [System.Collections.IDictionary]) { [string]$request['url'] } else { '' })
+        # A scheme ("https:") or two slashes in front ("//host") make the address whole, not relative to the batch.
+        if (-not $innerUrl -or $innerUrl -match '^\s*([A-Za-z][A-Za-z0-9+.-]*:|[\\/]{2})') { throw 'Refused: a request inside a Graph batch names a whole address, or none; this module batches only addresses relative to Graph, such as /users.' }
+        if (-not [string]::Equals($innerVerb, 'GET', [System.StringComparison]::Ordinal)) { throw "Refused: $(if ($innerVerb) { $innerVerb } else { 'a request with no method' }) to $(ConvertTo-PostureCallTarget -Target $innerUrl) inside a Graph batch is not one of the reads this module makes; a batch holds GET requests only." }
+    }
+}
+
 function Invoke-PostureGraphRequest {
     <#
     .SYNOPSIS
@@ -15,15 +129,21 @@ function Invoke-PostureGraphRequest {
         the caller one page at a time and never held together, which is how tenants with hundreds of thousands of
         objects and millions of sign-ins are read.
 
+        Reads only, whatever the caller asks: every request sent, page links included, is first held to a GET or one
+        of the POSTs in PostureReadPost, on https://graph.microsoft.com/ (Assert-PostureGraphRead). Anything else is
+        refused before it is sent.
+
         Built to run for hours: a page that is throttled (429) or fails transiently (5xx, a timeout, a dropped
         connection) is requested again after the Retry-After Graph sends, or an exponential wait with jitter, up to
         PostureGraphRetry.maxAttempts times. An access token that expires part-way through is renewed from the
         sign-in's refresh token and the same page is requested again. Only a failure that persists past all of that
         is thrown, and it carries the nextLink it stopped at (-StartAt resumes there).
     .PARAMETER Uri
-        Relative Graph URI, for example 'identity/conditionalAccess/policies'. Absolute URIs are passed through.
+        Relative Graph URI, for example 'identity/conditionalAccess/policies'. An absolute URI is sent only when it is
+        on https://graph.microsoft.com/.
     .PARAMETER Method
-        GET by default. POST is only permitted for query-style endpoints; see CLAUDE.md.
+        GET by default. POST only to $batch (every request inside it a GET to a relative address),
+        security/runHuntingQuery and directoryObjects/getByIds: the reads in PostureReadPost.
     .PARAMETER Body
         Request body for POST, as a hashtable.
     .PARAMETER ApiVersion
@@ -34,7 +154,7 @@ function Invoke-PostureGraphRequest {
         Called with each page's items and @{ number; count; nextLink } instead of collecting them; the function then
         returns the number of items read. A page is handed over only once it arrived whole.
     .PARAMETER StartAt
-        A nextLink to continue from (a checkpoint), in place of Uri's first page.
+        A nextLink to continue from (a checkpoint), in place of Uri's first page. Only on https://graph.microsoft.com/.
     .PARAMETER Label
         What the progress line calls this read, for example 'Users'.
     #>
@@ -128,7 +248,8 @@ function Invoke-PostureGraphPage {
     <#
     .SYNOPSIS
         One Graph request with the retry policy: throttling and transient failures waited out, an expired token
-        renewed. Throws only what persists, with Graph's own message and the URL it stopped at.
+        renewed. Throws only what persists, with Graph's own message and the URL it stopped at. A request that is not
+        one of the module's reads is refused before it is sent (Assert-PostureGraphRead).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -140,6 +261,9 @@ function Invoke-PostureGraphPage {
     )
 
     $ErrorActionPreference = 'Stop'
+    # Here and not in the wrapper: this is the one place that calls Invoke-MgGraphRequest with JSON back, so every
+    # page is held to it, the first and each next link, whoever calls.
+    Assert-PostureGraphRead -Url $Url -Method $Method -Body $Body
     $policy = $script:PostureGraphRetry
     $attempt = 0; $renewals = 0
     # The ledger counts the page once, however many retries it takes; a batch counts each request inside it too.

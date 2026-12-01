@@ -56,26 +56,39 @@ function Invoke-PostureTokenService {
 
     $ErrorActionPreference = 'Stop'
     $script:PostureSession = $Session
-    while ($true) {
-        $server = [System.IO.Pipes.NamedPipeServerStream]::new($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::CurrentUserOnly)
-        try {
-            $server.WaitForConnection()
-            $reader = [System.IO.StreamReader]::new($server); $writer = [System.IO.StreamWriter]::new($server); $writer.AutoFlush = $true
-            $line = [string]$reader.ReadLine()
-            $given, $what = $line -split ' ', 2
-            # Constant-time comparison of the secret.
-            $ok = [System.Security.Cryptography.CryptographicOperations]::FixedTimeEquals([System.Text.Encoding]::UTF8.GetBytes([string]$given), [System.Text.Encoding]::UTF8.GetBytes($Secret))
-            if (-not $ok) { $writer.WriteLine('{"error":"refused"}'); continue }
-            if ($what -eq 'stop') { $writer.WriteLine('{"stopped":true}'); return }
-            if ($what -notin $Resource) { $writer.WriteLine('{"error":"not a resource this process may ask for"}'); continue }
+    # The next server stream is opened as soon as a client connects, before the one serving it is closed, so there
+    # are two at a time (still one request served at a time, in this thread). On macOS and Linux a .NET named pipe
+    # is a Unix domain socket, and the listening socket closes with the last server stream of its name, taking with
+    # it any connection that reached it and was not yet accepted. A second request sent the moment the first was
+    # answered lands in that gap, and with one stream at a time it was dropped: the client's write failed with a
+    # broken pipe, or its read ended with no answer. With the next stream open, the listening socket stays until the
+    # service stops and a waiting connection is answered in its turn. On Windows the next instance is ready sooner.
+    $newStream = { [System.IO.Pipes.NamedPipeServerStream]::new($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 2, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::CurrentUserOnly) }
+    $listening = & $newStream
+    try {
+        while ($true) {
+            $listening.WaitForConnection()
+            $server = $listening
+            $listening = & $newStream
             try {
-                $token = Get-PostureToken -Resource $what
-                $writer.WriteLine((@{ accessToken = $token; expiresUtc = $script:PostureSession['tokens'][$what]['expiresUtc'].ToString('o') } | ConvertTo-Json -Compress))
+                $reader = [System.IO.StreamReader]::new($server); $writer = [System.IO.StreamWriter]::new($server); $writer.AutoFlush = $true
+                $line = [string]$reader.ReadLine()
+                $given, $what = $line -split ' ', 2
+                # Constant-time comparison of the secret.
+                $ok = [System.Security.Cryptography.CryptographicOperations]::FixedTimeEquals([System.Text.Encoding]::UTF8.GetBytes([string]$given), [System.Text.Encoding]::UTF8.GetBytes($Secret))
+                if (-not $ok) { $writer.WriteLine('{"error":"refused"}'); continue }
+                if ($what -eq 'stop') { $writer.WriteLine('{"stopped":true}'); return }
+                if ($what -notin $Resource) { $writer.WriteLine('{"error":"not a resource this process may ask for"}'); continue }
+                try {
+                    $token = Get-PostureToken -Resource $what
+                    $writer.WriteLine((@{ accessToken = $token; expiresUtc = $script:PostureSession['tokens'][$what]['expiresUtc'].ToString('o') } | ConvertTo-Json -Compress))
+                }
+                catch { $writer.WriteLine((@{ error = [string]$_.Exception.Message } | ConvertTo-Json -Compress)) }
             }
-            catch { $writer.WriteLine((@{ error = [string]$_.Exception.Message } | ConvertTo-Json -Compress)) }
+            finally { $server.Dispose() }
         }
-        finally { $server.Dispose() }
     }
+    finally { $listening.Dispose() }
 }
 
 function Stop-PostureTokenServer {

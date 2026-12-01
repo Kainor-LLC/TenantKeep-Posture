@@ -1,6 +1,8 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
-# Keeps the GitHub Actions this repository runs on current. PowerShell module floors live in the workflows and
-# build.ps1 and are bumped by hand after the Monday fresh-install run shows a new version is fine.
+# Keeps the GitHub Actions this repository runs on current. The workflows pin each action to a commit, with its
+# version in a comment after it, and Dependabot proposes the next commit and version together. The PowerShell
+# modules the workflows install are pinned in BUILD_DEPENDENCIES (ci.yml and release.yml), and build.ps1 keeps its
+# own floors; both are moved by hand after the Monday fresh-install run of CI shows a newer version is fine.
 version: 2
 updates:
   - package-ecosystem: github-actions

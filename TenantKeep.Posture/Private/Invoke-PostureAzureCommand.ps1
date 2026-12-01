@@ -22,6 +22,43 @@ function Test-PostureAzureSession {
     try { $r = Invoke-AzRestMethod -Method GET -Path '/subscriptions?api-version=2022-12-01' -ErrorAction Stop; return ($r.StatusCode -lt 400) } catch { return $false }
 }
 
+function Assert-PostureAzureRead {
+    <#
+    .SYNOPSIS
+        Throws unless a Resource Manager request is one of the module's reads: a GET, or a POST in PostureReadPost
+        (the Cost Management query), addressed to Resource Manager.
+    .DESCRIPTION
+        Invoke-PostureAzureRest calls it before each request it sends, a first page and every next link alike, so a
+        mistake at a call site cannot write and a next link cannot carry the Azure token to another host. The address
+        is a Path, which Az joins to Resource Manager's own, or a Uri on https://management.azure.com/. A request that
+        names neither, or both, is refused: there would be no address to check.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [hashtable] $Parameter)
+
+    $ErrorActionPreference = 'Stop'
+    $hasPath = $Parameter.ContainsKey('Path'); $hasUri = $Parameter.ContainsKey('Uri')
+    if ($hasPath -eq $hasUri) { throw 'Refused: an Azure request names its address as a Path or a Uri, one of the two, so that it can be checked before it is sent.' }
+    $target = [string]$(if ($hasPath) { $Parameter['Path'] } else { $Parameter['Uri'] })
+    # .NET reads a backslash in an address as a slash and drops what follows a #, so the address sent is not the one
+    # checked here: '/s\...\vm1\powerOff#/providers/Microsoft.CostManagement/query' reads as the Cost Management
+    # query and is sent as a POST to the virtual machine, and '/\host/...' as '//host/...'. Resource Manager's
+    # addresses hold neither character.
+    if ($target.IndexOfAny([char[]]@('\', '#')) -ge 0) { throw 'Refused: an Azure address holds a backslash or a #, which would change where it is sent; the addresses this module reads hold neither.' }
+    # A path that does not start with one slash could, joined to Resource Manager's address, name another host:
+    # "//host/..." as a reference relative to the scheme, "@host/..." after the host as an account name. (verify) how
+    # Az joins the two; the module's own paths all start with one slash, so neither form is ever needed.
+    if ($hasPath -and $target -notmatch '^/(?!/)') { throw 'Refused: an Azure path must start with a single /, so that it can only be joined to Resource Manager''s address; this one does not.' }
+    if ($hasUri -and -not (Test-PostureUrlHost -Url $target -HostName 'management.azure.com')) {
+        throw "Refused: an Azure request goes only to https://management.azure.com/, and this one goes to $(Get-PostureUrlOrigin -Url $target)."
+    }
+    # Compared character by character: "GE<U+200B>T" -eq 'GET' is true.
+    $verb = ([string]$Parameter['Method']).ToUpperInvariant()
+    if ([string]::Equals($verb, 'GET', [System.StringComparison]::Ordinal) -or
+        ([string]::Equals($verb, 'POST', [System.StringComparison]::Ordinal) -and (Test-PostureReadPost -Service azure -Target $target))) { return }
+    throw "Refused: $(if ($verb) { $verb } else { 'a request with no method' }) to $(ConvertTo-PostureCallTarget -Target $target) is not one of the reads this module makes."
+}
+
 function Invoke-PostureAzureRest {
     <#
     .SYNOPSIS
@@ -31,10 +68,17 @@ function Invoke-PostureAzureRest {
     .DESCRIPTION
         Resource Manager throttles per subscription and per tenant. A run over hundreds of subscriptions meets the
         limit sooner or later, and without this one 429 failed a whole step.
+
+        Reads only, whatever the parameters ask: a GET, or the Cost Management query, the one POST that is a read,
+        to Resource Manager and nowhere else (Assert-PostureAzureRead). Anything else is refused before it is sent.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)] [hashtable] $Parameter)
 
+    Assert-PostureAzureRead -Parameter $Parameter
+    # Counted here, once however many attempts it takes, and only after the check: as Graph's pages are, so the
+    # ledger holds what was sent and nothing that was refused.
+    Add-PostureCallRecord -Service azure -Method ([string]$Parameter['Method']) -Target ([string]$(if ($Parameter.ContainsKey('Path')) { $Parameter['Path'] } else { $Parameter['Uri'] }))
     $policy = $script:PostureGraphRetry
     for ($attempt = 1; ; $attempt++) {
         $response = Invoke-AzRestMethod @Parameter -ErrorAction Stop
@@ -114,7 +158,8 @@ function Invoke-PostureAzureQuery {
 function Invoke-PostureAzureRequest {
     <#
     .SYNOPSIS
-        The single entry point for Azure Resource Manager REST reads: GET only, the JSON body parsed, nextLink followed.
+        The single entry point for Azure Resource Manager REST reads: GET only, the JSON body parsed, nextLink followed
+        on https://management.azure.com/ only (Invoke-PostureAzureRest refuses any other host).
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -130,7 +175,6 @@ function Invoke-PostureAzureRequest {
     $next = $Path
     while ($next) {
         $params = $(if ($next -match '^https?://') { @{ Uri = $next } } else { @{ Path = $next } })
-        Add-PostureCallRecord -Service azure -Method GET -Target $next
         $params.Method = 'GET'
         $response = Invoke-PostureAzureRest -Parameter $params
         if ($response.StatusCode -ge 400) { throw "GET $next returned $($response.StatusCode): $(([string]$response.Content).Substring(0, [Math]::Min(300, ([string]$response.Content).Length)))" }
@@ -159,8 +203,7 @@ function Invoke-PostureCostQuery {
     Update-PostureServiceSession -Name azure
     if (-not (Get-Command -Name Invoke-AzRestMethod -ErrorAction SilentlyContinue)) { throw 'Invoke-AzRestMethod is not available; install Az.Accounts and connect first.' }
     $payload = ConvertTo-Json -InputObject $Query -Depth 10 -Compress
-    $response = Invoke-PostureAzureRest -Parameter @{ Method = 'POST'; Path = $Path; Payload = $payload }   # posture:read-only-post (Cost Management query)
-    Add-PostureCallRecord -Service azure -Method POST -Target $Path   # posture:read-only-post (the ledger entry for the query above)
+    $response = Invoke-PostureAzureRest -Parameter @{ Method = 'POST'; Path = $Path; Payload = $payload }   # posture:read-only-post (Cost Management query; Invoke-PostureAzureRest counts it in the ledger)
     if ($response.StatusCode -ge 400) { throw "Cost query on $Path returned $($response.StatusCode): $(([string]$response.Content).Substring(0, [Math]::Min(300, ([string]$response.Content).Length)))" }
     $body = ConvertFrom-Json -InputObject $response.Content -AsHashtable -Depth 30
     $cols = @($body.properties.columns | ForEach-Object { [string]$_.name })

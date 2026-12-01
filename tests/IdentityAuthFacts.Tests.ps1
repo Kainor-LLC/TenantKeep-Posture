@@ -75,6 +75,26 @@ Describe 'Get-PostureIdentityFact' {
             $h.facts.highRiskUsersUnaddressed | Should -Be 0
         }
     }
+
+    It 'counts a high-risk user an administrator confirmed as compromised, and not one remediated or dismissed' {
+        # The second pre-release review (2026-11-24): only users still at risk were counted, so ID-015 passed a tenant
+        # whose high-risk users had all been confirmed as compromised and then left that way.
+        InModuleScope TenantKeep.Posture -Parameters @{ AsOf = $script:AsOf; Root = $script:Root } {
+            $folder = Join-Path $Root 'risk-states'; New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            $old = $AsOf.AddDays(-30).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            ConvertTo-Json -Depth 3 -InputObject @(
+                [ordered]@{ UserPrincipalName = 'confirmed@contoso.example'; RiskLevel = 'high'; RiskState = 'confirmedCompromised'; RiskLastUpdatedDateTime = $old }
+                [ordered]@{ UserPrincipalName = 'atrisk@contoso.example'; RiskLevel = 'high'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = $old }
+                [ordered]@{ UserPrincipalName = 'remediated@contoso.example'; RiskLevel = 'high'; RiskState = 'remediated'; RiskLastUpdatedDateTime = $old }
+                [ordered]@{ UserPrincipalName = 'dismissed@contoso.example'; RiskLevel = 'high'; RiskState = 'dismissed'; RiskLastUpdatedDateTime = $old }
+            ) | Set-Content (Join-Path $folder '11-risky-users.json')
+            $f = Get-PostureIdentityFact -Evidence $folder -AsOf $AsOf
+            $f.facts.highRiskUsersUnaddressed | Should -Be 2
+            @($f.affected.highRiskUsersUnaddressed | ForEach-Object { $_.name }) | Should -Be @('confirmed@contoso.example', 'atrisk@contoso.example')
+            @($f.affected.highRiskUsersUnaddressed | Where-Object { $_.name -eq 'confirmed@contoso.example' })[0].detail | Should -Match 'confirmed compromised'
+            @($f.affected.highRiskUsersUnaddressed | Where-Object { $_.name -eq 'atrisk@contoso.example' })[0].detail | Should -Not -Match 'confirmed'
+        }
+    }
 }
 
 Describe 'Get-PostureAuthFact' {

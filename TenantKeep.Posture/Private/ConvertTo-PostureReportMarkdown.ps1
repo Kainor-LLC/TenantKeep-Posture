@@ -13,12 +13,24 @@ function ConvertTo-PostureReportMarkdown {
     $ErrorActionPreference = 'Stop'
     $sb = [System.Text.StringBuilder]::new()
     $line = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
-    $esc = { param([object] $Text) ([string]$Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ') }
+    # Every value from the model is written through one of these four. Names, descriptions and error messages come
+    # from the tenant (a guest chooses their own display name), and a Markdown file is opened in viewers and
+    # converters (pandoc to HTML or PDF, some wikis) that pass HTML through, so <, > and & are written as entities: the
+    # text reads the same and no tag in it is ever one. The operator's home folder is written as ~
+    # (ConvertTo-PostureTildePath), as \~ in text, so that two paths on one line are not read as struck-through text.
+    # $esc also keeps a value on one line and inside its table cell; $code writes a command or a file name as code,
+    # and as text when it holds a character that code would show as it is. $url writes an address with its & as it
+    # is, so it works copied from the file, and percent-encodes white space, <, >, | and the backtick: an entity in an
+    # address can only ever be read as text, never as a tag.
+    $enc = { param([object] $Text) (ConvertTo-PostureTildePath -Text ([string]$Text) -Replacement '\~').Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;') }
+    $esc = { param([object] $Text) (& $enc $Text).Replace('|', '\|').Replace("`r", '').Replace("`n", ' ') }
+    $code = { param([object] $Text) $t = [string]$Text; if ($t -match '[`<>&|\r\n]') { & $esc $t } else { "``$(ConvertTo-PostureTildePath -Text $t)``" } }
+    $url = { param([object] $Text) [regex]::Replace((ConvertTo-PostureTildePath -Text ([string]$Text)), '[\s<>|`]', [System.Text.RegularExpressions.MatchEvaluator] { param($m) -join @([System.Text.Encoding]::UTF8.GetBytes($m.Value) | ForEach-Object { '%{0:X2}' -f $_ }) }) }
     $effortWord = @{ S = 'quick fix'; M = 'planned change'; L = 'project' }
     $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
-        & $line "| $($Headers -join ' | ') |"
+        & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
         & $line "|$(@($Headers | ForEach-Object { '---' }) -join '|')|"
         foreach ($r in $Rows) { & $line "| $(@($r | ForEach-Object { & $esc $_ }) -join ' | ') |" }
         & $line
@@ -27,14 +39,14 @@ function ConvertTo-PostureReportMarkdown {
     $num = { param($x, [string] $suffix = '') if ($null -eq $x) { 'not collected yet' } else { "$x$suffix" } }
     $r = $Report; $b = $r.brand; $exec = ($r.template -eq 'Executive')
 
-    & $line "# $($r.title)"
+    & $line "# $(& $esc $r.title)"
     & $line
-    $prepared = [string]$b.preparedBy.name
-    if ($b.client.name) { $prepared += " for $($b.client.name)" }
-    & $line "Prepared by $prepared. Tenant $(if ($r.tenantName) { "$($r.tenantName) " })``$($r.tenantId)``. Evidence collected $(& $fmtDate $r.collectedUtc). Report generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $($r.appendix.moduleVersion), catalog $($r.appendix.catalogVersion), baseline $($r.appendix.baseline). $($r.template) template.$(if ($r.licence -and $r.licence.licensed) { " Licensed to $($r.licence.customer), $($r.licence.tier) tier, until $(& $fmtDate $r.licence.expiresUtc)." })$(if ($r.build) { " $($r.build.detail)" })"
-    if ($r.licence -and -not ($r.licence.licensed -and $r.licence.tier -eq 'full')) { & $line ''; & $line "**Licence:** $(if ($r.licence.reason) { $r.licence.reason } else { 'not licensed' })" }
-    if ($r.build -and $r.build.state -eq 'modified') { & $line ''; & $line "**Build:** $($r.build.detail) This report was not produced by an intact TenantKeep release." }
-    if ($b.confidentiality) { & $line; & $line "*$($b.confidentiality)*" }
+    $prepared = & $esc $b.preparedBy.name
+    if ($b.client.name) { $prepared += " for $(& $esc $b.client.name)" }
+    & $line "Prepared by $prepared. Tenant $(if ($r.tenantName) { "$(& $esc $r.tenantName) " })$(& $code $r.tenantId). Evidence collected $(& $fmtDate $r.collectedUtc). Report generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $(& $esc $r.appendix.moduleVersion), catalog $(& $esc $r.appendix.catalogVersion), baseline $(& $esc $r.appendix.baseline). $(& $esc $r.template) template.$(if ($r.licence -and $r.licence.licensed) { " Licensed to $(& $esc $r.licence.customer), $(& $esc $r.licence.tier) tier, until $(& $fmtDate $r.licence.expiresUtc)." })$(if ($r.build) { " $(& $esc $r.build.detail)" })"
+    if ($r.licence -and -not ($r.licence.licensed -and $r.licence.tier -eq 'full')) { & $line ''; & $line "**Licence:** $(if ($r.licence.reason) { & $esc $r.licence.reason } else { 'not licensed' })" }
+    if ($r.build -and $r.build.state -eq 'modified') { & $line ''; & $line "**Build:** $(& $esc $r.build.detail) This report was not produced by an intact TenantKeep release." }
+    if ($b.confidentiality) { & $line; & $line "*$(& $enc $b.confidentiality)*" }
     & $line
 
     # The ranked list first: a person or a model reading only the top of the file gets what to do, in order.
@@ -44,13 +56,13 @@ function ConvertTo-PostureReportMarkdown {
         & $line 'Every failing check, most important first: severity, then effort (quick fixes first), then how many objects it affects. The full detail is in findings.json beside this file.'
         & $line
         foreach ($f in @($r.findings.findings)) {
-            & $line "$($f.rank). **$($f.id) $(& $esc $f.title)** ($($f.severity)$(if ($f.effort) { ", $($effortWord[[string]$f.effort])" })$(if ($f.category -eq 'improve') { ', improvement' })$(if ($f.affectedCount -gt 0) { ", $($f.affectedCount) affected" })). $(& $esc $f.howToFix)"
+            & $line "$($f.rank). **$(& $esc $f.id) $(& $esc $f.title)** ($(& $esc $f.severity)$(if ($f.effort) { ", $($effortWord[[string]$f.effort])" })$(if ($f.category -eq 'improve') { ', improvement' })$(if ($f.affectedCount -gt 0) { ", $($f.affectedCount) affected" })). $(& $esc $f.howToFix)"
         }
         & $line
     }
     & $line '## Executive summary'
     & $line
-    & $line "**Posture score $(& $num $r.score.value) ($($r.score.grade)).** $($r.score.method) $($r.score.evaluated) checks scored."
+    & $line "**Posture score $(& $esc (& $num $r.score.value)) ($(& $esc $r.score.grade)).** $(& $esc $r.score.method) $($r.score.evaluated) checks scored."
     & $line
     $h = $r.headline
     & $table @('MFA registered', 'Admins on phishing-resistant auth', 'Permanent Global Admins', 'Intune compliance', 'External sharing exposure', 'Copilot readiness') @(, @((& $num $h.mfaRegisteredPct '%'), (& $num $h.adminsPhishingResistantPct '%'), (& $num $h.permanentGlobalAdmins), (& $num $h.intuneCompliancePct '%'), (& $num $h.externalExposure), $(if ($h.copilotBlocked) { 'Blocked' } else { & $num $h.copilotReadinessPct '%' })))
@@ -61,24 +73,24 @@ function ConvertTo-PostureReportMarkdown {
         $cp = $r.copilot
         & $line '### Copilot readiness'
         & $line
-        if ($cp.blocked) { & $line "**Blocked.** $(@($cp.blockedBy).Count) hard gate(s) not passed: $(@($cp.blockedBy | ForEach-Object { "$($_.code) $(& $esc $_.title) ($($_.status))" }) -join '; ')." }
-        else { & $line "**Readiness $(& $num $cp.readinessPct '%').** Every hard gate passes; $($cp.passed) of $($cp.evaluated) evaluated gates pass." }
+        if ($cp.blocked) { & $line "**Blocked.** $(@($cp.blockedBy).Count) hard gate(s) not passed: $(@($cp.blockedBy | ForEach-Object { "$(& $esc $_.code) $(& $esc $_.title) ($(& $esc $_.status))" }) -join '; ')." }
+        else { & $line "**Readiness $(& $esc (& $num $cp.readinessPct '%')).** Every hard gate passes; $($cp.passed) of $($cp.evaluated) evaluated gates pass." }
         & $line
-        & $table @('Gate', 'Hard', 'Status', 'Title') @($cp.gates | ForEach-Object { , @($_.code, $(if ($_.hard) { 'yes' } else { '' }), $_.status, (& $esc $_.title)) })
-        if (@($cp.notEvaluated).Count -gt 0) { & $line "Not evaluated: $(@($cp.notEvaluated | ForEach-Object { "$($_.code) ($(& $esc $_.reason))" }) -join '; ')."; & $line }
+        & $table @('Gate', 'Hard', 'Status', 'Title') @($cp.gates | ForEach-Object { , @($_.code, $(if ($_.hard) { 'yes' } else { '' }), $_.status, $_.title) })
+        if (@($cp.notEvaluated).Count -gt 0) { & $line "Not evaluated: $(@($cp.notEvaluated | ForEach-Object { "$(& $esc $_.code) ($(& $esc $_.reason))" }) -join '; ')."; & $line }
         & $line (& $esc $cp.narrative)
         & $line
     }
     & $line '### Top risks'
     & $line
     if (@($r.topRisks).Count -eq 0) { & $line 'No failed checks.'; & $line }
-    else { $i = 0; foreach ($t in $r.topRisks) { $i++; & $line "$i. **$($t.id) $(& $esc $t.title)** ($($t.severity)$(if ($t.affectedCount -gt 0) { ", $($t.affectedCount) affected" })). $(& $esc $t.narrative)"; & $line } }
+    else { $i = 0; foreach ($t in $r.topRisks) { $i++; & $line "$i. **$(& $esc $t.id) $(& $esc $t.title)** ($(& $esc $t.severity)$(if ($t.affectedCount -gt 0) { ", $($t.affectedCount) affected" })). $(& $esc $t.narrative)"; & $line } }
     & $line '### What we recommend this quarter'
     & $line
     foreach ($bucket in $r.recommendations.Keys) {
         $items = @($r.recommendations[$bucket])
         if ($items.Count -eq 0) { continue }
-        & $line "- **$bucket**: $(@($items | ForEach-Object { "$($_.id) $(& $esc $_.title)" }) -join '; ')"
+        & $line "- **$(& $esc $bucket)**: $(@($items | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title)" }) -join '; ')"
     }
     & $line
 
@@ -87,15 +99,15 @@ function ConvertTo-PostureReportMarkdown {
         & $line "## Trend since $(& $fmtDate $tr.previousCheckedUtc)"
         & $line
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
-        & $line "Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter) ($(& $signed $tr.scoreDelta)). $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
+        & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))). $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
         & $line
-        if ($tr.catalogChanged) { & $line "The check catalog changed between these runs ($($tr.catalogBefore) to $($tr.catalogAfter)), so the two scores are not measured the same way. $(& $esc (@($tr.catalogNotes) -join ' '))"; & $line }
-        if (@($tr.logicChanged).Count -gt 0) { & $line ('**Changed with the catalog, not in the tenant:** ' + (@($tr.logicChanged | ForEach-Object { "$($_.id) $(& $esc $_.title) ($($_.before) to $($_.after): $(& $esc $_.detail))" }) -join '; ')); & $line }
-        if (@($tr.lostAnswer).Count -gt 0) { & $line ('**No answer in this run (neither a fix nor a failure):** ' + (@($tr.lostAnswer | ForEach-Object { "$($_.id) $(& $esc $_.title) (was $($_.was))" }) -join '; ')); & $line }
-        if (@($tr.newFailures).Count -gt 0) { & $line ('**Started failing:** ' + (@($tr.newFailures | ForEach-Object { "$($_.id) $(& $esc $_.title) ($($_.detail))" }) -join '; ')); & $line }
-        if (@($tr.resolved).Count -gt 0) { & $line ('**Resolved:** ' + (@($tr.resolved | ForEach-Object { "$($_.id) $(& $esc $_.title)" }) -join '; ')); & $line }
-        if (@($tr.affectedMoved).Count -gt 0) { & $line ('**Affected counts moved:** ' + (@($tr.affectedMoved | ForEach-Object { "$($_.id) $($_.before) to $($_.after)" }) -join '; ')); & $line }
-        & $table @('Domain', 'Before', 'After', 'Delta') @($tr.domains | ForEach-Object { , @((& $esc $_.label), (& $num $_.before), (& $num $_.after), (& $signed $_.delta)) })
+        if ($tr.catalogChanged) { & $line "The check catalog changed between these runs ($(& $esc $tr.catalogBefore) to $(& $esc $tr.catalogAfter)), so the two scores are not measured the same way. $(& $esc (@($tr.catalogNotes) -join ' '))"; & $line }
+        if (@($tr.logicChanged).Count -gt 0) { & $line ('**Changed with the catalog, not in the tenant:** ' + (@($tr.logicChanged | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) ($(& $esc $_.before) to $(& $esc $_.after): $(& $esc $_.detail))" }) -join '; ')); & $line }
+        if (@($tr.lostAnswer).Count -gt 0) { & $line ('**No answer in this run (neither a fix nor a failure):** ' + (@($tr.lostAnswer | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) (was $(& $esc $_.was))" }) -join '; ')); & $line }
+        if (@($tr.newFailures).Count -gt 0) { & $line ('**Started failing:** ' + (@($tr.newFailures | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) ($(& $esc $_.detail))" }) -join '; ')); & $line }
+        if (@($tr.resolved).Count -gt 0) { & $line ('**Resolved:** ' + (@($tr.resolved | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title)" }) -join '; ')); & $line }
+        if (@($tr.affectedMoved).Count -gt 0) { & $line ('**Affected counts moved:** ' + (@($tr.affectedMoved | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.before) to $(& $esc $_.after)" }) -join '; ')); & $line }
+        & $table @('Domain', 'Before', 'After', 'Delta') @($tr.domains | ForEach-Object { , @($_.label, (& $num $_.before), (& $num $_.after), (& $signed $_.delta)) })
     }
     if ($r.Contains('completion') -and @($r.completion).Count -gt 0) {
         & $line '## To complete this assessment'
@@ -107,10 +119,10 @@ function ConvertTo-PostureReportMarkdown {
     & $line '## Domain scorecards'
     & $line
     foreach ($d in $r.domains) {
-        & $line "### $($d.label)"
+        & $line "### $(& $esc $d.label)"
         & $line
-        if ($d.Contains('evidenceNote') -and $d.evidenceNote) { & $line $d.evidenceNote; & $line }
-        & $line "Score $(& $num $d.score). $($d.narrative) Pass $($d.counts.pass), fail $($d.counts.fail), accepted risk $($d.counts.acceptedRisk), covered $($d.counts.coveredBy), not evaluated $($d.counts.notEvaluated), not applicable $($d.counts.notApplicable)."
+        if ($d.Contains('evidenceNote') -and $d.evidenceNote) { & $line (& $esc $d.evidenceNote); & $line }
+        & $line "Score $(& $esc (& $num $d.score)). $(& $esc $d.narrative) Pass $($d.counts.pass), fail $($d.counts.fail), accepted risk $($d.counts.acceptedRisk), covered $($d.counts.coveredBy), not evaluated $($d.counts.notEvaluated), not applicable $($d.counts.notApplicable)."
         & $line
         $rows = @(foreach ($x in $d.checks) {
                 $detail = if ($x.affectedCount -gt 0) { (@($x.affected | Select-Object -First 5 | ForEach-Object { $_.name }) -join ', ') + $(if ($x.affectedCount -gt 5) { " and $($x.affectedCount - 5) more" }) } elseif ($x.reason) { $x.reason } else { '' }
@@ -119,7 +131,7 @@ function ConvertTo-PostureReportMarkdown {
         if ($exec) { & $table @('Check', 'Title', 'Status', 'Severity') @($rows) } else { & $table @('Check', 'Title', 'Status', 'Severity', 'License', 'Detail') @($rows) }
     }
     if (@($r.domainsNotCollected).Count -gt 0) {
-        & $line "Not collected yet: $(@($r.domainsNotCollected | ForEach-Object { $_.label }) -join ', ')."
+        & $line "Not collected yet: $(@($r.domainsNotCollected | ForEach-Object { & $esc $_.label }) -join ', ')."
         & $line
     }
 
@@ -137,7 +149,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line
         & $line 'Quick fixes that users will not notice or will barely notice.'
         & $line
-        foreach ($d in $r.doToday) { & $line "- **$($d.id) $(& $esc $d.title)** ($($d.severity)): $(& $esc $d.userImpact['text'])" }
+        foreach ($d in $r.doToday) { & $line "- **$(& $esc $d.id) $(& $esc $d.title)** ($(& $esc $d.severity)): $(& $esc $d.userImpact['text'])" }
         & $line
     }
     if ($r.Contains('plan') -and $r.plan -and @($r.plan.columns).Count -gt 0) {
@@ -148,11 +160,11 @@ function ConvertTo-PostureReportMarkdown {
         $planEntry = {
             param($p)
             $waits = @($p.waitsOn | ForEach-Object { $(if ($_.kind -eq 'needs') { 'needs ' } else { 'better after ' }) + $_.name + $(if ($_.state -eq 'done') { ' (in place)' } elseif ($_.state -eq 'unknown') { ' (not judged, check it first)' }) }) -join '; '
-            "- **$(& $esc $p.name)**$(if ($p.risk -and -not $p.improvementsOnly) { " ($($p.risk))" }): $($p.toFix) to $(if ($p.improvementsOnly) { 'do' } else { 'fix' }) ($(@($p.checks | ForEach-Object { $_.id }) -join ', '))$(if ($waits) { '; ' + (& $esc $waits) })"
+            "- **$(& $esc $p.name)**$(if ($p.risk -and -not $p.improvementsOnly) { " ($(& $esc $p.risk))" }): $(& $esc $p.toFix) to $(if ($p.improvementsOnly) { 'do' } else { 'fix' }) ($(@($p.checks | ForEach-Object { & $esc $_.id }) -join ', '))$(if ($waits) { '; ' + (& $esc $waits) })"
         }
         foreach ($col in $r.plan.columns) {
             if ($col.key -eq 'inPlace') { continue }
-            & $line "**$($col.title)**"
+            & $line "**$(& $esc $col.title)**"
             & $line
             foreach ($p in $col.projects) { & $line (& $planEntry $p) }
             & $line
@@ -170,20 +182,20 @@ function ConvertTo-PostureReportMarkdown {
         & $line 'Controls that protect only together. A chain breaks at its first failing link.'
         & $line
         foreach ($ch in $r.chains) {
-            $state = $(switch ($ch.status) { 'pass' { 'holds' } 'broken' { "broken at $($ch.brokenAt)" } default { 'incomplete' } })
-            & $line "- **$(& $esc $ch.name)** ($state): $(@($ch.links | ForEach-Object { "$($_.check) $($_.status)" }) -join ' > ')"
+            $state = $(switch ($ch.status) { 'pass' { 'holds' } 'broken' { "broken at $(& $esc $ch.brokenAt)" } default { 'incomplete' } })
+            & $line "- **$(& $esc $ch.name)** ($state): $(@($ch.links | ForEach-Object { "$(& $esc $_.check) $(& $esc $_.status)" }) -join ' > ')"
         }
         & $line
     }
     foreach ($bucket in $r.recommendations.Keys) {
         $items = @($r.recommendations[$bucket])
-        & $line "### $bucket"
+        & $line "### $(& $esc $bucket)"
         & $line
         if ($items.Count -eq 0) { & $line 'Nothing in this bucket.'; & $line; continue }
         foreach ($x in $items) {
-            & $line "#### $($x.id) $(& $esc $x.title)"
+            & $line "#### $(& $esc $x.id) $(& $esc $x.title)"
             & $line
-            & $line "$($x.severity)$(if ($x.effort) { ", $($effortWord[[string]$x.effort])" })$(if ($x.category -eq 'improve') { ', improvement' }), $($x.domain)$(if ($x.license.Count -gt 0) { ", needs $($x.license -join ' or ')" })$(if ($x.affectedCount -gt 0) { ", $($x.affectedCount) affected" })."
+            & $line "$(& $esc $x.severity)$(if ($x.effort) { ", $($effortWord[[string]$x.effort])" })$(if ($x.category -eq 'improve') { ', improvement' }), $(& $esc $x.domain)$(if ($x.license.Count -gt 0) { ", needs $(& $esc ($x.license -join ' or '))" })$(if ($x.affectedCount -gt 0) { ", $($x.affectedCount) affected" })."
             & $line
             $lf = $(if ($r.Contains('labels') -and $r.labels) { $r.labels } else { @{ facts = @{}; thresholds = @{} } })
             $found = @(@($x.observed.Keys | ForEach-Object { "$(if ($lf.facts.Contains($_)) { $lf.facts[$_] } else { $_ }): $(if ($x.observed[$_] -is [bool]) { if ($x.observed[$_]) { 'yes' } else { 'no' } } else { $x.observed[$_] })" }) + @($(if ($x.thresholds) { $x.thresholds.Keys | ForEach-Object { "$(if ($lf.thresholds.Contains($_)) { $lf.thresholds[$_] } else { "threshold $_" }): $($x.thresholds[$_])" } })))
@@ -194,9 +206,9 @@ function ConvertTo-PostureReportMarkdown {
             if (@($x.steps).Count -gt 1) { $n = 0; foreach ($st in $x.steps) { $n++; & $line "$n. $(& $esc $st)" } }
             else { & $line (& $esc $x.remediation) }
             & $line
-            if ($x.userImpact) { & $line "What users notice ($($x.userImpact['level'])): $(& $esc $x.userImpact['text'])"; & $line }
-            if ($x.Contains('attack') -and @($x.attack).Count) { & $line "MITRE ATT&CK: $(@($x.attack | ForEach-Object { "[$($_.id)]($($_.url)) $(& $esc $_.name)" }) -join '; ')"; & $line }
-            & $line "[Learn]($($x.learn))$(if ($x.deepLink) { " [Portal]($($x.deepLink))" })"
+            if ($x.userImpact) { & $line "What users notice ($(& $esc $x.userImpact['level'])): $(& $esc $x.userImpact['text'])"; & $line }
+            if ($x.Contains('attack') -and @($x.attack).Count) { & $line "MITRE ATT&CK: $(@($x.attack | ForEach-Object { "[$(& $esc $_.id)]($(& $url $_.url)) $(& $esc $_.name)" }) -join '; ')"; & $line }
+            & $line "[Learn]($(& $url $x.learn))$(if ($x.deepLink) { " [Portal]($(& $url $x.deepLink))" })"
             & $line
         }
     }
@@ -207,7 +219,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line 'What the tenant has, read from the evidence. No pass or fail here.'
         & $line
         foreach ($s in $r.inventory) {
-            & $line "### $($s.title) ($($s.total))"
+            & $line "### $(& $esc $s.title) ($($s.total))"
             & $line
             if ($s.note) { & $line (& $esc $s.note); & $line }
             if (@($s.rows).Count) { & $table @($s.columns) @($s.rows | Select-Object -First 50 | ForEach-Object { $row = $_; , @($s.columns | ForEach-Object { [string]$row[$_] }) }) }
@@ -245,7 +257,7 @@ function ConvertTo-PostureReportMarkdown {
                 }
             }
             & $line
-            & $line "For $($ad.seats) licensed users. Eligibility and terms are your Microsoft partner's to confirm."
+            & $line "For $(& $esc $ad.seats) licensed users. Eligibility and terms are your Microsoft partner's to confirm."
             & $line
         }
         foreach ($ho in @($ad.heldOverlap)) { & $line "Held today and overlapping: everything in $(& $esc $ho.licence) is also in $(& $esc $ho.includedIn)."; & $line }
@@ -264,21 +276,21 @@ function ConvertTo-PostureReportMarkdown {
         $cols = @($r.ca.matrix.columns)
         & $table (@('Policy') + @($cols | ForEach-Object { $_.label })) @($r.ca.matrix.rows | ForEach-Object { $row = $_; , (@($row.name) + @($cols | ForEach-Object { $row.cells[$_.key] })) })
         if (-not $exec) {
-            foreach ($p in $r.ca.policies) { & $line "- **$(& $esc $p.name)** [$($p.stateLabel)]: $(& $esc $p.summary)$(if (@($p.healthFlags).Count -gt 0) { " Flags: $(@($p.healthFlags | ForEach-Object { $_.code }) -join ', ')." })" }
+            foreach ($p in $r.ca.policies) { & $line "- **$(& $esc $p.name)** [$(& $esc $p.stateLabel)]: $(& $esc $p.summary)$(if (@($p.healthFlags).Count -gt 0) { " Flags: $(@($p.healthFlags | ForEach-Object { & $esc $_.code }) -join ', ')." })" }
             & $line
         }
     }
 
     if ($r.crosswalk) {
-        & $line "## Framework crosswalk: $($r.crosswalk.baseline) ($($r.crosswalk.framework))"
+        & $line "## Framework crosswalk: $(& $esc $r.crosswalk.baseline) ($(& $esc $r.crosswalk.framework))"
         & $line
-        & $line 'Reference numbers only; the framework text is not reproduced. Each row lists the checks that map to the group or control, with their results.'
+        & $line 'Reference numbers only; the framework text is not reproduced. Each row lists the checks that map to the group or control, with their results. The crosswalk is not the result of the framework''s own assessment, and some checks hold a lighter bar than the control they map to.'
         & $line
         foreach ($e in $r.crosswalk.entries) {
             & $line "### $(& $esc $e.name) ($($e.pass) pass, $($e.fail) fail)"
             & $line
             if (@($e.checks).Count -eq 0) { & $line 'No check maps here yet.'; & $line; continue }
-            & $table @('Reference', 'Check', 'Status', 'Severity') @($e.checks | ForEach-Object { , @($_.reference, "$($_.id) $(& $esc $_.title)", $_.status, $_.severity) })
+            & $table @('Reference', 'Check', 'Status', 'Severity') @($e.checks | ForEach-Object { , @($_.reference, "$($_.id) $($_.title)", $_.status, $_.severity) })
         }
     }
     & $line '## Appendix'
@@ -300,7 +312,7 @@ function ConvertTo-PostureReportMarkdown {
     else { & $table @('Check', 'Title', 'Status', 'Why') @($a.notEvaluated | ForEach-Object { , @($_.id, $_.title, $statusLabel[$_.status], $_.reason) }) }
     & $line '### Evidence index'
     & $line
-    & $line (($a.evidenceFiles | ForEach-Object { "``$_``" }) -join ', ')
+    & $line (@($a.evidenceFiles | ForEach-Object { & $code $_ }) -join ', ')
     & $line
     $rh = $r.runHealth
     if ($rh -and $rh.Contains('sources') -and @($rh.sources).Count -gt 0) {
@@ -312,22 +324,22 @@ function ConvertTo-PostureReportMarkdown {
     if ($rh -and @($rh.failures).Count -gt 0) {
         & $line '### Run health'
         & $line
-        if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { & $line "$(@($rh.failures).Count) step(s) could not be read. After granting a role, collect only what failed: ``$($rh.resume)``" }
+        if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { & $line "$(@($rh.failures).Count) step(s) could not be read. After granting a role, collect only what failed: $(& $code $rh.resume)" }
         elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $line "$(@($rh.failures).Count) step(s) could not be read. None of them is fixed by collecting again the same way: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how." }
         else { & $line "$(@($rh.failures).Count) step(s) could not be read. None of them is fixed by collecting again: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in." }
         & $line
         & $table @('Domain', 'Step', 'Why', 'What to do') @($rh.failures | ForEach-Object { , @($_.collector, $_.step, $_.causeLabel, $_.advice) })
         $approve = @($rh.failures | Where-Object { $_.Contains('approve') -and $_.approve } | ForEach-Object { [string]$_.approve } | Select-Object -Unique)
-        if ($approve.Count -gt 0) { & $line; & $line "A Global Administrator approves the TenantKeep app again here: $($approve[0])" }
+        if ($approve.Count -gt 0) { & $line; & $line "A Global Administrator approves the TenantKeep app again here: $(& $url $approve[0])" }
     }
     if ($rh -and $rh.Contains('notFinished') -and (@($rh.notFinished).Count + @($rh.stoppedIn).Count + @($rh.stale).Count + @($rh.cutShort).Count) -gt 0) {
         & $line '### Where the collection stopped'
         & $line
-        if (@($rh.notFinished).Count) { & $line "Did not finish: $(@($rh.notFinished) -join ', '). Collect only what is missing, into the same run: ``$($rh.resume)``"; & $line }
+        if (@($rh.notFinished).Count) { & $line "Did not finish: $(& $esc (@($rh.notFinished) -join ', ')). Collect only what is missing, into the same run: $(& $code $rh.resume)"; & $line }
         if (@($rh.stoppedIn).Count) { & $table @('Domain', 'Step that started and never finished') @(foreach ($x in $rh.stoppedIn) { , @($x.collector, $x.step) }) }
         if ($rh.Contains('notAttempted') -and @($rh.notAttempted).Count) { & $line "Not attempted, because the sign-in had ended: $(@($rh.notAttempted).Count) step(s)."; & $line; & $table @('Domain', 'Step not attempted') @(foreach ($x in $rh.notAttempted) { , @($x.collector, $x.step) }) }
         if (@($rh.stale).Count) { & $line 'Files left from an earlier attempt, not read:'; & $line; & $table @('File', 'Domain', 'Step') @(foreach ($x in $rh.stale) { , @($x.file, $x.collector, $x.step) }) }
-        if (@($rh.cutShort).Count) { $names = @($rh.cutShort | ForEach-Object { '`' + $_ + '`' }) -join ', '; & $line "Files that were not finished, never read: $names"; & $line }
+        if (@($rh.cutShort).Count) { $names = @($rh.cutShort | ForEach-Object { & $code $_ }) -join ', '; & $line "Files that were not finished, never read: $names"; & $line }
     }
     if ($rh -and $rh.Contains('serviceHealth') -and @($rh.serviceHealth).Count -gt 0) {
         & $line '### Microsoft service health when this run was made'
@@ -340,6 +352,6 @@ function ConvertTo-PostureReportMarkdown {
         & $table @('Check', 'Title', 'Status', 'How much was read') @(foreach ($x in $rh.judgedOnPart) { , @($x.id, $x.title, $statusLabel[$x.status], $x.note) })
     }
     if (@($a.errors).Count -gt 0) { & $line '### Collection errors'; & $line; foreach ($e in $a.errors) { & $line "- $(& $esc $e)" }; & $line }
-    if ($b.footer) { & $line '---'; & $line; & $line $b.footer }
+    if ($b.footer) { & $line '---'; & $line; & $line (& $enc $b.footer) }
     return $sb.ToString()
 }

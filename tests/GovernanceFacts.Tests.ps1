@@ -41,6 +41,18 @@ Describe 'PIM for Groups (GV-006) when some role-assignable groups were not read
         (& $script:Pim 'short-found' 5 @{ EligibleAssignments = 4; Groups = 1; RoleAssignableGroups = 5; GroupsRead = 2 }).status | Should -Be 'pass'
     }
 
+    It 'has no answer without the group list, and names the permission the group list is read with' {
+        $d = Join-Path $script:Root 'no-groups'
+        & $script:Write $d '06-users-summary' @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+        & $script:Write $d 'gov-04-pim-groups-summary' @{ EligibleAssignments = 0; Groups = 0 }
+        $pf = Join-Path $d 'profile.json'
+        @{ version = 1; licenses = @('P2') } | ConvertTo-Json | Set-Content -LiteralPath $pf
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = @((Invoke-PostureChecks -Evidence $d -Domain governance -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'GV-006' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'needs Directory\.Read\.All' -Because 'the TenantKeep app no longer asks for Group.Read.All (retired 2026-11-24)'
+    }
+
     It 'takes evidence from before the collector read them all as the first 100' {
         (& $script:Pim 'old-small' 40 @{ EligibleAssignments = 0; Groups = 0 }).status | Should -Be 'fail' -Because 'up to 100 groups the old collector read every one'
         $r = & $script:Pim 'old-large' 130 @{ EligibleAssignments = 0; Groups = 0 }

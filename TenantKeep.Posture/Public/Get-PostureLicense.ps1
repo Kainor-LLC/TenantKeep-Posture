@@ -40,7 +40,8 @@ function Get-PostureLicense {
     if (-not $found) {
         return [pscustomobject]@{ Valid = $false; Tier = 'none'; Customer = $null; TenantId = $TenantId; IssuedUtc = $null; ExpiresUtc = $null; KeyId = $null; Path = $null; Reason = "No licence file found (looked for $($candidates -join ', '))." }
     }
-    $r = Test-PostureLicense -Path $found -TenantId $TenantId
+    # This shows a licence and grants nothing: with no tenant to hold it to, everything else is still checked.
+    $r = $(if ($TenantId) { Test-PostureLicense -Path $found -TenantId $TenantId } else { Test-PostureLicense -Path $found -AnyTenant })
     $lic = $r.licence
     [pscustomobject]@{
         Valid      = $r.valid

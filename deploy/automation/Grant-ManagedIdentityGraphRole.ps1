@@ -5,18 +5,21 @@
     One-time setup: grants the Automation account's managed identity the application roles the runbooks need.
 .DESCRIPTION
     This is customer-side setup, run once by a Global Administrator or Privileged Role Administrator of the tenant.
-    It is a write to the tenant, deliberately outside the module: the module itself never writes.
+    It is a write to the tenant, deliberately outside the module: the module itself never writes. It acts only in the
+    tenant named by -TenantId, and refuses a Graph session in any other before it reads anything.
 
-    Default: Policy.Read.All, Directory.Read.All, Group.Read.All (the Conditional Access cycle). With -IncludeMailSend
-    also Mail.Send, which you then restrict to the sender mailbox with an Exchange application access policy:
+    Default: Policy.Read.All and Directory.Read.All (the Conditional Access cycle; Directory.Read.All reads the groups
+    the policies name and their members). With -IncludeMailSend also Mail.Send, which you then restrict to the sender
+    mailbox with an Exchange application access policy:
       New-ApplicationAccessPolicy -AppId <identity appId> -PolicyScopeGroupId <mail-enabled security group holding the mailbox> -AccessRight RestrictAccess
 
     With -IncludePosture, everything the monthly posture cycle reads: the Graph application roles every collector uses
     (SharePointTenantSettings.Read.All among them, which is how the scheduled run reads the SharePoint tenant
-    settings), Exchange.ManageAsApp on Office 365 Exchange Online (app-only Exchange and Purview), application_access
-    on the Skype and Teams Tenant Admin API, and the Global Reader directory role on the identity (what Exchange,
-    Purview and Teams app-only sign-ins map to for read access; verify Purview accepts Global Reader). Azure Reader
-    and Security Reader on the subscriptions are printed as az commands, since they are ARM, not Graph.
+    settings, and OrganizationalBranding.Read.All for company branding), Exchange.ManageAsApp on Office 365 Exchange
+    Online (app-only Exchange and Purview), application_access on the Skype and Teams Tenant Admin API, and the
+    Global Reader directory role on the identity (what Exchange, Purview and Teams app-only sign-ins map to for read
+    access; verify Purview accepts Global Reader). Azure Reader and Security Reader on the subscriptions are printed
+    as az commands, since they are ARM, not Graph.
 
     -IncludeSharePointAdminRead adds Sites.FullControl.All on SharePoint Online, and nothing grants it otherwise. It is
     what the SharePoint admin read needs (the site list, restricted search, the settings Graph does not carry), and
@@ -34,17 +37,25 @@
 
     Needs a delegated Graph session with AppRoleAssignment.ReadWrite.All and Application.Read.All; -IncludePosture also
     RoleManagement.ReadWrite.Directory for the Global Reader assignment, and -IncludePowerBI Group.ReadWrite.All.
+
+    It only grants. A role an earlier version granted and this one no longer names (Group.Read.All and
+    Organization.Read.All, before 2026-11-24) stays on the identity until an administrator removes it.
+.PARAMETER TenantId
+    The tenant the Graph session must be in. The script refuses any other.
+.PARAMETER PrincipalId
+    The object id of the managed identity: the deployment prints it as automationPrincipalId.
 .EXAMPLE
-    Connect-MgGraph -TenantId <tenant> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All, RoleManagement.ReadWrite.Directory
-    ./Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <automationPrincipalId output of the deployment> -IncludePosture
+    Connect-MgGraph -TenantId <tenant id> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All, RoleManagement.ReadWrite.Directory
+    ./Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <automationPrincipalId output of the deployment> -IncludePosture
 .EXAMPLE
-    ./Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <id> -IncludePosture -IncludeSharePointAdminRead
+    ./Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <id> -IncludePosture -IncludeSharePointAdminRead
 
     Also grants Sites.FullControl.All on SharePoint Online, for the site list in the scheduled run. Read the note above first.
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'One-time admin script output is for the console.')]
 param(
+    [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $TenantId,
     [Parameter(Mandatory)] [string] $PrincipalId,
     [switch] $IncludeMailSend,
     [switch] $IncludePosture,
@@ -54,20 +65,26 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $ctx = Get-MgContext
-if (-not $ctx) { throw 'Connect-MgGraph first, with AppRoleAssignment.ReadWrite.All and Application.Read.All.' }
+if (-not $ctx) { throw "Connect-MgGraph -TenantId $TenantId first, with AppRoleAssignment.ReadWrite.All and Application.Read.All." }
+if ([string]$ctx.TenantId -ne $TenantId) { throw "The Graph session is in tenant $($ctx.TenantId); this script only runs in $TenantId." }
 $needed = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') + @($(if ($IncludePosture) { 'RoleManagement.ReadWrite.Directory' })) + @($(if ($IncludePowerBI) { 'Group.ReadWrite.All' }))
 foreach ($scope in $needed) { if (@($ctx.Scopes) -notcontains $scope) { throw "The Graph session is missing $scope." } }
 
-$roles = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All')
+$roles = @('Policy.Read.All', 'Directory.Read.All')
 if ($IncludeMailSend) { $roles += 'Mail.Send' }
-# The posture collectors' Graph application roles: the same list Invoke-PostureCollection warns about when missing.
+# The posture collectors' Graph application roles: every one Invoke-PostureCollection warns about when missing, and
+# the two on the branding line below, which it does not check for.
 $postureGraphRoles = @(
     'User.Read.All', 'OnPremDirectorySynchronization.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All',
     'RoleManagement.Read.Directory', 'IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All',
     'DeviceManagementManagedDevices.Read.All', 'DeviceManagementConfiguration.Read.All', 'DeviceManagementServiceConfig.Read.All', 'DeviceManagementApps.Read.All',
     'BitLockerKey.ReadBasic.All', 'AttackSimulation.Read.All', 'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'LifecycleWorkflows.Read.All',
     'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'AdministrativeUnit.Read.All', 'NetworkAccess.Read.All', 'BackupRestore-Configuration.Read.All', 'ThreatHunting.Read.All', 'SecurityIncident.Read.All', 'SecurityEvents.Read.All',
-    'Organization.Read.All', 'Application.Read.All',
+    # Company branding: Microsoft lists OrganizationalBranding.Read.All for an application reading it, and not
+    # Directory.Read.All (verify); the property read takes it, the logo stream is not confirmed to (verify). A
+    # blueprint's federated credentials, applications/{id}/federatedIdentityCredentials, take Application.Read.All
+    # and no broader read (verify).
+    'OrganizationalBranding.Read.All', 'Application.Read.All',
     # The SharePoint tenant settings, through Graph: the scheduled run's default read of them.
     'SharePointTenantSettings.Read.All',
     # Intune roles and multi-admin approval, Defender for Identity health, service health and Message Center,

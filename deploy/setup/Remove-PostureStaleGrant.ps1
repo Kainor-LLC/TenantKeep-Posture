@@ -2,31 +2,42 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 <#
 .SYNOPSIS
-    Customer-side: takes away from the TenantKeep app, in this tenant, every delegated permission its published
-    manifest (TenantKeep.Posture/app.json) no longer names. With -WhatIf it only lists them.
+    Customer-side: takes away from the TenantKeep app, in this tenant, the delegated permissions its published
+    manifest (TenantKeep.Posture/app.json) lists as retired, and nothing else. It lists every change first and asks
+    before the first one; with -WhatIf it only lists them.
 .DESCRIPTION
-    The TenantKeep app holds read-only permissions on every API. Its manifest has named broader ones in the past:
-    until 2026-11-23, Azure Service Management, the Teams admin API and, as an option, the Power Platform admin API,
-    none of which offers a read-only permission. Those three moved to a second app, TenantKeep Posture for Azure,
-    Teams and Power Platform.
-
     Taking a permission off a registration does not take it away from an organisation that already approved it:
     the grant stays in that organisation's directory, and a refresh token for the app can still be redeemed for it.
-    This script removes those leftovers, so that what the app holds in this tenant is what its manifest says.
+    When a permission leaves the app, it goes on the manifest's retired list, with the API it is on and the date.
+    This script removes the permissions on that list, organisation-wide and per account, so that what the app holds
+    in this tenant no longer includes them. The list as of 2026-11-24: Exchange.Manage on Exchange Online and
+    AllSites.FullControl on SharePoint (2026-11-20); Graph Sites.Read.All and Reports.Read.All (2026-11-21); the
+    permissions on Azure Service Management, the Teams admin API and the Power Platform admin API, which offer no
+    read-only permission and are read through a second app (2026-11-23); and Graph Group.Read.All and
+    Organization.Read.All, which nothing Posture reads needs (2026-11-24).
+
+    It never removes a permission because this copy of the manifest does not name it. The app is shared with
+    TenantKeep On-Call, and a newer release of either product may ask for a permission this copy has never heard of:
+    every such permission is kept. A name the same manifest still names under resources or sharedWith is kept too,
+    whatever the retired list says, and so is what signing in needs. A copy of this script from an older release
+    therefore removes less than a newer one, never more. A name, once retired, is never asked for again.
 
     A write to the tenant, run by the customer's own administrator, deliberately outside the module: the module
     itself never writes. What it does, in order, and only in the tenant the Graph session is in:
-      1. Reads the manifest: for each API, the permissions Posture asks for (resources) and the ones the product
-         sharing the app asks for (sharedWith).
+      1. Reads the manifest's retired list: per API, the permissions taken off the app.
       2. Reads the app's delegated permission grants in this tenant, organisation-wide and per account.
-      3. For each grant, keeps every permission the manifest names for that API and removes any other. A grant
-         left with nothing is deleted; otherwise it is updated to what remains.
-      4. Says what was removed and what the app holds now. Where the registration itself lives in this tenant, it
-         also says whether the registration still lists an API the manifest does not.
+      3. Lists every change it would make: for each grant that holds a retired permission, what goes and whether
+         the grant keeps its other permissions or, left with none, is deleted. With nothing to change it says so
+         and stops there.
+      4. Asks once, before the first change (ConfirmImpact is High, so PowerShell asks unless told not to).
+         -WhatIf stops after the list. A script that has read the list passes -Confirm:$false.
+      5. Makes the changes, reading each grant again just before it changes it, so a permission approved while the
+         question waited is kept.
+      6. Says what the app holds now. Where the registration itself lives in this tenant, it also says whether the
+         registration still lists an API whose every permission was retired.
 
-    It only removes. It never adds a permission, and running it again finds nothing to do. No read of the main app
-    is lost. Azure, Teams and Power Platform are read through the second app afterwards, which an administrator
-    approves from the link Start-PostureRun prints.
+    It only removes. It never adds a permission, and running it again finds nothing to do. No read of the app is
+    lost: every permission Posture and TenantKeep On-Call ask for is kept.
 
     Needs a delegated Graph session in the tenant, as Global Administrator, Privileged Role Administrator, Cloud
     Application Administrator or Application Administrator:
@@ -34,8 +45,8 @@
 .PARAMETER TenantId
     The tenant the Graph session must be in. The script refuses any other.
 .PARAMETER AppJsonPath
-    The manifest that says what the app may hold. Default: TenantKeep.Posture/app.json next to this repository's
-    module.
+    The manifest whose retired list says what to remove. Default: TenantKeep.Posture/app.json next to this
+    repository's module.
 .PARAMETER ClientId
     The app id. Default: the one the manifest records.
 .EXAMPLE
@@ -44,8 +55,14 @@
     Lists what would be removed and changes nothing.
 .EXAMPLE
     ./deploy/setup/Remove-PostureStaleGrant.ps1 -TenantId <tenant id>
+
+    Lists what would be removed, asks, and removes it when the answer is Yes.
+.EXAMPLE
+    ./deploy/setup/Remove-PostureStaleGrant.ps1 -TenantId <tenant id> -Confirm:$false
+
+    For a script that has already read the list: removes it without asking.
 #>
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'One-time admin script output is for the console.')]
 param(
     [Parameter(Mandatory)] [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $TenantId,
@@ -58,8 +75,8 @@ Set-StrictMode -Version Latest
 
 $graph = 'https://graph.microsoft.com/v1.0'
 $graphAppId = '00000003-0000-0000-c000-000000000000'
-# What signing in needs. These carry no access to data and are kept on Microsoft Graph whether or not a manifest lists them.
-$signInBasics = 'openid', 'profile', 'offline_access', 'email'
+# What signing in needs. These carry no access to data and are never removed from Microsoft Graph, whatever a list says.
+$signInBasics = 'openid', 'profile', 'offline_access', 'email', 'User.Read'
 function Get-GraphList {
     param([string] $Uri)
     $items = [System.Collections.Generic.List[object]]::new()
@@ -71,6 +88,7 @@ function Get-GraphList {
     }
     return $items.ToArray()
 }
+$nameSet = { , [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
 
 $ctx = Get-MgContext
 if (-not $ctx) { throw 'Connect-MgGraph first (see the help for the scopes).' }
@@ -79,22 +97,35 @@ if ('DelegatedPermissionGrant.ReadWrite.All' -notin @($ctx.Scopes)) { throw 'The
 # Reading the app and the APIs: any one of these will do, so a session opened for the registration script works too.
 if (@('Application.Read.All', 'Application.ReadWrite.All', 'Directory.Read.All', 'Directory.ReadWrite.All' | Where-Object { $_ -in @($ctx.Scopes) }).Count -eq 0) { throw 'The Graph session needs Application.Read.All.' }
 
-# 1. What the manifest lets the app hold, per API.
+# 1. What the manifest retired, per API, less anything it still names there.
 $manifestPath = (Resolve-Path -LiteralPath $AppJsonPath).Path
 $manifestFile = Split-Path $manifestPath -Leaf
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
 $name = [string]$manifest['displayName']
 if (-not $ClientId) { $ClientId = [string]$manifest['clientId'] }
 if (-not $ClientId) { throw "$manifestFile carries no clientId. Pass -ClientId." }
+$named = @{}
 $shared = @($(if ($manifest.ContainsKey('sharedWith')) { $manifest['sharedWith'] }) | Where-Object { $_ })
-$allowed = @{}
 foreach ($resource in @($manifest['resources']) + @($shared | ForEach-Object { $_['resources'] })) {
     $key = ([string]$resource['appId']).ToLowerInvariant()
-    if (-not $allowed.ContainsKey($key)) { $allowed[$key] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
-    foreach ($value in @($resource['scopes'])) { $null = $allowed[$key].Add([string]$value) }
+    if (-not $named.ContainsKey($key)) { $named[$key] = & $nameSet }
+    foreach ($value in @($resource['scopes'])) { $null = $named[$key].Add([string]$value) }
 }
-if (-not $allowed.ContainsKey($graphAppId)) { $allowed[$graphAppId] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
-foreach ($value in $signInBasics) { $null = $allowed[$graphAppId].Add($value) }
+if (-not $named.ContainsKey($graphAppId)) { $named[$graphAppId] = & $nameSet }
+foreach ($value in $signInBasics) { $null = $named[$graphAppId].Add($value) }
+$retired = @{}
+foreach ($entry in @($(if ($manifest.ContainsKey('retired')) { $manifest['retired'] }) | Where-Object { $_ })) {
+    $key = ([string]$entry['appId']).ToLowerInvariant()
+    if (-not $key) { continue }
+    if (-not $retired.ContainsKey($key)) { $retired[$key] = & $nameSet }
+    foreach ($value in @($entry['scopes'])) { if ($value -and -not ($named.ContainsKey($key) -and $named[$key].Contains([string]$value))) { $null = $retired[$key].Add([string]$value) } }
+}
+if (@($retired.get_Values() | Where-Object { $_.Count -gt 0 }).Count -eq 0) { Write-Host "$manifestFile lists no permission as retired: there is nothing to remove."; return }
+# The retired names a grant holds, on the API it is for. Call it inside @(): an empty answer comes back as nothing.
+$retiredIn = {
+    param([string] $AppId, [string] $Scope)
+    @(([string]$Scope) -split '\s+' | Where-Object { $_ -and $AppId -and $retired.ContainsKey($AppId) -and $retired[$AppId].Contains($_) })
+}
 
 # 2. The app and its grants in this tenant.
 $sp = @(Get-GraphList "$graph/servicePrincipals?`$filter=appId eq '$ClientId'&`$select=id,displayName")
@@ -111,55 +142,74 @@ $api = {
     $apiOf[$ResourceId]
 }
 
-# 3. Keep what the manifest names; remove the rest.
-$removed = 0; $pending = 0
-$holds = [ordered]@{}
+# 3. Every change, listed before any is made.
+$plan = [System.Collections.Generic.List[hashtable]]::new()
+$final = [ordered]@{}
 foreach ($grant in $grants) {
     $on = & $api ([string]$grant['resourceId'])
-    $whom = $(if ([string]$grant['consentType'] -eq 'AllPrincipals') { 'the organisation' } else { "one account (object id $([string]$grant['principalId']))" })
     $have = @(([string]$grant['scope']) -split '\s+' | Where-Object { $_ })
-    $may = $(if ($on.appId -and $allowed.ContainsKey($on.appId)) { $allowed[$on.appId] } else { $null })
-    $keep = @($have | Where-Object { $may -and $may.Contains($_) })
-    $drop = @($have | Where-Object { -not ($may -and $may.Contains($_)) })
-    if ($drop.Count -gt 0) {
-        $target = "$($on.name), granted for $whom"
-        if ($keep.Count -eq 0) {
-            if ($PSCmdlet.ShouldProcess($target, "Remove the grant ($($drop -join ', '))")) {
-                $null = Invoke-MgGraphRequest -Method DELETE -Uri "$graph/oauth2PermissionGrants/$([string]$grant['id'])"
-                Write-Host "Removed from $($target): $($drop -join ', ')"
-                $removed += $drop.Count
-            }
-            else { $pending += $drop.Count; $keep = $have }
-        }
-        elseif ($PSCmdlet.ShouldProcess($target, "Remove $($drop -join ', ') from the grant, keeping $($keep.Count) permission(s)")) {
-            $null = Invoke-MgGraphRequest -Method PATCH -Uri "$graph/oauth2PermissionGrants/$([string]$grant['id'])" -Body (@{ scope = ($keep -join ' ') } | ConvertTo-Json) -ContentType 'application/json'
-            Write-Host "Removed from $($target): $($drop -join ', ')"
+    $final[[string]$grant['id']] = @{ api = $on.name; appId = $on.appId; scopes = $have }
+    $drop = @(& $retiredIn $on.appId ([string]$grant['scope']))
+    if ($drop.Count -eq 0) { continue }
+    $whom = $(if ([string]$grant['consentType'] -eq 'AllPrincipals') { 'the organisation' } else { "one account (object id $([string]$grant['principalId']))" })
+    $plan.Add(@{ id = [string]$grant['id']; on = $on; target = "$($on.name), granted for $whom"; drop = $drop; left = ($have.Count - $drop.Count) })
+}
+$total = [int](@($plan | ForEach-Object { $_.drop.Count }) + 0 | Measure-Object -Sum).Sum
+$removed = 0
+if ($total -gt 0) {
+    Write-Host "In tenant $TenantId, $name holds $total permission(s) that $manifestFile lists as retired. The changes:"
+    foreach ($p in $plan) {
+        $then = $(if ($p.left -gt 0) { "the grant keeps its other $($p.left) permission(s)" } else { 'the grant is then empty and is deleted' })
+        Write-Host "  $($p.target): remove $($p.drop -join ', '); $then"
+    }
+    Write-Host 'Every other permission stays, including any this copy of the manifest does not know.'
+
+    # 4. One question before the first change.
+    if ($PSCmdlet.ShouldProcess("$name ($ClientId) in tenant $TenantId", "Remove the $total retired permission(s) listed above")) {
+        # 5. Each grant is read again just before it is changed: what was approved while the question waited stays.
+        foreach ($p in $plan) {
+            $now = $null
+            try { $now = Invoke-MgGraphRequest -Method GET -Uri "$graph/oauth2PermissionGrants/$($p.id)" -OutputType HashTable }
+            catch { if ([string]$_.Exception.Message -notmatch '404|NotFound|ResourceNotFound') { throw } }
+            if (-not $now) { $final.Remove($p.id); Write-Host "Already gone: $($p.target)"; continue }
+            $have = @(([string]$now['scope']) -split '\s+' | Where-Object { $_ })
+            $drop = @(& $retiredIn $p.on.appId ([string]$now['scope']))
+            $keep = @($have | Where-Object { $_ -notin $drop })
+            $final[$p.id] = @{ api = $p.on.name; appId = $p.on.appId; scopes = $have }
+            if ($drop.Count -eq 0) { continue }
+            if ($keep.Count -eq 0) { $null = Invoke-MgGraphRequest -Method DELETE -Uri "$graph/oauth2PermissionGrants/$($p.id)"; $final.Remove($p.id) }
+            else { $null = Invoke-MgGraphRequest -Method PATCH -Uri "$graph/oauth2PermissionGrants/$($p.id)" -Body (@{ scope = ($keep -join ' ') } | ConvertTo-Json) -ContentType 'application/json'; $final[$p.id] = @{ api = $p.on.name; appId = $p.on.appId; scopes = $keep } }
+            Write-Host "Removed from $($p.target): $($drop -join ', ')"
             $removed += $drop.Count
         }
-        else { $pending += $drop.Count; $keep = $have }
     }
-    if ($keep.Count -gt 0) {
-        if (-not $holds.Contains($on.name)) { $holds[$on.name] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
-        foreach ($value in $keep) { $null = $holds[$on.name].Add($value) }
-    }
+    else { Write-Host 'Nothing was changed.' }
 }
+# What is still granted of the retired names: all of them when the answer was No or under -WhatIf.
+$pending = [int](@($final.get_Values() | ForEach-Object { @(& $retiredIn $_.appId ($_.scopes -join ' ')).Count }) + 0 | Measure-Object -Sum).Sum
 
-# 4. What the app holds now, and the verdict.
+# 6. What the app holds now, and the verdict.
+$holds = [ordered]@{}
+foreach ($g in $final.get_Values()) {
+    if (-not $holds.Contains($g.api)) { $holds[$g.api] = & $nameSet }
+    foreach ($value in $g.scopes) { $null = $holds[$g.api].Add($value) }
+}
 Write-Host ''
-if ($holds.Count -eq 0) { Write-Host "$name holds no delegated permission in this tenant." }
+if ($holds.get_Count() -eq 0) { Write-Host "$name holds no delegated permission in this tenant." }
 else {
-    Write-Host "$name holds in this tenant$(if ($pending -gt 0) { ' (nothing was changed)' }):"
-    foreach ($apiName in $holds.Keys) {
+    Write-Host "$name holds in this tenant:"
+    foreach ($apiName in $holds.get_Keys()) {
         $values = @($holds[$apiName] | Sort-Object)
         Write-Host ("  {0}: {1}" -f $apiName, $(if ($values.Count -le 6) { $values -join ', ' } else { "$($values.Count) permissions" }))
     }
 }
-# The registration itself, where it lives in this tenant: an API it still lists that the manifest does not.
+# The registration itself, where it lives in this tenant: an API it still lists whose every permission was retired.
+# An API no list names is left alone, as a newer release may have added it.
 $registration = @(Get-GraphList "$graph/applications?`$filter=appId eq '$ClientId'&`$select=id,requiredResourceAccess")
 $listed = @($registration | ForEach-Object { $_['requiredResourceAccess'] } | Where-Object { $_ } | ForEach-Object { ([string]$_['resourceAppId']).ToLowerInvariant() })
-$extra = @($listed | Where-Object { -not $allowed.ContainsKey($_) })
-if ($extra.Count -gt 0) { Write-Warning "The registration still lists $($extra.Count) API(s) $manifestFile does not name ($($extra -join ', ')). Run deploy/setup/New-PostureClientApp.ps1 to bring the registration in line." }
+$extra = @($listed | Where-Object { $retired.ContainsKey($_) -and -not $named.ContainsKey($_) })
+if ($extra.Count -gt 0) { Write-Warning "The registration still lists $($extra.Count) API(s) whose every permission $manifestFile retired ($($extra -join ', ')). Run deploy/setup/New-PostureClientApp.ps1 to bring the registration in line." }
 
-if ($pending -gt 0) { Write-Host "Not clean yet: $pending permission(s) the manifest does not name are still granted. Run again without -WhatIf to remove them." -ForegroundColor Yellow }
+if ($pending -gt 0) { Write-Host "Not clean yet: $pending retired permission(s) are still granted. Run again $(if ($WhatIfPreference) { 'without -WhatIf' } else { 'and answer Yes' }) to remove them." -ForegroundColor Yellow }
 elseif ($extra.Count -gt 0) { Write-Host "The grants in this tenant are clean$(if ($removed -gt 0) { " ($removed permission(s) removed)" }); the registration is not yet." -ForegroundColor Yellow }
-else { Write-Host "Clean: in tenant $TenantId, $name holds only what $manifestFile names$(if ($removed -gt 0) { " ($removed permission(s) removed)" })." -ForegroundColor Green }
+else { Write-Host "Clean: in tenant $TenantId, $name holds no permission $manifestFile lists as retired$(if ($removed -gt 0) { " ($removed permission(s) removed)" })." -ForegroundColor Green }

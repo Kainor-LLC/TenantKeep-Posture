@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md. -->
 <!-- Sample launchd job for spec 5.4: a solo admin's Mac takes a nightly CA snapshot at 06:30.
      Install: cp this file ~/Library/LaunchAgents/ and run: launchctl load ~/Library/LaunchAgents/com.kainor.tenantkeep.ca-snapshot.plist
-     Sign in once interactively with Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, Group.Read.All so the
+     Sign in once interactively with Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All so the
      token cache exists; the job reuses it until the refresh token expires (verify: cache lifetime under CA sign-in frequency). -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">

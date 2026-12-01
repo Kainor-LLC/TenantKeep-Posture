@@ -2,6 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 BeforeAll {
+    Set-StrictMode -Version Latest
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     # A run as Start-PostureRun leaves it, with one failed step recorded the way Invoke-PostureStep records it.
@@ -11,7 +12,8 @@ BeforeAll {
         @{ tenantId = '0b1c2d3e-0000-4000-8000-000000000001'; client = (Join-Path $HOME 'tenantkeep' 'clients' 'contoso-ltd'); planned = @('Entra', 'Intune'); skipped = @{ SharePoint = 'not granted' }; runAs = @{ account = 'jane.admin@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-11-20T14:00:00Z'; coverage = @() } } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $Root 'logs' 'run.json')
         @(@{ displayName = 'Contoso Ltd' }) | ConvertTo-Json | Set-Content (Join-Path $Root 'evidence' '01-organization.json')
         @{ users = 'a list of users' } | ConvertTo-Json | Set-Content (Join-Path $Root 'evidence' 'evidence-sample.json')
-        "Transcript: signed in as jane.admin@contoso.example to Contoso Ltd (0b1c2d3e-0000-4000-8000-000000000001), files in $HOME/tenantkeep" | Set-Content (Join-Path $Root 'logs' 'transcript.txt')
+        # The prompt line names the home folder with no path after it: the zip takes it out all the same.
+        @("Transcript: signed in as jane.admin@contoso.example to Contoso Ltd (0b1c2d3e-0000-4000-8000-000000000001), files in $HOME/tenantkeep", "PS $HOME> Start-PostureRun") | Set-Content (Join-Path $Root 'logs' 'transcript.txt')
         '{"results":[]}' | Set-Content (Join-Path $Root 'logs' 'checks.json')
         $Root
     }
@@ -65,6 +67,31 @@ Describe 'Export-PostureDiagnostics' {
         $html | Should -Match 'data-copy="support-1"'
         $html | Should -Match 'Export-PostureDiagnostics -Run'
         $html | Should -Not -Match 'jane\.admin@contoso\.example(?![^<]*</td>)' -Because 'the support blocks carry no account names'
+    }
+
+    It 'takes the home folder out of <Why>, where the report would leave it' -ForEach @(
+        @{ Why = 'a file address'; Folder = '/Users/made-up'; Text = 'Could not load file or assembly file:///Users/made-up/.local/share/x.dll'; Shown = 'Could not load file or assembly file://~/.local/share/x.dll' }
+        @{ Why = 'a prompt'; Folder = '/Users/made-up'; Text = 'PS /Users/made-up> Start-PostureRun'; Shown = 'PS ~> Start-PostureRun' }
+        @{ Why = 'a message that puts a colon after it'; Folder = '/Users/made-up'; Text = 'Access to /Users/made-up: denied'; Shown = 'Access to ~: denied' }
+        @{ Why = 'a JSON line with a line break escaped before the path'; Folder = '/Users/made-up'; Text = '{"message":"first line\n/Users/made-up/tenantkeep/run/x was not found"}'; Shown = '{"message":"first line\n~/tenantkeep/run/x was not found"}' }
+        @{ Why = 'a folder beside it whose name starts with the same letters: better too much than too little'; Folder = '/Users/made-up'; Text = 'Moved to /Users/made-up2/run'; Shown = 'Moved to ~2/run' }
+        @{ Why = 'a Windows path in a JSON file, in another case'; Folder = 'C:\Users\Made-Up'; Text = '{"client":"c:\\users\\made-up\\tenantkeep\\clients"}'; Shown = '{"client":"~\\tenantkeep\\clients"}' }
+    ) {
+        $saved = $HOME
+        try {
+            Set-Variable -Name HOME -Value $Folder -Scope Global -Force
+            InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } { ConvertTo-PostureSupportText -Text $T } | Should -Be $Shown
+        }
+        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
+    }
+
+    It 'changes nothing when the home folder is a root' {
+        $saved = $HOME
+        try {
+            Set-Variable -Name HOME -Value '/' -Scope Global -Force
+            InModuleScope TenantKeep.Posture { ConvertTo-PostureSupportText -Text 'PS /Users/made-up> /tmp/run' } | Should -Be 'PS /Users/made-up> /tmp/run'
+        }
+        finally { Set-Variable -Name HOME -Value $saved -Scope Global -Force }
     }
 
     It 'honours -WhatIf and refuses a folder that is not a run' {

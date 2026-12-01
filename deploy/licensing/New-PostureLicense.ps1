@@ -47,6 +47,12 @@ $licence = [ordered]@{
     expiresUtc = $expires.ToString('o')
     keyId      = $KeyId
 }
+# The signature covers the fields one per line, so a field with a line break in it could be read back with the fields
+# shifted. The module refuses such a licence (Test-PostureLicense); it is never issued. -TenantId's pattern lets a line
+# break at the end through, and -Customer comes from the order.
+foreach ($name in @($licence.Keys)) {
+    if ([string]$licence[$name] -match '[\r\n]') { throw "The licence field '$name' holds a line break, and the signature covers one field per line. Issue it without the line break." }
+}
 # Must match ConvertTo-PostureLicenceCanonical in the module: format tag then the fields, one per line, in this order; dates as UTC round-trip ('o') strings.
 $canonical = [System.Text.Encoding]::UTF8.GetBytes((@('tenantkeep-licence/1', $licence.licenceId, $licence.product, $licence.tenantId, $licence.tier, $licence.customer, $licence.issuedUtc, $licence.expiresUtc, $licence.keyId) -join "`n"))
 

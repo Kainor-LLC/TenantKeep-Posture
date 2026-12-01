@@ -112,7 +112,7 @@ Describe 'deploy scripts' {
         $src | Should -Match 'ReadOnlyPermission'
         $src | Should -Not -Match 'ApplicationPermissions' -Because 'delegated only; application permissions would outlive the signed-in user'
         $src | Should -Match 'GraphDelegatePermissions = \$graphPermissions'
-        $src | Should -Match '\$graphPermissions = @\(''User\.Read'', ''Sites\.Read\.All'', ''Group\.Read\.All''\)' -Because 'the Graph permissions the app requests are reads; Application.ReadWrite.All is the admin session scope for updating the registration, not an app permission'
+        $src | Should -Match '\$graphPermissions = @\(''User\.Read'', ''Sites\.Read\.All''\)' -Because 'the Graph permissions the app requests are reads; Application.ReadWrite.All is the admin session scope for updating the registration, not an app permission'
         $src | Should -Match 'adminconsent\?client_id='
         $src | Should -Match 'SharePoint Administrator'
         $src | Should -Match 'sharePointClientId'
@@ -189,8 +189,8 @@ Describe 'deploy scripts' {
     }
 
     It 'the grant script refuses without the admin scopes' {
-        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('Policy.Read.All') } }
-        { & (Join-Path $PSScriptRoot '..' 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1') -PrincipalId '00000000-0000-0000-0000-000000000001' } | Should -Throw '*missing AppRoleAssignment.ReadWrite.All*'
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Scopes = @('Policy.Read.All') } }
+        { & (Join-Path $PSScriptRoot '..' 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1') -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' } | Should -Throw '*missing AppRoleAssignment.ReadWrite.All*'
     }
 }
 
@@ -281,7 +281,7 @@ Describe 'SharePoint in the scheduled run' {
             param([hashtable] $With)
             # A plain variable, not $script: one: the mock runs inside the grant script, whose script scope is its own.
             $graphSent = [System.Collections.Generic.List[object]]::new()
-            Mock Get-MgContext { [pscustomobject]@{ Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All', 'RoleManagement.ReadWrite.Directory') } }
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All', 'RoleManagement.ReadWrite.Directory') } }
             Mock Write-Host { }
             Mock Invoke-MgGraphRequest {
                 $graphSent.Add([pscustomobject]@{ Method = [string]$Method; Uri = [string]$Uri; Body = $Body })
@@ -290,14 +290,14 @@ Describe 'SharePoint in the scheduled run' {
                 if ($Uri -match "servicePrincipals\?\`$filter=appId eq '([^']+)'") {
                     $app = $Matches[1]
                     # Every resource exposes every role asked of it, named by the role, so a grant can be read back.
-                    $names = 'Policy.Read.All', 'Directory.Read.All', 'Group.Read.All', 'Mail.Send', 'User.Read.All', 'OnPremDirectorySynchronization.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.Read.Directory', 'IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All', 'DeviceManagementManagedDevices.Read.All', 'DeviceManagementConfiguration.Read.All', 'DeviceManagementServiceConfig.Read.All', 'DeviceManagementApps.Read.All', 'BitLockerKey.ReadBasic.All', 'AttackSimulation.Read.All', 'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'LifecycleWorkflows.Read.All', 'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'AdministrativeUnit.Read.All', 'NetworkAccess.Read.All', 'BackupRestore-Configuration.Read.All', 'ThreatHunting.Read.All', 'SecurityIncident.Read.All', 'SecurityEvents.Read.All', 'Organization.Read.All', 'Application.Read.All', 'SharePointTenantSettings.Read.All', 'DeviceManagementRBAC.Read.All', 'SecurityIdentitiesHealth.Read.All', 'ServiceHealth.Read.All', 'ServiceMessage.Read.All', 'Domain-InternalFederation.Read.All', 'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All', 'Exchange.ManageAsApp', 'Sites.FullControl.All', 'application_access'
+                    $names = 'Policy.Read.All', 'Directory.Read.All', 'Group.Read.All', 'Mail.Send', 'User.Read.All', 'OnPremDirectorySynchronization.Read.All', 'AuditLog.Read.All', 'UserAuthenticationMethod.Read.All', 'RoleManagement.Read.Directory', 'IdentityRiskyUser.Read.All', 'IdentityRiskEvent.Read.All', 'DeviceManagementManagedDevices.Read.All', 'DeviceManagementConfiguration.Read.All', 'DeviceManagementServiceConfig.Read.All', 'DeviceManagementApps.Read.All', 'BitLockerKey.ReadBasic.All', 'AttackSimulation.Read.All', 'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'LifecycleWorkflows.Read.All', 'PrivilegedEligibilitySchedule.Read.AzureADGroup', 'AdministrativeUnit.Read.All', 'NetworkAccess.Read.All', 'BackupRestore-Configuration.Read.All', 'ThreatHunting.Read.All', 'SecurityIncident.Read.All', 'SecurityEvents.Read.All', 'Organization.Read.All', 'OrganizationalBranding.Read.All', 'Application.Read.All', 'SharePointTenantSettings.Read.All', 'DeviceManagementRBAC.Read.All', 'SecurityIdentitiesHealth.Read.All', 'ServiceHealth.Read.All', 'ServiceMessage.Read.All', 'Domain-InternalFederation.Read.All', 'AgentIdentity.Read.All', 'AgentIdentityBlueprint.Read.All', 'AgentIdentityBlueprintPrincipal.Read.All', 'Exchange.ManageAsApp', 'Sites.FullControl.All', 'application_access'
                     return @{ value = @(@{ id = "sp-$app"; appRoles = @($names | ForEach-Object { @{ id = "role:$_"; value = $_; allowedMemberTypes = @('Application') } }) }) }
                 }
                 if ($Uri -match 'roleDefinitions') { return @{ value = @(@{ id = 'def-global-reader'; displayName = 'Global Reader' }) } }
                 if ($Uri -match 'roleAssignments\?') { return @{ value = @() } }
                 throw "unexpected request $Uri"
             }
-            $null = & $script:GrantPath -PrincipalId '00000000-0000-0000-0000-000000000001' @With -WarningVariable w -WarningAction SilentlyContinue
+            $null = & $script:GrantPath -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' @With -WarningVariable w -WarningAction SilentlyContinue
             $script:GrantWarnings = @($w)
             @($graphSent | Where-Object { $_.Method -eq 'POST' -and $_.Uri -match 'appRoleAssignments$' } | ForEach-Object { "$($_.Body.resourceId) $($_.Body.appRoleId -replace '^role:', '')" })
         }
@@ -322,9 +322,9 @@ Describe 'SharePoint in the scheduled run' {
     }
 
     It 'refuses the SharePoint switch on its own' {
-        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') } }
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') } }
         Mock Invoke-MgGraphRequest { throw 'nothing should be sent' }
-        { & $script:GrantPath -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludeSharePointAdminRead } | Should -Throw '*goes with -IncludePosture*'
+        { & $script:GrantPath -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludeSharePointAdminRead } | Should -Throw '*goes with -IncludePosture*'
     }
 
     It 'keeps the Teams read when the SharePoint admin read is refused or not set up' {
@@ -503,6 +503,10 @@ Describe 'What the deployment tells the admin to run next' {
         $deploy | Should -Match ([regex]::Escape('-Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All$(if ($IncludePosture) { '', RoleManagement.ReadWrite.Directory'' })')) -Because 'the grant script refuses -IncludePosture without it, and the printed line is what a first deployment follows'
         $grant = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1')
         $grant | Should -Match ([regex]::Escape("@('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') + @(`$(if (`$IncludePosture) { 'RoleManagement.ReadWrite.Directory' }))"))
+        # The grant script takes the tenant and refuses a session in any other, so both lines it prints carry it.
+        $deploy | Should -Match ([regex]::Escape('./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId $($account.tenantId) -PrincipalId $($o.automationPrincipalId.value)'))
+        $deploy | Should -Match ([regex]::Escape('./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId $($account.tenantId) -PrincipalId $(if ($HybridWorkerPrincipalId)'))
+        $deploy | Should -Not -Match 'Grant-ManagedIdentityGraphRole\.ps1 -PrincipalId'
     }
 
     It 'says a new role can take a day to reach a job, as the scheduling guide does' {
@@ -536,7 +540,7 @@ Describe 'Power BI in the scheduled run' {
     It 'puts the identity in a security group and grants nothing on Power BI' {
         # A plain variable, not a script one: the mock runs inside the grant script, whose script scope is its own.
         $graphSent = [System.Collections.Generic.List[object]]::new()
-        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All', 'Group.ReadWrite.All') } }
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All', 'Group.ReadWrite.All') } }
         Mock Write-Host { }
         Mock Invoke-MgGraphRequest {
             $graphSent.Add([pscustomobject]@{ Method = [string]$Method; Uri = [string]$Uri; Body = $Body })
@@ -550,7 +554,7 @@ Describe 'Power BI in the scheduled run' {
             if ($Uri -match '/groups/group-1/members\?') { return @{ value = @() } }
             throw "unexpected request $Uri"
         }
-        $null = & (Join-Path $script:Automation 'Grant-ManagedIdentityGraphRole.ps1') -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludePowerBI -WarningAction SilentlyContinue
+        $null = & (Join-Path $script:Automation 'Grant-ManagedIdentityGraphRole.ps1') -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludePowerBI -WarningAction SilentlyContinue
         $created = @($graphSent | Where-Object { $_.Method -eq 'POST' -and $_.Uri -match '/groups$' })
         $created.Count | Should -Be 1
         $created[0].Body.displayName | Should -Be 'TenantKeep Posture (Power BI read)'
@@ -560,11 +564,11 @@ Describe 'Power BI in the scheduled run' {
         $added.Count | Should -Be 1
         $added[0].Body['@odata.id'] | Should -Be 'https://graph.microsoft.com/v1.0/directoryObjects/00000000-0000-0000-0000-000000000001'
         @($graphSent | Where-Object { $_.Uri -match '00000009-0000-0000-c000-000000000000' }).Count | Should -Be 0 -Because 'the identity must hold no Power BI permission, or the read-only admin API refuses it'
-        @($graphSent | Where-Object { $_.Method -eq 'POST' -and $_.Uri -match 'appRoleAssignments$' } | ForEach-Object { [string]$_.Body.appRoleId }) | Should -Be @('role:Policy.Read.All', 'role:Directory.Read.All', 'role:Group.Read.All') -Because 'the switch adds a group membership and no role'
+        @($graphSent | Where-Object { $_.Method -eq 'POST' -and $_.Uri -match 'appRoleAssignments$' } | ForEach-Object { [string]$_.Body.appRoleId }) | Should -Be @('role:Policy.Read.All', 'role:Directory.Read.All') -Because 'the switch adds a group membership and no role'
     }
 
     It 'refuses without the Graph permission that lets it make the group' {
-        Mock Get-MgContext { [pscustomobject]@{ Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') } }
-        { & (Join-Path $script:Automation 'Grant-ManagedIdentityGraphRole.ps1') -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludePowerBI } | Should -Throw '*missing Group.ReadWrite.All*'
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Scopes = @('AppRoleAssignment.ReadWrite.All', 'Application.Read.All') } }
+        { & (Join-Path $script:Automation 'Grant-ManagedIdentityGraphRole.ps1') -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludePowerBI } | Should -Throw '*missing Group.ReadWrite.All*'
     }
 }

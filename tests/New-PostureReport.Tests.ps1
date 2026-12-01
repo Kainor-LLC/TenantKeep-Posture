@@ -336,6 +336,10 @@ Describe 'Framework baselines and the crosswalk' {
         $md | Should -Match '## Framework crosswalk: nist-csf-2'
         $html = Get-Content -Raw (Join-Path $script:Root 'csf' 'report.html')
         $html | Should -Match '<section class="view" id="crosswalk">'
+        # A crosswalk is not the framework's own assessment, and some checks hold a lighter bar than the control
+        # (the second pre-release review, F2: at least fifteen SCuBA policies). Both formats say so.
+        $md | Should -Match 'not the result of the framework.s own assessment, and some checks hold a lighter bar than the control'
+        $html | Should -Match 'not the result of the framework.s own assessment, and some checks hold a lighter bar than the control'
     }
 
     It 'maps the HIPAA safeguards through the CSF references' {

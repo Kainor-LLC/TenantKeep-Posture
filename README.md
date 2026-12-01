@@ -48,10 +48,12 @@ Get-PostureCheckCatalog -Domain ca | Format-Table Id, Severity, Title
 Get-PostureRequirement | Format-Table Name, Installed, Tested, Status      # service modules here against the tested versions
 ```
 
-Nothing leaves the customer's environment: the licence is a signed file verified offline
+Nothing the module reads leaves the customer's environment: the licence is a signed file verified offline
 ([docs/licensing.md](docs/licensing.md)), there is no telemetry, and the scheduled deployment runs as a managed
 identity in the customer's own subscription ([docs/scheduling.md](docs/scheduling.md),
-[docs/footprint.md](docs/footprint.md)). How the parts fit: [docs/architecture.md](docs/architecture.md). For a security team deciding whether
+[docs/footprint.md](docs/footprint.md)). Three things reach outside it, each when you act, and the footprint names
+them: the confirmation page an app approval lands on, the trial link, and the public DNS lookups of the mail checks.
+How the parts fit: [docs/architecture.md](docs/architecture.md). For a security team deciding whether
 to allow it: [docs/security-review.md](docs/security-review.md).
 
 ## Develop

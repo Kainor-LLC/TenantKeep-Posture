@@ -14,9 +14,10 @@ function Export-PostureCaSnapshot {
           group-scope.json       per included or excluded group: transitive member count and a SHA-256 of the sorted member ids
           metadata.json          tenant, timestamp, account, scopes, API versions used, module version, policy count
 
-        Requires an existing Microsoft Graph session (Connect-MgGraph) with Policy.Read.All, Directory.Read.All and
-        Group.Read.All. The cmdlet never connects on its own and never writes to the tenant. A failure on one
-        endpoint is written to errors.txt in the run folder and the run continues.
+        Requires an existing Microsoft Graph session (Connect-MgGraph) with Policy.Read.All and Directory.Read.All;
+        Directory.Read.All reads the groups the policies name and their members. The cmdlet never connects on its own
+        and never writes to the tenant. A failure on one endpoint is written to errors.txt in the run folder and the
+        run continues.
 
         Group member UPNs are stored only with -IncludeMembers. Without it, group-scope.json holds counts and hashes.
 
@@ -37,7 +38,7 @@ function Export-PostureCaSnapshot {
     .PARAMETER PassThru
         Return a summary object (Folder, PolicyCount, Files, Errors) instead of the folder path.
     .EXAMPLE
-        Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, Group.Read.All -NoWelcome
+        Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All -NoWelcome
         Export-PostureCaSnapshot
 
         Writes ~/tenantkeep/evidence/20261013-0905-ca/ and returns that path.
@@ -64,7 +65,7 @@ function Export-PostureCaSnapshot {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
 
-    $requiredScopes = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All')
+    $requiredScopes = @('Policy.Read.All', 'Directory.Read.All')
     $context = Assert-PostureGraphScope -RequiredScope $requiredScopes
 
     $startedUtc = [datetime]::UtcNow

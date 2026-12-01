@@ -71,8 +71,91 @@ Describe 'TenantKeep.Posture/app.json' {
         foreach ($scope in @([regex]::Matches($collection, "^\s+'([A-Za-z.]+\.Read[A-Za-z.]*)'\s+= '", 'Multiline') | ForEach-Object { $_.Groups[1].Value })) {
             $graphScopes | Should -Contain $scope
         }
-        foreach ($scope in 'openid', 'profile', 'offline_access', 'User.Read', 'Policy.Read.All', 'Directory.Read.All', 'Group.Read.All', 'Organization.Read.All', 'Application.Read.All') {
+        foreach ($scope in 'openid', 'profile', 'offline_access', 'User.Read', 'Policy.Read.All', 'Directory.Read.All', 'Application.Read.All') {
             $graphScopes | Should -Contain $scope
+        }
+    }
+
+    It 'no longer asks for Group.Read.All or Organization.Read.All, and keeps Application.Read.All for the read that takes nothing else' {
+        # Retired 2026-11-24. Directory.Read.All reads the groups, their members and the organisation as Posture reads
+        # them, and company branding is read with User.Read and a reader role (verify). Application.Read.All stays:
+        # a blueprint's federated credentials, applications/{id}/federatedIdentityCredentials, take no broader read
+        # such as Directory.Read.All in its place (verify).
+        $graphScopes = @(@($script:Manifest['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
+        $graphScopes | Should -Not -Contain 'Group.Read.All'
+        $graphScopes | Should -Not -Contain 'Organization.Read.All'
+        $graphScopes | Should -Contain 'Application.Read.All'
+        $entry = @($script:Manifest['retired'] | Where-Object { $_['date'] -eq '2026-11-24' -and $_['appId'] -eq '00000003-0000-0000-c000-000000000000' })
+        $entry.Count | Should -Be 1
+        @($entry[0]['scopes'] | Sort-Object) | Should -Be @('Group.Read.All', 'Organization.Read.All')
+        $requirements = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10
+        @($requirements['steps'] | Where-Object { $_.Contains('note') -and [string]$_['note'] -match 'federatedIdentityCredentials' -and [string]$_['note'] -match 'Application\.Read\.All' }).Count | Should -Be 1 -Because 'requirements.json says which read keeps Application.Read.All on the app'
+        Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+        InModuleScope TenantKeep.Posture {
+            foreach ($label in 'Company branding', 'Company branding logos') {
+                $need = Resolve-PostureStepRequirement -Collector Entra -Label $label
+                @($need.scopes) | Should -Be @('User.Read') -Because "Run Health names what $label reads with"
+                @($need.roles) | Should -Contain 'Global Reader'
+            }
+            @((Resolve-PostureStepRequirement -Collector Entra -Label 'Role holders').scopes) | Should -Contain 'Directory.Read.All'
+            @((Resolve-PostureStepRequirement -Collector Entra -Label 'Entra collector').scopes) | Should -Be @('Policy.Read.All', 'Directory.Read.All')
+        }
+    }
+
+    It 'lists under retired only what neither product asks for, each name with its API, the date and the reason' {
+        # deploy/setup/Remove-PostureStaleGrant.ps1 removes these names and nothing else, in every tenant it is run
+        # in. A retired name that Posture or the product sharing the app still asked for would be taken from them,
+        # so a name never comes back once it is on the list.
+        $retired = @($script:Manifest['retired'])
+        $retired.Count | Should -BeGreaterThan 0
+        $asked = @{}
+        foreach ($resource in @($script:Manifest['resources']) + @($script:Manifest['sharedWith'] | ForEach-Object { $_['resources'] })) {
+            $key = ([string]$resource['appId']).ToLowerInvariant()
+            if (-not $asked.ContainsKey($key)) { $asked[$key] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+            foreach ($scope in @($resource['scopes'])) { $null = $asked[$key].Add([string]$scope) }
+        }
+        foreach ($entry in $retired) {
+            [string]$entry['date'] | Should -Match '^2026-\d{2}-\d{2}$'
+            [string]$entry['appId'] | Should -Match '^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$'
+            [string]$entry['label'] | Should -Not -BeNullOrEmpty
+            [string]$entry['reason'] | Should -Not -BeNullOrEmpty
+            @($entry['scopes']).Count | Should -BeGreaterThan 0
+            foreach ($scope in @($entry['scopes'])) {
+                $scope | Should -Not -BeIn @('openid', 'profile', 'offline_access', 'email', 'User.Read') -Because 'signing in needs it'
+                $key = ([string]$entry['appId']).ToLowerInvariant()
+                ($asked.ContainsKey($key) -and $asked[$key].Contains([string]$scope)) | Should -BeFalse -Because "$scope on $($entry['label']) is retired, so neither Posture nor the product sharing the app asks for it"
+            }
+        }
+        # Every name ever taken off what Posture asks for is on it, so the cleanup still removes what it removed
+        # before it was limited to the list.
+        $listed = @($retired | ForEach-Object { $e = $_; @($e['scopes']) | ForEach-Object { "$($e['appId']) $_" } })
+        foreach ($name in '00000002-0000-0ff1-ce00-000000000000 Exchange.Manage', '00000003-0000-0ff1-ce00-000000000000 AllSites.FullControl', '00000003-0000-0000-c000-000000000000 Sites.Read.All', '00000003-0000-0000-c000-000000000000 Reports.Read.All', '797f4846-ba00-4fd7-ba43-dac1f8f63013 user_impersonation', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239 user_impersonation', '475226c6-020e-4fb2-8a90-7a972cbfc1d4 User', '00000003-0000-0000-c000-000000000000 Group.Read.All', '00000003-0000-0000-c000-000000000000 Organization.Read.All') {
+            $listed | Should -Contain $name
+        }
+    }
+
+    It 'lets a sign-in holding what app.json asks for past the scope check of every command that has one' {
+        # A tenant approves the consent link, which names resources and nothing else. A command that required a
+        # scope off that list would refuse every tenant that approved it.
+        $graphScopes = @(@($script:Manifest['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
+        Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+        InModuleScope TenantKeep.Posture -Parameters @{ Scopes = $graphScopes } {
+            param($Scopes)
+            $script:TkpApprovedScopes = $Scopes
+            try {
+                Mock Get-MgContext { [pscustomobject]@{ TenantId = '33333333-3333-3333-3333-333333333333'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; Scopes = $script:TkpApprovedScopes } }
+                Mock Invoke-MgGraphRequest { throw 'nothing is read in this test' }
+                # What each command does first after its scope check, made to stop there.
+                Mock New-PostureEvidenceFolder { throw 'past the scope check' }
+                Mock Import-PostureProfile { throw 'past the scope check' }
+                Mock Connect-PostureSession { @{ tenantId = '33333333-3333-3333-3333-333333333333'; tenantDisplayName = 'Contoso'; account = 'reader@contoso.example' } }
+                Mock Resolve-PostureClientPath { throw 'past the scope check' }
+                Mock Write-Host { }
+                { Export-PostureCaSnapshot -OutRoot ([System.IO.Path]::GetTempPath()) } | Should -Throw 'past the scope check'
+                { Invoke-PostureCollection -ProfilePath 'profile.json' } | Should -Throw 'past the scope check'
+                { Start-PostureRun -Client 'contoso' -Confirm:$false } | Should -Throw 'past the scope check'
+            }
+            finally { Remove-Variable -Name TkpApprovedScopes -Scope Script -ErrorAction SilentlyContinue }
         }
     }
 

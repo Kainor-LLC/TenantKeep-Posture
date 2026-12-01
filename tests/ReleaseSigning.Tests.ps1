@@ -13,7 +13,8 @@ Describe 'The release workflow' {
         $script:Workflow | Should -Match 'environment: release'
         $script:Workflow | Should -Match 'id-token: write'
         $script:Workflow | Should -Match "runs-on: \$\{\{ vars\.RELEASE_SIGNING == 'on' && 'windows-latest' \|\| 'ubuntu-latest' \}\}"
-        $script:Workflow | Should -Match "if: vars\.RELEASE_SIGNING == 'on'\s+uses: azure/artifact-signing-action@v2"
+        # The action is pinned to a commit with its version after it (tests/ReleaseWorkflow.Tests.ps1 holds every pin).
+        $script:Workflow | Should -Match "if: vars\.RELEASE_SIGNING == 'on'\s+uses: azure/artifact-signing-action@[0-9a-f]{40} # v2\."
         $script:Workflow | Should -Match 'exclude-azure-cli-credential: false'
         $script:Workflow | Should -Not -Match 'client-secret|AZURE_CLIENT_SECRET|password|pfx'
     }

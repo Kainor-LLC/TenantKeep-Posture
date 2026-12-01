@@ -89,6 +89,9 @@ function Invoke-PosturePowerRest {
     .DESCRIPTION
         Throttling (429) and a busy service (500, 502, 503, 504) are waited out, after Retry-After when the answer
         carries one. The token is fetched for each attempt, so a long wait does not send an expired one.
+
+        A POST is sent only to the address in PostureReadPost, the Power Platform settings listing; Power BI takes
+        none. Any other is refused before it is sent, whoever calls.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -99,6 +102,7 @@ function Invoke-PosturePowerRest {
     )
 
     $ErrorActionPreference = 'Stop'
+    if (-not [string]::Equals($Method, 'GET', [System.StringComparison]::OrdinalIgnoreCase) -and -not (Test-PostureReadPost -Service $Service -Target $Uri)) { throw "Refused: $($Method.ToUpperInvariant()) to $(ConvertTo-PostureCallTarget -Target $Uri) is not one of the reads this module makes." }
     $policy = $script:PostureGraphRetry
     $label = @{ powerbi = 'Power BI'; powerplatform = 'Power Platform' }[$Service]
     for ($attempt = 1; ; $attempt++) {

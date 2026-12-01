@@ -77,7 +77,7 @@ function Get-PostureGovernanceFact {
     # Counted a row at a time from the group list.
     $assignable = @{ n = 0 }
     $haveGroups = Read-PostureEvidenceRow -Folder $Evidence -Name '07-groups' -OnRow { param($_row) if (Test-PostureTrue $_row.IsAssignableToRole) { $assignable.n++ } }
-    if (-not $haveGroups) { & $missing @('GV-006') '07-groups' 'Group.Read.All' }
+    if (-not $haveGroups) { & $missing @('GV-006') '07-groups' 'Directory.Read.All' }
     elseif ($null -eq $pim) { & $missing @('GV-006') 'gov-04-pim-groups-summary' 'PrivilegedEligibilitySchedule.Read.AzureADGroup' }
     else {
         $facts.roleAssignableGroups = $assignable.n

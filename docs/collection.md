@@ -387,7 +387,7 @@ needs SharePoint Administrator and one of:
 
 PnP.PowerShell 3.x can also sign in through an Entra app registration of your own. `deploy/setup/New-PostureSharePointApp.ps1`
 creates it with delegated permissions only (SharePoint AllSites.FullControl, which the tenant admin reads need and
-which delegated means bound by the reader's own rights; Graph User.Read, Sites.Read.All, Group.Read.All), asks for admin consent, writes `sharePointClientId` into profile.json and prints the steps that
+which delegated means bound by the reader's own rights; Graph User.Read, Sites.Read.All), asks for admin consent, writes `sharePointClientId` into profile.json and prints the steps that
 stay manual: consent if it was declined, the SharePoint Administrator role for the reading account, Conditional
 Access on the new app, and the connect commands. It is a tenant write and lives outside the module for that reason;
 run it once per tenant as an admin who can register apps. Delete the registration to revoke everything. With `-ClientId` and a Graph session holding Application.ReadWrite.All it
@@ -433,12 +433,12 @@ reads as one collection.
 
 ## Scopes
 
-Required: Policy.Read.All, Directory.Read.All, Group.Read.All. Optional, each unlocking the steps named above:
+Required: Policy.Read.All, Directory.Read.All. Optional, each unlocking the steps named above:
 User.Read.All, AuditLog.Read.All, UserAuthenticationMethod.Read.All, RoleManagement.Read.Directory,
 OnPremDirectorySynchronization.Read.All, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All. All delegated, all read-only.
 
 ```powershell
-Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, Group.Read.All, User.Read.All, AuditLog.Read.All, UserAuthenticationMethod.Read.All, RoleManagement.Read.Directory, OnPremDirectorySynchronization.Read.All, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All, AccessReview.Read.All, EntitlementManagement.Read.All, LifecycleWorkflows.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup, AdministrativeUnit.Read.All, ThreatHunting.Read.All, SecurityIncident.Read.All, SecurityEvents.Read.All, NetworkAccess.Read.All, BackupRestore-Configuration.Read.All, SharePointTenantSettings.Read.All, DeviceManagementRBAC.Read.All, SecurityIdentitiesHealth.Read.All, ServiceHealth.Read.All, ServiceMessage.Read.All, Domain-InternalFederation.Read.All, AgentIdentity.Read.All, AgentIdentityBlueprint.Read.All, AgentIdentityBlueprintPrincipal.Read.All -NoWelcome
+Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, User.Read.All, AuditLog.Read.All, UserAuthenticationMethod.Read.All, RoleManagement.Read.Directory, OnPremDirectorySynchronization.Read.All, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All, AccessReview.Read.All, EntitlementManagement.Read.All, LifecycleWorkflows.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup, AdministrativeUnit.Read.All, ThreatHunting.Read.All, SecurityIncident.Read.All, SecurityEvents.Read.All, NetworkAccess.Read.All, BackupRestore-Configuration.Read.All, SharePointTenantSettings.Read.All, DeviceManagementRBAC.Read.All, SecurityIdentitiesHealth.Read.All, ServiceHealth.Read.All, ServiceMessage.Read.All, Domain-InternalFederation.Read.All, AgentIdentity.Read.All, AgentIdentityBlueprint.Read.All, AgentIdentityBlueprintPrincipal.Read.All -NoWelcome
 Invoke-PostureCollection -OutRoot ~/tenantkeep/evidence
 ```
 

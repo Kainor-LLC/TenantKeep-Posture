@@ -6,10 +6,15 @@
     tenant evidence, or company information.
 .DESCRIPTION
     Pure PowerShell, no external dependency. Three ways in, one rule set:
-      pre-commit   no arguments: the staged version of every added, copied or modified file
-      commit-msg   -MessageFile <file>: the message being committed
-      pre-push     -Outgoing <range>: the message and the added lines of every commit about to leave, so a commit
-                   made with --no-verify is caught before it is public
+      pre-commit   no arguments: the staged version of every added, copied, modified or renamed file, by its name
+                   and its content
+      commit-msg   -MessageFile <file>: the message being committed, and the author and committer it will carry
+      pre-push     -Outgoing <range>: the message, the author and committer, every file name and the added lines of
+                   every commit about to leave, so a commit made with --no-verify is caught before it is public. A
+                   file git shows no lines for, because it takes it for binary, is read whole.
+    A file with NUL bytes that starts with a UTF-16 byte order mark, little or big endian, is read as UTF-16, so
+    UTF-16 text, which Windows PowerShell 5.1 writes by default, is scanned as text and not passed over as binary.
+    Any other file is read as before.
 
     Blocks: Entra client secrets, bearer tokens, private key blocks, Azure storage keys and SAS tokens, connection
     string passwords, cloud provider tokens, generic "secret = '...'" assignments, Teams and Slack webhooks, and
@@ -19,8 +24,9 @@
       1. A local deny list, built when the hook runs and never stored: every id, address, tenant name and Key Vault
          name in CLAUDE.local.md, the tenant ids, names and addresses in ~/tenantkeep/clients/*/profile.json, the
          client folder names there, and the lines of .githooks/denylist.local.txt when that file exists (one text
-         per line, or re:<regex>; gitignored). A hit is reported by file and line; the text is never printed.
-         There is no marker that lets a deny list hit through.
+         per line, or re:<regex>; gitignored). A listed id is also matched by its first eight characters and a
+         hyphen (an example made from it) and written without hyphens. A hit is reported by file and line; the
+         text is never printed. There is no marker that lets a deny list hit through.
       2. An allow list for mail domains and Microsoft tenant names in tracked text. Fixtures use reserved names
          (anything.example, contoso, fabrikam, the Fernquill demo tenant); any other mail domain or
          <name>.onmicrosoft.com or <name>.sharepoint.com is refused.
@@ -168,6 +174,14 @@ function Get-PostureDenyRegex {
             if ($t.StartsWith('re:')) { $null = $patterns.Add($t.Substring(3)) } else { $null = $literals.Add($t) }
         }
     }
+    # A listed id in two more forms: its first eight characters and a hyphen, which is how an example made from it
+    # starts ("<first eight>-0000-0000-0000-000000000000"), and the id written without hyphens.
+    foreach ($literal in @($literals)) {
+        foreach ($m in [regex]::Matches($literal, $script:GuidPattern)) {
+            $null = $patterns.Add([regex]::Escape($m.Value.Substring(0, 8)) + '-')
+            $null = $patterns.Add([regex]::Escape($m.Value.Replace('-', '')))
+        }
+    }
 
     $parts = @(@($literals | ForEach-Object { [regex]::Escape($_) }) + @($patterns) | Where-Object { $_ })
     if ($parts.Count -eq 0) { return $null }
@@ -188,6 +202,71 @@ function Get-PostureCachedDenyRegex {
         $script:PostureDenyLoaded = $true
     }
     return $script:PostureDenyRegex
+}
+
+function Get-PostureGitBlob {
+    <#
+    .SYNOPSIS
+        The bytes of a file as git holds it, unchanged: ":<path>" for the staged copy, "<commit>:<path>" for a
+        commit's. Read from git's output stream itself, because PowerShell reads a native command's output as lines
+        of text in the console's encoding, and a byte order mark does not survive that.
+    #>
+    [CmdletBinding()]
+    [OutputType([byte[]])]
+    param([Parameter(Mandatory)] [string] $Object)
+
+    $ErrorActionPreference = 'Stop'
+    $start = [System.Diagnostics.ProcessStartInfo]::new('git')
+    foreach ($a in @('cat-file', 'blob', $Object)) { $start.ArgumentList.Add($a) }
+    # The repository PowerShell is in, which is not always the process's current folder.
+    $start.WorkingDirectory = (Get-Location -PSProvider FileSystem).ProviderPath
+    $start.RedirectStandardOutput = $true
+    $start.UseShellExecute = $false
+    $process = [System.Diagnostics.Process]::Start($start)
+    try {
+        $buffer = [System.IO.MemoryStream]::new()
+        $process.StandardOutput.BaseStream.CopyTo($buffer)
+        $process.WaitForExit()
+        # Git's own message, above this one, says which file. This one does not repeat it: the name may be on the deny list.
+        if ($process.ExitCode -ne 0) { throw "git cat-file could not read a file the scan needs (exit $($process.ExitCode)), so the scan cannot pass it." }
+        return , $buffer.ToArray()
+    }
+    finally { $process.Dispose() }
+}
+
+function ConvertFrom-PostureFileByte {
+    <#
+    .SYNOPSIS
+        A file's bytes as the text the scan reads. A file with a NUL byte that starts with a UTF-16 byte order mark,
+        little or big endian, is read as UTF-16. Any other file is read as git's output reaches PowerShell, which is
+        how the scan read a staged file until now and how it reads the pre-push diff. A line ends at CR, LF or CRLF,
+        and the lines are joined with LF.
+    .DESCRIPTION
+        The NUL byte is the condition because a file without one was read as text before and is read the same way
+        now, mark and all, so nothing that was found in it is missed. A file with one was taken for binary, and only
+        its name was checked.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [byte[]] $Byte)
+
+    $text = $null
+    if ($Byte.Length -ge 2 -and [Array]::IndexOf($Byte, [byte]0) -ge 0) {
+        if ($Byte[0] -eq 0xFF -and $Byte[1] -eq 0xFE) { $text = [System.Text.UnicodeEncoding]::new($false, $false).GetString($Byte, 2, $Byte.Length - 2) }
+        elseif ($Byte[0] -eq 0xFE -and $Byte[1] -eq 0xFF) { $text = [System.Text.UnicodeEncoding]::new($true, $false).GetString($Byte, 2, $Byte.Length - 2) }
+    }
+    if ($null -eq $text) {
+        # As PowerShell reads a command's output: in the console's encoding, and without a flush at the end, so an
+        # unfinished character at the very end is left out as its reader leaves it out.
+        $decoder = [Console]::OutputEncoding.GetDecoder()
+        $chars = [char[]]::new($decoder.GetCharCount($Byte, 0, $Byte.Length, $false))
+        $null = $decoder.GetChars($Byte, 0, $Byte.Length, $chars, 0, $false)
+        $text = [string]::new($chars)
+    }
+    $reader = [System.IO.StringReader]::new($text)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    while ($null -ne ($line = $reader.ReadLine())) { $lines.Add($line) }
+    return ($lines -join "`n")
 }
 
 function Test-PostureStagedContent {
@@ -269,8 +348,33 @@ function Write-PostureScanFinding {
     Write-Host "$($Hook): refusing, $What" -ForegroundColor Red
     foreach ($f in $Finding) { Write-Host ("  {0}:{1}  [{2}]  {3}" -f $f.Path, $f.Line, $f.Rule, $f.Text) }
     if (@($Finding | Where-Object { $_.Rule -eq $script:DenyRule }).Count) { Write-Host 'A deny list hit names something in CLAUDE.local.md or a client folder. Take it out; there is no marker for it.' -ForegroundColor Yellow }
+    if (@($Finding | Where-Object { $_.Path -match ' (author|committer)$' }).Count) { Write-Host 'An author or committer comes from git config user.name and user.email, or from --author. Set an identity that may be public.' -ForegroundColor Yellow }
     if (@($Finding | Where-Object { $_.Rule -like '*allow list' }).Count) { Write-Host 'Fixtures use reserved names: name@contoso.example, contoso.onmicrosoft.com, contoso.sharepoint.com.' -ForegroundColor Yellow }
     if (@($Finding | Where-Object { $_.Rule -ne $script:DenyRule }).Count) { Write-Host "If a line is a documented fake used by a test, add the marker '$script:AllowMarker' to it." -ForegroundColor Yellow }
+}
+
+function Get-PostureStagedFile {
+    <#
+    .SYNOPSIS
+        The staged files pre-commit scans, each with its mode in the index: every file added, copied, changed or
+        renamed, a renamed or copied one by its new name. A submodule has mode 160000.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    $ErrorActionPreference = 'Stop'
+    # Renamed files too (R): git takes a moved file that was also changed for a rename. --raw -z gives
+    # ":<old mode> <new mode> <old id> <new id> <status>" and then the name, or for a rename or a copy the old and the
+    # new name, each field ended by NUL.
+    $fields = @((git diff --cached --raw -z --no-color --diff-filter=ACMR | Out-String) -split "`0")
+    for ($i = 0; $i -lt $fields.Count; $i++) {
+        $m = [regex]::Match($fields[$i], '^\s*:\d{6} (\d{6}) \S+ \S+ ([ACMR])\d*$')
+        if (-not $m.Success) { continue }
+        if ($m.Groups[2].Value -in 'R', 'C') { $i++ }
+        $i++
+        if ($i -lt $fields.Count -and $fields[$i]) { [pscustomobject]@{ Path = $fields[$i]; Mode = $m.Groups[1].Value } }
+    }
 }
 
 function Invoke-PostureStagedScan {
@@ -283,11 +387,12 @@ function Invoke-PostureStagedScan {
     param()
 
     $ErrorActionPreference = 'Stop'
-    $staged = @(git diff --cached --name-only --diff-filter=ACM -z | ForEach-Object { $_ -split "`0" } | Where-Object { $_ })
+    $staged = @(Get-PostureStagedFile)
     $findings = foreach ($file in $staged) {
-        if ($file -eq '.githooks/Test-StagedSecrets.ps1') { continue }   # the pattern list would match itself
-        $content = (git show ":$file" | Out-String)
-        Test-PostureStagedContent -Path $file -Content $content
+        if ($file.Path -eq '.githooks/Test-StagedSecrets.ps1') { continue }   # the pattern list would match itself
+        # A submodule is a commit id in the index, with no file to read; its name is still held to the rules.
+        $content = if ($file.Mode -eq '160000') { '' } else { ConvertFrom-PostureFileByte -Byte (Get-PostureGitBlob -Object ":$($file.Path)") }
+        Test-PostureStagedContent -Path $file.Path -Content $content
     }
 
     if ($findings) {
@@ -315,29 +420,75 @@ function Test-PostureCommitMessage {
     Test-PostureStagedContent -Path $Label -Content $text -Deny $Deny
 }
 
+function Test-PostureCommitIdentity {
+    <#
+    .SYNOPSIS
+        commit-msg: scans the author and the committer the commit will carry, both published with it. Returns a
+        finding object per hit.
+    .DESCRIPTION
+        git var gives each as git commit will write it: git commit puts an --author, or the author of the commit
+        being amended, in the hook's environment, and the committer comes from the same settings and variables.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()] [AllowNull()] [regex] $Deny = (Get-PostureCachedDenyRegex))
+
+    $ErrorActionPreference = 'Stop'
+    foreach ($role in 'author', 'committer') {
+        $ident = [string](git var "GIT_$($role.ToUpperInvariant())_IDENT")
+        if ($LASTEXITCODE -ne 0 -or -not $ident) { throw "commit-msg: git var gave no $role, so the $role cannot be scanned." }
+        # "Name <address> 1764000000 +0000": the date is not part of who it is.
+        Test-PostureStagedContent -Path "commit $role" -Content ($ident -replace '\s+\d+\s+[+-]\d{4}\s*$', '') -Deny $Deny
+    }
+}
+
 function Invoke-PostureMessageScan {
     <#
     .SYNOPSIS
-        commit-msg: scans the message file git hands over. Returns the exit code.
+        commit-msg: scans the message file git hands over, and the author and committer. Returns the exit code.
     #>
     [CmdletBinding()]
     [OutputType([int])]
     param([Parameter(Mandatory)] [string] $Path)
 
     $ErrorActionPreference = 'Stop'
-    $findings = @(Test-PostureCommitMessage -Message ([string](Get-Content -Raw -LiteralPath $Path)))
+    $findings = @(Test-PostureCommitMessage -Message ([string](Get-Content -Raw -LiteralPath $Path))) + @(Test-PostureCommitIdentity)
     if ($findings.Count -gt 0) {
-        Write-PostureScanFinding -Hook 'commit-msg' -What 'the commit message carries a possible secret or company information:' -Finding $findings
+        Write-PostureScanFinding -Hook 'commit-msg' -What 'the commit message, its author or its committer carries a possible secret or company information:' -Finding $findings
         return 1
     }
     return 0
 }
 
+function Get-PostureBinaryChange {
+    <#
+    .SYNOPSIS
+        The files a commit adds, copies, changes or renames that git shows no lines for because it takes them for
+        binary, UTF-16 text among them for its NUL bytes. A renamed or copied file by its new name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [string] $Commit)
+
+    $ErrorActionPreference = 'Stop'
+    # --numstat -z: "added<TAB>deleted<TAB>name" per file, with "-" for both counts when git takes it for binary. A
+    # rename or a copy has no name there; the old and the new name are the next two fields.
+    $fields = @((git show --format= --numstat -z --diff-filter=ACMR $Commit | Out-String) -split "`0")
+    for ($i = 0; $i -lt $fields.Count; $i++) {
+        $m = [regex]::Match($fields[$i], '^\s*(-|\d+)\t(-|\d+)\t(.*)$')
+        if (-not $m.Success) { continue }
+        $name = $m.Groups[3].Value
+        if (-not $name -and $i + 2 -lt $fields.Count) { $name = $fields[$i + 2]; $i += 2 }
+        if ($m.Groups[1].Value -eq '-' -and $name) { $name }
+    }
+}
+
 function Test-PostureOutgoingCommit {
     <#
     .SYNOPSIS
-        Scans the commits a push would publish: each message, each added or changed file name, each added line.
-        Returns a finding object per hit, with the commit in Path.
+        Scans the commits a push would publish: each message, author and committer, each added, copied, changed or
+        renamed file name, each added line, and the whole of each such file git takes for binary. Returns a finding
+        object per hit, with the commit in Path.
     .PARAMETER Range
         What git rev-list takes: "<remote sha>..<local sha>", or "<local sha> --not --remotes" for a new branch.
     #>
@@ -355,6 +506,10 @@ function Test-PostureOutgoingCommit {
     foreach ($sha in $commits) {
         $short = $sha.Substring(0, 7)
         Test-PostureCommitMessage -Message ((git log -1 --format=%B $sha) -join "`n") -Label "$short message" -Deny $Deny
+        # The author and the committer are published with the commit.
+        $who = @(git log -1 --format='%an <%ae>%n%cn <%ce>' $sha)
+        Test-PostureStagedContent -Path "$short author" -Content $who[0] -Deny $Deny
+        Test-PostureStagedContent -Path "$short committer" -Content $who[1] -Deny $Deny
         # Added lines per file, from a zero-context diff. Deleted lines and context are not published by this commit.
         $file = $null
         $added = [System.Collections.Generic.List[string]]::new()
@@ -368,9 +523,19 @@ function Test-PostureOutgoingCommit {
             if ($file -and $line.StartsWith('+')) { $added.Add($line.Substring(1)) }
         }
         . $flush
-        # A binary file has no added lines; its name is still checked.
-        foreach ($name in @(git show --format= --name-only --diff-filter=ACMR $sha | Where-Object { $_ })) {
-            foreach ($p in $script:BlockedPathPatterns) { if ($name -match $p.Pattern) { [pscustomobject]@{ Path = "$short $name"; Line = 0; Rule = $p.Name; Text = '(file name)' } } }
+        # Every file name, a binary file's too, is held to the path rules and the deny list. The rules are matched on
+        # the name alone, as in pre-commit, since most start at the beginning of the name; the commit goes into the
+        # finding afterwards. A deny list hit keeps its withheld path.
+        foreach ($name in @(git show --format= --name-only -z --diff-filter=ACMR $sha | ForEach-Object { $_ -split "`0" } | Where-Object { $_ })) {
+            foreach ($hit in @(Test-PostureStagedContent -Path $name -Content '' -Deny $Deny)) {
+                if ($hit.Path -eq $name) { $hit.Path = "$short $name" }
+                $hit
+            }
+        }
+        # A file git takes for binary has no added lines. It is read whole, by its byte order mark, so UTF-16 text
+        # is scanned as text; a file that is binary after all gets the name rules only, as above.
+        foreach ($name in @(Get-PostureBinaryChange -Commit $sha)) {
+            Test-PostureStagedContent -Path "$short $name" -Content (ConvertFrom-PostureFileByte -Byte (Get-PostureGitBlob -Object "$($sha):$name")) -Deny $Deny
         }
     }
 }

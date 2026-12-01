@@ -9,8 +9,7 @@
       ],
       "scopes": [
         "Policy.Read.All",
-        "Directory.Read.All",
-        "Group.Read.All"
+        "Directory.Read.All"
       ],
       "note": "Global Reader reads every Entra setting the collector uses."
     },
@@ -211,7 +210,7 @@
         "Global Reader"
       ],
       "scopes": [
-        "Group.Read.All",
+        "Directory.Read.All",
         "PrivilegedEligibilitySchedule.Read.AzureADGroup"
       ],
       "note": "The members of the groups that hold a role, and who PIM for Groups lets join them."
@@ -622,9 +621,9 @@
         "Global Reader"
       ],
       "scopes": [
-        "Organization.Read.All"
+        "User.Read"
       ],
-      "note": "A tenant without branding answers 404, which reads as none, not as a failure."
+      "note": "Microsoft lists User.Read for a person reading company branding, with a role such as Global Reader or Organizational Branding Administrator, and OrganizationalBranding.Read.All for an application; Directory.Read.All is not among them (verify). A tenant without branding answers 404, which reads as none, not as a failure."
     },
     {
       "collector": "Intune",
@@ -809,7 +808,7 @@
       "scopes": [
         "AgentIdentityBlueprint.Read.All"
       ],
-      "note": "Microsoft names Agent ID Administrator as the least privileged role for an account that does not own the blueprints. Whether Global Reader may list them is not yet seen on a live tenant (verify)."
+      "note": "Microsoft names Agent ID Administrator as the least privileged role for an account that does not own the blueprints. Whether Global Reader may list them is not yet seen on a live tenant (verify). The federated credentials of a blueprint that keeps a secret are read from applications/{id}/federatedIdentityCredentials, which takes Application.Read.All and no broader read such as Directory.Read.All (verify); that read is why the TenantKeep app asks for Application.Read.All. Without it the blueprints are still listed and the summary names the federated credentials as not read."
     },
     {
       "collector": "Entra",

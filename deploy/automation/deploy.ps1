@@ -15,7 +15,8 @@
       5. Link the schedules.
       6. Wait for every package import to finish, retrying one that fails on Automation's side, and say when a job
          can start. Stops with an error if an import still fails or is still running after -ImportWaitMinutes.
-    Then, once, a Global Administrator runs Grant-ManagedIdentityGraphRole.ps1 with the printed principal id.
+    Then, once, a Global Administrator runs Grant-ManagedIdentityGraphRole.ps1 with the tenant id and the printed
+    principal id.
 .EXAMPLE
     ./deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -WhatIf
 .EXAMPLE
@@ -58,7 +59,7 @@ param(
     # neither the sandbox's three hours nor its memory and disk. -HybridWorkerGroup names a worker group that already
     # exists in the Automation account; the monthly schedule then starts the runbook there. -HybridWorkerPrincipalId is
     # the object id of the identity the worker machine signs in as: it gets the storage and vault roles here, and the
-    # tenant roles from Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <that id>.
+    # tenant roles from Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <that id>.
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$')] [string] $HybridWorkerGroup,
     [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $HybridWorkerPrincipalId,
     # The versions the module is tested with (Get-PostureRequirement)
@@ -263,12 +264,12 @@ Write-Host ''
 Write-Host 'Next, once, as a Global Administrator of the tenant:'
 # The grant script refuses without these; with -IncludePosture it also assigns Global Reader, which needs the third.
 Write-Host "  Connect-MgGraph -TenantId $($account.tenantId) -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All$(if ($IncludePosture) { ', RoleManagement.ReadWrite.Directory' })$(if ($IncludePosture -and $IncludePowerBI) { ', Group.ReadWrite.All' }) -NoWelcome"
-Write-Host "  ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -PrincipalId $($o.automationPrincipalId.value)$(if ($EmailTo) { ' -IncludeMailSend' })$(if ($IncludePosture) { ' -IncludePosture' })$(if ($IncludePosture -and $SharePointAdminUrl) { ' -IncludeSharePointAdminRead' })$(if ($IncludePosture -and $IncludePowerBI) { ' -IncludePowerBI' })"
+Write-Host "  ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId $($account.tenantId) -PrincipalId $($o.automationPrincipalId.value)$(if ($EmailTo) { ' -IncludeMailSend' })$(if ($IncludePosture) { ' -IncludePosture' })$(if ($IncludePosture -and $SharePointAdminUrl) { ' -IncludeSharePointAdminRead' })$(if ($IncludePosture -and $IncludePowerBI) { ' -IncludePowerBI' })"
 if ($IncludePosture -and $IncludePowerBI) { Write-Host '  (-IncludePowerBI puts the identity in a security group and grants nothing. A Fabric administrator then names that group in the Fabric admin portal, Tenant settings, Admin API settings, "Service principals can access read-only admin APIs".)' }
 if ($IncludePosture -and $SharePointAdminUrl) { Write-Host '  (-IncludeSharePointAdminRead grants Sites.FullControl.All on SharePoint Online, which the site list needs. Its help says what that means; leave -SharePointAdminUrl out to do without.)' }
 if ($IncludePosture -and $HybridWorkerGroup) {
     Write-Host "  The posture runbook runs on the worker group $HybridWorkerGroup, as the identity of the worker machine: grant that identity the same roles,"
-    Write-Host "  ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -PrincipalId $(if ($HybridWorkerPrincipalId) { $HybridWorkerPrincipalId } else { '<object id of the worker machine''s identity>' }) -IncludePosture"
+    Write-Host "  ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId $($account.tenantId) -PrincipalId $(if ($HybridWorkerPrincipalId) { $HybridWorkerPrincipalId } else { '<object id of the worker machine''s identity>' }) -IncludePosture"
     if (-not $HybridWorkerPrincipalId) { Write-Host '  and run this script again with -HybridWorkerPrincipalId <that id>, so it can read and write the storage containers and read the Purview certificate.' }
 }
 $after = $(if ($notReady) { ' (once the imports above show Succeeded)' } else { '' })

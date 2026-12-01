@@ -45,7 +45,7 @@ Describe 'New-PostureSharePointApp.ps1 with an existing registration' {
         $text = ($out | Out-String)
         $text | Should -Match 'Added AllSites.FullControl'
         $text | Should -Match 'Admin consent granted for AllSites.Read AllSites.FullControl on Office 365 SharePoint Online'
-        $text | Should -Match 'Consent already covers User.Read, Sites.Read.All, Group.Read.All on Microsoft Graph'
+        $text | Should -Match 'Consent already covers User\.Read, Sites\.Read\.All on Microsoft Graph\.'
         $text | Should -Match 'Granted through Graph; nothing to do'
         (Get-Content -Raw $profilePath | ConvertFrom-Json).sharePointClientId | Should -Be 'aaaaaaaa-0000-0000-0000-000000000001'
         $requests = & $script:ReadRequests
@@ -70,5 +70,18 @@ Describe 'New-PostureSharePointApp.ps1 with an existing registration' {
         $env:TKP_SPOAPP_SP = 'missing'
         $text = (& $script:Script -Tenant contoso.onmicrosoft.com -ClientId 'aaaaaaaa-0000-0000-0000-000000000001' -WhatIf 6>&1 | Out-String)
         $text | Should -Match 'consent skipped'
+    }
+}
+
+Describe 'New-PostureSharePointApp.ps1, what it asks Microsoft Graph for' {
+    It 'asks for no group permission, since nothing the SharePoint collector runs reads groups' {
+        # The collector's PnP reads are the four below, which go to SharePoint, not to Graph (verify). The app asked
+        # for Group.Read.All from its first version, and nothing read with it.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Script, [ref]$null, [ref]$null)
+        $assignment = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$graphPermissions' }, $true))
+        $assignment.Count | Should -Be 1
+        @($assignment[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }) | Should -Be @('User.Read', 'Sites.Read.All')
+        $collector = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Invoke-PostureSharePointCollection.ps1')
+        @([regex]::Matches($collector, 'Get-PnP[A-Za-z]+') | ForEach-Object { $_.Value } | Sort-Object -Unique) | Should -Be @('Get-PnPTenant', 'Get-PnPTenantRestrictedSearchAllowedList', 'Get-PnPTenantRestrictedSearchMode', 'Get-PnPTenantSite') -Because 'a PnP cmdlet that reads through Graph would need a Graph permission this app may not ask for'
     }
 }

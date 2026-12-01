@@ -7,7 +7,10 @@ function ConvertTo-PostureSupportText {
         addresses, ids, IP addresses and the home folder.
     .DESCRIPTION
         Best effort, by pattern: read the text before sending it. Microsoft's own app ids stay, so a message about
-        Graph or the Exchange app still says which one.
+        Graph or the Exchange app still says which one. Every occurrence of the home folder is taken out
+        (ConvertTo-PostureTildePath -Anywhere), the first letters of a folder beside it with the same start included:
+        the text is made to leave the machine (the diagnostics zip, the report's Copy for Support blocks), so better
+        too much than too little.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -20,7 +23,7 @@ function ConvertTo-PostureSupportText {
     $t = $Text
     # Unique first, then longest first: -Unique on a length key would drop a different name of the same length.
     foreach ($n in @($Name | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique | Sort-Object { - $_.Length })) { $t = [regex]::Replace($t, [regex]::Escape($n), '{name}', 'IgnoreCase') }
-    if ($HOME) { $t = $t.Replace($HOME, '~') }
+    $t = ConvertTo-PostureTildePath -Text $t -Anywhere
     $t = $t -replace '[A-Za-z0-9._%+''-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '{user}'
     $t = $t -replace '[A-Za-z0-9-]+(-my|-admin)?\.sharepoint\.(com|us|cn|de)[^\s"''<>]*', '{site}'
     $t = $t -replace '[A-Za-z0-9-]+\.onmicrosoft\.com', '{tenant}.onmicrosoft.com'

@@ -1,8 +1,8 @@
 # What gets installed, and where
 
 The complete inventory of what TenantKeep Posture puts in a customer's environment, per way of running it, and how to
-remove every piece. Nothing on this page phones home, and nothing leaves a tenant. The pictures come first, then the
-inventory they summarise.
+remove every piece. Nothing on this page phones home. Three things reach outside your environment, each when you act,
+and [What Kainor holds](#what-kainor-holds) names them. The pictures come first, then the inventory they summarise.
 
 ## The whole system
 
@@ -15,8 +15,8 @@ inventory they summarise.
 </div>
 
 That is all of it for a run on your own machine. No Kainor server sits between the module and Microsoft. The report
-is one file that loads nothing from anywhere, and the licence is a file checked on your machine. Nothing is sent to
-Kainor, and nothing is written to your tenant.
+is one file that loads nothing from anywhere, and the licence is a file checked on your machine. Nothing the run reads
+is sent to Kainor, and nothing is written to your tenant.
 
 ## On a schedule, in your own Azure
 
@@ -60,9 +60,26 @@ managed identity.
   <div class="node you"><b>The module</b> <span>Compares the signature with public keys built into it</span></div>
 </div>
 
-That file is the only thing that travels from Kainor to you, and nothing travels back: no licence server, no
-telemetry, no callbacks. Kainor also publishes the sign-in apps. It controls their names, redirect addresses and
-permission lists, all of which are in the source, and it holds no credential for any of them.
+That file is the only thing that travels from Kainor to you. Nothing the module reads travels back: no licence
+server, no telemetry, no callbacks. Kainor also publishes the sign-in apps. It controls their names, redirect
+addresses and permission lists, all of which are in the source, and it holds no credential for any of them.
+
+Three things do reach outside your environment, each when you act:
+
+- **Approving an app.** After an administrator approves the TenantKeep app or the second app, Microsoft sends the
+  browser to Kainor's confirmation page, tenantkeep.app/consent/, with your tenant id and the list of approved
+  permissions in the address. The page shows the tenant id. Its own code sends nothing on and keeps nothing, and
+  the site's host receives the address as any web host does.
+- **The trial link.** The trial link in the report carries your tenant id to tenantkeep.app when you open it
+  ([licensing.md](licensing.md)).
+- **The mail checks.** They look up the public DNS records of your custom domains, so those domain names reach the
+  resolver your machine uses.
+
+The confirmation page and the trial page also load their fonts from Google, and the trial page loads Cloudflare's
+bot check. Like any service a page loads from, those see your IP address and the site's name. With a browser's
+usual settings the font requests do not carry the page's address, so Google does not see the tenant id in it.
+Cloudflare's bot check is a script that runs in the trial page, so it can read what the page holds, the tenant id
+included (verify what it records).
 
 ## A domain on premises
 
@@ -80,11 +97,11 @@ consent record for the one app the sign-in goes through.
 | Where | What | Why | Remove |
 |---|---|---|---|
 | The admin's machine | The `TenantKeep.Posture` PowerShell module, an evidence folder per run, a client folder per tenant (profile.json, brand.json, exceptions.json, tenantkeep.lic, imports/) | Everything the report needs stays here | Delete the folders |
-| Entra ID, enterprise applications | **TenantKeep**: the consent record (service principal) for Kainor's multi-tenant public client, which this report and the TenantKeep On-Call app both sign in to for what they read. It holds what an administrator approved and nothing else. The link Posture gives names Posture's permissions only, the ones under `resources` in the module's app.json: the Graph read scopes the collectors use (SharePoint tenant settings through Graph's read-only SharePointTenantSettings.Read.All). Every permission on this app is read-only by its name, on every API. No SharePoint, Azure, Teams or Power Platform permission: those are on the apps below. A customer who also uses On-Call approves its reads from On-Call's own link, by name (`sharedWith` in app.json lists them; two reveal a LAPS password or a BitLocker key to an administrator who already holds the role for it). In such a tenant a token for either product carries what was approved for both, because Microsoft issues one set of permissions per app. Nothing on this app can write, and a test in the repository fails if a scope that is not read-only by name is added, on any API. No credentials exist for it anywhere | The sign-in for everything read through Microsoft Graph; the app acts as the admin, never on its own | Delete the enterprise application; the next run says consent is needed. That also signs On-Call out of this tenant |
+| Entra ID, enterprise applications | **TenantKeep**: the consent record (service principal) for Kainor's multi-tenant public client, which this report and the TenantKeep On-Call app both sign in to for what they read. It holds what an administrator approved and nothing else. The link Posture gives names Posture's permissions only, the ones under `resources` in the module's app.json: the Graph read scopes the collectors use (SharePoint tenant settings through Graph's read-only SharePointTenantSettings.Read.All). Every permission on this app is read-only by its name, on every API. No SharePoint, Azure, Teams or Power Platform permission: those are on the apps below. A customer who also uses On-Call approves its reads from On-Call's own link, by name (`sharedWith` in app.json lists them; two reveal a LAPS password or a BitLocker key to an administrator who already holds the role for it). In such a tenant a token for either product carries what was approved for both, because Microsoft issues one set of permissions per app. Nothing on this app can write, and a test in the repository fails if a scope that is not read-only by name is added, on any API. A permission taken off it goes on the `retired` list in app.json, with the date (Group.Read.All and Organization.Read.All on 2026-11-24), and stays granted in an organisation that approved it until removed. No credentials exist for it anywhere | The sign-in for everything read through Microsoft Graph; the app acts as the admin, never on its own | Delete the enterprise application; the next run says consent is needed. That also signs On-Call out of this tenant. To keep it and take away only the retired permissions, run `deploy/setup/Remove-PostureStaleGrant.ps1`: it lists them, asks once and removes nothing else |
 | Entra ID, the same enterprise application, optional | One more permission on **TenantKeep**, approved from a link of its own and only by a customer who wants the Power BI checks: Tenant.Read.All on the Power BI Service, read-only by name | The Power BI checks | Revoke the permission on the enterprise application, or never open the link |
-| Entra ID, enterprise applications, only where Azure, Teams or Power Platform is read | **TenantKeep Posture for Azure, Teams and Power Platform**: Kainor's second public client (`app-services.json` in the module), which Posture alone signs in to. Three APIs offer no read-only permission, only one to act as the signed-in administrator, and this app holds those: user_impersonation on Azure Service Management and on the Teams tenant admin API, and, from a link of its own for a customer who wants the Power Platform checks, User on the PowerApps Service. Beside them, the Graph scopes for signing in and no Graph read. The Teams module wants a Graph token and a Teams token from one app, so it is handed this app's Graph token, which carries the sign-in and nothing else; every Graph read of the run goes through **TenantKeep**. They are kept off **TenantKeep** so that app holds read-only permissions only: a refresh token for an app can be redeemed for any API the organisation granted that app, so one broader permission there would reach every tenant that approved it. The module reads each of the three through one entry point that refuses anything but a read (docs/security-review.md). No credentials exist for it anywhere | The Azure and Teams collectors and the Power Platform checks | Delete the enterprise application; the next run skips those three and gives the link. An organisation that approved **TenantKeep** before 2026-11-23, when it still named Azure and Teams, removes those older grants with `deploy/setup/Remove-PostureStaleGrant.ps1` |
+| Entra ID, enterprise applications, only where Azure, Teams or Power Platform is read | **TenantKeep Posture for Azure, Teams and Power Platform**: Kainor's second public client (`app-services.json` in the module), which Posture alone signs in to. Three APIs offer no read-only permission, only one to act as the signed-in administrator, and this app holds those: user_impersonation on Azure Service Management and on the Teams tenant admin API, and, from a link of its own for a customer who wants the Power Platform checks, User on the PowerApps Service. Beside them, the Graph scopes for signing in and no Graph read. The Teams module wants a Graph token and a Teams token from one app, so it is handed this app's Graph token, which carries the sign-in and nothing else; every Graph read of the run goes through **TenantKeep**. They are kept off **TenantKeep** so that app holds read-only permissions only: a refresh token for an app can be redeemed for any API the organisation granted that app, so one broader permission there would reach every tenant that approved it. The module reads each of the three through one entry point that refuses anything but a read (docs/security-review.md). No credentials exist for it anywhere | The Azure and Teams collectors and the Power Platform checks | Delete the enterprise application; the next run skips those three and gives the link. An organisation that approved **TenantKeep** before 2026-11-23, when it still named Azure and Teams, removes those older grants with `deploy/setup/Remove-PostureStaleGrant.ps1`, which removes what app.json lists as retired and nothing else |
 | Entra ID, enterprise applications, optional | **TenantKeep Posture for SharePoint**: Kainor's second public client, the only one that asks for SharePoint full control (AllSites.FullControl, delegated, plus the Graph sign-in scopes). Never consented for the organisation: `deploy/setup/Grant-PostureSharePointAccess.ps1` adds it, requires assignment and grants it to named admins one at a time, and can turn sign-in to it off between runs. No credentials exist for it anywhere | The SharePoint admin read (default links, Anyone link expiry, guest expiry, sites, restricted search), which Graph does not return | The same script with `-Remove`, or delete the enterprise application |
-| Entra ID, app registrations, optional | **TenantKeep Posture (SharePoint)**: a customer-owned public client for the manual path without the Kainor app (Graph User.Read, Sites.Read.All, Group.Read.All; SharePoint AllSites.FullControl) | PnP.PowerShell needs an app id to sign the admin in | Delete the app registration |
+| Entra ID, app registrations, optional | **TenantKeep Posture (SharePoint)**: a customer-owned public client for the manual path without the Kainor app (Graph User.Read, Sites.Read.All; SharePoint AllSites.FullControl). One registered before 2026-11-24 also asked for Group.Read.All, which nothing reads with; remove it from the registration and its consent | PnP.PowerShell needs an app id to sign the admin in | Delete the app registration |
 | Entra ID, roles on the admin | Global Reader covers Entra, Intune and Defender reads; SharePoint Administrator for the SharePoint collector; Global Reader also covers Exchange and most Purview reads, with Purview role groups for Insider Risk, Communication Compliance, audit retention and eDiscovery; Reader and Security Reader on Azure subscriptions only if the Azure domain is wanted; Fabric Administrator (on an account with a Power BI or Fabric licence, the free one counts) and Power Platform Administrator only if the Power Platform and Power BI domain is wanted, since neither product has a read-only role for these settings | The module reads as the signed-in admin | Standard role removal |
 | A domain-joined Windows machine, hybrid tenants only | Nothing installed: `Get-ADBaseline.ps1` runs once as a domain user with RSAT and writes a folder | The AD facts for the hybrid domain | Delete the folder |
 

@@ -2,6 +2,8 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 BeforeAll {
+    # The gate runs the suite under strict mode; so does this file, whoever runs it.
+    Set-StrictMode -Version Latest
     . (Join-Path $PSScriptRoot '..' '.githooks' 'Test-StagedSecrets.ps1')
     # The tests never read this machine's notes or client folders: no deny list unless a test builds one.
     $script:PostureDenyRegex = $null
@@ -248,5 +250,333 @@ Describe 'Outgoing commits (pre-push)' {
         }
         finally { Pop-Location }
         $hits.Rule | Should -Contain 'licence file'
+    }
+}
+
+Describe 'Ways past the guard that are closed: other encodings, renames, identities, binary names, other forms of an id' {
+    BeforeAll {
+        # Git's own variables are cleared here as well, as in the block above, so that every git command below acts on
+        # the throwaway repository it names.
+        foreach ($name in @(& git rev-parse --local-env-vars)) { if ($name -and (Test-Path "Env:$name")) { Remove-Item "Env:$name" } }
+        # A made-up deny list, built the way the hook builds one: an id, an address and an organisation name.
+        $script:Id = 'aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb'
+        $script:Address = 'dana@woodgrove' + '-bank.com'
+        $extra = Join-Path $TestDrive 'made-up-denylist.txt'
+        Set-Content -LiteralPath $extra -Value @($script:Id, $script:Address, 're:woodgrove[\s._-]*bank')
+        $script:MadeUpDeny = Get-PostureDenyRegex -NotesPath (Join-Path $TestDrive 'none.md') -ClientsRoot (Join-Path $TestDrive 'none') -ExtraPath $extra
+        $script:DenyRuleName = 'company information (local deny list)'
+
+        function Invoke-ThrowawayGit {
+            param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string[]] $GitArgs)
+            $out = & git -C $Repo -c core.hooksPath=/dev/null -c commit.gpgsign=false @GitArgs 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $out" }
+        }
+        function Initialize-ThrowawayRepo {
+            param([Parameter(Mandatory)] [string] $Name)
+            $repo = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Path $repo | Out-Null
+            Invoke-ThrowawayGit $repo @('init', '--quiet')
+            # An identity of its own, for the commits below and for git var in the commit-msg scan.
+            Invoke-ThrowawayGit $repo @('config', 'user.name', 'test')
+            Invoke-ThrowawayGit $repo @('config', 'user.email', 'test@contoso.example')
+            Set-Content -LiteralPath (Join-Path $repo 'README.txt') -Value 'clean'
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'First')
+            $repo
+        }
+        # Runs a hook's entry point in a repository with the made-up deny list in place of this machine's, and
+        # returns its exit code and everything it printed.
+        function Invoke-HookScan {
+            param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [scriptblock] $Scan)
+            Push-Location -LiteralPath $Repo
+            $script:PostureDenyRegex = $script:MadeUpDeny
+            try { $all = @(& $Scan 6>&1) }
+            finally { $script:PostureDenyRegex = $null; Pop-Location }
+            $codes = @($all | Where-Object { $_ -is [int] })
+            [pscustomobject]@{
+                Code = $(if ($codes.Count) { $codes[-1] } else { $null })
+                Printed = (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
+            }
+        }
+        function Get-OutgoingFinding {
+            param([Parameter(Mandatory)] [string] $Repo)
+            Push-Location -LiteralPath $Repo
+            try { @(Test-PostureOutgoingCommit -Range 'HEAD~1..HEAD' -Deny $script:MadeUpDeny) }
+            finally { Pop-Location }
+        }
+        # What Windows PowerShell 5.1 writes by default: UTF-16 with a byte order mark.
+        function ConvertTo-EncodedByte {
+            param([Parameter(Mandatory)] [System.Text.Encoding] $Encoding, [Parameter(Mandatory)] [string] $Text)
+            [byte[]]($Encoding.GetPreamble() + $Encoding.GetBytes($Text))
+        }
+        # A text as its UTF-16 code units, so that two texts are compared character for character: a string comparison
+        # by culture can pass over a byte order mark.
+        function ConvertTo-CodeUnit {
+            param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Text)
+            (@($Text.ToCharArray() | ForEach-Object { '{0:X4}' -f [int]$_ }) -join ' ')
+        }
+        # A submodule as the index holds it: a commit id under a name, with no file behind it.
+        function Add-ThrowawaySubmodule {
+            param([Parameter(Mandatory)] [string] $Repo, [Parameter(Mandatory)] [string] $Name)
+            $commit = (& git -C $Repo rev-parse HEAD).Trim()
+            Invoke-ThrowawayGit $Repo @('update-index', '--add', '--cacheinfo', "160000,$commit,$Name")
+        }
+    }
+
+    Context 'a listed id written another way' {
+        BeforeAll {
+            $root = Join-Path $TestDrive 'forms'
+            $clients = Join-Path $root 'clients'
+            New-Item -ItemType Directory -Path (Join-Path $clients 'northwind-traders') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'CLAUDE.local.md') -Value "- Tenant $script:Id, the only one."
+            Set-Content -LiteralPath (Join-Path $clients 'northwind-traders' 'profile.json') -Value '{ "tenantId": "eeeeeeee-1111-4222-8333-ffffffffffff" }'
+            Set-Content -LiteralPath (Join-Path $root 'extra.txt') -Value 'app 1a2b3c4d-1111-4222-8333-dddddddddddd'
+            $script:FormsDeny = Get-PostureDenyRegex -NotesPath (Join-Path $root 'CLAUDE.local.md') -ClientsRoot $clients -ExtraPath (Join-Path $root 'extra.txt')
+        }
+
+        It 'denies <Why>' -ForEach @(
+            @{ Why = 'the first eight characters of an id from the notes and a hyphen, the start of an example made from it'; Text = 'Connect-MgGraph -TenantId aaaaaaaa-0000-0000-0000-000000000000' }
+            @{ Why = 'the same in capitals'; Text = 'AAAAAAAA-0000' }
+            @{ Why = 'an id from the notes without its hyphens'; Text = 'tid=aaaaaaaa111142228333bbbbbbbbbbbb' }
+            @{ Why = 'the same in capitals'; Text = 'AAAAAAAA111142228333BBBBBBBBBBBB' }
+            @{ Why = 'the first eight characters of an id from a client profile and a hyphen'; Text = 'eeeeeeee-' }
+            @{ Why = 'an id from a client profile without its hyphens'; Text = 'eeeeeeee111142228333ffffffffffff' }
+            @{ Why = 'the first eight characters of an id on a line of the extra file and a hyphen'; Text = '{1a2b3c4d-9999-4999-8999-999999999999}' }
+        ) {
+            $script:FormsDeny.IsMatch($Text) | Should -BeTrue
+        }
+
+        It 'leaves alone <Why>' -ForEach @(
+            @{ Why = 'an id that shares only seven characters with a listed one'; Text = 'aaaaaaa0-1111-4222-8333-bbbbbbbbbbbb' }
+            @{ Why = 'another made-up id'; Text = '11111111-2222-3333-4444-555555555555' }
+            @{ Why = 'the all-zero example id'; Text = '00000000-0000-0000-0000-000000000000' }
+        ) {
+            $script:FormsDeny.IsMatch($Text) | Should -BeFalse
+        }
+
+        It 'reports an example made from a listed id by file and line, without its text' {
+            $hits = @(Test-PostureStagedContent -Path 'deploy/setup/New-Thing.ps1' -Content "line one`n    ./New-Thing.ps1 -TenantId aaaaaaaa-0000-0000-0000-000000000000" -Deny $script:FormsDeny)
+            $hits.Count | Should -Be 1
+            $hits[0].Rule | Should -Be $script:DenyRuleName
+            $hits[0].Line | Should -Be 2
+            ($hits | Out-String) | Should -Not -Match '(?i)aaaaaaaa'
+        }
+    }
+
+    Context 'staged files (pre-commit)' {
+        It 'reads a staged file with a <Name> byte order mark by its mark' -ForEach @(
+            @{ Name = 'UTF-16 little endian'; Encoding = [System.Text.UnicodeEncoding]::new($false, $true) }
+            @{ Name = 'UTF-16 big endian'; Encoding = [System.Text.UnicodeEncoding]::new($true, $true) }
+        ) {
+            $repo = Initialize-ThrowawayRepo "staged-$($Name -replace '\W', '')"
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'ad-users.csv'), (ConvertTo-EncodedByte -Encoding $Encoding -Text "Name,TenantId`r`ndana,$script:Id`r`n"))
+            Invoke-ThrowawayGit $repo @('add', 'ad-users.csv')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'ad-users\.csv:2\s'
+            $r.Printed | Should -Not -Match '(?i)aaaaaaaa'
+        }
+
+        It 'reads a staged file that has no NUL byte as the scan read it before, through git show: <Name>' -ForEach @(
+            @{ Name = 'a UTF-8 byte order mark'; Byte = [byte[]](@(0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::ASCII.GetBytes("notes`nline two")) }
+            @{ Name = 'a UTF-16 little endian mark on text that is not UTF-16'; Byte = [byte[]](@(0xFF, 0xFE) + [System.Text.Encoding]::ASCII.GetBytes("notes`nline two")) }
+            @{ Name = 'a UTF-16 big endian mark on text that is not UTF-16'; Byte = [byte[]](@(0xFE, 0xFF) + [System.Text.Encoding]::ASCII.GetBytes("notes`nline two")) }
+            @{ Name = 'bytes that are not UTF-8'; Byte = [byte[]](0x61, 0xE9, 0x62, 0xFF, 0x0A, 0x63, 0xC3) }
+            @{ Name = 'lines ended by CR, LF and CRLF'; Byte = [System.Text.Encoding]::ASCII.GetBytes("a`rb`nc`r`nd`n") }
+        ) {
+            $repo = Initialize-ThrowawayRepo "as-before-$($Name -replace '\W', '')"
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'file.txt'), $Byte)
+            Invoke-ThrowawayGit $repo @('add', 'file.txt')
+            Push-Location -LiteralPath $repo
+            try {
+                # Until this change the scan read a staged file as git show's output reaches PowerShell, line by line.
+                $before = @(& git show ':file.txt') -join "`n"
+                $now = ConvertFrom-PostureFileByte -Byte (Get-PostureGitBlob -Object ':file.txt')
+            }
+            finally { Pop-Location }
+            ConvertTo-CodeUnit $now | Should -BeExactly (ConvertTo-CodeUnit $before)
+        }
+
+        It 'still refuses a file that starts with a UTF-16 mark but has no NUL byte, so is not UTF-16' {
+            $repo = Initialize-ThrowawayRepo 'staged-mark-no-nul'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'notes.txt'), [byte[]](@(0xFF, 0xFE) + [System.Text.Encoding]::UTF8.GetBytes("notes`ntenant $script:Id`n")))
+            Invoke-ThrowawayGit $repo @('add', 'notes.txt')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'notes\.txt:2\s'
+            $r.Printed | Should -Not -Match '(?i)aaaaaaaa'
+        }
+
+        It 'passes a staged submodule, which has no file to read, and holds its name to the rules' {
+            $repo = Initialize-ThrowawayRepo 'staged-submodule'
+            Add-ThrowawaySubmodule $repo 'vendor/thing'
+            Set-Content -LiteralPath (Join-Path $repo 'README.txt') -Value "clean`nstill clean"
+            Invoke-ThrowawayGit $repo @('add', 'README.txt')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 0
+            $r.Printed | Should -Match 'scan clean \(2 file'
+
+            Add-ThrowawaySubmodule $repo 'evidence/thing'
+            Add-ThrowawaySubmodule $repo 'woodgrove-bank-sdk'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'evidence/thing:0\s+\[tenant evidence folder\]'
+            $r.Printed | Should -Match '\(withheld\):0\s+\[company information \(local deny list\)\]'
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'scans a renamed file by its new content' {
+            $repo = Initialize-ThrowawayRepo 'staged-rename-content'
+            Set-Content -LiteralPath (Join-Path $repo 'notes.txt') -Value @(1..12 | ForEach-Object { "line $_ of the run notes" })
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Notes')
+            Invoke-ThrowawayGit $repo @('mv', 'notes.txt', 'run-notes.txt')
+            Add-Content -LiteralPath (Join-Path $repo 'run-notes.txt') -Value "tenant $script:Id"
+            Invoke-ThrowawayGit $repo @('add', 'run-notes.txt')
+            @(& git -C $repo diff --cached --name-status) | Should -Match '^R\d+\s+notes\.txt\s+run-notes\.txt$' -Because 'git takes it for a rename, the case under test'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'run-notes\.txt:13\s'
+            $r.Printed | Should -Not -Match '(?i)aaaaaaaa'
+        }
+
+        It 'scans a renamed file by its new name, without printing it' {
+            $repo = Initialize-ThrowawayRepo 'staged-rename-name'
+            Set-Content -LiteralPath (Join-Path $repo 'notes.txt') -Value 'nothing to see'
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Notes')
+            Invoke-ThrowawayGit $repo @('mv', 'notes.txt', 'woodgrove-bank-notes.txt')
+            @(& git -C $repo diff --cached --name-status) | Should -Match '^R100\s' -Because 'git takes it for a rename, the case under test'
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'passes a clean staged change and says how many files it read' {
+            $repo = Initialize-ThrowawayRepo 'staged-clean'
+            Set-Content -LiteralPath (Join-Path $repo 'README.txt') -Value "clean`nstill clean"
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'logo.png'), [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D))
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'empty.txt'), [byte[]]@())
+            Invoke-ThrowawayGit $repo @('add', '.')
+            $r = Invoke-HookScan $repo { Invoke-PostureStagedScan }
+            $r.Code | Should -Be 0
+            $r.Printed | Should -Match 'scan clean \(3 file'
+        }
+    }
+
+    Context 'the identity a commit will carry (commit-msg)' {
+        BeforeAll {
+            $script:Message = Join-Path $TestDrive 'COMMIT_EDITMSG'
+            Set-Content -LiteralPath $script:Message -Value "An ordinary message`n`n# Please enter the commit message for your changes."
+        }
+        AfterEach {
+            foreach ($v in 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+        }
+
+        It 'refuses an author address on the list, as git commit hands an --author to the hook' {
+            $repo = Initialize-ThrowawayRepo 'identity-author'
+            # git commit puts the author it will write (from --author, or the commit being amended) in the hook's environment.
+            $env:GIT_AUTHOR_NAME = 'Dana'
+            $env:GIT_AUTHOR_EMAIL = $script:Address
+            $r = Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $script:Message }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'author'
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'refuses a committer on the list, from the repository''s own setting' {
+            $repo = Initialize-ThrowawayRepo 'identity-committer'
+            Invoke-ThrowawayGit $repo @('config', 'user.name', 'Woodgrove Bank IT')
+            $env:GIT_AUTHOR_NAME = 'test'
+            $env:GIT_AUTHOR_EMAIL = 'test@contoso.example'
+            $r = Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $script:Message }
+            $r.Code | Should -Be 1
+            $r.Printed | Should -Match 'committer'
+            $r.Printed | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'passes an ordinary message from a clean author and committer' {
+            $repo = Initialize-ThrowawayRepo 'identity-clean'
+            (Invoke-HookScan $repo { Invoke-PostureMessageScan -Path $script:Message }).Code | Should -Be 0
+        }
+    }
+
+    Context 'outgoing commits (pre-push)' {
+        It 'scans the author and the committer of every commit' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-identity'
+            Set-Content -LiteralPath (Join-Path $repo 'b.txt') -Value 'more'
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('-c', 'user.name=Dana', '-c', "user.email=$script:Address", 'commit', '--quiet', '-m', 'Second')
+            $hits = Get-OutgoingFinding $repo
+            @($hits | Where-Object { $_.Path -like '* author' -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1
+            @($hits | Where-Object { $_.Path -like '* committer' -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1
+            ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'holds every name to the file name rules, a name at the top of the tree and a binary file''s too' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-names'
+            foreach ($name in '.env', 'transcript.txt', 'CLAUDE.local.md', 'id_rsa', '20261013-0900-ca/policies.json', 'sub/evidence/01-organization.json') {
+                $path = Join-Path $repo $name
+                New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
+                Set-Content -LiteralPath $path -Value 'harmless'
+            }
+            New-Item -ItemType Directory -Path (Join-Path $repo 'evidence') | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'evidence' 'blob.bin'), [byte[]](1, 0, 2, 0, 3))
+            # --force: a global ignore file on the machine running the tests may list some of these names.
+            Invoke-ThrowawayGit $repo @('add', '--force', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Files that never belong in a commit')
+            $short = (& git -C $repo rev-parse HEAD).Substring(0, 7)
+            $found = @(Get-OutgoingFinding $repo | ForEach-Object { "$($_.Path) [$($_.Rule)]" } | Sort-Object -Unique)
+            $expected = @(
+                "$short .env [dotenv file]"
+                "$short transcript.txt [transcript or error log]"
+                "$short CLAUDE.local.md [local notes file]"
+                "$short id_rsa [ssh private key]"
+                "$short 20261013-0900-ca/policies.json [CA snapshot folder]"
+                "$short sub/evidence/01-organization.json [tenant evidence folder]"
+                "$short evidence/blob.bin [tenant evidence folder]"
+            ) | Sort-Object
+            ($found -join "`n") | Should -BeExactly ($expected -join "`n")
+        }
+
+        It 'reads a commit that adds a submodule, which has no file to read, and holds its name to the rules' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-submodule'
+            Add-ThrowawaySubmodule $repo 'vendor/thing'
+            Add-ThrowawaySubmodule $repo 'evidence/thing'
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Submodules')
+            $short = (& git -C $repo rev-parse HEAD).Substring(0, 7)
+            $found = @(Get-OutgoingFinding $repo | ForEach-Object { "$($_.Path) [$($_.Rule)]" } | Sort-Object -Unique)
+            ($found -join "`n") | Should -BeExactly "$short evidence/thing [tenant evidence folder]"
+        }
+
+        It 'holds the name of a binary file to the deny list' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-binary-name'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'woodgrove-bank-export.zip'), [byte[]](0x50, 0x4B, 0x03, 0x04, 0, 0, 0, 0))
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Export')
+            @(& git -C $repo show --format= --numstat HEAD) | Should -Match '^-\s+-\s' -Because 'git takes it for binary, the case under test'
+            $hits = Get-OutgoingFinding $repo
+            @($hits | Where-Object { $_.Line -eq 0 -and $_.Rule -eq $script:DenyRuleName }).Count | Should -BeGreaterOrEqual 1
+            ($hits | Out-String) | Should -Not -Match '(?i)woodgrove'
+        }
+
+        It 'reads a file git calls binary by its byte order mark' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-utf16'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'ad-users.csv'), (ConvertTo-EncodedByte -Encoding ([System.Text.UnicodeEncoding]::new($false, $true)) -Text "Name,TenantId`r`ndana,$script:Id`r`n"))
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'AD export')
+            @(& git -C $repo show --format= --numstat HEAD) | Should -Match '^-\s+-\s' -Because 'git takes it for binary, the case under test'
+            $hits = Get-OutgoingFinding $repo
+            @($hits | Where-Object { $_.Path -like '* ad-users.csv' -and $_.Line -eq 2 -and $_.Rule -eq $script:DenyRuleName }).Count | Should -Be 1
+            ($hits | Out-String) | Should -Not -Match '(?i)aaaaaaaa'
+        }
+
+        It 'finds nothing in a clean commit that adds a binary file' {
+            $repo = Initialize-ThrowawayRepo 'outgoing-binary-clean'
+            [System.IO.File]::WriteAllBytes((Join-Path $repo 'logo.png'), [byte[]](0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D))
+            Invoke-ThrowawayGit $repo @('add', '.')
+            Invoke-ThrowawayGit $repo @('commit', '--quiet', '-m', 'Logo')
+            Get-OutgoingFinding $repo | Should -BeNullOrEmpty
+        }
     }
 }

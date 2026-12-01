@@ -12,7 +12,7 @@ EMAIL_FROM="${EMAIL_FROM:-}"
 pwsh -NoProfile -NonInteractive -Command "
   Import-Module TenantKeep.Posture
   # Reuses the token cache from the last interactive sign-in. If it has expired, this throws and the .err log says so.
-  \$scopes = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All')
+  \$scopes = @('Policy.Read.All', 'Directory.Read.All')
   if ('$EMAIL_TO') { \$scopes += 'Mail.Send' }   # delegated: sends only as the signed-in admin's own mailbox
   Connect-MgGraph -Scopes \$scopes -NoWelcome -ContextScope CurrentUser
   \$p = @{ OutRoot = '$OUTROOT'; KeepRuns = 30; FailOnRiskRelevantChange = \$true }

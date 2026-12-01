@@ -524,18 +524,21 @@ function Get-PostureIdentityFact {
     }
     if ($null -eq $xtap) { & $missing 'ID-022' '02-cross-tenant-access-defaults' }
 
-    # Risky users a row at a time: only those at high risk for longer than the threshold are kept.
+    # Risky users a row at a time: only those at high risk for longer than the threshold are kept. Still at risk, or
+    # confirmed as compromised by an administrator and left that way: both are unaddressed. Remediated and dismissed
+    # are not, and neither is a risk that has passed.
     $riskState = @{ stale = 0 }; $staleRisk = [System.Collections.Generic.List[object]]::new()
     $riskOld = $AsOf.AddDays(-[int]$t.riskyUserMaxAgeDays)
     $haveRisky = Read-PostureEvidenceRow -Folder $Evidence -Name '11-risky-users' -OnRow {
         param($r)
-        if ([string](& $v $r 'RiskLevel') -ne 'high' -or [string](& $v $r 'RiskState') -ne 'atRisk') { return }
+        $state = [string](& $v $r 'RiskState')
+        if ([string](& $v $r 'RiskLevel') -ne 'high' -or $state -notin 'atRisk', 'confirmedCompromised') { return }
         $updated = & $v $r 'RiskLastUpdatedDateTime'
         if (-not $updated) { return }
         $when = ConvertTo-PostureUtcDateTime $updated
         if ($when -ge $riskOld) { return }
         $riskState.stale++
-        if ($staleRisk.Count -lt 500) { $staleRisk.Add([ordered]@{ name = [string](& $v $r 'UserPrincipalName'); detail = "high risk since $($when.ToString('yyyy-MM-dd'))" }) }
+        if ($staleRisk.Count -lt 500) { $staleRisk.Add([ordered]@{ name = [string](& $v $r 'UserPrincipalName'); detail = "high risk since $($when.ToString('yyyy-MM-dd'))$(if ($state -eq 'confirmedCompromised') { ', confirmed compromised' })" }) }
     }
     if (-not $haveRisky) { $notEvaluated['ID-015'] = '11-risky-users.json was not collected (needs Entra ID P2 and IdentityRiskyUser.Read.All).' }
     else {

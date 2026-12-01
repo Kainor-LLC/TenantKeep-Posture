@@ -576,7 +576,7 @@ function ConvertTo-PostureReportHtml {
     $a = $r.appendix
     if ($r.crosswalk) {
         & $w "<section class=`"view`" id=`"crosswalk`"><h2>Framework Crosswalk: $(& $h $(if ($frameworkLabel.Contains([string]$r.crosswalk.framework)) { $frameworkLabel[[string]$r.crosswalk.framework] } else { $r.crosswalk.framework }))</h2>"
-        & $w '<p class="muted">Reference numbers only; the framework text is not reproduced.</p>'
+        & $w '<p class="muted">Reference numbers only; the framework text is not reproduced. This view maps each control to the TenantKeep checks that answer it. It is not the result of the framework''s own assessment, and some checks hold a lighter bar than the control they map to.</p>'
         $cov = @($r.crosswalk.entries | Where-Object { ([int]$_.pass + [int]$_.fail) -gt 0 } | ForEach-Object { [ordered]@{ label = $_.name; value = [Math]::Round(100 * [int]$_.pass / ([int]$_.pass + [int]$_.fail)); tone = 'c1' } })
         if ($cov.Count) { & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Coverage by Group' -Takeaway "Share of mapped checks that pass, per group." -Body (ConvertTo-PostureRankedBarChart -Name 'Framework coverage' -KeepOrder -Top 30 -ValueSuffix '%' -Item $cov)) + '</div>') }
         foreach ($e in $r.crosswalk.entries) {
@@ -888,5 +888,6 @@ function ConvertTo-PostureReportHtml {
     & $w (& $jsonBlock 'data-labels' ([ordered]@{ facts = $catLabels.facts; status = $statusLabel; domains = $domainLabel; frameworks = $frameworkLabel; methods = $methodLabel; thresholds = $thresholdLabel }))
     & $w "<script>`n$js`n</script>"
     & $w '</body></html>'
-    return $sb.ToString()
+    # The page goes to the customer: the operator's home folder, in a path anywhere on it, is written as ~.
+    return (ConvertTo-PostureTildePath -Text $sb.ToString())
 }

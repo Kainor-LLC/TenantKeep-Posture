@@ -18,7 +18,6 @@
         "User.Read",
         "Policy.Read.All",
         "Directory.Read.All",
-        "Group.Read.All",
         "User.Read.All",
         "OnPremDirectorySynchronization.Read.All",
         "AuditLog.Read.All",
@@ -40,7 +39,6 @@
         "ThreatHunting.Read.All",
         "SecurityIncident.Read.All",
         "SecurityEvents.Read.All",
-        "Organization.Read.All",
         "Application.Read.All",
         "SharePointTenantSettings.Read.All",
         "NetworkAccess.Read.All",
@@ -64,6 +62,73 @@
       "scopes": [
         "Tenant.Read.All"
       ]
+    }
+  ],
+  "retired": [
+    {
+      "date": "2026-11-24",
+      "label": "Microsoft Graph",
+      "appId": "00000003-0000-0000-c000-000000000000",
+      "scopes": [
+        "Group.Read.All",
+        "Organization.Read.All"
+      ],
+      "reason": "Nothing Posture reads needs them. Directory.Read.All reads the groups, their members and the organisation, and company branding is read with User.Read (verify)."
+    },
+    {
+      "date": "2026-11-23",
+      "label": "Windows Azure Service Management API",
+      "appId": "797f4846-ba00-4fd7-ba43-dac1f8f63013",
+      "scopes": [
+        "user_impersonation"
+      ],
+      "reason": "Not read-only by name. Azure is read through the second app, app-services.json."
+    },
+    {
+      "date": "2026-11-23",
+      "label": "Skype and Teams Tenant Admin API",
+      "appId": "48ac35b8-9aa8-4d74-927d-1f4a14a0b239",
+      "scopes": [
+        "user_impersonation"
+      ],
+      "reason": "Not read-only by name. Teams is read through the second app, app-services.json."
+    },
+    {
+      "date": "2026-11-23",
+      "label": "PowerApps Service",
+      "appId": "475226c6-020e-4fb2-8a90-7a972cbfc1d4",
+      "scopes": [
+        "User"
+      ],
+      "reason": "Not read-only by name. Power Platform is read through the second app, app-services.json."
+    },
+    {
+      "date": "2026-11-21",
+      "label": "Microsoft Graph",
+      "appId": "00000003-0000-0000-c000-000000000000",
+      "scopes": [
+        "Sites.Read.All",
+        "Reports.Read.All"
+      ],
+      "reason": "Nothing Posture reads needs them."
+    },
+    {
+      "date": "2026-11-20",
+      "label": "Office 365 SharePoint Online",
+      "appId": "00000003-0000-0ff1-ce00-000000000000",
+      "scopes": [
+        "AllSites.FullControl"
+      ],
+      "reason": "Not read-only by name. The SharePoint admin read signs in to its own app, app-sharepoint.json, granted to named admins."
+    },
+    {
+      "date": "2026-11-20",
+      "label": "Office 365 Exchange Online",
+      "appId": "00000002-0000-0ff1-ce00-000000000000",
+      "scopes": [
+        "Exchange.Manage"
+      ],
+      "reason": "Not read-only by name. Exchange signs in through the Exchange module's own Microsoft app."
     }
   ],
   "sharedWith": [

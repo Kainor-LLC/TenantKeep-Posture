@@ -41,8 +41,15 @@ az login --tenant <tenant id>
 ./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -EmailTo secops@contoso.example -EmailFrom ca-monitor@contoso.example
 # then, once, as a Global Administrator:
 Connect-MgGraph -TenantId <tenant id> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All
-./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <printed id> -IncludeMailSend
+./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <printed id> -IncludeMailSend
 az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-CaSnapshotCycle
+```
+
+Since 0.4.1 the grant script takes `-TenantId` and refuses a Graph session in any other tenant, before it reads or
+grants anything. A command line saved from an earlier release stops at the missing parameter; add the tenant id to it:
+
+```powershell
+./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <printed id> -IncludePosture
 ```
 
 The deployer needs Owner (or Contributor plus User Access Administrator) on the resource group; the template grants
@@ -61,15 +68,18 @@ collector that could not sign in is named in the job output and in the report's 
 ```powershell
 ./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -IncludePosture -Organization contoso.onmicrosoft.com -ClientFolder ~/tenantkeep/clients/contoso
 Connect-MgGraph -TenantId <tenant id> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All, RoleManagement.ReadWrite.Directory
-./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <printed id> -IncludePosture
+./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <printed id> -IncludePosture
 az role assignment create --assignee-object-id <printed id> --assignee-principal-type ServicePrincipal --role Reader --scope /subscriptions/<id>
 az role assignment create --assignee-object-id <printed id> --assignee-principal-type ServicePrincipal --role "Security Reader" --scope /subscriptions/<id>
 az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-PostureCycle
 ```
 
-What the identity gets with -IncludePosture: the Graph application roles the collectors use (the same list
-Invoke-PostureCollection warns about), Exchange.ManageAsApp for app-only Exchange and Purview, the Teams tenant
-admin API role, and the Global Reader directory role. All read. The runtime environment also gets
+What the identity gets with -IncludePosture: the Graph application roles the collectors use (every one
+Invoke-PostureCollection warns about, and OrganizationalBranding.Read.All for company branding), Exchange.ManageAsApp
+for app-only Exchange and Purview, the Teams tenant admin API role, and the Global Reader directory role. All read.
+The script only grants: an identity set up before 2026-11-24 also holds Group.Read.All and Organization.Read.All,
+which nothing reads with now, until an administrator removes them (Entra admin center, Enterprise applications, the
+identity, Permissions; verify the path). The runtime environment also gets
 ExchangeOnlineManagement, PnP.PowerShell, MicrosoftTeams and Az.ResourceGraph from the Gallery; package imports finish
 in the background, so wait for them to show Available before the first job.
 
@@ -117,7 +127,7 @@ stays in the sandbox at any size.
 # Worker extension, PowerShell 7.4 or later, and the modules: Install-Module TenantKeep.Posture, Microsoft.Graph.Authentication,
 # ExchangeOnlineManagement, PnP.PowerShell, MicrosoftTeams, Az.Accounts, Az.ResourceGraph).
 ./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -IncludePosture -Organization contoso.onmicrosoft.com -HybridWorkerGroup posture-workers -HybridWorkerPrincipalId <object id of the worker machine's identity>
-./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -PrincipalId <the same object id> -IncludePosture
+./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <the same object id> -IncludePosture
 az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-PostureCycle --run-on posture-workers
 ```
 
@@ -162,8 +172,10 @@ which identity a runbook signs in as on a Hybrid Runbook Worker.
 
 ## Permissions
 
-Application permissions for the managed identity or the app registration: `Policy.Read.All`, `Directory.Read.All`,
-`Group.Read.All`, admin consented. Delegated scopes of the same names for the launchd case. Read-only in every case.
+Application permissions for the managed identity or the app registration: `Policy.Read.All` and
+`Directory.Read.All`, admin consented; Directory.Read.All reads the groups the policies name and their members.
+Delegated scopes of the same names for the launchd case. Read-only in every case. `Group.Read.All`, which these
+lines named until 2026-11-24, is no longer needed.
 
 ## Cycle script parameters
 

@@ -37,7 +37,8 @@ function Start-PostureRun {
         (Get-PostureRequirement lists them); the versions used are recorded in collection.json. The run folder keeps
         everything that was collected.
 
-        Read-only throughout. Nothing leaves the machine: evidence under -OutRoot, client files under -Client.
+        Read-only throughout. Nothing the run reads leaves the machine: evidence under -OutRoot, client files under
+        -Client. The mail checks look up the custom domains' public DNS records through the machine's own resolver.
     .PARAMETER TenantId
         Pin the run to one tenant, by id or by a verified domain such as contoso.onmicrosoft.com: a sign-in to any
         other is refused before anything is read. Optional: without it you pick the account in the browser and the
@@ -146,7 +147,7 @@ function Start-PostureRun {
     if ($TenantId) { $connect.TenantId = $TenantId }
     if ($DeviceCode) { $connect.DeviceCode = $true } elseif ($NoBrowser) { $connect.NoBrowser = $true }
     $session = Connect-PostureSession @connect
-    $context = Assert-PostureGraphScope -RequiredScope @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All')
+    $context = Assert-PostureGraphScope -RequiredScope @('Policy.Read.All', 'Directory.Read.All')
 
     # 2. The client folder and where runs go.
     if (-not $Client) {

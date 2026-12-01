@@ -48,6 +48,12 @@ What you need:
 - Consent, once per tenant. TenantKeep is a multi-tenant app published by Kainor with delegated, read-only
   permissions (the list is in the module's app.json and on the consent screen). The first run in a tenant that has
   not consented stops and prints the admin consent link; an admin clicks it once, then runs the command again.
+- A permission the app stops asking for stays granted in a tenant that approved it. app.json lists each one under
+  `retired` with the date: Group.Read.All and Organization.Read.All went on 2026-11-24, since nothing the run reads
+  needs them. A run reads the same whether they are still granted or not (verify on a live run). To take them
+  away, run `deploy/setup/Remove-PostureStaleGrant.ps1 -TenantId <tenant id> -WhatIf` to see the list, then without
+  `-WhatIf`: it lists every change again, asks once, and removes only what app.json retired. Every other permission
+  stays, including what TenantKeep On-Call asks for.
 - Azure, Teams and Power Platform are read through a second app, TenantKeep Posture for Azure, Teams and Power
   Platform. Microsoft offers no read-only permission for those three APIs, only one to act as the signed-in
   administrator, so they are kept off the TenantKeep app, which holds read-only permissions only. An admin approves
@@ -116,7 +122,9 @@ produces the Conditional Access domain and says what the full tier adds.
   New-PostureProfile, section 6), exceptions.json once you accept a risk (section 8a), tenantkeep.lic, imports/ for
   the reports you provide (section 8b), hybrid/ for the Windows AD collector's files.
 
-Nothing is written anywhere else. Nothing leaves the machine.
+Nothing is written anywhere else, and nothing the run reads leaves the machine. The mail checks do look up your custom
+domains' public DNS records through the machine's own resolver; [footprint.md](footprint.md) lists everything that
+reaches outside your environment.
 
 The logo at the top of the report, and the icon on its browser tab, come from the first of these that exists: a
 logo named in the client folder's brand.json (`preparedBy.logo`, `client.logo`, and `preparedBy.icon` for the tab);
@@ -192,7 +200,10 @@ New-PostureReport -Evidence $folder -Client ~/tenantkeep/clients/contoso
 
 Writes report.html (self-contained, interactive), report.md and checks.json into the folder. Pick a baseline with
 `-Baseline nist-csf-2` (or iso-27001-2022, nist-800-171, cmmc-2, cisa-scuba, hipaa, copilot-readiness) to narrow the
-checks and add the crosswalk appendix. Add `-Format Pdf` for a PDF through a headless Edge or Chrome.
+checks and add the crosswalk appendix. Add `-Format Pdf` for a PDF through a headless Edge or Chrome. Both reports
+write your home folder as `~` in the paths they show, so a report you hand on does not carry your account name; the
+commands in them still run as shown. report.md writes `<`, `>` and `&` from the tenant's data as entities, so a viewer
+or converter that passes HTML through shows them as text.
 
 <div class="shots">
   <figure class="shot wide"><a href="https://tenantkeep.app/posture/sample-report/#recommendations"><img src="https://tenantkeep.app/assets/posture/report-recommendations.jpg" width="1400" height="940" loading="lazy" alt="The Recommendations view: Do Today, a list of quick fixes with their severity and what users will notice."></a><figcaption>Recommendations: what to fix, most urgent first, starting with the fixes users will not notice.</figcaption></figure>

@@ -81,9 +81,10 @@ function Get-PostureCallSummary {
     <#
     .SYNOPSIS
         The run's call ledger for the report: totals by service and kind, and any call that is not a read. Reads are
-        GET requests, Get- commands, Resource Graph queries, and the four POSTs that are reads with the question in the
-        body (Graph batches of reads, advanced hunting queries, directory lookups by id, the Cost Management query),
-        the same four the module test allows. Anything else is listed as unexpected; there should never be any.
+        GET requests, Get- commands, Resource Graph queries, and the POSTs that are reads with the question in the
+        body (Graph batches of reads, advanced hunting queries, directory lookups by id, the Cost Management query, the
+        Power Platform settings listing): PostureReadPost, the same table the request functions refuse every other
+        POST by. Anything else is listed as unexpected; there should never be any.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -97,9 +98,7 @@ function Get-PostureCallSummary {
         param($c)
         $m = [string]$c['method']; $t = [string]$c['target']
         ($m -eq 'GET') -or ($m -eq 'CMDLET' -and $t -match '^Get-') -or ($m -eq 'QUERY') -or
-        ($m -eq 'POST' -and [string]$c['service'] -eq 'graph' -and $t -match '^(v1\.0|beta)/(\$batch|security/runHuntingQuery|directoryObjects/getByIds)$') -or
-        ($m -eq 'POST' -and [string]$c['service'] -eq 'azure' -and $t -match '/providers/Microsoft\.CostManagement/query$') -or
-        ($m -eq 'POST' -and [string]$c['service'] -eq 'powerplatform' -and $t -eq 'providers/Microsoft.BusinessAppPlatform/listTenantSettings')
+        ($m -eq 'POST' -and (Test-PostureReadPost -Service ([string]$c['service']) -Target $t))
     }
     $label = @{ graph = 'Microsoft Graph'; exchange = 'Exchange Online and Purview'; sharepoint = 'SharePoint'; teams = 'Teams'; azure = 'Azure'; powerbi = 'Power BI'; powerplatform = 'Power Platform' }
     $services = foreach ($s in 'graph', 'exchange', 'sharepoint', 'teams', 'azure', 'powerbi', 'powerplatform') {

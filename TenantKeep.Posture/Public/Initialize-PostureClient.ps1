@@ -47,7 +47,9 @@ function Initialize-PostureClient {
     if ($LicensePath) {
         $LicensePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LicensePath)
         if (-not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) { throw "No licence file at $LicensePath." }
-        $r = Test-PostureLicense -Path $LicensePath -TenantId $TenantId
+        # Without -TenantId the folder is for the tenant the licence names. The tier is granted later, against the
+        # tenant in each run's evidence (Get-PostureEntitlement).
+        $r = $(if ($TenantId) { Test-PostureLicense -Path $LicensePath -TenantId $TenantId } else { Test-PostureLicense -Path $LicensePath -AnyTenant })
         if (-not $r.valid) { throw "The licence at $LicensePath is not usable: $($r.reason)" }
         $licence = $r.licence
         if (-not $TenantId) { $TenantId = [string]$licence.tenantId }

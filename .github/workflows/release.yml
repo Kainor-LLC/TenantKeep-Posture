@@ -9,6 +9,12 @@
 # anything else runs it on Linux and packages with build.ps1 -Unsigned, which names the zip accordingly. Flipping
 # the variable is the whole switch. No certificate, secret or key ever exists as a file, here or anywhere.
 # One-time setup: deploy/release/New-PostureSigningIdentity.ps1.
+#
+# A tag name, and the name typed into a manual run, are text whoever can push a tag chooses. Each reaches a script
+# only through an environment variable, after the first step has checked it is a release tag, and never as ${{ }}
+# inside a run block, which is pasted into the script's text before the shell starts. Every action is pinned to a
+# commit (Dependabot proposes the updates), and the OpenID Connect token goes to the package job alone.
+# tests/ReleaseWorkflow.Tests.ps1 holds the file to all of that.
 name: Release
 
 on:
@@ -21,41 +27,68 @@ on:
         required: true
         type: string
 
+# Each job asks for what it writes; nothing else gets more than a read.
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+env:
+  # The PowerShell modules the jobs install, each at this exact version and no other. ci.yml carries the same list,
+  # and its Monday run installs the newest of each to show whether the list can move; the versions are moved by hand.
+  # tests/ReleaseWorkflow.Tests.ps1 fails when the two lists differ.
+  BUILD_DEPENDENCIES: PSScriptAnalyzer@1.25.0 Pester@6.2.0 Microsoft.Graph.Authentication@2.39.0 Microsoft.PowerShell.PSResourceGet@1.3.1
+  RELEASE_SIGNING: ${{ vars.RELEASE_SIGNING }}
 
 jobs:
   draft:
     name: Draft release
     runs-on: ubuntu-latest
+    # Writes the draft release and attaches the catalog page to it.
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       module: ${{ steps.version.outputs.module }}
     steps:
-      - uses: actions/checkout@v7
+      - name: The tag is a release tag
+        shell: pwsh
+        run: |
+          # v<major>.<minor>.<patch>, optionally a hyphen and a label of letters, digits and dots. Anything else stops
+          # the run here, before it is checked out or handed to any later step.
+          if ($env:TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?\z') {
+            throw "The tag $($env:TAG | ConvertTo-Json) is not a release tag. A release tag is v<major>.<minor>.<patch>, optionally followed by a hyphen and a label of letters, digits and dots, for example v0.4.1 or v0.4.0-alpha."
+          }
+          Write-Host "Release tag $env:TAG"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref_name }}
+          ref: ${{ env.TAG }}
 
       - name: Install build dependencies
         shell: pwsh
         run: |
-          function Install-WithRetry([string] $Name, [string] $Version) {
+          # Exact versions from BUILD_DEPENDENCIES at the top of this file.
+          $pins = @{}
+          foreach ($entry in -split $env:BUILD_DEPENDENCIES) { $module, $exact = $entry -split '@', 2; $pins[$module] = $exact }
+          function Install-WithRetry([string] $Name) {
+            if (-not $pins.ContainsKey($Name)) { throw "$Name has no version in BUILD_DEPENDENCIES." }
+            $version = "[$($pins[$Name])]"
             for ($i = 1; $i -le 4; $i++) {
-              try { Install-PSResource -Name $Name -Version $Version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
+              try { Install-PSResource -Name $Name -Version $version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
               catch { if ($i -eq 4) { throw }; Write-Warning "Install of $Name failed (attempt $i, retrying in $(15 * $i)s): $($_.Exception.Message)"; Start-Sleep -Seconds (15 * $i) }
             }
           }
-          Install-WithRetry PSScriptAnalyzer '[1.22.0,)'
-          Install-WithRetry Pester '[5.5.0,)'
-          Install-WithRetry Microsoft.Graph.Authentication '[2.0.0,)'
+          Install-WithRetry PSScriptAnalyzer
+          Install-WithRetry Pester
+          Install-WithRetry Microsoft.Graph.Authentication
 
       - name: Tag matches the manifest
         id: version
         shell: pwsh
         run: |
-          $tag = '${{ inputs.tag || github.ref_name }}'
+          $tag = $env:TAG
           $data = Import-PowerShellDataFile -Path ./TenantKeep.Posture/TenantKeep.Posture.psd1
           $version = [string]$data.ModuleVersion
           $pre = [string]$data.PrivateData.PSData.Prerelease
@@ -67,10 +100,12 @@ jobs:
           "prerelease=$([bool]$pre)" >> $env:GITHUB_OUTPUT
           Write-Host "Releasing $expected"
 
-      - name: Changelog has a section for this version
+      - name: Changelog has a section for this version, and the notes fit on a release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         shell: pwsh
         run: |
-          $version = '${{ steps.version.outputs.version }}'
+          $version = $env:VERSION
           $lines = Get-Content -Path ./CHANGELOG.md
           $start = -1
           for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match "^## $([regex]::Escape($version))\b") { $start = $i; break } }
@@ -78,10 +113,16 @@ jobs:
           $end = $lines.Count
           for ($i = $start + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^## ') { $end = $i; break } }
           $body = @($lines[($start + 1)..($end - 1)]) -join "`n"
-          $signed = '${{ vars.RELEASE_SIGNING }}' -eq 'on'
+          $signed = $env:RELEASE_SIGNING -eq 'on'
           $body += "`n`n" + $(if ($signed) { 'The attached package is Authenticode-signed through Azure Artifact Signing and carries a signed integrity manifest. Check its SHA-256 against the .sha256 file.' } else { 'The attached package carries a signed integrity manifest (every report says whether the build is a release) but no Authenticode signature yet; the zip name says unsigned. Check its SHA-256 against the .sha256 file.' }) + "`n"
           Set-Content -Path ./out-notes.md -Value $body
+          # GitHub refuses a release body over 125,000 characters (verify how GitHub counts them; this counts UTF-16
+          # code units, never fewer than the characters). Said here, before the suite runs and the draft is made.
+          $length = (Get-Content -Raw -LiteralPath ./out-notes.md).Length
+          $shown = $length.ToString('N0', [cultureinfo]::InvariantCulture)
+          if ($length -gt 125000) { throw "The release notes are $shown characters, and GitHub takes at most 125,000. Shorten the '## $version' section of CHANGELOG.md." }
           Write-Host $body
+          Write-Host "The release notes are $shown of GitHub's 125,000 characters."
 
       - name: Analyze and test
         shell: pwsh
@@ -94,17 +135,17 @@ jobs:
       - name: Open the draft release, or refresh its notes and catalog
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         shell: bash
         run: |
-          tag='${{ steps.version.outputs.tag }}'
-          version='${{ steps.version.outputs.version }}'
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "TenantKeep Posture $version" --notes-file ./out-notes.md
-            gh release upload "$tag" ./out/catalog.md ./out/catalog.html --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "TenantKeep Posture $VERSION" --notes-file ./out-notes.md
+            gh release upload "$TAG" ./out/catalog.md ./out/catalog.html --clobber
           else
-            flags=(--draft --title "TenantKeep Posture $version" --notes-file ./out-notes.md)
-            if [ '${{ steps.version.outputs.prerelease }}' = 'True' ]; then flags+=(--prerelease); fi
-            gh release create "$tag" "${flags[@]}" ./out/catalog.md ./out/catalog.html
+            flags=(--draft --title "TenantKeep Posture $VERSION" --notes-file ./out-notes.md)
+            if [ "$PRERELEASE" = 'True' ]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "${flags[@]}" ./out/catalog.md ./out/catalog.html
           fi
 
   package:
@@ -112,14 +153,20 @@ jobs:
     needs: draft
     runs-on: ${{ vars.RELEASE_SIGNING == 'on' && 'windows-latest' || 'ubuntu-latest' }}
     environment: release
+    # Attaches the package to the draft, and signs in to Azure through OpenID Connect: the one job given the token.
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      TAG: ${{ needs.draft.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.draft.outputs.tag }}
+          ref: ${{ env.TAG }}
 
       # The tag decides what ships; this workflow's commit decides how it is built. A tag cut before a build.ps1 change
       # (v0.1.0-alpha predates -Unsigned) is still packaged by the current tooling.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tooling
       - name: Use the release tooling from this workflow's commit
@@ -127,22 +174,27 @@ jobs:
         run: |
           Copy-Item -LiteralPath ./tooling/build.ps1 -Destination ./build.ps1 -Force
           Remove-Item -LiteralPath ./tooling -Recurse -Force
-          Write-Host "Building ${{ needs.draft.outputs.tag }} with build.ps1 from ${{ github.sha }}"
+          Write-Host "Building $env:TAG with build.ps1 from $env:GITHUB_SHA"
 
       - name: Install build dependencies
         shell: pwsh
         run: |
-          function Install-WithRetry([string] $Name, [string] $Version) {
+          # Exact versions from BUILD_DEPENDENCIES at the top of this file.
+          $pins = @{}
+          foreach ($entry in -split $env:BUILD_DEPENDENCIES) { $module, $exact = $entry -split '@', 2; $pins[$module] = $exact }
+          function Install-WithRetry([string] $Name) {
+            if (-not $pins.ContainsKey($Name)) { throw "$Name has no version in BUILD_DEPENDENCIES." }
+            $version = "[$($pins[$Name])]"
             for ($i = 1; $i -le 4; $i++) {
-              try { Install-PSResource -Name $Name -Version $Version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
+              try { Install-PSResource -Name $Name -Version $version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
               catch { if ($i -eq 4) { throw }; Write-Warning "Install of $Name failed (attempt $i, retrying in $(15 * $i)s): $($_.Exception.Message)"; Start-Sleep -Seconds (15 * $i) }
             }
           }
-          Install-WithRetry Microsoft.Graph.Authentication '[2.0.0,)'
-          Install-WithRetry Microsoft.PowerShell.PSResourceGet '[1.2.0,)'
+          Install-WithRetry Microsoft.Graph.Authentication
+          Install-WithRetry Microsoft.PowerShell.PSResourceGet
 
       - name: Azure sign-in through OpenID Connect
-        uses: azure/login@v3
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
@@ -154,7 +206,7 @@ jobs:
 
       - name: Sign every staged script, module and manifest
         if: vars.RELEASE_SIGNING == 'on'
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           endpoint: ${{ vars.SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.SIGNING_ACCOUNT }}
@@ -177,19 +229,23 @@ jobs:
           exclude-interactive-browser-credential: true
 
       - name: Verify, write the integrity manifest, package
+        env:
+          LICENCE_VAULT: ${{ secrets.LICENCE_VAULT }}
+          LICENCE_KEY: ${{ secrets.LICENCE_KEY }}
         shell: pwsh
         run: |
-          if ('${{ vars.RELEASE_SIGNING }}' -eq 'on') { ./build.ps1 -Task Verify, Integrity, Package -SkipInstall -VaultName '${{ secrets.LICENCE_VAULT }}' -KeyName '${{ secrets.LICENCE_KEY }}' }
-          else { ./build.ps1 -Task Integrity, Package -Unsigned -SkipInstall -VaultName '${{ secrets.LICENCE_VAULT }}' -KeyName '${{ secrets.LICENCE_KEY }}' }
+          if ($env:RELEASE_SIGNING -eq 'on') { ./build.ps1 -Task Verify, Integrity, Package -SkipInstall -VaultName $env:LICENCE_VAULT -KeyName $env:LICENCE_KEY }
+          else { ./build.ps1 -Task Integrity, Package -Unsigned -SkipInstall -VaultName $env:LICENCE_VAULT -KeyName $env:LICENCE_KEY }
 
       - name: Attach the package to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          MODULE_VERSION: ${{ needs.draft.outputs.module }}
         shell: pwsh
         run: |
-          $zip = @(Get-ChildItem ./out -Filter 'TenantKeep.Posture-${{ needs.draft.outputs.module }}*.zip' | Where-Object Name -notlike '*.sha256')[0]
-          gh release upload '${{ needs.draft.outputs.tag }}' $zip.FullName "$($zip.FullName).sha256" --clobber
-          Write-Host "Attached $($zip.Name) and its SHA-256 to ${{ needs.draft.outputs.tag }}."
+          $zip = @(Get-ChildItem ./out -Filter "TenantKeep.Posture-$($env:MODULE_VERSION)*.zip" | Where-Object Name -notlike '*.sha256')[0]
+          gh release upload $env:TAG $zip.FullName "$($zip.FullName).sha256" --clobber
+          Write-Host "Attached $($zip.Name) and its SHA-256 to $env:TAG."
 
       - name: Publish to the PowerShell Gallery
         if: ${{ vars.GALLERY_PUBLISH == 'on' }}
@@ -197,5 +253,5 @@ jobs:
           TENANTKEEP_GALLERY_KEY: ${{ secrets.GALLERY_API_KEY }}
         shell: pwsh
         run: |
-          if ('${{ vars.RELEASE_SIGNING }}' -eq 'on') { ./build.ps1 -Task Verify, Publish -SkipInstall }
+          if ($env:RELEASE_SIGNING -eq 'on') { ./build.ps1 -Task Verify, Publish -SkipInstall }
           else { ./build.ps1 -Task Publish -Unsigned -SkipInstall }

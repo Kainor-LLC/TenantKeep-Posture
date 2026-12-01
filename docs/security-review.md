@@ -8,8 +8,8 @@ run afterwards in your own logs. Everything here can be confirmed in the source,
 
 | Question | Answer |
 |---|---|
-| Does it change anything in the tenant? | No. Every request is a read. The module has no code path that writes, and its tests fail the build if one appears. |
-| Does any data leave your environment? | No. The report and the evidence are files on the machine that runs it. There is no telemetry, no analytics and no licence server: the licence is a signed file checked offline. |
+| Does it change anything in the tenant? | No. Every request is a read, and the module has no code path that writes. The functions that send its Graph, Azure Resource Manager, Power BI and Power Platform requests refuse anything but one of its reads, and any address on another host, before the request is sent. Its tests fail the build on a write command from the modules it uses, on a request written with `-Method PATCH`, `PUT` or `DELETE`, and when one of those functions sends a write, a POST to another address or a request to another host instead of refusing it. |
+| Does any data leave your environment? | What the module reads does not. The report and the evidence are files on the machine that runs it. There is no telemetry, no analytics and no licence server: the licence is a signed file checked offline. Three things reach outside, each when you act: approving an app sends the browser to Kainor's confirmation page with the tenant id and the approved permissions in the address (the page shows the tenant id, and its own code sends nothing on and keeps nothing); the trial link carries the tenant id when you open it; the mail checks look up your custom domains' public DNS records through your machine's resolver. The confirmation page and the trial page also load from other services, which the footprint names. |
 | Does it store credentials? | No. It signs in as the administrator running it, with delegated permissions, and keeps the tokens in memory for the run. The apps it signs in to have no secrets or certificates. |
 | Can it act on its own? | No. Every token belongs to the signed-in administrator and is bounded by that person's own roles. The optional Azure Automation deployment runs as a managed identity in your subscription. |
 | Can we read the code? | Yes. The repository is public under PolyForm Shield 1.0.0: read it, run it, change it. |
@@ -56,15 +56,26 @@ run) and what the record shows afterwards (below).
 
 ## How read-only is enforced
 
-- **One entry point per service, reads only.** Graph requests, Exchange and Purview commands (`Get-` only), PnP
-  commands (`Get-PnP` only), Teams commands (`Get-Cs`, `Get-Team` and the two app availability reads,
-  `Get-AllM365TeamsApps` and `Get-M365UnifiedTenantSettings`), Azure requests, and the Power BI and Power Platform
-  requests each go through one function that refuses anything else.
-- **Tests that fail the build.** The module's test suite fails if any code sends a request other than GET, except five
-  POSTs that are reads, each marked in the code: Graph batches of reads, advanced hunting queries, directory lookups
-  by id, the Cost Management cost query, and the listing of the Power Platform tenant settings, which Microsoft made
-  a POST and which goes to one fixed address with no body. The same tests fail on a SharePoint, Teams or Exchange
-  command that is not a read, and on any connection made outside the sign-in code.
+- **One entry point per service.** Exchange and Purview commands (`Get-` only), PnP commands (`Get-PnP` only), Teams
+  commands (`Get-Cs`, `Get-Team` and the two app availability reads, `Get-AllM365TeamsApps` and
+  `Get-M365UnifiedTenantSettings`), and the Power BI and Power Platform requests (GET to their admin addresses, and
+  one POST to a fixed address) each go through functions that refuse anything else. Azure Resource Graph, which
+  only reads, has an entry point of its own. Graph requests and Azure Resource Manager requests each go through one
+  function as well, and each refuses anything but a read before it is sent: a GET, or one of the POSTs that are
+  reads (below), and only to its own service, `https://graph.microsoft.com/` or `https://management.azure.com/`,
+  the links to further pages included. A Graph batch is sent only when every request in it is a GET to an address relative to
+  the batch. The POSTs that are reads are listed once in the module: the request functions refuse every other POST
+  by that list, and the count of a run's requests (below) calls a POST a read by the same list.
+- **Tests that fail the build.** The module's test suite fails on a request written with `-Method PATCH`, `PUT` or
+  `DELETE`, and on a POST that is not marked in the code as a read. Five POSTs are marked: Graph batches of reads,
+  advanced hunting queries, directory lookups by id, the Cost Management cost query, and the listing of the Power
+  Platform tenant settings, which Microsoft made a POST and which goes to one fixed address with no body. The scan
+  reads the source a line at a time, so it does not catch a method passed in a table of parameters, the form the
+  Azure Resource Manager requests are written in, and it does not check where a marked POST goes. The same tests
+  fail on a SharePoint, Teams or Exchange command that is not a read, and on any connection made outside the sign-in
+  code. What the scan cannot see, tests of the request functions hold: they ask the Graph, Azure Resource Manager,
+  Power BI and Power Platform functions for a write, a POST to another address and a request to another host, and
+  fail unless each is refused before anything is sent.
 - **Where Microsoft offers no read-only permission, a separate app and the code are the limit.** Three APIs have
   none: the Teams admin API, Azure Service Management, and the Power Platform admin API. Their permissions are not
   on the TenantKeep app, which holds read-only permissions on every API. They are on a second app, TenantKeep
@@ -74,10 +85,14 @@ run) and what the record shows afterwards (below).
   the entry points above are what keep the run to reads. Power Platform's permission is optional within it and
   approved from a link of its own. Power BI's optional permission, Tenant.Read.All, is read-only by name and is on
   the TenantKeep app.
-- **A tenant that approved an earlier version can check what it still holds.** Until 2026-11-23 the TenantKeep app
-  named the Azure and Teams permissions itself. Taking them off the registration does not take them away from an
-  organisation that had approved them. `deploy/setup/Remove-PostureStaleGrant.ps1 -WhatIf` lists every permission
-  the app holds in your tenant that its published manifest does not name; without `-WhatIf` it removes them.
+- **A tenant that approved an earlier version can remove what the app no longer asks for.** Taking a permission off
+  the registration does not take it away from an organisation that had approved it. The manifest lists every
+  permission taken off the TenantKeep app under `retired`, with the date: until 2026-11-23 the app named the Azure,
+  Teams and Power Platform permissions itself, and on 2026-11-24 Group.Read.All and Organization.Read.All went.
+  `deploy/setup/Remove-PostureStaleGrant.ps1 -WhatIf` lists the retired permissions the app holds in your tenant;
+  without `-WhatIf` it lists them, asks once and removes them. It removes nothing else: not a permission the copy of
+  the manifest you run it from does not know, which a newer release or TenantKeep On-Call may have added, and not
+  one the manifest still asks for.
 - **Releases are checked when they load.** The integrity manifest lists every file with its hash, signed with Kainor's
   key; the module checks it when it loads and the report says what it found. Authenticode signatures on every file
   follow once the signing account is validated (until then the zip is named unsigned).

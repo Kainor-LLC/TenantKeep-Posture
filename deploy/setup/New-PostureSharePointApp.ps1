@@ -13,10 +13,11 @@
       1. Checks for PnP.PowerShell 3.x.
       2. If a Graph session with Application.Read.All is open, looks for an app with the same name and reuses it.
       3. Otherwise registers the app through Register-PnPEntraIDAppForInteractiveLogin with delegated permissions only:
-         SharePoint AllSites.FullControl, Graph User.Read, Sites.Read.All, Group.Read.All. Delegated FullControl is
-         what the tenant admin reads (Get-PnPTenant, Get-PnPTenantSite) need; AllSites.Read was denied on a live
-         tenant on 2026-10-14. Delegated means the app can do nothing the signed-in reader cannot. A browser window
-         signs you in and then asks for admin consent.
+         SharePoint AllSites.FullControl, Graph User.Read, Sites.Read.All. Delegated FullControl is what the tenant
+         admin reads (Get-PnPTenant, Get-PnPTenantSite) need; AllSites.Read was denied on a live tenant on
+         2026-10-14. Delegated means the app can do nothing the signed-in reader cannot. A browser window signs you
+         in and then asks for admin consent. Until 2026-11-24 it also asked for Graph Group.Read.All, which nothing
+         read with; an app registered before keeps it until an administrator removes it.
       3b. With -ClientId and a Graph session holding Application.ReadWrite.All, adds the SharePoint permission to the
          existing registration instead (for an app registered with AllSites.Read).
       3c. With a Graph session holding DelegatedPermissionGrant.ReadWrite.All, grants admin consent through Graph, so
@@ -70,7 +71,9 @@ if (-not $pnp -or $pnp.Version.Major -lt 3) { throw 'PnP.PowerShell 3.x is requi
 Import-Module PnP.PowerShell -ErrorAction Stop
 
 $sharePointPermissions = @($(if ($ReadOnlyPermission) { 'AllSites.Read' } else { 'AllSites.FullControl' }))
-$graphPermissions = @('User.Read', 'Sites.Read.All', 'Group.Read.All')
+# No group permission: the collector's PnP reads (Get-PnPTenant, Get-PnPTenantSite and the two restricted search
+# reads) go to SharePoint, not to Graph (verify), and nothing reads a group with this app.
+$graphPermissions = @('User.Read', 'Sites.Read.All')
 
 # 2. Reuse an existing registration: the one given, or one a Graph session can see by name.
 $ctx = $null

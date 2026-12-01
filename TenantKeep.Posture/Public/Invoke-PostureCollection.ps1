@@ -10,7 +10,7 @@ function Invoke-PostureCollection {
         grants, Identity Protection. The Conditional Access snapshot (spec 5.1) is written into the same folder, so
         one folder feeds every domain's checks. Each step logs a failure to errors.txt and the run continues.
 
-        Requires an existing Graph session with Policy.Read.All, Directory.Read.All and Group.Read.All. Optional
+        Requires an existing Graph session with Policy.Read.All and Directory.Read.All. Optional
         scopes unlock more: User.Read.All and AuditLog.Read.All (sign-in activity, registration report),
         UserAuthenticationMethod.Read.All (registration report), RoleManagement.Read.Directory (PIM),
         OnPremDirectorySynchronization.Read.All (hybrid sync features), IdentityRiskyUser.Read.All and
@@ -70,7 +70,7 @@ function Invoke-PostureCollection {
     .PARAMETER PassThru
         Return a summary object instead of the folder path.
     .EXAMPLE
-        Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, Group.Read.All, User.Read.All, AuditLog.Read.All, UserAuthenticationMethod.Read.All, RoleManagement.Read.Directory, OnPremDirectorySynchronization.Read.All, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All -NoWelcome
+        Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All, User.Read.All, AuditLog.Read.All, UserAuthenticationMethod.Read.All, RoleManagement.Read.Directory, OnPremDirectorySynchronization.Read.All, IdentityRiskyUser.Read.All, IdentityRiskEvent.Read.All -NoWelcome
         Invoke-PostureCollection
 
         Writes ~/tenantkeep/evidence/<stamp>/ with the A.1 files and the CA snapshot.
@@ -126,7 +126,7 @@ function Invoke-PostureCollection {
     $ErrorActionPreference = 'Stop'
     Set-StrictMode -Version Latest
 
-    $core = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All')
+    $core = @('Policy.Read.All', 'Directory.Read.All')
     $context = Assert-PostureGraphScope -RequiredScope $core
     if ($ProfilePath) {
         $orgProfile = Import-PostureProfile -Path $ProfilePath

@@ -4,6 +4,73 @@ One entry per release. Pre-release work is summarised under Unreleased until the
 entry names the version, the date and what changed for the person running the module. Dates are the day the
 work landed on main.
 
+## 0.4.1 (Unreleased)
+
+- The Graph and Azure Resource Manager request functions refuse anything but a read, before it is sent
+  (2026-11-24). Every request the module sent through them was already a read, but the functions themselves took
+  what a caller asked: Graph's a POST to any address and a page link to any host, Azure's any method. A Graph
+  request is now a GET or one of three POSTs that are reads (a batch in which every request is a GET to an address
+  relative to it, an advanced hunting query, a lookup by id), and an Azure request a GET or the Cost Management
+  query. Each goes only to `https://graph.microsoft.com/` or `https://management.azure.com/`, the links to further
+  pages and the saved link a stopped read carries on from included. The Power Platform function, which took a POST
+  to any of its addresses, takes only the settings listing. One list of those POSTs serves the functions and the
+  count of a run's requests in Run Health, and tests call the functions with writes and fail unless each is refused.
+  This is the item about the two functions under Known in 0.4.0-alpha.
+- The TenantKeep app no longer asks for Group.Read.All or Organization.Read.All, and the cleanup script removes only
+  what the app retired, after asking (2026-11-24). Nothing the run reads needs the two: Directory.Read.All reads the
+  groups, their members and the organisation, and company branding is read with User.Read (verify).
+  Application.Read.All stays, because a blueprint's federated credentials take no other read (verify). The consent
+  link names two fewer permissions. A tenant that approved the earlier link holds everything the new one names, so
+  nothing breaks and nothing needs approving again; the two stay granted until an admin removes them. app.json now
+  lists every permission ever taken off the app under `retired`, with the date, and
+  `deploy/setup/Remove-PostureStaleGrant.ps1` removes those and nothing else. It used to remove every permission its
+  own copy of app.json did not name, so a copy from an older release could take away one that a newer release, or
+  TenantKeep On-Call, had added. It now lists every change first, asks once before the first (a script passes
+  `-Confirm:$false`), reads each grant again just before changing it, and finds nothing to do when run again. The
+  scheduled run's identity gets OrganizationalBranding.Read.All in place of Organization.Read.All, and no longer
+  Group.Read.All; an identity set up earlier keeps both until an admin removes them. `Grant-ManagedIdentityGraphRole.ps1`
+  takes a mandatory `-TenantId` and refuses a Graph session in any other tenant, so a saved command line needs
+  `-TenantId <tenant id>` added (docs/scheduling.md shows the line). The Conditional Access snapshot, the collection
+  and Start-PostureRun no longer require Group.Read.All of a sign-in, and the SharePoint app that
+  `New-PostureSharePointApp.ps1` registers no longer asks for it.
+- The release workflow keeps the tag out of its scripts (2026-11-24). The tag name, and the name typed into a manual
+  run, were pasted into the text of the scripts, so a tag with a quote in it would have run as script in a job that
+  can publish. They now reach a script only through an environment variable, after a first step has checked that
+  the name is a release tag (`v0.4.1`, `v0.4.0-alpha`) and stopped the run on anything else. The OpenID Connect token
+  goes to the package job alone, every action in the three workflows runs at a pinned commit with its version beside
+  it (Dependabot proposes the updates), and the build modules are installed at exact versions from one list in the
+  release and CI workflows; CI's Monday run still installs the newest, to show when the list can move. The notes
+  step stops the run, before the suite and the draft, when the notes are over GitHub's 125,000 characters, and says
+  the length. Nothing in the module changes.
+- The token service no longer drops a request sent straight after another (2026-11-25). On macOS and Linux, when
+  the Exchange collection's own process asked the main process for a token the moment its last answer arrived, the
+  connection could be closed before it was read, and the request failed with "Broken pipe" or no answer. The service
+  now opens the pipe for the next request before it closes the one it has answered, so a request that arrives early
+  waits its turn. What the service accepts and answers is unchanged.
+- The commit guards close five ways past them (2026-11-25). A file in UTF-16, which Windows PowerShell 5.1 writes by
+  default, was taken for binary and only its name was checked; one that starts with a UTF-16 byte order mark is now
+  read as UTF-16 text, and every other file is read as before. The author and committer are scanned, in the commit
+  message hook for the commit being made and before a push for every commit about to leave. Before a push, a binary
+  file's name is held to the local deny list as well as to the file name rules. A staged file that git takes for a
+  rename is scanned by its new name and content. And a listed id is also refused by its first eight characters and a
+  hyphen, the start of an example made from it, and written without hyphens. The example tenant id in
+  `New-PostureClientApp.ps1`'s help is all zeros now. Nothing the guards refused before passes now, and nothing in
+  the module changes.
+- The report handed to a customer carries no markup from the tenant and no home folder, and a licence cannot be read
+  with its fields shifted (2026-11-25). report.md wrote names, descriptions and error messages as they came, so a
+  display name holding a script or image tag stayed a tag for a viewer or converter that passes HTML through (pandoc,
+  some wikis); it now writes `<`, `>` and `&` as entities, and placeholders such as `_dmarc.<domain>` in the
+  remediation steps, which such a viewer dropped, now show. Both reports write the operator's home folder as `~` in
+  the paths and commands they show, and the commands still run as shown; a folder whose name only starts with the
+  same letters is left as it is. The diagnostics zip and the report's Copy for Support blocks, text made to be sent
+  on, still take the home folder out wherever it appears, and now also where a log writes it with doubled
+  backslashes or in another case on Windows. A licence signs its fields one per line, and a line break inside a field could let
+  a ca licence with the right lines in its customer name be read as full: the issuing script refuses a line break in
+  any field and the module refuses a licence that has one. Inside the module the licence check now needs the tenant
+  the licence must name, or to be told the licence is only being shown (`Get-PostureLicense` without a tenant,
+  `Initialize-PostureClient` without `-TenantId`). The tier was already granted only against the tenant in the
+  evidence, and that is unchanged.
+
 ## 0.4.0-alpha (2026-11-24)
 
 The short version, for someone coming from 0.3.0-alpha. The entries under it say what changed and why.
@@ -12,8 +79,12 @@ The short version, for someone coming from 0.3.0-alpha. The entries under it say
   access are new domains, and Azure, email, devices, identity and hybrid each have more checks.
 - The report draws what it used to list: outcomes, charts, sign-in flows, a licence recommendation, an inventory, and a
   card for each failed check that says what was found and what users will notice when it is fixed.
-- A check is judged only on evidence it has. What could not be read has no answer; it never passes and never fails.
-- Collection and the report hold no long list in memory. Measured on a made-up tenant of 300,000 users.
+- A check is judged only on evidence it has. A check whose evidence file is missing has no answer; it never passes
+  and never fails. Not yet held to this, among others: a property missing from a file that was read, and a read that
+  failed but still left a file (see Known in this release).
+- The report holds no long list in memory, measured on a made-up tenant of 300,000 users. Collection is not yet held
+  to the same: for example, the per-user MFA read keeps a member list, PnP returns the SharePoint site list whole,
+  and a Resource Graph answer is held whole (see Known in this release).
 - A run that stops carries on: after a failed step, after a sign-in that ended, and in Azure Automation after the
   three-hour limit.
 - Evidence collected elsewhere has one way in. The two Windows collectors ship with the module, and "To complete
@@ -29,6 +100,45 @@ The short version, for someone coming from 0.3.0-alpha. The entries under it say
   which permission it lacks), the reads that need Microsoft 365 E5, the two that need a tenant that syncs from
   Active Directory or federates a domain (Defender for Identity health, a federated domain's certificate), and the
   Windows AD collector's changes on a real domain.
+
+Known in this release, found by the second pre-release review and to be fixed in 0.4.1:
+
+- The CISA SCuBA baseline is a crosswalk from CISA's policy ids to TenantKeep checks, not a ScubaGear result. At
+  least these fifteen policies are marked covered by a check that holds a lighter bar than the policy, so the
+  crosswalk can show a pass where ScubaGear shows a fail: MS.AAD.1.1, 2.1, 2.3, 3.1, 3.5, 3.6, 3.7 and 8.2,
+  MS.EXO.1.1, MS.SECURITYSUITE.1.1, 3.1 and 5.2, and MS.SHAREPOINT.1.1, 1.2 and 1.3.
+- A property missing from an evidence file that was read can be judged as if it held the usual value, so about 35
+  checks can pass or fail on something Microsoft did not return. As far as we have seen, Microsoft returns these
+  properties today; the case is a changed API or a renamed field.
+- A read that fails can still leave a file that is judged. When the Conditional Access policies cannot be read, the
+  snapshot saves an empty list: the Conditional Access checks pass or fail as if the tenant had no policies, and a
+  comparison with the night before reports every enabled policy as deleted. A partly refused read of the Intune
+  settings is judged as complete, and a refused read of Azure's classic administrators is saved as none when the
+  refusal's message holds the digits 404, as a subscription id can.
+- The Graph wrapper takes a POST to any address, and the function that sends Azure Resource Manager requests takes
+  any method. What the module sends through them is reads: through the wrapper, its POSTs are batches of GETs,
+  advanced hunting queries and lookups by id; through the Azure function, every request is a GET but the Cost
+  Management query. The tests do not yet hold this. They read the source a line at a time, so they miss a method
+  passed in a table of parameters, the form the Azure function is called with, and they do not check where a marked
+  POST goes. The TenantKeep app's sign-in holds read permissions only, so Graph refuses a write made with it; a
+  scheduled run's identity, a Connect-MgGraph session and the Azure sign-in can hold more. 0.4.1 will make both
+  functions refuse anything but those reads.
+- Collection holds lists with a row per user: the per-user MFA read keeps each member's id and name while it
+  runs, and with -FullPerUserMfa a failure late in a large tenant reads it again from the start. Other lists are held
+  whole while they are collected: PnP hands over the SharePoint site list at once, and a Resource Graph answer is
+  gathered whole before it is saved.
+
+What changed:
+
+- ID-015 counts a high-risk user an administrator confirmed as compromised (2026-11-24). It counted only users still
+  at risk, so a tenant whose high-risk users had all been confirmed as compromised, and then left that way, passed
+  "No high-risk users left unaddressed". The affected list says which users were confirmed.
+- The product docs and Start-PostureRun's help say what reaches outside the customer's environment (2026-11-24),
+  where they said nothing travels back: the confirmation page an app approval lands on receives the tenant id and
+  the approved permissions, the trial link carries the tenant id, and the mail checks' DNS lookups go to the
+  machine's resolver. The security review says what the read-only tests do not yet catch.
+- The crosswalk view says it is not the framework's own assessment (2026-11-24), and the SCuBA baseline's
+  description no longer says severities are raised, which they are not.
 
 - A refused read says whether a permission or a role is missing (2026-11-23). Microsoft answers "forbidden" for
   both, and Run Health gave both pieces of advice at once: on a live run a Global Administrator was told to get a
@@ -1198,7 +1308,7 @@ The short version, for someone coming from 0.3.0-alpha. The entries under it say
   check panel copies the matching command.
 - Relayed alerts to TenantKeep On-Call retired (2026-11-15): `ca-relay.ps1`, `New-PostureRelaySender.ps1` and the
   `-RelayPairingCode` and `-RelaySenderKey` parameters are gone, and the runbook no longer reads `RELAY_SENDER_KEY` or
-  `RELAY_PAIRING_CODES`. Phone alerts are TenantKeep On-Call's Instant alerts. Nothing leaves a customer's tenant now.
+  `RELAY_PAIRING_CODES`. Phone alerts are TenantKeep On-Call's Instant alerts. Posture relays nothing now.
 
 - Relayed alerts: a busy relay or Apple (503), the relay's rate limit (429) or no answer within 15 seconds is tried
   again, at most twice, honouring Retry-After up to 30 seconds; every other answer is final. The run's relay and

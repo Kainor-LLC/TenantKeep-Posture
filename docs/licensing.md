@@ -21,8 +21,9 @@ Copilot or licensing pages, and the Inventory lists the Conditional Access polic
 ### Trial
 
 Thirty days of the Full tier for one tenant, once, from https://tenantkeep.app/trial/. `Start-PostureRun` prints that
-link with the tenant id filled in when the tenant has no Full licence; the module itself never contacts Kainor, so
-nothing is sent unless the admin opens the page and submits it. The page asks for the tenant id, a work email and
+link with the tenant id filled in when the tenant has no Full licence; the module itself never contacts Kainor.
+Opening the link carries the tenant id to tenantkeep.app, and the rest is sent only when the form is submitted
+([footprint.md](footprint.md) says what else the page loads). The page asks for the tenant id, a work email and
 the organisation name. The licence goes to that email only if its domain is one the tenant has verified (Microsoft's
 public sign-in discovery maps the domain to its tenant), which is how a trial for someone else's tenant is refused.
 The trial licence is an ordinary signed licence; a report run under one says "Trial licence, ends <date>".
@@ -49,16 +50,20 @@ of them can change. Example shape:
 
 1. The key id names a public key built into the module (`TenantKeep.Posture/Private/Test-PostureLicense.ps1`).
    The private keys live in Kainor's Azure Key Vault and never leave it.
-2. The signature verifies against the canonical fields. Any edit, including the tenant id, tier or expiry, fails here.
-3. The product is TenantKeep and the tier is one the module knows.
-4. The tenant id matches the tenant recorded in the evidence folder (`collection.json`, else `metadata.json`), which
-   the collector wrote from the signed-in Graph session. A licence for one tenant does nothing against another.
-5. The licence is not expired at the later of the current clock and the collection time, so a rolled-back clock does
+2. No field holds a line break. The canonical form puts one field on each line, so a line break inside a field would
+   let part of it be read as the next field without changing what was signed. The issuing script refuses one too.
+3. The signature verifies against the canonical fields. Any edit, including the tenant id, tier or expiry, fails here.
+4. The product is TenantKeep and the tier is one the module knows.
+5. The tenant id matches the tenant recorded in the evidence folder (`collection.json`, else `metadata.json`), which
+   the collector wrote from the signed-in Graph session. A licence for one tenant does nothing against another, and
+   evidence with no tenant id gets the free tier whatever the licence.
+6. The licence is not expired at the later of the current clock and the collection time, so a rolled-back clock does
    not revive it.
 
 Where the file is looked for, in order: `-LicensePath`, the `TENANTKEEP_LICENSE` environment variable, the client
 folder's `tenantkeep.lic` (next to profile.json), then `~/tenantkeep/tenantkeep.lic`. `Get-PostureLicense` shows the
-state of a file in plain words.
+state of a file in plain words. Given no tenant (`-TenantId` or `-Evidence`) it checks everything except the tenant
+and says which tenant the licence names; that grants nothing.
 
 ## What it does not do
 
