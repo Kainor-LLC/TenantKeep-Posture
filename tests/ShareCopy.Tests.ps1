@@ -1,0 +1,478 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# Nothing of the customer's survives a copy made to share: a run in which every object the tenant names is a marker
+# (tests/Fixtures/ShareCopyFixture.ps1), rendered with -Redact, and every file under share/, the diagnostics zip and
+# the Copy for Support blocks searched for each of them.
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    . (Join-Path $PSScriptRoot 'Fixtures' 'ShareCopyFixture.ps1')
+    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-share-$([guid]::NewGuid().ToString('n'))"
+    New-Item -ItemType Directory -Path $script:Root | Out-Null
+
+    # Azure, as the collector writes it from the made-up tenant of the Azure collection tests.
+    $env:TKP_AZ_FIXTURE = (Join-Path $PSScriptRoot 'Fixtures' 'AzureFixture.ps1')
+    Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
+    Mock -ModuleName TenantKeep.Posture Start-Transcript { }
+    Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
+    Mock -ModuleName TenantKeep.Posture Write-Host { }
+    Mock -ModuleName TenantKeep.Posture Test-PostureAzureSession { $true }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureQuery -Query $Query) }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureRequest -Path $Path) }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureCostQuery { @() }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest -ParameterFilter { $Uri -like 'solutions/backupRestore*' } { @{ serviceStatus = @{ status = 'enabled' } } }
+    $azure = Join-Path $script:Root 'azure'
+    $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $azure -WarningAction SilentlyContinue
+
+    # One run of a form, rendered with -Redact and with its diagnostics, and what is left of its markers. Azure and Global
+    # Secure Access are judged: the profile is of a tenant that uses them.
+    $script:Make = {
+        param([string] $Form, [switch] $Custom, [switch] $Twice)
+        $at = Join-Path $script:Root $Form
+        $run = New-ShareCopyRun -Path $at -AzureFolder $azure -Naming $Form
+        $profileFile = Join-Path $run.Client 'profile.json'
+        $doc = Get-Content -Raw -LiteralPath $profileFile | ConvertFrom-Json -AsHashtable
+        $doc['azure'] = 'workloads'; $doc['licenses'] = @(@($doc['licenses']) + 'EntraSuite')
+        [System.IO.File]::WriteAllText($profileFile, (ConvertTo-Json -InputObject $doc -Depth 10))
+        $more = @{}
+        if ($Custom) {
+            $ours = @($run.Markers | Where-Object { $_.Kind -eq 'group' -and $_.Form -eq 'plain' })[0].Value
+            $c = @(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'checks' 'identity.json') | ConvertFrom-Json -AsHashtable)[0]['checks'][0]
+            $c['id'] = 'ZZ-901'; $c['title'] = "Ours: $ours is watched"; $c['narrative'] = "Because $ours says so."; $c['remediation'] = "Ask $ours."; $c['pass'] = 'facts.globalAdmins == 999'
+            foreach ($k in 'references', 'attack') { $c.Remove($k) }
+            $folder = Join-Path $script:Root "custom-$Form"
+            New-Item -ItemType Directory -Path $folder | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $folder 'ours.json'), (ConvertTo-Json -InputObject @{ domain = 'identity'; checks = @($c) } -Depth 20))
+            $more.CustomChecks = @($folder)
+        }
+        if ($Twice) {
+            # An earlier run, of a folder that names the customer, in which half of the checks stood otherwise.
+            $null = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Format Markdown -OutputPath (Join-Path $script:Root "before-$Form") 6>$null 3>$null
+            $before = Join-Path $script:Root "before-$Form" 'checks.json'
+            $old = Get-Content -Raw -LiteralPath $before | ConvertFrom-Json -AsHashtable -Depth 30
+            $n = 0; foreach ($x in $old['results']) { $n++; if ($n % 2) { $x['status'] = $(if ($x['status'] -eq 'fail') { 'pass' } else { 'fail' }) } }
+            $old['evidence'] = '/work/zqkdom/before'
+            [System.IO.File]::WriteAllText($before, (ConvertTo-Json -InputObject $old -Depth 30))
+            $more.Previous = $before
+        }
+        $report = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Redact -PassThru @more 6>$null 3>$null
+        $zip = Export-PostureDiagnostics -Run $run.Path
+        $out = Join-Path $script:Root "unzipped-$Form"
+        Expand-Archive -LiteralPath $zip.Path -DestinationPath $out
+        $files = @(Get-ChildItem -LiteralPath (Join-Path $run.Path 'share') -File | Where-Object Extension -NE '.zip') + @(Get-ChildItem -LiteralPath $out -File)
+        $html = [System.IO.File]::ReadAllText((Join-Path $run.Path 'report.html'))
+        $blocks = @([regex]::Matches($html, '(?s)<pre class="support-text"[^>]*>(.*?)</pre>') | ForEach-Object { $_.Groups[1].Value }) -join "`n"
+        $left = @(
+            foreach ($f in $files) { foreach ($hit in Find-ShareCopyMarker -Text ([System.IO.File]::ReadAllText($f.FullName)) -Marker $run.Markers) { [pscustomobject]@{ File = $f.Name; Kind = $hit.Kind; Value = $hit.Value; Count = $hit.Count } } }
+            foreach ($hit in Find-ShareCopyMarker -Text $blocks -Marker $run.Markers) { [pscustomobject]@{ File = 'support blocks'; Kind = $hit.Kind; Value = $hit.Value; Count = $hit.Count } })
+        [pscustomobject]@{ Run = $run; R = $report; Left = $left; Files = @($files.Name); Out = $out; Private = $html; Blocks = $blocks }
+    }
+    $script:Mixed = & $script:Make -Form 'Mixed' -Custom -Twice
+    $script:Run = $script:Mixed.Run; $script:R = $script:Mixed.R; $script:Left = $script:Mixed.Left
+    $script:Share = Join-Path $script:Run.Path 'share'
+    if ($env:TKP_SHARE_LIST) { $script:Left | Export-Csv -LiteralPath $env:TKP_SHARE_LIST; $script:Run.Markers | Export-Csv -LiteralPath "$($env:TKP_SHARE_LIST).markers" }
+}
+
+AfterAll {
+    Remove-Item Env:TKP_AZ_FIXTURE -ErrorAction SilentlyContinue
+    if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
+}
+
+Describe 'A copy made to share' {
+    It 'is made of a run that names objects of every kind, and the private report prints them' {
+        $private = [System.IO.File]::ReadAllText((Join-Path $script:Run.Path 'report.html'))
+        $printed = @(Find-ShareCopyMarker -Text $private -Marker $script:Run.Markers | ForEach-Object { $_.Kind } | Sort-Object -Unique)
+        foreach ($kind in 'tenant', 'person', 'group', 'device', 'app', 'policy', 'site', 'subscription', 'azure', 'domain') { $printed | Should -Contain $kind -Because "a $kind the private report does not print shows nothing" }
+        foreach ($d in 'azure', 'network') { @($script:R.Run.results | Where-Object { $_.domain -eq $d -and $_.status -eq 'fail' }).Count | Should -BeGreaterThan 0 -Because "$d is judged" }
+    }
+
+    It 'holds no name of the tenant''s in <_>' -ForEach 'report.html', 'report.md', 'findings.json', 'summary.txt', 'errors.jsonl', 'errors.txt', 'run.json', 'imports.json', 'collection.json', 'support blocks' {
+        $file = $_
+        @($script:Left | Where-Object { $_.File -eq $file } | ForEach-Object { "$($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'was searched whole: every other file under share/ and in the zip is clean too' {
+        @($script:Left | ForEach-Object { "$($_.File) $($_.Kind): $($_.Value)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'hides a name that is also a word of the catalog, in its own field and in what a check says' {
+        $words = @($script:Run.Markers | Where-Object { $_.Form -eq 'word' } | ForEach-Object { $_.Value })
+        $words.Count | Should -BeGreaterThan 3
+        $own = Get-Content -Raw -LiteralPath (Join-Path $script:Run.Path 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $copy = Get-Content -Raw -LiteralPath (Join-Path $script:Share 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $said = { param($Doc) foreach ($f in @($Doc['findings'])) { [string]$f['finding']; foreach ($a in @($f['affectedSample'])) { [string]$a['name']; [string]$a['detail'] } }; foreach ($l in 'notEvaluated', 'passedWithReason') { foreach ($x in @($Doc[$l])) { [string]$x['reason'] } } }
+        $match = { param($Doc) $t = @(& $said $Doc) -join "`n"; @($words | Where-Object { [regex]::IsMatch($t, "(?<![\p{L}\p{N}])$_(?![\p{L}\p{N}])") }) }
+        @(& $match $own).Count | Should -BeGreaterThan 2 -Because 'the private copy says some of them'
+        @(& $match $copy) | Should -BeNullOrEmpty
+    }
+
+    It 'holds none of them when every name is <Form>: the copy, the zip and the support blocks' -ForEach @(@{ Form = 'Lower' }, @{ Form = 'Camel' }, @{ Form = 'Digits' }, @{ Form = 'Three' }, @{ Form = 'Hyphen' }, @{ Form = 'Decimal' }) {
+        $made = & $script:Make -Form $Form
+        $private = @(Find-ShareCopyMarker -Text ($made.Private + "`n" + [System.IO.File]::ReadAllText((Join-Path $made.Run.Path 'findings.json'))) -Marker $made.Run.Markers)
+        if ($Form -eq 'Three') { @($private | Where-Object Kind -EQ 'three digits').Count | Should -BeGreaterThan 100 -Because 'the private findings say them' }
+        else { @($private | ForEach-Object { $_.Kind } | Sort-Object -Unique).Count | Should -BeGreaterThan 8 -Because 'the private report prints them' }
+        foreach ($f in 'report.html', 'report.md', 'findings.json', 'run.json', 'imports.json', 'errors.jsonl') { $made.Files | Should -Contain $f }
+        @($made.Left | ForEach-Object { "$($_.File) $($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'leaves out who accepted a risk and why, in every place it is said' {
+        $own = Get-Content -Raw -LiteralPath (Join-Path $script:Run.Path 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $copy = Get-Content -Raw -LiteralPath (Join-Path $script:Share 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        [string]@($own['acceptedRisks'])[0]['reason'] | Should -Match 'Wren Ode of zqkmade.*zqkowner.*zqkapprover'
+        [string]@($copy['acceptedRisks'])[0]['reason'] | Should -Be 'Accepted risk. Who accepted it, and why, is left out of the copy made to share.'
+        foreach ($f in 'report.html', 'report.md', 'findings.json') { [System.IO.File]::ReadAllText((Join-Path $script:Share $f)) | Should -Not -Match 'Wren Ode|zqkmade|zqkowner|zqkapprover' -Because $f }
+        # One accepted for an object, and a justification quoted in another sentence.
+        $made = InModuleScope TenantKeep.Posture {
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                    results = @(@{ id = 'XX-001'; title = 'T'; status = 'acceptedRisk'; affected = @(); reason = 'Accepted risk for 1 object(s): Old printer: Ada said so.'; exception = @(@{ object = 'Old printer'; justification = 'Ada said so.'; owner = 'Ada'; approver = 'Bo' }) }, @{ id = 'XX-002'; title = 'T'; status = 'fail'; affected = @(); reason = 'Earlier: ada said so. Now open.' })
+                })
+        }
+        $made.report['results'][0]['reason'] | Should -Be 'Accepted risk. Who accepted it, and why, is left out of the copy made to share.'
+        $made.report['results'][1]['reason'] | Should -Be 'Earlier: the reason is left out of this copy Now open.'
+    }
+
+    It 'cleans the zip''s logs by field: no property and no word of the module''s is changed' {
+        $plan = Get-Content -Raw -LiteralPath (Join-Path $script:Mixed.Out 'run.json') | ConvertFrom-Json -AsHashtable -Depth 10
+        $plan['client'] | Should -Be '{client}'
+        $plan['runAs']['account'] | Should -Be '{user}'
+        $plan['resumes'][0]['runAs']['account'] | Should -Be '{user}'
+        $plan['resumes'][0]['collectors'] | Should -Be @('Entra')
+        $import = @(Get-Content -Raw -LiteralPath (Join-Path $script:Mixed.Out 'imports.json') | ConvertFrom-Json -AsHashtable -Depth 10)[0]
+        $import['source'] | Should -Be '{folder}'
+        $import['account'] | Should -Be '{user}'
+        $import['files'] | Should -Be @('ad-01-forest-domain.json')
+        InModuleScope TenantKeep.Posture {
+            $names = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($n in 'name', 'user', 'kind', 'message') { $names[$n] = 'group' }
+            $index = New-PostureNameIndex -Name $names
+            ConvertTo-PostureSupportText -Text 'clients of client: name, a.b@x.example and name' -Name 'client' -Index $index | Should -Be 'clients of {name}: {name}, {user} and {name}'
+            ConvertTo-PostureSupportLog -Text '{"kind":"ad","message":"the name of it"}' -Index $index -Lines | Should -Be '{"kind":"ad","message":"the {name} of it"}'
+            ConvertTo-PostureSupportText -Text 'in /work/clients/client/x, for clients' -Folder 'client' | Should -Be 'in /work/clients/{client}/x, for clients'
+        }
+    }
+
+    Context 'a name of digits only' {
+        BeforeAll {
+            $script:Compound = '0042-01', '555-0100', '2024-25', '0042_01', '941001-77', '941001.5', '12-34-56', '+15550100', '1.2.3', '2026-11-16', '16:42', '10.0'
+            # Every name a number of one to six digits, and the sentence as a check says it.
+            $script:Say = {
+                param([string] $Sentence, [string[]] $Also = @())
+                $at = Join-Path $script:Root "digits-$([guid]::NewGuid().ToString('n'))"
+                New-Item -ItemType Directory -Path $at | Out-Null
+                $held = @('900003', '1200', '113', '114', '468', '469', '204', '101', '365', '042', '42', '7', '12', '341', '40', '2026', '16', '171', '22', '3') + $Also
+                [System.IO.File]::WriteAllText((Join-Path $at '07-groups.json'), (ConvertTo-Json -InputObject @(foreach ($n in $held) { @{ DisplayName = $n } })))
+                InModuleScope TenantKeep.Posture -Parameters @{ At = $at; Sentence = $Sentence } {
+                    param($At, $Sentence)
+                    [string]@((ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); affectedCount = 1; reason = $Sentence }) })).report['results'])[0]['reason'] -replace 'group-\d{3}', '#'
+                }
+            }
+        }
+
+        It 'is hidden in: <Said>' -ForEach @(
+            @{ Said = 'excludes more than break-glass: 113, 114, 468, 469'; Shown = 'excludes more than break-glass: #, #, #, #' }
+            @{ Said = 'Excludes 113, 114, 468 (12 members), 469 (341 members)'; Shown = 'Excludes #, #, # (12 members), # (341 members)' }
+            @{ Said = 'allow listed in 42'; Shown = 'allow listed in #' }
+            @{ Said = '365 (12 members)'; Shown = '# (12 members)' }
+            @{ Said = 'Exempt: 042'; Shown = 'Exempt: #' }
+            @{ Said = 'Policy 101 targets 204'; Shown = 'Policy # targets #' }
+            @{ Said = '101 is excluded from 204'; Shown = '# is excluded from #' }
+            @{ Said = 'MX 101; nothing stops mail'; Shown = 'MX #; nothing stops mail' }
+            @{ Said = '3 policies exclude 101 and 204.'; Shown = '3 policies exclude # and #.' }
+            @{ Said = '42 has no owner, 7 holds a role, 101 can join, 204 was removed'; Shown = '# has no owner, # holds a role, # can join, # was removed' }
+            @{ Said = 'Group 1200 and 900003; through the group 42.'; Shown = 'Group # and #; through the group #.' }
+            @{ Said = 'user 113 members of 114'; Shown = 'user # members of #' }
+        ) {
+            & $script:Say $Said | Should -BeExactly $Shown
+        }
+
+        It 'is hidden as a name with no letter that is more than digits: <Said>' -ForEach @(
+            @{ Said = 'Owner of 0042-01; device 0042-01 is stale; 555-0100, 2024-25 and 0042_01; seen on 941001-77.'; Shown = 'Owner of #; device # is stale; #, # and #; seen on #.' }
+            @{ Said = '941001.5, 12-34-56, +15550100 and 1.2.3'; Shown = '#, #, # and #' }
+            @{ Said = 'server 0042-01 and 0042-01 members, port 0042-01x'; Shown = 'server # and # members, port 0042-01x' }
+            @{ Said = 'plan 0042-01, code 941001-77'; Shown = 'plan #, code #' }
+            @{ Said = 'through 113-365, 042_7'; Shown = 'through #-#, #_#' }
+            @{ Said = 'group 2026-11-16 and device 16:42'; Shown = 'group # and device #' }
+        ) {
+            & $script:Say $Said -Also $script:Compound | Should -BeExactly $Shown
+        }
+
+        It 'stays what it is in: <_>, though such a name exists' -ForEach 'CA-0042-01, 0042-01-9 and 941001.5.2', 'on 2026-11-16 at 16:42', '2026-11-16T16:42:12Z', '941001.5 GB', 'Windows Server 2022, Windows 10.0.26100' {
+            & $script:Say $_ -Also $script:Compound | Should -BeExactly $_
+        }
+
+        It 'is taken out of the support text too' {
+            $at = Join-Path $script:Root 'digits-support'
+            New-Item -ItemType Directory -Path $at | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $at '08-entra-devices.json'), (ConvertTo-Json -InputObject @(foreach ($n in $script:Compound) { @{ DisplayName = $n } })))
+            InModuleScope TenantKeep.Posture -Parameters @{ At = $at } {
+                param($At)
+                $said = 'Owner of 0042-01; 555-0100, 2024-25 and 0042_01; seen on 941001-77, 941001.5, 12-34-56, +15550100.'
+                ConvertTo-PostureSupportText -Text $said -Index (Get-PostureSupportNameIndex -Evidence $At -Text $said) | Should -Be 'Owner of {name}; {name}, {name} and {name}; seen on {name}, {name}, {name}, {name}.'
+            }
+        }
+
+        It 'is found by the fixture wherever the redactor would not keep it, by the same rule' {
+            $m = @([pscustomobject]@{ Value = '113'; Kind = 'policy'; Form = 'three'; Was = 'x' })
+            foreach ($left in '113 sweep', '113 stops them', 'in 113.') { @(Find-ShareCopyMarker -Text "  `"detail`": `"$left`"" -Marker $m).Count | Should -Be 1 -Because $left }
+            foreach ($number in '113 members', 'more than 113', 'PRJ-113', '113%') { @(Find-ShareCopyMarker -Text "  `"detail`": `"$number`"" -Marker $m).Count | Should -Be 0 -Because $number }
+            @(Find-ShareCopyMarker -Text 'seen 941001-77-x and 941002.5' -Marker @([pscustomobject]@{ Value = '941001-77'; Kind = 'device'; Form = 'plain'; Was = 'x' })).Count | Should -Be 2
+        }
+
+        It 'stays a number in: <_>' -ForEach @(
+            'sign-in from 204 countries', '12 of 40 devices', '1200 devices on 2026-11-16 at 16:42:12 in 10.0.2026', '42% of them, 7 days, 12 hours', '(12 members) and (341 members)'
+            'See XX-042, AZ-101, CVE-2026-1200, NIST SP 800-171 and Microsoft 365', 'Defender for Office 365 on Windows 12, port 22 open', '3 policies, 7 of the 14 administrator roles', 'excluded from 204 policies'
+            '12 enabled members, 40 high-severity alerts, 7 other groups', 'limit 12, at least 40, more than 101, score 42', 'TLS1_2 and CA-101-Admins and PRJ-042'
+        ) {
+            & $script:Say $_ | Should -BeExactly $_
+        }
+
+        It 'is hidden in its own field, and a count in another stays' {
+            $at = Join-Path $script:Root 'digits-field'
+            New-Item -ItemType Directory -Path $at | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $at '07-groups.json'), (ConvertTo-Json -InputObject @(@{ DisplayName = '42' }, @{ DisplayName = '7' })))
+            $made = InModuleScope TenantKeep.Posture -Parameters @{ At = $at } {
+                param($At)
+                ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                        results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @([ordered]@{ name = '7'; detail = 'in 42' }); affectedCount = 1; reason = '' })
+                        inventory = @([ordered]@{ key = 'x'; title = 'X'; columns = @('Name', 'Total'); rows = @([ordered]@{ Name = '42'; Total = '42' }) })
+                    })
+            }
+            $a = $made.report['results'][0]['affected'][0]
+            $a['name'] | Should -Be 'group-001'
+            $a['detail'] | Should -Be 'in group-002'
+            $made.report['inventory'][0]['rows'][0]['Name'] | Should -Be 'group-002'
+            $made.report['inventory'][0]['rows'][0]['Total'] | Should -Be '42'
+        }
+    }
+
+    It 'gives the same placeholders whatever the order a table keeps' {
+        $made = InModuleScope TenantKeep.Posture {
+            $key = @('zeta', 'alpha', 'mid', 'omega', 'beta', 'kappa', 'nu', 'xi')
+            foreach ($way in 0, 1) {
+                $table = @{}
+                foreach ($k in $(if ($way) { $key | Sort-Object -Descending } else { $key })) { $table[$k] = [ordered]@{ owner = "Owner of $k" } }
+                # The same keys in a table of another size: another order.
+                if ($way) { foreach ($i in 1..500) { $table["pad$i"] = 1 }; foreach ($i in 1..500) { $table.Remove("pad$i") } }
+                $r = ConvertTo-PostureRedactedReport -Report @{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @(); exceptions = @($table) }
+                ($key | Sort-Object | ForEach-Object { "$_=$($r.report['exceptions'][0][$_]['owner'])" }) -join ';'
+            }
+        }
+        $made[1] | Should -Be $made[0]
+        $made[0] | Should -Match '^alpha=person-001;beta=person-002;'
+    }
+
+    It 'hides a custom recommendation of Defender for Cloud and a quarantine tag, and keeps Microsoft''s' {
+        $at = Join-Path $script:Root 'custom-recommendation'
+        New-Item -ItemType Directory -Path $at | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $at 'az-02-assessments-top.json'), (ConvertTo-Json -InputObject @(@{ Recommendation = 'Pit storage uses our key'; AssessmentType = 'CustomPolicy'; Severity = 'High'; Affected = 3 }, @{ Recommendation = 'Management ports should be closed'; AssessmentType = 'BuiltIn'; Severity = 'High'; Affected = 3 }, @{ Recommendation = 'Pit crew rule'; AssessmentType = 'CustomerManaged'; Severity = 'High'; Affected = 3 }, @{ Recommendation = 'Pit yard rule'; AssessmentType = 'ManualCustomPolicy'; Severity = 'High'; Affected = 3 }, @{ Recommendation = 'Pit gate rule'; AssessmentType = ''; Severity = 'High'; Affected = 3 }, @{ Recommendation = 'Ports should be shut'; Severity = 'High'; Affected = 3 })))
+        [System.IO.File]::WriteAllText((Join-Path $at 'exo-04-antispam.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Default'; HighConfidencePhishQuarantineTag = 'pittag'; SpamQuarantineTag = 'Pit Tag B'; BulkQuarantineTag = 'DefaultFullAccessPolicy'; PhishQuarantineTag = 'pitc'; HighConfidenceSpamQuarantineTag = 'pitd'; QuarantineTag = 'pite' })))
+        $said = InModuleScope TenantKeep.Posture -Parameters @{ At = $at } {
+            param($At)
+            [string](ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = 'Pit storage uses our key; Management ports should be closed; pittag; Pit Tag B; DefaultFullAccessPolicy; pitc; pitd; pite; Pit crew rule; Pit yard rule; Pit gate rule; Ports should be shut' }) })).report['results'][0]['reason']
+        }
+        $said | Should -Match '^policy-\d{3}; Management ports should be closed; policy-\d{3}; policy-\d{3}; DefaultFullAccessPolicy; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}$' -Because 'a row that does not say its type may be the customer''s own'
+    }
+
+    It 'hides a label and a subscription in a chart by their own kind, though they share a name, and keeps each cell with its row' {
+        $report = [ordered]@{
+            charts  = [ordered]@{
+                azureSecureScore    = [ordered]@{ item = @([ordered]@{ label = 'Keys'; value = 50; tone = 'warn' }, [ordered]@{ label = 'Pit | Yard'; value = 40; tone = 'bad' }) }
+                sensitivityExposure = [ordered]@{ rows = @('Keys', 'Anyone', 'Pit | Yard', 'No label'); columns = @('Anyone', 'Internal only'); cells = [ordered]@{ 'Keys|Anyone' = 1; 'Anyone|Internal only' = 2; 'Pit | Yard|Anyone' = 3; 'No label|Anyone' = 4 } }
+            }
+            catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+            results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = 'Judged without Pit | Yard.' })
+        }
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ R = $report } { param($R) ConvertTo-PostureRedactedReport -Report $R }
+        $c = $made.report['charts']
+        @($c['azureSecureScore']['item'].label) | ForEach-Object { $_ | Should -Match '^subscription-\d{3}$' }
+        $rows = @($c['sensitivityExposure']['rows'])
+        @($rows | Select-Object -First 3) | ForEach-Object { $_ | Should -Match '^label-\d{3}$' }
+        @($rows | Select-Object -Unique).Count | Should -Be 4
+        $rows[3] | Should -Be 'No label'
+        $c['sensitivityExposure']['columns'] | Should -Be @('Anyone', 'Internal only')
+        $c['sensitivityExposure']['cells']["$($rows[0])|Anyone"] | Should -Be 1
+        $c['sensitivityExposure']['cells']["$($rows[1])|Internal only"] | Should -Be 2
+        $c['sensitivityExposure']['cells']["$($rows[2])|Anyone"] | Should -Be 3
+        $c['sensitivityExposure']['cells'].get_Count() | Should -Be 4
+        [string]$made.report['results'][0]['reason'] | Should -Not -Match 'Pit|Yard'
+        @($made.key | Where-Object { $_.Value -eq 'Keys' } | ForEach-Object { $_.Kind } | Sort-Object) | Should -Be @('label', 'subscription')
+        @($made.key.Placeholder | Group-Object | Where-Object { $_.Count -gt 1 -and $_.Name -ne 'Tenant' }) | Should -BeNullOrEmpty
+        $report['charts']['azureSecureScore']['item'][0]['label'] | Should -Be 'Keys' -Because 'the copy is made beside the report, not of it'
+    }
+
+    It 'finds names that share a first word nearly as fast as names that share none' {
+        $time = InModuleScope TenantKeep.Posture {
+            foreach ($form in 'DESKTOP-{0:x7}', 'd{0:x7}x') {
+                $names = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($i in 1..20000) { $names[($form -f $i)] = 'device' }
+                $index = New-PostureNameIndex -Name $names
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                foreach ($i in 1..300) { $n = $form -f (15000 + $i); if ((Hide-PostureName -Text "$n was last seen" -Index $index -Replace { '#' }) -ne '# was last seen') { throw $n } }
+                $sw.Elapsed.TotalMilliseconds
+            }
+        }
+        $time[0] | Should -BeLessThan (5 * $time[1] + 500)
+    }
+
+    It 'finds a name however the sentence writes it' {
+        $made = InModuleScope TenantKeep.Posture {
+            $ev = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-forms-$([guid]::NewGuid().ToString('n'))"
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            $e = [string][char]0x301; $q = [string][char]0x2019
+            [System.IO.File]::WriteAllText((Join-Path $ev '07-groups.json'), (ConvertTo-Json -InputObject @(@{ DisplayName = "Cafe$e Crew" }, @{ DisplayName = "O'Dell & Co" }, @{ DisplayName = 'Night  Shift' }, @{ DisplayName = 'Pit &amp; Yard' }, @{ DisplayName = 'user-001' }, @{ DisplayName = 'name' }, @{ DisplayName = "Tab`tbed" }, @{ DisplayName = 'Back\ Room' })))
+            $cafe = "Caf$([char]0xE9) Crew"
+            try {
+                ConvertTo-PostureRedactedReport -Evidence $ev -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                        results = @(@{ id = 'XX-001'; title = 'T'; affected = @(); reason = "In $cafe; Cafe$e  Crew; O${q}Dell &amp; Co; O'Dell &  Co; Night Shift; Pit & Yard; user-001; {name}; a.b@x.example; Tab bed; Back\ Room." })
+                    })
+            }
+            finally { Remove-Item -LiteralPath $ev -Recurse -Force }
+        }
+        $said = [string]@($made.report['results'])[0]['reason']
+        $said | Should -Match '^In (group-\d{3}); \1; (group-\d{3}); \2; group-\d{3}; group-\d{3}; group-\d{3}; \{name\}; user-002; group-\d{3}; group-\d{3}\.$' -Because 'a placeholder is never a name of the tenant''s'
+    }
+
+    It 'takes a long run of letters in no more than a moment' {
+        $long = 'a' * 200000
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        InModuleScope TenantKeep.Posture -Parameters @{ Long = $long } { param($Long) (ConvertTo-PostureSupportText -Text $Long).Length; $script:PostureShapePattern.Matches($Long).Count } | Out-Null
+        $sw.Elapsed.TotalSeconds | Should -BeLessThan 10
+    }
+
+    It 'replaces the labels that key a chart''s cells and what a check observed, and leaves the logo out' {
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Run.Evidence; Label = @($script:Run.Markers | Where-Object { $_.Kind -eq 'policy' -and $_.Was -eq 'Confidential' })[0].Value } {
+            param($Ev, $Label)
+            ConvertTo-PostureRedactedReport -Evidence $Ev -Report ([ordered]@{
+                    tenantLogo = @{ banner = 'data:image/png;base64,AAAA' }; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                    charts = @{ sensitivityExposure = @{ rows = @($Label); columns = @('Anyone'); cells = @{ "$Label|Anyone" = 3 } } }
+                    results = @(@{ id = 'XX-001'; title = 'T'; affected = @(); affectedCount = 1; reason = ''; observed = @{ perLabel = @{ $Label = 3 } } })
+                })
+        }
+        $made.report['tenantLogo'] | Should -BeNullOrEmpty
+        $c = $made.report['charts']['sensitivityExposure']
+        $c['rows'][0] | Should -Match '^[a-z]+-\d{3}$'
+        @($c['cells'].get_Keys()) | Should -Be @("$($c['rows'][0])|Anyone") -Because 'a cell is found by its row''s label'
+        @($made.report['results'][0]['observed'].get_Keys()) | Should -Be @('perLabel')
+        @($made.report['results'][0]['observed']['perLabel'].get_Keys()) | Should -Be @($c['rows'][0])
+    }
+
+    It 'gives an object the kind it is, and keeps Microsoft''s own values' {
+        $key = @(Import-Csv -LiteralPath (Join-Path $script:Run.Path 'logs' 'redaction-key.csv'))
+        $by = @{}; foreach ($k in $key) { $by[$k.Value] = $k }
+        $wrong = foreach ($m in $script:Run.Markers | Where-Object { $_.Kind -in 'group', 'device', 'app', 'site', 'subscription' -and $_.Form -eq 'plain' -and $by.ContainsKey($_.Value) }) { if ($by[$m.Value].Kind -ne $m.Kind) { "$($m.Kind) as $($by[$m.Value].Placeholder): $($m.Was)" } }
+        $wrong | Should -BeNullOrEmpty
+        $share = [System.IO.File]::ReadAllText((Join-Path $script:Share 'report.md'))
+        $share | Should -Not -Match 'Tenant Tenant'
+        $copy = Get-Content -Raw -LiteralPath (Join-Path $script:Share 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $own = Get-Content -Raw -LiteralPath (Join-Path $script:Run.Path 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $kept = 0
+        foreach ($id in 'ID-073', 'EP-008', 'PV-012', 'NET-008') {
+            $a = @($own['findings'] | Where-Object { $_['id'] -eq $id }); if ($a.Count -eq 0) { continue }
+            $kept++
+            @(@($copy['findings'] | Where-Object { $_['id'] -eq $id })[0]['affectedSample'] | ForEach-Object { $_['name'] }) | Should -Be @($a[0]['affectedSample'] | ForEach-Object { $_['name'] }) -Because $id
+        }
+        $kept | Should -BeGreaterThan 1
+        # The four lists are the providers' own, word for word.
+        $source = @(foreach ($f in 'Identity', 'Endpoint', 'Purview', 'Network') { [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' "Get-Posture$($f)Fact.ps1")) }) -join "`n"
+        foreach ($name in InModuleScope TenantKeep.Posture { @($script:PostureMicrosoftValue) }) { $source.Contains("'$name'") | Should -BeTrue -Because "$name is in a provider" }
+        foreach ($m in [regex]::Matches($source, '(?s)\$(?:wantedLogs|asrRules) = (.*?)\r?\n\s*\$')) { foreach ($v in [regex]::Matches($m.Groups[1].Value, "'([^']+)'")) { InModuleScope TenantKeep.Posture -Parameters @{ V = $v.Groups[1].Value } { param($V) $script:PostureMicrosoftValue.Contains($V) } | Should -BeTrue -Because $v.Groups[1].Value } }
+    }
+
+    It 'knows of every property the collectors and the fixtures write whether its text is a name' {
+        $found = @{}
+        $walk = { param($Node, [string] $Key, [string] $From) if ($Node -is [System.Collections.IDictionary]) { foreach ($e in $Node.GetEnumerator()) { & $walk $e.Value ([string]$e.Key) $From } } elseif ($Node -is [System.Collections.IList]) { foreach ($x in $Node) { & $walk $x $Key $From } } elseif ($Node -is [string] -and $Key -match '^[A-Za-z]\w*$') { $found[$Key] = $From } }
+        foreach ($f in Get-ChildItem -LiteralPath $script:Run.Evidence -File -Filter '*.json') { & $walk (ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($f.FullName)) -AsHashtable -Depth 40 -DateKind String -NoEnumerate) '' $f.Name }
+        $private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
+        $sources = @(Get-ChildItem -LiteralPath $private -File -Filter 'Invoke-Posture*Collection.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'collectors' 'windows') -Recurse -File -Filter '*.ps1') + @('Write-PostureSharingSummary.ps1', 'Read-PostureGroupProtection.ps1', 'Read-PostureSharePointSetting.ps1', 'Resolve-PostureCaName.ps1', 'Resolve-PostureDirectoryObject.ps1', 'Get-PostureGroupScope.ps1' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private $_) }) + @('GraphFixture', 'ExchangeFixture', 'PurviewFixture', 'CollaborationFixture', 'AzureFixture', 'CollectionFixture' | ForEach-Object { Get-Item -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' "$_.ps1") })
+        foreach ($f in $sources) {
+            $fixture = $f.Name -like '*Fixture.ps1'
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+            foreach ($h in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
+                foreach ($kv in $h.KeyValuePairs) {
+                    if ($kv.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -or $kv.Item1.Value -notmatch '^[A-Za-z]\w*$') { continue }
+                    if ($fixture -and $kv.Item2.Extent.Text -notmatch '^\s*(@\(\s*)?[''"]') { continue }
+                    if (-not $found.ContainsKey($kv.Item1.Value)) { $found[$kv.Item1.Value] = $f.Name }
+                }
+            }
+        }
+        $found.get_Count() | Should -BeGreaterThan 1000
+        $lists = InModuleScope TenantKeep.Posture { @{ name = @($script:PostureNameProperty); not = @($script:PostureNotNameProperty) } }
+        $name = [System.Collections.Generic.HashSet[string]]::new([string[]]$lists.name, [System.StringComparer]::OrdinalIgnoreCase); $not = [System.Collections.Generic.HashSet[string]]::new([string[]]$lists.not, [System.StringComparer]::OrdinalIgnoreCase)
+        @($found.get_Keys() | Where-Object { -not $name.Contains($_) -and -not $not.Contains($_) } | Sort-Object | ForEach-Object { "$_ ($($found[$_]))" }) | Should -BeNullOrEmpty -Because 'a new property is listed in Get-PostureNameProperty.ps1 as a name or as none'
+        @($name | Where-Object { $not.Contains($_) }) | Should -BeNullOrEmpty
+        # One that is in neither is taken for a name.
+        InModuleScope TenantKeep.Posture -Parameters @{ At = $script:Root } {
+            param($At)
+            $ev = Join-Path $At 'unlisted'; New-Item -ItemType Directory -Path $ev | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $ev 'new-01-things.json'), '[{"BrandNewThing":"payroll","Members":["hubvnet"]}]')
+            $word = [System.Collections.Generic.HashSet[string]]::new([string[]]@('payroll', 'hubvnet'), [System.StringComparer]::OrdinalIgnoreCase)
+            @((Get-PostureRunName -Evidence $ev -Word $word).names.get_Keys() | Sort-Object)
+        } | Should -Be @('hubvnet', 'payroll')
+    }
+
+    It 'finds a name of every kind wherever a sentence says it, whether or not this run''s checks do' {
+        $sentences = @($script:Run.Markers | Where-Object { $_.Form -ne 'word' } | ForEach-Object { "Judged without $($_.Value), which is off; see `"$($_.Value)`" ($($_.Value))." })
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Said = $sentences; Ev = $script:Run.Evidence } {
+            param($Said, $Ev)
+            ConvertTo-PostureRedactedReport -Evidence $Ev -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @($Said | ForEach-Object { @{ id = 'XX-001'; title = 'T'; affected = @(); reason = $_; judgedOnPart = $_ } }) })
+        }
+        $left = @(foreach ($m in @($made.report['results'])) { foreach ($hit in Find-ShareCopyMarker -Text ([string]$m['reason'] + ' ' + [string]$m['judgedOnPart']) -Marker $script:Run.Markers) { "$($hit.Kind): $($hit.Value)" } }) | Sort-Object -Unique
+        $left | Should -BeNullOrEmpty
+        @($made.report['results'])[0]['reason'] | Should -Match '^Judged without \S+-?\d*, which is off; see "\S+" \(\S+\)\.$' -Because 'the sentence around it stays'
+    }
+
+    It 'reads the names of a file too large to hold a line at a time, the stream writer''s rows and an indented file alike' {
+        $ev = Join-Path $script:Root 'large'
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $names = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            $s = Open-PostureEvidenceStream -Folder $Ev -Name '07-groups' -Csv -Confirm:$false
+            Add-PostureEvidenceRow -Stream $s -Row ([ordered]@{ Id = 'g1'; DisplayName = 'Quarry "A" \ crew'; OwnerUpns = @('wren@x.example', 'Ode Crew'); Count = 3 })
+            $null = Close-PostureEvidenceStream -Stream $s -Quiet
+            [System.IO.File]::WriteAllText((Join-Path $Ev 'ad-03-admin-accounts.json'), (ConvertTo-Json -InputObject @(@{ SamAccountName = 'adm-wren'; Groups = @('Pit One', 'Pit Two'); Notes = @('Not a name') }) -Depth 5))
+            [System.IO.File]::WriteAllText((Join-Path $Ev '10-service-principals.json'), '[' + "`n" + '{"DisplayName":"Quarry Helper","AppOwnerOrganizationId":"f8cdef31-a31e-4b4a-93e4-5f571e91255a"}' + "`n]")
+            $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            Add-PostureWord -Text 'Quarry "A"; Ode Crew; adm-wren; Pit One; Pit Two; Not a name; Quarry Helper' -Word $word
+            $limit = $script:PostureEvidenceCacheLimit
+            try { $script:PostureEvidenceCacheLimit = 0; @((Get-PostureRunName -Evidence $Ev -Word $word).names.get_Keys() | Sort-Object) } finally { $script:PostureEvidenceCacheLimit = $limit }
+        }
+        $names | Should -Be @('adm-wren', 'Ode Crew', 'Pit One', 'Pit Two', 'Quarry "A" \ crew', 'wren')
+    }
+
+    It 'takes the customer out of the paths and the commands, and an accepted risk''s people and reason with it' {
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Run.Evidence } {
+            param($Ev)
+            ConvertTo-PostureRedactedReport -Evidence $Ev -ClientFolder '/work/clients/count' -Report ([ordered]@{
+                    charts = $null; results = @(); catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+                    appendix = @{ evidence = '/work/zqkdom/evidence'; profile = '/work/clients/count/profile.json'; exceptions = @(@{ check = 'XX-001'; object = 'Old printer'; owner = 'Wren Ode'; approver = 'Ada Lim'; justification = 'Wren Ode asked for it.' }) }
+                    runHealth = @{ calls = @{ notReads = @('POST /users/wren.ode@zqkdom.example') }; resume = "Resume-PostureRun -Path '/work/clients/count'" }
+                })
+        }
+        $said = ConvertTo-Json -InputObject $made.report -Depth 10
+        $said | Should -Not -Match 'zqkdom|clients/count|Wren|Ada|Old printer'
+        $made.report['appendix']['profile'] | Should -Be '/work/clients/Tenant/profile.json'
+        $made.report['appendix']['exceptions'][0]['check'] | Should -Be 'XX-001'
+    }
+
+    It 'leaves the catalog''s own text as it is' {
+        $own = Get-Content -Raw -LiteralPath (Join-Path $script:Run.Path 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        $copy = Get-Content -Raw -LiteralPath (Join-Path $script:Share 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30
+        @($copy['findings']).Count | Should -Be @($own['findings']).Count
+        for ($i = 0; $i -lt @($own['findings']).Count; $i++) {
+            # The customer's own check is not the catalog's.
+            if (@($own['findings'])[$i]['id'] -eq 'ZZ-901') { @($copy['findings'])[$i]['title'] | Should -Match '^Ours: group-\d{3} is watched$'; continue }
+            foreach ($k in 'id', 'title', 'severity', 'effort', 'whyItMatters', 'howToFix', 'learn', 'portal', 'affectedCount') { [string]@($copy['findings'])[$i][$k] | Should -BeExactly ([string]@($own['findings'])[$i][$k]) -Because "$k of $(@($own['findings'])[$i]['id'])" }
+        }
+    }
+
+    It 'gives one name one placeholder throughout, and writes the key beside the private copy only' {
+        $key = @(Import-Csv -LiteralPath (Join-Path $script:Run.Path 'logs' 'redaction-key.csv'))
+        $key.Count | Should -BeGreaterThan 50
+        @($key | Where-Object Kind -NE 'tenant' | Group-Object Placeholder | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @($key | Group-Object { $_.Value.ToLowerInvariant() } | Where-Object Count -GT 1) | Should -BeNullOrEmpty
+        @(Get-ChildItem -LiteralPath $script:Share -Recurse -File -Filter '*key*').Count | Should -Be 0
+    }
+}

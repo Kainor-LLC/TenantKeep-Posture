@@ -933,6 +933,32 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         foreach ($gone in 'Metrics', 'Kind', 'Read') { (& $script:JudgeDiag "metrics-no-$gone" @((& $script:Diag $script:Ip @{} @($gone))))['AZ-055'].status | Should -Be 'notEvaluated' -Because $gone }
     }
 
+    It 'has no answer for AZ-037 where an address may inherit protection and its network is not known, unless a gap is seen' {
+        $address = { param($Protected) [ordered]@{ Id = 'x'; Name = 'pip-lost'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'load balancer'; VirtualNetwork = ''; Protected = $Protected } }
+        $good = & $script:Diag 'Azure Firewall'
+        foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
+            $r = (& $script:JudgeDiag "logs-unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-037']
+            $r.status | Should -Be 'notEvaluated' -Because $case.name
+            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+            $r.reason | Should -Not -Match 'DDoS-protected public IP in the subscriptions' -Because 'it may be one'
+        }
+        $gap = & $script:Diag 'Azure Firewall' @{ LogsToDestination = $false }
+        $r = (& $script:JudgeDiag 'logs-unplaced-gap' @($gap) -Addresses @((& $address $null)))['AZ-037']
+        $r.status | Should -Be 'fail'
+        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        $r = (& $script:JudgeDiag 'logs-unplaced-cut' @($gap) @{ Resources = 230; Read = 200; NotRead = 0; BeyondLimit = 30; ProtectedUnattached = 0 } -Addresses @((& $address $null)))['AZ-037']
+        $r.judgedOnPart | Should -Match '30 more resource\(s\).*1 public IP address\(es\)'
+        foreach ($known in $true, $false) { (& $script:JudgeDiag "logs-placed-$known" @($good) -Addresses @((& $address $known)))['AZ-037'].status | Should -Be 'pass' -Because "Protected is $known" }
+        $unsaid = & $address $true; $unsaid.Remove('Protected')
+        (& $script:JudgeDiag 'logs-placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-037'].status | Should -Be 'notEvaluated'
+        foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
+            $r = (& $script:JudgeDiag "logs-no-addresses-$($case.name)" $case.rows -Addresses $null)['AZ-037']
+            $r.status | Should -Be 'notEvaluated' -Because $case.name
+            $r.reason | Should -Match 'az-21-public-ip-ddos\.json was not collected'
+        }
+        (& $script:JudgeDiag 'logs-no-addresses-gap' @($gap) -Addresses $null)['AZ-037'].status | Should -Be 'fail'
+    }
+
     It 'has no answer for AZ-055 where an address may inherit protection and its network is not known, unless a gap is seen' {
         $address = { param($Protected) [ordered]@{ Id = 'x'; Name = 'pip-lost'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'load balancer'; VirtualNetwork = ''; Protected = $Protected } }
         $good = & $script:Diag $script:Ip

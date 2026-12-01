@@ -1575,10 +1575,12 @@
       "thresholds": {},
       "evidence": [
         "az-20-network-diagnostics.json",
-        "az-20-network-diagnostics-summary.json"
+        "az-20-network-diagnostics-summary.json",
+        "az-21-public-ip-ddos.json"
       ],
       "evidenceOptional": [
-        "az-20-network-diagnostics-summary.json"
+        "az-20-network-diagnostics-summary.json",
+        "az-21-public-ip-ddos.json"
       ],
       "pass": "facts.networkResourcesWithoutLogs == 0",
       "affected": "facts.networkResourcesWithoutLogs",

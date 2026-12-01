@@ -75,7 +75,7 @@ function Get-AzureFixtureQuery {
         "microsoft\.management/managementgroups'" { & $o @{ name = 'lz'; displayName = 'Landing zones'; parent = 'root' }; break }
         "microsoft\.security/securescores'" { & $o @{ subscriptionId = 'sub-1'; name = 'ascScore'; current = 30.5; max = 58; percentage = 0.53 }; break }
         "microsoft\.security/assessments'.*summarize Count" { & $o @{ subscriptionId = 'sub-1'; status = 'Unhealthy'; severity = 'High'; Count = 4 }; break }
-        "microsoft\.security/assessments'" { & $o @{ displayName = 'Management ports should be closed'; severity = 'High'; Affected = 3 }; break }
+        "microsoft\.security/assessments'" { & $o @{ displayName = 'Management ports should be closed'; severity = 'High'; assessmentType = 'BuiltIn'; Affected = 3 }; break }
         # Policy states: two subscriptions, and the assignments most resources break. More specific than the next rows, so first.
         "policyinsights/policystates'.*by subscriptionId" { & $o @{ subscriptionId = 'sub-1'; Resources = 40; NonCompliant = 12 }; & $o @{ subscriptionId = 'sub-2'; Resources = 10; NonCompliant = 3 }; break }
         "policyinsights/policystates'.*by assignmentId" { & $o @{ assignmentId = '/providers/microsoft.management/managementgroups/lz/providers/microsoft.authorization/policyassignments/mcsb'; assignment = 'mcsb'; Resources = 11 }; & $o @{ assignmentId = '/subscriptions/sub-2/providers/microsoft.authorization/policyassignments/tags'; assignment = 'tags'; Resources = 4 }; break }

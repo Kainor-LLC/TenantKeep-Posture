@@ -127,8 +127,12 @@ function Invoke-PostureAzureCollection {
         & $save @($scores | ForEach-Object { [ordered]@{ SubscriptionId = (& $str $_.subscriptionId); Name = (& $str $_.name); Current = $_.current; Max = $_.max; Percentage = $_.percentage } }) 'az-02-secure-scores' $true
         $summary = & $q "securityresources | where type == 'microsoft.security/assessments' | extend status = tostring(properties.status.code), severity = tostring(properties.metadata.severity) | summarize Count = count() by subscriptionId, status, severity | order by subscriptionId asc, status asc, severity asc"
         & $save @($summary | ForEach-Object { [ordered]@{ SubscriptionId = (& $str $_.subscriptionId); Status = (& $str $_.status); Severity = (& $str $_.severity); Count = [int]$_.Count } }) 'az-02-assessments-summary' $true
-        $top = & $q "securityresources | where type == 'microsoft.security/assessments' | where tostring(properties.status.code) == 'Unhealthy' | extend severity = tostring(properties.metadata.severity), displayName = tostring(properties.displayName) | summarize Affected = count() by displayName, severity | top 50 by Affected desc"
-        & $save @($top | ForEach-Object { [ordered]@{ Recommendation = (& $str $_.displayName); Severity = (& $str $_.severity); Affected = [int]$_.Affected } }) 'az-02-assessments-top' $true
+        # The type says whether a recommendation is Microsoft's (BuiltIn) or the customer's own (CustomPolicy,
+        # CustomerManaged): Microsoft's Resource Graph sample reads it at properties.metadata.assessmentType
+        # (learn.microsoft.com/azure/defender-for-cloud/resource-graph-samples, ms.date 2025-05-18, read 2026-12-01). A copy
+        # of the report made to share hides the name of any that is not Microsoft's.
+        $top = & $q "securityresources | where type == 'microsoft.security/assessments' | where tostring(properties.status.code) == 'Unhealthy' | extend severity = tostring(properties.metadata.severity), displayName = tostring(properties.displayName), assessmentType = tostring(properties.metadata.assessmentType) | summarize Affected = count() by displayName, severity, assessmentType | top 50 by Affected desc"
+        & $save @($top | ForEach-Object { [ordered]@{ Recommendation = (& $str $_.displayName); AssessmentType = (& $str $_.assessmentType); Severity = (& $str $_.severity); Affected = [int]$_.Affected } }) 'az-02-assessments-top' $true
     } | Out-Null
 
     # ---------- 3. Policy ----------

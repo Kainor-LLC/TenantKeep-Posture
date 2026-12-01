@@ -143,8 +143,9 @@ file content, not passwords or secrets. For BitLocker the collector reads which 
 never the keys themselves (`BitLockerKey.ReadBasic.All`). The banned password list is kept as a count only.
 
 The evidence and the report are files in the folder the administrator chose. You decide how long they are kept; delete
-the folder to remove them. `New-PostureReport -Redact` writes a copy of the report with names removed, for sharing
-outside the team.
+the folder to remove them. `New-PostureReport -Redact` writes a copy of the report for sharing outside the team, with
+every name the run's evidence holds replaced by a placeholder (`docs/guide.md`, For tools and AI, says what it
+cannot know).
 
 ## Dependencies
 

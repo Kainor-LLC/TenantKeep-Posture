@@ -15,8 +15,8 @@ function Export-PostureDiagnostics {
                            the run's own logs, each with the same names taken out
 
         It never includes the evidence files, the report, checks.json, findings or the redaction key. Names are taken
-        out by pattern and by the names the run knows (tenant, client, account): read summary.txt before sending, as
-        a name typed into free text can survive. Nothing is sent anywhere by this cmdlet.
+        out by pattern and by the names the run knows (tenant, client, account, and every object its evidence names):
+        read summary.txt before sending, as a name that is in no evidence file can survive. Nothing is sent anywhere by this cmdlet.
     .PARAMETER Run
         The run folder (or its evidence folder).
     .PARAMETER OutputPath
@@ -48,9 +48,11 @@ function Export-PostureDiagnostics {
     $org = & $readJson (Join-Path $layout.evidence '01-organization.json')
     $names = @(
         $(if ($org) { [string](Get-PostureValue @($org)[0] 'displayName') })
-        $(if ($plan -and $plan.Contains('client') -and $plan['client']) { Split-Path ([string]$plan['client']) -Leaf })
         $(if ($plan -and $plan.Contains('runAs') -and $plan['runAs']) { [string](Get-PostureValue $plan['runAs'] 'account') })
     ) | Where-Object { $_ }
+    # The client folder's name can be an ordinary word: it is taken out of paths, and of every sentence unless it is one of these.
+    $clientLeaf = $(if ($plan -and $plan.Contains('client') -and $plan['client']) { Split-Path ([string]$plan['client']) -Leaf } else { '' })
+    if ($clientLeaf -and $clientLeaf -notin 'client', 'clients', 'customer', 'tenant', 'posture', 'evidence', 'run', 'report') { $names = @($names) + $clientLeaf }
     $build = $(if (Get-Variable -Name PostureBuildState -Scope Script -ValueOnly -ErrorAction SilentlyContinue) { [string]$script:PostureBuildState.detail } else { 'development copy' })
     $runName = Split-Path $layout.root -Leaf
 
@@ -75,6 +77,10 @@ function Export-PostureDiagnostics {
         'run.json' = Join-Path $layout.logs 'run.json'; 'calls.json' = Join-Path $layout.logs 'calls.json'; 'imports.json' = Join-Path $layout.logs 'imports.json'
         'collection.json' = Join-Path $layout.evidence 'collection.json'; 'transcript.txt' = Join-Path $layout.logs 'transcript.txt'
     }
+    # And every name the run's evidence holds that is in one of these files.
+    $read = [ordered]@{}
+    foreach ($n in $sources.Keys) { if (Test-Path -LiteralPath $sources[$n] -PathType Leaf) { $read[$n] = [string](Get-Content -Raw -LiteralPath $sources[$n]) } }
+    $index = Get-PostureSupportNameIndex -Evidence $layout.evidence -Text @(@($summary) + @($read.get_Values()))
     $zip = $(if ($OutputPath) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath) } else { Join-Path $layout.root 'share' "diagnostics-$((Get-Date).ToString('yyyyMMdd-HHmm')).zip" })
     if (-not $PSCmdlet.ShouldProcess($zip, 'Write the diagnostics zip')) { return }
 
@@ -82,11 +88,10 @@ function Export-PostureDiagnostics {
     New-Item -ItemType Directory -Path $temp -Force | Out-Null
     try {
         $utf8 = [System.Text.UTF8Encoding]::new($false)
-        [System.IO.File]::WriteAllText((Join-Path $temp 'summary.txt'), (ConvertTo-PostureSupportText -Text ($summary -join "`n") -Name $names), $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $temp 'summary.txt'), (ConvertTo-PostureSupportText -Text ($summary -join "`n") -Name $names -Index $index -Folder $clientLeaf), $utf8)
         $included = [System.Collections.Generic.List[string]]::new(); $included.Add('summary.txt')
-        foreach ($n in $sources.Keys) {
-            if (-not (Test-Path -LiteralPath $sources[$n] -PathType Leaf)) { continue }
-            [System.IO.File]::WriteAllText((Join-Path $temp $n), (ConvertTo-PostureSupportText -Text (Get-Content -Raw -LiteralPath $sources[$n]) -Name $names), $utf8)
+        foreach ($n in $read.get_Keys()) {
+            [System.IO.File]::WriteAllText((Join-Path $temp $n), $(if ($n -like '*.json*') { ConvertTo-PostureSupportLog -Text $read[$n] -Name $names -Index $index -Folder $clientLeaf -Lines:($n -like '*.jsonl') } else { ConvertTo-PostureSupportText -Text $read[$n] -Name $names -Index $index -Folder $clientLeaf }), $utf8)
             $included.Add($n)
         }
         New-Item -ItemType Directory -Path (Split-Path $zip -Parent) -Force | Out-Null

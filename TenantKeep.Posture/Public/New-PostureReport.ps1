@@ -39,10 +39,13 @@ function New-PostureReport {
         at the top of the run folder, checks.json in logs/ and affected/ beside the reports; for a one-folder run,
         that folder.
     .PARAMETER Redact
-        Also write share/report.html, share/report.md and share/findings.json with the tenant's people and places
-        replaced by placeholders (user-001, site-014, domain-001), for a report that goes to an AI service or a third
-        party. Those files are the only redacted ones: the CSV of each check's affected objects (affected/, which
-        findings.json names) is not redacted and is not in share/. The key that maps them back is logs/redaction-key.csv: keep it private. Best effort: read it first.
+        Also write share/report.html, share/report.md and share/findings.json with the names of the tenant, its people,
+        groups, devices, applications, policies, sites, domains, subscriptions and labels replaced by placeholders
+        (user-001, policy-014, domain-001), in their own fields and in what the checks, the charts and the inventory
+        say, for a report that goes to an AI service or a third party. Those files are the only redacted ones: the CSV
+        of each check's affected objects (affected/, which findings.json names) is not redacted and is not in share/.
+        The key that maps them back is logs/redaction-key.csv: keep it private. A name that is in no evidence file (one
+        a service wrote into an error, one in a file you import or in a baseline of your own) can survive: read the copy first.
     .PARAMETER PassThru
         Return the report model and the written file paths.
     .EXAMPLE
@@ -190,7 +193,7 @@ function New-PostureReport {
     $paths = & $render $report $outFolder
     $htmlPath = $(if ($paths.ContainsKey('Html')) { $paths['Html'] } else { $null })
     if ($Redact) {
-        $redacted = ConvertTo-PostureRedactedReport -Report $report
+        $redacted = ConvertTo-PostureRedactedReport -Report $report -Evidence $evidencePath -CustomCheck @($catalog.checks | Where-Object { $_.Contains('custom') -and $_['custom'] } | ForEach-Object { [string]$_['id'] }) -ClientFolder $Client
         $shareFolder = Join-Path $outFolder 'share'
         if ($PSCmdlet.ShouldProcess($shareFolder, 'Write the redacted copies')) {
             New-Item -ItemType Directory -Path $shareFolder -Force | Out-Null

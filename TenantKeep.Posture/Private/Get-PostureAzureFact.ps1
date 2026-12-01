@@ -703,9 +703,15 @@ function Get-PostureAzureFact {
     $diag = & $load 'az-20-network-diagnostics'
     if ($null -eq $diag) { & $missing @('AZ-037', 'AZ-055') 'az-20-network-diagnostics' }
     else {
+        # An address that may inherit protection and whose network could not be worked out (az-21) is not in the list of
+        # what is read: it could be a protected one. So could any address where that file is not there.
+        $addresses = & $load 'az-21-public-ip-ddos'
+        $unplacedIps = $(if ($null -eq $addresses) { 0 } else { @(& $rows $addresses | Where-Object { $null -eq (Get-PostureValue $_ 'Protected') }).Count })
+        $unplacedText = "For $unplacedIps public IP address(es) it is not known whether the virtual network they sit in protects them, so their {0} are not judged (az-21-public-ip-ddos.json)."
         $seen = @(& $rows $diag | Where-Object { (Get-PostureValue $_ 'Read') -ne $false })
         $facts.networkResourcesWithLogsRead = $seen.Count
-        if (@(& $rows $diag).Count -eq 0) { $notEvaluated['AZ-037'] = 'No Azure Firewall, Application Gateway WAF, Front Door profile or DDoS-protected public IP in the subscriptions.' }
+        $none = @(& $rows $diag).Count -eq 0
+        if ($none) { $notEvaluated['AZ-037'] = 'No Azure Firewall, Application Gateway WAF, Front Door profile or DDoS-protected public IP in the subscriptions.' }
         elseif ($seen.Count -eq 0) { $notEvaluated['AZ-037'] = 'The diagnostic settings of the network resources could not be read (Monitoring Reader or Reader on the subscriptions).' }
         # Rows without Metrics come from an older collection, which left out an address with protection of its own that
         # is attached to nothing. A file with no rows says it in the summary (ProtectedUnattached).
@@ -723,9 +729,18 @@ function Get-PostureAzureFact {
         $left = $(if ($null -ne $diagSummary) { [int](& $v $diagSummary 'NotRead') + [int](& $v $diagSummary 'BeyondLimit') } else { 0 })
         # Resources not read (refused, or past the first 200): a gap among those read is a finding, and with none
         # there is no answer.
-        if ($left -gt 0 -and -not $notEvaluated.ContainsKey('AZ-037')) {
-            if ($silent.Count -gt 0) { $notes['AZ-037'] = "$left more resource(s) were not read (refused, or beyond the first 200) and are not judged." }
-            elseif ($null -ne $facts.networkResourcesWithoutLogs) { $notEvaluated['AZ-037'] = "Every one of the $($seen.Count) resources whose settings were read sends its logs; $left more were not read (refused, or beyond the first 200), so there is no answer for the tenant yet." }
+        if ($left -gt 0 -and $silent.Count -eq 0 -and $null -ne $facts.networkResourcesWithoutLogs -and -not $notEvaluated.ContainsKey('AZ-037')) { $notEvaluated['AZ-037'] = "Every one of the $($seen.Count) resources whose settings were read sends its logs; $left more were not read (refused, or beyond the first 200), so there is no answer for the tenant yet." }
+        if ($silent.Count -gt 0) {
+            $aside = @($(if ($left -gt 0) { "$left more resource(s) were not read (refused, or beyond the first 200) and are not judged." }), $(if ($unplacedIps -gt 0) { $unplacedText -f 'logs' })) | Where-Object { $_ }
+            if (@($aside).Count -gt 0 -and -not $notEvaluated.ContainsKey('AZ-037')) { $notes['AZ-037'] = @($aside) -join ' ' }
+        }
+        # An address that may be protected is not among what was read: none of the above says there is no gap.
+        elseif ($null -eq $addresses -or $unplacedIps -gt 0) {
+            $facts.networkResourcesWithoutLogs = $null
+            if ($none -or -not $notEvaluated.ContainsKey('AZ-037')) {
+                $notEvaluated.Remove('AZ-037')
+                if ($null -eq $addresses) { & $missing @('AZ-037') 'az-21-public-ip-ddos' } else { $notEvaluated['AZ-037'] = "No gap is seen. $($unplacedText -f 'logs')" }
+            }
         }
     }
 
@@ -734,23 +749,18 @@ function Get-PostureAzureFact {
         $guardedRead = @($guarded | Where-Object { (Get-PostureValue $_ 'Read') -ne $false })
         $unmetered = @($guardedRead | Where-Object { (Get-PostureValue $_ 'Metrics') -eq $false })
         $metricsKnown = (Test-PostureRowValue @(& $rows $diag) 'Kind', 'Read') -and (Test-PostureRowValue $guardedRead 'Metrics')
-        # An address that may inherit protection and whose network could not be worked out (az-21) is not in the list of
-        # what is read: it could be a protected one. So could any address where that file is not there.
-        $addresses = & $load 'az-21-public-ip-ddos'
-        $unplacedIps = $(if ($null -eq $addresses) { 0 } else { @(& $rows $addresses | Where-Object { $null -eq (Get-PostureValue $_ 'Protected') }).Count })
-        $unplacedText = "For $unplacedIps public IP address(es) it is not known whether the virtual network they sit in protects them, so their metrics are not judged (az-21-public-ip-ddos.json)."
         $facts.protectedIpsWithoutMetrics = $(if ($unmetered.Count -gt 0) { $unmetered.Count } elseif ($metricsKnown -and -not $diagOlder -and $null -ne $addresses -and $unplacedIps -eq 0) { 0 } else { $null })
         $affected.protectedIpsWithoutMetrics = @($unmetered | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "no metrics sent to a workspace, storage account or event hub, $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
         # The protected addresses come last in the list of what is read, so the ones past the first 200 are theirs first.
         $guardedLeft = ($guarded.Count - $guardedRead.Count) + $(if ($null -ne $diagSummary) { [int](& $v $diagSummary 'BeyondLimit') } else { 0 })
         if ($unmetered.Count -gt 0) {
-            $aside = @($(if ($guardedLeft -gt 0) { "$guardedLeft more resource(s) were not read (refused, or beyond the first 200) and are not judged." }), $(if ($unplacedIps -gt 0) { $unplacedText })) | Where-Object { $_ }
+            $aside = @($(if ($guardedLeft -gt 0) { "$guardedLeft more resource(s) were not read (refused, or beyond the first 200) and are not judged." }), $(if ($unplacedIps -gt 0) { ($unplacedText -f 'metrics') })) | Where-Object { $_ }
             if (@($aside).Count -gt 0) { $notes['AZ-055'] = @($aside) -join ' ' }
         }
         elseif ($guardedLeft -gt 0) { $notEvaluated['AZ-055'] = "Every protected address whose settings were read ($($guardedRead.Count)) sends its metrics, but $guardedLeft more resource(s) were not read (refused, or beyond the first 200), so there is no answer for the tenant yet." }
         elseif ($diagOlder) { $notEvaluated['AZ-055'] = $olderText }
         elseif ($null -eq $addresses) { & $missing @('AZ-055') 'az-21-public-ip-ddos' }
-        elseif ($unplacedIps -gt 0) { $notEvaluated['AZ-055'] = "No gap is seen. $unplacedText" }
+        elseif ($unplacedIps -gt 0) { $notEvaluated['AZ-055'] = "No gap is seen. $($unplacedText -f 'metrics')" }
         elseif ($guarded.Count -eq 0 -and $metricsKnown) { $notApplicable['AZ-055'] = 'No public IP address with DDoS protection in the subscriptions.' }
     }
 

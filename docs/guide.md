@@ -420,7 +420,7 @@ Export-PostureDiagnostics -Run ~/tenantkeep/evidence/20261120-0957
 
 It writes `share/diagnostics-<stamp>.zip` in the run folder: summary.txt with every failure, plus errors, run plan,
 call ledger, collection record and transcript, each redacted the same way. No evidence, report, checks or redaction
-key goes in. Read summary.txt before sending; the redaction is by pattern and by the names the run knows.
+key goes in. Read summary.txt before sending; the redaction is by pattern and by the names the run's evidence holds.
 
 ## 8d. For tools and AI
 
@@ -433,12 +433,25 @@ Its "about" field explains the shape to whoever reads it. report.md starts with 
 carries the same JSON, so any of the three can be handed to an AI model.
 
 Before handing a report to an AI service or anyone outside, run with `-Redact` (on Start-PostureRun or
-New-PostureReport): share/ gets copies with email addresses, sign-in names, SharePoint addresses, IP addresses, the partner
-domains of the profile and the names of affected accounts, devices and sites replaced by placeholders (user-003,
-site-014), the same placeholder for the same value throughout. share/ holds the report and findings.json only: the CSV
-of each check's affected objects (affected/<id>.csv, which findings.json names) is not redacted, so keep it private.
-logs/redaction-key.csv maps the placeholders back; keep that too. Replacement is by pattern and by the names
-the report lists, so read the copy before sending it.
+New-PostureReport): share/ gets copies in which the names of the tenant, its people, groups, devices, applications,
+policies, sites, domains, subscriptions, labels and other objects are placeholders (user-003, policy-014), the same
+placeholder for the same value throughout. It covers the fields that hold a name and everything the checks, the
+charts, the inventory and Run Health say, which is searched for every name in the run's evidence, however short; email
+addresses, SharePoint addresses, IP addresses, ids and Azure paths are found by their shape. Who accepted a risk, and
+why, is left out wherever it is said. The catalog's own text stays as it is, and so do the names Microsoft gives in
+every tenant (a built-in role, a default policy, its own applications). Where a sentence holds a word that is also a
+name in the tenant, the word is hidden: too much rather than too little.
+
+It cannot know a name that no evidence file holds as a name: one a service wrote into an error message, one typed into
+a description, one in a file you import, a custom baseline or a folder, a person by a first name alone, and a name
+that is only the key of a list in the evidence or that a service cut short. A Defender for Cloud recommendation is hidden
+unless Azure says it is Microsoft's own. A name with no letter in it is a number too: it is hidden unless it is part of
+something longer (a version, an id, 113 in PRJ-113), a real date or time, or a count (before a unit or a word such as
+members, or after one such as limit), so "42 members" stays even where a group is called 42, and "on 2026-11-16" where
+a device is called that. After a word such as group or device it is always hidden. Read the copy before
+sending it. share/ holds the report and findings.json only: the CSV of each check's affected objects
+(affected/<id>.csv, which findings.json names) is not redacted, so keep it private. logs/redaction-key.csv maps the
+placeholders back; keep that too.
 
 ## 8e. The licence recommendation
 

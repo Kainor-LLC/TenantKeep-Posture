@@ -1303,11 +1303,23 @@ work landed on main.
   for the firewall's log, and a DDoS-protected address for the attack notifications and the flow logs; an address with
   protection of its own that is attached to nothing is read too. A new check, AZ-055 (Low), asks that protected
   addresses send their metrics; where no gap is seen and it is not known whether an address inherits protection from
-  its network, it has no answer. AZ-036, AZ-037, AZ-055 and AZ-056 need a new Azure collection. No new permission. Zero
+  its network, neither it nor AZ-037 has an answer. AZ-036, AZ-037, AZ-055 and AZ-056 need a new Azure collection. No new permission. Zero
   Trust 26885, 26889, 27019, 27020 and 27024 are covered, from 160 to 165 of 364, and the catalog goes from 537 to 539
   checks. 25533 (it fails addresses Azure cannot protect), 26883 (it fails a default rule set tuned by turning off one
   rule), 26886 (it asks for a log Microsoft is retiring) and 25541 and 25543 (each asks what two checks answer between
   them) stay planned. Read from Microsoft's pages and tested on made-up evidence only (verify on a tenant).
+- A copy made to share holds no name the run knows the customer's objects by (2026-12-01). With `-Redact`, names of
+  affected objects, addresses and partner domains were replaced, but a name of one or two characters, one that
+  happened to be in the catalog's text, and one inside a sentence (a group in a reason, a policy in a detail, the
+  inventory's policies and profiles) came through. The copy is now made from what the run knows: a field that holds a
+  name is replaced whole, and every sentence is searched for every name in the run's evidence, however short, with
+  ids, Azure paths, security ids and the client folder found too. The catalog's text stays as it is; a word of a
+  sentence that is also a name is hidden. Who accepted a risk, and why, is left out. A name with no letter in it, such
+  as 0042-01, is hidden too unless it reads as a date, a count or part of something longer. A Defender for Cloud
+  recommendation is hidden unless Azure calls it Microsoft's own, which this version collects. The Copy for Support
+  blocks and the diagnostics zip lose the same names, and the zip's logs are cleaned field by field. What it cannot
+  know, such as a name a service wrote into an error, is in the guide. The private report and every check's answer are
+  as before, apart from those blocks.
 
 ## 0.4.0-alpha (2026-11-24)
 

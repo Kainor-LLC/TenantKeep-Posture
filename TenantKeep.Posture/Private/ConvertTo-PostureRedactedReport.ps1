@@ -1,97 +1,315 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+
+# What is found by its shape, each group a kind: a directory path in Azure, an address, a sign-in name, a security id,
+# an id, an IP address (four parts of 0 to 255, or IPv6), a SharePoint host and an onmicrosoft.com name.
+$script:PostureShapePattern = [regex]::new(@(
+        '(?<keep>\{(?:name|user|site|id|ip|resource|folder|client)\})'
+        '(?<site>(?:https?://)?(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df)?\.(?:com|us|cn|de)(?:/[^"\s<>\\]*)?)'
+        '(?<resource>/(?:subscriptions|providers/Microsoft\.Management/managementGroups)/[^\s,;"''<>()]+)'
+        '(?<user>[\p{L}\p{N}._%+''#-]{1,128}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63}){0,8}\.\p{L}{2,24})'
+        '(?<domain>(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:\.mail)?\.onmicrosoft\.(?:com|us|de|cn))'
+        '(?<sid>S-1-5-21-\d+(?:-\d+)+)'
+        '(?<id>(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F]))'
+        '(?<ip>(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]))'
+        '(?<ip>(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}(?::[0-9a-f]{1,4}){1,6}|(?:[0-9a-f]{1,4}:){2,7}:)(?![\w:]))'
+    ) -join '|', 'IgnoreCase, CultureInvariant, Compiled')
+
 function ConvertTo-PostureRedactedReport {
     <#
     .SYNOPSIS
         A copy of the report model with the tenant's people and places replaced by stable placeholders, for a report
-        that goes to an AI service or a third party: the tenant id and name, every email address and sign-in name,
-        SharePoint and OneDrive addresses, IP addresses, the partner domains the profile names, administrators' names,
-        the name of every affected object, and the sensitivity labels and subscriptions the charts name. The affected
-        CSVs beside the report are not made from it.
-        Returns the redacted model and the key (value, placeholder, kind) to keep private.
+        that goes to an AI service or a third party: the tenant's name and id, and every person, group, device,
+        application, policy, site, domain, subscription, label and other object the report names.
+        Returns the redacted model and the key (value, placeholder, kind) to keep private. The affected CSVs beside
+        the report are not made from it.
     .DESCRIPTION
-        Best effort, by pattern and by the names the report itself lists: a name typed into free text the report
-        does not list as an object can survive. Read a redacted report before sending it. The same value always gets
-        the same placeholder within one report, so the findings still read as a whole ("user-003 appears in three
-        checks").
+        Three ways. A name in a field of its own (an affected object, an administrator, a policy of the Conditional
+        Access matrix, an accepted risk's owner) is replaced whole. What a check, a chart, the inventory or an error
+        says is searched for every name in the run's evidence (Get-PostureRunName) and in those fields: whole words,
+        the longest first, however short. Sign-in names, SharePoint addresses, IP addresses, ids and Azure paths are
+        found by their shape. The text of the shipped catalog is left as it is: those parts of the model are not
+        searched, and neither are the parts the module fills with its own words (a status, a label, a step's name).
+
+        A name with no letter in it is a number too: Test-PostureNumberPlace says where it stays. Who accepted a risk and why is
+        left out wherever it is said. Where a sentence holds a word that is also a name, the word is hidden: a group called Keys takes Keys out of
+        what a check says, as it is spelled. What Microsoft names alike in every tenant (a built-in role, a default
+        policy, Microsoft's own applications) stays, even when the tenant has an object of the same name.
+
+        It cannot know a name that is in no evidence file under a name's property and in no field of its own: one typed
+        into a file the customer imports or a custom baseline, or one a service wrote into an error message or a
+        description; nor a person by a first name alone. The same value gets the same
+        placeholder throughout, whatever its case.
+    .PARAMETER Evidence
+        The run's evidence folder, for the names it holds. Without it only the report's own fields are known.
+    .PARAMETER CustomCheck
+        The ids of checks that are the customer's own (-CustomChecks): their text is searched too.
+    .PARAMETER ClientFolder
+        The client folder: its name is the customer's.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory)] [System.Collections.IDictionary] $Report)
+    param(
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $Report,
+        [string] $Evidence,
+        [AllowEmptyCollection()] [string[]] $CustomCheck = @(),
+        [string] $ClientFolder
+    )
 
     $ErrorActionPreference = 'Stop'
-    # The organisation's logo names it as surely as its name does: a copy made to share goes without.
-    if ($Report.Contains('tenantLogo') -and $Report['tenantLogo']) {
-        # Assigned as they are: a subexpression would unroll a list of one and turn an empty list into nothing.
-        $without = [ordered]@{}
-        foreach ($k in @($Report.get_Keys())) { if ($k -eq 'tenantLogo') { $without[$k] = $null } else { $without[$k] = $Report[$k] } }
-        $Report = $without
-    }
-    $json = ConvertTo-Json -InputObject $Report -Depth 40 -Compress
-    $map = [ordered]@{}
+
+    # The parts whose text is the module's own, left as they are.
+    $own = [System.Collections.Generic.HashSet[string]]::new([string[]]@('catalogText', 'labels', 'score', 'headline', 'counts', 'topRisks', 'build', 'collectors', 'template', 'layers', 'journeys', 'plan', 'attack', 'chains', 'alreadyGood', 'doToday', 'crosswalk', 'licensing', 'licenseAdvice', 'story', 'generatedUtc', 'collectedUtc'))
+    # Inside the other parts, the properties that are: names of checks, steps and files, states, links, the catalog's text.
+    $ownKey = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id', 'code', 'title', 'status', 'severity', 'severityDefault', 'domain', 'effort', 'category', 'cause', 'causeLabel', 'kind', 'state', 'stateLabel', 'key', 'collector', 'steps', 'evidence', 'evidenceFiles', 'license', 'frameworks', 'attack', 'learn', 'deepLink', 'narrative', 'remediation', 'why', 'userImpact', 'source', 'columns', 'check', 'checked', 'checkedUtc', 'collectedUtc', 'importedUtc', 'timeUtc', 'expires', 'type', 'strongestMethod', 'lastSignIn', 'catalogVersion', 'moduleVersion', 'graphApiVersions', 'scopes', 'licenses', 'platforms', 'tone', 'byCause', 'serviceHealth', 'secureScoreActions', 'secureScoreCategories', 'colors', 'font', 'domains', 'label', 'who', 'catalogBefore', 'catalogAfter', 'catalogNotes', 'logicChanged'))
+    # In a chart, an affected object or what a check observed, only these are.
+    $ownChartKey = 'tone', 'secureScoreActions', 'secureScoreCategories'
+    # A field that holds one name and nothing else, with its kind.
+    $nameKey = @{ upn = 'user'; account = 'user'; owner = 'person'; approver = 'person'; object = 'object'; breakGlass = 'user'; partnerDomains = 'domain' }
+
+    $map = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $count = @{}
-    # A name the catalog's own words use (a role such as Global Administrator, a product term) is not the tenant's to
-    # hide, and replacing it would rewrite check titles: only names the report alone knows are replaced.
-    $corpus = (@($Report.catalogText.Values | ForEach-Object { "$($_.narrative) $($_.remediation)" }) + @($Report.results | ForEach-Object { [string]$_.title })) -join ' '
-    $add = {
+    $index = @{ byWord = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new(); symbol = [System.Collections.Generic.List[object]]::new() }
+    $names = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $keep = [System.Collections.Generic.HashSet[string]]::new($script:PostureMicrosoftName, [System.StringComparer]::OrdinalIgnoreCase)
+    $keep.UnionWith($script:PostureMicrosoftValue)
+    $spare = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $memo = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+    # The affected objects' names, and those of them that are written as text in the copy.
+    $field = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $fieldText = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $collecting = $true
+
+    # The tenant: its id, its names, and the customer the licence and the client folder name.
+    if ($Report['tenantId']) { $map[[string]$Report['tenantId']] = @{ placeholder = '00000000-0000-0000-0000-000000000000'; kind = 'tenant' } }
+    $clientLeaf = $(if ($ClientFolder) { Split-Path -Leaf $ClientFolder } elseif ([string](Get-PostureValue $Report 'appendix.profile') -match '[\\/]clients[\\/]([^\\/]+)[\\/]') { $Matches[1] })
+    $tenantNames = @($Report['tenantName'], $Report['clientName'], (Get-PostureValue $Report 'brand.client.name'), (Get-PostureValue $Report 'licence.customer') | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -and $_ -ne [string]$Report['tenantId'] } | Sort-Object -Unique)
+    foreach ($n in $tenantNames) { $map[$n] = @{ placeholder = 'Tenant'; kind = 'tenant' }; $names[$n] = 'tenant' }
+
+    $clientPart = $(if ($clientLeaf) { [regex]::new("(?<=[\\/])$([regex]::Escape($clientLeaf))(?=[\\/'`"]|$)", 'IgnoreCase') })
+
+    $placeholder = {
         param([string] $Value, [string] $Kind)
-        if (-not $Value -or $Value.Length -lt 3 -or $map.Contains($Value)) { return }
-        if ($Kind -in 'person', 'object' -and $corpus.IndexOf($Value, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return }
-        $count[$Kind] = 1 + $(if ($count.ContainsKey($Kind)) { $count[$Kind] } else { 0 })
-        $map[$Value] = @{ placeholder = '{0}-{1:000}' -f $Kind, $count[$Kind]; kind = $Kind }
+        if ($Kind -eq 'keep') { return $Value }
+        $known = $null
+        if ($map.TryGetValue($Value, [ref]$known)) { return $known.placeholder }
+        # Never one that is the name of something in the tenant itself.
+        do {
+            $count[$Kind] = 1 + $(if ($count.ContainsKey($Kind)) { $count[$Kind] } else { 0 })
+            $made = '{0}-{1:000}' -f $Kind, $count[$Kind]
+        } while ($names.ContainsKey($made) -or $field.Contains($made))
+        $map[$Value] = @{ placeholder = $made; kind = $Kind }
+        return $map[$Value].placeholder
     }
-    if ($Report.tenantId) { $map[[string]$Report.tenantId] = @{ placeholder = '00000000-0000-0000-0000-000000000000'; kind = 'tenant' } }
-    foreach ($n in @($Report.tenantName, $Report.clientName, (Get-PostureValue $Report 'brand.client.name')) | Where-Object { $_ } | Sort-Object -Unique) {
-        if (-not $map.Contains([string]$n)) { $map[[string]$n] = @{ placeholder = 'Tenant'; kind = 'tenant' } }
+    # The keys in the order they were put in, or sorted where the table keeps none: a placeholder's number follows the walk.
+    $keysOf = { param($Table) if ($Table.GetType() -eq [hashtable]) { @($Table.get_Keys() | Sort-Object { [string]$_ } -Culture '') } else { @($Table.get_Keys()) } }
+    # Free text. The first walk gathers its words, the second replaces.
+    $text = {
+        param([string] $Value)
+        if ($Value.Length -eq 0) { return $Value }
+        $done = $null
+        if ($memo.TryGetValue($Value, [ref]$done)) { return $done }
+        if ($collecting) { Add-PostureWord -Text $Value -Word $word; $memo[$Value] = $Value; return $Value }
+        # The home folder first, as the page would write it: a name inside it must not break it up.
+        $said = ConvertTo-PostureComposed $(if ($Value.IndexOfAny([char[]]'/\') -ge 0) { ConvertTo-PostureTildePath -Text $Value } else { $Value })
+        # Why a risk was accepted is the customer's own sentence, wherever it is said.
+        foreach ($reason in $justified) { if ($said.Contains($reason, [System.StringComparison]::OrdinalIgnoreCase)) { $said = $said.Replace($reason, 'the reason is left out of this copy', [System.StringComparison]::OrdinalIgnoreCase) } }
+        # The client folder, as a part of a path: its name is the customer's, whatever word it is.
+        if ($clientPart -and $said.IndexOfAny([char[]]'/\') -ge 0) { $said = $clientPart.Replace($said, 'Tenant') }
+        # A text that is one name.
+        $kind = $null
+        if ($names.TryGetValue($said, [ref]$kind) -and -not $script:PostureDateTime.IsMatch($said)) { $done = & $placeholder $said $kind }
+        else { $done = Hide-PostureName -Text $said -Index $index -Replace $placeholder -Pattern $script:PostureShapePattern -Spare $spare }
+        $memo[$Value] = $done
+        return $done
     }
-    foreach ($m in [regex]::Matches($json, '[A-Za-z0-9._%+''-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}')) { & $add $m.Value 'user' }
-    foreach ($m in [regex]::Matches($json, 'https?://[A-Za-z0-9-]+(-my)?\.sharepoint\.(com|us|cn|de)[^"\s<>\\]*')) { & $add $m.Value 'site' }
-    foreach ($m in [regex]::Matches($json, '(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.])')) {
-        if (@(1..4 | Where-Object { [int]$m.Groups[$_].Value -gt 255 }).Count -eq 0) { & $add $m.Value 'ip' }
+    # A field that is one name.
+    $asName = {
+        param([string] $Value, [string] $Kind)
+        $n = (ConvertTo-PostureComposed $Value).Trim()
+        if ($n.Length -eq 0 -or $keep.Contains($n)) { return $Value }
+        if ($collecting -and $Kind -eq 'object') { $null = $field.Add($n); Add-PostureWord -Text $n -Word $word; return $Value }
+        if ($collecting) { if ($Kind -ne 'domain' -or $n.TrimStart('@')) { $k = $n.TrimStart('@'); if (-not $names.ContainsKey($k)) { $names[$k] = $Kind } }; Add-PostureWord -Text $n -Word $word; return $Value }
+        $known = $null
+        if ($Kind -eq 'object' -and $fieldText.TryGetValue($n, [ref]$known)) { return $known }
+        if (-not $names.TryGetValue($n, [ref]$known)) { $known = $Kind }
+        $shape = $script:PostureShapePattern.Match($n)
+        if ($shape.Success -and $shape.Length -eq $n.Length) { foreach ($g in $shape.Groups) { if ($g.Success -and $g.Name -notmatch '^\d') { $known = $g.Name; break } } }
+        return (& $placeholder $n $known)
     }
-    # The partner domains the profile names (EM-048) stand bare in a detail, so no pattern above finds them.
-    foreach ($d in @(Get-PostureValue $Report 'appendix.profileAnswers.partnerDomains')) { & $add (([string]$d).Trim().TrimStart('@')) 'domain' }
-    foreach ($a in @($Report.admins)) { if ($a) { & $add ([string]$a.name) 'person' } }
-    foreach ($r in @($Report.results)) {
-        foreach ($o in @($r.affected)) {
-            $n = $(if ($o -is [System.Collections.IDictionary]) { [string]$o['name'] } else { [string]$o })
-            if ($n -and -not $map.Contains($n)) { & $add $n 'object' }
+    $walk = {
+        param($Node, [string] $Key, [string] $Section, [bool] $Leave)
+        if ($null -eq $Node -or $Node -is [ValueType]) { return $Node }
+        if ($Node -is [string]) {
+            if ($Leave) { return $(if ($custom.Contains($Node)) { & $text $Node } else { $Node }) }
+            # A text of digits only is a number, unless it stands where a name does.
+            if ($Node -match '^\d+$' -and $Section -notin 'charts', 'affected', 'ca' -and $Node -notin $tenantNames) { return $Node }
+            return (& $text $Node)
         }
+        if ($Node -is [System.Collections.IDictionary]) {
+            $out = [ordered]@{}
+            $accepted = [string]$Node['status'] -eq 'acceptedRisk'
+            foreach ($k in (& $keysOf $Node)) {
+                $x = $Node[$k]; $name = [string]$k
+                if ($Leave) { $out[$k] = & $walk $x $name $Section $true; continue }
+                # A chart's cells are keyed by the labels of its rows, and what a check observed by the objects themselves.
+                $to = $(if ($Key -eq 'cells' -and $Section -eq 'charts' -or ($Section -eq 'observed' -and $Key -ne 'observed')) { & $text $name } else { $k })
+                $inside = $(if ($name -in 'observed', 'thresholds', 'affected', 'charts', 'inventory') { $name } else { $Section })
+                if ($x -is [string] -or $x -is [System.Collections.IList]) {
+                    $kind = $(
+                        if ($name -eq 'name' -and $Section -in 'affected', 'admins') { if ($Section -eq 'admins') { $(switch ([string]$Node['type']) { 'group' { 'group' } 'servicePrincipal' { 'app' } default { 'user' } }) } else { 'object' } }
+                        elseif ($name -eq 'name' -and $Section -eq 'ca') { 'policy' }
+                        elseif ($name -eq 'policies' -and $Section -eq 'affected') { 'policy' }
+                        elseif ($name -eq 'name' -and $Section -eq 'charts' -and $Key -eq 'sites') { 'site' }
+                        elseif ($Section -eq 'inventory' -and $Key -eq 'rows' -and $name -in 'Name', 'Domain', 'GPO', 'Partner') { if ($name -eq 'Domain') { 'domain' } elseif ($name -eq 'Partner') { 'partner' } else { 'policy' } }
+                        elseif ($nameKey.ContainsKey($name) -and $Section -in 'exceptions', 'results', 'domains', 'recommendations', 'runAs', 'runHealth', 'appendix', 'admins', 'trend') { $nameKey[$name] })
+                    if ($kind -and ($x -is [string] -or @($x | Where-Object { $_ -isnot [string] }).Count -eq 0)) {
+                        if ($x -is [string]) { $out[$to] = & $asName $x $kind }
+                        else { $out[$to] = @(foreach ($one in $x) { & $asName $one $kind }) }
+                        continue
+                    }
+                }
+                # Why a risk was accepted is the customer's own sentence, which can name anyone.
+                if ($name -eq 'reason' -and $accepted -and $x -is [string] -and $x -like 'Accepted risk*') { $out[$to] = 'Accepted risk. Who accepted it, and why, is left out of the copy made to share.'; continue }
+                if ($name -eq 'justification' -and $x -is [string] -and $x) { $out[$to] = 'Left out of the copy made to share.'; continue }
+                # A baseline of the module's own; one of the customer's is a name.
+                if ($name -eq 'baseline' -and $x -is [string] -and $x -in 'standard', 'copilot-readiness', 'nist-csf-2', 'nist-800-171', 'cmmc-2', 'cisa-scuba', 'iso-27001-2022', 'hipaa') { $out[$to] = $x; continue }
+                $stays = $(if ($Section -in 'charts', 'observed', 'thresholds', 'affected') { $name -in $ownChartKey } else { $ownKey.Contains($name) -and -not ($name -eq 'id' -and $Section -eq 'ca') -and -not ($name -eq 'evidence' -and $x -is [string]) })
+                $out[$to] = & $walk $x $name $inside $stays
+            }
+            return $out
+        }
+        if ($Node -is [System.Collections.IList]) {
+            $list = [System.Collections.Generic.List[object]]::new()
+            foreach ($x in $Node) { $list.Add((& $walk $x $Key $Section $Leave)) }
+            return , $list.ToArray()
+        }
+        if ($Node -is [System.Management.Automation.PSCustomObject]) {
+            $asTable = [ordered]@{}; foreach ($p in $Node.PSObject.Properties) { $asTable[$p.Name] = $p.Value }
+            return (& $walk $asTable $Key $Section $Leave)
+        }
+        return (& $text ([string]$Node))
     }
-    # Site names on the overexposure chart (from the SharePoint Advanced Management import) are the tenant's own.
-    if ($Report.Contains('charts') -and $Report.charts -and $Report.charts.Contains('topExposed')) { foreach ($s in @($Report.charts.topExposed.sites)) { & $add ([string]$s.name) 'site' } }
-    # Longest first, so a name inside an email or an address inside a longer one is replaced as a whole.
-    foreach ($value in @($map.get_Keys() | Sort-Object { - $_.Length })) {
-        $escaped = (ConvertTo-Json -InputObject ([string]$value) -Compress).Trim('"')
-        $pattern = $(if ($map[$value].kind -eq 'domain') { "(?i)(?<![A-Za-z0-9-])$([regex]::Escape($escaped))(?![A-Za-z0-9-])" } elseif ($map[$value].kind -in 'person', 'object', 'tenant' -and $value -notmatch '^[0-9a-fA-F-]{36}$') { "(?<![A-Za-z0-9])$([regex]::Escape($escaped))(?![A-Za-z0-9])" } else { [regex]::Escape($escaped) })
-        $json = [regex]::Replace($json, $pattern, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $map[$value].placeholder })
+
+    # Why each risk was accepted, the longest first.
+    $justified = @(@(@($Report['exceptions']) + @(Get-PostureValue $Report 'appendix.exceptions') + @(@($Report['results']) | Where-Object { $_ } | ForEach-Object { Get-PostureValue $_ 'exception' })) | Where-Object { $_ } | ForEach-Object { (ConvertTo-PostureComposed ([string](Get-PostureValue $_ 'justification'))).Trim() } | Where-Object { $_ } | Select-Object -Unique | Sort-Object { - $_.Length })
+
+    # The customer's own checks: their titles and texts are not the catalog's.
+    $custom = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $strings = { param($Node) if ($Node -is [string]) { if ($Node) { $null = $custom.Add($Node) } } elseif ($Node -is [System.Collections.IDictionary]) { foreach ($x in $Node.get_Values()) { & $strings $x } } elseif ($Node -is [System.Collections.IList]) { foreach ($x in $Node) { & $strings $x } } }
+    foreach ($id in $CustomCheck) {
+        if ($Report['catalogText'] -and $Report['catalogText'].Contains($id)) { & $strings $Report['catalogText'][$id]['narrative']; & $strings $Report['catalogText'][$id]['remediation']; & $strings $Report['catalogText'][$id]['steps']; & $strings (Get-PostureValue $Report['catalogText'][$id] 'userImpact.text') }
+        foreach ($r in @($Report['results'])) { if ([string]$r['id'] -eq $id) { & $strings ([string]$r['title']) } }
     }
-    $copy = $json | ConvertFrom-Json -AsHashtable -Depth 40
-    # The subscriptions and the sensitivity labels the charts name are the tenant's own words whatever the word: a label
-    # called Keys, or HR, is as much its own as any other, and replacing Keys across the report would rewrite the
-    # catalog's text. They are replaced where the charts hold them and nowhere else. Read from the report itself, since
-    # the pass above may have changed a part of a name.
-    $chartKey = [System.Collections.Generic.List[object]]::new()
-    $charts = $(if ($Report.Contains('charts')) { $Report['charts'] })
-    if ($charts -is [System.Collections.IDictionary] -and $charts.Contains('azureSecureScore')) {
-        $items = @($charts['azureSecureScore']['item']); $n = 0
-        $copy['charts']['azureSecureScore']['item'] = @($items | ForEach-Object {
-                $n++
-                $hidden = 'subscription-{0:000}' -f $n
-                $chartKey.Add([pscustomobject]@{ Placeholder = $hidden; Kind = 'subscription'; Value = [string]$_['label'] })
-                [ordered]@{ label = $hidden; value = $_['value']; tone = $_['tone'] }
-            })
+    # The catalog's words: a name that is one of them is taken from a sentence only as it is spelled. Its ids stay.
+    $ordinary = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $corpus = ((@($(if ($Report['catalogText']) { $Report['catalogText'].get_Values() } )) | ForEach-Object { "$(Get-PostureValue $_ 'narrative') $(Get-PostureValue $_ 'remediation') $(@(Get-PostureValue $_ 'steps') -join ' ')" }) + @(@($Report['results']) | ForEach-Object { [string](Get-PostureValue $_ 'title') })) -join "`n"
+    Add-PostureWord -Text $corpus -Word $ordinary
+    foreach ($m in $script:PostureShapePattern.Matches($corpus)) { $null = $spare.Add($m.Value) }
+    foreach ($id in '00000000-0000-0000-0000-000000000000', '00000003-0000-0000-c000-000000000000', '00000003-0000-0ff1-ce00-000000000000', '00000002-0000-0ff1-ce00-000000000000', '00000002-0000-0000-c000-000000000000', '797f4846-ba00-4fd7-ba43-dac1f8f63013') { $null = $spare.Add($id) }
+
+    if ($clientLeaf -and -not $ordinary.Contains($clientLeaf) -and -not $map.ContainsKey($clientLeaf)) { $map[$clientLeaf] = @{ placeholder = 'Tenant'; kind = 'tenant' }; $names[$clientLeaf] = 'tenant'; $tenantNames += $clientLeaf }
+
+    # What is walked: everything but the document the findings were made into, which is made again from the copy.
+    $sections = @($Report.get_Keys() | Where-Object { [string]$_ -notin 'findings', 'tenantLogo', 'title' })
+    $pass = {
+        $made = [ordered]@{}
+        foreach ($k in (& $keysOf $Report)) {
+            $name = [string]$k
+            # The organisation's logo names it as surely as its name does: a copy made to share goes without.
+            if ($name -eq 'tenantLogo') { $made[$k] = $null; continue }
+            if ($k -notin $sections) { $made[$k] = $Report[$k]; continue }
+            $stays = $own.Contains($name)
+            if ($stays -and $custom.Count -eq 0) { $made[$k] = $Report[$k]; continue }
+            $made[$k] = & $walk $Report[$k] $name $name $stays
+        }
+        $made
     }
-    if ($charts -is [System.Collections.IDictionary] -and $charts.Contains('sensitivityExposure')) {
-        $grid = $charts['sensitivityExposure']; $rows = @($grid['rows']); $cells = [ordered]@{}; $n = 0
-        $copy['charts']['sensitivityExposure']['rows'] = @($rows | ForEach-Object {
-                $row = [string]$_
-                if ($row -eq 'No label') { $hidden = $row }
-                else { $n++; $hidden = 'label-{0:000}' -f $n; $chartKey.Add([pscustomobject]@{ Placeholder = $hidden; Kind = 'label'; Value = $row }) }
-                foreach ($column in @($grid['columns'])) { if ($grid['cells'].Contains("$row|$column")) { $cells["$hidden|$column"] = $grid['cells']["$row|$column"] } }
+    # The subscriptions and the sensitivity labels the charts name, whether or not the evidence is here to say so.
+    $charts = $(if ($Report.Contains('charts') -and $Report['charts'] -is [System.Collections.IDictionary]) { $Report['charts'] } else { @{} })
+    $chartNames = @{
+        subscription = @(if ($charts['azureSecureScore'] -is [System.Collections.IDictionary]) { @($charts['azureSecureScore']['item']) | Where-Object { $_ } | ForEach-Object { [string]$_['label'] } })
+        label        = @(if ($charts['sensitivityExposure'] -is [System.Collections.IDictionary]) { @($charts['sensitivityExposure']['rows']) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne 'No label' } })
+    }
+    foreach ($kind in 'subscription', 'label') { foreach ($n in $chartNames[$kind]) { if ($n -and -not $names.ContainsKey($n)) { $names[$n] = $kind } } }
+    $null = & $pass
+    if ($Evidence) {
+        # The tenant's own domains name it by their first part too, in a folder or a sentence.
+        $org = Read-PostureEvidenceFile -Folder $Evidence -Name '01-organization'
+        foreach ($d in @(@($org) | Where-Object { $_ } | ForEach-Object { @(Get-PostureValue $_ 'verifiedDomains') } | Where-Object { $_ } | ForEach-Object { ([string](Get-PostureValue $_ 'name')).Split('.')[0] })) {
+            if ($d.Length -ge 3 -and -not $ordinary.Contains($d) -and -not $map.ContainsKey($d)) { $map[$d] = @{ placeholder = 'Tenant'; kind = 'tenant' }; $names[$d] = 'tenant' }
+        }
+        $run = Get-PostureRunName -Evidence $Evidence -Word $word -Ordinary $ordinary
+        foreach ($n in $run.keep) { $null = $keep.Add($n) }
+        foreach ($e in $run.names.GetEnumerator()) { if (-not $names.ContainsKey($e.Key) -or $names[$e.Key] -ne 'tenant') { $names[$e.Key] = $e.Value } }
+    }
+    foreach ($n in @($names.get_Keys())) { if ($keep.Contains($n) -and $names[$n] -ne 'tenant') { $null = $names.Remove($n) } }
+    $inText = { New-PostureNameIndex -Name $names -Ordinary $ordinary }
+    # An affected object's name is replaced whole, with two exceptions, which keep what the catalog itself says: a row
+    # the provider writes as a name and words of the module's ("Avery Holloway: Global Administrator"), where every
+    # word beside the names is the catalog's or Microsoft's; and one that no evidence file has for a name and the
+    # catalog says word for word, in more than one word ("Block Win32 API calls from Office macros").
+    $index = & $inText
+    $common = [System.Collections.Generic.HashSet[string]]::new($ordinary, [System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($n in $keep) { Add-PostureWord -Text $n -Word $common }
+    $mark = { [string][char]0x1 }
+    foreach ($n in $field) {
+        if ($names.ContainsKey($n)) { continue }
+        $rest = Hide-PostureName -Text $n -Index $index -Replace $mark -Pattern $script:PostureShapePattern -Spare $spare
+        $others = @($script:PostureWord.Matches($rest) | ForEach-Object { $_.Value } | Where-Object { -not $common.Contains($_) })
+        if ($rest -cne $n -and $others.Count -eq 0) { $fieldText[$n] = $null }
+        elseif ($rest -ceq $n -and $n -match '\s' -and [regex]::IsMatch($corpus, "(?<![\p{L}\p{N}])$([regex]::Escape($n))(?![\p{L}\p{N}])", 'IgnoreCase')) { $fieldText[$n] = $n }
+        else { $names[$n] = 'object' }
+    }
+    $index = & $inText
+    $memo.Clear(); $collecting = $false
+    foreach ($n in @($fieldText.get_Keys())) { if ($null -eq $fieldText[$n] -or $fieldText[$n] -eq '') { $fieldText[$n] = Hide-PostureName -Text $n -Index $index -Replace $placeholder -Pattern $script:PostureShapePattern -Spare $spare } }
+    $copy = & $pass
+    # There each is replaced whole, by its own kind: a label and a subscription can both be called Keys, and a chart's
+    # cell is found by the label of its row, whatever characters that holds. A name the text pass gave another kind gets a
+    # placeholder of this one too.
+    $chartKey = [System.Collections.Generic.List[object]]::new(); $chartPlace = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
+    $place = {
+        param([string] $Value, [string] $Kind)
+        if (-not $Value) { return $Value }
+        if ($map.ContainsKey($Value) -and $map[$Value].kind -in $Kind, 'tenant') { return $map[$Value].placeholder }
+        $at = "$Kind`0$Value"
+        if (-not $chartPlace.ContainsKey($at)) {
+            do { $count[$Kind] = 1 + $(if ($count.ContainsKey($Kind)) { $count[$Kind] } else { 0 }); $made = '{0}-{1:000}' -f $Kind, $count[$Kind] } while ($names.ContainsKey($made) -or $field.Contains($made))
+            $chartPlace[$at] = $made
+            $chartKey.Add([pscustomobject]@{ Placeholder = $made; Kind = $Kind; Value = $Value })
+        }
+        $chartPlace[$at]
+    }
+    if ($charts['azureSecureScore'] -is [System.Collections.IDictionary]) {
+        $copy['charts']['azureSecureScore']['item'] = @(foreach ($i in @($charts['azureSecureScore']['item']) | Where-Object { $_ }) {
+                $hidden = [ordered]@{}; foreach ($k in $i.get_Keys()) { $hidden[$k] = $(if ($k -eq 'label') { & $place ([string]$i[$k]) 'subscription' } else { $i[$k] }) }
                 $hidden
             })
+    }
+    if ($charts['sensitivityExposure'] -is [System.Collections.IDictionary]) {
+        $grid = $charts['sensitivityExposure']; $cells = [ordered]@{}
+        $copy['charts']['sensitivityExposure']['rows'] = @(foreach ($r in @($grid['rows'])) {
+                $hidden = $(if ([string]$r -eq 'No label') { [string]$r } else { & $place ([string]$r) 'label' })
+                foreach ($column in @($grid['columns'])) { if ($grid['cells'].Contains("$r|$column")) { $cells["$hidden|$column"] = $grid['cells']["$r|$column"] } }
+                $hidden
+            })
+        $copy['charts']['sensitivityExposure']['columns'] = $grid['columns']
         $copy['charts']['sensitivityExposure']['cells'] = $cells
     }
+    # The title and the brand: the names the customer is known by.
+    $copy['title'] = [string]$Report['title']
+    foreach ($n in @($tenantNames | Sort-Object { - $_.Length })) { $copy['title'] = [regex]::Replace($copy['title'], [regex]::Escape($n), 'Tenant', 'IgnoreCase') }
+    if ($Report['tenantId']) { $copy['title'] = $copy['title'].Replace([string]$Report['tenantId'], $map[[string]$Report['tenantId']].placeholder) }
+    if ($copy.Contains('brand') -and $copy['brand'] -is [System.Collections.IDictionary]) {
+        if ($copy['brand']['client'] -is [System.Collections.IDictionary]) { $copy['brand']['client']['logo'] = $null }
+        # The logo and icon of whoever prepared it are files on this machine.
+        if ($Report['brand']['preparedBy'] -is [System.Collections.IDictionary]) { foreach ($k in 'logo', 'icon') { if ($Report['brand']['preparedBy'].Contains($k)) { $copy['brand']['preparedBy'][$k] = $Report['brand']['preparedBy'][$k] } } }
+    }
+    if ($Report.Contains('findings') -and $Report['findings']) { $copy['findings'] = ConvertTo-PostureFindingsDocument -Report $copy }
+    # The page writes Tenant before the name and the id: the name would be the word again.
+    if ($copy.Contains('tenantName') -and $copy['tenantName']) { $copy['tenantName'] = $null }
+    if (-not $Report.Contains('title')) { $copy.Remove('title') }
     $key = @($map.get_Keys() | ForEach-Object { [pscustomobject]@{ Placeholder = $map[$_].placeholder; Kind = $map[$_].kind; Value = $_ } }) + @($chartKey)
     return @{ report = $copy; key = $key }
 }
