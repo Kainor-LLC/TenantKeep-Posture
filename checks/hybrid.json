@@ -724,7 +724,8 @@
         "iso27001": "A.8.8",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A level opens nothing by itself: what it allows depends on the settings under it. Those are judged by HY-013 and HY-025."
     },
     {
       "id": "HY-022",
@@ -1270,7 +1271,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Where a group is managed decides which Entra features work on it. Synced groups that grant access are judged by HY-032."
     },
     {
       "id": "HY-034",

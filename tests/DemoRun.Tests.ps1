@@ -219,4 +219,29 @@ Describe 'The page a reader opens' {
         $attack | Should -Not -Match '<details class="attack-tactic"[^>]* open'
         $script:Page | Should -Match "el\.tagName === 'DETAILS'" -Because 'a link to a folded section opens it'
     }
+
+    It 'lists every check under each ATT&CK technique it names, the first eight in sight and the rest in a fold' {
+        # The ninth and later were a count alone, so a check added to a technique with many was not in the section at all.
+        $attack = [regex]::Match($script:Page, '<section class="view" id="attack">(.*?)</section>', 'Singleline').Groups[1].Value
+        $listed = @{}
+        foreach ($li in [regex]::Matches($attack, '<li class="attack-tech">.*?<code>(T[\d.]+)</code>.*?(\d+) of (\d+) checks? done or covered(.*?)</li>')) {
+            $technique = $li.Groups[1].Value
+            $ids = @([regex]::Matches($li.Groups[4].Value, 'data-check="([A-Z]+-\d{3})"') | ForEach-Object { $_.Groups[1].Value })
+            $ids.Count | Should -Be ([int]$li.Groups[3].Value) -Because "$technique lists the checks it counts"
+            $inSight = [regex]::Match($li.Groups[4].Value, '<p class="attack-checks">(.*?)</p>').Groups[1].Value
+            [regex]::Matches($inSight, 'data-check=').Count | Should -Be ([Math]::Min(8, $ids.Count))
+            if ($ids.Count -gt 8) { $li.Groups[4].Value | Should -Match ('<details class="attack-more"><summary>' + ($ids.Count - 8) + ' more</summary>') }
+            else { $li.Groups[4].Value | Should -Not -Match 'attack-more' }
+            $listed[$technique] = $ids
+        }
+        $listed.Count | Should -BeGreaterThan 40
+        $catalog = InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog }
+        $judged = @($script:Results | Where-Object { $_['status'] -ne 'notApplicable' } | ForEach-Object { [string]$_['id'] })
+        foreach ($c in @($catalog.checks | Where-Object { $_.Contains('attack') -and $_.id -in $judged })) {
+            foreach ($t in @($c.attack)) { $listed[$t] | Should -Contain $c.id -Because "$($c.id) names $t" }
+        }
+        # Of the checks mapped on 2026-12-01, the ones the demo judges.
+        foreach ($pair in @(@('T1078.004', 'DEV-017'), @('T1098.005', 'DEV-036'), @('T1078.004', 'GV-021'), @('T1556.009', 'CA-013'), @('T1567', 'PV-019'))) { $listed[$pair[0]] | Should -Contain $pair[1] }
+        foreach ($c in @($catalog.checks | Where-Object { $_.Contains('noAttack') })) { $attack | Should -Not -Match ('data-check="' + $c.id + '"') -Because "$($c.id) names no technique" }
+    }
 }

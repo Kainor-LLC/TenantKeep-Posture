@@ -1303,7 +1303,7 @@ function Get-PostureIdentityFact {
     # registrations a check names.
     $maxDays = [int]$(if ($t.ContainsKey('maxCertificateLifetimeDays')) { $t.maxCertificateLifetimeDays } else { 180 })
     $warn = $AsOf.AddDays([int]$t.credentialExpiryWarningDays)
-    $appState = @{ n = 0; secretsKnown = $true; lifetimes = $false; credentialsKnown = $true; redirectsUnsaid = 0 }
+    $appState = @{ n = 0; secretsKnown = $true; lifetimes = $false; lifetimesUnsaid = 0; credentialsKnown = $true; redirectsUnsaid = 0 }
     $unsafeRedirects = [System.Collections.Generic.List[object]]::new()
     $redirectKinds = [ordered]@{ WildcardRedirects = 'with a wildcard'; HttpRedirects = 'over plain http'; ShortenerRedirects = 'on a URL shortener' }
     $withSecrets = [System.Collections.Generic.List[object]]::new(); $longLived = [System.Collections.Generic.List[object]]::new()
@@ -1317,6 +1317,7 @@ function Get-PostureIdentityFact {
         # empty on one with none), has no answer.
         if (-not (Test-PostureRowValue @($app) 'Secrets')) { $appState.secretsKnown = $false }
         if ($app -is [System.Collections.IDictionary] -and $app.Contains('LongestCertDays')) { $appState.lifetimes = $true }
+        if ($null -eq (Get-PostureNumber $app 'LongestCertDays')) { $appState.lifetimesUnsaid++ }
         if ([int](Get-PostureValue $app 'LongestCertDays') -gt $maxDays) { $longLived.Add($app) }
         $expiredCount = [int](Get-PostureValue $app 'ExpiredCredentials')
         if ($expiredCount -gt 0) { $expired.Add($app) }
@@ -1340,7 +1341,11 @@ function Get-PostureIdentityFact {
         $affected.appsWithSecrets = @($withSecrets | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "$([int](Get-PostureValue $_ 'Secrets')) client secret(s)" } })
         if ($appState.n -gt 0 -and -not $appState.lifetimes) { $notEvaluated['ID-044'] = "10-app-registrations.json was collected before certificate lifetimes were saved. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
-            $facts.appsWithLongCertificates = $longLived.Count
+            # A registration whose certificates Graph did not send: what was found stands, and none found is no answer.
+            $unsaid = "$($appState.lifetimesUnsaid) app registration(s) do not say how long their certificates are valid"
+            $facts.appsWithLongCertificates = $(if ($longLived.Count -gt 0 -or $appState.lifetimesUnsaid -eq 0) { $longLived.Count } else { $null })
+            if ($appState.lifetimesUnsaid -gt 0 -and $longLived.Count -eq 0) { $notEvaluated['ID-044'] = "None is valid for too long among the certificates that were read, but $unsaid. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            elseif ($appState.lifetimesUnsaid -gt 0) { $notes['ID-044'] = "Judged on the certificates that were read; $unsaid." }
             $affected.appsWithLongCertificates = @($longLived | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "a certificate valid for $([int](Get-PostureValue $_ 'LongestCertDays')) days (limit $maxDays)" } })
         }
         $facts.appCredentialsExpired = $(if ($appState.credentialsKnown) { $expired.Count } else { $null })
@@ -1765,6 +1770,8 @@ function Get-PostureIdentityFact {
 
     # ID-076 (Zero Trust 21868): no guest owns an app registration or a service principal. Microsoft's test joins the
     # owners to the users by id; here the owners' ids are gathered first and looked for among the guests below.
+    # The summary of the service principals, asked for once and used by ID-045, ID-046 and ID-064 too: outside an
+    # evaluation each call makes its own, and two or three of them were in memory at once.
     $spSummary = Get-PostureServicePrincipalSummary -Evidence $Evidence
     if ($null -ne $spSummary) { foreach ($o in $spSummary.owned) { $ownedById.Add(@{ kind = 'enterprise application'; name = $o.name; ids = $o.ids; notAll = $o.notAll }) } }
     $ownerIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -1841,7 +1848,6 @@ function Get-PostureIdentityFact {
     # holder sign in as the application from outside it. On a Microsoft application it is a known way to keep access.
     # The list is read a row at a time into a summary the other domains share (Get-PostureServicePrincipalSummary):
     # the service principals that hold credentials are its rows, and what holds for every row is its flags.
-    $spSummary = Get-PostureServicePrincipalSummary -Evidence $Evidence
     if ($null -eq $spSummary) { foreach ($id in 'ID-045', 'ID-046') { & $missing $id '10-service-principals' } }
     else {
         if ($spSummary.count -gt 0 -and -not $spSummary.credentialsCounted) { foreach ($id in 'ID-045', 'ID-046') { $notEvaluated[$id] = "10-service-principals.json was collected before the credentials of a service principal were counted. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
@@ -2004,7 +2010,7 @@ function Get-PostureIdentityFact {
     # signed-in user can sign in to the module while its application is on and open, and that with no application
     # Entra creates one, open to everyone, at the first sign-in. A Conditional Access block is not counted, as
     # Microsoft's test does not count one. Every tenant has service principals, so a list with none is not read whole.
-    $aadSps = Get-PostureServicePrincipalSummary -Evidence $Evidence
+    $aadSps = $spSummary
     $facts.azureAdPowerShellBlocked = $null
     if ($null -eq $aadSps) { & $missing 'ID-064' '10-service-principals' }
     elseif ($aadSps.count -eq 0) { $notEvaluated['ID-064'] = "10-service-principals.json has no rows, and every tenant has service principals, so the list was not read whole. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }

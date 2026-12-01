@@ -4,12 +4,24 @@
 # The report must cost about the same memory on a large tenant as on a small one: the big lists are read a row at a
 # time and only what a check needs is kept. This test grows the made-up demo tenant to 20,000 users (devices,
 # groups, sites and mailboxes in proportion), runs the real New-PostureReport on both in a fresh process each, and
-# holds the difference in peak memory to a budget. A second pass runs the fact providers one by one and holds what
-# each leaves in memory to a budget of its own, so a failure names the provider.
+# holds the difference in peak memory to a budget. A second pass runs the fact providers one by one, at 400 users and
+# at 20,000, and holds what each leaves in memory to two budgets of its own, so a failure names the provider.
 #
 # Measured 2026-11-21. Before the large lists were read a row at a time: peak 374 MB on the demo and 709 MB at
 # 20,000 users, the experience provider keeping 70 MB. After: 373 MB and 368 MB, no provider keeping more than
 # 7 MB. The budgets leave room for the difference between machines and runs, not for a list loaded whole.
+#
+# What a provider leaves has a fixed part, the same at any size: PowerShell keeps the compiled code of everything the
+# provider ran, and the small evidence files stay in the cache for the next domain. Measured 2026-12-01 (PowerShell
+# 7.7 on macOS): the identity provider, the first to run and the longest, leaves 20 MB at 300, 20,000 and 60,000
+# users alike once its own lists are let go, 11 MB of it with no evidence at all, and no other provider more than
+# 10 MB. That part grows with the code, not with the tenant, and left little room under the 25 MB this test allowed.
+# What says a list is kept is the growth with the tenant, so that is held: at 20,000 users it was at most 1.4 MB
+# (identity: some 1 KB for each application in the service principal summary, when the collection still found it;
+# 2.8 MB at 60,000) and 0.1 MB for the others. Before
+# the summary kept only the properties its readers use, identity grew by 6.4 MB. The smallest list the fixture grows,
+# 1,333 sites, takes several megabytes when it is kept as parsed rows. The ceiling is for what the two sizes share:
+# a list kept whole at both, or code that costs far more than any provider does today.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     . (Join-Path $PSScriptRoot 'Fixtures' 'New-PostureScaleEvidence.ps1')
@@ -17,8 +29,9 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     $script:Users = 20000
     # Megabytes. PeakGrowth: how much higher the report's peak may be at 20,000 users than on the demo.
-    # ProviderKeeps: how much one fact provider may leave in memory after it returns.
-    $script:Budget = @{ PeakGrowth = 100; ProviderKeeps = 25 }
+    # ProviderGrows: how much more one fact provider may leave in memory at 20,000 users than at 400.
+    # ProviderKeeps: how much one fact provider may leave in memory at all.
+    $script:Budget = @{ PeakGrowth = 100; ProviderGrows = 5; ProviderKeeps = 30 }
 
     $script:Small = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root 'small')
     $script:Big = New-PostureScaleEvidence -Path (Join-Path $script:Root 'big') -Users $script:Users
@@ -44,7 +57,12 @@ BeforeAll {
     }
     $script:SmallReport = & $script:Measure $script:Small.Path 'report-small'
     $script:BigReport = & $script:Measure $script:Big.Path 'report-big'
+    # The comparison is the same fixture at about the demo's own size (386 users), not the demo itself: the demo has no
+    # CSV files, so its lists are read through the evidence cache and a provider keeps more of it, which would hide
+    # growth.
+    $script:Near = New-PostureScaleEvidence -Path (Join-Path $script:Root 'near') -Users 400
     $script:Providers = (& $script:Measure $script:Big.Path 'providers-big' 'Providers').answer
+    $script:NearProviders = (& $script:Measure $script:Near.Path 'providers-near' 'Providers').answer
 }
 
 AfterAll { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
@@ -72,8 +90,17 @@ Describe 'The report on a tenant of 20,000 users' {
     }
 
     It 'leaves no large list in memory after a provider returns' {
+        @($script:Providers | Where-Object { $_.error } | ForEach-Object { "$($_.domain): $($_.error)" }) | Should -BeNullOrEmpty
+        @($script:NearProviders | Where-Object { $_.error } | ForEach-Object { "$($_.domain): $($_.error)" }) | Should -BeNullOrEmpty
+        @($script:Providers | ForEach-Object { $_.domain }) | Should -Be @($script:NearProviders | ForEach-Object { $_.domain }) -Because 'each provider is compared with itself'
+        @($script:Providers).Count | Should -BeGreaterThan 10
+        $near = @{}; foreach ($p in $script:NearProviders) { $near[[string]$p.domain] = [double]$p.retainedMB }
+        $grew = @($script:Providers | Where-Object { [double]$_.retainedMB - $near[[string]$_.domain] -gt $script:Budget.ProviderGrows } | ForEach-Object { "$($_.domain) keeps $($_.retainedMB) MB, and $($near[[string]$_.domain]) MB at $($script:Near.Users) users" })
+        $grew | Should -BeNullOrEmpty -Because "what a provider keeps may grow by $($script:Budget.ProviderGrows) MB at most from $($script:Near.Users) users to $($script:Users)"
+    }
+
+    It 'leaves no more than a provider''s own code and small files need' {
         $over = @($script:Providers | Where-Object { [double]$_.retainedMB -gt $script:Budget.ProviderKeeps } | ForEach-Object { "$($_.domain) keeps $($_.retainedMB) MB" })
         $over | Should -BeNullOrEmpty -Because "each provider may keep $($script:Budget.ProviderKeeps) MB at most"
-        @($script:Providers | Where-Object { $_.error } | ForEach-Object { "$($_.domain): $($_.error)" }) | Should -BeNullOrEmpty
     }
 }

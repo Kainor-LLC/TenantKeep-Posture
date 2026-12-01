@@ -279,8 +279,8 @@ Describe 'Chart numbers when the evidence does not say' {
         & $script:Say $d.azureSecureScore.item | Should -Be @('s1=50/c1', 's2=not read/unk')
         & $script:Say $d.azureRecommendations.segment | Should -Be @('High=2/err', 'Medium=0/warn', 'Low=not read/unk', 'Severity not said=3/unk')
         $d.azureTopRecommendations.rows[0].affected | Should -BeNullOrEmpty
-        & $script:Say $d.windowsBuilds.item | Should -Be @('10.0.26100.1=2/c1', 'Not reported=1/unk')
-        $d.windowsBuilds.takeaway | Should -Be '1 Windows build in the fleet; 1 device does not say.'
+        & $script:Say $d.windowsBuilds.item | Should -Be @('Windows 11 24H2=2/c1', 'Not reported=1/unk')
+        $d.windowsBuilds.takeaway | Should -Be '1 Windows release in the fleet, on 1 build; 1 device does not say.'
         $d.topExposed.sites[0].org | Should -BeNullOrEmpty
     }
 
@@ -441,7 +441,7 @@ Describe 'Chart numbers when the evidence does not say' {
         $view | Should -Not -Match 'come from the SharePoint and Teams collectors, not collected yet'
     }
 
-    It 'counts only privileged roles on the Privileged Roles card, and an eligible list nobody read is not zero' {
+    It 'counts only privileged roles on the Privileged Access card, and an eligible list nobody read is not zero' {
         $ev = Join-Path $TestDrive 'roles'; New-Item -ItemType Directory -Path $ev | Out-Null
         '[ { "Role": "Global Administrator", "AssignmentType": "Assigned" }, { "Role": "Message Center Reader", "AssignmentType": "Assigned" }, { "Role": "Global Administrator" }, { "Role": "Made Up Role", "AssignmentType": "Assigned" } ]' | Set-Content (Join-Path $ev '04-role-assignments-active.json')
         '[ { "DisplayName": "Global Administrator", "IsPrivileged": true }, { "DisplayName": "Message Center Reader", "IsPrivileged": false }, { "DisplayName": "Made Up Role", "IsPrivileged": null } ]' | Set-Content (Join-Path $ev '04-role-privilege.json')
@@ -451,10 +451,12 @@ Describe 'Chart numbers when the evidence does not say' {
         $ga = $rows | Where-Object Role -eq 'Global Administrator'
         @($ga.Permanent, $ga.'Not said', $ga.Eligible, $ga.Privileged) | Should -Be @('1', '1', 'not read', 'yes')
         ($rows | Where-Object Role -eq 'Made Up Role').Privileged | Should -Be 'not classified'
-        $card = [regex]::Match($html, '<h4>Privileged Roles</h4>.*?</figure>', 'Singleline').Value
-        $card | Should -Match 'At least 1 permanent assignment\(s\) of a privileged role; a group that holds one counts once\. How many are eligible was not read\. 1 assignment\(s\) do not say how they are held\. 1 role\(s\) held are not classified and left out\.'
+        $card = [regex]::Match($html, '<h4>Privileged Access</h4>.*?</figure>', 'Singleline').Value
+        $row = [regex]::Match($card, '<tr><th scope="row">Global Administrator</th>.*?</tr>').Value
+        ([regex]::Matches($row, '>Not read</span>')).Count | Should -BeGreaterOrEqual 2 -Because 'the rows do not say who holds it, so neither count is zero'
+        $card | Should -Match '<th scope="row">Made Up Role</th><td>Not classified</td>'
+        $card | Should -Match 'How many people hold a privileged role for good was not read'
         $card | Should -Not -Match 'Message Center Reader'
-        $card | Should -Not -Match '0 eligible'
     }
 
     It 'says a layer no check could answer has no answer, not that it does not apply' {

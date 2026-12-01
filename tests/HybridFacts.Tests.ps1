@@ -99,6 +99,19 @@ Describe 'Hybrid checks from the Windows collector files' {
         $by2['HY-014'].reason | Should -Match 'Get-ADBaseline.ps1'
     }
 
+    It 'fails HY-003 on a federated domain with nothing but the domain list, hybrid or cloud-only' {
+        $domainsOnly = Join-Path $script:Root 'domains-only'
+        New-Item -ItemType Directory -Path $domainsOnly | Out-Null
+        ConvertTo-Json -InputObject @(@{ Id = 'contoso.example'; AuthenticationType = 'Managed' }, @{ Id = 'fabrikam.example'; AuthenticationType = 'Federated' }) | Set-Content -LiteralPath (Join-Path $domainsOnly '01-domains.json')
+        foreach ($model in 'hybrid-connect', 'cloud-only') {
+            $path = Join-Path $script:Root "domains-only-$model.json"
+            "{ `"version`": 1, `"identityModel`": `"$model`" }" | Set-Content -LiteralPath $path
+            $hy003 = @((Invoke-PostureChecks -Evidence $domainsOnly -ProfilePath $path -Domain hybrid -PassThru).results | Where-Object { $_.id -eq 'HY-003' })[0]
+            $hy003.status | Should -Be 'fail' -Because "$model, reason: $($hy003.reason)"
+            @($hy003.affected | ForEach-Object { $_.name }) | Should -Be @('fabrikam.example')
+        }
+    }
+
     It 'passes HY-026 once the domain stops expiring passwords, so it never contradicts HY-031' {
         $nist = Join-Path $script:Root 'nist'
         Copy-Item -LiteralPath $script:Ev -Destination $nist -Recurse

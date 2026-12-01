@@ -1289,7 +1289,10 @@
         "maester": [
           "MT.1189"
         ]
-      }
+      },
+      "attack": [
+        "T1537"
+      ]
     },
     {
       "id": "NET-027",
@@ -1337,7 +1340,8 @@
         "maester": [
           "MT.1192"
         ]
-      }
+      },
+      "noAttack": "People in the inner group lose access to the application, which is an outage for them. Who can reach it is judged by NET-020 and NET-021."
     },
     {
       "id": "NET-028",

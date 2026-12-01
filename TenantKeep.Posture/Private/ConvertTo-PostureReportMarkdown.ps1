@@ -146,6 +146,62 @@ function ConvertTo-PostureReportMarkdown {
         & $table @('Name', 'Type', 'Permanent roles', 'Eligible roles', 'Strongest MFA method', 'Last sign-in', 'Synced from AD', 'Licenses') @($r.admins | ForEach-Object { , @($_.name, $_.type, ($_.permanent -join ', '), ($_.eligible -join ', '), $_.strongestMethod, $(if ($_.lastSignIn) { $_.lastSignIn } else { 'unknown' }), $(if ($_.synced) { 'yes' } else { 'no' }), $(if ($null -ne $_.licenses) { $_.licenses } else { '' })) })
     }
 
+    # The tables of the charts a reader acts on row by row.
+    $ch = $(if ($r.Contains('charts') -and $r.charts) { $r.charts } else { [ordered]@{} })
+    if (-not $exec) {
+        if ($ch.Contains('privilegedAccess') -and @($ch.privilegedAccess.rows).Count) {
+            $pa = $ch.privilegedAccess
+            & $line '### Privileged access'
+            & $line
+            & $line (& $esc "$($pa.takeaway) $(if ($pa.share) { "Global Administrators are $($pa.share.percent)% of the people who hold a role Entra marks privileged." } else { $pa.shareNote }) $($pa.note)")
+            & $line
+            $said = { param($c) if ($c.state -eq 'unread' -or -not $c.text) { 'not read' } else { $c.text } }
+            & $table @('Role', 'Privileged by', 'For good', 'When needed', 'Applications', 'MFA', 'Approval', 'Justification', 'Alerts', 'Longest activation') @($pa.rows | ForEach-Object { , @($_.role, $_.tag, $_.standing, $_.needed, $_.apps, (& $said $_.cells.MFA), (& $said $_.cells.Approval), (& $said $_.cells.Justification), (& $said $_.cells.Alerts), (& $said $_.cells.Longest)) })
+            if ($pa.more) { & $line "$($pa.more) more not shown."; & $line }
+        }
+        if ($ch.Contains('reportOnly')) {
+            & $line '### Report-only policies'
+            & $line
+            & $line (& $esc $ch.reportOnly.takeaway)
+            & $line
+            if (@($ch.reportOnly.rows).Count) { & $table @('Policy', 'Would block', 'Would interrupt', 'Would let through', 'People') @(Get-PostureReportOnlyRow -Chart $ch.reportOnly) }
+            if ($ch.reportOnly.more) { & $line "$($ch.reportOnly.more) more not shown."; & $line }
+        }
+        if ($ch.Contains('signInsFirst')) {
+            & $line '### Sign-ins to look at first'
+            & $line
+            & $line (& $esc $ch.signInsFirst.takeaway)
+            & $line
+            & $table @('What', 'How many', 'What it counts') @($ch.signInsFirst.tiles | ForEach-Object { , @($_.label, $_.value, $_.text) })
+        }
+        if ($ch.Contains('secureScore') -and $ch.secureScore.takeaway) { & $line '### Microsoft Secure Score'; & $line; & $line (& $esc $ch.secureScore.takeaway); & $line }
+        $said = { param($c) if ($c.state -eq 'blank') { '' } elseif ($c.state -eq 'unread' -or -not $c.text) { 'not read' } else { $c.text } }
+        if ($ch.Contains('intuneCoverage')) {
+            & $line '### Intune coverage by platform'; & $line; & $line (& $esc $ch.intuneCoverage.takeaway); & $line
+            & $table @('Platform', 'Devices', 'Compliant', 'Compliance policy', 'Device risk', 'Wi-Fi', 'Updates', 'Enrolment') @($ch.intuneCoverage.rows | ForEach-Object { $x = $_.cells; , @($_.label, (& $said $x.Devices), (& $said $x.Compliance), (& $said $x.Policy), (& $said $x.Risk), (& $said $x.WiFi), (& $said $x.Updates), (& $said $x.Enrolment)) })
+        }
+        if ($ch.Contains('defenderPlans')) {
+            & $line '### Defender plans'; & $line; & $line (& $esc "$($ch.defenderPlans.takeaway) $($ch.defenderPlans.note)"); & $line
+            & $table @('Plan', 'On', 'Off with something to protect', 'Off, nothing to protect', 'Not read') @($ch.defenderPlans.rows | ForEach-Object { , (@($_.label) + @($_.segment | ForEach-Object { $_.value })) })
+            if (@($ch.defenderPlans.worst).Count) { & $table @('Subscription', 'Gaps', 'Plans') @($ch.defenderPlans.worst | ForEach-Object { , @($_.name, $_.gaps, $_.plans) }) }
+        }
+        if ($ch.Contains('dataProtection')) {
+            & $line '### Data protection by workload'; & $line; & $line (& $esc $ch.dataProtection.takeaway); & $line
+            & $table @('Workload', 'DLP', 'Automatic labelling', 'Retention') @($ch.dataProtection.rows | ForEach-Object { , @($_.label, (& $said $_.cells.DLP), (& $said $_.cells.AutoLabelling), (& $said $_.cells.Retention)) })
+        }
+        if ($ch.Contains('lapses')) {
+            & $line '### What lapses next'; & $line; & $line (& $esc "$($ch.lapses.takeaway) $(Get-PostureLapseNote -Chart $ch.lapses)"); & $line
+            $lapseRows = @(Get-PostureLapseRow -Chart $ch.lapses)
+            if ($lapseRows.Count) { & $table @('Date', 'Days', 'What', 'Kind', 'Note') $lapseRows }
+        }
+        if ($ch.Contains('references')) {
+            & $line '### Where this run stands against public references'; & $line
+            & $line 'Each item is judged by the TenantKeep checks that name it. This is not the reference''s own result.'; & $line
+            & $table (@('Reference', 'Group') + @(@($ch.references)[0].groups[0].segment | ForEach-Object { $_.label })) @($ch.references | ForEach-Object { $ref = $_; $ref.groups | ForEach-Object { , (@("$($ref.title) $($ref.version)", $_.label) + @($_.segment | ForEach-Object { $_.value })) } })
+        }
+        if ($ch.Contains('notDrawn')) { & $line (& $esc "Charts not drawn. $(@($ch.notDrawn | ForEach-Object { "$($_.title): $($_.why)" }) -join ' ')"); & $line }
+    }
+
     & $line '## Recommendations'
     & $line
     if ($r.Contains('doToday') -and @($r.doToday).Count -gt 0) {
@@ -164,7 +220,8 @@ function ConvertTo-PostureReportMarkdown {
         $planEntry = {
             param($p)
             $waits = @($p.waitsOn | ForEach-Object { $(if ($_.kind -eq 'needs') { 'needs ' } else { 'better after ' }) + $_.name + $(if ($_.state -eq 'done') { ' (done or covered)' } elseif ($_.state -eq 'unknown') { ' (not judged, check it first)' }) }) -join '; '
-            "- **$(& $esc $p.name)**$(if ($p.risk -and -not $p.improvementsOnly) { " ($(& $esc $p.risk))" }): $(& $esc $p.toFix) to $(if ($p.improvementsOnly) { 'do' } else { 'fix' }) ($(@($p.checks | ForEach-Object { & $esc $_.id }) -join ', '))$(if ($waits) { '; ' + (& $esc $waits) })"
+            $requires = @($p.requires | ForEach-Object { $(switch ([string]$_.kind) { 'license' { 'licence' } default { [string]$_ } }) + ': ' + $_.name }) -join '; '
+            "- **$(& $esc $p.name)**$(if ($p.risk -and -not $p.improvementsOnly) { " ($(& $esc $p.risk))" }): $(& $esc $p.toFix) to $(if ($p.improvementsOnly) { 'do' } else { 'fix' }) ($(@($p.checks | ForEach-Object { & $esc $_.id }) -join ', '))$(if ($waits) { '; ' + (& $esc $waits) })$(if ($requires) { '; ' + (& $esc $requires) })"
         }
         foreach ($col in $r.plan.columns) {
             if ($col.key -eq 'inPlace') { continue }

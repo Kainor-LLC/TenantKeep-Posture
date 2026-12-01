@@ -39,7 +39,8 @@
         "iso27001": "A.5.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A management group is where policy is set once. What a subscription lets through is judged by the checks of each setting."
     },
     {
       "id": "AZ-002",
@@ -75,7 +76,8 @@
         "iso27001": "A.5.36",
         "cmmc": "CA.L2-3.12.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The benchmark reports on many settings and stops none of them. What is open is judged by the checks of each setting."
     },
     {
       "id": "AZ-003",
@@ -113,7 +115,8 @@
         "iso27001": "A.8.16",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Each plan detects something different, and the check does not say which is off. No one technique follows from it."
     },
     {
       "id": "AZ-004",
@@ -150,7 +153,8 @@
         "iso27001": "A.5.36",
         "cmmc": "CA.L2-3.12.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The plan maps attack paths and neither stops nor detects a single technique."
     },
     {
       "id": "AZ-005",
@@ -187,7 +191,8 @@
         "iso27001": "A.5.26",
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An alert can be about any technique. The check asks only that someone is told."
     },
     {
       "id": "AZ-006",
@@ -304,7 +309,8 @@
         "iso27001": "A.8.9",
         "cmmc": "CM.L2-3.4.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Which settings the organisation's own policies refuse differs from one to the next. No one technique follows from it."
     },
     {
       "id": "AZ-009",
@@ -344,7 +350,8 @@
         "iso27001": "A.5.9",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A tag says who owns a resource. It changes nothing about who can reach it."
     },
     {
       "id": "AZ-010",
@@ -380,7 +387,8 @@
         "iso27001": "A.5.9",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The clean-up list mixes disks, addresses and other leftovers, and none of them gives anyone access by itself."
     },
     {
       "id": "AZ-011",
@@ -615,7 +623,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An assignment whose principal is gone gives nobody access. It only makes the list harder to read."
     },
     {
       "id": "AZ-016",
@@ -734,7 +743,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Many small assignments are hard to review. The ones that give too much are judged by AZ-011 and AZ-012."
     },
     {
       "id": "AZ-019",
@@ -946,7 +956,8 @@
         "iso27001": "A.5.37",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The risk is an invoice nobody saw coming from services the organisation turned on itself. Compute that an attacker runs is judged by AZ-025."
     },
     {
       "id": "AZ-024",
@@ -1134,7 +1145,8 @@
         "zeroTrust": [
           "61024"
         ]
-      }
+      },
+      "noAttack": "The connectors bring in records that many different rules read. Having them detects no one technique by itself."
     },
     {
       "id": "AZ-028",
@@ -1225,7 +1237,8 @@
         "iso27001": "A.5.36",
         "cmmc": "CA.L2-3.12.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The share of compliant resources does not say which rules are broken, so no one technique follows from it."
     },
     {
       "id": "AZ-030",
@@ -1721,7 +1734,8 @@
         "zeroTrust": [
           "41207"
         ]
-      }
+      },
+      "noAttack": "Rules can detect any technique, and a workspace with none detects none of them, so no few of them describe the gap better than the rest."
     },
     {
       "id": "AZ-040",
@@ -1769,7 +1783,8 @@
         "zeroTrust": [
           "41213"
         ]
-      }
+      },
+      "noAttack": "Automation sorts incidents after something was detected. It detects nothing itself."
     },
     {
       "id": "AZ-041",
@@ -1813,7 +1828,8 @@
         "iso27001": "A.5.26",
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A playbook acts on incidents of any kind after something was detected. No one technique follows from it."
     },
     {
       "id": "AZ-042",
@@ -1862,7 +1878,10 @@
         "zeroTrust": [
           "41209"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "AZ-043",
@@ -1910,7 +1929,10 @@
         "zeroTrust": [
           "41210"
         ]
-      }
+      },
+      "attack": [
+        "T1071.001"
+      ]
     },
     {
       "id": "AZ-044",
@@ -1959,7 +1981,10 @@
         "zeroTrust": [
           "41211"
         ]
-      }
+      },
+      "attack": [
+        "T1685"
+      ]
     },
     {
       "id": "AZ-045",
@@ -2011,7 +2036,8 @@
         "zeroTrust": [
           "41204"
         ]
-      }
+      },
+      "noAttack": "How far back an investigation can look matters for any technique. Nothing is detected or stopped by it at the time."
     },
     {
       "id": "AZ-046",
@@ -2059,7 +2085,8 @@
         "zeroTrust": [
           "41208"
         ]
-      }
+      },
+      "noAttack": "A watchlist sets what is urgent. It neither stops nor detects a technique by itself."
     },
     {
       "id": "AZ-047",
@@ -2107,7 +2134,8 @@
         "zeroTrust": [
           "41212"
         ]
-      }
+      },
+      "noAttack": "Hunting can look for any technique. The check looks at whether the team does it."
     },
     {
       "id": "AZ-048",
@@ -2156,7 +2184,8 @@
         "zeroTrust": [
           "41206"
         ]
-      }
+      },
+      "noAttack": "A workbook shows what is in a workspace. It detects nothing itself."
     },
     {
       "id": "AZ-049",
@@ -2205,7 +2234,8 @@
         "zeroTrust": [
           "41205"
         ]
-      }
+      },
+      "noAttack": "A data collection rule decides what reaches a workspace, and what is missed differs from one to the next. Logs that go nowhere are judged by AZ-006 and ID-014."
     },
     {
       "id": "AZ-050",
@@ -2254,7 +2284,8 @@
         "zeroTrust": [
           "41217"
         ]
-      }
+      },
+      "noAttack": "The tables are still written and kept, and the rules that can no longer read them can be about any technique. No one technique follows from it."
     },
     {
       "id": "AZ-051",
@@ -2301,7 +2332,8 @@
         "zeroTrust": [
           "61004"
         ]
-      }
+      },
+      "noAttack": "The plan maps attack paths and neither stops nor detects a single technique."
     },
     {
       "id": "AZ-052",
@@ -2347,7 +2379,10 @@
         "zeroTrust": [
           "61022"
         ]
-      }
+      },
+      "attack": [
+        "T1698"
+      ]
     },
     {
       "id": "AZ-053",
@@ -2440,7 +2475,8 @@
         "maester": [
           "MT.1064"
         ]
-      }
+      },
+      "noAttack": "A subscription moved under another group leaves its policies behind. None of the techniques in checks/attack.json is about getting out from under Azure policy."
     },
     {
       "id": "AZ-055",
@@ -2589,7 +2625,8 @@
         "zeroTrust": [
           "61002"
         ]
-      }
+      },
+      "noAttack": "Detections can be about any technique, and stored logs with nothing reading them detect none. Logs that are not kept are judged by AZ-006 and ID-014."
     },
     {
       "id": "AZ-058",
@@ -2639,7 +2676,8 @@
         "zeroTrust": [
           "61016"
         ]
-      }
+      },
+      "noAttack": "Entra keeps the detections either way, and this is a second copy. Agents at risk are blocked by CA-031."
     },
     {
       "id": "AZ-059",
@@ -2692,7 +2730,8 @@
         "zeroTrust": [
           "61018"
         ]
-      }
+      },
+      "noAttack": "Purview keeps the label activity either way, and this is a second copy. What stops a file from leaving is judged by PV-005."
     }
   ]
 }

@@ -73,7 +73,8 @@
         "iso27001": "A.5.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A licence makes the controls available. What they protect is judged by CP-007 and CP-008."
     },
     {
       "id": "CP-003",
@@ -534,7 +535,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Access packages are a way to hand out access. How widely content is shared is judged by CP-003."
     },
     {
       "id": "CP-013",
@@ -825,7 +827,8 @@
         "iso27001": "A.5.2",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An ownerless site is upkeep: nobody answers its review. How widely its content is shared is judged by CP-003."
     }
   ]
 }

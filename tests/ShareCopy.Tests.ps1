@@ -357,6 +357,68 @@ Describe 'A copy made to share' {
         $report['charts']['azureSecureScore']['item'][0]['label'] | Should -Be 'Keys' -Because 'the copy is made beside the report, not of it'
     }
 
+    It 'hides the names in the rows of the newer charts by field, whatever they are called, and keeps what the charts are drawn by' {
+        # Every name is also a word the chart is drawn by: a state, a column, a kind, a file or a month.
+        $words = 'on', 'off', 'unread', 'MFA', 'Approval', 'Federation certificate', 'Subscription', 'plain', 'notSeen', 'gone', '2026-12', '2026-11-20', 'policies', 'AZ-003', 'Maester'
+        $ev = Join-Path $TestDrive 'charts-by-field'; New-Item -ItemType Directory -Path $ev | Out-Null
+        ConvertTo-Json @($words | ForEach-Object { @{ Id = 'g'; DisplayName = $_ } }) | Set-Content (Join-Path $ev '07-groups.json')
+        $cell = { param($State, $Text) [ordered]@{ state = $State; text = $Text; check = 'AZ-003' } }
+        $report = [ordered]@{
+            charts      = [ordered]@{
+                azureSecureScore = [ordered]@{ item = @([ordered]@{ label = 'Subscription'; value = 5; tone = 'c1' }) }
+                reportOnly       = [ordered]@{ days = 7; rows = @([ordered]@{ name = 'unread'; state = 'notSeen'; segment = @(); users = $null; people = '' }, [ordered]@{ name = 'Keys'; state = 'gone'; segment = @(); users = 1; people = '1 person' }, [ordered]@{ name = 'Global'; state = 'seen'; segment = @(); users = 1; people = '1 person' }); more = 0; takeaway = 't' }
+                privilegedAccess = [ordered]@{ rows = @([ordered]@{ role = 'MFA'; builtIn = $false; cells = @{ MFA = (& $cell 'on' 'Asked'); Approval = (& $cell 'unread' '') } }, [ordered]@{ role = 'Global Administrator'; builtIn = $true; cells = @{ MFA = (& $cell 'off' 'Not asked'); Approval = (& $cell 'plain' 'x') } }) }
+                defenderPlans    = [ordered]@{ rows = @([ordered]@{ plan = 'Arm'; check = 'AZ-003'; label = 'Resource Manager' }); worst = @([ordered]@{ name = 'Subscription'; gaps = 2; plans = 'Servers' }, [ordered]@{ name = 'Keys'; gaps = 1; plans = 'Servers' }) }
+                lapses           = [ordered]@{
+                    asOf = '2026-11-20'; lanes = @([ordered]@{ kind = 'Federation certificate'; read = $true; months = @([ordered]@{ month = '2026-12'; count = 3 }) })
+                    items = @([ordered]@{ kind = 'Federation certificate'; label = 'Federation certificate'; date = '2026-11-20'; days = 0; own = $true }, [ordered]@{ kind = 'Apple app token'; label = 'Keys'; date = '2026-12-01'; days = 9; own = $true }, [ordered]@{ kind = 'Subscription'; label = 'SPE_E5'; date = '2026-12-01'; days = 9; own = $false })
+                    undated = @([ordered]@{ kind = 'Apple enrolment token'; label = '2026-12'; own = $true })
+                }
+                notDrawn         = @([ordered]@{ title = 'Report-Only Policies'; why = 'policies.json was not collected.' })
+                references       = @([ordered]@{ name = 'maester'; title = 'Maester tests'; groups = @([ordered]@{ label = 'Maester''s own'; total = 1; segment = @() }) })
+            }
+            catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @()
+        }
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ R = $report; Ev = $ev } { param($R, $Ev) ConvertTo-PostureRedactedReport -Report $R -Evidence $Ev }
+        $c = $made.report['charts']
+        @($c['reportOnly']['rows'].name) | ForEach-Object { $_ | Should -Match '^policy-\d{3}$' }
+        @($c['reportOnly']['rows'].state) | Should -Be @('notSeen', 'gone', 'seen')
+        $c['privilegedAccess']['rows'][0]['role'] | Should -Match '^role-\d{3}$'
+        $c['privilegedAccess']['rows'][1]['role'] | Should -Be 'Global Administrator'
+        @($c['privilegedAccess']['rows'][0]['cells'].get_Keys() | Sort-Object) | Should -Be @('Approval', 'MFA')
+        "$($c['privilegedAccess']['rows'][0]['cells']['MFA']['state']) $($c['privilegedAccess']['rows'][0]['cells']['Approval']['state']) $($c['privilegedAccess']['rows'][1]['cells']['MFA']['state']) $($c['privilegedAccess']['rows'][1]['cells']['Approval']['state'])" | Should -Be 'on unread off plain'
+        $c['privilegedAccess']['rows'][0]['cells']['MFA']['check'] | Should -Be 'AZ-003'
+        @($c['defenderPlans']['worst'].name) | ForEach-Object { $_ | Should -Match '^subscription-\d{3}$' }
+        $c['defenderPlans']['worst'][0]['name'] | Should -Be $c['azureSecureScore']['item'][0]['label'] -Because 'one name has one placeholder of a kind, in every chart'
+        $c['defenderPlans']['rows'][0]['check'] | Should -Be 'AZ-003'
+        $c['lapses']['items'][0]['label'] | Should -Match '^domain-\d{3}$'
+        $c['lapses']['items'][1]['label'] | Should -Match '^token-\d{3}$'
+        $c['lapses']['items'][2]['label'] | Should -Be 'SPE_E5'
+        $c['lapses']['undated'][0]['label'] | Should -Match '^token-\d{3}$'
+        @($c['lapses']['items'].kind) + @($c['lapses']['undated'].kind) + @($c['lapses']['lanes'].kind) | Should -Be @('Federation certificate', 'Apple app token', 'Subscription', 'Apple enrolment token', 'Federation certificate')
+        "$($c['lapses']['asOf']) $($c['lapses']['items'][0]['date']) $($c['lapses']['lanes'][0]['months'][0]['month'])" | Should -Be '2026-11-20 2026-11-20 2026-12'
+        $c['notDrawn'][0]['why'] | Should -Be 'policies.json was not collected.'
+        $c['references'][0]['groups'][0]['label'] | Should -Be 'Maester''s own'
+        @($made.key | Where-Object { $_.Value -eq 'Keys' } | ForEach-Object { $_.Kind } | Sort-Object) | Should -Be @('policy', 'subscription', 'token')
+        @($made.key.Placeholder | Group-Object | Where-Object { $_.Count -gt 1 -and $_.Name -ne 'Tenant' }) | Should -BeNullOrEmpty
+        $report['charts']['reportOnly']['rows'][1]['name'] | Should -Be 'Keys' -Because 'the copy is made beside the report, not of it'
+    }
+
+    It 'gives an Apple token one placeholder, in the chart and in a sentence' {
+        $ev = Join-Path $TestDrive 'apple-token'; New-Item -ItemType Directory -Path $ev | Out-Null
+        '[{"TokenName":"Zorblax ADE","TokenExpirationDateTime":null}]' | Set-Content (Join-Path $ev '09-apple-ade-tokens.json')
+        '[{"DisplayName":"Quuxly Apps","ExpirationDateTime":null}]' | Set-Content (Join-Path $ev '09-apple-vpp-tokens.json')
+        $report = [ordered]@{
+            charts      = [ordered]@{ lapses = [ordered]@{ items = @([ordered]@{ kind = 'Apple enrolment token'; label = 'Zorblax ADE'; own = $true }, [ordered]@{ kind = 'Apple app token'; label = 'Quuxly Apps'; own = $true }) } }
+            catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null
+            results     = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = 'Zorblax ADE and Quuxly Apps lapse.' })
+        }
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ R = $report; Ev = $ev } { param($R, $Ev) ConvertTo-PostureRedactedReport -Report $R -Evidence $Ev }
+        $label = @($made.report['charts']['lapses']['items'].label)
+        $label | ForEach-Object { $_ | Should -Match '^token-\d{3}$' }
+        $made.report['results'][0]['reason'] | Should -Be "$($label[0]) and $($label[1]) lapse."
+    }
+
     It 'finds names that share a first word nearly as fast as names that share none' {
         $time = InModuleScope TenantKeep.Posture {
             foreach ($form in 'DESKTOP-{0:x7}', 'd{0:x7}x') {

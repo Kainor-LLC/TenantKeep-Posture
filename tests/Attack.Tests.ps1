@@ -97,6 +97,29 @@ Describe 'MITRE ATT&CK mapping' {
         }
     }
 
+    It 'takes a reason in place of techniques, refuses one that is not text and refuses both' {
+        InModuleScope TenantKeep.Posture {
+            $dir = Join-Path $TestDrive 'no-attack'
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $check = [ordered]@{ id = 'XX-001'; domain = 'identity'; title = 't'; severityDefault = 'Low'; license = @(); applicableWhen = @{}; coveredBy = @(); thresholds = @{}; evidence = @(); pass = 'true'; remediation = 'Do the thing properly.'; learn = 'https://learn.microsoft.com/x'; deepLink = 'https://entra.microsoft.com'; narrative = 'n'; frameworks = @{} }
+            $save = { @{ domain = 'identity'; checks = @($check) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $dir 'identity.json') }
+            $check.noAttack = 'A housekeeping check: nothing an attacker does is left open by it.'
+            & $save
+            (Import-PostureCheckCatalog -Path $dir).checks[0].noAttack | Should -Be $check.noAttack
+            foreach ($bad in '', '   ', $true, @('A reason.')) {
+                $check.noAttack = $bad
+                & $save
+                { Import-PostureCheckCatalog -Path $dir } | Should -Throw '*noAttack must be text*'
+            }
+            $check.noAttack = 'A reason.'; $check.attack = @('T1078.004')
+            & $save
+            { Import-PostureCheckCatalog -Path $dir } | Should -Throw '*both attack and noAttack*'
+            $check.Remove('noAttack'); $check.Remove('attack')
+            & $save
+            @((Import-PostureCheckCatalog -Path $dir).checks).Count | Should -Be 1 -Because 'a custom check needs neither'
+        }
+    }
+
     It 'regenerates attack.json from a STIX bundle and refuses revoked ids and another release' {
         # A bundle built from the shipped attack.json: the task must write the same file back.
         $root = Join-Path $TestDrive 'build'
@@ -145,5 +168,14 @@ Describe 'MITRE ATT&CK mapping' {
         (Get-Content -Raw $cat) -replace '"version": "20\.1"', '"version": "19.0"' | Set-Content $cat
         $out = & pwsh -NoProfile -File (Join-Path $root 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String
         $out | Should -Match '(?m)^ATT&CK release: the bundle is \S+, checks/catalog\.json pins 19\.0\r?$'
+    }
+}
+
+Describe 'Checks that no one technique follows from' {
+    It '<_> gives the reason and names none' -ForEach 'AZ-027', 'AU-004' {
+        $id = $_
+        $check = @((InModuleScope TenantKeep.Posture { Import-PostureCheckCatalog }).checks | Where-Object { $_.id -eq $id })[0]
+        $check.Contains('attack') | Should -BeFalse
+        $check.noAttack | Should -Match 'by itself'
     }
 }

@@ -1025,29 +1025,47 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 10. Applications and service principals ----------
     Invoke-PostureStep -Label 'App registrations' -Folder $Folder -Script {
+        # Every secret and certificate by the day it ends (UTC), for the 200 days the report's calendar can need, and the
+        # rest counted as later. Counted as the pages go by: the calendar reads this and never the list. From the same request as the rows; no other is made.
+        # An application Graph sent without its secrets or its certificates is counted as not read: the totals are then at least.
+        $credentialTally = @{ applications = 0; notRead = 0; credentials = 0; expired = 0; undated = 0; later = 0; byDay = @{} }
         $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain,servicePrincipalLockConfiguration,web,spa,publicClient&$top=999' '10-app-registrations' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
+            $secretsSent = Test-PostureRowValue $_ 'passwordCredentials'; $certsSent = Test-PostureRowValue $_ 'keyCredentials'
+            # What rests on both lists is not returned when either was not sent.
+            $of = { param([bool] $Sent, $Value) if ($Sent) { $Value } else { $script:PostureNotReturned } }
+            $credentialTally.applications++
+            if (-not ($secretsSent -and $certsSent)) { $credentialTally.notRead++ }
+            foreach ($credential in @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | Where-Object { $_ })) {
+                $credentialTally.credentials++
+                $end = & $date (& $v $credential 'endDateTime')
+                if (-not $end) { $credentialTally.undated++ } elseif ($end -lt $AsOf) { $credentialTally.expired++ }
+                elseif ($end -gt $AsOf.AddDays(200)) { $credentialTally.later++ }
+                else { $day = $end.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); $credentialTally.byDay[$day] = 1 + $(if ($credentialTally.byDay.ContainsKey($day)) { $credentialTally.byDay[$day] } else { 0 }) }
+            }
             # What is wrong with its redirect addresses, as counts (ID-086): the addresses are not kept. Not returned when
             # Graph left out one of the three places that hold them, a platform's null and an empty list alike being none.
             $app = $_
             $redirects = $(if (@('web', 'spa', 'publicClient' | Where-Object { Test-PostureNotReturned (& $given $app $_) }).Count -gt 0) { $null } else { Get-PostureRedirectSummary -Uri @('web', 'spa', 'publicClient' | ForEach-Object { @(& $v $app "$_.redirectUris") } | Where-Object { $_ }) })
             [ordered]@{
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); SignInAudience = (& $given $_ 'signInAudience'); PublisherDomain = (& $given $_ 'publisherDomain'); CreatedDateTime = (& $given $_ 'createdDateTime')
-                Secrets = @(& $v $_ 'passwordCredentials').Count; Certs = @(& $v $_ 'keyCredentials').Count
-                EarliestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
+                Secrets = (& $of $secretsSent @(& $v $_ 'passwordCredentials').Count); Certs = (& $of $certsSent @(& $v $_ 'keyCredentials').Count)
+                EarliestExpiry = (& $of ($secretsSent -and $certsSent) $(if ($ends.Count -gt 0) { ($ends | Sort-Object | Select-Object -First 1).ToString('o') } else { $null }))
                 # For the expiry calendar (OP-006): the earliest end still ahead, empty when every credential has lapsed or
                 # there is none, and the last end of them all.
-                NextExpiry = $(if (@($ends | Where-Object { $_ -ge $AsOf }).Count -gt 0) { ($ends | Where-Object { $_ -ge $AsOf } | Sort-Object | Select-Object -First 1).ToString('o') } else { $null })
-                LatestExpiry = $(if ($ends.Count -gt 0) { ($ends | Sort-Object -Descending | Select-Object -First 1).ToString('o') } else { $null })
-                ExpiredCredentials = @($ends | Where-Object { $_ -lt $AsOf }).Count
+                NextExpiry = (& $of ($secretsSent -and $certsSent) $(if (@($ends | Where-Object { $_ -ge $AsOf }).Count -gt 0) { ($ends | Where-Object { $_ -ge $AsOf } | Sort-Object | Select-Object -First 1).ToString('o') } else { $null }))
+                LatestExpiry = (& $of ($secretsSent -and $certsSent) $(if ($ends.Count -gt 0) { ($ends | Sort-Object -Descending | Select-Object -First 1).ToString('o') } else { $null }))
+                ExpiredCredentials = (& $of ($secretsSent -and $certsSent) @($ends | Where-Object { $_ -lt $AsOf }).Count)
                 # The app instance property lock (ID-074). Microsoft's null, no lock set up, is off; not returned is left out.
                 PropertyLockEnabled = $(if (Test-PostureNotReturned (& $given $_ 'servicePrincipalLockConfiguration')) { $script:PostureNotReturned } elseif ($null -eq (& $v $_ 'servicePrincipalLockConfiguration')) { $false } else { & $given $_ 'servicePrincipalLockConfiguration.isEnabled' })
                 # The longest any of its certificates is valid for, start to end, in days; 0 with none.
-                LongestCertDays = [int](@(@(& $v $_ 'keyCredentials') | Where-Object { $_ } | ForEach-Object { $from = & $date (& $v $_ 'startDateTime'); $to = & $date (& $v $_ 'endDateTime'); if ($from -and $to) { [Math]::Ceiling(($to - $from).TotalDays) } }) + 0 | Measure-Object -Maximum).Maximum
+                LongestCertDays = (& $of $certsSent $([int](@(@(& $v $_ 'keyCredentials') | Where-Object { $_ } | ForEach-Object { $from = & $date (& $v $_ 'startDateTime'); $to = & $date (& $v $_ 'endDateTime'); if ($from -and $to) { [Math]::Ceiling(($to - $from).TotalDays) } }) + 0 | Measure-Object -Maximum).Maximum))
                 WildcardRedirects = $(if ($redirects) { $redirects.wildcard } else { $script:PostureNotReturned }); HttpRedirects = $(if ($redirects) { $redirects.http } else { $script:PostureNotReturned })
                 ShortenerRedirects = $(if ($redirects) { $redirects.shortener } else { $script:PostureNotReturned })
             }
         }
+        $dueByDay = [ordered]@{}; foreach ($day in @($credentialTally.byDay.get_Keys() | Sort-Object)) { $dueByDay[$day] = $credentialTally.byDay[$day] }
+        & $saveOne ([ordered]@{ Applications = $credentialTally.applications; CredentialsNotRead = $credentialTally.notRead; Credentials = $credentialTally.credentials; Expired = $credentialTally.expired; Undated = $credentialTally.undated; Later = $credentialTally.later; DueByDay = $dueByDay }) '10-app-registrations-summary'
     } | Out-Null
     # The owners of each app registration, in a step of their own so a refusal leaves the registrations read. Plain
     # $expand=owners, as Microsoft documents it (verify: not yet seen live, nor $top=999 beside $expand): an expanded
@@ -1088,6 +1106,8 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'Service principals' -Folder $Folder -Script {
         $tenantId = [string](Get-MgContext).TenantId
         $openSso.Clear()
+        # The token signing certificates of SAML applications by the day they end, counted as the pages go by.
+        $samlTally = @{ principals = 0; notRead = 0; certificates = 0; expired = 0; undated = 0; later = 0; byDay = @{} }
         $null = & $streamed 'servicePrincipals?$select=id,appId,displayName,accountEnabled,servicePrincipalType,appOwnerOrganizationId,preferredSingleSignOnMode,signInAudience,tags,keyCredentials,passwordCredentials,createdDateTime,appRoleAssignmentRequired&$expand=owners($select=id)&$top=999' '10-service-principals' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             $saml = @(@(& $v $_ 'keyCredentials') | Where-Object { (& $v $_ 'usage') -eq 'Verify' } | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
@@ -1102,6 +1122,20 @@ function Invoke-PostureEntraCollection {
             $signing = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             foreach ($k in $keys) { $id = [string](& $v $k 'customKeyIdentifier'); if ((& $v $k 'usage') -eq 'Sign' -and $id) { $null = $signing.Add($id) } }
             $isSigning = { param($c) $id = [string](& $v $c 'customKeyIdentifier'); [bool]($id -and $signing.Contains($id)) }
+            $samlTally.principals++
+            # A service principal sent without its secrets or its keys is counted as not read, and what rests on them is not
+            # returned: which of the secrets belong to a signing certificate is told from the keys.
+            $keysSent = Test-PostureRowValue $_ 'keyCredentials'; $allSent = $keysSent -and (Test-PostureRowValue $_ 'passwordCredentials')
+            $of = { param([bool] $Sent, $Value) if ($Sent) { $Value } else { $script:PostureNotReturned } }
+            if (-not $allSent) { $samlTally.notRead++ }
+            # One certificate is a Sign key, its Verify key and a password, so the Verify key of the set stands for it.
+            foreach ($certificate in @($keys | Where-Object { (& $v $_ 'usage') -eq 'Verify' -and (& $isSigning $_) })) {
+                $samlTally.certificates++
+                $end = & $date (& $v $certificate 'endDateTime')
+                if (-not $end) { $samlTally.undated++ } elseif ($end -lt $AsOf) { $samlTally.expired++ }
+                elseif ($end -gt $AsOf.AddDays(200)) { $samlTally.later++ }
+                else { $day = $end.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); $samlTally.byDay[$day] = 1 + $(if ($samlTally.byDay.ContainsKey($day)) { $samlTally.byDay[$day] } else { 0 }) }
+            }
             $ownKeys = @($keys | Where-Object { (& $v $_ 'usage') -notin 'Sign', 'Encrypt' -and -not (& $isSigning $_) })
             $ownPasswords = @($passwords | Where-Object { -not (& $isSigning $_) })
             # For the provisioning step below (GV-018): on, with single sign-on set up, and open to every account.
@@ -1113,10 +1147,10 @@ function Invoke-PostureEntraCollection {
                 AppOwnerOrganizationId = (& $given $_ 'appOwnerOrganizationId'); PreferredSingleSignOnMode = (& $given $_ 'preferredSingleSignOnMode'); SignInAudience = (& $given $_ 'signInAudience')
                 AppRoleAssignmentRequired = (& $given $_ 'appRoleAssignmentRequired'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 HomeTenantApp = ([string](& $v $_ 'appOwnerOrganizationId') -eq $tenantId); IsEnterpriseAppListed = (@(& $v $_ 'tags') -contains 'WindowsAzureActiveDirectoryIntegratedApp')
-                SamlCertExpiry = $(if ($saml.Count -gt 0) { $saml[0].ToString('o') } else { $null }); HasExpiredCreds = (@($ends | Where-Object { $_ -lt $AsOf }).Count -gt 0)
+                SamlCertExpiry = (& $of $keysSent $(if ($saml.Count -gt 0) { $saml[0].ToString('o') } else { $null })); HasExpiredCreds = (& $of $allSent (@($ends | Where-Object { $_ -lt $AsOf }).Count -gt 0))
                 # Credentials added to the service principal itself: secrets and certificates other than the token
                 # signing set of a SAML application, which belongs there and is counted apart (SigningCredentials).
-                Secrets = $ownPasswords.Count; Certs = $ownKeys.Count; SigningCredentials = $keys.Count + $passwords.Count - $ownKeys.Count - $ownPasswords.Count
+                Secrets = (& $of $allSent $ownPasswords.Count); Certs = (& $of $allSent $ownKeys.Count); SigningCredentials = (& $of $allSent ($keys.Count + $passwords.Count - $ownKeys.Count - $ownPasswords.Count))
                 # Owners expanded with ids only (Graph caps it at 20). Left out when Graph sent no owners property, so a
                 # reader tells "not read" from "none".
                 OwnerCount = (& $given $_ 'owners' { param($x) @($x | Where-Object { $_ }).Count })
@@ -1125,6 +1159,8 @@ function Invoke-PostureEntraCollection {
                 OwnerIdsComplete = (& $given $_ 'owners' { param($x) $o = @($x | Where-Object { $_ }); $o.Count -lt 20 -and @($o | Where-Object { [string](Get-PostureValue $_ 'id') }).Count -eq $o.Count })
             }
         }
+        $dueByDay = [ordered]@{}; foreach ($day in @($samlTally.byDay.get_Keys() | Sort-Object)) { $dueByDay[$day] = $samlTally.byDay[$day] }
+        & $saveOne ([ordered]@{ ServicePrincipals = $samlTally.principals; CredentialsNotRead = $samlTally.notRead; SamlCertificates = $samlTally.certificates; SamlExpired = $samlTally.expired; SamlUndated = $samlTally.undated; SamlLater = $samlTally.later; SamlDueByDay = $dueByDay }) '10-service-principals-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Application provisioning' -Folder $Folder -DependsOn @{ 'Service principals' = 'the service principal list was not read' } -Script {
         # Whether an application with single sign-on that asks for no assignment provisions accounts for a chosen set
@@ -1234,13 +1270,17 @@ function Invoke-PostureEntraCollection {
         # and the chart read. Remediated and dismissed users stay out of it.
         $null = & $streamed "identityProtection/riskyUsers?`$filter=riskState eq 'atRisk' or riskState eq 'confirmedCompromised'&`$top=500" '11-risky-users' { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime'); IsDeleted = (& $given $_ 'isDeleted'); IsProcessing = (& $given $_ 'isProcessing') } }
     } | Out-Null
-    Invoke-PostureStep -Label 'Risky workload identities' -Folder $Folder -Script {
-        # Applications Entra ID Protection flags (ID-087). IdentityRiskyServicePrincipal.Read.All, v1.0; Microsoft asks for
-        # Workload ID Premium. Read unfiltered: Microsoft says $filter works and not on which properties, and a filter
-        # Graph refused would take the whole answer with it, for little: the list holds only applications that ever had a
-        # risk, and the provider leaves out the ones decided on (verify).
-        $null = & $streamed 'identityProtection/riskyServicePrincipals?$top=500' '11-risky-workload-identities' { [ordered]@{ Id = (& $given $_ 'id'); AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName'); IsEnabled = (& $given $_ 'isEnabled'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime') } }
-    } | Out-Null
+    # Not asked for where the subscriptions hold no Workload ID: the refusal would stand in Run Health on every run. Where
+    # a subscription does not say what it includes, it is asked for; where the subscriptions were not read, not attempted.
+    if ((Test-PostureFeatureHeld -Sku @((& $load '01-subscribed-skus') | Where-Object { $_ }) -Feature 'workloadId') -ne $false) {
+        Invoke-PostureStep -Label 'Risky workload identities' -Folder $Folder -DependsOn @{ 'Subscribed SKUs' = 'the subscriptions were not read' } -Script {
+            # Applications Entra ID Protection flags (ID-087). IdentityRiskyServicePrincipal.Read.All, v1.0; Microsoft asks for
+            # Workload ID Premium, and refuses a tenant without it (verify). Read unfiltered: Microsoft says $filter works and not on which properties, and a filter
+            # Graph refused would take the whole answer with it, for little: the list holds only applications that ever had a
+            # risk, and the provider leaves out the ones decided on (verify).
+            $null = & $streamed 'identityProtection/riskyServicePrincipals?$top=500' '11-risky-workload-identities' { [ordered]@{ Id = (& $given $_ 'id'); AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName'); IsEnabled = (& $given $_ 'isEnabled'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime') } }
+        } | Out-Null
+    }
     Invoke-PostureStep -Label 'Risk detections' -Folder $Folder -Script {
         $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskEventType = (& $given $_ 'riskEventType'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); DetectionTimingType = (& $given $_ 'detectionTimingType'); ActivityDateTime = (& $given $_ 'activityDateTime'); IPAddress = (& $given $_ 'ipAddress'); Country = (& $given $_ 'location.countryOrRegion') } }

@@ -219,11 +219,12 @@ function Get-PostureOperationsFact {
         }
         if ($unread -gt 0) { $unreadDates += "the signing certificate of $unread federated domain(s) could not be read" }
     }
+    if ($null -ne $sps -and $sps.samlExpiryUnknown -gt 0) { $unreadDates += "$($sps.samlExpiryUnknown) SAML application(s) do not say when their signing certificate ends" }
     if ($apps.unknown -gt 0) { $unreadDates += "$($apps.unknown) application registration(s) do not say when their next credential ends" }
     if ($unreadDates.Count -gt 0) {
         $what = $unreadDates -join ', and '
         $partial['OP-006'] = @{
-            note     = "$($what.Substring(0, 1).ToUpperInvariant())$($what.Substring(1)); the calendar is everything else."
+            note     = "$($what.Substring(0, 1).ToUpperInvariant())$($what.Substring(1)); the calendar is everything else, so at least this many are on it."
             noAnswer = "Nothing that was read is near its date, but $what."
         }
     }

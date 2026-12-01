@@ -138,11 +138,11 @@ function ConvertTo-PostureReportHtml {
     $storyCards += ConvertTo-PostureChartCard -Title 'Posture Score' -Takeaway "$(if ($null -eq $r.score.value) { 'No check could be scored.' } else { "$($r.score.value) of 100, grade $($r.score.grade)." })$(if ($null -ne $proj -and $proj -gt $r.score.value) { " Fixing the top five recommendations brings it to $proj." })" -Body ((ConvertTo-PostureScoreRing -Value $r.score.value -Delta $delta -Projected $proj -Grade $r.score.grade) + '<p class="hint">' + (& $h "$($r.score.method) $($r.score.evaluated) checks scored.") + '</p>')
     if ($st.Contains('history') -and @($st.history).Count -ge 2) {
         $first = @($st.history)[0].value; $lastV = @($st.history)[-1].value
-        $storyCards += ConvertTo-PostureChartCard -Title 'Score Over Time' -Takeaway "From $first to $lastV over $(@($st.history).Count) runs." -Body (ConvertTo-PostureLineChart -Name 'Posture score by run' -Percent -Point @($st.history))
+        $storyCards += ConvertTo-PostureChartCard -Title 'Score Over Time' -Takeaway "From $first to $lastV over $(@($st.history).Count) runs.$(if (@($st.history | Where-Object { $_.Contains('mark') -and $_['mark'] }).Count) { ' A dashed upright line is a run whose check catalog is another, or not known: the scores before and after it are not measured the same way.' })" -Body (ConvertTo-PostureLineChart -Name 'Posture score by run' -Percent -Point @($st.history))
     }
     $sevOpen = @('Critical', 'High', 'Medium', 'Low' | ForEach-Object { $sv = $_; [ordered]@{ label = $sv; value = @($r.results | Where-Object { $_.status -eq 'fail' -and $_.severity -eq $sv }).Count; tone = @{ Critical = 'err'; High = 'warn'; Medium = 'c1'; Low = 'na' }[$sv] } })
     $storyCards += ConvertTo-PostureChartCard -Title 'Open Findings by Severity' -Takeaway "$(@($sevOpen)[0].value) critical and $(@($sevOpen)[1].value) high findings are open." -Body (ConvertTo-PostureRankedBarChart -Name 'Open findings by severity' -KeepOrder -Item $sevOpen) -ViewAllLabel 'Go to Recommendations'
-    if ($st.Contains('funnel') -and $st.funnel) { $storyCards += ConvertTo-PostureChartCard -Title 'Attack Path: Phishing to Admin' -Takeaway $st.funnel.takeaway -ViewAllDomain 'auth' -Body (ConvertTo-PostureRankedBarChart -Name 'Attack path' -KeepOrder -Item @($st.funnel.steps | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; tone = 'err' } })) }
+    if ($st.Contains('funnel') -and $st.funnel) { $storyCards += ConvertTo-PostureChartCard -Title 'Attack Path: Phishing to Admin' -Takeaway $st.funnel.takeaway -ViewAllDomain 'auth' -Body (ConvertTo-PostureRankedBarChart -Name 'Attack path' -KeepOrder -Item @($steps = @($st.funnel.steps); for ($i = 0; $i -lt $steps.Count; $i++) { [ordered]@{ label = $steps[$i].label; value = $steps[$i].value; tone = $(if ($i -eq 0) { 'c1' } elseif ($i -eq $steps.Count - 1) { 'err' } else { 'warn' }) } })) }
     if ($st.Contains('ledger') -and $st.ledger) { $storyCards += ConvertTo-PostureChartCard -Title 'Accepted Risks by Expiry' -Takeaway "$($st.ledger.total) accepted risk(s); $($st.ledger.buckets['Expired']) expired and $($st.ledger.buckets['Within 30 days']) expire within 30 days." -Body (ConvertTo-PostureRankedBarChart -Name 'Accepted risks by expiry' -KeepOrder -Item @($st.ledger.buckets.Keys | ForEach-Object { [ordered]@{ label = $_; value = $st.ledger.buckets[$_]; tone = $(if ($_ -eq 'Expired') { 'err' } elseif ($_ -eq 'Within 30 days') { 'warn' } else { 'c1' }) } })) }
     & $w ('<div class="charts story">' + ($storyCards -join '') + '</div>')
     # Outcomes a board asks about, each a score with its trend across runs.
@@ -164,11 +164,10 @@ function ConvertTo-PostureReportHtml {
         & $w '<div class="pillars">'
         foreach ($d in $r.domains) {
             $ev = [int]$d.counts.pass + [int]$d.counts.fail + [int]$d.counts.acceptedRisk + [int]$d.counts.coveredBy
-            $held = [int]$d.counts.pass + [int]$d.counts.acceptedRisk + [int]$d.counts.coveredBy
-            $bar = ConvertTo-PostureBarChart -Thin -Name $d.label -Segment @(@{ label = 'Pass, accepted or covered'; value = $held; tone = 'ok' }, @{ label = 'Fail'; value = [int]$d.counts.fail; tone = 'err' })
-            & $w ('<a class="pillar" href="#checks" data-filter-domain="' + (& $h $d.key) + '"><span class="name">' + (& $h $d.label) + '</span><span class="frac">' + $(if ($ev) { "$held of $ev" } else { 'no answer yet' }) + '</span>' + $bar + '</a>')
+            $bar = ConvertTo-PostureBarChart -Thin -Name $d.label -Segment @(Get-PostureAnswerSegment -Pass ([int]$d.counts.pass) -Accepted ([int]$d.counts.acceptedRisk) -Covered ([int]$d.counts.coveredBy) -Fail ([int]$d.counts.fail))
+            & $w ('<a class="pillar" href="#checks" data-filter-domain="' + (& $h $d.key) + '"><span class="name">' + (& $h $d.label) + '</span><span class="frac">' + $(if ($ev) { "$([int]$d.counts.pass) of $ev pass" } else { 'no answer yet' }) + '</span>' + $bar + '</a>')
         }
-        & $w '</div>'
+        & $w ('</div><div class="pillar-legend">' + (ConvertTo-PostureChartLegend -Item @(Get-PostureAnswerSegment)) + '</div>')
     }
     $hl = $r.headline
     & $w '<div class="stats">'
@@ -185,7 +184,7 @@ function ConvertTo-PostureReportHtml {
     $layerCards = @()
     foreach ($ls in @($(if ($r.Contains('layers')) { $r.layers }))) { $layerCards += ConvertTo-PostureChartCard -Title $ls.name -Takeaway $ls.takeaway -ViewAllDomain $ls.domain -Body (ConvertTo-PostureRingChart -Name $ls.name -Layer $ls.layers) }
     $c0 = $r.counts
-    $overviewCharts += ConvertTo-PostureChartCard -Title 'Check Results' -Takeaway "$($c0.pass) of $([int]$c0.pass + [int]$c0.fail + [int]$c0.acceptedRisk + [int]$c0.coveredBy) evaluated checks pass; $($c0.notEvaluated) could not be evaluated." -Body (ConvertTo-PostureBarChart -Name 'Check results' -Segment @(@{ label = 'Pass'; value = $c0.pass; tone = 'ok' }, @{ label = 'Fail'; value = $c0.fail; tone = 'err' }, @{ label = 'Accepted or covered'; value = ([int]$c0.acceptedRisk + [int]$c0.coveredBy); tone = 'c1' }, @{ label = 'Not evaluated'; value = $c0.notEvaluated; tone = 'unk' }))
+    $overviewCharts += ConvertTo-PostureChartCard -Title 'Check Results' -Takeaway "$($c0.pass) of $([int]$c0.pass + [int]$c0.fail + [int]$c0.acceptedRisk + [int]$c0.coveredBy) evaluated checks pass; $($c0.notEvaluated) could not be evaluated." -Body (ConvertTo-PostureBarChart -Name 'Check results' -Segment (@(Get-PostureAnswerSegment -Pass ([int]$c0.pass) -Accepted ([int]$c0.acceptedRisk) -Covered ([int]$c0.coveredBy) -Fail ([int]$c0.fail)) + @(@{ label = 'Not evaluated'; value = $c0.notEvaluated; tone = 'unk' })))
     & $w ('<div class="charts">' + ($overviewCharts -join '') + '</div>')
     if (@($layerCards).Count) { & $w ('<h3>Defence in Depth</h3><div class="charts">' + ($layerCards -join '') + '</div>') }
     & $w '<h3>Top Risks</h3>'
@@ -213,10 +212,13 @@ function ConvertTo-PostureReportHtml {
 
     # Domains
     & $w '<section class="view" id="domains"><h2>Domain Scorecards</h2>'
-    $areas = [ordered]@{ Identity = @(); Access = @(); Devices = @(); Endpoint = @(); Email = @(); 'Collaboration and Data' = @(); Operations = @(); 'User Experience' = @(); 'Network Access' = @(); Azure = @(); Hybrid = @() }
+    $areas = [ordered]@{ Identity = @(); Access = @(); Devices = @(); Endpoint = @(); Email = @(); 'Collaboration and Data' = @(); Operations = @(); 'User Experience' = @(); 'Network Access' = @(); Azure = @(); Hybrid = @(); 'Public References' = @() }
     if ($ch.Contains('signInCa')) { $areas.Access += ConvertTo-PostureChartCard -Class 'wide' -Title 'Sign-ins Through Conditional Access' -Takeaway $ch.signInCa.takeaway -ViewAllDomain 'ca' -Body (ConvertTo-PostureSankeyChart -Name 'Successful sign-ins by Conditional Access and MFA' -Height 200 -Column $ch.signInCa.column -Flow $ch.signInCa.flow) }
+    if ($ch.Contains('reportOnly')) { $areas.Access += ConvertTo-PostureReportOnlyCard -Chart $ch.reportOnly }
+    if ($ch.Contains('signInsFirst')) { $areas.Access += ConvertTo-PostureSignInsFirstCard -Chart $ch.signInsFirst }
     if ($ch.Contains('signInDevice')) { $areas.Access += ConvertTo-PostureChartCard -Class 'wide' -Title 'Sign-ins by Device Trust' -Takeaway $ch.signInDevice.takeaway -ViewAllDomain 'devices' -Body (ConvertTo-PostureSankeyChart -Name 'Successful sign-ins by device' -Height 200 -Column $ch.signInDevice.column -Flow $ch.signInDevice.flow) }
     if ($ch.Contains('devices')) { $areas.Devices += ConvertTo-PostureChartCard -Class 'wide' -Title 'Managed Devices by Platform, Join Type and Compliance' -Takeaway $ch.devices.takeaway -ViewAllDomain 'devices' -Body (ConvertTo-PostureSankeyChart -Name 'Managed devices' -Column $ch.devices.column -Flow $ch.devices.flow) }
+    if ($ch.Contains('intuneCoverage')) { $areas.Devices += ConvertTo-PostureIntuneCoverageCard -Chart $ch.intuneCoverage }
     if ($ch.Contains('deviceManagement')) { $areas.Devices += ConvertTo-PostureChartCard -Title 'Windows Devices by Who Manages Them' -Takeaway $ch.deviceManagement.takeaway -ViewAllDomain 'devices' -Body (ConvertTo-PostureDonutChart -Name 'Windows devices by management' -CenterLabel 'Windows' -Segment $ch.deviceManagement.segment) }
     if ($ch.Contains('coManagement')) {
         $rowsHtml = @($ch.coManagement.rows | ForEach-Object { '<div class="pillar"><span class="name">' + (& $h $_.label) + '</span><span class="frac">' + $(if ($null -eq $_.onIntune) { 'not read' } else { "$($_.onIntune) of $($_.onIntune + $_.onConfigMgr) on Intune" }) + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $_.label -Segment @(@{ label = 'On Intune'; value = $_.onIntune; tone = 'ok' }, @{ label = 'On Configuration Manager'; value = $_.onConfigMgr; tone = 'warn' })) + '</div>' }) -join ''
@@ -224,22 +226,8 @@ function ConvertTo-PostureReportHtml {
     }
     if ($ch.Contains('macCompliance')) { $areas.Devices += ConvertTo-PostureChartCard -Title 'Macs on a Partner MDM' -Takeaway $ch.macCompliance.takeaway -ViewAllDomain 'devices' -Body (ConvertTo-PostureDonutChart -Name 'Macs by compliance in Entra' -CenterLabel 'Macs' -Segment $ch.macCompliance.segment) }
     if ($ch.Contains('antivirus')) { $areas.Devices += ConvertTo-PostureChartCard -Title 'Defender Antivirus Mode' -Takeaway $ch.antivirus.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureDonutChart -Name 'Defender Antivirus mode' -CenterLabel 'devices' -Segment $ch.antivirus.segment) }
-    $rank = { param([string] $Title, [string] $Key, [string] $Domain, [switch] $Keep) if ($ch.Contains($Key)) { ConvertTo-PostureChartCard -Title $Title -Takeaway $ch[$Key].takeaway -ViewAllDomain $Domain -Body (ConvertTo-PostureRankedBarChart -Name $Title -KeepOrder:$Keep -Item @($ch[$Key].item)) } }
-    $roleSec = @($(if ($r.Contains('inventory')) { $r.inventory | Where-Object { $_.key -eq 'roles' -and $_.total -gt 0 } }))
-    if ($roleSec.Count) {
-        # Privileged roles only, and of them the ones held most. The counts are text, as the inventory lists them.
-        $roleRows = @($roleSec[0].rows | Where-Object { $_.Privileged -eq 'yes' })
-        $noClass = @($roleSec[0].rows | Where-Object { $_.Privileged -eq 'not classified' }).Count
-        $count = { param($row, [string] $col) if ($row.Contains($col) -and "$($row[$col])" -match '^\d+$') { [int]$row[$col] } }
-        $parts = { param($row) @(@{ label = 'Permanent'; value = (& $count $row 'Permanent'); tone = 'err' }, @{ label = 'Activated now'; value = (& $count $row 'Activated now'); tone = 'warn' }, @{ label = 'Eligible through PIM'; value = (& $count $row 'Eligible'); tone = 'ok' }) + @(if (& $count $row 'Not said') { @{ label = 'Does not say'; value = (& $count $row 'Not said'); tone = 'unk' } }) }
-        $perm = [int](@($roleRows | ForEach-Object { & $count $_ 'Permanent' }) | Measure-Object -Sum).Sum
-        $unsaidRoles = [int](@($roleRows | ForEach-Object { & $count $_ 'Not said' }) | Measure-Object -Sum).Sum
-        $noEligible = @($roleRows | Where-Object { $null -eq (& $count $_ 'Eligible') }).Count -gt 0
-        if ($roleRows.Count) {
-            $body = '<div class="seats">' + (@($roleRows | Select-Object -First 8 | ForEach-Object { $row = $_; '<div class="seat-row"><span class="seat-name">' + (& $h $row.Role) + '</span><span class="seat-frac">' + $row.Permanent + ' permanent, ' + $(if ($null -eq (& $count $row 'Eligible')) { 'eligible not read' } else { "$($row.Eligible) eligible" }) + $(if (& $count $row 'Not said') { ", $($row.'Not said') not said" }) + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $row.Role -Segment @(& $parts $row)) + '</div>' }) -join '') + '</div>' + (ConvertTo-PostureChartLegend -Item @(@(@{ label = 'Permanent'; tone = 'err' }, @{ label = 'Activated now'; tone = 'warn' }, @{ label = 'Eligible through PIM'; tone = 'ok' }) + @(if ($unsaidRoles) { @{ label = 'Does not say how it is held'; tone = 'unk' } })))
-            $areas.Identity += ConvertTo-PostureChartCard -Title 'Privileged Roles' -Takeaway "$(if ($unsaidRoles) { 'At least ' })$perm permanent assignment(s) of a privileged role; a group that holds one counts once. $(if ($noEligible) { 'How many are eligible was not read.' } else { 'Eligible ones are activated when needed.' })$(if ($unsaidRoles) { " $unsaidRoles assignment(s) do not say how they are held." })$(if ($noClass) { " $noClass role(s) held are not classified and left out." })" -ViewAllDomain 'identity' -Body $body
-        }
-    }
+    $rank = { param([string] $Title, [string] $Key, [string] $Domain, [switch] $Keep) if ($ch.Contains($Key)) { ConvertTo-PostureChartCard -Title $Title -Takeaway $ch[$Key].takeaway -ViewAllDomain $Domain -Body ((ConvertTo-PostureRankedBarChart -Name $Title -KeepOrder:$Keep -Item @($ch[$Key].item)) + $(if ($ch[$Key].Contains('legend')) { ConvertTo-PostureChartLegend -Item @($ch[$Key].legend) })) } }
+    if ($ch.Contains('privilegedAccess')) { $areas.Identity += ConvertTo-PosturePrivilegedAccessCard -Chart $ch.privilegedAccess }
     if ($ch.Contains('identitySource') -and @($ch.identitySource.rows).Count) {
         # Each part the rows hold, once, so a part nobody could split is named in the legend too.
         $legendItems = @(); foreach ($part in @($ch.identitySource.rows | ForEach-Object { $_.segment })) { if ($part.label -notin @($legendItems | ForEach-Object { $_.label })) { $legendItems += @{ label = $part.label; tone = $part.tone } } }
@@ -251,12 +239,17 @@ function ConvertTo-PostureReportHtml {
     if ($ch.Contains('signInsByDay')) { $areas.Access += ConvertTo-PostureChartCard -Title 'Sign-ins by Day' -Takeaway $ch.signInsByDay.takeaway -ViewAllDomain 'identity' -Body (ConvertTo-PostureLineChart -Name 'Sign-ins by day' -Point @($ch.signInsByDay.point)) }
     $areas.Access += & $rank 'Sign-ins by Country' 'signInCountries' 'ca'
     $areas.Access += & $rank 'Failed Sign-ins by Error' 'signInFailures' 'identity'
-    $areas.Devices += & $rank 'Windows Builds' 'windowsBuilds' 'devices'
+    $areas.Devices += & $rank 'Windows Releases' 'windowsBuilds' 'devices' -Keep
     if ($ch.Contains('encryption')) { $areas.Devices += ConvertTo-PostureChartCard -Title 'Disk Encryption' -Takeaway $ch.encryption.takeaway -ViewAllDomain 'devices' -Body (ConvertTo-PostureDonutChart -Name 'Disk encryption' -CenterLabel 'devices' -Segment $ch.encryption.segment) }
     $areas.Devices += & $rank 'Last Check-in' 'checkIn' 'devices' -Keep
     if ($ch.Contains('asr')) { $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Attack Surface Reduction Rules' -Takeaway $ch.asr.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureBarChart -Name 'ASR rules by mode' -Segment $ch.asr.segment) }
-    $areas.Endpoint += & $rank 'Critical Vulnerabilities' 'vulnerabilities' 'endpoint' -Keep
-    if ($ch.Contains('incidentsWeekly')) { $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Defender Incidents per Week' -Takeaway $ch.incidentsWeekly.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureLineChart -Name 'Defender incidents per week' -Point @($ch.incidentsWeekly.point)) }
+    if ($ch.Contains('vulnerabilities')) {
+        # Vulnerabilities and devices are counted in different things, so they share no axis.
+        $top = @($(if ($ch.vulnerabilities.Contains('top')) { $ch.vulnerabilities.top }))
+        $most = $(if ($top.Count) { '<p class="hint">Devices with it, for the vulnerabilities on the most devices</p>' + (ConvertTo-PostureRankedBarChart -Name 'Devices by critical vulnerability' -KeepOrder -Item $top) } else { '' })
+        $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Critical Vulnerabilities' -Takeaway $ch.vulnerabilities.takeaway -ViewAllDomain 'endpoint' -Body ((ConvertTo-PostureTileRow -Tile @($ch.vulnerabilities.item)) + $most)
+    }
+    if ($ch.Contains('incidentsWeekly')) { $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Defender Incidents per Week' -Takeaway $ch.incidentsWeekly.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureLineChart -Name 'Defender incidents per week' -SeriesName 'All incidents' -SecondName 'High severity' -Point @($ch.incidentsWeekly.point)) }
     $mailSec = @($(if ($r.Contains('inventory')) { $r.inventory | Where-Object { $_.key -eq 'mail-domains' -and $_.total -gt 0 } }))
     if ($mailSec.Count) {
         # A record nobody could read is its own state: not a gap, and not counted as one.
@@ -270,13 +263,15 @@ function ConvertTo-PostureReportHtml {
         $areas.Email += ConvertTo-PostureChartCard -Class 'wide' -Title 'Email Authentication by Domain' -Takeaway "$gaps of $($custom.Count) custom domain(s) short of DKIM on, SPF hard fail and DMARC at quarantine or reject$(if ($blank) { "; $blank not fully read" })." -ViewAllDomain 'email' -Body $grid
     }
     $areas.'Collaboration and Data' += & $rank 'Sites by Sharing Level' 'siteSharing' 'collaboration' -Keep
+    if ($ch.Contains('dataProtection')) { $areas.'Collaboration and Data' += ConvertTo-PostureDataProtectionCard -Chart $ch.dataProtection }
     if ($ch.Contains('sensitivityExposure')) { $se = $ch.sensitivityExposure; $areas.'Collaboration and Data' += ConvertTo-PostureChartCard -Class 'wide' -Title 'Sensitivity Against Exposure' -Takeaway $se.takeaway -ViewAllDomain 'collaboration' -Body (ConvertTo-PostureHeatmap -Name 'Sites by sensitivity label and sharing level' -Row @($se.rows) -Column @($se.columns) -Cell $se.cells) }
     if ($ch.Contains('topExposed')) {
         $te = @($ch.topExposed.sites)
         $body = '<div class="seats">' + (@($te | ForEach-Object { $links = @($_.anyone, $_.org, $_.eeeu, $_.everyone); $tot = $(if ($null -in $links) { if (@($links | Where-Object { $null -ne $_ }).Count) { "at least $([int](($links | Where-Object { $null -ne $_ } | Measure-Object -Sum).Sum))" } else { 'not read' } } else { "$([int](($links | Measure-Object -Sum).Sum))" }); '<div class="seat-row"><span class="seat-name">' + (& $h $_.name) + '</span><span class="seat-frac">' + $tot + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $_.name -Segment @(@{ label = 'Anyone links'; value = $_.anyone; tone = 'err' }, @{ label = 'Organisation-wide links'; value = $_.org; tone = 'warn' }, @{ label = 'Everyone except external users'; value = $_.eeeu; tone = 'c1' }, @{ label = 'Everyone'; value = $_.everyone; tone = 'c5' })) + '</div>' }) -join '') + '</div>' + (ConvertTo-PostureChartLegend -Item @(@{ label = 'Anyone links'; tone = 'err' }, @{ label = 'Organisation-wide links'; tone = 'warn' }, @{ label = 'Everyone except external users'; tone = 'c1' }, @{ label = 'Everyone'; tone = 'c5' })) + (ConvertTo-PostureChartTable -Header @('Site', 'Anyone links', 'Organisation-wide links', 'Everyone except external', 'Everyone') -Row @($te | ForEach-Object { , @($_.name, (Format-PostureChartValue $_.anyone -Exact), (Format-PostureChartValue $_.org -Exact), (Format-PostureChartValue $_.eeeu -Exact), (Format-PostureChartValue $_.everyone -Exact)) }))
         $areas.'Collaboration and Data' += ConvertTo-PostureChartCard -Class 'wide' -Title 'Most Exposed Sites' -Takeaway $ch.topExposed.takeaway -ViewAllDomain 'collaboration' -Body $body
     }
-    $areas.Operations += & $rank 'Secure Score Against Averages' 'secureScore' 'operations' -Keep
+    if ($ch.Contains('lapses')) { $areas.Operations += ConvertTo-PostureLapseCard -Chart $ch.lapses }
+    if ($ch.Contains('secureScore')) { $areas.Operations += ConvertTo-PostureSecureScoreCard -Chart $ch.secureScore }
     if ($ch.Contains('secureScoreCategories')) {
         $rowsHtml = @($ch.secureScoreCategories.rows | ForEach-Object { '<div class="pillar"><span class="name">' + (& $h $_.label) + '</span><span class="frac">' + $_.earned + ' of ' + ($_.earned + $_.available) + '</span>' + (ConvertTo-PostureBarChart -Thin -Name $_.label -Segment @(@{ label = 'Earned'; value = $_.earned; tone = 'ok' }, @{ label = 'Available'; value = $_.available; tone = 'na' })) + '</div>' }) -join ''
         $areas.Operations += ConvertTo-PostureChartCard -Title 'Secure Score by Category' -Takeaway $ch.secureScoreCategories.takeaway -ViewAllDomain 'operations' -Body ('<div class="pillars">' + $rowsHtml + '</div>' + (ConvertTo-PostureChartLegend -Item @(@{ label = 'Earned'; tone = 'ok' }, @{ label = 'Available'; tone = 'na' })))
@@ -329,12 +324,14 @@ function ConvertTo-PostureReportHtml {
     if ($ch.Contains('privilegedGroups')) { $areas.Hybrid += ConvertTo-PostureChartCard -Title 'Privileged Group Members' -Takeaway $ch.privilegedGroups.takeaway -ViewAllDomain 'hybrid' -Body (ConvertTo-PostureRankedBarChart -Name 'Privileged group members' -Item @($ch.privilegedGroups.item)) }
     if ($ch.Contains('keyAges')) { $areas.Hybrid += ConvertTo-PostureChartCard -Title 'Key Ages' -Takeaway $ch.keyAges.takeaway -ViewAllDomain 'hybrid' -Body (ConvertTo-PostureRankedBarChart -Name 'Key ages' -KeepOrder -ValueSuffix ' days' -Item @($ch.keyAges.item)) }
     if ($ch.Contains('adExposure') -and @($ch.adExposure.rows).Count) { $areas.Hybrid += ConvertTo-PostureChartCard -Title 'Active Directory Exposure' -Takeaway $ch.adExposure.takeaway -ViewAllDomain 'hybrid' -Body (& $statusList $ch.adExposure.rows { param($x) if ($null -ne $x.value) { [int]$x.value -eq 0 } }) }
-    if ($ch.Contains('azureSecureScore')) { $areas.Azure += ConvertTo-PostureChartCard -Title 'Defender for Cloud Secure Score' -Takeaway $ch.azureSecureScore.takeaway -ViewAllDomain 'azure' -Body (ConvertTo-PostureRankedBarChart -Name 'Defender for Cloud secure score' -ValueSuffix '%' -Item @($ch.azureSecureScore.item)) }
+    if ($ch.Contains('defenderPlans')) { $areas.Azure += ConvertTo-PostureDefenderPlanCard -Chart $ch.defenderPlans }
+    if ($ch.Contains('azureSecureScore')) { $areas.Azure += ConvertTo-PostureChartCard -Title 'Defender for Cloud Secure Score' -Takeaway $ch.azureSecureScore.takeaway -ViewAllDomain 'azure' -Body (ConvertTo-PostureRankedBarChart -Name 'Defender for Cloud secure score' -KeepOrder -ValueSuffix '%' -Item @($ch.azureSecureScore.item)) }
     if ($ch.Contains('azureRecommendations')) { $areas.Azure += ConvertTo-PostureChartCard -Title 'Open Recommendations by Severity' -Takeaway $ch.azureRecommendations.takeaway -ViewAllDomain 'azure' -Body (ConvertTo-PostureBarChart -Name 'Open Defender for Cloud recommendations' -Segment $ch.azureRecommendations.segment) }
     if ($ch.Contains('azureTopRecommendations')) {
         $tbl = '<table><thead><tr><th>Recommendation</th><th>Severity</th><th>Resources</th></tr></thead><tbody>' + (@($ch.azureTopRecommendations.rows | ForEach-Object { '<tr><td>' + (& $h $_.title) + '</td><td><span class="sev ' + (& $h $_.severity) + '">' + (& $h $_.severity) + '</span></td><td>' + (& $h (Format-PostureChartValue $_.affected -Exact)) + '</td></tr>' }) -join '') + '</tbody></table><p class="hint"><a href="https://portal.azure.com/#view/Microsoft_Azure_Security/SecurityMenuBlade/~/5" target="_blank" rel="noopener">Each recommendation and its fix steps in Defender for Cloud</a></p>'
         $areas.Azure += ConvertTo-PostureChartCard -Class 'wide' -Title 'Top Defender for Cloud Recommendations' -Takeaway 'The recommendations affecting the most resources.' -ViewAllDomain 'azure' -Body $tbl
     }
+    foreach ($ref in @($(if ($ch.Contains('references')) { $ch.references }))) { $areas['Public References'] += ConvertTo-PostureReferenceCard -Standing $ref }
     foreach ($a in @($areas.Keys)) { $areas[$a] = @($areas[$a] | Where-Object { $_ }) }
     # The tab opens on the scorecards; the charts follow, a section for each domain, folded until asked for (forty
     # charts at once is a long scroll). Written after the cards below.
@@ -355,6 +352,7 @@ function ConvertTo-PostureReportHtml {
             & $w ('<details class="area"><summary><span class="area-name">' + (& $h $a) + '</span><span class="hint">' + "$n chart$(if ($n -ne 1) { 's' })" + '</span></summary><div class="charts">' + (@($areas[$a]) -join '') + '</div></details>')
         }
     }
+    if ($ch.Contains('notDrawn')) { & $w ('<p class="hint not-drawn">' + (& $h "Charts not drawn. $(@($ch.notDrawn | ForEach-Object { "$($_.title): $($_.why)" }) -join ' ')") + '</p>') }
     foreach ($d in $r.domains) {
         & $w "<h3>$(& $h $d.label)</h3><table><thead><tr><th>Check</th><th>Title</th><th>Status</th><th>Severity</th><th class=`"tech`">Licence Needed</th><th>Detail</th></tr></thead><tbody>"
         foreach ($x in $d.checks) {
@@ -479,6 +477,7 @@ function ConvertTo-PostureReportHtml {
             & $w ('<div class="policy"><strong>' + (& $h $p.name) + '</strong><span class="badge ' + (& $h $p.state) + '">' + (& $h $p.stateLabel) + '</span><p>' + (& $h $p.summary) + '</p>' + $flags + '</div>')
         }
     }
+    if ($ch.Contains('reportOnly')) { & $w ('<div class="charts">' + (ConvertTo-PostureReportOnlyCard -Chart $ch.reportOnly) + '</div>') }
     & $w '</section>'
 
     # Recommendations: a card per failed check, what was found in this tenant, why it matters, what it affects and
@@ -610,8 +609,15 @@ function ConvertTo-PostureReportHtml {
     if ($r.crosswalk) {
         & $w "<section class=`"view`" id=`"crosswalk`"><h2>Framework Crosswalk: $(& $h $(if ($frameworkLabel.Contains([string]$r.crosswalk.framework)) { $frameworkLabel[[string]$r.crosswalk.framework] } else { $r.crosswalk.framework }))</h2>"
         & $w '<p class="muted">Reference numbers only; the framework text is not reproduced. This view maps each control to the TenantKeep checks that answer it. It is not the result of the framework''s own assessment, and some checks hold a lighter bar than the control they map to.</p>'
-        $cov = @($r.crosswalk.entries | ForEach-Object { $answered = [int]$_.pass + [int]$_.covered + [int]$_.accepted + [int]$_.fail; if ($answered -gt 0) { [ordered]@{ label = $_.name; value = [Math]::Round(100 * [int]$_.pass / $answered); tone = 'c1' } } })
-        if ($cov.Count) { & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Share of Answered Checks That Pass, by Group' -Takeaway 'Covered by another product and accepted count as answered, not as passing.' -Body (ConvertTo-PostureRankedBarChart -Name 'Share of answered checks that pass, by group' -KeepOrder -Top 30 -ValueSuffix '%' -Item $cov)) + '</div>') }
+        # The answers of each group, counted: a share alone made two checks look like forty.
+        $cov = @($r.crosswalk.entries | Where-Object { [int]$_.pass + [int]$_.covered + [int]$_.accepted + [int]$_.fail -gt 0 })
+        if ($cov.Count) {
+            $parts = { param($e) Get-PostureAnswerSegment -Pass ([int]$e.pass) -Accepted ([int]$e.accepted) -Covered ([int]$e.covered) -Fail ([int]$e.fail) }
+            $most = [double](@($cov | ForEach-Object { [int]$_.pass + [int]$_.covered + [int]$_.accepted + [int]$_.fail }) | Measure-Object -Maximum).Maximum
+            $bars = @($cov | ForEach-Object { $n = [int]$_.pass + [int]$_.covered + [int]$_.accepted + [int]$_.fail; '<div class="seat-row"><span class="seat-name">' + (& $h $_.name) + '</span><span class="seat-frac">' + "$([int]$_.pass) of $n pass" + '</span><div class="seat-len" style="width:' + ('{0:0.##}' -f (100 * $n / $most)) + '%">' + (ConvertTo-PostureBarChart -Thin -Name $_.name -Segment @(& $parts $_)) + '</div></div>' }) -join ''
+            $tbl = ConvertTo-PostureChartTable -Header @('Group', 'Pass', 'Accepted risk', 'Covered by another product', 'Fail') -Row @($cov | ForEach-Object { , @($_.name, $_.pass, $_.accepted, $_.covered, $_.fail) })
+            & $w ('<div class="charts">' + (ConvertTo-PostureChartCard -Class 'wide' -Title 'Answered Checks by Group' -Takeaway 'A bar is as long as the group has answered checks. Covered by another product and accepted count as answered, not as passing.' -Body ('<div class="seats">' + $bars + '</div>' + (ConvertTo-PostureChartLegend -Item @(Get-PostureAnswerSegment)) + $tbl)) + '</div>')
+        }
         foreach ($e in $r.crosswalk.entries) {
             & $w "<h3>$(& $h $e.name) <span class=`"muted`">($($e.pass) pass, $($e.covered) covered by another product, $($e.accepted) accepted, $($e.fail) fail)</span></h3>"
             if (@($e.checks).Count -eq 0) { & $w '<p class="muted">No check maps here yet.</p>'; continue }
@@ -645,8 +651,9 @@ function ConvertTo-PostureReportHtml {
             $items = @($t.techniques | ForEach-Object {
                     $x = $_; $st = $stand[[string]$x.status]; $n = @($x.checks).Count
                     $ordered = @($x.checks | Sort-Object { $checkRank[[string]$_.status] }, { $_.id })
-                    $checkLinks = (@($ordered | Select-Object -First 8 | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '" class="qw-chip st-' + (& $h $_.status) + '" title="' + (& $h "$($_.title): $($statusLabel[[string]$_.status])") + '">' + (& $h $_.id) + '</a>' }) -join ' ') + $(if ($n -gt 8) { ' <span class="muted">+' + ($n - 8) + '</span>' })
-                    '<li class="attack-tech"><span class="status-dot t-' + $st[0] + '" aria-hidden="true">' + $st[1] + '</span><div><a href="' + (& $h $x.url) + '" target="_blank" rel="noopener"><code>' + (& $h $x.id) + '</code> ' + (& $h $x.name) + '</a><p class="hint">' + $st[2] + ': ' + $x.pass + ' of ' + $n + ' check' + $(if ($n -ne 1) { 's' }) + ' done or covered</p><p class="attack-checks">' + $checkLinks + '</p></div></li>'
+                    $chips = @($ordered | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '" class="qw-chip st-' + (& $h $_.status) + '" title="' + (& $h "$($_.title): $($statusLabel[[string]$_.status])") + '">' + (& $h $_.id) + '</a>' })
+                    $checkLinks = '<p class="attack-checks">' + (@($chips | Select-Object -First 8) -join ' ') + '</p>' + $(if ($n -gt 8) { '<details class="attack-more"><summary>' + ($n - 8) + ' more</summary><p class="attack-checks">' + (@($chips | Select-Object -Skip 8) -join ' ') + '</p></details>' })
+                    '<li class="attack-tech"><span class="status-dot t-' + $st[0] + '" aria-hidden="true">' + $st[1] + '</span><div><a href="' + (& $h $x.url) + '" target="_blank" rel="noopener"><code>' + (& $h $x.id) + '</code> ' + (& $h $x.name) + '</a><p class="hint">' + $st[2] + ': ' + $x.pass + ' of ' + $n + ' check' + $(if ($n -ne 1) { 's' }) + ' done or covered</p>' + $checkLinks + '</div></li>'
                 }) -join ''
             $evaluated = [int]$t.counts.covered + [int]$t.counts.accepted + [int]$t.counts.gap
             $standing = "$($t.counts.covered) of $evaluated done or covered" + $(if ([int]$t.counts.gap -gt 0) { ", $($t.counts.gap) with a failing check" } else { '' })

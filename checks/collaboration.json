@@ -317,7 +317,8 @@
         "iso27001": "A.5.2",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An ownerless site or group is upkeep: nobody answers for it. How widely its content is shared is judged by CL-015."
     },
     {
       "id": "CL-008",
@@ -394,7 +395,8 @@
         "iso27001": "A.5.2",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Expiration removes what nobody uses. How widely the rest is shared is judged by CL-015."
     },
     {
       "id": "CL-010",
@@ -752,7 +754,8 @@
         "iso27001": "A.5.11",
         "cmmc": "MP.L2-3.8.9",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "It is about keeping a leaver's files long enough to hand over. No attacker is in it."
     },
     {
       "id": "CL-018",
@@ -846,7 +849,8 @@
         "secureScore": [
           "spo_idle_session_timeout"
         ]
-      }
+      },
+      "noAttack": "What it stops is someone sitting down at a browser left signed in. None of the techniques in checks/attack.json is about that. Stolen sessions are judged by CA-022."
     },
     {
       "id": "CL-020",
@@ -1314,7 +1318,8 @@
         "maester": [
           "MT.1037"
         ]
-      }
+      },
+      "noAttack": "What it stops is someone working on a computer through a shared screen. None of the techniques in checks/attack.json is about remote access software."
     }
   ]
 }

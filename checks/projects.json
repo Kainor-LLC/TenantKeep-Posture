@@ -1,5 +1,5 @@
 {
-  "description": "The catalog's checks grouped into projects, the pieces of work an administrator would plan, and what each project waits on. needs: the other project has to be finished first, or this one causes harm or cannot work. after: recommended order, not a requirement. Every check belongs to exactly one project. The report turns this into a plan for one tenant: the projects with something to fix, in the order they can start.",
+  "description": "The catalog's checks grouped into projects, the pieces of work an administrator would plan, and what each project waits on. needs: the other project has to be finished first, or this one causes harm or cannot work; or a licence (the tokens its checks are gated on, with the name the report shows), a role, a permission or a service the work waits on. checks on an entry: only these wait on it. after: recommended order, not a requirement. Every check belongs to exactly one project. The report turns this into a plan for one tenant: the projects with something to fix, in the order they can start.",
   "projects": [
     {
       "id": "PJ-001",
@@ -10,13 +10,21 @@
         "CA-012",
         "OP-003"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Leaving the accounts out of a policy means having Conditional Access, which comes with it."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-002",
       "name": "MFA for everyone",
-      "what": "Every member has a second factor registered and every sign-in asks for one.",
+      "what": "Every member has a second factor registered and every sign-in asks for one, through security defaults where there is no Conditional Access.",
       "checks": [
         "AU-006",
         "CA-002",
@@ -31,6 +39,13 @@
         {
           "project": "PJ-001",
           "why": "A sign-in policy that misfires locks everyone out, administrators included; the emergency accounts are the way back in."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The sign-in rules are Conditional Access policies, which come with it."
         }
       ],
       "after": []
@@ -38,7 +53,7 @@
     {
       "id": "PJ-003",
       "name": "Block legacy and device-code sign-in",
-      "what": "Old protocols and the device-code flow, which skip the second factor, are turned off.",
+      "what": "Old protocols and the device-code flow, which skip the second factor, are turned off for everyone, with modern authentication on in Exchange.",
       "checks": [
         "CA-001",
         "ID-016",
@@ -52,6 +67,13 @@
         {
           "project": "PJ-001",
           "why": "A sign-in policy that misfires locks everyone out, administrators included; the emergency accounts are the way back in."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Blocking by protocol or sign-in flow is done with Conditional Access, and the sign-in log that shows who still uses them is read with it."
         }
       ],
       "after": []
@@ -59,7 +81,7 @@
     {
       "id": "PJ-004",
       "name": "Phishing-resistant sign-in",
-      "what": "Passkeys and Authenticator with context replace SMS and voice, and administrators sign in with a method that cannot be phished.",
+      "what": "Passkeys and Authenticator with context replace SMS and voice, administrators sign in with a method that cannot be phished, and then everyone does.",
       "checks": [
         "AU-001",
         "AU-002",
@@ -82,6 +104,13 @@
         {
           "project": "PJ-002",
           "why": "People need a second factor registered before the weaker ones are taken away or a stronger one is required."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Requiring a phishing-resistant method is an authentication strength in a Conditional Access policy."
         }
       ],
       "after": []
@@ -89,7 +118,7 @@
     {
       "id": "PJ-005",
       "name": "Risk-based access",
-      "what": "A risky sign-in is challenged and a compromised account is contained.",
+      "what": "A risky sign-in is challenged and a compromised account, or a compromised application, is contained.",
       "checks": [
         "CA-004",
         "ID-015",
@@ -100,7 +129,25 @@
       "needs": [
         {
           "project": "PJ-002",
+          "checks": [
+            "CA-004",
+            "ID-015"
+          ],
           "why": "A risky sign-in is answered with a second factor, which people must already have."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "ID Protection scores users and sign-ins, and the policies on risk read its score."
+        },
+        {
+          "license": [
+            "WorkloadID"
+          ],
+          "name": "Microsoft Entra Workload ID",
+          "why": "Conditional Access and risk detection for applications come with it."
         }
       ],
       "after": []
@@ -108,7 +155,7 @@
     {
       "id": "PJ-006",
       "name": "Least-privilege administration",
-      "what": "Few standing administrators, separate cloud-only admin accounts, roles activated when needed and reviewed.",
+      "what": "Few standing administrators, people and applications alike, separate cloud-only admin accounts, roles activated in PIM when needed and reviewed, the groups behind them protected, and the old PowerShell modules closed.",
       "checks": [
         "ID-001",
         "ID-002",
@@ -139,7 +186,6 @@
         "ID-064",
         "DEV-047",
         "ID-081",
-        "ID-082",
         "ID-083",
         "ID-084",
         "ID-085"
@@ -148,6 +194,43 @@
         {
           "project": "PJ-001",
           "why": "Removing standing roles and adding activation steps is when administrators get locked out; the emergency accounts are the way back in."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Conditional Access for administrators, administrative units and the last sign-in of an account come with it."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Eligible roles, their activation settings and access reviews are Privileged Identity Management and come with it."
+        },
+        {
+          "license": [
+            "P2",
+            "Governance",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra ID P2, Entra ID Governance or the Entra Suite",
+          "why": "PIM's own alerts and notifications, and the list of what was assigned outside it, come with PIM."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "Intune roles and multi-admin approval are settings of Intune."
+        },
+        {
+          "role": "Global Administrator",
+          "checks": [
+            "ID-040"
+          ],
+          "why": "With Microsoft Graph PowerShell the remediation signs in with this role to change the authorization policy."
         }
       ],
       "after": []
@@ -155,7 +238,7 @@
     {
       "id": "PJ-007",
       "name": "Conditional Access upkeep",
-      "what": "No policy left in report-only or disabled, exclusions kept small, names that say what a policy does.",
+      "what": "No policy left in report-only or disabled, exclusions kept small and covered by another policy, the groups policies use protected, device registration asked for MFA, names that say what a policy does.",
       "checks": [
         "CA-006",
         "CA-007",
@@ -172,13 +255,40 @@
         "CA-036",
         "CA-039"
       ],
-      "needs": [],
-      "after": []
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The policies are Conditional Access, which comes with it."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Policies on user risk and sign-in risk come with it."
+        }
+      ],
+      "after": [
+        {
+          "project": "PJ-001",
+          "checks": [
+            "CA-006",
+            "CA-011",
+            "CA-014",
+            "CA-034",
+            "CA-036"
+          ],
+          "why": "A sign-in policy that misfires locks everyone out, administrators included; the emergency accounts are the way back in."
+        }
+      ]
     },
     {
       "id": "PJ-008",
       "name": "Apps and consent",
-      "what": "People cannot grant apps access on their own, a workflow takes their requests, and app credentials and owners are kept current.",
+      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator, and app credentials, owners, redirect addresses and assignments are kept current.",
       "checks": [
         "ID-008",
         "ID-009",
@@ -209,13 +319,29 @@
         "ID-086",
         "GV-018"
       ],
-      "needs": [],
-      "after": []
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Application Proxy, and the record of which permissions an application uses, come with it."
+        }
+      ],
+      "after": [
+        {
+          "project": "PJ-002",
+          "checks": [
+            "ID-070"
+          ],
+          "why": "The owners of applications register their second factor with everyone else."
+        }
+      ]
     },
     {
       "id": "PJ-009",
       "name": "Guests and external access",
-      "what": "Who can invite guests, what guests can see, and reviews that remove the ones no longer needed.",
+      "what": "Who can invite guests, what guests can see, what they can ask for and for how long, a sponsor for each, and reviews that remove the ones no longer needed.",
       "checks": [
         "ID-012",
         "ID-013",
@@ -234,7 +360,38 @@
         "GV-020",
         "GV-022"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The last sign-in of a guest is recorded with it."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Access reviews and access packages come with it."
+        },
+        {
+          "license": [
+            "P2",
+            "Governance",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra ID P2, Entra ID Governance or the Entra Suite",
+          "why": "Access packages and their policies come with any of these."
+        },
+        {
+          "role": "Global Administrator",
+          "checks": [
+            "ID-033"
+          ],
+          "why": "With Microsoft Graph PowerShell the remediation signs in with this role to change the authorization policy."
+        }
+      ],
       "after": []
     },
     {
@@ -255,6 +412,20 @@
         {
           "project": "PJ-002",
           "why": "A password that never expires is only safe once every sign-in also asks for a second factor."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Your own banned words, and the same list on domain controllers, come with it."
+        },
+        {
+          "role": "Global Administrator",
+          "checks": [
+            "ID-034"
+          ],
+          "why": "With Microsoft Graph PowerShell the remediation signs in with this role to change the authorization policy."
         }
       ],
       "after": []
@@ -262,7 +433,7 @@
     {
       "id": "PJ-011",
       "name": "Joiners, movers and leavers",
-      "what": "Accounts created from HR, access removed when people leave, inactive accounts found.",
+      "what": "Accounts created from HR, access removed when people leave, their other accounts included, access packages that work and end, and inactive accounts and computers found.",
       "checks": [
         "GV-001",
         "GV-005",
@@ -273,15 +444,48 @@
         "GV-015",
         "GV-016",
         "GV-017",
-        "GV-021"
+        "GV-021",
+        "ID-082"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The last sign-in of an account and provisioning from HR come with it."
+        },
+        {
+          "license": [
+            "P2",
+            "Governance",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra ID P2, Entra ID Governance or the Entra Suite",
+          "why": "Access packages, catalogs and their approvals come with any of these."
+        },
+        {
+          "license": [
+            "Governance",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra ID Governance or the Entra Suite",
+          "why": "Lifecycle workflows come with either of these."
+        },
+        {
+          "license": [
+            "MDI"
+          ],
+          "name": "Microsoft Defender for Identity",
+          "why": "It links a person's accounts, which is how one left enabled after the main account was disabled is found."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-012",
       "name": "Audit logs and monitoring",
-      "what": "Sign-in, audit and activity logs kept and sent somewhere that is watched.",
+      "what": "Sign-in, audit, activity and Intune logs kept and sent somewhere that is watched, with the built-in alerts on.",
       "checks": [
         "ID-014",
         "ID-073",
@@ -295,13 +499,36 @@
         "PV-020",
         "DEV-048"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The sign-in and audit log categories can be sent on with it."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "The audit logs are those of Intune."
+        },
+        {
+          "service": "An Azure subscription",
+          "checks": [
+            "DEV-048",
+            "ID-073"
+          ],
+          "why": "The logs are sent to a workspace, a storage account or an event hub, which live in one."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-013",
       "name": "Backup and recovery",
-      "what": "A decision on backup, backups that cannot be deleted quietly, and a way to bring back what was removed.",
+      "what": "A decision on backup, backups that cannot be deleted quietly, and a way to bring back what was removed, a mailbox that lost its licence included.",
       "checks": [
         "OP-002",
         "OP-008",
@@ -310,13 +537,21 @@
         "HY-023",
         "EM-043"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "service": "Microsoft 365 Backup",
+          "checks": [
+            "OP-008"
+          ],
+          "why": "It is billed by use through an Azure subscription that is connected to it."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-014",
       "name": "Operations upkeep",
-      "what": "Expiry dates, Microsoft's announcements and health alerts each have an owner.",
+      "what": "Expiry dates, connections, Microsoft's announcements, sensors and health alerts each have an owner.",
       "checks": [
         "OP-004",
         "OP-005",
@@ -332,13 +567,35 @@
         "HY-036",
         "DEV-038"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Entra Connect Health comes with it."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "The certificates, tokens and connections are those of Intune."
+        },
+        {
+          "license": [
+            "MDI"
+          ],
+          "name": "Microsoft Defender for Identity",
+          "why": "The sensors and their health issues are those of Defender for Identity."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-015",
       "name": "Bring devices under management",
-      "what": "Every work device enrolled in Intune, the old management paths retired, stale records cleaned up.",
+      "what": "Every work device enrolled in Intune, automatically where it can be, only the right people joining devices, the old management paths retired, stale records cleaned up.",
       "checks": [
         "DEV-002",
         "DEV-003",
@@ -360,13 +617,35 @@
         "DEV-044",
         "DEV-046"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Automatic enrolment of a computer that joins Entra comes with it."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "Enrolment, cleanup rules and Autopilot profiles are settings of Intune."
+        },
+        {
+          "role": "Global Administrator",
+          "checks": [
+            "DEV-046"
+          ],
+          "why": "The MDM user scope is set with this role, as the remediation says."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-016",
       "name": "Device compliance",
-      "what": "Every device is judged by a compliance policy, and one without a policy counts as noncompliant.",
+      "what": "Every device is judged by a compliance policy for its platform, and one without a policy counts as noncompliant.",
       "checks": [
         "DEV-001",
         "DEV-010",
@@ -382,6 +661,13 @@
         {
           "project": "PJ-015",
           "why": "A device has to be enrolled before a compliance policy can judge it."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "Compliance and endpoint security policies are settings of Intune."
         }
       ],
       "after": []
@@ -389,7 +675,7 @@
     {
       "id": "PJ-017",
       "name": "Require compliant devices",
-      "what": "Company data opens only on a device the organisation manages and judges healthy, with sessions bound to that device.",
+      "what": "Company data opens only on a device the organisation manages and judges healthy, with sessions bound to that device and watched in the browser.",
       "checks": [
         "CA-005",
         "CA-010",
@@ -404,16 +690,58 @@
       "needs": [
         {
           "project": "PJ-016",
+          "checks": [
+            "CA-005",
+            "CA-010",
+            "CA-022",
+            "CA-023",
+            "CA-035",
+            "CA-037"
+          ],
           "why": "Requiring a compliant device blocks everyone whose device has not been judged yet."
         },
         {
           "project": "PJ-001",
           "why": "A sign-in policy that misfires locks everyone out, administrators included; the emergency accounts are the way back in."
+        },
+        {
+          "project": "PJ-023",
+          "checks": [
+            "CA-029"
+          ],
+          "why": "A policy that asks for a protected app shuts phones out until app protection is assigned."
+        },
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The sign-in rules are Conditional Access policies, which come with it."
+        },
+        {
+          "license": [
+            "P1",
+            "Intune"
+          ],
+          "name": "Microsoft Entra ID P1 or Microsoft Intune Plan 1",
+          "why": "The check is judged with either. The policy itself is Conditional Access, which comes with P1, and whether a device is compliant is for Intune to say."
+        },
+        {
+          "license": [
+            "MDCA"
+          ],
+          "name": "Microsoft Defender for Cloud Apps",
+          "why": "Session control in the browser is done by Defender for Cloud Apps."
         }
       ],
       "after": [
         {
           "project": "PJ-020",
+          "checks": [
+            "CA-005",
+            "CA-035",
+            "CA-037"
+          ],
           "why": "Compliance should already know when Defender rates a device at risk before access depends on it."
         }
       ]
@@ -433,6 +761,13 @@
         {
           "project": "PJ-015",
           "why": "A policy reaches a device only once the device is enrolled and managed."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "BitLocker and FileVault policies reach computers through Intune."
         }
       ],
       "after": []
@@ -440,7 +775,7 @@
     {
       "id": "PJ-019",
       "name": "Device hardening",
-      "what": "Security baselines, firewall, SmartScreen, macro blocking, application control, update deadlines and a managed local administrator password.",
+      "what": "Security baselines, firewall, SmartScreen, macro blocking, application and device control, Wi-Fi by certificate, update deadlines, few local administrators and a managed local administrator password.",
       "checks": [
         "EP-001",
         "EP-003",
@@ -470,14 +805,37 @@
         {
           "project": "PJ-015",
           "why": "A policy reaches a device only once the device is enrolled and managed."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "The profiles and policies reach devices through Intune."
+        },
+        {
+          "license": [
+            "Intune",
+            "IntuneSuite"
+          ],
+          "name": "Intune Endpoint Privilege Management, from the Intune Suite or a plan that includes it",
+          "why": "Elevation settings and rules are part of Endpoint Privilege Management."
         }
       ],
-      "after": []
+      "after": [
+        {
+          "project": "PJ-006",
+          "checks": [
+            "DEV-042"
+          ],
+          "why": "Support staff need the narrower local administrator role before Global Administrators lose it on computers."
+        }
+      ]
     },
     {
       "id": "PJ-020",
       "name": "Defender for Endpoint",
-      "what": "Every device onboarded with antivirus, tamper protection and network protection on, device risk fed into compliance, and open vulnerabilities, incidents and alerts worked.",
+      "what": "Every device onboarded, those found on the network included, with antivirus, tamper protection and network protection on, device risk fed into compliance, and open vulnerabilities closed, first on devices reached from the internet.",
       "checks": [
         "EP-005",
         "EP-006",
@@ -487,9 +845,6 @@
         "EP-021",
         "EP-023",
         "EP-024",
-        "EP-025",
-        "EP-037",
-        "EP-038",
         "DEV-012",
         "DEV-015",
         "EP-026",
@@ -501,20 +856,44 @@
         "EP-035",
         "DEV-037",
         "EP-041",
-        "EP-042",
-        "EP-043",
         "EP-049",
-        "EP-052",
-        "EP-053",
-        "EP-054",
-        "EP-055",
-        "EP-056",
-        "EP-057"
+        "EP-055"
       ],
       "needs": [
         {
           "project": "PJ-015",
           "why": "A policy reaches a device only once the device is enrolled and managed."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "The antivirus policies reach devices through Intune."
+        },
+        {
+          "license": [
+            "MDE1",
+            "MDE2",
+            "MDEBusiness"
+          ],
+          "name": "Microsoft Defender for Endpoint (Plan 1 or 2) or Defender for Business",
+          "why": "Onboarding, the connector to Intune and the protection settings are those of Defender for Endpoint."
+        },
+        {
+          "license": [
+            "MDE2",
+            "MDEBusiness"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2 or Defender for Business",
+          "why": "Device discovery comes with either of these."
+        },
+        {
+          "license": [
+            "MDE2"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2",
+          "why": "Vulnerability management and what each device really enforces are read with Plan 2."
         }
       ],
       "after": []
@@ -532,6 +911,22 @@
         {
           "project": "PJ-020",
           "why": "The rules run inside Defender Antivirus, which has to be the active antivirus first."
+        },
+        {
+          "license": [
+            "MDE1",
+            "MDE2",
+            "MDEBusiness"
+          ],
+          "name": "Microsoft Defender for Endpoint (Plan 1 or 2) or Defender for Business",
+          "why": "The rules are part of Defender for Endpoint and Defender for Business."
+        },
+        {
+          "license": [
+            "MDE2"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2",
+          "why": "Which devices really enforce each rule is read with Plan 2."
         }
       ],
       "after": []
@@ -552,6 +947,13 @@
         {
           "project": "PJ-015",
           "why": "A policy reaches a device only once the device is enrolled and managed."
+        },
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "The sign-in settings reach computers and phones through Intune."
         }
       ],
       "after": [
@@ -564,7 +966,7 @@
     {
       "id": "PJ-023",
       "name": "Work apps on phones",
-      "what": "App protection for work apps on phones, with jailbroken and rooted devices blocked.",
+      "what": "App protection for work apps on phones, checked again often, with jailbroken and rooted devices and disabled accounts blocked.",
       "checks": [
         "EP-018",
         "EP-046",
@@ -573,7 +975,15 @@
         "EP-040",
         "EP-051"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "App protection and compliance policies are settings of Intune."
+        }
+      ],
       "after": []
     },
     {
@@ -593,7 +1003,7 @@
     {
       "id": "PJ-025",
       "name": "Mail filtering",
-      "what": "The preset policies for everyone, impersonation protection, Safe Links and Safe Attachments, and a phishing drill.",
+      "what": "The preset policies for everyone, impersonation protection for people and partners, Safe Links and Safe Attachments in mail and Teams, and a phishing drill.",
       "checks": [
         "EM-001",
         "EM-002",
@@ -618,7 +1028,23 @@
         "EM-048",
         "EM-049"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "MDO1",
+            "MDO2"
+          ],
+          "name": "Microsoft Defender for Office 365 (Plan 1 or 2)",
+          "why": "Safe Links, Safe Attachments, impersonation protection and Teams protection come with it."
+        },
+        {
+          "license": [
+            "MDO2"
+          ],
+          "name": "Microsoft Defender for Office 365 Plan 2",
+          "why": "Attack simulation training comes with Plan 2."
+        }
+      ],
       "after": [
         {
           "project": "PJ-024",
@@ -629,7 +1055,7 @@
     {
       "id": "PJ-026",
       "name": "Mail flow and mailbox access",
-      "what": "No quiet forwarding, no allow lists that skip filtering, connectors and direct sending closed to strangers.",
+      "what": "No quiet forwarding, no allow lists that skip filtering, no add-ins people install themselves, connectors and direct sending closed to strangers.",
       "checks": [
         "EM-008",
         "EM-040",
@@ -650,7 +1076,16 @@
         "EM-046",
         "EM-047"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "MDO1",
+            "MDO2"
+          ],
+          "name": "Microsoft Defender for Office 365 (Plan 1 or 2)",
+          "why": "Safe Attachments and Safe Links, which a rule must not skip, come with it."
+        }
+      ],
       "after": [
         {
           "project": "PJ-024",
@@ -678,13 +1113,21 @@
         "CL-025",
         "CL-026"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Signing out idle browser sessions on unmanaged devices is enforced with Conditional Access."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-028",
       "name": "Teams external access and apps",
-      "what": "Who outside can reach your people in Teams, who waits in the lobby, and which apps are allowed.",
+      "what": "Who outside can reach your people in Teams, who waits in the lobby, who can take control of a screen, and which apps are allowed.",
       "checks": [
         "CL-010",
         "CL-011",
@@ -715,13 +1158,36 @@
         "ID-031",
         "ID-032"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Group expiry, and limiting who creates groups, come with it."
+        },
+        {
+          "license": [
+            "SAM"
+          ],
+          "name": "SharePoint Advanced Management",
+          "why": "Restricted access control comes with it."
+        },
+        {
+          "license": [
+            "SAM",
+            "Copilot"
+          ],
+          "name": "SharePoint Advanced Management or Microsoft 365 Copilot",
+          "why": "The sharing report that lists the exposed sites comes with either of these."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-030",
       "name": "Sensitivity labels",
-      "what": "Labels defined and published to everyone, applied to sites and Teams, and applied automatically where the content is clear.",
+      "what": "Labels defined and published to everyone, asked for and set by default, working in SharePoint, OneDrive and PDF files, applied to sites and Teams, and applied automatically where the content is clear.",
       "checks": [
         "PV-002",
         "PV-003",
@@ -737,13 +1203,32 @@
         "PV-022",
         "PV-023"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "E3",
+            "E5",
+            "BusinessPremium",
+            "Purview"
+          ],
+          "name": "An E3, E5 or Business Premium plan, or premium Purview Information Protection",
+          "why": "Defining and publishing sensitivity labels comes with any of these."
+        },
+        {
+          "license": [
+            "E5",
+            "Purview"
+          ],
+          "name": "An E5 plan or premium Purview Information Protection",
+          "why": "Labels applied automatically, or by default in a library, come with either of these."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-031",
       "name": "Data loss prevention and retention",
-      "what": "Policies that stop sensitive content leaving, keep what must be kept, and flag risky handling.",
+      "what": "Policies that stop sensitive content leaving, in the browser and by the risk of the person too, keep what must be kept, and flag risky handling, in Copilot prompts included.",
       "checks": [
         "PV-005",
         "PV-006",
@@ -760,9 +1245,51 @@
         {
           "project": "PJ-030",
           "why": "The policies act on labels, so the labels have to be published first."
+        },
+        {
+          "license": [
+            "E3",
+            "E5",
+            "BusinessPremium",
+            "Purview"
+          ],
+          "name": "An E3, E5 or Business Premium plan, or premium Purview Information Protection",
+          "why": "Data loss prevention and retention policies come with any of these."
+        },
+        {
+          "license": [
+            "E5",
+            "Purview"
+          ],
+          "name": "An E5 plan or premium Purview Information Protection",
+          "why": "Insider risk policies, and data loss prevention in the browser, come with the E5 level of Purview."
+        },
+        {
+          "license": [
+            "E5",
+            "InsiderRisk"
+          ],
+          "name": "An E5 plan or Purview Insider Risk Management",
+          "why": "Adaptive Protection is part of Insider Risk Management."
+        },
+        {
+          "license": [
+            "E5",
+            "CommsCompliance"
+          ],
+          "name": "An E5 plan or Purview Communication Compliance",
+          "why": "The policy that reviews Copilot prompts is one of communication compliance."
         }
       ],
-      "after": []
+      "after": [
+        {
+          "project": "PJ-015",
+          "checks": [
+            "PV-027"
+          ],
+          "why": "The settings that bring the policy into Edge reach managed Windows devices."
+        }
+      ]
     },
     {
       "id": "PJ-032",
@@ -794,6 +1321,53 @@
         {
           "project": "PJ-030",
           "why": "Labels are what keep Copilot from carrying protected content into new documents."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Access reviews and access packages come with it."
+        },
+        {
+          "license": [
+            "SAM"
+          ],
+          "name": "SharePoint Advanced Management",
+          "why": "The oversharing reports, access reviews for sites and restricted access control come with it."
+        },
+        {
+          "license": [
+            "Copilot"
+          ],
+          "name": "Microsoft 365 Copilot",
+          "why": "Copilot's own settings exist only where it is licensed."
+        },
+        {
+          "license": [
+            "E5",
+            "Copilot"
+          ],
+          "name": "An E5 plan or Microsoft 365 Copilot",
+          "why": "Data security posture management for AI is opened with either of these."
+        },
+        {
+          "license": [
+            "E3",
+            "E5",
+            "BusinessPremium",
+            "Purview"
+          ],
+          "name": "An E3, E5 or Business Premium plan, or premium Purview Information Protection",
+          "why": "Label inheritance is tested with labels, which come with any of these."
+        },
+        {
+          "license": [
+            "E5",
+            "Purview"
+          ],
+          "name": "An E5 plan or premium Purview Information Protection",
+          "why": "The Copilot location of data loss prevention comes with the E5 level of Purview."
         }
       ],
       "after": [
@@ -825,7 +1399,7 @@
     {
       "id": "PJ-034",
       "name": "Active Directory: Kerberos and credentials",
-      "what": "Keys rotated, no unconstrained delegation, no roastable accounts, no certificate templates or policies that hand out credentials.",
+      "what": "Keys rotated, Seamless SSO off, no unconstrained delegation, no roastable accounts, no certificate templates or policies that hand out credentials.",
       "checks": [
         "HY-014",
         "HY-017",
@@ -844,7 +1418,7 @@
     {
       "id": "PJ-035",
       "name": "Active Directory: platform and sync",
-      "what": "Supported domain controllers and functional levels, password hash sync, and cloud access managed in Entra.",
+      "what": "Supported domain controllers and functional levels with SMB closed to old clients, a sync that signs in as an application, password hash sync, and cloud access managed in Entra.",
       "checks": [
         "HY-001",
         "HY-002",
@@ -865,7 +1439,7 @@
     {
       "id": "PJ-036",
       "name": "Azure foundations",
-      "what": "Management groups, policy and tags on every subscription, a security contact, and a budget with an alert.",
+      "what": "Management groups only the right people create, policy and tags on every subscription, a security contact, and a budget with an alert.",
       "checks": [
         "AZ-001",
         "AZ-002",
@@ -878,7 +1452,15 @@
         "AZ-029",
         "AZ-054"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "role": "Hierarchy Settings Administrator",
+          "checks": [
+            "AZ-054"
+          ],
+          "why": "The setting on the root management group takes write access to the hierarchy settings, which this role has."
+        }
+      ],
       "after": []
     },
     {
@@ -896,13 +1478,21 @@
         "AZ-018",
         "AZ-030"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Making a role at the top eligible rather than standing is done in PIM."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-038",
       "name": "Azure workloads and Defender for Cloud",
-      "what": "Defender for Cloud on, and key vaults, storage, databases and network ports closed to the internet.",
+      "what": "Defender for Cloud on, AI services included, and key vaults, storage, databases and network ports closed to the internet behind firewalls that block and keep their logs.",
       "checks": [
         "AZ-003",
         "AZ-004",
@@ -925,7 +1515,31 @@
         "AZ-055",
         "AZ-038"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "service": "Defender CSPM plan",
+          "checks": [
+            "AZ-051"
+          ],
+          "why": "It is turned on and billed for each subscription."
+        },
+        {
+          "service": "Defender for Cloud plans",
+          "checks": [
+            "AZ-003",
+            "AZ-052"
+          ],
+          "why": "Each plan is turned on and billed for each subscription, for the resource types it protects."
+        },
+        {
+          "service": "Azure Front Door Premium",
+          "checks": [
+            "AZ-035",
+            "AZ-036"
+          ],
+          "why": "The managed rule sets and bot protection are part of the Premium tier."
+        }
+      ],
       "after": [
         {
           "project": "PJ-036",
@@ -936,7 +1550,7 @@
     {
       "id": "PJ-039",
       "name": "Network access",
-      "what": "Microsoft, internet and private app traffic through Global Secure Access, with the real source address kept for Conditional Access.",
+      "what": "Microsoft, internet and private app traffic through Global Secure Access, each private application narrow and well guarded, with the real source address kept for Conditional Access.",
       "checks": [
         "NET-001",
         "NET-002",
@@ -969,8 +1583,60 @@
         "NET-029",
         "NET-030"
       ],
-      "needs": [],
-      "after": []
+      "needs": [
+        {
+          "project": "PJ-001",
+          "checks": [
+            "NET-006",
+            "NET-018",
+            "NET-021",
+            "NET-025",
+            "NET-030"
+          ],
+          "why": "A sign-in policy that misfires locks everyone out, administrators included; the emergency accounts are the way back in."
+        },
+        {
+          "project": "PJ-004",
+          "checks": [
+            "NET-030"
+          ],
+          "why": "People need a phishing-resistant method before a policy for Remote Desktop asks for one."
+        },
+        {
+          "license": [
+            "InternetAccess",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra Internet Access or the Entra Suite",
+          "why": "Forwarding and filtering internet traffic come with either of these."
+        },
+        {
+          "license": [
+            "PrivateAccess",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra Private Access or the Entra Suite",
+          "why": "Publishing private applications comes with either of these."
+        },
+        {
+          "license": [
+            "InternetAccess",
+            "PrivateAccess",
+            "EntraSuite"
+          ],
+          "name": "Microsoft Entra Internet Access, Private Access or the Entra Suite",
+          "why": "Global Secure Access, which both use, comes with any of these."
+        }
+      ],
+      "after": [
+        {
+          "project": "PJ-016",
+          "checks": [
+            "NET-025"
+          ],
+          "why": "A policy that asks for a managed device refuses devices nobody has judged yet."
+        }
+      ]
     },
     {
       "id": "PJ-040",
@@ -985,13 +1651,21 @@
         "UX-012",
         "UX-013"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Company branding and sign-in frequency come with it."
+        }
+      ],
       "after": []
     },
     {
       "id": "PJ-041",
       "name": "Smoother devices",
-      "what": "New computers that set themselves up, OneDrive that signs in by itself, and update restarts with notice.",
+      "what": "New computers that set themselves up, OneDrive that signs in by itself, a Company Portal that says how to reach IT, and update restarts with notice.",
       "checks": [
         "UX-001",
         "UX-002",
@@ -1001,7 +1675,15 @@
         "UX-017",
         "UX-025"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "Intune"
+          ],
+          "name": "Microsoft Intune Plan 1",
+          "why": "These settings reach devices through Intune."
+        }
+      ],
       "after": [
         {
           "project": "PJ-015",
@@ -1012,7 +1694,7 @@
     {
       "id": "PJ-042",
       "name": "Directory and mail tidy",
-      "what": "Names, titles and licences kept in order, and Outlook telling people when mail comes from outside.",
+      "what": "Names, titles and licences kept in order, mail sent from your own domain, and Outlook telling people when mail comes from outside.",
       "checks": [
         "UX-010",
         "UX-019",
@@ -1022,7 +1704,24 @@
         "UX-024",
         "EM-044"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "Assigning licences through groups comes with it."
+        },
+        {
+          "license": [
+            "E3",
+            "E5",
+            "BusinessPremium"
+          ],
+          "name": "An E3, E5 or Business Premium plan",
+          "why": "Archives that grow on their own come with the mailbox plans in these."
+        }
+      ],
       "after": []
     },
     {
@@ -1046,7 +1745,16 @@
         "PP-006",
         "PP-007"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "role": "Power Platform Administrator",
+          "checks": [
+            "PP-006",
+            "PP-007"
+          ],
+          "why": "The tenant settings are changed with this role, as the remediation says."
+        }
+      ],
       "after": [
         {
           "project": "PJ-030",
@@ -1057,7 +1765,7 @@
     {
       "id": "PJ-044",
       "name": "Microsoft Sentinel that detects and responds",
-      "what": "Whether each Sentinel workspace has rules that detect, automation that responds, the history an investigation needs, and a watch on its own health.",
+      "what": "Sentinel on where logs are kept, and whether each workspace has rules that detect, automation that responds, the sources and history an investigation needs, and a watch on its own health.",
       "checks": [
         "AZ-039",
         "AZ-040",
@@ -1079,6 +1787,37 @@
         {
           "project": "PJ-012",
           "why": "Rules, analytics and retention only matter for logs that arrive, so the sources are connected first."
+        },
+        {
+          "project": "PJ-030",
+          "checks": [
+            "AZ-059"
+          ],
+          "why": "Label activity reaches Sentinel only once labels are published and used."
+        },
+        {
+          "license": [
+            "E3",
+            "E5",
+            "BusinessPremium",
+            "Purview"
+          ],
+          "name": "An E3, E5 or Business Premium plan, or premium Purview Information Protection",
+          "why": "Label activity exists only where labels are in use, and labels come with any of these."
+        },
+        {
+          "service": "Microsoft Sentinel",
+          "checks": [
+            "AZ-057"
+          ],
+          "why": "It is turned on for a Log Analytics workspace and billed by the data it takes in."
+        },
+        {
+          "permission": "Permission for Sentinel's automation account to run the playbook",
+          "checks": [
+            "AZ-041"
+          ],
+          "why": "An automation rule cannot start a playbook the account may not run."
         }
       ],
       "after": []
@@ -1101,11 +1840,138 @@
         "CA-030",
         "CA-031"
       ],
-      "needs": [],
+      "needs": [
+        {
+          "license": [
+            "P1"
+          ],
+          "name": "Microsoft Entra ID P1",
+          "why": "The sign-in rules are Conditional Access policies, which come with it."
+        },
+        {
+          "license": [
+            "P2"
+          ],
+          "name": "Microsoft Entra ID P2",
+          "why": "Policies on the risk of an agent come with it."
+        }
+      ],
       "after": [
         {
           "project": "PJ-008",
           "why": "An agent is an application with an identity of its own, so the habits for application owners and credentials come first."
+        }
+      ]
+    },
+    {
+      "id": "PJ-046",
+      "name": "Privileged accounts on their own devices",
+      "what": "The critical assets named, and the accounts that control them used only on privileged access workstations with Credential Guard and a TPM.",
+      "checks": [
+        "EP-043",
+        "EP-042",
+        "EP-056",
+        "EP-057"
+      ],
+      "needs": [
+        {
+          "project": "PJ-020",
+          "checks": [
+            "EP-042",
+            "EP-056",
+            "EP-057"
+          ],
+          "why": "Which devices hold critical credentials is known only for devices that are onboarded."
+        },
+        {
+          "license": [
+            "MDE2"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2",
+          "why": "Which devices hold critical credentials is known from exposure management, with Plan 2."
+        },
+        {
+          "license": [
+            "MDE2",
+            "MDI"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2 or Defender for Identity",
+          "why": "Critical assets are classified from what either of these sees."
+        }
+      ],
+      "after": [
+        {
+          "project": "PJ-006",
+          "why": "Fewer standing administrators means fewer accounts that need a device of their own."
+        }
+      ]
+    },
+    {
+      "id": "PJ-047",
+      "name": "Incidents and alerts worked",
+      "what": "Every Defender incident and high alert, on devices, accounts and mail, has an owner, a decision and an end.",
+      "checks": [
+        "EP-025",
+        "EP-037",
+        "EP-038",
+        "EP-052",
+        "EP-053",
+        "EP-054"
+      ],
+      "needs": [
+        {
+          "license": [
+            "MDE2",
+            "MDEBusiness"
+          ],
+          "name": "Microsoft Defender for Endpoint Plan 2 or Defender for Business",
+          "why": "Automated investigation comes with either of these."
+        },
+        {
+          "license": [
+            "E5",
+            "MDE2"
+          ],
+          "name": "An E5 plan or Microsoft Defender for Endpoint Plan 2",
+          "why": "Incidents are kept and assigned in the Defender portal, with either of these."
+        },
+        {
+          "license": [
+            "MDE1",
+            "MDE2",
+            "MDEBusiness",
+            "MDO1",
+            "MDO2",
+            "MDI",
+            "MDCA"
+          ],
+          "name": "Any Defender product: for Endpoint, Business, Office 365, Identity or Cloud Apps",
+          "why": "The alerts come from whichever of these you have."
+        },
+        {
+          "license": [
+            "MDI"
+          ],
+          "name": "Microsoft Defender for Identity",
+          "why": "The alerts on accounts come from Defender for Identity."
+        },
+        {
+          "license": [
+            "MDO2"
+          ],
+          "name": "Microsoft Defender for Office 365 Plan 2",
+          "why": "Mail incidents and their automated investigation come with Plan 2."
+        }
+      ],
+      "after": [
+        {
+          "project": "PJ-020",
+          "checks": [
+            "EP-025",
+            "EP-037",
+            "EP-038"
+          ],
+          "why": "Alerts from devices come once the devices are onboarded."
         }
       ]
     }

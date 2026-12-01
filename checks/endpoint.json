@@ -38,7 +38,8 @@
         "iso27001": "A.8.9",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A baseline holds several hundred settings, and what is open depends on which of them nothing else sets. The techniques are on the checks of single settings, such as EP-008 and EP-010."
     },
     {
       "id": "EP-002",
@@ -89,7 +90,8 @@
         "zeroTrust": [
           "24550"
         ]
-      }
+      },
+      "noAttack": "The risk is a lost laptop read by whoever holds it, or a disk nobody can recover. None of the techniques in checks/attack.json is about a stolen disk."
     },
     {
       "id": "EP-003",
@@ -637,7 +639,8 @@
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "It makes a sign-in with Windows Hello reach on-premises resources. Without it people use another method, and nothing is opened by that."
     },
     {
       "id": "EP-014",
@@ -739,7 +742,8 @@
         "zeroTrust": [
           "24569"
         ]
-      }
+      },
+      "noAttack": "The risk is a lost Mac read by whoever holds it, or a disk nobody can recover. None of the techniques in checks/attack.json is about a stolen disk."
     },
     {
       "id": "EP-016",
@@ -889,7 +893,8 @@
         "zeroTrust": [
           "24548"
         ]
-      }
+      },
+      "noAttack": "What it stops happens on the phone itself: a jailbroken system, or another app reading the work data. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     },
     {
       "id": "EP-019",
@@ -939,7 +944,8 @@
           "scid_20000",
           "scid_2000"
         ]
-      }
+      },
+      "noAttack": "A device without Defender reports nothing of any technique, so no few of them describe the gap better than the rest. Sensors that stop are EP-020."
     },
     {
       "id": "EP-020",
@@ -1228,7 +1234,8 @@
         "iso27001": "A.5.26",
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An incident can be about any technique. The check looks at how the team works its queue."
     },
     {
       "id": "EP-026",
@@ -1834,7 +1841,8 @@
         "zeroTrust": [
           "41062"
         ]
-      }
+      },
+      "noAttack": "A stuck investigation can be about any technique. The check looks at how approvals and failures are followed up."
     },
     {
       "id": "EP-038",
@@ -1885,7 +1893,8 @@
         "zeroTrust": [
           "41121"
         ]
-      }
+      },
+      "noAttack": "An alert can be about any technique. The check looks at how quickly the team triages."
     },
     {
       "id": "EP-039",
@@ -1984,7 +1993,8 @@
         "zeroTrust": [
           "51019"
         ]
-      }
+      },
+      "noAttack": "What it stops is someone holding an unlocked phone. None of the techniques in checks/attack.json is about that."
     },
     {
       "id": "EP-041",
@@ -2123,7 +2133,8 @@
         "maester": [
           "MT.1085"
         ]
-      }
+      },
+      "noAttack": "A classification sets the order in which alerts are worked. It neither stops nor detects a technique."
     },
     {
       "id": "EP-046",
@@ -2168,7 +2179,8 @@
         "zeroTrust": [
           "24549"
         ]
-      }
+      },
+      "noAttack": "What it stops happens on the phone itself: a rooted system, or another app reading the work data. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     },
     {
       "id": "EP-047",
@@ -2272,7 +2284,8 @@
         "zeroTrust": [
           "41051"
         ]
-      }
+      },
+      "noAttack": "What it stops is files leaving on, and malware arriving on, a removable drive. None of the techniques in checks/attack.json is about removable media."
     },
     {
       "id": "EP-049",
@@ -2427,7 +2440,8 @@
         "zeroTrust": [
           "51014"
         ]
-      }
+      },
+      "noAttack": "What it stops happens on the phone itself, where the wall between apps is gone. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     },
     {
       "id": "EP-052",
@@ -2522,7 +2536,8 @@
         "zeroTrust": [
           "41022"
         ]
-      }
+      },
+      "noAttack": "The share of alerts classified describes how the team works its queue. The techniques Defender for Identity detects are on HY-036."
     },
     {
       "id": "EP-054",
@@ -2610,7 +2625,8 @@
         "iso27001": "A.8.1",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A device without Defender reports nothing of any technique, so no few of them describe the gap better than the rest. Sensors that stop are EP-020."
     },
     {
       "id": "EP-056",

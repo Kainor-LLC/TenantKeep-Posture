@@ -104,6 +104,26 @@ Describe 'Shipped check catalog' {
         }
     }
 
+    It 'says of every check which ATT&CK techniques it helps stop or detect, or in plain English why it names none' {
+        InModuleScope TenantKeep.Posture {
+            $c = Import-PostureCheckCatalog
+            $neither = @($c.checks | Where-Object { -not ($_.Contains('attack') -and @($_.attack).Count) -and -not $_.Contains('noAttack') } | ForEach-Object { $_.id })
+            $neither | Should -BeNullOrEmpty -Because 'a check added without a mapping carries noAttack, the reason in a sentence (checks/README.md)'
+            @($c.checks | Where-Object { $_.Contains('attack') -and $_.Contains('noAttack') } | ForEach-Object { $_.id }) | Should -BeNullOrEmpty
+            foreach ($check in @($c.checks | Where-Object { $_.Contains('noAttack') })) {
+                $reason = [string]$check.noAttack
+                $reason | Should -Match '^[A-Z].{30,}\.$' -Because "$($check.id) gives its reason as a sentence"
+                $reason | Should -Not -Match ([char]0x2014)
+                foreach ($m in [regex]::Matches($reason, '\b[A-Z]{2,3}-\d{3}\b')) {
+                    $other = @($c.checks | Where-Object id -EQ $m.Value)
+                    $other.Count | Should -Be 1 -Because "$($check.id) points at $($m.Value)"
+                    $other[0].Contains('attack') | Should -BeTrue -Because "$($check.id) says $($m.Value) holds the mapping"
+                }
+                foreach ($m in [regex]::Matches($reason, '\bT\d{4}(\.\d{3})?\b')) { $c.attack.techniques.Keys | Should -Contain $m.Value -Because "$($check.id) names only techniques checks/attack.json has" }
+            }
+        }
+    }
+
     It 'names only ATT&CK techniques in checks/attack.json, which is the pinned release and lists exactly the techniques used' {
         InModuleScope TenantKeep.Posture {
             $c = Import-PostureCheckCatalog

@@ -43,7 +43,8 @@
         "iso27001": "A.8.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A device can be out of compliance for many reasons, and a rate does not say which, so no one technique follows from it. What lets such a device in is judged by CA-005."
     },
     {
       "id": "DEV-002",
@@ -119,7 +120,8 @@
         "iso27001": "A.5.9",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A join type is neither safe nor unsafe by itself. The check follows a migration."
     },
     {
       "id": "DEV-004",
@@ -162,7 +164,8 @@
         "iso27001": "A.8.9",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The share that came through Autopilot describes how devices were built. The settings on them are judged one by one by other checks."
     },
     {
       "id": "DEV-005",
@@ -203,7 +206,8 @@
         "iso27001": "A.8.24",
         "cmmc": "SC.L2-3.13.16",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The risk is a disk nobody can recover, or a lost device read by whoever holds it. None of the techniques in checks/attack.json is about a stolen disk."
     },
     {
       "id": "DEV-006",
@@ -253,7 +257,8 @@
         "secureScore": [
           "scid_5011"
         ]
-      }
+      },
+      "noAttack": "The risk is a lost Mac read by whoever holds it. None of the techniques in checks/attack.json is about a stolen disk."
     },
     {
       "id": "DEV-007",
@@ -359,7 +364,8 @@
           "MT.1092",
           "MT.1094"
         ]
-      }
+      },
+      "noAttack": "An expired certificate or token stops device management until it is renewed. It is an outage, and no attacker's step is left open by it."
     },
     {
       "id": "DEV-009",
@@ -433,7 +439,8 @@
         "iso27001": "A.8.7",
         "cmmc": "SI.L2-3.14.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The count says that a kind of policy is missing, and each kind stops something different. The techniques are on the checks of those policies: EP-003, EP-005 and EP-008."
     },
     {
       "id": "DEV-011",
@@ -519,7 +526,10 @@
         "iso27001": "A.8.16",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-013",
@@ -610,7 +620,8 @@
         "iso27001": "A.8.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The number of enrolled Linux devices does not say whether the others can reach anything. That is judged by CA-005 and CA-021."
     },
     {
       "id": "DEV-015",
@@ -651,7 +662,10 @@
         "iso27001": "A.8.7",
         "cmmc": "SI.L2-3.14.6",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-016",
@@ -735,7 +749,10 @@
         "maester": [
           "MT.1054"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-018",
@@ -774,7 +791,8 @@
       "learn": "https://learn.microsoft.com/intune/intune-service/configuration/group-policy-analytics",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/groupPolicyAnalytics",
       "narrative": "Moving devices from hybrid join to Entra join depends on replacing Group Policy with Intune. Group Policy analytics shows, GPO by GPO, which settings have an MDM equivalent, so the move can be planned rather than discovered when a setting goes missing.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "An analysis of Group Policy is planning for a migration and changes nothing on a device."
     },
     {
       "id": "DEV-019",
@@ -817,7 +835,8 @@
         "iso27001": "A.8.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The check says which product manages a device. What such a device can reach is judged by CA-005, and the settings it lacks by the endpoint checks."
     },
     {
       "id": "DEV-020",
@@ -872,7 +891,8 @@
         "iso27001": "A.8.1",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "The check says which product manages a device. What such a device can reach is judged by CA-005, and the settings it lacks by the endpoint checks."
     },
     {
       "id": "DEV-021",
@@ -919,7 +939,8 @@
         "iso27001": "A.8.9",
         "cmmc": "CM.L2-3.4.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Moving a workload changes which product delivers a setting. The settings themselves are judged by the endpoint checks."
     },
     {
       "id": "DEV-022",
@@ -973,7 +994,8 @@
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A Mac whose state is not reported is blocked or left out of the policies that ask for a managed device. Which of the two is judged by CA-005 and CA-007."
     },
     {
       "id": "DEV-023",
@@ -1024,7 +1046,8 @@
         "iso27001": "A.8.1",
         "cmmc": "AC.L2-3.1.18",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A Mac that shows as not compliant is blocked where a policy asks for a managed device. Whether one does is judged by CA-005."
     },
     {
       "id": "DEV-024",
@@ -1063,7 +1086,8 @@
         "iso27001": "A.8.24",
         "cmmc": "SC.L2-3.13.10",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A connector that stops hands out no certificates, so devices lose their network. It is an outage, and no attacker's step is left open by it."
     },
     {
       "id": "DEV-025",
@@ -1147,7 +1171,10 @@
         "iso27001": "A.5.15",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1485"
+      ]
     },
     {
       "id": "DEV-027",
@@ -1237,7 +1264,10 @@
         "zeroTrust": [
           "24541"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-029",
@@ -1283,7 +1313,10 @@
         "zeroTrust": [
           "24542"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-030",
@@ -1329,7 +1362,10 @@
         "zeroTrust": [
           "24543"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-032",
@@ -1378,7 +1414,10 @@
         "zeroTrust": [
           "24547"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-036",
@@ -1421,7 +1460,10 @@
         "zeroTrust": [
           "24572"
         ]
-      }
+      },
+      "attack": [
+        "T1098.005"
+      ]
     },
     {
       "id": "DEV-037",
@@ -1470,7 +1512,10 @@
         "zeroTrust": [
           "24871"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-031",
@@ -1520,7 +1565,10 @@
         "zeroTrust": [
           "24545"
         ]
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "DEV-033",
@@ -1733,7 +1781,8 @@
         "maester": [
           "MT.1095"
         ]
-      }
+      },
+      "noAttack": "A broken binding stops apps and enrolment from being kept up to date. It is upkeep, and no one technique follows from it."
     },
     {
       "id": "DEV-039",
@@ -1776,7 +1825,8 @@
         "maester": [
           "MT.1105"
         ]
-      }
+      },
+      "noAttack": "The authority decides whether Intune can manage anything at all. What is open when it cannot is on the checks of each policy, such as DEV-017 and EP-005."
     },
     {
       "id": "DEV-040",

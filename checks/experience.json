@@ -34,7 +34,8 @@
       "learn": "https://learn.microsoft.com/sharepoint/ideal-state-configuration",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "Without these settings people must sign in to OneDrive themselves and choose to back up their folders, and many never do. With them, a new or replaced PC has the person's files in a few minutes and a lost laptop means only replacing the hardware.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It moves people's files and settings to a new computer. It is about convenience, and no technique is stopped by it."
     },
     {
       "id": "UX-002",
@@ -70,7 +71,8 @@
       "learn": "https://learn.microsoft.com/deployedge/microsoft-edge-browser-policies/browsersignin",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "Turning browser sign-in off, often copied from a hardening guide, means Edge never picks up the work account. People then sign in to every site by hand and lose single sign-on to Microsoft 365 in the browser, with no security gain on a managed device.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It spares people a sign-in to each site. It is about convenience, and no technique is stopped by it."
     },
     {
       "id": "UX-003",
@@ -105,7 +107,8 @@
       "learn": "https://learn.microsoft.com/intune/intune-service/enrollment/windows-enrollment-status",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Enrollment/EnrollmentStatusPage.ReactView",
       "narrative": "Without the Enrollment Status Page a new device reaches the desktop before its apps and policies arrive, and the first hour is spent wondering where Outlook is. With it, setup waits until the essentials are installed and tells the person what is happening.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It tells people what setup is doing. It is about convenience, and no technique is stopped by it."
     },
     {
       "id": "UX-004",
@@ -140,7 +143,8 @@
       "learn": "https://learn.microsoft.com/intune/intune-service/enrollment/windows-backup-restore",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Enrollment/EnrollmentMenu",
       "narrative": "Windows settings backup and restore brings a person's settings and pinned apps to a replacement device during setup. It is off until an administrator turns it on, and it makes a device swap feel like the same machine.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It moves people's settings to a replacement device. It is about convenience, and no technique is stopped by it."
     },
     {
       "id": "UX-005",
@@ -175,7 +179,8 @@
       "learn": "https://learn.microsoft.com/autopilot/profiles",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Enrollment/AutopilotDeploymentProfiles.ReactView",
       "narrative": "Without a template, Autopilot devices are named DESKTOP- and a random string, and nobody can tell from the name whose device it is or where it belongs. A template makes support calls, reports and Conditional Access logs readable.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "A readable device name helps the help desk. No technique is stopped by it."
     },
     {
       "id": "UX-006",
@@ -206,7 +211,8 @@
       "learn": "https://learn.microsoft.com/entra/fundamentals/how-to-customize-branding",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/CompanyBrandingMenuBlade",
       "narrative": "A branded sign-in page tells people they are in the right place, and its absence on a phishing page is one more thing that looks wrong. It takes a few minutes and an image.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "A branded sign-in page helps people notice one that is not, and a copy of the branding is easy to make. It is kept as an experience check. Sign-in that cannot be phished is judged by CA-032."
     },
     {
       "id": "UX-007",
@@ -239,7 +245,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/authentication/concepts-azure-multi-factor-authentication-prompts-session-lifetime",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
       "narrative": "Microsoft's guidance is that frequent reauthentication trains people to approve prompts without reading them and takes time all day. Short sign-in frequencies belong on administrator roles and risky sessions; for everyone else the default rolling window with Conditional Access does the work. A policy for some devices, platforms or networks is not for everyone all the time, so it is left out here.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "Asking too often wears people out. The frequency that does stop stolen sessions is judged by CA-009."
     },
     {
       "id": "UX-008",
@@ -282,7 +289,8 @@
         "secureScore": [
           "SelfServicePasswordReset"
         ]
-      }
+      },
+      "noAttack": "It saves people a call to the help desk. Who may reset an administrator's password is judged by ID-034."
     },
     {
       "id": "UX-009",
@@ -312,7 +320,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/plan-connect-userprincipalname",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
       "narrative": "Microsoft recommends the sign-in name match the email address. There is no security weakness in a mismatch; the trouble is support: people try their email to sign in, Teams external chat and guest invitations address them by one name and find them by the other, and apps that match by UPN drift from those that match by email. A member signing in with an onmicrosoft.com name while mailing from the company domain is the clearest case.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "A sign-in name that differs from the address confuses people and apps. No technique is stopped by making them the same."
     },
     {
       "id": "UX-010",
@@ -341,7 +350,8 @@
       "learn": "https://learn.microsoft.com/entra/fundamentals/how-to-manage-user-profile-info",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
       "narrative": "Last, First display names carry no security risk, but Microsoft 365 reads the display name as written: greetings and Copilot use the first word, so people are addressed by their surname, initials avatars come out reversed, @mentions and the people picker read surname first, and the comma breaks CSV exports and some SaaS provisioning.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "The order of a display name is how people are addressed. No technique is stopped by it."
     },
     {
       "id": "UX-011",
@@ -369,7 +379,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/authentication/howto-authentication-passwordless-phone",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/AuthenticationMethodsMenuBlade/~/AdminAuthMethods",
       "narrative": "Authenticator can do more than approve a second factor: with phone sign-in on, it replaces the password altogether for people who register it. Fewer passwords typed means fewer forgotten, reused and phished ones, and a faster sign-in on every new device.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It is judged here for the fewer passwords people type. Its value against attacks is judged by AU-007 and AU-016."
     },
     {
       "id": "UX-012",
@@ -396,7 +407,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/authentication/concept-system-preferred-multifactor-authentication",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/AuthenticationMethodsMenuBlade/~/AdminAuthMethods",
       "narrative": "Without it, sign-in offers the method a person used last, often a text message, and leaves stronger methods a click away. System-preferred MFA asks for the strongest method the person has registered, which is both safer and one decision fewer at every sign-in.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It is judged here for the sign-in people are offered first. Methods that can be intercepted are judged by AU-001 and AU-015."
     },
     {
       "id": "UX-013",
@@ -424,7 +436,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/authentication/how-to-mfa-registration-campaign",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/AuthenticationMethodsMenuBlade/~/AdminAuthMethods",
       "narrative": "Moving people off text messages and calls usually stalls on getting each person to install and register Authenticator. The registration campaign asks them at the moment they sign in, walks them through it, and keeps asking until it is done, so the switch happens without a help desk project.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It is judged here for how people are helped to register. Whether they have is judged by AU-006."
     },
     {
       "id": "UX-014",
@@ -459,7 +472,8 @@
       "learn": "https://learn.microsoft.com/windows/security/identity-protection/passwordless-experience/",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "With Windows Hello in place, the password is still offered on the sign-in screen, so people keep typing it and keep it alive. The passwordless experience removes it from Windows sign-in, which shortens every sign-in and leaves an attacker no password to phish or replay on that device.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It is judged here for the password prompt people no longer see. Its value against attacks is judged by EP-012 and AU-007."
     },
     {
       "id": "UX-015",
@@ -499,7 +513,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/authentication/howto-sspr-windows",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "Self-service reset helps only if people can reach it. A person who forgot their password is usually stuck at the Windows sign-in screen, not in a browser; the reset link there turns a help desk call into two minutes. For synced accounts, writeback makes that reset count in AD as well.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It saves people a call to the help desk. No technique is stopped by it."
     },
     {
       "id": "UX-016",
@@ -537,7 +552,8 @@
       "learn": "https://learn.microsoft.com/entra/identity-platform/apple-sso-plugin",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "Without the plug-in, each app on an iPhone or Mac asks for its own sign-in and its own MFA. The Enterprise SSO plug-in shares one sign-in across work apps and Safari, which removes a stream of prompts and makes device-based Conditional Access work the same way in every app.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It spares people a sign-in to each app. No technique is stopped by it."
     },
     {
       "id": "UX-017",
@@ -576,7 +592,8 @@
       "learn": "https://learn.microsoft.com/windows/deployment/update/wufb-compliancedeadlines",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "Deadlines keep devices patched, but with no grace period a device that was off over a weekend restarts as soon as it comes back, often in the middle of a meeting. A short grace period keeps the security of the deadline without the surprise restart. With no update ring in Intune there is nothing to judge, and the check is not applicable.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It spares people a restart in the middle of work. The deadline that gets updates installed is judged by EP-014."
     },
     {
       "id": "UX-018",
@@ -614,7 +631,8 @@
       "learn": "https://learn.microsoft.com/mem/intune/apps/app-protection-policy-settings-ios",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesMenu/~/configuration",
       "narrative": "An app PIN that must be typed every time Outlook or Teams opens is one of the most complained-about settings in mobile management, and people choose weak PINs to cope. Allowing the phone's biometrics keeps the protection and removes the friction. With no app protection policy for phones assigned there is no app PIN, and the check is not applicable.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It lets people use a fingerprint or their face in place of a PIN. No technique is stopped by it."
     },
     {
       "id": "UX-019",
@@ -644,7 +662,8 @@
       "learn": "https://learn.microsoft.com/entra/identity/users/licensing-groups-assign",
       "deepLink": "https://admin.microsoft.com/#/licenses",
       "narrative": "Licences assigned one person at a time wait for someone to remember them: new starters sit without Teams or Outlook, leavers keep paid licences. Group-based licensing ties the licence to the group, so joining, moving and leaving take care of it.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It makes licences follow the group. No technique is stopped by it."
     },
     {
       "id": "UX-020",
@@ -674,7 +693,8 @@
       "learn": "https://learn.microsoft.com/entra/fundamentals/how-to-manage-user-profile-info",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
       "narrative": "Profile cards in Outlook and Teams, the organisation chart, people search and dynamic groups all read job title and department. Empty fields make colleagues hard to find and leave dynamic groups and access rules with nothing to go on.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It fills in profiles so people can be found. No technique is stopped by it."
     },
     {
       "id": "UX-021",
@@ -716,7 +736,8 @@
         "maester": [
           "ORCA.240"
         ]
-      }
+      },
+      "noAttack": "A tag helps people judge a message. Mail that pretends to come from someone else is judged by EM-004 and EM-035."
     },
     {
       "id": "UX-022",
@@ -755,7 +776,8 @@
         "maester": [
           "MT.1039"
         ]
-      }
+      },
+      "noAttack": "A tip catches a wrong recipient, which is a mistake and not an attack. Data that is taken is judged by PV-005."
     },
     {
       "id": "UX-023",
@@ -790,7 +812,8 @@
         "zeroTrust": [
           "41035"
         ]
-      }
+      },
+      "noAttack": "It makes reporting easy for people. Whether the mail is caught is judged by EM-001 and EM-002."
     },
     {
       "id": "UX-024",
@@ -825,7 +848,8 @@
       "learn": "https://learn.microsoft.com/purview/autoexpanding-archiving",
       "deepLink": "https://admin.exchange.microsoft.com/#/mailboxes",
       "narrative": "A full mailbox stops mail arriving and sends people deleting things they may need. Auto-expanding archiving, included with Exchange Online Plan 2 and Exchange Online Archiving, adds archive space as it fills, so mailbox size stops being a problem anyone has to manage.",
-      "frameworks": {}
+      "frameworks": {},
+      "noAttack": "It keeps mailboxes from filling up. No technique is stopped by it."
     },
     {
       "id": "UX-025",
@@ -866,7 +890,8 @@
         "maester": [
           "MT.1101"
         ]
-      }
+      },
+      "noAttack": "It tells people whose portal it is and who to ask. No technique is stopped by it."
     }
   ]
 }

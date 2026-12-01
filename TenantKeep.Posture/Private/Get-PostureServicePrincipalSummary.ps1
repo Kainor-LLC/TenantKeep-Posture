@@ -17,7 +17,12 @@ function Get-PostureServicePrincipalSummary {
         (a collection from before the collector wrote it), which a CSV cell cannot.
 
         It holds, for each service principal, nothing, unless the row is one a reader goes on to look at by itself;
-        then it holds that row as the evidence reader parsed it (about twenty properties):
+        then it holds the properties that list's readers judge on and no others. On a large tenant most rows are
+        enterprise applications, and the summary lives for the whole evaluation: whole rows of about twenty
+        properties took some 4 KB each, against 1 KB. A property a row does not have is left out of what is kept, and one that is
+        there and null is kept as null, so a reader tells the two apart as it would on the row. A reader that needs
+        one more property adds it to its list here; until then it reads as not there. Only toolsByAppId, a dozen
+        applications at most, keeps the row as the evidence reader parsed it:
         - toolsByAppId: Microsoft's admin command-line tools (Get-PostureAdminToolRestriction: ID-023, EM-025) and the
           legacy Azure AD PowerShell module (ID-064), by app id.
         - withCredentials: those with a secret or a certificate of their own (ID-045, ID-046).
@@ -49,6 +54,8 @@ function Get-PostureServicePrincipalSummary {
         openSso = [System.Collections.Generic.List[object]]::new()
         # Rows with single sign-on, or that do not say, which do not say whether they are on or ask for an assignment.
         openSsoUnknown = 0
+        # SAML applications, or rows that do not say, sent without the keys that hold the signing certificate.
+        samlExpiryUnknown = 0
         samlWithExpiry = [System.Collections.Generic.List[object]]::new()
         hrConnectors = [System.Collections.Generic.List[object]]::new()
         owned = [System.Collections.Generic.List[object]]::new()
@@ -67,6 +74,24 @@ function Get-PostureServicePrincipalSummary {
         # Every row says which application it is.
         appIdKnown = $true
     }
+    # What is kept of a row: these properties, each read as any other row read is, so the property contract test sees
+    # it. The names are this file's own strings, shared by every row kept.
+    $kept = @{
+        withCredentials = @('Id', 'DisplayName', 'AppOwnerOrganizationId', 'PreferredSingleSignOnMode', 'Secrets', 'Certs', 'SigningCredentials')
+        enterpriseApps = @('Id', 'DisplayName', 'AppOwnerOrganizationId', 'HomeTenantApp', 'AppRoleAssignmentRequired', 'PreferredSingleSignOnMode', 'SamlCertExpiry', 'OwnerCount')
+        openSso = @('Id', 'DisplayName')
+        samlWithExpiry = @('Id', 'DisplayName', 'SamlCertExpiry')
+        hrConnectors = @('Id')
+    }
+    $keep = {
+        param([string] $List, $Row)
+        $slim = @{}
+        foreach ($name in $kept[$List]) {
+            $at = Resolve-PostureValuePath -Object $Row -Path $name
+            if ($at.found) { $slim[$name] = $at.value }
+        }
+        $s[$List].Add($slim)
+    }
     $read = Read-PostureEvidenceJsonRow -Folder $Evidence -Name '10-service-principals' -OnRow {
         param($row)
         $s.count++
@@ -82,21 +107,23 @@ function Get-PostureServicePrincipalSummary {
         # ID-045 and ID-046 have no answer, while the other readers carry on.
         $secrets = (Get-PostureValue $row 'Secrets') -as [int]; $certs = (Get-PostureValue $row 'Certs') -as [int]
         if ($null -eq $secrets -or $null -eq $certs) { $s.credentialsKnown = $false }
-        elseif ($secrets + $certs -gt 0) { $s.withCredentials.Add($row) }
-        if ((Get-PostureValue $row 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $row 'AccountEnabled') -ne $false) { $s.enterpriseApps.Add($row) }
+        elseif ($secrets + $certs -gt 0) { & $keep 'withCredentials' $row }
+        if ((Get-PostureValue $row 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $row 'AccountEnabled') -ne $false) { & $keep 'enterpriseApps' $row }
         $modeSaid = Test-PostureValuePresent $row 'PreferredSingleSignOnMode'
         if (-not $modeSaid -or [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -in $script:PostureSsoModes) {
             $on = Get-PostureValue $row 'AccountEnabled'; $asks = Get-PostureValue $row 'AppRoleAssignmentRequired'
             # Off, or asking for an assignment, settles it whatever else the row leaves out.
             $settled = $on -eq $false -or $asks -eq $true
             if (-not $settled -and (-not $modeSaid -or $on -isnot [bool] -or $asks -isnot [bool])) { $s.openSsoUnknown++ }
-            elseif (-not $settled) { $s.openSso.Add($row) }
+            elseif (-not $settled) { & $keep 'openSso' $row }
         }
         $ownerIds = Get-PostureValue $row 'OwnerIds'; $allOwners = Get-PostureValue $row 'OwnerIdsComplete'
         if ($null -eq $ownerIds -or $allOwners -isnot [bool]) { $s.ownersKnown = $false }
         elseif ([string]$ownerIds -or -not $allOwners) { $s.owned.Add(@{ name = [string](Get-PostureValue $row 'DisplayName'); ids = @(([string]$ownerIds).Split(';') | Where-Object { $_ }); notAll = -not $allOwners }) }
-        if ((Get-PostureValue $row 'SamlCertExpiry') -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { $s.samlWithExpiry.Add($row) }
-        if ([string](Get-PostureValue $row 'DisplayName') -match $hrName) { $s.hrConnectors.Add($row) }
+        # There and null is an application with no signing certificate; not there is one whose keys Graph did not send.
+        if (-not (Test-PostureValuePresent $row 'SamlCertExpiry') -and (-not $modeSaid -or [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml')) { $s.samlExpiryUnknown++ }
+        if ((Get-PostureValue $row 'SamlCertExpiry') -and [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -eq 'saml') { & $keep 'samlWithExpiry' $row }
+        if ([string](Get-PostureValue $row 'DisplayName') -match $hrName) { & $keep 'hrConnectors' $row }
     }
     $summary = $null
     if ($read) {

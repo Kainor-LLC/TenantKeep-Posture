@@ -38,6 +38,7 @@ BulkQuarantineTag HighConfidencePhishQuarantineTag HighConfidenceSpamQuarantineT
 administratorLogin contactITEmailAddress contactITPhoneNumber eventHubAuthorizationRuleId FoundName
 MalwareQuarantineTag profiles Resource ReviewMailbox Segments WorkspaceId
 EventHub PolicyDefinitionId redirectUris
+Applications ServicePrincipals
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -250,4 +251,5 @@ ActivationNoticeToRequestor ActiveApproverOtherRecipients ActiveNoticeOtherRecip
 ActiveNoticeToAssignee AddApprovalRequired AddRequestsAllowed ApproverCount AssignmentCreatedDateTime Automatic
 EligibleApproverOtherRecipients EligibleNoticeOtherRecipients EligibleNoticeToApprovers EligibleNoticeToAssignee Jobs
 code RiskLastUpdatedDateTime row ShortenerRedirects SponsorCount UnscopedJobs Window
+Credentials CredentialsNotRead DueByDay Expired Later SamlCertificates SamlDueByDay SamlExpired SamlLater SamlUndated Undated
 '@), [System.StringComparer]::OrdinalIgnoreCase)

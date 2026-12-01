@@ -21,7 +21,8 @@ function Get-PostureChartData {
         [Parameter(Mandatory)] [string] $Evidence,
         [object[]] $Admin = @(),
         [System.Collections.IDictionary] $DomainFacts = @{},
-        [System.Collections.IDictionary] $Threshold = @{}
+        [System.Collections.IDictionary] $Threshold = @{},
+        [System.Collections.IDictionary] $OrgProfile = @{}
     )
 
     $ErrorActionPreference = 'Stop'
@@ -46,17 +47,22 @@ function Get-PostureChartData {
     $stamp = $(if ($collection) { & $v $collection 'timestampUtc' } else { & $v (& $load 'metadata') 'timestampUtc' })
     $asOf = $(try { ConvertTo-PostureUtcDateTime $stamp } catch { $null }); if (-not $asOf) { $asOf = [datetime]::UtcNow }
 
+    # A chart another function works out, or the file it waits for, which the page names under the charts.
+    $notDrawn = [System.Collections.Generic.List[object]]::new()
+    $take = { param([string] $Key, [string] $Title, [hashtable] $Got) if ($null -ne $Got.chart) { $out[$Key] = $Got.chart }; if ($Got.missing) { $notDrawn.Add([ordered]@{ title = $Title; why = $Got.missing }) } }
+    & $take 'reportOnly' 'Report-Only Policies' (Get-PostureReportOnlyChart -Evidence $Evidence)
+    & $take 'signInsFirst' 'Sign-ins to Look At First' (Get-PostureSignInsFirstChart -Evidence $Evidence)
+    & $take 'privilegedAccess' 'Privileged Access' (Get-PosturePrivilegedAccessChart -Evidence $Evidence -IdentityFact $(if ($DomainFacts.Contains('identity')) { $DomainFacts['identity'] } else { @{} }) -Threshold $Threshold -PartName $inPart)
+    $factsOf = { param([string] $Domain) if ($DomainFacts.Contains($Domain) -and $DomainFacts[$Domain]) { $DomainFacts[$Domain] } else { @{} } }
+    & $take 'intuneCoverage' 'Intune Coverage by Platform' (Get-PostureIntuneCoverageChart -Evidence $Evidence -DeviceFact (& $factsOf 'devices') -EndpointFact (& $factsOf 'endpoint') -OrgProfile $OrgProfile)
+    & $take 'defenderPlans' 'Defender Plans Against What They Protect' (Get-PostureDefenderPlanChart -Evidence $Evidence -AzureFact (& $factsOf 'azure'))
+    & $take 'dataProtection' 'Data Protection by Workload' (Get-PostureDataProtectionChart -Evidence $Evidence -PartName $inPart)
+    & $take 'lapses' 'What Lapses Next' (Get-PostureLapseChart -Evidence $Evidence -AsOf $asOf -PartName $inPart)
+
     # Header tiles.
     $tiles = [System.Collections.Generic.List[object]]::new()
     $users = & $load '06-users-summary'
     if ($users) { $tiles.Add([ordered]@{ label = 'Members'; value = (& $num $users 'Members'); sub = $(if ($null -eq (& $num $users 'Guests')) { 'guests not read' } else { "$(& $fmt (& $num $users 'Guests')) guests" }) }) }
-    # The big lists are counted a row at a time and never loaded: each has a row per group, device, guest, site or app.
-    $countRows = { param([string] $Name) $n = @{ n = 0 }; if (Read-PostureEvidenceRow -Folder $Evidence -Name $Name -OnRow { param($row) $n.n++ }) { $n.n } else { $null } }
-    $groupsSummary = & $load '07-groups-summary'
-    $groupCount = $(if ($groupsSummary -and $null -ne (& $num $groupsSummary 'Groups')) { & $num $groupsSummary 'Groups' } else { & $countRows '07-groups' })
-    if ($null -ne $groupCount) { $tiles.Add([ordered]@{ label = 'Groups'; value = [double]$groupCount; sub = '' }) }
-    $appCount = & $countRows '10-app-registrations'
-    if ($null -ne $appCount) { $tiles.Add([ordered]@{ label = 'App registrations'; value = [double]$appCount; sub = '' }) }
     $joinOs = & $load '08-entra-devices-by-join-os'
     if ($null -ne $joinOs) { $tiles.Add([ordered]@{ label = 'Entra devices'; value = $(if (@($joinOs | Where-Object { $_ -and $null -eq (& $num $_ 'Count') }).Count) { $null } else { [double](@($joinOs | Where-Object { $_ } | ForEach-Object { & $num $_ 'Count' }) | Measure-Object -Sum).Sum }); sub = '' }) }
     # Managed devices: every chart below that reads the list is tallied here, in one pass.
@@ -233,8 +239,14 @@ function Get-PostureChartData {
             $pts = @(if ($days.Count) { for ($d = [datetime]::ParseExact($days[0], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d -le [datetime]::ParseExact($days[-1], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d = $d.AddDays(1)) { $key = $d.ToString('yyyy-MM-dd'); [ordered]@{ day = $d; label = $d.ToString('MM-dd'); value = $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) } } })
             # The busiest of the days the log gave a number for: a filled-in zero is not one.
             $peak = $pts | Where-Object { $null -ne $_.value -and $seen.ContainsKey($_.day.ToString('yyyy-MM-dd')) } | Sort-Object { - $_.value } | Select-Object -First 1
+            # The window starts and ends at an hour of the day, so the days at its ends were read in part.
+            $from = & $when (& $v $signins 'WindowStartUtc'); $to = & $when (& $v $signins 'WindowEndUtc'); $partDays = ''
+            if ($from -and $to -and $pts.Count) {
+                $atStart = $from.TimeOfDay -ne [timespan]::Zero -and $pts[0].day.Date -eq $from.Date; $atEnd = $pts[-1].day.Date -eq $to.Date
+                if ($atStart -or $atEnd) { $partDays = " $(if ($atStart -and $atEnd) { 'The first and last days are part days' } elseif ($atStart) { 'The first day is a part day' } else { 'The last day is a part day' }): the window is from $($from.ToString('yyyy-MM-dd HH:mm')) to $($to.ToString('yyyy-MM-dd HH:mm')) UTC." }
+            }
             $lostDays = @($pts | Where-Object { $null -eq $_.value }).Count
-            $out.signInsByDay = [ordered]@{ point = @($pts | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value } }); takeaway = $(if ($peak) { "Busiest day$(if ($lostDays) { ' read' }) $($peak.label) with $(& $fmt $peak.value) sign-ins." } else { 'The sign-ins by day were not read.' }) }
+            $out.signInsByDay = [ordered]@{ point = @($pts | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value } }); takeaway = $(if ($peak) { "Busiest day$(if ($lostDays) { ' read' }) $($peak.label) with $(& $fmt $peak.value) sign-ins.$partDays" } else { 'The sign-ins by day were not read.' }) }
         }
         $byCountry = & $v $signins 'ByCountry'
         if (& $tallyRead $byCountry) {
@@ -252,8 +264,13 @@ function Get-PostureChartData {
         if (& $tallyRead $codes) {
             $failed = & $num $signins 'Failures'
             # The codes people meet most, in words (Entra sign-in error codes).
-            $meaning = @{ '50126' = 'wrong password'; '50053' = 'account locked'; '50074' = 'MFA required'; '50076' = 'MFA required'; '500121' = 'MFA not completed'; '50140' = 'stay signed in prompt'; '65001' = 'consent needed'; '53003' = 'blocked by Conditional Access'; '50158' = 'external challenge'; '50057' = 'account disabled'; '50055' = 'password expired'; '530032' = 'blocked by security defaults' }
-            $out.signInFailures = [ordered]@{ item = @(& $topOf $codes 10 | ForEach-Object { [ordered]@{ label = "$($_.label)$(if ($meaning.ContainsKey($_.label)) { " $($meaning[$_.label])" })"; value = $_.value; tone = 'err' } }); takeaway = "$(if ($null -eq $failed) { 'How many sign-ins failed was not read' } else { "$(& $fmt $failed) failed sign-ins" }); the commonest error is $(@(& $topOf $codes 1)[0].label)." }
+            $meaning = @{ '50126' = 'wrong password'; '50053' = 'account locked'; '50074' = 'MFA required'; '50076' = 'MFA required'; '500121' = 'MFA not completed'; '50140' = 'stay signed in prompt'; '65001' = 'consent needed'; '53003' = 'blocked by Conditional Access'; '50158' = 'external challenge'; '50058' = 'not signed in yet'; '50072' = 'MFA registration needed'; '50079' = 'MFA registration needed'; '50057' = 'account disabled'; '50055' = 'password expired'; '530032' = 'blocked by security defaults' }
+            # Asked to stay signed in, to sign in at all, or sent on to another page: Microsoft's page calls these an
+            # expected part of signing in (reference-error-codes, read 2026-12-01). 50072, 50076 and 50079 ask for MFA or
+            # its registration, which is a step too (verify). 50074 is an MFA challenge that was not passed: a failure.
+            $step = '50140', '50058', '50158', '50072', '50076', '50079'
+            $steps = [double](@($step | ForEach-Object { & $tally $codes $_ }) | Measure-Object -Sum).Sum
+            $out.signInFailures = [ordered]@{ item = @(& $topOf $codes 10 | ForEach-Object { [ordered]@{ label = "$($_.label)$(if ($meaning.ContainsKey($_.label)) { " $($meaning[$_.label])" })"; value = $_.value; tone = $(if ($_.label -in $step) { 'na' } else { 'err' }) } }); legend = @([ordered]@{ label = 'Failed'; tone = 'err' }, [ordered]@{ label = 'A step of a sign-in'; tone = 'na' }); takeaway = "$(if ($null -eq $failed) { 'How many sign-ins failed was not read' } else { "$(& $fmt $failed) failed sign-ins" }); the commonest error is $(@(& $topOf $codes 1)[0].label).$(if ($steps) { " $(& $fmt $steps) $(if ($steps -eq 1) { 'is' } else { 'are' }) a step of a sign-in rather than a failure." })" }
         }
     }
     $builds = & $load '09-intune-summary-windows-builds'
@@ -261,9 +278,15 @@ function Get-PostureChartData {
         $bmap = @{}; $noBuild = 0.0; $vague = $false
         foreach ($b in @($builds | Where-Object { $_ })) { $n = & $num $b 'Count'; $name = [string](& $v $b 'Name'); if ($null -eq $n) { $vague = $true } elseif ($name) { $bmap[$name] = [double]$n } else { $noBuild += $n } }
         $known = $bmap.get_Count()
+        # By the release each build belongs to, the newest first.
+        $byRelease = @{}
+        foreach ($b in @($bmap.get_Keys())) { $rel = Get-PostureWindowsRelease -Build $b; if (-not $byRelease.ContainsKey($rel.label)) { $byRelease[$rel.label] = [ordered]@{ label = $rel.label; rank = $rel.rank; value = 0.0 } }; $byRelease[$rel.label].value += $bmap[$b] }
+        $releases = @($byRelease.get_Values() | Sort-Object { $_.rank }, { $_.label })
+        $shown = @($releases | Select-Object -First 8)
+        $others = [double](@($releases | Select-Object -Skip 8 | ForEach-Object { $_.value }) + 0 | Measure-Object -Sum).Sum
         $out.windowsBuilds = [ordered]@{
-            item     = @(& $topOf $bmap 8 | ForEach-Object { & $item $_.label $_.value 'c1' }) + @(if ($vague -and -not $noBuild) { & $unk 'Not reported' $null } elseif ($noBuild) { & $unk 'Not reported' $noBuild })
-            takeaway = "$known Windows build$(& $s $known) in the fleet$(if ($noBuild) { "; $(& $fmt $noBuild) device$(& $s $noBuild) $(if ($noBuild -eq 1) { 'does' } else { 'do' }) not say" })$(if ($vague) { '; how many devices run some of them was not read' })."
+            item     = @($shown | ForEach-Object { & $item $_.label $_.value 'c1' }) + @(if ($others) { & $item 'Other builds' $others 'c1' }) + @(if ($vague -and -not $noBuild) { & $unk 'Not reported' $null } elseif ($noBuild) { & $unk 'Not reported' $noBuild })
+            takeaway = "$($releases.Count) Windows release$(& $s $releases.Count) in the fleet, on $known build$(& $s $known)$(if ($noBuild) { "; $(& $fmt $noBuild) device$(& $s $noBuild) $(if ($noBuild -eq 1) { 'does' } else { 'do' }) not say" })$(if ($vague) { '; how many devices run some of them was not read' })."
         }
     }
     if ($md.n) {
@@ -313,8 +336,9 @@ function Get-PostureChartData {
         $names = @{}; foreach ($sx in @($subscriptions | Where-Object { $_ })) { $names[[string](& $v $sx 'SubscriptionId')] = [string](& $v $sx 'Name') }
         $noAzScore = @(@($azScores) | Where-Object { $_ -and $null -eq (& $num $_ 'Percentage') }).Count
         $out.azureSecureScore = [ordered]@{
-            item     = @(@($azScores) | Where-Object { $_ } | ForEach-Object { $p = & $num $_ 'Percentage'; if ($null -ne $p -and $p -le 1) { $p = $p * 100 }; $sid = [string](& $v $_ 'SubscriptionId'); & $item $(if ($names.ContainsKey($sid) -and $names[$sid]) { $names[$sid] } else { $sid }) $(if ($null -ne $p) { [Math]::Round($p) }) 'c1' })
-            takeaway = "Defender for Cloud secure score per subscription.$(if ($noAzScore) { " The score of $noAzScore was not read." })"
+            # The lowest first, since they are the ones to look at; one nobody read is last.
+            item     = @(@($azScores) | Where-Object { $_ } | ForEach-Object { $p = & $num $_ 'Percentage'; if ($null -ne $p -and $p -le 1) { $p = $p * 100 }; $sid = [string](& $v $_ 'SubscriptionId'); & $item $(if ($names.ContainsKey($sid) -and $names[$sid]) { $names[$sid] } else { $sid }) $(if ($null -ne $p) { [Math]::Round($p) }) 'c1' } | Sort-Object { if ($null -eq $_.value) { 1 } else { 0 } }, { $_.value }, { $_.label })
+            takeaway = "Defender for Cloud secure score per subscription, the lowest first$(if (@($azScores | Where-Object { $_ }).Count -gt 10) { ": ten of $(@($azScores | Where-Object { $_ }).Count)" }).$(if ($noAzScore) { " The score of $noAzScore was not read." })"
         }
     }
     $azSummary = & $load 'az-02-assessments-summary'
@@ -467,14 +491,11 @@ function Get-PostureChartData {
             takeaway = $(if ($null -eq $old) { 'How many critical vulnerabilities have been open for more than 30 days was not read.' } else { "$(& $fmt $old) critical vulnerabilities have been open for more than 30 days." })
         }
     }
-    $ss = & $load 'def-06-secure-score'
-    $most = $(if ($ss) { & $num $ss 'MaxScore' })
-    if ($most -gt 0) {
-        $current = & $num $ss 'CurrentScore'
-        $mine = $(if ($null -ne $current) { [Math]::Round(100 * $current / $most) })
-        $items = @(, (& $item 'This tenant' $mine 'c1'))
-        foreach ($a in @(& $v $ss 'AverageComparativeScores' | Where-Object { $_ })) { $average = & $num $a 'AverageScore'; $items += & $item $(switch ([string](& $v $a 'Basis')) { 'AllTenants' { 'All tenants (average)' } 'TotalSeats' { 'Tenants of a similar size' } default { [string](& $v $a 'Basis') } }) $(if ($null -ne $average) { [Math]::Round($average) }) 'na' }
-        $out.secureScore = [ordered]@{ item = $items; takeaway = $(if ($null -eq $mine) { 'Microsoft Secure Score was not read.' } else { "Microsoft Secure Score $mine%." }) }   # (verify) that Microsoft's averages are percentages
+    & $take 'secureScore' 'Secure Score Over 90 Days' (Get-PostureSecureScoreChart -Evidence $Evidence)
+    if ($out.Contains('vulnerabilities')) {
+        # The ones on the most devices. The collector's list is the fifty at the top, not every one.
+        $topCves = & $load 'def-04-vulnerabilities-top'
+        if ($null -ne $topCves) { $out.vulnerabilities.top = @(@($topCves) | Where-Object { $_ } | ForEach-Object { & $item "$(& $v $_ 'CveId') $(& $v $_ 'SoftwareVendor') $(& $v $_ 'SoftwareName')".Trim() (& $num $_ 'Devices') 'err' } | Sort-Object { if ($null -eq $_.value) { 1 } else { 0 } }, { if ($null -eq $_.value) { 0 } else { - $_.value } }, { $_.label } | Select-Object -First 10) }
     }
     $g = [ordered]@{ 'Last 30 days' = 0; '31 to 90 days' = 0; 'Over 90 days' = 0; 'Never signed in' = 0 }
     # No date means never only where sign-in activity was read at all (it takes Entra ID P1): the summary says, as it
@@ -565,7 +586,7 @@ function Get-PostureChartData {
         $high = [int](@($wk | ForEach-Object { [int](& $weekValue $_ 'High') }) | Measure-Object -Sum).Sum
         $incidents = & $num $iw 'Incidents'
         $out.incidentsWeekly = [ordered]@{
-            point    = @($wk | ForEach-Object { $start = [string](& $v $_ 'WeekStart'); [ordered]@{ label = $(if ($start.Length -gt 5) { $start.Substring(5) } else { $start }); value = (& $weekValue $_ 'Total') } })
+            point    = @($wk | ForEach-Object { $start = [string](& $v $_ 'WeekStart'); [ordered]@{ label = $(if ($start.Length -gt 5) { $start.Substring(5) } else { $start }); value = (& $weekValue $_ 'Total'); second = (& $weekValue $_ 'High') } })
             takeaway = $(if ($null -eq $incidents) { "Incidents created in the last 90 days, by week$(if ($lost) { "; $lost week$(& $s $lost) $(if ($lost -eq 1) { 'was' } else { 'were' }) not read, so there is no total" })." } else { "$incidents incident(s) in the last 90 days, $(if ($noHigh) { 'at least ' })$high of them high severity." })
         }
     }
@@ -584,5 +605,6 @@ function Get-PostureChartData {
     if ($dag -and @(& $v $dag 'top').Count) {
         $out.topExposed = [ordered]@{ sites = @(& $v $dag 'top' | Where-Object { $_ } | Select-Object -First 15 | ForEach-Object { [ordered]@{ name = [string]$(if (& $v $_ 'name') { & $v $_ 'name' } else { & $v $_ 'url' }); anyone = (& $num $_ 'anyone'); org = (& $num $_ 'org'); eeeu = (& $num $_ 'eeeu'); everyone = (& $num $_ 'everyone') } }); takeaway = "$(if ($null -eq (& $num $dag 'exposedSites')) { 'Sites' } else { "$(& $num $dag 'exposedSites') site(s)" }) shared with Anyone links, organisation-wide links or Everyone; the most exposed first." }
     }
+    if ($notDrawn.Count) { $out.notDrawn = $notDrawn.ToArray() }
     return $out
 }

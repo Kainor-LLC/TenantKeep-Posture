@@ -150,7 +150,8 @@
         "iso27001": "A.5.2",
         "cmmc": "CM.L2-3.4.3",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An unread Message Center is how a change is missed. The change itself is judged where it lands."
     },
     {
       "id": "OP-005",
@@ -184,7 +185,8 @@
         "iso27001": "A.5.36",
         "cmmc": "CA.L2-3.12.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A score sums up many settings, and the number does not say which are open. They are judged one by one by other checks."
     },
     {
       "id": "OP-006",
@@ -235,7 +237,8 @@
         "maester": [
           "MT.1093"
         ]
-      }
+      },
+      "noAttack": "What expires takes a service down. It is an outage, and no attacker's step is left open by it."
     },
     {
       "id": "OP-007",
@@ -355,7 +358,8 @@
         "iso27001": "A.5.36",
         "cmmc": "CA.L2-3.12.3",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A fall says that something changed, and the number does not say what. Settings are judged one by one by other checks."
     },
     {
       "id": "OP-010",
@@ -390,7 +394,8 @@
         "iso27001": "A.5.9",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A lapsed subscription takes its features with it. What is open then is judged by the checks of those features."
     },
     {
       "id": "OP-011",
@@ -427,7 +432,8 @@
         "iso27001": "A.5.37",
         "cmmc": "CM.L2-3.4.3",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A missed date is how a change is missed. The change itself is judged where it lands."
     }
   ]
 }

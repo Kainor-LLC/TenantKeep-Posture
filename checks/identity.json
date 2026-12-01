@@ -535,7 +535,8 @@
         "maester": [
           "MT.1199"
         ]
-      }
+      },
+      "noAttack": "An expired credential is an outage waiting to happen. It cannot be used to sign in, so it opens nothing to an attacker."
     },
     {
       "id": "ID-011",
@@ -1547,7 +1548,8 @@
         "maester": [
           "MT.1055"
         ]
-      }
+      },
+      "noAttack": "This is about sprawl: groups and sites nobody owns. Creating a Microsoft 365 group gives its maker no access they did not have."
     },
     {
       "id": "ID-033",
@@ -1771,7 +1773,8 @@
           "EIDSCA.CR03",
           "EIDSCA.CR04"
         ]
-      }
+      },
+      "noAttack": "A request that nobody answers grants nothing. What an app can be given without an administrator is judged by ID-008 and ID-036."
     },
     {
       "id": "ID-038",
@@ -2246,7 +2249,8 @@
         "maester": [
           "MT.1205"
         ]
-      }
+      },
+      "noAttack": "A sponsor is who answers for an agent and holds no rights over it, so a missing one opens no technique."
     },
     {
       "id": "ID-049",
@@ -2282,7 +2286,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A disabled agent cannot sign in. Turning one back on takes an administrator, whose access is judged by the checks on roles."
     },
     {
       "id": "ID-050",

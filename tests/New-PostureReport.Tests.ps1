@@ -393,13 +393,14 @@ Describe 'Framework baselines and the crosswalk' {
             (Get-Content -Raw (Join-Path $script:Root 'cw-with' 'out' 'report.html')) | Should -Match ([regex]::Escape($said))
         }
         $html = Get-Content -Raw (Join-Path $script:Root 'cw-with' 'out' 'report.html')
-        $html | Should -Match 'Share of Answered Checks That Pass, by Group'
+        $html | Should -Match '<h4>Answered Checks by Group</h4>'
+        $html | Should -Not -Match 'Share of Answered Checks'
         $html | Should -Match 'Covered by another product and accepted count as answered, not as passing\.'
         $html | Should -Not -Match 'Share of mapped checks that pass'
         $e = @($with.Report.crosswalk.entries | Where-Object { $_.covered -and $_.pass })[0]
         $e | Should -Not -BeNullOrEmpty
-        $bars = [regex]::Match($html, '(?s)Share of Answered Checks That Pass.*?</section>|(?s)Share of Answered Checks That Pass.*?<h3>').Value
-        $bars | Should -Match ([regex]::Escape([System.Net.WebUtility]::HtmlEncode($e.name)) + '[^%]*?\b' + [Math]::Round(100 * (& $share $e)) + '%')
+        $bars = [regex]::Match($html, '(?s)<h4>Answered Checks by Group</h4>.*?</figure>').Value
+        $bars | Should -Match ([regex]::Escape([System.Net.WebUtility]::HtmlEncode($e.name)) + '</span><span class="seat-frac">' + $e.pass + ' of ' + ($e.pass + $e.covered + $e.accepted + $e.fail) + ' pass')
     }
 
     It 'maps the HIPAA safeguards through the CSF references' {

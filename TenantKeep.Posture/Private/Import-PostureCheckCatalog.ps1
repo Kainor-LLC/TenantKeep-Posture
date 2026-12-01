@@ -15,7 +15,9 @@ function Import-PostureCheckCatalog {
         remediation as one string, so a reader that wants text (CSV, the CA document, the public catalog) never
         sees an array. effort (S, M, L) is optional; category is fix or improve, fix when absent; userImpact is
         what users notice when the fix lands: a level (none, low, medium, high) and a sentence. attack is optional: the
-        ATT&CK technique ids (T1078.004) the check helps stop or detect.
+        ATT&CK technique ids (T1078.004) the check helps stop or detect. noAttack is the reason, in a sentence, why a
+        check names none; a check has one of the two, never both. Every shipped check has one or the other (a catalog
+        test), a custom check needs neither.
         references is optional: other tools' ids for the same setting, by kind. secureScore lists the Microsoft Secure
         Score control ids (BlockLegacyAuthentication) the check overlaps, so the report can say which of Microsoft's
         open actions a check here also judges. scuba lists CISA SCuBA policy ids the check covers beyond the one in
@@ -119,6 +121,10 @@ function Import-PostureCheckCatalog {
                 if ($c.Contains('attack')) {
                     $bad = @(@($c['attack']) | Where-Object { -not ($_ -is [string]) -or $_ -notmatch '^T\d{4}(\.\d{3})?$' })
                     if (-not ($c['attack'] -is [array]) -or $bad.Count) { throw "$($file.Name): check '$($c['id'])' attack must be a list of ATT&CK technique ids like T1078.004" }
+                }
+                if ($c.Contains('noAttack')) {
+                    if (-not ($c['noAttack'] -is [string]) -or [string]::IsNullOrWhiteSpace($c['noAttack'])) { throw "$($file.Name): check '$($c['id'])' noAttack must be text: why the check names no ATT&CK technique" }
+                    if ($c.Contains('attack')) { throw "$($file.Name): check '$($c['id'])' has both attack and noAttack; a check names techniques or says why it names none" }
                 }
                 if ($c.Contains('references')) {
                     # Other tools' ids for the same setting. secureScore: Microsoft Secure Score control ids. scuba: CISA SCuBA

@@ -326,6 +326,9 @@ work landed on main.
   file as a syntax tree, follows a file name through variables, loops and the module's own readers, covers the
   collectors, and lists the service principal, app registration, app sign-in, delegated grant and Intune app lists
   beside the sixteen it had.
+- The summary of the service principals that the checks share keeps, of each application a check looks at by itself,
+  only the properties those checks read: about 1 KB in place of 4 KB, for as long as an evaluation runs. The identity
+  checks ask for it once. No check's answer changes.
 - The per-user MFA read holds no member list and carries on where it stopped (2026-11-28). It kept an id and a name
   for every member while it ran, copied the list twice more to draw a sample, and with `-FullPerUserMfa` a failure
   late in a large tenant read everyone again. It now reads the user list from disk a row at a time, draws the sample
@@ -1448,7 +1451,8 @@ work landed on main.
   Premium). A tenant with the policies GV-019 to GV-021 look for, or with such an application, fails a check it did
   not have. Two new reads, with no new permission: the guests with a count of their sponsors (`06-guest-sponsors`,
   User.Read.All) and the risky service principals (`11-risky-workload-identities`,
-  IdentityRiskyServicePrincipal.Read.All, on the app since 2026-11-29). The access package policies also say whether
+  IdentityRiskyServicePrincipal.Read.All, on the app since 2026-11-29; asked for only where a subscription holds
+  Workload ID, or does not say what it includes, and not attempted where the subscriptions were not read, so a tenant without it has no failed read in Run Health). The access package policies also say whether
   they ask for approval and whether they assign automatically. On a run made before this version GV-022 and ID-087
   have no answer, nor GV-020 and GV-021 where a policy turns on the new fields. None of it has been seen on a live
   tenant (verify). 21861, 21862, 21863, 21866, 21878, 21879, 22124, 22659, MT.1024 and MT.1108 stay planned, each note
@@ -1458,6 +1462,55 @@ work landed on main.
   (2026-12-01). The list was read as one object, so a tenant with several subscriptions and no licences in the profile
   had no answer to ID-003 and the other checks that ask, or one that did not name the licence. The other places that
   pipe a list reader are written the safe way, and a test fails on the pattern anywhere in the module.
+- The report has four new charts, and several of the others say more (2026-12-01). Report-Only Policies shows what
+  turning each report-only Conditional Access policy on would have done to the sign-ins read, and to how many people.
+  Privileged Access takes the place of Privileged Roles: for each privileged role held, by whose word it is privileged,
+  how many people hold it for good and how many only when they need it, and what activating it asks for, with Global
+  Administrators' share against ID-061's limit. Sign-ins to Look At First counts legacy protocol attempts, risky
+  sign-ins, administrators let in with a single factor and addresses that look like a password spray. Secure Score Over
+  90 Days draws a point a day with Microsoft's averages. A count nobody read says not read or at least, never zero; a
+  chart whose file is missing is named under the charts with the file; report.md has the tables; in a copy
+  made to share, these two charts hide the names of the policies and of the roles the tenant made. The other charts: accepted risks and checks another
+  product covers are counted apart from passes, the crosswalk shows counts in place of shares, Windows builds are
+  grouped by release, the lowest Defender for Cloud scores come first, incidents show the high-severity ones beside the
+  rest, critical vulnerabilities list the ten on the most devices, a step of a normal sign-in is not drawn as a
+  failure, the score over time marks a change of check catalog, part days are named, the attack surface rules say when
+  another product covers them, and the tiles for groups and app registrations are gone.
+- Five more charts (2026-12-01). Intune Coverage by Platform shows, for each platform, the devices, how many are
+  compliant, and whether there is a compliance policy, a device risk level, enterprise Wi-Fi, update policies and a
+  block on personal enrolment. Defender Plans Against What They Protect counts each Defender for Cloud plan on, off
+  with something to protect, off with nothing to protect or not read, with the ten subscriptions that have the most
+  gaps. Data Protection by Workload shows DLP, automatic labelling and retention for Exchange, SharePoint, OneDrive,
+  Teams and devices (how Purview returns a policy's locations is (verify) on a tenant). What Lapses Next puts the
+  next 180 days on a strip: federation certificates, Apple's certificate and tokens, subscriptions, Message Center
+  dates, and application secrets and SAML certificates by month. Where This Run Stands shows, for CISA SCuBA, Maester
+  and Microsoft's Zero Trust Assessment, how many items pass, fail, have no answer or have no check here; it is not
+  the reference's own result. The months come from two small summaries the Entra collector now writes from the pages
+  it already reads, so What Lapses Next has them after a new Entra collection; no new request and no new permission.
+  report.md has the tables. In a copy made to share, Defender Plans hides the subscription names, and What Lapses Next
+  the federated domains and the Apple tokens' names.
+- An application Graph sends without its secrets or certificates is not read, never one with none (2026-12-01). The
+  collector leaves out of its row what rests on them and counts it in the two summaries What Lapses Next reads, whose
+  counts then say at least. OP-006 has no answer where nothing it read is near its date and such a registration, or a
+  SAML application without its keys, is in the list, and says at least this many where something is. ID-044 counted such a
+  registration as one with no certificate and could pass on it: it has no answer, or a finding that says what was not
+  read. ID-010, ID-043, ID-045 and ID-046 have no answer on such a list.
+- Every check names the MITRE ATT&CK techniques it helps stop or detect, or says why it names none (2026-12-01). 157
+  checks did neither: 25 now name techniques and 132 carry the reason (`noAttack`, a sentence in the catalog; a check
+  has one of the two, never both, and the catalog test fails on a shipped one with neither). The techniques are ones
+  `attack.json` already held, so the pinned release did not move, and where it holds none, the reason says so. The
+  ATT&CK Coverage view lists every check under its technique. It listed the first eight and gave the rest as a count,
+  so a check under a technique with many was not there by name; the rest are now in a fold. The 25 count toward their
+  techniques, so a tenant where one fails can see a technique turn into a gap. No check's answer, severity or score
+  changes.
+- The remediation plan says what else a project waits on, and holds it back only for the checks that wait (2026-12-01).
+  Each project names the licence its checks are gated on, and the role, permission or service their remediation asks
+  for; the page, report.md and findings.json (`requires`) show the ones the failing checks of the run need. A wait on
+  another project may be for some checks only, so a risky application no longer waits for MFA. Two projects are new,
+  Privileged accounts on their own devices and Incidents and alerts worked, with checks that sat under Defender for
+  Endpoint and waited there for devices to be enrolled, and ID-082 (accounts left when somebody leaves) is with joiners,
+  movers and leavers. The descriptions name what the checks added since 0.4.0-alpha ask for. A test fails when a check
+  needs a licence its project does not name.
 
 ## 0.4.0-alpha (2026-11-24)
 

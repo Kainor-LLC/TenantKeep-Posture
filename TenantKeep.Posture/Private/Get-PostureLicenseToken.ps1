@@ -67,6 +67,30 @@ function Get-PostureOwnedFeature {
     return @($data.features.Keys | Where-Object { $have.Contains($_) })
 }
 
+function Test-PostureFeatureHeld {
+    <#
+    .SYNOPSIS
+        Whether the subscriptions hold a licensed feature (an id of licensing/features.json): true, false, or null when a
+        subscription that counts does not name its service plans, or there is none to read.
+    .PARAMETER Sku
+        The rows of 01-subscribed-skus.json. With none, the answer is null: every tenant has a subscription.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()] [AllowNull()] [AllowEmptyCollection()] [object[]] $Sku, [Parameter(Mandatory)] [string] $Feature)
+
+    $ErrorActionPreference = 'Stop'
+    $skuRows = @($Sku | Where-Object { $_ })
+    if ((Get-PostureOwnedFeature -Sku $skuRows) -contains $Feature) { return $true }
+    $counted = @($skuRows | Where-Object { [string](Get-PostureValue $_ 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut' })
+    if ($skuRows.Count -eq 0) { return $null }
+    foreach ($s in $counted) {
+        if (-not (Test-PostureRowValue $s 'servicePlans')) { return $null }
+        if (@(@(Get-PostureValue $s 'servicePlans') | Where-Object { [string]::IsNullOrWhiteSpace([string](Get-PostureValue $_ 'servicePlanName')) }).Count -gt 0) { return $null }
+    }
+    return $false
+}
+
 function Test-PostureServicePlanHeld {
     <#
     .SYNOPSIS

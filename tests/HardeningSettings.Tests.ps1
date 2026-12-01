@@ -1238,6 +1238,14 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $old['ID-043'].status | Should -Be 'fail'
         $old['ID-044'].status | Should -Be 'notEvaluated'
         $old['ID-044'].reason | Should -Match 'before certificate lifetimes were saved'
+        # One registration Graph sent without its certificates: no pass on the others, and what was found stands.
+        $unsent = @{ DisplayName = 'Unsent'; AppId = 'a2'; Secrets = 0; SignInAudience = 'AzureADMyOrg' }
+        $some = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180), $unsent) })['ID-044']
+        $some.status | Should -Be 'notEvaluated'
+        $some.reason | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
+        $found = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Portal' 0 1 730), $unsent) })['ID-044']
+        $found.status | Should -Be 'fail'
+        ($found | ConvertTo-Json -Depth 8) | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
     }
 
     It 'ID-045 and ID-046 tell a credential on your own or a vendor''s service principal from one on a Microsoft application' {

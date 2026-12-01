@@ -421,7 +421,8 @@
         "zeroTrust": [
           "35014"
         ]
-      }
+      },
+      "noAttack": "A message that takes no label leaves the attachment's own label and encryption in place. Labels and DLP on what leaves by mail are judged by PV-002 and PV-005."
     },
     {
       "id": "PV-010",
@@ -507,7 +508,8 @@
         "iso27001": "A.6.3",
         "cmmc": "AT.L2-3.2.1",
         "cisa-scuba": "MS.SECURITYSUITE.3.4v1"
-      }
+      },
+      "noAttack": "A policy tip explains a block. The block itself is judged by PV-010."
     },
     {
       "id": "PV-012",
@@ -584,7 +586,11 @@
         "iso27001": "A.8.16",
         "cmmc": "IR.L2-3.6.1",
         "cisa-scuba": "MS.SECURITYSUITE.4.2v1"
-      }
+      },
+      "attack": [
+        "T1114.003",
+        "T1078.004"
+      ]
     },
     {
       "id": "PV-014",
@@ -675,7 +681,8 @@
         "zeroTrust": [
           "35015"
         ]
-      }
+      },
+      "noAttack": "Too many labels make people choose badly. How data is protected from being taken is judged by PV-002 and PV-005."
     },
     {
       "id": "PV-016",
@@ -719,7 +726,8 @@
         "zeroTrust": [
           "35016"
         ]
-      }
+      },
+      "noAttack": "How many files carry a label depends on people. Whether there are labels, and whether they stop data from leaving, is judged by PV-002 and PV-005."
     },
     {
       "id": "PV-017",
@@ -762,7 +770,8 @@
         "zeroTrust": [
           "35017"
         ]
-      }
+      },
+      "noAttack": "How many files carry a label depends on people. Whether there are labels, and whether they stop data from leaving, is judged by PV-002 and PV-005."
     },
     {
       "id": "PV-018",
@@ -805,7 +814,8 @@
         "zeroTrust": [
           "35018"
         ]
-      }
+      },
+      "noAttack": "Asking for a reason does not stop someone who means to lower a label. What stops the file from leaving is judged by PV-005."
     },
     {
       "id": "PV-019",
@@ -851,7 +861,10 @@
         "zeroTrust": [
           "35005"
         ]
-      }
+      },
+      "attack": [
+        "T1567"
+      ]
     },
     {
       "id": "PV-020",
@@ -944,7 +957,8 @@
           "35024",
           "35025"
         ]
-      }
+      },
+      "noAttack": "With the service off, encryption does not work for anyone. Someone in a stolen mailbox can read its protected mail either way, so no technique is opened by it."
     },
     {
       "id": "PV-022",
@@ -990,7 +1004,8 @@
         "zeroTrust": [
           "35006"
         ]
-      }
+      },
+      "noAttack": "It adds one file type to labelling. Whether there are labels, and whether they stop data from leaving, is judged by PV-002 and PV-005."
     },
     {
       "id": "PV-023",
@@ -1034,7 +1049,8 @@
         "zeroTrust": [
           "35008"
         ]
-      }
+      },
+      "noAttack": "It lets a library label its files by default. Whether there are labels, and whether they stop data from leaving, is judged by PV-002 and PV-005."
     },
     {
       "id": "PV-024",

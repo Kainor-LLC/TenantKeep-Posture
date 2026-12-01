@@ -200,10 +200,12 @@ function Get-PostureAzureFact {
         # an Enabled one still fails, with the same sentence as a note. One the subscription list does not name, or
         # whose row has no state, counts as not Enabled.
         $aiKinds = & $load 'az-06-ai-accounts-by-kind'
+        $aiCount = @{}; $aiByKind = $null
         if ($null -eq $aiKinds) { $facts.defenderAiGaps = $null; & $missing @('AZ-052') 'az-06-ai-accounts-by-kind' }
         else {
             $kindRows = @(& $rows $aiKinds)
-            $aiCount = @{}
+            $aiByKind = [ordered]@{}
+            foreach ($row in $kindRows) { $kind = [string](Get-PostureValue $row 'Kind'); if (-not $kind) { $kind = 'Kind not said' }; $n = Get-PostureNumber $row 'Count'; $aiByKind[$kind] = $(if ($null -eq $n -or ($aiByKind.Contains($kind) -and $null -eq $aiByKind[$kind])) { $null } else { $n + $(if ($aiByKind.Contains($kind)) { $aiByKind[$kind] } else { 0 }) }) }
             $stateOf = @{}; foreach ($x in @(& $rows $subs)) { $stateOf[[string](Get-PostureValue $x 'SubscriptionId')] = $x }
             $notEnabledAi = [System.Collections.Generic.List[string]]::new()
             foreach ($row in $kindRows) {
@@ -234,6 +236,12 @@ function Get-PostureAzureFact {
                 elseif ($aiSubs.Count -eq 0 -and -not $notEvaluated.ContainsKey('AZ-052')) { $notApplicable['AZ-052'] = 'No subscription that was read holds an Azure OpenAI or AI Services account.' }
             }
         }
+        # The plans counted, for the chart, from the lists this pass already holds. A plan row that does not say its
+        # subscription or plan could be any, so a plan with no row is then not known to be off.
+        # A subscription by its name, as the secure score chart has it; its id with it only where two have one name.
+        $plainName = { param([string] $id) $n = [string]$(if ($subName.ContainsKey($id)) { $subName[$id] }); if (-not $n) { $id } elseif (@($subName.get_Values() | Where-Object { $_ -eq $n }).Count -gt 1) { "$n ($id)" } else { $n } }
+        $facts.defenderPlanTally = Get-PostureDefenderPlanTally -Subscription $s -Read $read -All @(& $rows $subs) -Tier $tiersBySubPlan -Type $typesBySub -PlanType $planFor -AiCount $aiCount -AiKind $aiByKind -Label $plainName `
+            -PlanKnown (Test-PostureRowValue $pr 'SubscriptionId', 'Plan') -TypeKnown ($null -ne $byType -and (Test-PostureRowValue @(& $rows $byType) 'SubscriptionId', 'Type')) -AiKnown ($null -ne $aiKinds -and (Test-PostureRowValue @(& $rows $aiKinds) 'SubscriptionId', 'Kind', 'Count'))
     }
 
     # AZ-005 security contacts

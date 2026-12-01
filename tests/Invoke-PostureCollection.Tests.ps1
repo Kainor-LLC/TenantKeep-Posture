@@ -32,7 +32,9 @@ AfterAll {
 Describe 'Invoke-PostureCollection' {
     Context 'full run' {
         BeforeAll {
-            $script:R = Invoke-PostureCollection -OutRoot $script:Root -PassThru -WarningAction SilentlyContinue -WarningVariable script:W
+            $env:TKP_SKU_WORKLOADID = 'AAD_WRKLDID_P2'
+            try { $script:R = Invoke-PostureCollection -OutRoot $script:Root -PassThru -WarningAction SilentlyContinue -WarningVariable script:W }
+            finally { Remove-Item Env:TKP_SKU_WORKLOADID -ErrorAction SilentlyContinue }
             $script:Read = { param($n) Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder "$n.json") | ConvertFrom-Json }
         }
 
@@ -669,6 +671,14 @@ Describe 'Invoke-PostureCollection' {
             ([datetime]$apps[0].EarliestExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2024-01-01'
             ([datetime]$apps[0].NextExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2030-01-01' -Because 'the next end still ahead, past the secret that lapsed'
             ([datetime]$apps[0].LatestExpiry).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2030-01-01'
+            # Every credential by the day it ends, counted from the same pages, for the report's calendar.
+            $appTally = & $script:Read '10-app-registrations-summary'
+            "$($appTally.Applications) $($appTally.Expired)" | Should -Be "$(@($apps).Count) 1"
+            $appTally.CredentialsNotRead | Should -Be 0
+            $appTally.Later | Should -BeGreaterOrEqual 1 -Because 'the one that ends in 2030 is beyond the days the calendar shows'
+            @($appTally.DueByDay.PSObject.Properties | ForEach-Object { $_.Name }) | Should -Not -Contain '2030-01-01'
+            $appTally.Credentials | Should -Be ([int](@($apps | ForEach-Object { $_.Secrets + $_.Certs }) | Measure-Object -Sum).Sum)
+            $appTally.Undated + $appTally.Expired + $appTally.Later + [int](@($appTally.DueByDay.PSObject.Properties | ForEach-Object { $_.Value }) | Measure-Object -Sum).Sum | Should -Be $appTally.Credentials -Because 'each is counted once'
             $apps[0].PropertyLockEnabled | Should -BeFalse -Because 'a lock sent as null is none'
             $apps[1].PropertyLockEnabled | Should -BeTrue
             $apps[2].PSObject.Properties['PropertyLockEnabled'] | Should -BeNullOrEmpty -Because 'a lock Graph did not send is not known'
@@ -704,6 +714,9 @@ Describe 'Invoke-PostureCollection' {
             "$($registered['app-2'].WildcardRedirects) $($registered['app-2'].HttpRedirects) $($registered['app-2'].ShortenerRedirects)" | Should -Be '1 1 1' -Because 'the App Service address is none of them'
             $registered['app-1'].PSObject.Properties['WildcardRedirects'] | Should -BeNullOrEmpty -Because 'Graph sent no redirect addresses for it'
             Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '10-app-registrations.json') | Should -Not -Match 'portal\.azurewebsites|bit\.ly'
+            $samlTally = & $script:Read '10-service-principals-summary'
+            "$($samlTally.ServicePrincipals) $($samlTally.SamlCertificates)" | Should -Be "$(@($sps).Count) 1" -Because 'the three parts of a signing certificate are one, and a credential marked Verify is none'
+            $samlTally.SamlUndated + $samlTally.SamlExpired + $samlTally.SamlLater + [int](@($samlTally.SamlDueByDay.PSObject.Properties | ForEach-Object { $_.Value }) | Measure-Object -Sum).Sum | Should -Be 1
             (& $script:Read '10-graph-app-permissions')[0].Permission | Should -Be 'Directory.Read.All'
             $other = @(& $script:Read '10-exchange-sharepoint-app-permissions')
             "$($other.Count) $($other[0].Resource) $($other[0].Permission)" | Should -Be '1 Office 365 Exchange Online full_access_as_app' -Because 'a default access assignment grants nothing, and a tenant without SharePoint has nothing to read'
@@ -1179,6 +1192,74 @@ Describe 'Invoke-PostureCollection' {
             $sps = @(Get-Content -Raw (Join-Path $r.Folder '10-service-principals.json') | ConvertFrom-Json)
             $sps.Count | Should -BeGreaterThan 0
             foreach ($sp in $sps) { $sp.PSObject.Properties['OwnerCount'] | Should -BeNullOrEmpty -Because "$($sp.DisplayName) came without owners, so how many it has is not known" }
+        }
+    }
+
+    Context 'applications sent without their credentials' {
+        It 'leaves out what Graph did not send, counts those applications, and answers no check from them' {
+            $env:TKP_TEST_CREDENTIALS = 'missing'
+            try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'credentials-missing') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_TEST_CREDENTIALS -ErrorAction SilentlyContinue }
+            $read = { param($n) Get-Content -Raw (Join-Path $r.Folder "$n.json") | ConvertFrom-Json }
+            $has = { param($Row, [string[]] $Names) @($Names | Where-Object { $Row.PSObject.Properties[$_] }) -join ' ' }
+            $columns = 'Secrets', 'Certs', 'EarliestExpiry', 'NextExpiry', 'LatestExpiry', 'ExpiredCredentials', 'LongestCertDays'
+            $apps = @(& $read '10-app-registrations')
+            & $has $apps[0] $columns | Should -Be ($columns -join ' ')
+            & $has $apps[1] $columns | Should -Be '' -Because 'neither list was sent, so nothing about its credentials is known'
+            & $has $apps[2] $columns | Should -Be 'Secrets' -Because 'its certificates were not sent, and an expiry could be one of theirs'
+            $apps[2].Secrets | Should -Be 0
+            $tally = & $read '10-app-registrations-summary'
+            "$($tally.Applications) $($tally.CredentialsNotRead) $($tally.Credentials)" | Should -Be '3 2 2'
+            $columns = 'Secrets', 'Certs', 'SigningCredentials', 'HasExpiredCreds', 'SamlCertExpiry'
+            $sps = @(& $read '10-service-principals')
+            & $has $sps[0] $columns | Should -Be 'SamlCertExpiry' -Because 'its keys were sent and its secrets were not'
+            & $has $sps[1] $columns | Should -Be ''
+            (& $read '10-service-principals-summary').CredentialsNotRead | Should -Be 2
+            @(Import-Csv -LiteralPath (Join-Path $r.Folder '10-app-registrations.csv'))[1].Secrets | Should -Be '' -Because 'an empty cell, never a zero'
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain identity, operations -PassThru).results) { $by[$x.id] = $x }
+            foreach ($id in 'ID-043', 'ID-044', 'ID-045', 'ID-046') { $by[$id].status | Should -Not -BeIn 'pass', 'fail' -Because $id }
+        }
+    }
+
+    Context 'the licence for risky workload identities' {
+        It '<What>' -ForEach @(
+            @{ What = 'is asked for nothing where no subscription holds Workload ID'; Plan = ''; Asked = 0 }
+            @{ What = 'reads with the first plan of it'; Plan = 'AAD_WRKLDID_P1'; Asked = 1 }
+            @{ What = 'reads where a service plan has no name'; Plan = ' '; Asked = 1 }
+        ) {
+            $script:GraphAsked.Clear()
+            if ($Plan) { $env:TKP_SKU_WORKLOADID = $Plan }
+            try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root "workload-$([guid]::NewGuid().ToString('n').Substring(0, 8))") -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_SKU_WORKLOADID -ErrorAction SilentlyContinue }
+            @($script:GraphAsked | Where-Object { $_ -match 'riskyServicePrincipals' }).Count | Should -Be $Asked
+            Test-Path -LiteralPath (Join-Path $r.Folder '11-risky-workload-identities.json') | Should -Be ($Asked -eq 1)
+            @($r.Errors | Where-Object { $_ -match 'workload' }).Count | Should -Be 0 -Because 'a tenant without the licence has nothing that failed'
+        }
+
+        It 'is not attempted where the subscriptions could not be read, and says why' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match 'subscribedSkus$' } { throw 'Response status code does not indicate success: Forbidden (Forbidden).' }
+            $script:GraphAsked.Clear()
+            $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'workload-no-skus') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue
+            @($script:GraphAsked | Where-Object { $_ -match 'riskyServicePrincipals' }).Count | Should -Be 0
+            $state = InModuleScope TenantKeep.Posture -Parameters @{ F = $r.Folder } { param($F) (Get-PostureJournalState -Folder $F).steps['Entra|Risky workload identities'] }
+            "$($state.state) $($state.cause)" | Should -Be 'skipped dependency'
+            $state.message | Should -Be 'Not attempted: the subscriptions were not read.'
+        }
+
+        It 'a feature is held, not held, or not known: <What>' -ForEach @(
+            @{ What = 'held'; Sku = @(@{ capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_WRKLDID_P2' }) }); Held = $true }
+            @{ What = 'held in a grace period'; Sku = @(@{ capabilityStatus = 'Warning'; servicePlans = @(@{ servicePlanName = 'AAD_WRKLDID_P1' }) }); Held = $true }
+            @{ What = 'held beside a subscription that does not list its plans'; Sku = @(@{ capabilityStatus = 'Enabled' }, @{ capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_WRKLDID_P2' }) }); Held = $true }
+            @{ What = 'not held'; Sku = @(@{ capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) }); Held = $false }
+            @{ What = 'not held when it is suspended'; Sku = @(@{ capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_WRKLDID_P2' }) }); Held = $false }
+            @{ What = 'not held, whatever a suspended one leaves out'; Sku = @(@{ capabilityStatus = 'Suspended' }, @{ capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) }); Held = $false }
+            @{ What = 'not known without the subscriptions'; Sku = @(); Held = $null }
+            @{ What = 'not known without the plans'; Sku = @(@{ capabilityStatus = 'Enabled'; skuPartNumber = 'SPB' }); Held = $null }
+            @{ What = 'not known when the plans are null'; Sku = @(@{ capabilityStatus = 'Enabled'; servicePlans = $null }); Held = $null }
+            @{ What = 'not known where a plan has no name'; Sku = @(@{ capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }, @{ provisioningStatus = 'Success' }) }); Held = $null }
+        ) {
+            $answer = InModuleScope TenantKeep.Posture -Parameters @{ Sku = $Sku } { param($Sku) Test-PostureFeatureHeld -Sku $Sku -Feature 'workloadId' }
+            $answer | Should -Be $Held
         }
     }
 

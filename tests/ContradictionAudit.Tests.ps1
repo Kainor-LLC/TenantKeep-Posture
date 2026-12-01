@@ -296,6 +296,23 @@ Describe 'The expiry calendar and credentials that lapsed long ago (OP-006)' {
         (& $script:Calendar @{ ExpiredCredentials = 0 }).status | Should -Be 'notEvaluated' -Because 'a row with credentials and no date does not say when they end'
         (& $script:Calendar @{ Secrets = 0; EarliestExpiry = $null; ExpiredCredentials = 0 }).status | Should -Be 'pass' -Because 'no credential, no date'
     }
+    It 'has no answer where nothing near its date was read and an application came without its credentials' {
+        $far = @{ DisplayName = 'Far'; AppId = 'a'; Secrets = 1; Certs = 0; EarliestExpiry = $script:Later; NextExpiry = $script:Later; LatestExpiry = $script:Later; ExpiredCredentials = 0 }
+        $r = (& $script:Judge 'operations' @{ '10-app-registrations' = @($far, @{ DisplayName = 'Unsent'; AppId = 'b' }); '10-service-principals' = @() })['OP-006']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '1 application registration\(s\) do not say when their next credential ends'
+        $saml = @{ DisplayName = 'Payroll'; AppId = 'p'; PreferredSingleSignOnMode = 'saml' }
+        $r = (& $script:Judge 'operations' @{ '10-app-registrations' = @($far); '10-service-principals' = @($saml) })['OP-006']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '1 SAML application\(s\) do not say when their signing certificate ends'
+        (& $script:Judge 'operations' @{ '10-app-registrations' = @($far); '10-service-principals' = @(@{ DisplayName = 'Other'; AppId = 'o'; PreferredSingleSignOnMode = $null }, ($saml + @{ SamlCertExpiry = $null })) })['OP-006'].status | Should -Be 'pass' -Because 'one has no SAML sign-in and the other has no certificate'
+    }
+    It 'fails on what is near its date and says it is at least that many' {
+        $near = @{ DisplayName = 'Near'; AppId = 'a'; Secrets = 1; Certs = 0; EarliestExpiry = $script:Soon; NextExpiry = $script:Soon; LatestExpiry = $script:Soon; ExpiredCredentials = 0 }
+        $r = (& $script:Judge 'operations' @{ '10-app-registrations' = @($near, @{ DisplayName = 'Unsent'; AppId = 'b' }); '10-service-principals' = @() })['OP-006']
+        $r.status | Should -Be 'fail'
+        ($r | ConvertTo-Json -Depth 8) | Should -Match 'the calendar is everything else, so at least this many are on it'
+    }
 }
 
 Describe 'Windows LAPS backed up to Entra ID (HY-020)' {

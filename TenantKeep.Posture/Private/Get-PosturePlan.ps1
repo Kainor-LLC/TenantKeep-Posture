@@ -5,13 +5,17 @@ function Import-PostureProject {
         checks/projects.json: the catalog's checks grouped into projects, and what each project waits on.
     .DESCRIPTION
         A project is a piece of work an administrator would plan ("Bring devices under management"). needs names
-        projects that have to be finished first, because this one causes harm or cannot work without them; after
-        names a recommended order. Each carries the reason in why.
+        projects that have to be finished first, because this one causes harm or cannot work without them, and what
+        else the work waits on: a licence (license, the tokens its checks are gated on, any one of them, and name),
+        a role, a permission or a service. after names a recommended order of projects. Each entry carries the
+        reason in why, and checks names the checks it is for where that is not the whole project. A licence is for
+        the checks gated on exactly its tokens.
 
         Refused: a project without an id (PJ-001), a name, a description or checks; an id used twice; a check the
         catalog does not have, or one in two projects; a built-in check in no project (a new check has to be given
         one, so the plan stays complete); a dependency on a project that is not there, on itself, or without a
-        reason; the same project under both needs and after; and a loop.
+        reason; the same project under both needs and after; a requirement of no known kind or of two, a licence
+        without a name or with checks of its own, an entry for a check the project does not hold; and a loop.
         A catalog folder without the file gives an empty list.
     #>
     [CmdletBinding()]
@@ -49,7 +53,19 @@ function Import-PostureProject {
         $seen = @{}
         foreach ($kind in 'needs', 'after') {
             foreach ($edge in @($(if ($p.Contains($kind)) { $p[$kind] }))) {
-                $other = [string]$edge['project']
+                $named = @('project', 'license', 'role', 'permission', 'service' | Where-Object { $edge.Contains($_) -and -not [string]::IsNullOrWhiteSpace([string]$edge[$_]) })
+                if ($named.Count -ne 1) { throw "projects.json: $id $kind something that is not one project, license, role, permission or service" }
+                if ($kind -eq 'after' -and $named[0] -ne 'project') { throw "projects.json: $id after names something that is not a project" }
+                $other = @($edge[$named[0]]) -join ' or '
+                foreach ($c in @($(if ($edge.Contains('checks')) { $edge['checks'] }))) {
+                    if ($named[0] -eq 'license') { throw "projects.json: $id lists checks for $other; a licence is for the checks gated on it" }
+                    if ([string]$c -notin @($p['checks'])) { throw "projects.json: $id $kind $other for $c, which it does not hold" }
+                }
+                if ($named[0] -ne 'project') {
+                    if ($named[0] -eq 'license' -and (-not $edge.Contains('name') -or [string]::IsNullOrWhiteSpace([string]$edge['name']))) { throw "projects.json: $id needs $other without a name" }
+                    if ([string]::IsNullOrWhiteSpace([string]$edge['why'])) { throw "projects.json: $id needs $other without saying why" }
+                    continue
+                }
                 if (-not $byId.ContainsKey($other)) { throw "projects.json: $id $kind '$other', which is not a project" }
                 if ($other -eq $id) { throw "projects.json: $id $kind itself" }
                 if ([string]::IsNullOrWhiteSpace([string]$edge['why'])) { throw "projects.json: $id $kind $other without saying why" }
@@ -65,7 +81,7 @@ function Import-PostureProject {
         if ($state[$id] -eq 'done') { return }
         if ($state[$id] -eq 'open') { throw "projects.json: a loop, $(@($trail + $id) -join ' waits on ')" }
         $state[$id] = 'open'
-        foreach ($kind in 'needs', 'after') { foreach ($edge in @($(if ($byId[$id].Contains($kind)) { $byId[$id][$kind] }))) { & $visit ([string]$edge['project']) @($trail + $id) } }
+        foreach ($kind in 'needs', 'after') { foreach ($edge in @($(if ($byId[$id].Contains($kind)) { $byId[$id][$kind] }) | Where-Object { $_ -and $_.Contains('project') })) { & $visit ([string]$edge['project']) @($trail + $id) } }
         $state[$id] = 'done'
     }
     foreach ($p in $projects) { & $visit ([string]$p['id']) @() }
@@ -92,7 +108,8 @@ function Get-PosturePlan {
 
         Returns $null when the catalog has no projects file. Otherwise: counts; columns (inPlace, start, then,
         after, later), each a list of projects with id, name, what, state, risk, points, size, toFix, notJudged,
-        improvementsOnly, checks (the failing ones), waitsOn (name, kind, why, state) and checkFirst; edges between
+        improvementsOnly, checks (the failing ones), waitsOn (name, kind, why, state), requires (the licence, role,
+        permission or service the failing ones wait on: kind, name, why) and checkFirst; edges between
         projects in neighbouring columns (from, to, kind); and whenever.
     #>
     [CmdletBinding()]
@@ -140,16 +157,34 @@ function Get-PosturePlan {
             id = $id; name = [string]$p['name']; what = [string]$p['what']; state = $state; risk = $risk; points = $points
             size = $(if ($failing.Count -gt 0) { $size } else { '' }); toFix = $failing.Count; notJudged = $notJudged
             improvementsOnly = [bool]($failing.Count -gt 0 -and @($failing | Where-Object { $_.category -ne 'improve' }).Count -eq 0)
-            checks = $ranked; waitsOn = @(); checkFirst = @(); wave = -1
+            checks = $ranked; waitsOn = @(); requires = @(); checkFirst = @(); wave = -1
         }
     }
 
     # 2. What each needed project waits on, and its column: one after the last needed project it waits on.
+    # An entry that names checks counts only when one of them fails; a licence counts when a failing check is gated on
+    # exactly its tokens.
     $edgesOf = @{}
+    $gateOf = { param([string] $checkId) $entry = $check[$checkId]; (@($(if ($entry -and $entry.Contains('license')) { $entry['license'] })) | Where-Object { $_ } | Sort-Object) -join '|' }
     foreach ($p in $projects) {
         $list = [System.Collections.Generic.List[object]]::new()
-        foreach ($kind in 'needs', 'after') { foreach ($e in @($(if ($p.Contains($kind)) { $p[$kind] }))) { $list.Add([ordered]@{ project = [string]$e['project']; kind = $kind; why = [string]$e['why'] }) } }
+        $requires = [System.Collections.Generic.List[object]]::new()
+        $failingIds = @($info[[string]$p['id']].checks | ForEach-Object { $_.id })
+        $gates = @($failingIds | ForEach-Object { & $gateOf $_ })
+        foreach ($kind in 'needs', 'after') {
+            foreach ($e in @($(if ($p.Contains($kind)) { $p[$kind] }))) {
+                if ($e.Contains('checks') -and @($e['checks'] | Where-Object { [string]$_ -in $failingIds }).Count -eq 0) { continue }
+                if ($e.Contains('project')) { $list.Add([ordered]@{ project = [string]$e['project']; kind = $kind; why = [string]$e['why'] }); continue }
+                if ($e.Contains('license')) {
+                    if (((@($e['license']) | Sort-Object) -join '|') -in $gates) { $requires.Add([ordered]@{ kind = 'license'; name = [string]$e['name']; why = [string]$e['why'] }) }
+                    continue
+                }
+                $what = @('role', 'permission', 'service' | Where-Object { $e.Contains($_) })[0]
+                $requires.Add([ordered]@{ kind = $what; name = [string]$e[$what]; why = [string]$e['why'] })
+            }
+        }
         $edgesOf[[string]$p['id']] = $list
+        if ($failingIds.Count -gt 0) { $info[[string]$p['id']].requires = $requires.ToArray() }
     }
     $waveOf = {
         param([string] $id)

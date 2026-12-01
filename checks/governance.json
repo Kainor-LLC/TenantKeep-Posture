@@ -145,7 +145,8 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.2",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "Access packages are a way to hand out access. Guest access that outlives its need is judged by ID-012 and GV-003."
     },
     {
       "id": "GV-005",
@@ -263,7 +264,10 @@
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "GV-008",
@@ -296,7 +300,8 @@
         "iso27001": "A.8.24",
         "cmmc": "SC.L2-3.13.10",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "An expired certificate is an outage for the people who use the application. It opens nothing to an attacker."
     },
     {
       "id": "GV-009",
@@ -334,7 +339,10 @@
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1098"
+      ]
     },
     {
       "id": "GV-010",
@@ -367,7 +375,8 @@
         "iso27001": "A.5.2",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A missing owner is upkeep: nobody renews or reviews the application. What it can do is judged by ID-011 and ID-024."
     },
     {
       "id": "GV-011",
@@ -529,7 +538,10 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "GV-015",
@@ -575,7 +587,8 @@
         "maester": [
           "MT.1107"
         ]
-      }
+      },
+      "noAttack": "A package that names a deleted group gives less access than was asked for. Nothing is opened by it."
     },
     {
       "id": "GV-016",
@@ -620,7 +633,8 @@
         "maester": [
           "MT.1109"
         ]
-      }
+      },
+      "noAttack": "A request nobody can answer gives no access. Packages that give it with no approval at all are judged by GV-020."
     },
     {
       "id": "GV-017",
@@ -664,7 +678,8 @@
         "maester": [
           "MT.1110"
         ]
-      }
+      },
+      "noAttack": "A resource in no package gives nobody access until a package is made for it. Who may ask is judged by GV-019 and GV-020."
     },
     {
       "id": "GV-018",
@@ -839,7 +854,10 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      }
+      },
+      "attack": [
+        "T1078.004"
+      ]
     },
     {
       "id": "GV-022",
@@ -880,7 +898,8 @@
         "zeroTrust": [
           "21877"
         ]
-      }
+      },
+      "noAttack": "A sponsor is who answers for a guest and holds no rights over the account. Guests nobody uses are judged by ID-012."
     }
   ]
 }

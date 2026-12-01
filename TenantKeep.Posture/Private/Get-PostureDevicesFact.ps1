@@ -395,6 +395,11 @@ function Get-PostureDevicesFact {
         $tied = 'Two platform restrictions in 09-intune-enrollment-restrictions.json have the same priority and disagree, so which one a device meets first is not known.'
         if ($windowsGoverned.old) { $notEvaluated['DEV-009'] = $reachUnsaid } elseif ($windowsGoverned.tie) { $notEvaluated['DEV-009'] = $tied }
         $facts.windowsPersonalEnrollmentBlocked = $windowsGoverned.closed
+        # Each platform's own answer, for the coverage chart, whatever the profile's BYOD stance: closed, open, or null.
+        $facts.personalEnrollmentClosed = [ordered]@{ windows = $windowsGoverned.closed }
+        foreach ($key in 'iOS', 'macOS', 'android', 'androidForWork') { $facts.personalEnrollmentClosed[$key] = (& $governing $(if ($key -eq 'iOS') { 'ios' } else { $key })).closed }
+        # Without the one default restriction every tenant has, or with a row of no kind, none of them is known.
+        if ($default.Count -ne 1 -or -not $restrictTyped) { foreach ($key in @($facts.personalEnrollmentClosed.get_Keys())) { $facts.personalEnrollmentClosed[$key] = $null } }
         # DEV-016: personal phones and Macs enrol only when the profile's BYOD stance is full management. Android has
         # two doors, device administrator (android) and the work profile (androidForWork): both have to be closed
         # (Graph beta lists androidRestriction and androidForWorkRestriction apart, read 2026-11-30).
@@ -634,6 +639,8 @@ function Get-PostureDevicesFact {
         $facts.compliancePlatforms = $(if (Test-PostureRowValue @($cp | Where-Object { $_ }) 'Type', 'Assignments') { $byPlatform.Count } else { $null })
         if ($null -eq $facts.compliancePlatforms) { $notEvaluated['DEV-015'] = 'A compliance policy in 09-intune-compliance-policies.json does not say its platform or how often it is assigned.' }
         $affected.compliancePlatformsWithoutDeviceRisk = @(@($byPlatform.get_Keys()) | Where-Object { $byPlatform[$_] -eq 'no' } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned compliance policy requires a Defender device risk of Clear or Low' } })
+        # For the coverage chart: each platform with an assigned policy, yes, no or unsaid.
+        $facts.complianceRiskByPlatform = $byPlatform
         $riskUnsaid = @(@($byPlatform.get_Keys()) | Where-Object { $byPlatform[$_] -eq 'unsaid' })
         $lacking = @($affected.compliancePlatformsWithoutDeviceRisk).Count
         $facts.compliancePlatformsWithoutDeviceRisk = $(if ($lacking -gt 0 -or $riskUnsaid.Count -eq 0) { $lacking } else { $null })

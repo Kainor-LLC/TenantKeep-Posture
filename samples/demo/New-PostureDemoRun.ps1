@@ -414,12 +414,16 @@ $byDay = [ordered]@{}; for ($d = 6; $d -ge 0; $d--) { $day = $AsOf.AddDays(-$d);
 $total = ($byDay.Values | Measure-Object -Sum).Sum
 Write-Demo '06-signins-summary' @{
     WindowStartUtc = Get-DemoDate 7; WindowEndUtc = Get-DemoDate 0; Days = 7; SignIns = $total; Interactive = [int]($total * 0.18); Failures = [int]($total * 0.021); MfaRequired = [int]($total * 0.09); Risky = 6
-    LegacySignIns = 0; LegacyUsers = 0; Pages = 12
+    LegacySignIns = 0; LegacyUsers = 0; LegacyUsersCapped = $false; Pages = 12
     ByClientApp = [ordered]@{ Browser = [int]($total * 0.41); 'Mobile Apps and Desktop clients' = [int]($total * 0.59) }
     ByConditionalAccessStatus = [ordered]@{ success = [int]($total * 0.93); notApplied = [int]($total * 0.05); failure = [int]($total * 0.02) }
     ByDay = $byDay; ByCountry = [ordered]@{ US = [int]($total * 0.96); CA = [int]($total * 0.025); GB = [int]($total * 0.01); NG = 31; RU = 12 }
     FailuresByErrorCode = [ordered]@{ '50126' = 188; '50074' = 140; '53003' = 37; '50140' = 92; '50053' = 9 }
-    ReportOnlyPolicies = @('CA-004-Guests-Require MFA and limit apps', 'Sign-in risk: require MFA (report-only pilot)')
+    Scope = 'Interactive user sign-ins, as auditLogs/signIns returns them by default. Non-interactive and service principal sign-ins are not counted.'
+    ReportOnlyPolicies = @(
+        [ordered]@{ Id = 'p-004'; Name = 'CA-004-Guests-Require MFA and limit apps'; WouldBlock = 12; WouldInterrupt = 340; WouldPass = 1180; UsersAffected = 46; UsersAffectedOrMore = $false }
+        [ordered]@{ Id = 'p-008'; Name = 'Sign-in risk: require MFA (report-only pilot)'; WouldBlock = 0; WouldInterrupt = 6; WouldPass = 2210; UsersAffected = 5; UsersAffectedOrMore = $false }
+    )
     AdminSignIns = @($admins | ForEach-Object { @{ UserPrincipalName = $_.Upn; SignIns = 40 + $rnd.Next(60); SingleFactor = 0; Failures = $rnd.Next(3); LastSignIn = Get-DemoDate 0.3 } })
     SprayAddresses = @(); SprayTrackingCapped = $false
 }
@@ -468,6 +472,9 @@ Write-Demo '10-app-registrations' @(
     @{ Id = (Get-DemoId 'f6000000' 3); AppId = (Get-DemoId 'f7000000' 3); DisplayName = 'Intranet Search'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 400; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -280; NextExpiry = Get-DemoDate -280; LatestExpiry = Get-DemoDate -280; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 730; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
     @{ Id = (Get-DemoId 'f6000000' 4); AppId = (Get-DemoId 'f7000000' 4); DisplayName = 'Plotter Gateway'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 600; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -500; NextExpiry = Get-DemoDate -500; LatestExpiry = Get-DemoDate -500; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 180; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
 )
+# The credentials above by the day they end, as the collector counts them: one lapsed, two within 200 days, two later.
+$endsOn = [ordered]@{}; foreach ($d in 19, 200) { $endsOn[$AsOf.AddDays($d).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)] = 1 }
+Write-Demo '10-app-registrations-summary' ([ordered]@{ Applications = 4; CredentialsNotRead = 0; Credentials = 5; Expired = 1; Undated = 0; Later = 2; DueByDay = $endsOn })
 # The owners of each registration, as the owners step writes them: OwnerCount counts every owner, UserOwnerCount the
 # users, OwnerUpns names them and OwnerIds holds every owner's id. Plotter Gateway's second owner is a service
 # principal. Drawing Vault Sync holds a directory role, and its owner is only eligible for one that covers it (ID-071).
@@ -512,6 +519,7 @@ Write-Demo '10-service-principals' @(
     (& $sp (Get-DemoId 'f7000000' 4) 'Plotter Gateway' $true $true)
     (& $sp (Get-DemoId 'f7000000' 5) 'Mailbox Archiver' $true $false)
 )
+Write-Demo '10-service-principals-summary' ([ordered]@{ ServicePrincipals = 12; CredentialsNotRead = 0; SamlCertificates = 0; SamlExpired = 0; SamlUndated = 0; SamlLater = 0; SamlDueByDay = [ordered]@{} })
 # No application with single sign-on is open to every account, so there is no provisioning to read (GV-018).
 Write-Demo '10-app-provisioning' @()
 # One application is published through Application Proxy, behind an Entra sign-in (ID-077).

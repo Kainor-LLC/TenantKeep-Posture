@@ -370,7 +370,7 @@ function ConvertTo-PostureReportModel {
     $topFive = @($recommendations.Values | ForEach-Object { $_ } | Select-Object -First 5)
     $projected = $(if ($possible -gt 0) { [Math]::Round(100.0 * ($earned + [double](@($topFive | ForEach-Object { $w = $weight[[string]$_.severity]; if ($w) { $w } else { 1 } }) + 0 | Measure-Object -Sum).Sum) / $possible) } else { $null })
     $earlierRuns = @($(try { Get-PostureScoreHistory -Run $Evidence } catch { @() }))
-    $history = @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score } })))
+    $history = @(Get-PostureScoreMark -Point @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; catalog = $_.catalog } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score; catalog = $(if ($Run.Contains('catalogVersion')) { [string]$Run['catalogVersion'] }) } }))))
     $outcomes = @(Get-PostureOutcomeResult -Catalog $Catalog -Result @($results) -History $earlierRuns)
     $impactOf = { param($x) if ($x.userImpact) { [string]$x.userImpact['level'] } else { 'unknown' } }
     $failingRecs = @($recommendations.Values | ForEach-Object { $_ })
@@ -581,8 +581,10 @@ function ConvertTo-PostureReportModel {
 
     # The limits the checks judged by, the profile's and the baseline's included, so a chart's colour and the check agree.
     $chartLimits = @{}
-    foreach ($x in @($results | Where-Object { $_.id -in 'HY-014', 'HY-028' -and $_.Contains('thresholds') -and $_['thresholds'] })) { foreach ($k in @($x['thresholds'].get_Keys())) { $chartLimits[$k] = $x['thresholds'][$k] } }
-    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Threshold $chartLimits -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
+    foreach ($x in @($results | Where-Object { $_.id -in 'HY-014', 'HY-028', 'ID-027', 'ID-061' -and $_.Contains('thresholds') -and $_['thresholds'] })) { foreach ($k in @($x['thresholds'].get_Keys())) { $chartLimits[$k] = $x['thresholds'][$k] } }
+    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Threshold $chartLimits -OrgProfile $OrgProfile -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
+    if ($fullTier) { $standing = @(Get-PostureReferenceStanding -Catalog $Catalog -Result @($results)); if ($standing.Count) { $charts['references'] = $standing } }
+    Set-PostureChartCovered -Chart $charts -Result @($results)
     if ($charts.Contains('secureScoreActions') -and $charts['secureScoreActions'].Contains('all')) {
         # Which of Microsoft's open actions a check here also judges, with this run's answer. The ten on the card are
         # the same rows as the first ten of the full list, so both carry it.

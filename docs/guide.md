@@ -265,7 +265,8 @@ Two views in Recommendations answer two different questions. The Roadmap lanes s
 what matters most. The Remediation Plan under them puts the work in order: the checks are grouped into projects, and a
 flow chart shows which projects can start now, side by side, and which wait on another, with a solid arrow where one
 is needed first and a dashed one where it is only better to wait. The same plan is written out below the chart with
-the reason for each wait and the checks each project fixes. Highest Risk Only dims everything but the critical and
+the reason for each wait, the checks each project fixes, and the licence, role, permission or service those checks
+wait on. Highest Risk Only dims everything but the critical and
 high risk projects. The order is a recommendation, and a project that waits on something the run could not read says
 so.
 
@@ -428,7 +429,7 @@ findings.json at the top of the run is the assessment as one document: a summary
 (severity, then how many objects it affects) with what was found, why it matters, how to fix it, the portal and Learn
 links, the licence it needs and up to 25 affected objects, plus accepted risks, what could not be evaluated, and the
 passing checks that carry a reason (`passedWithReason`: id, title and reason, empty when there are none, such as
-ID-002's heads-up on permanent readers). `schemaVersion` is 2 since that list was added; nothing in version 1 changed.
+ID-002's heads-up on permanent readers). `schemaVersion` is 2 since that list and the plan's `requires` were added; nothing in version 1 changed.
 Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 

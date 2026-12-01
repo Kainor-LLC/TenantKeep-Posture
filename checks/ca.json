@@ -361,7 +361,8 @@
         "iso27001": "A.5.1",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A report-only policy shows as report-only, and what it would have stopped depends on the policy. The protections themselves are judged by the checks that look for an enforced policy, such as CA-002."
     },
     {
       "id": "CA-007",
@@ -676,7 +677,10 @@
           "MT.1038",
           "MT.1066"
         ]
-      }
+      },
+      "attack": [
+        "T1556.009"
+      ]
     },
     {
       "id": "CA-014",
@@ -714,7 +718,8 @@
         "iso27001": "A.5.1",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A disabled policy is clutter in the list and does not change who can sign in. The protections themselves are judged by the checks that look for an enforced policy, such as CA-002."
     },
     {
       "id": "CA-015",
@@ -756,7 +761,8 @@
         "iso27001": "A.5.37",
         "cmmc": "",
         "cisa-scuba": ""
-      }
+      },
+      "noAttack": "A name helps a reviewer read the list. It changes nothing a policy does."
     },
     {
       "id": "CA-016",
@@ -1177,7 +1183,10 @@
         "maester": [
           "MT.1184"
         ]
-      }
+      },
+      "attack": [
+        "T1556.009"
+      ]
     },
     {
       "id": "CA-025",
@@ -1587,7 +1596,8 @@
         "maester": [
           "MT.1020"
         ]
-      }
+      },
+      "noAttack": "A policy that stops the directory sync is an outage. Nothing is left open to an attacker by it."
     },
     {
       "id": "CA-034",

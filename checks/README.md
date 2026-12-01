@@ -27,7 +27,8 @@ Every check carries, and the catalog test enforces:
 | `deepLink` | Portal deep link, or null |
 | `narrative` | Why it matters: two to four factual sentences |
 | `frameworks` | Reference numbers only: `nist-csf-2`, `iso27001`, `cmmc`, `cisa-scuba`. Never framework text. No CIS: the benchmarks are licensed and Kainor is not a SecureSuite vendor |
-| `attack` | Optional: the MITRE ATT&CK Enterprise technique ids the check helps stop or detect, for example `["T1078.004", "T1110.003"]`. Sub-techniques where one fits. Left off where no technique fits (the user experience domain, housekeeping checks) |
+| `attack` | Optional: the MITRE ATT&CK Enterprise technique ids the check helps stop or detect, for example `["T1078.004", "T1110.003"]`. Sub-techniques where one fits. Only a technique the check's failing state leaves open: fewer, true mappings |
+| `noAttack` | Why the check names no technique, in a sentence: the user experience domain, housekeeping, a check on a whole queue or score, or a technique `attack.json` does not hold. In place of `attack`, never beside it. Every shipped check has one of the two, and the catalog test fails on one with neither or on a reason that points at a check without techniques; a custom check needs neither |
 | `references` | Optional: other tools' ids for the same setting, by kind. `secureScore` lists the Microsoft Secure Score control ids the check overlaps, for example `{ "secureScore": ["BlockLegacyAuthentication"] }`; the report then shows, beside each of Microsoft's open actions, the check here that also judges it. Those ids are Microsoft's (the `id` of a control profile in Graph) and must be in `references/secure-score.json`, which a tenant's own list feeds; the catalog test fails on one that is not. `scuba` lists CISA SCuBA policy ids the check covers beyond the one in `frameworks.cisa-scuba`, which stays the policy the check is filed under in the crosswalk. `maester` lists the Maester test ids the check covers. `zeroTrust` lists the test ids of Microsoft's Zero Trust Assessment the check covers. Covering a policy means judging the same setting; the check's own bar can differ from the reference's, and a baseline can raise it |
 
 `catalog.json` holds the catalog version recorded in every run (spec 12.7). `chains.json` holds the control chains
@@ -49,7 +50,11 @@ read yet when it could not be evaluated. A step naming a check the catalog lacks
 `projects.json` groups the checks into projects, the pieces of work an administrator would plan ("Bring devices under
 management"), and says what each waits on. `needs` names projects that have to be finished first, because this one
 causes harm or cannot work without them; `after` names a recommended order. Each carries its reason in `why`, which
-the report shows. Every built-in check belongs to exactly one project: the catalog refuses to load a check in two
+the report shows. `needs` also names what else the work waits on, one entry each: `license` (the tokens, any one of
+them, with the `name` the report shows), `role`, `permission` or `service`. A licence belongs to the checks whose own
+`license` is exactly its tokens, and a test fails when a check's licence is not named in its project, or when a
+project names one that none of its checks requires. Any other entry may list `checks`, the ones it is for; the report
+shows an entry, and holds the project back for it, only when one of those fails. Every built-in check belongs to exactly one project: the catalog refuses to load a check in two
 projects or in none, so a new check has to be given a project and the plan leaves nothing out. Loops are refused too.
 
 The report turns this into a plan for one tenant (`Get-PosturePlan`): the projects with something to fix, in columns
@@ -152,6 +157,8 @@ documentation, is listed here.
 - ID-045: where the certificate that verifies signed SAML requests is kept,
   since a Verify key on a service principal counts as a credential, and whether a managed identity's own certificate is
   among its keys (verify).
+- ID-087: that a tenant whose subscriptions hold neither AAD_WRKLDID_P1 nor AAD_WRKLDID_P2 has no list of risky workload
+  identities to read, since it is not asked for there, and that the first of the two is enough to read it (verify).
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).

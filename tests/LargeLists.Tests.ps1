@@ -455,6 +455,25 @@ Describe 'The service principal list, read once into a summary' {
         }
     }
 
+    It 'keeps of a row only the properties its list is read for, and leaves out the ones the row does not have' {
+        # The rest of a row is most of its memory: an enterprise application kept whole took four times as much.
+        $dir = & $script:SpFolder 'sp-slim' { param($rows) foreach ($r in $rows) { $r['KeyDetail'] = 'no reader needs this' }; ($rows | Where-Object { $_.Id -eq 'sp-crm' }).Remove('OwnerCount') }
+        InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } {
+            param($Dir)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $s = Get-PostureServicePrincipalSummary -Evidence $Dir
+            $app = $s.enterpriseApps[0]
+            @($app.get_Keys() | Sort-Object) | Should -Be @('AppOwnerOrganizationId', 'AppRoleAssignmentRequired', 'DisplayName', 'HomeTenantApp', 'Id', 'PreferredSingleSignOnMode', 'SamlCertExpiry')
+            Test-PostureValuePresent $app 'OwnerCount' | Should -BeFalse -Because 'a property the row does not have is not there in what is kept'
+            @($s.withCredentials[0].get_Keys() | Sort-Object) | Should -Be @('AppOwnerOrganizationId', 'Certs', 'DisplayName', 'Id', 'PreferredSingleSignOnMode', 'Secrets', 'SigningCredentials')
+            Test-PostureValuePresent $s.withCredentials[0] 'PreferredSingleSignOnMode' | Should -BeTrue -Because 'a property that is there and null stays there'
+            $s.withCredentials[0]['PreferredSingleSignOnMode'] | Should -BeNullOrEmpty
+            @($s.samlWithExpiry[0].get_Keys() | Sort-Object) | Should -Be @('DisplayName', 'Id', 'SamlCertExpiry')
+            @($s.openSso[0].get_Keys() | Sort-Object) | Should -Be @('DisplayName', 'Id')
+            @($s.hrConnectors[0].get_Keys()) | Should -Be @('Id')
+        }
+    }
+
     It 'says when a row leaves out what a check judges on' {
         $dir = & $script:SpFolder 'sp-gaps' { param($rows) $rows[5].Remove('AppOwnerOrganizationId'); $rows[6].Remove('SigningCredentials'); $rows[7].Remove('AppId'); $rows[8].AccountEnabled = $null; $rows[9].Certs = $null }
         InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } {

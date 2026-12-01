@@ -248,7 +248,8 @@ function ConvertTo-PostureBarChart {
     .SYNOPSIS
         A segmented bar: one whole split into parts, each block labelled with its count where it fits, a legend of
         names and counts, and the table. Thin (no text) for rows of a list, tall for a bar standing alone. A part with a
-        null value was not read: it has no block and says "not read".
+        null value was not read: it has no block and says "not read". -Tick marks a share of the bar, a limit, with
+        -TickLabel in words under it.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -256,7 +257,9 @@ function ConvertTo-PostureBarChart {
         [Parameter(Mandatory)] [object[]] $Segment,
         [switch] $Thin,
         [switch] $NoTable,
-        [string] $Name = 'bar'
+        [string] $Name = 'bar',
+        [AllowNull()] [object] $Tick,
+        [string] $TickLabel = ''
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
     $read = @($Segment | Where-Object { $null -ne $_.value })
@@ -269,12 +272,17 @@ function ConvertTo-PostureBarChart {
         }) -join ''
     $aria = (& $h ("$Name. " + (@($Segment | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + '.'))
     $bar = '<div class="segbar' + $(if ($Thin) { ' thin' }) + '" role="img" aria-label="' + $aria + '">' + $blocks + '</div>'
+    $tickNote = ''
+    if ($null -ne $Tick) {
+        $bar = '<div class="segbar-wrap">' + $bar + '<i class="bar-tick" style="left:' + ('{0:0.##}' -f [Math]::Min(100, [Math]::Max(0, [double]$Tick))) + '%" title="' + (& $h $TickLabel) + '"></i></div>'
+        $tickNote = '<p class="hint chart-note"><i class="bar-tick key" aria-hidden="true"></i>' + (& $h $TickLabel) + '</p>'
+    }
     # A thin bar carries no numbers: on paper, where there is nothing to hover over, they follow it in words.
     if ($Thin) { return $bar + '<span class="print-only">' + (& $h (@($Segment | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ')) + '</span>' }
     $legend = $(if (@($Segment).Count -lt 2) { '' } else { '<ul class="legend">' + (@($Segment | ForEach-Object { '<li><i class="sw t-' + (& $h $(if ($null -eq $_.value) { 'unk' } else { $_.tone })) + '"></i>' + (& $h $_.label) + ' <strong>' + (Format-PostureChartValue $_.value) + '</strong></li>' }) -join '') + '</ul>' })
     $note = $(if ($unread.Count) { '<p class="hint chart-note">' + (& $h "Not read, and left out of the bar: $($unread -join ', ').") + '</p>' } else { '' })
     $table = $(if ($NoTable) { '' } else { ConvertTo-PostureChartTable -Header @('Part', 'Count') -Row @($Segment | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Exact)) }) })
-    return $bar + $legend + $note + $table
+    return $bar + $legend + $tickNote + $note + $table
 }
 
 function ConvertTo-PostureRankedBarChart {
@@ -313,9 +321,11 @@ function ConvertTo-PostureRankedBarChart {
 function ConvertTo-PostureLineChart {
     <#
     .SYNOPSIS
-        A single series over time: a 2px line, the points as dots, the last value labelled, the axis from zero (or
+        A series over time: a 2px line, the points as dots, the last value labelled, the axis from zero (or
         0 to 100 with -Percent). Point: label (a date) and value. Fewer than two points draw no line. A point with a
-        null value was not read: the line has a gap there, with no dot.
+        null value was not read: the line has a gap there, with no dot. A point may carry mark, words for a change at it
+        (a dashed upright line), and with -SecondName second, the value of a second series. -Reference: label and value
+        of levels to compare with, drawn as dashed lines.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -323,12 +333,17 @@ function ConvertTo-PostureLineChart {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Point,
         [string] $Name = 'trend',
         [switch] $Percent,
+        [AllowEmptyCollection()] [object[]] $Reference = @(),
+        [string] $SeriesName = 'Value',
+        [string] $SecondName = '',
         [int] $Width = 560,
         [int] $Height = 180
     )
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
     $pts = @($Point)
-    $max = $(if ($Percent) { 100 } else { [Math]::Max(1, [double](@(@($pts | Where-Object { $null -ne $_.value } | ForEach-Object { [double]$_.value }) + 0 | Measure-Object -Maximum).Maximum)) })
+    $markOf = { param($p) if ($p -is [System.Collections.IDictionary] -and $p.Contains('mark')) { $p['mark'] } }
+    $secondOf = { param($p) if ($SecondName -and $p -is [System.Collections.IDictionary] -and $p.Contains('second')) { $p['second'] } }
+    $max = $(if ($Percent) { 100 } else { [Math]::Max(1, [double](@(@($pts | ForEach-Object { $_.value; & $secondOf $_ } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) + 0 | Measure-Object -Maximum).Maximum)) })
     $left = 34; $right = 60; $top = 12; $bottom = 26
     $pw = $Width - $left - $right; $ph = $Height - $top - $bottom
     $xOf = { param([int] $i) $left + $(if ($pts.Count -gt 1) { $pw * $i / ($pts.Count - 1) } else { $pw / 2 }) }
@@ -338,19 +353,35 @@ function ConvertTo-PostureLineChart {
         $y = & $yOf $tick
         $null = $sb.Append(('<line class="grid" x1="{0}" y1="{1:0.#}" x2="{2}" y2="{1:0.#}"/><text class="tick" x="{3}" y="{4:0.#}" text-anchor="end">{5}</text>' -f $left, $y, ($left + $pw), ($left - 6), ($y + 4), (Format-PostureChartNumber $tick)))
     }
+    foreach ($ref in @($Reference | Where-Object { $_ -and $null -ne $_.value })) { $null = $sb.Append(('<line class="ref" x1="{0}" y1="{1:0.#}" x2="{2}" y2="{1:0.#}"><title>{3}: {4}</title></line>' -f $left, (& $yOf ([double]$ref.value)), ($left + $pw), (& $h $ref.label), (Format-PostureChartValue $ref.value))) }
+    # The labels of the levels, from the top down: above its line, the lowest of several under it, and each at least a
+    # line under the one before.
+    $lastY = [double]::NegativeInfinity
+    $levels = @($Reference | Where-Object { $_ -and $null -ne $_.value } | Sort-Object { - [double]$_.value })
+    for ($i = 0; $i -lt $levels.Count; $i++) {
+        $ly = [Math]::Max((& $yOf ([double]$levels[$i].value)) + $(if ($i -and $i -eq $levels.Count - 1) { 12 } else { -4 }), $lastY + 13); $lastY = $ly
+        $null = $sb.Append(('<text class="ref-label" x="{0}" y="{1:0.#}">{2} {3}</text>' -f ($left + 6), $ly, (& $h $levels[$i].label), (Format-PostureChartValue $levels[$i].value)))
+    }
+    for ($i = 0; $i -lt $pts.Count; $i++) { $said = [string](& $markOf $pts[$i]); if ($said) { $null = $sb.Append(('<line class="mark" x1="{0:0.#}" y1="{1}" x2="{0:0.#}" y2="{2}"><title>{3}</title></line>' -f (& $xOf $i), $top, ($top + $ph), (& $h $said))) } }
+    if ($SecondName -and @($pts | Where-Object { $null -ne (& $secondOf $_) }).Count -gt 1) {
+        $d2 = @(for ($i = 0; $i -lt $pts.Count; $i++) { $n = & $secondOf $pts[$i]; if ($null -ne $n) { '{0}{1:0.#},{2:0.#}' -f $(if ($i -and $null -ne (& $secondOf $pts[$i - 1])) { 'L' } else { 'M' }), (& $xOf $i), (& $yOf ([double]$n)) } }) -join ' '
+        $null = $sb.Append('<path class="line second" d="' + $d2 + '"/>')
+    }
     if ($pts.Count -gt 1) {
         $d = @(for ($i = 0; $i -lt $pts.Count; $i++) { if ($null -ne $pts[$i].value) { '{0}{1:0.#},{2:0.#}' -f $(if ($i -and $null -ne $pts[$i - 1].value) { 'L' } else { 'M' }), (& $xOf $i), (& $yOf ([double]$pts[$i].value)) } }) -join ' '
         $null = $sb.Append('<path class="line" d="' + $d + '"/>')
     }
     for ($i = 0; $i -lt $pts.Count; $i++) {
         $p = $pts[$i]; $x = & $xOf $i
-        if ($null -ne $p.value) { $null = $sb.Append(('<circle class="dot" cx="{0:0.#}" cy="{1:0.#}" r="4"><title>{2}: {3}</title></circle>' -f $x, (& $yOf ([double]$p.value)), (& $h $p.label), (Format-PostureChartNumber ([double]$p.value)))) }
+        if ($null -ne $p.value) { $null = $sb.Append(('<circle class="dot{4}" cx="{0:0.#}" cy="{1:0.#}" r="{5}"><title>{2}: {3}</title></circle>' -f $x, (& $yOf ([double]$p.value)), (& $h $p.label), (Format-PostureChartNumber ([double]$p.value)), $(if ($pts.Count -gt 30) { ' small' }), $(if ($pts.Count -gt 30) { '1.5' } else { '4' }))) }
         if ($i -eq 0 -or $i -eq $pts.Count - 1) { $null = $sb.Append(('<text class="tick" x="{0:0.#}" y="{1}" text-anchor="middle">{2}</text>' -f $x, ($Height - 6), (& $h $p.label))) }
     }
     if ($pts.Count) { $last = $pts[-1]; $null = $sb.Append(('<text class="end-label" x="{0:0.#}" y="{1:0.#}">{2}</text>' -f ((& $xOf ($pts.Count - 1)) + 8), ((& $yOf $(if ($null -eq $last.value) { 0 } else { [double]$last.value })) + 4), (Format-PostureChartValue $last.value))) }
-    $aria = (& $h ("$Name. " + (@($pts | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') + '.'))
-    $table = ConvertTo-PostureChartTable -Header @('When', 'Value') -Row @($pts | ForEach-Object { , @($_.label, (Format-PostureChartValue $_.value -Exact)) })
-    return '<svg class="linechart" viewBox="0 0 ' + $Width + ' ' + $Height + '" role="img" aria-label="' + $aria + '">' + $sb.ToString() + '</svg>' + $table
+    $words = { param($p) "$(Format-PostureChartValue $p.value -Exact)$(if (& $markOf $p) { " ($(& $markOf $p))" })" }
+    $aria = (& $h ("$Name. " + (@($pts | ForEach-Object { "$($_.label) $(& $words $_)$(if ($SecondName) { ", $SecondName $(Format-PostureChartValue (& $secondOf $_) -Exact)" })" }) -join ', ') + $(if ($Reference.Count) { '. ' + (@($Reference | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') }) + '.'))
+    $table = ConvertTo-PostureChartTable -Header (@('When', $SeriesName) + @(if ($SecondName) { $SecondName })) -Row @($pts | ForEach-Object { , (@($_.label, (& $words $_)) + @(if ($SecondName) { Format-PostureChartValue (& $secondOf $_) -Exact })) })
+    $legend = $(if ($SecondName) { ConvertTo-PostureChartLegend -Item @(@{ label = $SeriesName; tone = 'c1' }, @{ label = $SecondName; tone = 'err' }) } else { '' })
+    return '<svg class="linechart" viewBox="0 0 ' + $Width + ' ' + $Height + '" role="img" aria-label="' + $aria + '">' + $sb.ToString() + '</svg>' + $legend + $table
 }
 
 function ConvertTo-PostureScoreRing {
@@ -424,7 +455,9 @@ function ConvertTo-PostureStateGrid {
         mark and a word in every cell, so colour is never the only way to read it and the grid is its own table.
     .DESCRIPTION
         Row: label and cells, a dictionary by column. A cell is the state, or a dictionary of state and text where the
-        word is the cell's own ("hard fail (-all)"). A cell that is not there, that is null, or whose state is not one
+        word is the cell's own ("hard fail (-all)"). A cell whose state is plain is words with no judgement, a count or a
+        date, and not read when it has none; bar is words with a thin bar of segments under them; blank is a cell nothing
+        judges. A cell that is not there, that is null, or whose state is not one
         of these was not read: a dashed grey cell with a dash, never off and never zero.
     #>
     [CmdletBinding()]
@@ -442,10 +475,13 @@ function ConvertTo-PostureStateGrid {
     }
     $head = '<tr><th scope="col">' + (& $h $RowHeader) + '</th>' + (@($Column | ForEach-Object { '<th scope="col">' + (& $h $_) + '</th>' }) -join '') + '</tr>'
     $body = @($Row | ForEach-Object {
-            $cells = $_.cells
+            $cells = $_.cells; $rowLabel = $_.label
             '<tr><th scope="row">' + (& $h $_.label) + '</th>' + (@($Column | ForEach-Object {
                         $cell = $(if ($cells -is [System.Collections.IDictionary] -and $cells.Contains($_)) { $cells[$_] } else { $null })
                         $key = [string]$(if ($cell -is [System.Collections.IDictionary]) { $cell['state'] } else { $cell })
+                        if ($key -eq 'plain' -and [string]$cell['text'] -notin '', 'not read') { return '<td>' + (& $h $cell['text']) + '</td>' }
+                        if ($key -eq 'blank') { return '<td></td>' }
+                        if ($key -eq 'bar') { return '<td class="sg-bar"><span>' + (& $h $cell['text']) + '</span>' + (ConvertTo-PostureBarChart -Thin -Name "$($rowLabel), $_" -Segment @($cell['segment'])) + '</td>' }
                         if (-not $state.ContainsKey($key)) { $key = 'unread'; $cell = $null }
                         $word = [string]$(if ($cell -is [System.Collections.IDictionary] -and $cell['text']) { $cell['text'] } else { $state[$key][2] })
                         '<td><span class="sg-cell t-' + $state[$key][0] + '"><span class="status-dot t-' + $state[$key][0] + '" aria-hidden="true">' + $state[$key][1] + '</span><span>' + (& $h $word) + '</span></span></td>'

@@ -111,12 +111,12 @@ function Get-PostureRunName {
             $of = $(switch -Regex ($File) {
                     '^(07-groups|09-intune-role-groups)' { 'group' } '^(06-users|exo-09-mailboxes|exo-1)' { 'user' } '^(08-entra-devices|09-intune-managed|09-autopilot-devices|def-01|ad-02-domain|ad-06)' { 'device' }
                     '^(10-app|10-service|09-intune-apps|13-agent|gsa-07)' { 'app' } '^(policies|02-authentication-strengths|auth-strengths|09-intune-(comp|config)|exo-0[348]|pv-0[234]|gsa-0[4569]|pp-03)' { 'policy' }
-                    '^spo-' { 'site' } '^az-01-sub' { 'subscription' } '^pv-01-sens' { 'label' } '^named-loc' { 'location' } '^pp-02' { 'environment' }
+                    '^09-apple-vpp' { 'token' } '^spo-' { 'site' } '^az-01-sub' { 'subscription' } '^pv-01-sens' { 'label' } '^named-loc' { 'location' } '^pp-02' { 'environment' }
                 })
             if ($of) { return $of, 3 }
         }
         $at = $(switch -Regex ($Key) {
-                '(?i)(machine|device|host|computer)(name)?s?$' { 'device'; break } '(?i)polic(y|ies)(name)?$|policyname$|quarantinetag$' { 'policy'; break }
+                '(?i)(machine|device|host|computer)(name)?s?$' { 'device'; break } '(?i)polic(y|ies)(name)?$|policyname$|quarantinetag$' { 'policy'; break } '(?i)^tokenname$' { 'token'; break }
                 '(?i)(userdisplayname|assignee.*name|ownername|upn|upns|mail|email|emails|samaccountname|members|sponsors|owners?|approvers?|users?)$' { 'user'; break }
                 '(?i)group(s|name)?$' { 'group'; break } '(?i)domains?$|suffix|mx$|cname$|forest' { 'domain'; break } '(?i)subscription' { 'subscription'; break } '(?i)resourcegroup|nsg|workspace|vnet|virtualnetwork' { 'resource'; break } '(?i)role(s|name)?$' { 'role'; break } '(?i)sites?$' { 'site'; break }
             })

@@ -2030,7 +2030,8 @@
         "maester": [
           "MT.1083"
         ]
-      }
+      },
+      "noAttack": "It protects mailboxes from a licence removed by mistake. No attacker is in it."
     },
     {
       "id": "EM-044",
@@ -2077,7 +2078,8 @@
         "maester": [
           "MT.1074"
         ]
-      }
+      },
+      "noAttack": "Microsoft throttles mail from this domain, so messages arrive late. Nothing is left open to an attacker."
     },
     {
       "id": "EM-045",

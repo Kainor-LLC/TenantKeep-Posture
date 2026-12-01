@@ -6,8 +6,8 @@ function ConvertTo-PosturePlanHtml {
     .DESCRIPTION
         Takes Get-PosturePlan's result. The chart is one inline SVG: a column per stage, a box per project, an
         arrow from a project to each one in the next column that waits on it (solid: needs it first; dashed: better
-        after it). A box links to the project's entry in the list below, which names what it waits on and why, and
-        the checks to fix. Colours come from the report's stylesheet, so the chart follows light and dark and
+        after it). A box links to the project's entry in the list below, which names what it waits on and why (other
+        projects, and the licence, role, permission or service its failing checks wait on), and the checks to fix. Colours come from the report's stylesheet, so the chart follows light and dark and
         prints. Returns an empty string when there is nothing to plan.
     #>
     [CmdletBinding()]
@@ -123,8 +123,10 @@ function ConvertTo-PosturePlanHtml {
     $checkLinks = { param($p) (@($p.checks | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '" title="' + (& $h $_.title) + '"><code>' + (& $h $_.id) + '</code></a>' }) -join ' ') }
     $entry = {
         param($p)
+        $requireWord = @{ license = 'Licence'; role = 'Role'; permission = 'Permission'; service = 'Service' }
         $stateWord = @{ done = 'done or covered'; needed = 'in this plan'; unknown = 'could not be judged in this run, so check it first' }
         $waits = @($p.waitsOn | ForEach-Object { '<li>' + $(if ($_.kind -eq 'needs') { 'Needs ' } else { 'Better after ' }) + '<strong>' + (& $h $_.name) + '</strong> (' + (& $h $stateWord[[string]$_.state]) + '). ' + (& $h $_.why) + '</li>' }) -join ''
+        $waits += @($p.requires | ForEach-Object { '<li>' + $requireWord[[string]$_.kind] + ': <strong>' + (& $h $_.name) + '</strong>. ' + (& $h $_.why) + '</li>' }) -join ''
         '<li id="plan-' + (& $h $p.id) + '" class="plan-item' + $(if ($p.improvementsOnly) { '' } elseif ($p.risk) { ' r-' + ([string]$p.risk).ToLowerInvariant() }) + '"><p><strong>' + (& $h $p.name) + '</strong> ' +
         $(if ($p.improvementsOnly) { '<span class="chip improve">Improvement</span>' } elseif ($p.risk) { '<span class="sev ' + (& $h $p.risk) + '">' + (& $h $p.risk) + '</span>' }) +
         ' <span class="tech">' + (& $h ($(if ($p.improvementsOnly) { "$($p.toFix) to do" } else { "$($p.toFix) to fix" }) + ', ' + ([string]$sizeLabel[[string]$p.size]).ToLowerInvariant())) + '</span></p><p>' + (& $h $p.what) + '</p>' +

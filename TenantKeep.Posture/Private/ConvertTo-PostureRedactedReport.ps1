@@ -63,6 +63,8 @@ function ConvertTo-PostureRedactedReport {
     $ownKey = [System.Collections.Generic.HashSet[string]]::new([string[]]@('id', 'code', 'title', 'status', 'severity', 'severityDefault', 'domain', 'effort', 'category', 'cause', 'causeLabel', 'kind', 'state', 'stateLabel', 'key', 'collector', 'steps', 'evidence', 'evidenceFiles', 'license', 'frameworks', 'attack', 'learn', 'deepLink', 'narrative', 'remediation', 'why', 'userImpact', 'source', 'columns', 'check', 'checked', 'checkedUtc', 'collectedUtc', 'importedUtc', 'timeUtc', 'expires', 'type', 'strongestMethod', 'lastSignIn', 'catalogVersion', 'moduleVersion', 'graphApiVersions', 'scopes', 'licenses', 'platforms', 'tone', 'byCause', 'serviceHealth', 'secureScoreActions', 'secureScoreCategories', 'colors', 'font', 'domains', 'label', 'who', 'catalogBefore', 'catalogAfter', 'catalogNotes', 'logicChanged'))
     # In a chart, an affected object or what a check observed, only these are.
     $ownChartKey = 'tone', 'secureScoreActions', 'secureScoreCategories'
+    # In a chart, these too: what a row or a cell is drawn by, the dates, and the sentences and groups of the module's own.
+    $ownChartWord = 'state', 'kind', 'check', 'asOf', 'date', 'month', 'notDrawn', 'references'
     # A field that holds one name and nothing else, with its kind.
     $nameKey = @{ upn = 'user'; account = 'user'; owner = 'person'; approver = 'person'; object = 'object'; breakGlass = 'user'; partnerDomains = 'domain' }
 
@@ -152,8 +154,9 @@ function ConvertTo-PostureRedactedReport {
             foreach ($k in (& $keysOf $Node)) {
                 $x = $Node[$k]; $name = [string]$k
                 if ($Leave) { $out[$k] = & $walk $x $name $Section $true; continue }
-                # A chart's cells are keyed by the labels of its rows, and what a check observed by the objects themselves.
-                $to = $(if ($Key -eq 'cells' -and $Section -eq 'charts' -or ($Section -eq 'observed' -and $Key -ne 'observed')) { & $text $name } else { $k })
+                # A grid's counts are keyed by the labels of its rows, and what a check observed by the objects themselves;
+                # the cells of one row are keyed by the module's own columns.
+                $to = $(if ($Key -eq 'cells' -and $Section -eq 'charts' -and $x -isnot [System.Collections.IDictionary] -or ($Section -eq 'observed' -and $Key -ne 'observed')) { & $text $name } else { $k })
                 $inside = $(if ($name -in 'observed', 'thresholds', 'affected', 'charts', 'inventory') { $name } else { $Section })
                 if ($x -is [string] -or $x -is [System.Collections.IList]) {
                     $kind = $(
@@ -174,7 +177,7 @@ function ConvertTo-PostureRedactedReport {
                 if ($name -eq 'justification' -and $x -is [string] -and $x) { $out[$to] = 'Left out of the copy made to share.'; continue }
                 # A baseline of the module's own; one of the customer's is a name.
                 if ($name -eq 'baseline' -and $x -is [string] -and $x -in 'standard', 'copilot-readiness', 'nist-csf-2', 'nist-800-171', 'cmmc-2', 'cisa-scuba', 'iso-27001-2022', 'hipaa') { $out[$to] = $x; continue }
-                $stays = $(if ($Section -in 'charts', 'observed', 'thresholds', 'affected') { $name -in $ownChartKey } else { $ownKey.Contains($name) -and -not ($name -eq 'id' -and $Section -eq 'ca') -and -not ($name -eq 'evidence' -and $x -is [string]) })
+                $stays = $(if ($Section -in 'charts', 'observed', 'thresholds', 'affected') { $name -in $ownChartKey -or ($Section -eq 'charts' -and $name -in $ownChartWord) } else { $ownKey.Contains($name) -and -not ($name -eq 'id' -and $Section -eq 'ca') -and -not ($name -eq 'evidence' -and $x -is [string]) })
                 $out[$to] = & $walk $x $name $inside $stays
             }
             return $out
@@ -225,12 +228,32 @@ function ConvertTo-PostureRedactedReport {
         }
         $made
     }
-    # The subscriptions and the sensitivity labels the charts name, whether or not the evidence is here to say so.
+    # The names the charts hold in fields of their own, whether or not the evidence is here to say so: the subscriptions,
+    # the sensitivity labels, the report-only policies, the roles the tenant made, and the federated domains and Apple
+    # tokens that lapse. A role Microsoft built in, a licence and a Message Center title are Microsoft's words.
     $charts = $(if ($Report.Contains('charts') -and $Report['charts'] -is [System.Collections.IDictionary]) { $Report['charts'] } else { @{} })
+    $chartField = @(
+        @{ chart = 'reportOnly'; list = 'rows'; field = 'name'; kind = { 'policy' } }
+        @{ chart = 'privilegedAccess'; list = 'rows'; field = 'role'; kind = { param($row) if (-not $row['builtIn']) { 'role' } } }
+        @{ chart = 'defenderPlans'; list = 'worst'; field = 'name'; kind = { 'subscription' } }
+        foreach ($list in 'items', 'undated') { @{ chart = 'lapses'; list = $list; field = 'label'; kind = { param($row) if ($row['own']) { if ($row['kind'] -eq 'Federation certificate') { 'domain' } else { 'token' } } } } }
+    )
+    # Each of those fields that holds a name: where it is, the name and its kind.
+    $chartHeld = @(foreach ($f in $chartField) {
+            if (-not ($charts[$f.chart] -is [System.Collections.IDictionary] -and $charts[$f.chart].Contains($f.list))) { continue }
+            $at = -1
+            foreach ($row in @($charts[$f.chart][$f.list])) {
+                $at++
+                if ($row -isnot [System.Collections.IDictionary]) { continue }
+                $n = [string]$row[$f.field]; $kind = [string](& $f.kind $row)
+                if ($n -and $kind) { @{ chart = $f.chart; list = $f.list; at = $at; field = $f.field; name = $n; kind = $kind } }
+            }
+        })
     $chartNames = @{
         subscription = @(if ($charts['azureSecureScore'] -is [System.Collections.IDictionary]) { @($charts['azureSecureScore']['item']) | Where-Object { $_ } | ForEach-Object { [string]$_['label'] } })
         label        = @(if ($charts['sensitivityExposure'] -is [System.Collections.IDictionary]) { @($charts['sensitivityExposure']['rows']) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne 'No label' } })
     }
+    foreach ($x in $chartHeld) { $k = $x.name.Trim(); if ($k -and -not $names.ContainsKey($k)) { $names[$k] = $x.kind } }
     foreach ($kind in 'subscription', 'label') { foreach ($n in $chartNames[$kind]) { if ($n -and -not $names.ContainsKey($n)) { $names[$n] = $kind } } }
     $null = & $pass
     if ($Evidence) {
@@ -297,6 +320,7 @@ function ConvertTo-PostureRedactedReport {
         $copy['charts']['sensitivityExposure']['columns'] = $grid['columns']
         $copy['charts']['sensitivityExposure']['cells'] = $cells
     }
+    foreach ($x in $chartHeld) { $copy['charts'][$x.chart][$x.list][$x.at][$x.field] = & $place $x.name $x.kind }
     # The title and the brand: the names the customer is known by.
     $copy['title'] = [string]$Report['title']
     foreach ($n in @($tenantNames | Sort-Object { - $_.Length })) { $copy['title'] = [regex]::Replace($copy['title'], [regex]::Escape($n), 'Tenant', 'IgnoreCase') }

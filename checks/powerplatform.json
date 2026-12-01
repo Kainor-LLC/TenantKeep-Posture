@@ -253,7 +253,8 @@
         "iso27001": "A.8.19",
         "cmmc": "CM.L2-3.4.8",
         "cisa-scuba": "MS.POWERBI.6.1v1"
-      }
+      },
+      "noAttack": "The scripts run in Microsoft's sandbox, away from the computers of the people who view the report. None of the techniques in checks/attack.json is about that."
     },
     {
       "id": "BI-008",
@@ -287,7 +288,10 @@
         "iso27001": "A.5.13",
         "cmmc": "MP.L2-3.8.4",
         "cisa-scuba": "MS.POWERBI.7.1v1"
-      }
+      },
+      "attack": [
+        "T1567"
+      ]
     },
     {
       "id": "PP-001",
