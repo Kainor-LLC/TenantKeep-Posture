@@ -192,6 +192,7 @@ Describe 'A copy made to share' {
             @{ Said = 'Owner of 0042-01; device 0042-01 is stale; 555-0100, 2024-25 and 0042_01; seen on 941001-77.'; Shown = 'Owner of #; device # is stale; #, # and #; seen on #.' }
             @{ Said = '941001.5, 12-34-56, +15550100 and 1.2.3'; Shown = '#, #, # and #' }
             @{ Said = 'server 0042-01 and 0042-01 members, port 0042-01x'; Shown = 'server # and # members, port 0042-01x' }
+            @{ Said = 'port 0042-01 and ports 941001-77'; Shown = 'port # and ports #' }
             @{ Said = 'plan 0042-01, code 941001-77'; Shown = 'plan #, code #' }
             @{ Said = 'through 113-365, 042_7'; Shown = 'through #-#, #_#' }
             @{ Said = 'group 2026-11-16 and device 16:42'; Shown = 'group # and device #' }
@@ -274,6 +275,59 @@ Describe 'A copy made to share' {
             [string](ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @(); reason = 'Pit storage uses our key; Management ports should be closed; pittag; Pit Tag B; DefaultFullAccessPolicy; pitc; pitd; pite; Pit crew rule; Pit yard rule; Pit gate rule; Ports should be shut' }) })).report['results'][0]['reason']
         }
         $said | Should -Match '^policy-\d{3}; Management ports should be closed; policy-\d{3}; policy-\d{3}; DefaultFullAccessPolicy; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}; policy-\d{3}$' -Because 'a row that does not say its type may be the customer''s own'
+    }
+
+    It 'hides the resource id of a Sentinel workspace whole, where the resource group''s name has a bracket and the file is too large to hold too' {
+        $at = Join-Path $script:Root 'sentinel-id'
+        New-Item -ItemType Directory -Path $at | Out-Null
+        # Azure takes round brackets in a resource group's name, where the pattern of a path stops.
+        $id = '/subscriptions/7f0c1d52-5a0e-4c55-9d3b-2f2f6f0a1c11/resourceGroups/pit(logs)/providers/Microsoft.OperationalInsights/workspaces/pit-sentinel'
+        [System.IO.File]::WriteAllText((Join-Path $at 'az-15-sentinel.json'), (ConvertTo-Json -InputObject @(@{ Workspace = 'pit-sentinel'; SubscriptionId = '7f0c1d52-5a0e-4c55-9d3b-2f2f6f0a1c11'; WorkspaceId = $id; Connectors = 'Office365' })))
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ At = $at; Id = $id } {
+            param($At, $Id)
+            $text = "sent to $($Id.ToLowerInvariant())"
+            @{
+                copy    = (ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @([ordered]@{ name = 'XX-001'; detail = $text }); affectedCount = 1; reason = "$Id was not read." }) })).report['results'][0]
+                support = ConvertTo-PostureSupportText -Text $text -Index (Get-PostureSupportNameIndex -Evidence $At -Text $text)
+                large   = $(
+                    $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    Add-PostureWord -Text $text -Word $word
+                    $limit = $script:PostureEvidenceCacheLimit
+                    try { $script:PostureEvidenceCacheLimit = 0; @((Get-PostureRunName -Evidence $At -Word $word).names.get_Keys()) } finally { $script:PostureEvidenceCacheLimit = $limit }
+                )
+            }
+        }
+        [string]$made.copy['reason'] | Should -Match '^resource-\d{3} was not read\.$'
+        [string]$made.copy['affected'][0]['detail'] | Should -Match '^sent to resource-\d{3}$'
+        $made.support | Should -Be 'sent to {resource}'
+        $made.large | Should -Contain $id
+    }
+
+    It 'hides the resource id in <Property> whole, where a name in it has a bracket and the file is too large to hold too' -ForEach @(
+        @{ Property = 'EventHub'; File = 'az-04-activity-log-exports'; Id = '/subscriptions/7f0c1d52-5a0e-4c55-9d3b-2f2f6f0a1c11/resourceGroups/pit(logs)/providers/Microsoft.EventHub/namespaces/pit-hub/authorizationRules/pit-send' }
+        @{ Property = 'PolicyDefinitionId'; File = 'az-03-policy-assignments'; Id = '/providers/Microsoft.Management/managementGroups/pit(yard)/providers/Microsoft.Authorization/policyDefinitions/pit-tags' }
+    ) {
+        $at = Join-Path $script:Root "id-$Property"
+        New-Item -ItemType Directory -Path $at | Out-Null
+        [System.IO.File]::WriteAllText((Join-Path $at "$File.json"), (ConvertTo-Json -InputObject @(@{ $Property = $Id })))
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ At = $at; Id = $Id } {
+            param($At, $Id)
+            $text = "sent to $($Id.ToLowerInvariant())"
+            @{
+                copy    = (ConvertTo-PostureRedactedReport -Evidence $At -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @([ordered]@{ id = 'XX-001'; title = 'T'; affected = @([ordered]@{ name = 'XX-001'; detail = $text }); affectedCount = 1; reason = "$Id was not read." }) })).report['results'][0]
+                support = ConvertTo-PostureSupportText -Text $text -Index (Get-PostureSupportNameIndex -Evidence $At -Text $text)
+                large   = $(
+                    $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    Add-PostureWord -Text $text -Word $word
+                    $limit = $script:PostureEvidenceCacheLimit
+                    try { $script:PostureEvidenceCacheLimit = 0; @((Get-PostureRunName -Evidence $At -Word $word).names.get_Keys()) } finally { $script:PostureEvidenceCacheLimit = $limit }
+                )
+            }
+        }
+        [string]$made.copy['reason'] | Should -Match '^resource-\d{3} was not read\.$'
+        [string]$made.copy['affected'][0]['detail'] | Should -Match '^sent to resource-\d{3}$'
+        $made.support | Should -Be 'sent to {resource}'
+        $made.large | Should -Contain $Id
     }
 
     It 'hides a label and a subscription in a chart by their own kind, though they share a name, and keeps each cell with its row' {

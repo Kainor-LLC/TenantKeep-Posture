@@ -103,26 +103,27 @@ consent record for the one app the sign-in goes through.
 | Entra ID, enterprise applications, only where Azure, Teams or Power Platform is read | **TenantKeep Posture for Azure, Teams and Power Platform**: Kainor's second public client (`app-services.json` in the module), which Posture alone signs in to. Three APIs offer no read-only permission, only one to act as the signed-in administrator, and this app holds those: user_impersonation on Azure Service Management and on the Teams tenant admin API, and, from a link of its own for a customer who wants the Power Platform checks, User on the PowerApps Service. Beside them, the Graph scopes for signing in and no Graph read. The Teams module wants a Graph token and a Teams token from one app, so it is handed this app's Graph token, which carries the sign-in and nothing else; every Graph read of the run goes through **TenantKeep**. They are kept off **TenantKeep** so that app holds read-only permissions only: a refresh token for an app can be redeemed for any API the organisation granted that app, so one broader permission there would reach every tenant that approved it. The module reads each of the three through one entry point that refuses anything but a read (docs/security-review.md). No credentials exist for it anywhere | The Azure and Teams collectors and the Power Platform checks | Delete the enterprise application; the next run skips those three and gives the link. An organisation that approved **TenantKeep** before 2026-11-23, when it still named Azure and Teams, removes those older grants with `deploy/setup/Remove-PostureStaleGrant.ps1`, which removes what app.json lists as retired and nothing else |
 | Entra ID, enterprise applications, optional | **TenantKeep Posture for SharePoint**: Kainor's second public client, the only one that asks for SharePoint full control (AllSites.FullControl, delegated, plus the Graph sign-in scopes). Never consented for the organisation: `deploy/setup/Grant-PostureSharePointAccess.ps1` adds it, requires assignment and grants it to named admins one at a time, and can turn sign-in to it off between runs. No credentials exist for it anywhere | The SharePoint admin read (default links, Anyone link expiry, guest expiry, sites, restricted search), which Graph does not return | The same script with `-Remove`, or delete the enterprise application |
 | Entra ID, app registrations, optional | **TenantKeep Posture (SharePoint)**: a customer-owned public client for the manual path without the Kainor app (Graph User.Read, Sites.Read.All; SharePoint AllSites.FullControl). One registered before 2026-11-24 also asked for Group.Read.All, which nothing reads with; remove it from the registration and its consent | PnP.PowerShell needs an app id to sign the admin in | Delete the app registration |
-| Entra ID, roles on the admin | Global Reader covers Entra, Intune and Defender reads; SharePoint Administrator for the SharePoint collector; Global Reader also covers Exchange (Get-ArcConfig and Get-HostedOutboundSpamFilterRule, read since 0.4.1, not yet seen on a run with Global Reader: verify) and most Purview reads, with Purview role groups for Insider Risk, Communication Compliance (its policies and, since 0.4.1, its rules: verify), audit retention and eDiscovery; Reader and Security Reader on Azure subscriptions only if the Azure domain is wanted; Fabric Administrator (on an account with a Power BI or Fabric licence, Microsoft Fabric (Free) counts) and Power Platform Administrator only if the Power Platform and Power BI domain is wanted, since neither product has a read-only role for these settings | The module reads as the signed-in admin | Standard role removal |
+| Entra ID, roles on the admin | Global Reader covers Entra, Intune and Defender reads; SharePoint Administrator for the SharePoint collector; Global Reader also covers Exchange (Get-ArcConfig, Get-HostedOutboundSpamFilterRule and Get-TeamsProtectionPolicy, read since 0.4.1, not yet seen on a run with Global Reader: verify) and most Purview reads, with Purview role groups for Insider Risk, Communication Compliance (its policies and, since 0.4.1, its rules: verify), audit retention and eDiscovery; Reader and Security Reader on Azure subscriptions only if the Azure domain is wanted; Fabric Administrator (on an account with a Power BI or Fabric licence, Microsoft Fabric (Free) counts) and Power Platform Administrator only if the Power Platform and Power BI domain is wanted, since neither product has a read-only role for these settings | The module reads as the signed-in admin | Standard role removal |
 | A domain-joined Windows machine, hybrid tenants only | Nothing installed: `Get-ADBaseline.ps1` runs once as a domain user with RSAT and writes a folder. It asks each domain controller for its SMB settings over WinRM, which answers only an administrator of it (verify), and goes on without; a refusal leaves a failed sign-in or an access denied entry in that domain controller's logs | The AD facts for the hybrid domain | Delete the folder |
 
 ### The reads added on 2026-11-29
 
 Eight Microsoft Graph permissions were added to the TenantKeep app on 2026-11-29, each read-only by its name. A collector
-step reads with RoleManagementAlert.Read.Directory, SecurityAlert.Read.All and SecurityIdentitiesSensors.Read.All; the
-steps for the other five come in later releases. A tenant that approved the app before then holds none of them. A run that has a step for a permission
+step reads with RoleManagementAlert.Read.Directory, SecurityAlert.Read.All, SecurityIdentitiesSensors.Read.All,
+Synchronization.Read.All and IdentityRiskyServicePrincipal.Read.All; the steps for the other three come in later
+releases. A tenant that approved the app before then holds none of them. A run that has a step for a permission
 the tenant has not approved gives the link, and an administrator approves the app again from it. Until then, the checks
 it feeds give no answer, and Run Health names the permission that is missing.
 
 | Permission | What it is read for | In the scheduled run |
 |---|---|---|
-| SecurityAlert.Read.All | The open Defender alerts, counted (EP-037, EP-038). No title, person, device or file is saved | Yes, as an application role |
+| SecurityAlert.Read.All | The open Defender alerts, and the Defender for Identity alerts of the last 30 days, counted (EP-037, EP-038, EP-052, EP-053). What an open Defender for Identity alert says of the accounts in it is read to count them. No title, person, device or file is saved | Yes, as an application role |
 | DirectoryRecommendations.Read.All | Entra directory recommendations | Yes, as an application role |
-| RoleManagementAlert.Read.Directory | PIM alerts: the alert for administrators who do not use their privileged roles (read since 0.4.1, for ID-081) | Yes, as an application role |
-| Synchronization.Read.All | Provisioning: the synchronization jobs of enterprise applications | Yes, as an application role |
+| RoleManagementAlert.Read.Directory | PIM alerts: the alerts for administrators who do not use their privileged roles, for stale accounts in one and for roles assigned outside PIM (read since 0.4.1, for ID-081, ID-084 and ID-085) | Yes, as an application role |
+| Synchronization.Read.All | Provisioning: how many synchronization jobs an application with single sign-on and no assignment has, and whether each is scoped (GV-018). No job's status, secret or mapping is saved | Yes, as an application role |
 | TeamworkAppSettings.Read.All | Teams app settings, among them resource-specific consent | No: the application permission TeamworkAppSettings.Read.All exists, but Microsoft's page for `GET /teamwork/teamsAppSettings` does not accept it (application: not supported), so the scheduled run's identity is not granted it and does not read these settings. Whether the resource-specific consent setting Microsoft's Zero Trust Assessment reads takes this permission is not documented (verify) |
 | SecurityIdentitiesSensors.Read.All | Defender for Identity sensors, by server (HY-036), on a tenant that syncs from a domain | Yes, as an application role |
-| IdentityRiskyServicePrincipal.Read.All | Risky service principals (Entra ID Protection for workload identities) | Yes, as an application role |
+| IdentityRiskyServicePrincipal.Read.All | Risky service principals (Entra ID Protection for workload identities; read since 0.4.1, for ID-087, with Workload ID Premium) | Yes, as an application role |
 | CustomSecAttributeAssignment.Read.All | Custom security attributes assigned to users and apps | Yes, as an application role |
 
 Two more were added with them and taken off on 2026-11-30, because nothing reads with them: Reports.Read.All (usage
@@ -136,6 +137,13 @@ Exchange: the anti-phishing rules, the role assignment policies and the manageme
 management group's hierarchy settings and the Intune diagnostic settings. On premises: the flags of krbtgt, and each
 domain controller's SMB settings over WinRM, which takes an administrator of that domain controller (verify); the
 collector goes on without one.
+
+### The reads added on 2026-12-01
+
+These need no new permission. Defender: with Defender for Office 365 Plan 2, the open incidents
+of the last 30 days with the service of their alerts (SecurityIncident.Read.All); with Defender for Identity,
+its open alerts and those of the last 30 days (SecurityAlert.Read.All); and three more advanced hunting queries, two on
+the exposure graph and one on DeviceInfo (ThreatHunting.Read.All). Incidents, alerts and people are kept as counts.
 
 Azure is optional here. With `azure: none` in the profile, the Azure collector is skipped and the Azure domain reads
 as not applicable; no Azure role is needed.

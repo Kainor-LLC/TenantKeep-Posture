@@ -1,0 +1,26 @@
+{
+  "item": "MS.AAD.7.1v1",
+  "breaks": "One person holds Global Administrator, and nobody is eligible for it.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "write": [
+        {
+          "UserId": "99999999-0000-0000-0000-000000000031",
+          "UserPrincipalName": "only@fernquill.example",
+          "DisplayName": "Only Admin",
+          "AccountEnabled": true,
+          "Synced": false,
+          "Role": "Global Administrator",
+          "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+          "DirectoryScopeId": "/",
+          "AssignmentType": "Assigned",
+          "Held": "Direct",
+          "GroupId": null,
+          "GroupName": null,
+          "Membership": ""
+        }
+      ]
+    }
+  ]
+}

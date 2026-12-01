@@ -1,0 +1,14 @@
+{
+  "item": "41114",
+  "breaks": "Items reported in Teams go to the reporting mailbox alone.",
+  "edits": [
+    {
+      "file": "evidence/exo-13-report-submission.json",
+      "path": [
+        0,
+        "ReportChatMessageEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

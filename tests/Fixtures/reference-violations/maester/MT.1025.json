@@ -1,0 +1,45 @@
+{
+  "item": "MT.1025",
+  "breaks": "A guest is assigned Groups Administrator for good, a Control Plane role Entra does not mark as privileged.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000001",
+        "UserPrincipalName": "partner_example.test#EXT#@fernquill.example",
+        "DisplayName": "Partner Person",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Groups Administrator",
+        "RoleDefinitionId": "fdd7a751-b60b-444a-984c-02652fe8fa1c",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Assigned",
+        "Held": "Direct",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-privilege.json",
+      "append": {
+        "Id": "fdd7a751-b60b-444a-984c-02652fe8fa1c",
+        "DisplayName": "Groups Administrator",
+        "IsBuiltIn": true,
+        "IsPrivileged": false
+      }
+    },
+    {
+      "file": "evidence/06-users-admins.json",
+      "append": {
+        "Id": "99999999-0000-0000-0000-000000000001",
+        "UserPrincipalName": "partner_example.test#EXT#@fernquill.example",
+        "DisplayName": "Partner Person",
+        "AccountEnabled": true,
+        "UserType": "Guest",
+        "OnPremisesSyncEnabled": false,
+        "LicenseCount": 0
+      }
+    }
+  ]
+}

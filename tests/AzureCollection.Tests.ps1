@@ -54,6 +54,9 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $ports = @(& $script:Read 'az-12-open-management-ports')
             @($ports | ForEach-Object { "$($_.Rule)=$($_.Ports)" }) | Should -Be @('allow-rdp=3389', 'allow-range=22') -Because 'SSH sits inside 20-25; HTTPS is not a management port'
             (& $script:Read 'az-15-sentinel').Connectors | Should -Be 'AzureActiveDirectory, MicrosoftThreatProtection, Office365'
+            (& $script:Read 'az-15-sentinel').WorkspaceId | Should -Be '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec' -Because 'AZ-058 looks it up among the destinations of the Entra diagnostic settings'
+            $onboarding = & $script:Read 'az-15-sentinel-summary'
+            "$($onboarding.LogWorkspaces), $($onboarding.Contains('OnboardedWorkspaces'))" | Should -Be '3, False' -Because 'the onboarding state is asked only where no Sentinel workspace is listed'
             # What the workspace is set up to do, one row: counts and names of settings, never a rule or an indicator.
             $sentinel = & $script:Read 'az-22-sentinel-settings'
             $sentinel.Workspace | Should -Be 'law-sec'
@@ -69,7 +72,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $sentinel.ThreatIndicators | Should -Be 4500
             $sentinel.HealthLogs | Should -Be 'on'
             $sentinel.RetentionDays | Should -Be 90
-            $sentinel.TableRetention | Should -Be 'SigninLogs=365; AuditLogs=90' -Because 'only the security tables are kept'
+            $sentinel.TableRetention | Should -Be 'SigninLogs=365; AuditLogs=90; NetworkAccessTraffic=30' -Because 'only the security tables are kept'
             $sentinel.TablePlans | Should -Be 'SigninLogs=Analytics; AuditLogs=Basic'
             $sentinel.HuntingQueries | Should -Be 1
             $sentinel.Bookmarks | Should -Be 0
@@ -619,6 +622,19 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $retired = $script:Classic['retired']
             @($retired.Result.Errors | Where-Object { $_ -like 'Classic administrators*' }).Count | Should -Be 0
             @(Get-Content -Raw (Join-Path $retired.Folder 'az-05-classic-administrators.json') | ConvertFrom-Json -AsHashtable).Count | Should -Be 0
+        }
+    }
+
+    Context 'no Sentinel workspace is listed' {
+        It 'asks each log workspace whether Sentinel is on, and counts a refusal as not read' {
+            $env:TKP_AZ_CONNECTED = '1'; $env:TKP_AZ_NO_SENTINEL = '1'
+            $folder = Join-Path $script:Root 'sentinel-none'
+            try { $result = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_AZ_NO_SENTINEL -ErrorAction SilentlyContinue }
+            @(Get-Content -Raw (Join-Path $folder 'az-15-sentinel.json') | ConvertFrom-Json).Count | Should -Be 0
+            $s = Get-Content -Raw (Join-Path $folder 'az-15-sentinel-summary.json') | ConvertFrom-Json -AsHashtable
+            "$($s.Total), $($s.LogWorkspaces), $($s.DefaultWorkspaces), $($s.OnboardedWorkspaces), $($s.OnboardingNotRead)" | Should -Be '0, 3, 1, 1, 1' -Because 'a 404 is the answer that Sentinel is off; a 403 is no answer'
+            @($result.Errors | Where-Object { $_ -like 'Microsoft Sentinel ::*' }).Count | Should -Be 0
         }
     }
 

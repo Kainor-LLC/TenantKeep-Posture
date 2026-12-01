@@ -68,11 +68,13 @@ $script:GraphRoute = {
             $gaRules = @(
                 @{ id = 'Expiration_EndUser_Assignment'; isExpirationRequired = $true; maximumDuration = 'PT8H' },
                 @{ id = 'Enablement_EndUser_Assignment'; enabledRules = @('MultiFactorAuthentication', 'Justification') },
-                @{ id = 'Approval_EndUser_Assignment'; setting = @{ isApprovalRequired = $false } },
+                @{ id = 'Approval_EndUser_Assignment'; setting = @{ isApprovalRequired = $false; approvalStages = @(@{ primaryApprovers = @(@{ userId = 'a1' }, @{ groupId = 'g1' }) }) } },
                 @{ id = 'AuthenticationContext_EndUser_Assignment'; isEnabled = $false; claimValue = '' },
                 @{ id = 'Notification_Admin_Admin_Eligibility'; isDefaultRecipientsEnabled = $true; notificationRecipients = @() },
                 @{ id = 'Notification_Admin_Admin_Assignment'; isDefaultRecipientsEnabled = $false; notificationRecipients = @('soc@contoso.example') },
-                @{ id = 'Notification_Admin_EndUser_Assignment'; isDefaultRecipientsEnabled = $false; notificationRecipients = @() }
+                @{ id = 'Notification_Admin_EndUser_Assignment'; isDefaultRecipientsEnabled = $false; notificationRecipients = @() },
+                @{ id = 'Notification_Requestor_EndUser_Assignment'; isDefaultRecipientsEnabled = $false; notificationRecipients = @('soc@contoso.example') },
+                @{ id = 'Notification_Approver_EndUser_Assignment'; notificationRecipients = @() }
             )
             $secRules = @(
                 @{ id = 'Expiration_EndUser_Assignment'; isExpirationRequired = $true; maximumDuration = 'P1D' },
@@ -114,6 +116,9 @@ $script:GraphRoute = {
                 @{ userPrincipalName = 'guest_x#EXT#@contoso.example'; userDisplayName = 'Guest'; userType = 'guest'; isAdmin = $false; isMfaRegistered = $false; isMfaCapable = $false; isPasswordlessCapable = $false; isSsprRegistered = $false; methodsRegistered = @() }
             )
             break
+        }
+        '^users\?\$filter=userType eq ''Guest''&\$select=id,userPrincipalName&\$expand=sponsors\(\$select=id\)&\$top=999$' {
+            & $u @(@{ id = 'g1'; userPrincipalName = 'guest_x#EXT#@contoso.example'; sponsors = @(@{ id = 'secret-sponsor' }) }, @{ id = 'g2'; userPrincipalName = 'guest_y#EXT#@contoso.example'; sponsors = @() }, @{ id = 'g3'; userPrincipalName = 'guest_z#EXT#@contoso.example' }); break
         }
         '^users\?.*signInActivity' { throw 'Authorization_RequestDenied: Insufficient privileges'; break }
         '^users\?' {
@@ -163,6 +168,18 @@ $script:GraphRoute = {
             & $u @(@{ id = 'i1'; assigneeId = 'u3'; assigneeDisplayName = 'Admin Three'; assigneeUserPrincipalName = 'admin3@contoso.example'; roleDisplayName = 'Security Administrator'; lastActivationDateTime = '2026-03-02T08:00:00Z' })
             break
         }
+        '^identityGovernance/roleManagementAlerts/alerts/DirectoryRole_[^/]+_(StaleSignInAlert|RolesAssignedOutsidePimAlert)\?\$expand=alertConfiguration$' {
+            if ($Uri -notmatch '/beta/') { throw 'The PIM alerts are read on beta.' }
+            $config = @{ isEnabled = $true }; if ($path -match '_StaleSignInAlert') { $config.duration = 'P30D' }
+            @{ id = 'a'; isActive = ($env:TKP_TEST_PIMALERT -ne 'quiet'); lastScannedDateTime = '2026-11-29T00:00:00Z'; alertConfiguration = $config }
+            break
+        }
+        '^identityGovernance/roleManagementAlerts/alerts/DirectoryRole_[^/]+_(StaleSignInAlert|RolesAssignedOutsidePimAlert)/alertIncidents$' {
+            if ($env:TKP_TEST_PIMALERT -eq 'quiet') { throw 'The incidents of an alert that is not active are not read.' }
+            if ($env:TKP_TEST_PIMALERT -eq 'refused') { throw 'Response status code does not indicate success: Forbidden (Forbidden).' }
+            & $u @(@{ id = 'i1'; assigneeId = 'u3'; assigneeDisplayName = 'Admin Three'; assigneeUserPrincipalName = 'admin3@contoso.example'; roleDisplayName = 'Security Administrator'; lastSignInDateTime = '2026-02-03T08:00:00Z'; assignmentCreatedDateTime = '2026-01-05T08:00:00Z' })
+            break
+        }
         '^identityGovernance/entitlementManagement/accessPackages' { & $u @(@{ id = 'pk1'; displayName = 'Vendor access'; isHidden = $false }); break }
         # Four policies: one open ended for guests, one nobody can ask through, one whose reviews repeat, and one Microsoft
         # sent without requestor settings, expiration or reviews.
@@ -185,7 +202,7 @@ $script:GraphRoute = {
                 break
             }
             & $u @(
-                @{ id = 'ap1'; displayName = 'Anyone outside'; allowedTargetScope = 'allExternalUsers'; requestorSettings = $yes; expiration = @{ type = 'noExpiration' }; reviewSettings = $null; accessPackage = $pk; specificAllowedTargets = @(@{ userId = 'secret-user' }); requestApprovalSettings = @{ isApprovalRequiredForAdd = $true; isApprovalRequiredForUpdate = $false; stages = $stages } }
+                @{ id = 'ap1'; displayName = 'Anyone outside'; automaticRequestSettings = @{ requestAccessForAllowedTargets = $true }; allowedTargetScope = 'allExternalUsers'; requestorSettings = $yes; expiration = @{ type = 'noExpiration' }; reviewSettings = $null; accessPackage = $pk; specificAllowedTargets = @(@{ userId = 'secret-user' }); requestApprovalSettings = @{ isApprovalRequiredForAdd = $true; isApprovalRequiredForUpdate = $false; stages = $stages } }
                 @{ id = 'ap2'; displayName = 'Nobody asks'; allowedTargetScope = 'allExternalUsers'; requestorSettings = $no; expiration = $null; reviewSettings = @{ isEnabled = $false }; accessPackage = $pk; requestApprovalSettings = $null }
                 @{ id = 'ap3'; displayName = 'Reviewed'; allowedTargetScope = 'allConfiguredConnectedOrganizationUsers'; requestorSettings = $yes; expiration = @{ type = 'noExpiration' }; reviewSettings = @{ isEnabled = $true; schedule = @{ recurrence = @{ pattern = @{ type = 'absoluteMonthly' } } } }; accessPackage = $pk; requestApprovalSettings = @{ isApprovalRequiredForAdd = $true; isApprovalRequiredForUpdate = $false; stages = @(@{ primaryApprovers = @(@{ '@odata.type' = '#microsoft.graph.groupMembers'; groupId = 'grp-there' }) }) } }
                 @{ id = 'ap4'; displayName = 'Unsaid'; allowedTargetScope = 'allExternalUsers' }
@@ -207,6 +224,8 @@ $script:GraphRoute = {
                 @{ results = @(for ($k = 1; $k -le $n; $k++) { @{ DeviceId = "$two$k"; DeviceName = "PC-$two$k"; OSPlatform = 'Windows11'; OnboardingStatus = 'Onboarded'; SensorHealthState = 'Active'; ExposureLevel = 'Low'; AadDeviceId = "dev-$two$k"; AvMode = '0'; AvIsSignatureUpToDate = 'true' } }) }; break
             }
             switch -Regex ($q) {
+                # The devices Defender knows, counted by kind (EP-055).
+                '^DeviceInfo.*by OnboardingStatus' { @{ results = @(@{ OnboardingStatus = 'Onboarded'; OSPlatform = 'Windows11'; DeviceType = 'Workstation'; IsExcluded = $false; IsTransient = $false; Devices = 2 }) }; break }
                 '^DeviceInfo' { if ($hex -eq 'a') { @{ results = @(@{ DeviceId = 'a1'; DeviceName = 'PC-1'; OSPlatform = 'Windows11'; OnboardingStatus = 'Onboarded'; SensorHealthState = 'Active'; ExposureLevel = 'Medium'; AadDeviceId = 'dev-1'; Timestamp = '2026-10-13T00:00:00Z' }, @{ DeviceId = 'a2'; DeviceName = 'OLD-PC'; OSPlatform = 'Windows10'; OnboardingStatus = 'Onboarded'; SensorHealthState = 'Inactive'; ExposureLevel = 'High'; AadDeviceId = 'dev-2'; Timestamp = '2026-10-01T00:00:00Z' }) } } else { @{ results = @() } }; break }
                 '^DeviceTvmInfoGathering' { if ($hex -eq 'a') { @{ results = @(@{ DeviceId = 'a1'; DeviceName = 'PC-1'; OSPlatform = 'Windows11'; AvMode = '0'; AvIsSignatureUpToDate = 'true' }, @{ DeviceId = 'a2'; DeviceName = 'OLD-PC'; OSPlatform = 'Windows10'; AvMode = '1'; AvIsSignatureUpToDate = 'false' }) } } else { @{ results = @() } }; break }
                 '^DeviceTvmSecureConfigurationAssessment' { @{ results = @(@{ ConfigurationId = 'scid-1'; ConfigurationName = 'Block executable content from email client and webmail'; ConfigurationCategory = 'Security controls'; ConfigurationSubcategory = 'Attack Surface Reduction'; ConfigurationImpact = 8; Devices = 2; Compliant = 1 }, @{ ConfigurationId = 'scid-2'; ConfigurationName = 'Turn on Tamper Protection'; ConfigurationCategory = 'Security controls'; ConfigurationSubcategory = 'Antivirus'; ConfigurationImpact = 9; Devices = 2; Compliant = 2 }) }; break }
@@ -217,6 +236,8 @@ $script:GraphRoute = {
                 '^ExposureGraphNodes' { @{ results = @(@{ Classification = 'Domain Controller'; PendingApproval = 2 }) }; break }
                 '^let epss_threshold' { @{ results = @(@{ DeviceName = 'PC-1'; MaxEpssScore = 0.4; MaxCvssScore = 9.8; CveList = @('CVE-2026-0001'); PublicOpenPortList = @(3389) }) }; break }
                 '^let no_credguard_devices' { @{ results = @(@{ DeviceName = 'PC-1'; UserList = @('secret-admin'); UserCount = 1 }) }; break }
+                '^let xspm_users' { @{ results = @(@{ DeviceName = 'JUMP-1'; CriticalUsers = 1; OtherUsers = 2 }) }; break }
+                '^let no_tpm_devices' { @{ results = @(@{ DeviceName = 'PC-1'; TpmSupported = 'false'; TpmEnabled = 'false'; TpmActivated = 'false'; CriticalUsers = 1 }) }; break }
                 '^let Accounts' { @{ results = @(@{ Upn = 'adm-old@contoso.example'; Name = 'Old Admin'; PrimaryUpn = 'old@contoso.example'; IdentityLinkType = 'Manual' }) }; break }
                 # Outbound mail from onmicrosoft.com senders (EM-044): one domain over the limit on one day.
                 '^EmailEvents' { @{ results = @(@{ SenderMailFromDomain = 'contoso.onmicrosoft.com'; Day = '2026-10-10T00:00:00Z'; count_ = 140 }) }; break }
@@ -266,7 +287,7 @@ $script:GraphRoute = {
         '^applications/px1\?' { @{ id = 'px1'; onPremisesPublishing = @{ externalAuthenticationType = 'aadPreAuthentication'; internalUrl = 'http://expenses.corp.contoso.example/' } }; break }
         '^applications/px2\?' { if ($env:TKP_TEST_APPPROXY -eq 'denied') { throw 'Authorization_RequestDenied: Insufficient privileges to complete the operation.' }; @{ id = 'px2'; onPremisesPublishing = @{ externalAuthenticationType = 'passthru'; internalUrl = 'http://portal.corp.contoso.example/' } }; break }
         '^applications/px3\?' { @{ id = 'px3'; onPremisesPublishing = $null }; break }
-        '^applications\?' { & $u @(@{ id = 'a1'; appId = 'app-1'; displayName = 'Old App'; signInAudience = 'AzureADMyOrg'; servicePrincipalLockConfiguration = $null; passwordCredentials = @(@{ endDateTime = '2024-01-01T00:00:00Z' }, @{ endDateTime = '2030-01-01T00:00:00Z' }); keyCredentials = @() }, @{ id = 'a2'; appId = 'app-2'; displayName = 'Locked App'; signInAudience = 'AzureADMultipleOrgs'; servicePrincipalLockConfiguration = @{ isEnabled = $true; allProperties = $true }; passwordCredentials = @(); keyCredentials = @() }, @{ id = 'a3'; appId = 'app-3'; displayName = 'Unsaid App'; signInAudience = 'AzureADMultipleOrgs'; passwordCredentials = @(); keyCredentials = @() }); break }
+        '^applications\?' { & $u @(@{ id = 'a1'; appId = 'app-1'; displayName = 'Old App'; signInAudience = 'AzureADMyOrg'; servicePrincipalLockConfiguration = $null; passwordCredentials = @(@{ endDateTime = '2024-01-01T00:00:00Z' }, @{ endDateTime = '2030-01-01T00:00:00Z' }); keyCredentials = @() }, @{ id = 'a2'; appId = 'app-2'; displayName = 'Locked App'; web = @{ redirectUris = @('https://*.contoso.example/a', 'http://app.contoso.example/b', 'http://localhost/c', 'https://portal.azurewebsites.net/d', 'https://bit.ly/e', 'https://portal.contoso.example/f') }; spa = @{ redirectUris = @() }; publicClient = $null; signInAudience = 'AzureADMultipleOrgs'; servicePrincipalLockConfiguration = @{ isEnabled = $true; allProperties = $true }; passwordCredentials = @(); keyCredentials = @() }, @{ id = 'a3'; appId = 'app-3'; displayName = 'Unsaid App'; signInAudience = 'AzureADMultipleOrgs'; passwordCredentials = @(); keyCredentials = @() }); break }
         "^servicePrincipals\?.*appId eq '00000002-0000-0ff1-ce00-000000000000'" { & $u @(@{ id = 'sp-exo'; appRoles = @(@{ id = 'exo-1'; value = 'full_access_as_app' }) }); break }
         # A tenant with no SharePoint Online has no service principal for it.
         "^servicePrincipals\?.*appId eq '00000003-0000-0ff1-ce00-000000000000'" { & $u @(); break }
@@ -277,10 +298,23 @@ $script:GraphRoute = {
         # with the token signing set Entra makes: a Sign key, its Verify key and the key's password, all three with
         # the certificate's thumbprint as customKeyIdentifier (verify on a tenant with SAML applications).
         # With TKP_TEST_OWNERS set to missing, the service principals come without their owners, as Graph may send them.
-        '^servicePrincipals\?' { $answer = & $u @(@{ id = 'sp1'; appId = 'app-1'; displayName = 'Old App'; owners = @(); accountEnabled = $true; servicePrincipalType = 'Application'; appOwnerOrganizationId = 'tenant-guid'; tags = @('WindowsAzureActiveDirectoryIntegratedApp'); keyCredentials = @(@{ usage = 'Verify'; endDateTime = '2027-05-05T00:00:00Z' }); passwordCredentials = @() }, @{ id = 'sp2'; appId = 'app-2'; displayName = 'Payroll SAML'; accountEnabled = $true; servicePrincipalType = 'Application'; appOwnerOrganizationId = 'tenant-guid'; preferredSingleSignOnMode = 'saml'; tags = @('WindowsAzureActiveDirectoryIntegratedApp'); owners = @(@{ id = 'u1' }); keyCredentials = @(@{ usage = 'Sign'; type = 'AsymmetricX509Cert'; customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }, @{ usage = 'Verify'; type = 'AsymmetricX509Cert'; customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }); passwordCredentials = @(@{ customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }) }); if ($env:TKP_TEST_OWNERS -eq 'missing') { foreach ($sp in $answer.value) { $sp.Remove('owners') } }; $answer; break }
+        '^servicePrincipals\?' { $answer = & $u @(@{ id = 'sp1'; appId = 'app-1'; displayName = 'Old App'; owners = @(); accountEnabled = $true; servicePrincipalType = 'Application'; appOwnerOrganizationId = 'tenant-guid'; tags = @('WindowsAzureActiveDirectoryIntegratedApp'); keyCredentials = @(@{ usage = 'Verify'; endDateTime = '2027-05-05T00:00:00Z' }); passwordCredentials = @() }, @{ id = 'sp2'; appId = 'app-2'; displayName = 'Payroll SAML'; accountEnabled = $true; servicePrincipalType = 'Application'; appOwnerOrganizationId = 'tenant-guid'; preferredSingleSignOnMode = 'saml'; appRoleAssignmentRequired = $false; tags = @('WindowsAzureActiveDirectoryIntegratedApp'); owners = @(@{ id = 'u1' }); keyCredentials = @(@{ usage = 'Sign'; type = 'AsymmetricX509Cert'; customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }, @{ usage = 'Verify'; type = 'AsymmetricX509Cert'; customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }, @{ usage = 'Encrypt'; type = 'AsymmetricX509Cert'; customKeyIdentifier = 'RU5D'; endDateTime = '2030-01-01T00:00:00Z' }); passwordCredentials = @(@{ customKeyIdentifier = 'QUJDRA=='; endDateTime = '2028-01-01T00:00:00Z' }) }); if ($env:TKP_TEST_OWNERS -eq 'missing') { foreach ($sp in $answer.value) { $sp.Remove('owners') } }; $answer; break }
+        # sp2 asks for no assignment and has two provisioning jobs, the second with a mapping without a scope.
+        # TKP_TEST_PROVISIONING=denied: the jobs are refused; noSchema: the second job's schema is.
+        '^servicePrincipals/sp2/synchronization/jobs$' {
+            if ($Uri -notmatch '/v1\.0/') { throw 'Provisioning is read on v1.0.' }
+            if ($env:TKP_TEST_PROVISIONING -eq 'denied') { throw 'Response status code does not indicate success: Forbidden (Forbidden). {"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}' }
+            & $u @(@{ id = 'job.1'; templateId = 't'; status = @{ code = 'Active' } }, @{ id = 'job.2'; templateId = 't' }); break
+        }
+        '^servicePrincipals/sp2/synchronization/jobs/job\.1/schema$' { @{ id = 'job.1'; synchronizationRules = @(@{ name = 'out'; objectMappings = @(@{ name = 'MAPPING-NOT-SAVED'; scope = @{ groups = @(@{ clauses = @() }) } }) }) }; break }
+        '^servicePrincipals/sp2/synchronization/jobs/job\.2/schema$' {
+            if ($env:TKP_TEST_PROVISIONING -eq 'noSchema') { throw 'Response status code does not indicate success: Forbidden (Forbidden). {"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}' }
+            @{ id = 'job.2'; synchronizationRules = @(@{ name = 'out'; objectMappings = @(@{ name = 'a'; scope = @{ groups = @() } }, @{ name = 'b'; scope = $null }) }) }; break
+        }
         '^servicePrincipals/sp-graph/appRoleAssignedTo' { & $u @(@{ principalDisplayName = 'Old App'; principalId = 'sp1'; principalType = 'ServicePrincipal'; appRoleId = 'role-1'; createdDateTime = '2025-01-01T00:00:00Z' }); break }
         '^oauth2PermissionGrants' { & $u @(@{ clientId = 'sp1'; consentType = 'AllPrincipals'; resourceId = 'sp-graph'; scope = 'User.Read openid' }); break }
         '^identityProtection/riskyUsers' { throw 'Authorization_RequestDenied: Insufficient privileges to complete the operation.'; break }
+        '^identityProtection/riskyServicePrincipals' { & $u @(@{ id = 'sp1'; appId = 'app-1'; displayName = 'Old App'; isEnabled = $true; riskLevel = 'medium'; riskState = 'atRisk'; riskDetail = 'none'; riskLastUpdatedDateTime = '2026-10-10T00:00:00Z' }, @{ id = 'sp2'; displayName = 'Unsaid' }); break }
         '^identityProtection/riskDetections' { & $u @(@{ userPrincipalName = 'user1@contoso.example'; riskEventType = 'anonymizedIPAddress'; riskLevel = 'medium'; riskState = 'atRisk'; activityDateTime = '2026-10-10T00:00:00Z'; ipAddress = '203.0.113.9'; location = @{ countryOrRegion = 'US' } }); break }
         '^deviceManagement/managedDevices' {
             & $u @(
@@ -330,10 +364,20 @@ $script:GraphRoute = {
                 @{ settingInstance = @{ settingDefinitionId = 'vendor_msft_fixture_secret_token'; simpleSettingCollectionValue = @(@{ '@odata.type' = '#microsoft.graph.deviceManagementConfigurationStringSettingValue'; value = 'fixture-visible' }, @{ value = 'FIXTURE-TOKEN-0xAB12'; valueState = 'encryptedValueToken' }) } }
             ); break
         }
+        # An unassigned policy: Disable Local Admin Merge and a removable storage setting are kept, and nothing else of it.
+        '^deviceManagement/configurationPolicies/sc4/settings' {
+            if ($env:TKP_TEST_DRAFT -eq 'refused') { throw 'Response status code does not indicate success: Forbidden (Forbidden). {"error":{"code":"Forbidden","message":"draft refused"}}' }
+            & $u @(
+                @{ settingInstance = @{ settingDefinitionId = 'device_vendor_msft_defender_configuration_disablelocaladminmerge'; choiceSettingValue = @{ value = 'device_vendor_msft_defender_configuration_disablelocaladminmerge_1'; children = @() } } },
+                @{ settingInstance = @{ settingDefinitionId = 'device_vendor_msft_defender_configuration_devicecontrol_policygroups_{groupid}'; groupSettingCollectionValue = @(@{ children = @(@{ settingDefinitionId = 'device_vendor_msft_defender_configuration_devicecontrol_policygroups_{groupid}_secret'; simpleSettingValue = @{ '@odata.type' = '#microsoft.graph.deviceManagementConfigurationSecretSettingValue'; value = 'FIXTURE-DRAFT-SECRET'; valueState = 'notEncrypted' } }) }) } },
+                @{ settingInstance = @{ settingDefinitionId = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess'; simpleSettingValue = @{ value = 'FIXTURE-DRAFT-PLAIN' } } },
+                @{ settingInstance = @{ settingDefinitionId = 'device_vendor_msft_policy_config_draft_script'; simpleSettingValue = @{ value = 'FIXTURE-DRAFT-SCRIPT' } } }
+            ); break
+        }
         '^deviceManagement/configurationPolicies' {
             & $u @(
-                @{ id = 'sc1'; name = 'AV baseline'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAntivirus'; templateDisplayName = 'Microsoft Defender Antivirus' }; settingCount = 12; assignments = @(@{ id = 'a' }) },
-                @{ id = 'sc2'; name = 'BitLocker'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityDiskEncryption'; templateDisplayName = 'BitLocker' }; settingCount = 8; assignments = @(@{ id = 'a' }) },
+                @{ id = 'sc1'; name = 'AV baseline'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAntivirus'; templateDisplayName = 'Microsoft Defender Antivirus' }; settingCount = 12; assignments = @(@{ id = 'a'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }, @{ id = 'b'; target = @{ '@odata.type' = '#microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) },
+                @{ id = 'sc2'; name = 'BitLocker'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityDiskEncryption'; templateDisplayName = 'BitLocker' }; settingCount = 8; assignments = @(@{ id = 'a'; target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; deviceAndAppManagementAssignmentFilterType = 'include' } }) },
                 @{ id = 'sc3'; name = 'LAPS'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAccountProtection'; templateDisplayName = 'Local admin password solution (Windows LAPS)' }; settingCount = 4; assignments = @(@{ id = 'a' }) },
                 @{ id = 'sc4'; name = 'Firewall draft'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityFirewall'; templateDisplayName = 'Firewall' }; settingCount = 3; assignments = @() }
             ); break
@@ -344,7 +388,9 @@ $script:GraphRoute = {
         '^deviceManagement/applePushNotificationCertificate$' { if ($env:TKP_TEST_APNS -eq 'missing') { throw 'Response status code does not indicate success: NotFound (Not Found).' }; @{ appleIdentifier = 'apple@contoso.example'; expirationDateTime = '2026-11-20T00:00:00Z'; topicIdentifier = 'com.apple.mgmt.x' }; break }
         '^deviceManagement/roleAssignments' { & $u @(@{ id = 'ra1'; displayName = 'Help desk'; scopeType = 'allDevicesAndLicensedUsers'; members = @('g1', 'g2'); scopeMembers = @(); resourceScopes = @(); roleDefinition = @{ id = 'rd1'; displayName = 'Help Desk Operator'; isBuiltIn = $true } }, @{ id = 'ra2'; displayName = 'Mac team'; scopeType = 'resourceScope'; members = @('g3'); scopeMembers = @('g9'); resourceScopes = @('g9'); roleDefinition = @{ id = 'rd2'; displayName = 'Policy and Profile manager'; isBuiltIn = $true } }); break }
         '^deviceManagement/roleScopeTags' { & $u @(@{ id = '0'; displayName = 'Default'; isBuiltIn = $true }, @{ id = '1'; displayName = 'Mac'; isBuiltIn = $false }); break }
-        '^deviceManagement/operationApprovalPolicies' { & $u @(@{ id = 'p1'; displayName = 'Wipe needs a second admin'; policyType = 'deviceWipe'; policyPlatform = 'notApplicable'; approverGroupIds = @('g-approvers') }); break }
+        # The list leaves the approver groups out, as Microsoft's Zero Trust Assessment says it can; each policy's own read has them.
+        '^deviceManagement/operationApprovalPolicies/p1$' { if ($env:TKP_TEST_APPROVAL -eq 'refused') { throw 'Response status code does not indicate success: Forbidden (Forbidden). {"error":{"code":"Forbidden","message":"approval refused"}}' }; @{ id = 'p1'; displayName = 'Wipe needs a second admin'; policyType = 'deviceWipe'; approverGroupIds = @('g-approvers') }; break }
+        '^deviceManagement/operationApprovalPolicies' { & $u @(@{ id = 'p1'; displayName = 'Wipe needs a second admin'; policyType = 'deviceWipe'; policyPlatform = 'notApplicable' }); break }
         '^admin/serviceAnnouncement/issues' { & $u @(@{ id = 'EX1'; title = 'Mail delays'; service = 'Exchange Online'; feature = 'Delivery'; classification = 'advisory'; status = 'serviceDegradation'; isResolved = $false; startDateTime = '2026-10-13T00:00:00Z' }, @{ id = 'TM2'; title = 'Meetings cannot start'; service = 'Microsoft Teams'; classification = 'incident'; status = 'investigating'; isResolved = $false }, @{ id = 'OLD'; title = 'Fixed last week'; service = 'SharePoint Online'; classification = 'incident'; isResolved = $true }); break }
         '^admin/serviceAnnouncement/messages' {
             & $u @(
@@ -358,8 +404,10 @@ $script:GraphRoute = {
         # The devices of one profile (24561): the first Mac profile has one, the second none. Their serial numbers never reach evidence.
         '^deviceManagement/depOnboardingSettings/dep1/importedAppleDeviceIdentities' { & $u @(if ([uri]::UnescapeDataString($Uri) -match "requestedEnrollmentProfileId eq 'ep1'") { @{ id = 'ad1'; serialNumber = 'FIXTURE-SERIAL'; requestedEnrollmentProfileId = 'ep1'; discoverySource = 'deviceEnrollmentProgram' } }); break }
         # App protection, beta, for the access settings (51013, 51019): the Android policy has no appActionIfUnableToAuthenticateUser.
-        '^deviceAppManagement/iosManagedAppProtections' { & $u @(@{ id = 'mam1'; displayName = 'iOS MAM'; isAssigned = $true; pinRequired = $true; organizationalCredentialsRequired = $false; periodOnlineBeforeAccessCheck = 'PT30M'; appActionIfUnableToAuthenticateUser = 'block'; customBrowserProtocol = 'FIXTURE-BROWSER' }); break }
-        '^deviceAppManagement/androidManagedAppProtections' { & $u @(@{ id = 'mam2'; displayName = 'Android MAM draft'; isAssigned = $false; pinRequired = $true; organizationalCredentialsRequired = $false; periodOnlineBeforeAccessCheck = 'PT12H' }); break }
+        # TKP_TEST_CONDITIONS=refused: Intune refuses the attestation properties (EP-051's own read) and nothing else.
+        { $_ -match '^deviceAppManagement/androidManagedAppProtections' -and $env:TKP_TEST_CONDITIONS -eq 'refused' -and $Uri -match 'SafetyNet' } { throw 'Response status code does not indicate success: BadRequest (Bad Request). {"error":{"code":"BadRequest","message":"no such property"}}' }
+        '^deviceAppManagement/iosManagedAppProtections' { & $u @(@{ id = 'mam1'; displayName = 'iOS MAM'; isAssigned = $true; pinRequired = $true; organizationalCredentialsRequired = $false; periodOnlineBeforeAccessCheck = 'PT30M'; appActionIfUnableToAuthenticateUser = 'block'; deviceComplianceRequired = $true; appActionIfDeviceComplianceRequired = 'wipe'; customBrowserProtocol = 'FIXTURE-BROWSER' }); break }
+        '^deviceAppManagement/androidManagedAppProtections' { & $u @(@{ id = 'mam2'; displayName = 'Android MAM draft'; isAssigned = $false; pinRequired = $true; organizationalCredentialsRequired = $false; periodOnlineBeforeAccessCheck = 'PT12H'; deviceComplianceRequired = $false; requiredAndroidSafetyNetDeviceAttestationType = 'none' }); break }
         '^deviceManagement/depOnboardingSettings/dep1/enrollmentProfiles' {
             # TKP_TEST_ADE=untyped: one Mac profile whose kind Graph did not send.
             if ($env:TKP_TEST_ADE -eq 'untyped') { & $u @(@{ id = 'ep9'; displayName = 'Macs'; isDefault = $true; adminAccountUserName = 'fixture-admin'; depProfileAdminAccountPasswordRotationSetting = $null }); break }
@@ -373,7 +421,7 @@ $script:GraphRoute = {
         '^deviceManagement/androidManagedStoreAccountEnterpriseSettings$' { if ($env:TKP_TEST_ANDROID -eq 'missing') { throw 'Response status code does not indicate success: NotFound (Not Found).' }; if ($env:TKP_TEST_ANDROID -eq 'denied') { throw 'Response status code does not indicate success: Forbidden (Forbidden). {"error":{"code":"Forbidden","message":"ResourceNotFound: the caller cannot see the account"}}' }; @{ id = 'ae1'; bindStatus = 'boundAndValidated'; lastAppSyncStatus = 'success'; lastAppSyncDateTime = [datetime]::UtcNow.AddHours(-30).ToString('o'); ownerUserPrincipalName = 'owner@contoso.example'; ownerOrganizationName = 'Contoso'; managedGooglePlayEnterpriseType = 'managedGoogleDomain'; companyCodes = @(@{ enrollmentToken = 'FIXTURE-ENROLLMENT-TOKEN'; qrCodeContent = 'FIXTURE-QR'; qrCodeImage = @{ type = 'image/png'; value = 'FIXTURE-QR' } }) }; break }
         '^deviceManagement/intuneBrandingProfiles' {
             & $u @(
-                @{ id = 'b0'; profileName = 'Default'; isDefaultProfile = $true; displayName = 'Contoso'; privacyUrl = $null; themeColorLogo = @{ type = 'image/png'; value = 'FIXTURE-LOGO' } }
+                @{ id = 'b0'; profileName = 'Default'; isDefaultProfile = $true; displayName = 'Contoso'; privacyUrl = $null; contactITPhoneNumber = 'FIXTURE-PHONE'; contactITEmailAddress = ''; themeColorLogo = @{ type = 'image/png'; value = 'FIXTURE-LOGO' } }
                 @{ id = 'b1'; profileName = 'Sales'; isDefaultProfile = $false; displayName = ''; privacyUrl = 'https://contoso.example/privacy'; lightBackgroundLogo = @{ type = 'image/png'; value = 'FIXTURE-LOGO' } }
             ); break
         }

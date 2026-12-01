@@ -1,0 +1,13 @@
+{
+  "item": "21872",
+  "breaks": "The policy on registering or joining devices is on, and the device settings ask for MFA as well.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "multiFactorAuthConfiguration"
+      ],
+      "set": "required"
+    }
+  ]
+}

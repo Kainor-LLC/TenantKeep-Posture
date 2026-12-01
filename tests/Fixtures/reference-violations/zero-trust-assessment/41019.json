@@ -1,0 +1,13 @@
+{
+  "item": "41019",
+  "breaks": "An open Defender for Identity alert marks an account as compromised and records no remediation.",
+  "edits": [
+    {
+      "file": "evidence/def-12-identity-alerts.json",
+      "path": [
+        "CompromisedNotRemediated"
+      ],
+      "set": 1
+    }
+  ]
+}

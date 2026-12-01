@@ -1,0 +1,16 @@
+{
+  "item": "24560",
+  "breaks": "The LAPS policy backs the password up and leaves the account to the administrator.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_laps_policies_automaticaccountmanagementenabled"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_laps_policies_automaticaccountmanagementenabled_false"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "item": "61016",
+  "breaks": "The agent risk events are not sent to the Sentinel workspace.",
+  "edits": [
+    {
+      "file": "evidence/az-09-entra-diagnostic-settings.json",
+      "path": [
+        0,
+        "Categories"
+      ],
+      "set": [
+        "AuditLogs",
+        "SignInLogs",
+        "RiskyAgents"
+      ]
+    }
+  ]
+}

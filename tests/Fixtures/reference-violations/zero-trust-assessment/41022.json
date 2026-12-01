@@ -1,0 +1,13 @@
+{
+  "item": "41022",
+  "breaks": "Nine of twelve alerts of the last 30 days are classified.",
+  "edits": [
+    {
+      "file": "evidence/def-12-identity-alerts.json",
+      "path": [
+        "Classified"
+      ],
+      "set": 9
+    }
+  ]
+}

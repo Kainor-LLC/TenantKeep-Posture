@@ -1320,6 +1320,144 @@ work landed on main.
   blocks and the diagnostics zip lose the same names, and the zip's logs are cleaned field by field. What it cannot
   know, such as a name a service wrote into an error, is in the guide. The private report and every check's answer are
   as before, apart from those blocks.
+- Five new Intune checks and two stricter ones (2026-12-01, catalog 2026.12.0), from Microsoft's Zero Trust
+  Assessment. EP-051 (High): work apps on phones block or wipe on a jailbroken or rooted device, and on Android ask
+  for a certified one (51014). EP-047 (Medium): an assigned account protection policy has Windows LAPS manage the
+  account itself, where a Windows device runs Windows 11 24H2 or later (24560). Low, each saying who does not need it:
+  EP-048, device control and removable storage policies reach somebody (41051); EP-049, every policy with Disable
+  Local Admin Merge sets it and is assigned (41119); EP-050, elevation settings and rules are assigned where a
+  subscription includes Endpoint Privilege Management (51001). Stricter: DEV-025 asks that an approval policy names an
+  approver group, so a tenant whose policies name none starts failing (51015); UX-025 asks that the default Company
+  Portal profile has the organisation name, a support phone number and a support email address, so a tenant with only
+  a name or a privacy link starts failing (24823). On an earlier collection DEV-025 has no answer where there are
+  policies, and UX-025 none where it passed. Five stay planned, with notes that say why: scope tags (24555), Endpoint
+  analytics (24576), Intune terms and conditions (24794), the Defender interface (41049) and Windows diagnostic data
+  (MT.1099). New reads, under permissions already used: each approval policy, what each app protection policy does on
+  a jailbroken or rooted device (`09-intune-app-protection-device-conditions`), and the settings of unassigned
+  settings catalog policies (`09-intune-unassigned-policy-settings`), of which only the device control, removable
+  storage and Disable Local Admin Merge settings are saved, and only the last with its value. The catalog policies say
+  what kind of target they reach, never which group. Read from Microsoft's pages and tests, and tested on made-up
+  evidence only (verify on a tenant). Zero Trust Assessment coverage goes from 165 to 172 of 364.
+- What becomes of what Defender finds is judged sooner, and three of Microsoft's Zero Trust Assessment tests and one
+  of Maester's are covered by it (2026-12-01): Zero Trust from 172 to 175 of 364, Maester from 215 to 216 of 617, and
+  six checks join the catalog. EP-052 (High): no alert of Defender for Identity that marks an account as compromised
+  is left open with no remediation recorded (41019). It has no grace period, and says how many are over a day old.
+  EP-053 (Low): Defender for Identity alerts are classified, where it raised five or more in 30 days (41022). EP-054
+  (Medium): no open mail incident without an owner goes 24 hours without a change (41041). EP-056 (Medium): no device
+  leads to both an account of the highest criticality and an ordinary one (MT.1086). Two checks are filed under no
+  test, because the test fails tenants that did nothing wrong: EP-055 (Low), discovered devices that can be onboarded,
+  leaves out the excluded and transient ones 41045 counts, and EP-057 (Medium), devices with critical credentials and
+  no TPM, leaves out the Macs MT.1088 counts. 41061 and MT.1111 stay planned. The reads need no new permission, keep
+  counts and never a person's name, and are asked only of a tenant that holds the product; each check has no answer
+  until Defender is collected again.
+- Exchange and Teams are held to more of what Microsoft and Maester test (2026-12-01). EM-034 takes a preset whose
+  rule names every accepted domain as covering everyone, where no other anti-spam policy is judged, as before, and
+  asks for the rest of the Standard column: high-confidence phishing in a quarantine only an administrator releases
+  from, zero-hour auto purge, and empty allowed lists. EM-037, retitled, asks for Block and such a quarantine in every
+  Safe Attachments policy, the built-in one included: Dynamic Delivery, a quarantine policy that lets people act and a
+  changed built-in policy move from pass to fail. Microsoft's 41031 and 41034 fail sound tenants beside these, so both
+  stay planned. New: EM-049, every part of Teams protection (41114, Medium, Defender for Office 365); CL-030, control
+  of a shared screen for colleagues too (Maester MT.1037, Low, Microsoft's default fails). The Exchange collector
+  reads the Teams protection policy's switch (`Get-TeamsProtectionPolicy`, saved as `exo-05-teams-protection`, under
+  the role it already uses; not seen on a tenant yet, verify). 35007, 35026, 35027 and 35029 stay planned, and their
+  notes say why. The Zero Trust Assessment count goes from 175 to 176 of 364 and Maester's from 216 to 217 of 617.
+- Microsoft Sentinel and the logs behind it (2026-12-01, catalog 2026.12.0). Three new checks. AZ-057 (Medium) fails
+  Log Analytics workspaces with Sentinel on none of them in a tenant whose profile says no SIEM is in place; it has no
+  answer where the profile does not say, or names a Sentinel this sign-in cannot see (61002). Two are Low: AZ-058,
+  both agent risk logs reach one Sentinel workspace, asked of a tenant with agent identities (61016); and AZ-059, the
+  Purview Information Protection solution, asked of a tenant with sensitivity labels (61018). Where the profile names
+  another SIEM and no Sentinel workspace is listed, AZ-027, AZ-039 to AZ-050 and the three do not apply, where the
+  first two had no answer; a workspace that is there is judged. An answer to the SIEM question that names no product
+  (n/a, unknown, not sure, tbd, a dash, or nothing) is no answer for OP-001 and the Sentinel checks, and "no" is none:
+  OP-001 passed the words and failed the empty answer. AZ-027 also asks for the Defender XDR solution, which the
+  Defender portal installs by itself (verify): a tenant with the connectors alone can start failing (61024). NET-024
+  asks for the connection events and the generative AI insights too, and AZ-045 holds the Global Secure Access tables
+  to the same retention as the other security tables: tenants can start failing both. The Sentinel step also counts
+  the Log Analytics workspaces and, where it lists no Sentinel, asks each whether Sentinel is on, under the Reader
+  role already used; it saves each Sentinel workspace's resource id, which a copy made to share hides whole. Read
+  from Microsoft's pages, and tested on made-up evidence only (verify on a tenant). Eight tests stay planned, each
+  with a note saying what it fails that is sound, or what is not read: 25419, 25420, 41201, 41203, 41214, 61017, 61021
+  and 61023. Zero Trust Assessment coverage goes from 176 to 180 of 364, and the catalog from 552 to 555 checks.
+- An answer to the profile's SIEM question that names no product (no, n/a, unknown, not sure, tbd, a dash) no longer
+  reads as a product in the checks a SIEM covers (2026-12-01): ID-014, EP-025, EP-038, EP-053 and EP-054 are judged
+  where the first three said "Covered by n/a". Such a tenant can start failing them.
+- OP-009 takes a day of Secure Score history without its score or a maximum above zero for unread, never for a score
+  of zero or a day that was not there (2026-12-01). The check has no answer where the newest day is one, where a day
+  does not say its date, or where an earlier one could have been the best; a fall seen in the days that were read
+  still fails, and says how many those are.
+- A copy made to share hides whole the resource id of the event hub a log is sent to and of a policy assignment's
+  definition (2026-12-01).
+- A copy made to share hides a name without a letter after the word port where it has a hyphen (port 0042-01); port 22
+  stays (2026-12-01). The guide says what keeps a number after a word such as group or device.
+- Conditional Access held to Microsoft's current pages, second look (2026-12-01). CA-004, CA-009, CA-022 and CA-025 no
+  longer count a risk policy or a session limit that leaves out a location, a trusted one included. CA-016 counts a
+  block on device code sign-in that leaves out a location only in the case Microsoft's page gives, Android devices in
+  a named IP network beside a block on every other platform; a block that leaves out the trusted locations now fails.
+  CA-001 lists no policy when it passes. CA-036 now asks that Conditional Access itself asks for MFA to register or
+  join a device, for all users, as Microsoft's page does: a tenant that asks through the device setting alone, or not
+  at all, fails, where it passed. CA-029 says why it still fails app protection offered beside the approved client app
+  grant: Microsoft's page (2026-05-29) says policies with that grant are still enforced. CA-019 says the same and no
+  longer asks for an edit Microsoft does not allow: since June 30, 2026 such a policy can be turned off or deleted,
+  and not changed, so it asks for a new policy with the app protection grant before the old one goes. What it judges
+  is unchanged. New: CA-040 (Low), for tenants that hold Defender for Cloud Apps, asks for a session control that does
+  more than watch. The catalog goes from 555 to 556 checks and Zero Trust Assessment coverage from 180 to 182 of 364
+  (21872, 41080). Eleven more of its tests and two of Maester's were read again and stay planned, with the reason in
+  the notes. No new permission and no new read.
+- Roles, PIM and accounts, held to a stricter bar (2026-12-01). ID-001 counts everyone eligible for Global
+  Administrator or in a group that holds it, service principals included, and passes at most four, as Microsoft asks
+  for fewer than five, with two people holding it for good; it fails tenants it passed, and the CISA SCuBA baseline
+  allows eight. ID-003 counts a synced account that is only eligible for a role in every baseline. ID-006 fails an
+  approval of Global Administrator that names no approver. ID-047 also fails an agent left disabled. ID-062 also fails
+  a guest in one of the 67 Control Plane roles, known by their ids. HY-003 is judged in every tenant, so a cloud-only
+  one with a federated domain moves from not applicable to fail. New: ID-083 (Low, no PIM notification about a
+  privileged role goes to nobody), ID-084 (Medium, PIM's alert for stale accounts, leaving out a break-glass account
+  that signed in within 90 days; filed under no reference) and ID-085 (High, PIM's alert for roles assigned outside
+  PIM). The new reads are the two PIM alerts (`04-pim-alert-stale`, `04-pim-alert-outside`, Graph beta, under
+  RoleManagementAlert.Read.Directory, which the app already asks for), and `04-pim-role-policies` carries the number
+  of approvers and the six other notification rules; a run made before has no answer there. ID-001 and ID-003 have no
+  answer where they passed when who is eligible was not read. A summary of the role holders that is missing, or does
+  not carry its lists, no longer reads as every group read, for each check on role holders. ID-081, ID-084 and ID-085
+  have no answer from an alert that never ran, or that is active and names nobody. Whether ScubaGear counts service
+  principals was not checked (verify); ID-001's limit counts them. Not seen on a live tenant with Entra ID P2
+  (verify). Coverage goes from 99 to 100 of CISA's 109 (MS.AAD.7.1), from 217 to 220 of Maester's 617 (MT.1025,
+  MT.1031, MT.1081) and from 182 to 187 of Microsoft's 364 (21814, 21817, 21818, 21829, 61014), and the catalog from
+  556 to 559 checks. 21771, 21811, 21816, 21836, 21955, MT.1028 and MT.1029 stay planned, and their notes say why.
+- Applications: owners, redirect addresses and single sign-on (2026-12-01). ID-071 fails an owner of an application
+  that holds a directory role who is not assigned that role, where any owner failed it: Microsoft's page on
+  application owners asks for at least two where possible, so owners who are assigned the role pass, and one who is
+  only eligible fails, because owning the application uses the role without activating it. It leaves Maester's
+  MT.1078, which fails any owner. A tenant whose owners are all assigned the role moves from fail to pass, and
+  evidence that does not name the owners, or say whose members were read where a group holds a role, has no answer.
+  GV-010 asks for two owners, where it asked for one (minimumApplicationOwners in the profile). ID-024 also counts
+  application permissions on Exchange Online and SharePoint Online. ID-045 and ID-046 no longer count a SAML token
+  encryption key (usage Encrypt) as a credential. New: GV-018, an application with single sign-on open to every
+  account (Zero Trust 21869), and ID-086, an app registration with a redirect address that has a wildcard, uses plain
+  http or is on a URL shortener. One new read under a permission the app already has, Synchronization.Read.All (step
+  Application provisioning), not seen live yet (verify). Zero Trust goes from 187 to 188 of 364, Maester from 220 to
+  219 of 617, and the catalog from 559 to 561 checks.
+- Three more reference tests are covered, two of Microsoft's Zero Trust Assessment and one of Maester, and three
+  checks are built beside others (2026-12-01, catalog 2026.12.0). GV-019: no access package policy lets everyone
+  outside in, whether or not anyone can ask through it now (21875). GV-022: every guest has a sponsor (21877, Low): it
+  fails most tenants with guests older than the feature or made by SharePoint sharing. DEV-043 takes None only
+  (MT.1091): a tenant on Selected, where the people chosen become local administrators of the computers they join,
+  goes from pass to fail. Filed under none: GV-020, a policy that reaches guests asks for approval (Microsoft's 21879
+  reads beta properties from v1.0 and so fails nobody, verify); GV-021 (Low), policies for people inside end access by
+  an expiration or a repeating review, automatic assignment left out, because Microsoft offers no expiration on it and
+  its 21878 fails it; and ID-087, no application Entra ID Protection flags is left without a decision for a week,
+  counted from the last change of its risk, or confirmed as compromised and still on, which fails at once (Workload ID
+  Premium). A tenant with the policies GV-019 to GV-021 look for, or with such an application, fails a check it did
+  not have. Two new reads, with no new permission: the guests with a count of their sponsors (`06-guest-sponsors`,
+  User.Read.All) and the risky service principals (`11-risky-workload-identities`,
+  IdentityRiskyServicePrincipal.Read.All, on the app since 2026-11-29). The access package policies also say whether
+  they ask for approval and whether they assign automatically. On a run made before this version GV-022 and ID-087
+  have no answer, nor GV-020 and GV-021 where a policy turns on the new fields. None of it has been seen on a live
+  tenant (verify). 21861, 21862, 21863, 21866, 21878, 21879, 22124, 22659, MT.1024 and MT.1108 stay planned, each note
+  saying why. Zero Trust Assessment coverage goes from 188 to 190 of 364, Maester from 219 to 220 of 617, and the
+  catalog from 561 to 566.
+- Who is eligible for a role when PIM was refused is settled by the run's subscriptions in a tenant with more than one
+  (2026-12-01). The list was read as one object, so a tenant with several subscriptions and no licences in the profile
+  had no answer to ID-003 and the other checks that ask, or one that did not name the licence. The other places that
+  pipe a list reader are written the safe way, and a test fails on the pattern anywhere in the module.
 
 ## 0.4.0-alpha (2026-11-24)
 

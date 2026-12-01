@@ -33,7 +33,7 @@ function Get-PostureEligibleGap {
     $summarySource = [string](Get-PostureValue (Read-PostureEvidenceFile -Folder $Evidence -Name '04-role-assignments-summary') 'source')
     if (@($eligible | Where-Object { $_ }).Count -gt 0 -or $summarySource -eq 'pim') { return $null }
     $lic = @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
-    $skus = @(Read-PostureEvidenceFile -Folder $Evidence -Name '01-subscribed-skus' | Where-Object { $_ })
+    $skus = @((Read-PostureEvidenceFile -Folder $Evidence -Name '01-subscribed-skus') | Where-Object { $_ })
     $plans = @($skus | ForEach-Object { @(Get-PostureValue $_ 'servicePlans') } | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'servicePlanName') })
     $licSays = $(if (@($lic | Where-Object { $_ -in 'P2', 'E5', 'Governance', 'EntraSuite' }).Count -gt 0) { $true } elseif ($lic.Count -gt 0) { $false } else { $null })
     $plansSay = $(if (@($plans | Where-Object { $_ -in 'AAD_PREMIUM_P2', 'Entra_Identity_Governance' }).Count -gt 0) { $true } elseif ($plans.Count -gt 0) { $false } else { $null })

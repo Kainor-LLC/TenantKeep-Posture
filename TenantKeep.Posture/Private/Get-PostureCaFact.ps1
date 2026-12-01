@@ -7,9 +7,9 @@ function Get-PostureCaFact {
         Called once per run by the check engine. Returns facts (numbers, booleans, lists) that the checks/ca.json pass
         expressions compare against thresholds, plus the affected-object lists behind them. Thresholds read:
         maxExclusionGroupMembers, reportOnlyMaxDays, disabledMaxDays, namePattern, registrationControl,
-        maxGuestSessionHours, maxAdminSessionHours, adminRoleList, riskPolicyControl, compliantDeviceScope,
-        policyExclusions, agentRiskPolicyWhen. Profile read: breakGlass (UPNs or display names), platforms,
-        thresholds.namePattern. Also read: 01-subscribed-skus, for CA-031 under agentRiskPolicyWhen licensed,
+        maxGuestSessionHours, maxAdminSessionHours, adminRoleList, riskPolicyControl,
+        compliantDeviceScope, policyExclusions, agentRiskPolicyWhen. Profile read: breakGlass (UPNs or display names),
+        platforms, licenses, thresholds.namePattern. Also read: 01-subscribed-skus, for CA-031 under agentRiskPolicyWhen licensed,
         04-role-assignments-active, 04-role-assignments-pim-eligible and 04-role-assignments-summary, for the
         directory sync accounts, 02-authentication-methods-policy, for CA-004, and 06-users-breakglass-candidates, for
         the ids of the emergency accounts the profile names.
@@ -212,15 +212,18 @@ function Get-PostureCaFact {
         $in = @($c.includePlatforms | Where-Object { $_ })
         if ('platforms' -notin $Ignore -and (($in.Count -gt 0 -and $in -notcontains 'all') -or @($c.excludePlatforms | Where-Object { $_ }).Count -gt 0)) { 'some device platforms' }
         $at = @($c.includeLocations)
-        if (($at.Count -gt 0 -and -not (& $has $at 'All')) -or @($c.excludeLocations | Where-Object { $_.id -ne 'AllTrusted' -and $_.id -notin $trustedIds }).Count -gt 0) { 'some locations' }
+        if (($at.Count -gt 0 -and -not (& $has $at 'All')) -or ('leftPlaces' -notin $Ignore -and @($c.excludeLocations | Where-Object { $_.id -ne 'AllTrusted' -and $_.id -notin $trustedIds }).Count -gt 0)) { 'some locations' }
         $clients = @($c.clientAppTypes | Where-Object { $_ })
         if ('clients' -notin $Ignore -and $clients.Count -gt 0 -and $clients -notcontains 'all' -and -not ($clients -contains 'browser' -and $clients -contains 'mobileAppsAndDesktopClients')) { 'some client apps' }
         $mode = [string](Get-PostureValue $c.deviceFilter 'mode' -AbsentIsAnswer)
         if ($mode -eq 'include' -or ($mode -and 'excludedDevices' -notin $Ignore)) { 'some devices' }
     }
-    # A block that leaves out any location, trusted or not, leaves what it blocks open there, and no check judges that as
-    # CA-008 does for MFA. CA-001 to CA-003, CA-018, CA-021 and CA-032 count no such block.
+    # A block, a risk policy or a session limit that leaves out any location, trusted or not, leaves what it holds open
+    # there, and no check judges that as CA-008 does for MFA. CA-001 to CA-004, CA-009, CA-018, CA-021, CA-022, CA-025
+    # and CA-032 count none, CA-016 only the one exception Microsoft's page gives, and CA-036 no such policy on registering devices.
     $leavesPlaces = { param($p) @($p.conditions.excludeLocations | Where-Object { $_ }).Count -gt 0 }
+    # Every location, for a session limit: none left out, and not for some alone.
+    $everyPlace = { param($p) $at = @($p.conditions.includeLocations | Where-Object { $_ }); -not (& $leavesPlaces $p) -and ($at.Count -eq 0 -or (& $has $at 'All')) }
     $trustedIds = @((Get-PostureValue $snap 'NamedLocations') | Where-Object { Get-PostureValue $_ 'isTrusted' } | ForEach-Object { [string](Get-PostureValue $_ 'id') })
     # A managed device, required: not offered beside a control that lets any device in (MFA, an authentication strength,
     # terms of use, app protection). With one of those the operator must be AND; with no operator in the snapshot the
@@ -297,7 +300,7 @@ function Get-PostureCaFact {
     $legacyOpen = @($legacyTypes.get_Keys() | Where-Object { $type = $_; @($legacyCounted | Where-Object { @($_.conditions.clientAppTypes) -contains $type }).Count -eq 0 } | Sort-Object)
     $facts.legacyAuthClientTypesOpen = $legacyOpen.Count
     $affected.legacyAuthGaps = @(@($legacyOpen | ForEach-Object { [ordered]@{ name = $legacyTypes[$_]; detail = 'no enabled policy blocks this legacy client type for all users and all cloud apps' } }) +
-        @($legacyBlock | ForEach-Object { $why = & $legacyWide $_; if ($why) { & $label $_ "blocks legacy auth but $why" } }))
+        @(if ($legacyOpen.Count -gt 0) { $legacyBlock | ForEach-Object { $why = & $legacyWide $_; if ($why) { & $label $_ "blocks legacy auth but $why" } } }))
     $legacyUnknown = @($legacyBlock | Where-Object { -not (& $legacyWide $_) -and @(& $unreadIn $_).Count -gt 0 })
     $unknownTypes = @($legacyUnknown | ForEach-Object { @($_.conditions.clientAppTypes) })
     if ($legacyOpen.Count -gt 0 -and @($legacyOpen | Where-Object { $_ -notin $unknownTypes }).Count -eq 0) {
@@ -361,14 +364,14 @@ function Get-PostureCaFact {
     # all apps, with nobody left out but break-glass, and one risk to a policy: a policy with both conditions applies
     # only when both are met.
     if ([string]$t.riskPolicyControl -eq 'blockHigh') {
-        $blocksHigh = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $blocks $p) -and (& $allUsers $p) -and (& $allApps $p) -and @(& $extraExcluded $p).Count -eq 0 -and @(& $narrowedBy $p @('risk')).Count -eq 0 }
+        $blocksHigh = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $blocks $p) -and (& $allUsers $p) -and (& $allApps $p) -and @(& $extraExcluded $p).Count -eq 0 -and -not (& $leavesPlaces $p) -and @(& $narrowedBy $p @('risk')).Count -eq 0 }
         $facts.signInRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'signInRiskLevels' 'userRiskLevels' }).Count
         $facts.userRiskPolicies = @($enabled | Where-Object { & $blocksHigh $_ 'userRiskLevels' 'signInRiskLevels' }).Count
     }
     else {
         # Sign-in risk: a policy for all users that acts on high risk, as Microsoft's Zero Trust Assessment (21799) reads
         # it. With no authentication method on, Microsoft counts only a block, since nobody could answer an MFA prompt.
-        $onRisk = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $allUsers $p) -and (& $allApps $p) -and @(& $narrowedBy $p @('risk')).Count -eq 0 }
+        $onRisk = { param($p, [string] $Kind, [string] $Other) @($p.conditions.$Kind) -contains 'high' -and @($p.conditions.$Other).Count -eq 0 -and (& $allUsers $p) -and (& $allApps $p) -and -not (& $leavesPlaces $p) -and @(& $narrowedBy $p @('risk')).Count -eq 0 }
         $signInRisk = @($enabled | Where-Object { & $onRisk $_ 'signInRiskLevels' 'userRiskLevels' })
         $riskBlocks = @($signInRisk | Where-Object { & $blocks $_ })
         $riskAnswered = @($signInRisk | Where-Object { (& $mfaLevel $_) -ge 1 -or (& $blocks $_) })
@@ -380,6 +383,12 @@ function Get-PostureCaFact {
         # A pass that rests on an MFA policy, with the methods policy not collected, says so.
         if ($null -eq $methodPolicy -and $riskAnswered.Count -gt 0 -and $riskBlocks.Count -eq 0 -and $facts.userRiskPolicies -gt 0) { $notes['CA-004'] = "The authentication methods policy was not read (02-authentication-methods-policy.json was not collected), so whether a method is on, without which nobody can answer an MFA prompt, is not known. The sign-in risk policy that asks for MFA is counted. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     }
+
+    # The risk policies that would count were it not for a location they leave out, named where the risk is open.
+    $affected.riskPoliciesShort = @(foreach ($half in @('signInRiskLevels', 'userRiskLevels', 'signInRiskPolicies'), @('userRiskLevels', 'signInRiskLevels', 'userRiskPolicies')) {
+            if ($facts[$half[2]] -ne 0) { continue }
+            foreach ($p in @($enabled | Where-Object { @($_.conditions[$half[0]]) -contains 'high' -and @($_.conditions[$half[1]]).Count -eq 0 -and (& $allUsers $_) -and (& $allApps $_) -and (& $leavesPlaces $_) })) { & $label $p 'acts on high risk but leaves out some locations, where it does nothing' }
+        })
 
     # CA-005 device compliance for Office 365 on the desktop platforms in scope. thresholds.compliantDeviceScope
     # 'office365Desktop' (the default) asks for Office 365 on Windows and macOS; 'allAppsAllPlatforms' (CISA's
@@ -462,7 +471,8 @@ function Get-PostureCaFact {
 
     # CA-009 admin session controls: each of the administrator roles CA-003 names is held to a sign-in frequency within
     # the threshold and to a browser session that does not persist, on all resources, in one policy or two. The limit is
-    # a day, the longest Microsoft's Zero Trust Assessment accepts (21825, without Entra ID P2; with it, four hours).
+    # a day, the longest Microsoft's Zero Trust Assessment accepts (21825, without Entra ID P2; with it, four hours). A
+    # session limit that leaves out a location holds nobody there.
     $within = {
         param($F, [double] $Hours)
         if (-not $F -or (Get-PostureValue $F 'isEnabled' -AbsentIsAnswer) -ne $true) { return $false }
@@ -470,7 +480,7 @@ function Get-PostureCaFact {
         $length = [double](Get-PostureValue $F 'value' -AbsentIsAnswer) * $(if ([string](Get-PostureValue $F 'type' -AbsentIsAnswer) -eq 'days') { 24 } else { 1 })
         return ($length -gt 0 -and $length -le $Hours)
     }
-    $sessions = @($enabled | Where-Object { (& $allApps $_) -and @(& $narrowedBy $_ @('clients')).Count -eq 0 })
+    $sessions = @($enabled | Where-Object { (& $allApps $_) -and -not (& $leavesPlaces $_) -and @(& $narrowedBy $_ @('clients')).Count -eq 0 })
     $holdsRole = { param([object[]] $Set, [string] $Role) @($Set | Where-Object { @($_.assignments.excludeRoles | Where-Object { $_.name -eq $Role }).Count -eq 0 -and ((& $allUsers $_) -or @($_.assignments.includeRoles | Where-Object { $_.name -eq $Role }).Count -gt 0) }).Count -gt 0 }
     $frequent = @($sessions | Where-Object { & $within $_.session.signInFrequency ([double]$t.maxAdminSessionHours) })
     $ending = @($sessions | Where-Object { (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -eq $true -and [string](Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never' })
@@ -644,10 +654,11 @@ function Get-PostureCaFact {
     $facts.registrationProtected = $(if ([string]$t.registrationControl -ne 'managedDevice') { $registrationAny.Count -gt 0 } elseif ($registrationManaged.Count -gt 0) { $true } elseif ($registrationUnsaid.Count -gt 0) { $null } else { $false })
     if ($null -eq $facts.registrationProtected) { $notEvaluated['CA-017'] = "$($registrationUnsaid.Count) enabled policy(ies) on registering security information ask for a managed device beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
 
-    # CA-036: MFA for registering or joining a device asked in one place, as Maester's MT.1061 reads it. Microsoft:
-    # with a policy on the user action Register or join devices, the device setting that requires MFA to register or
-    # join must be No, or the policy is not properly enforced. Every enabled policy on the action counts, whoever it is
-    # for; a policy in report-only enforces nothing, so it does not. The setting is read from the device registration
+    # CA-036: MFA for registering or joining a device asked by Conditional Access, and there alone (Zero Trust
+    # Assessment 21872, Maester's MT.1061). Microsoft's page (Require MFA for device registration, 2026-03-24): a policy
+    # for all users but the emergency accounts on the user action Register or join devices, and with it the device
+    # setting that requires MFA to register or join must be No, or the policy is not properly enforced. A policy in
+    # report-only enforces nothing. The setting is read from the device registration
     # policy (02-device-registration-policy, the Entra collector), which the check names as its evidence: without the
     # file the engine leaves CA-036 with no answer and names it, and a snapshot taken alone is no reason for more.
     $deviceRegistration = Read-PostureEvidenceFile -Folder $Evidence -Name '02-device-registration-policy'
@@ -655,8 +666,21 @@ function Get-PostureCaFact {
         $registerDevice = @($enabled | Where-Object { & $has $_.targets.userActions 'urn:user:registerdevice' })
         $mfaSetting = Get-PostureValue $deviceRegistration 'multiFactorAuthConfiguration'
         $facts.deviceRegistrationPolicies = $registerDevice.Count
+        $registerShort = {
+            param($p)
+            $out = @(& $extraExcluded $p | Select-Object -Unique); $when = @(& $narrowedBy $p)
+            @($(if (-not (& $allUsers $p)) { 'is not for all users' }), $(if ($out.Count) { "excludes more than break-glass: $($out -join ', ')" }), $(if ($when.Count) { "applies only to $($when -join ', ')" }),
+                $(if (& $leavesPlaces $p) { 'leaves out some locations' }), $(if ((& $asksMfa $p 1) -eq $false) { 'does not ask for MFA' }) | Where-Object { $_ }) -join '; '
+        }
+        $registerSound = @($registerDevice | Where-Object { -not (& $registerShort $_) })
+        $registerKnown = @($registerSound | Where-Object { (& $asksMfa $_ 1) -eq $true })
+        $facts.deviceRegistrationMfaPolicies = $(if ($registerKnown.Count -gt 0 -or $registerSound.Count -eq 0) { $registerKnown.Count } else { $null })
         $facts.deviceRegistrationMfaSetting = $(if ($null -ne $mfaSetting -and "$mfaSetting" -ne '') { [string]$mfaSetting } else { $null })
-        $affected.deviceRegistrationMfaConflict = @(if ([string]$facts.deviceRegistrationMfaSetting -eq 'required') { $registerDevice | ForEach-Object { & $label $_ 'targets Register or join devices while the device settings also require MFA to register or join' } })
+        $affected.deviceRegistrationMfaConflict = @(
+            if ([string]$facts.deviceRegistrationMfaSetting -eq 'required') { $registerDevice | ForEach-Object { & $label $_ 'targets Register or join devices while the device settings also require MFA to register or join' } }
+            elseif ($facts.deviceRegistrationMfaPolicies -eq 0) { $registerDevice | ForEach-Object { & $label $_ "targets Register or join devices but $(& $registerShort $_)" } })
+        # Said only where it is what leaves the check without an answer: the setting on fails it either way.
+        if ($null -eq $facts.deviceRegistrationMfaPolicies -and [string]$facts.deviceRegistrationMfaSetting -ne 'required') { $notEvaluated['CA-036'] = "$($registerSound.Count) enabled policy(ies) on registering or joining devices ask for MFA beside another control, and the snapshot does not say whether one of them is enough or all are needed (the grant's operator). $again" }
     }
 
     # CA-016: device code sign-in blocked for everyone. Read from the snapshot as Graph sent it: the policy model leaves
@@ -670,15 +694,29 @@ function Get-PostureCaFact {
         # platform (Maester's MT.1052 asks for all client types and no one location). The people who need the flow may
         # be left out, as the page says, and so may devices by filter. For device code flow alone Microsoft's page on
         # authentication flows (2026-03-24) also gives a location: "block device code flow everywhere except for Android
-        # devices in a specific network location". It names no such use for authentication transfer.
+        # devices in a specific network location". That takes policies by platform: a block on Android alone may leave out
+        # named IP networks of this tenant (not all trusted locations, nor a country), and blocks with no location left
+        # out hold the other platforms. The page names no such use for authentication transfer.
         $flowBlock = {
-            param([string] $Flow)
+            param([string] $Flow, [string[]] $Ignore = @())
             @($enabled | Where-Object {
                     [string](Get-PostureValue $_.raw 'conditions.authenticationFlows.transferMethods' -AbsentIsAnswer) -match $Flow -and (& $blocks $_) -and (& $allUsers $_) -and (& $allApps $_) -and
-                    @(& $narrowedBy $_ @('flow', 'clients', 'excludedDevices')).Count -eq 0 -and @($_.conditions.clientAppTypes | Where-Object { $_ -and $_ -ne 'all' }).Count -eq 0
+                    @(& $narrowedBy $_ (@('flow', 'clients', 'excludedDevices') + $Ignore)).Count -eq 0 -and @($_.conditions.clientAppTypes | Where-Object { $_ -and $_ -ne 'all' }).Count -eq 0
                 })
         }
-        $facts.deviceCodeFlowBlockPolicies = @(& $flowBlock 'deviceCodeFlow').Count
+        $networks = @((Get-PostureValue $snap 'NamedLocations') | Where-Object { [string](Get-PostureValue $_ '@odata.type') -match 'ipNamedLocation' } | ForEach-Object { [string](Get-PostureValue $_ 'id') })
+        $androidRooms = {
+            param($p)
+            $in = @($p.conditions.includePlatforms | Where-Object { $_ })
+            $in.Count -eq 1 -and $in[0] -eq 'android' -and @($p.conditions.excludeLocations | Where-Object { $_ -and $_.id -notin $networks }).Count -eq 0
+        }
+        $codeBlocks = @(& $flowBlock 'deviceCodeFlow' @('platforms', 'leftPlaces'))
+        $codeCounted = @($codeBlocks | Where-Object { -not (& $leavesPlaces $_) -or (& $androidRooms $_) })
+        $codeOpen = @(if ($codeCounted.Count -gt 0) { & $union $codeCounted } else { 'everything' })
+        $facts.deviceCodeFlowBlockPolicies = $(if ($codeOpen.Count -eq 0) { $codeCounted.Count } else { 0 })
+        $affected.deviceCodeBlocksShort = @(if ($codeOpen.Count -gt 0) {
+                foreach ($p in $codeBlocks) { & $label $p $(if ($p -in $codeCounted) { "blocks device code flow on some device platforms; open between the policies: $($codeOpen -join '; ')" } else { 'blocks device code flow but leaves out some locations' }) }
+            })
         # CA-018: authentication transfer, the QR code that carries a signed-in session from a computer to a phone. The
         # same condition of the same snapshot as the device code block, for all users and all resources, as Microsoft's
         # Zero Trust Assessment (21828) reads it: a block on some resources leaves the rest open to the transfer.
@@ -688,11 +726,13 @@ function Get-PostureCaFact {
     }
     if ($notEvaluated.ContainsKey('CA-016')) { $notEvaluated['CA-018'] = 'The Conditional Access snapshot carries no authentication flows, so a block on authentication transfer cannot be read from it. Take the snapshot again (Export-PostureCaSnapshot -ApiVersion beta) and check the policy in the portal.' }
 
-    # CA-019: the approved client app grant, which Microsoft has retired in favour of app protection policy. A policy
-    # that still asks for it stops granting access to the apps it was written for.
+    # CA-019: the approved client app grant, which Microsoft has retired in favour of app protection policy. On June 30,
+    # 2026 every policy with it moved to a read-only state: it can be turned off or deleted, not created or edited, and it
+    # is "enforced for end users" as long as it is on (Migrate approved client app, 2026-05-29). The grant asks for an app
+    # from a list and not for a protection policy on it, so the check asks for the newer one.
     $retiredGrant = @($enabled | Where-Object { @($_.grant.builtInControls) -contains 'approvedApplication' })
     $facts.retiredGrantPolicies = $retiredGrant.Count
-    $affected.retiredGrantPolicies = @($retiredGrant | ForEach-Object { & $label $_ 'asks for an approved client app' })
+    $affected.retiredGrantPolicies = @($retiredGrant | ForEach-Object { & $label $_ 'asks for the retired approved client app grant: still enforced, and it can no longer be edited' })
 
     # CA-020: user risk and sign-in risk in one policy. A policy applies only when every condition is met, so this
     # one acts only on a risky sign-in by a user who is already at risk, and misses each of the two on its own.
@@ -715,14 +755,31 @@ function Get-PostureCaFact {
         $mode = [string](Get-PostureValue $filter 'mode' -AbsentIsAnswer); $rule = [string](Get-PostureValue $filter 'rule' -AbsentIsAnswer)
         ($mode -eq 'include' -and $rule -match '(?i)device\.isCompliant\s+-ne\s+True') -or ($mode -eq 'exclude' -and $rule -match '(?i)device\.isCompliant\s+-eq\s+True')
     }
-    # For all users and all resources, as Microsoft's page sets it up (2026-03-24).
-    $forUnmanaged = @($enabled | Where-Object { (& $unmanaged $_) -and (& $allUsers $_) -and (& $allApps $_) })
+    # For all users, all resources and every location, as Microsoft's page sets it up (2026-03-24).
+    $forUnmanaged = @($enabled | Where-Object { (& $unmanaged $_) -and (& $allUsers $_) -and (& $allApps $_) -and (& $everyPlace $_) })
     $facts.unmanagedNonPersistentPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.persistentBrowser 'isEnabled' -AbsentIsAnswer) -eq $true -and [string](Get-PostureValue $_.session.persistentBrowser 'mode' -AbsentIsAnswer) -eq 'never' }).Count
     $facts.unmanagedSignInFrequencyPolicies = @($forUnmanaged | Where-Object { (Get-PostureValue $_.session.signInFrequency 'isEnabled' -AbsentIsAnswer) -eq $true }).Count
 
     # CA-023: Office 365 told to apply its own limits on a device that is not managed (no download, no sync), which
     # SharePoint and Exchange then enforce.
     $facts.appEnforcedRestrictionPolicies = @($enabled | Where-Object { (& $allUsers $_) -and (& $office365OrAll $_) -and (Get-PostureValue $_.session.applicationEnforcedRestrictions 'isEnabled' -AbsentIsAnswer) -eq $true }).Count
+
+    # CA-040: Defender for Cloud Apps session control (Conditional Access App Control) on some resource, as Microsoft's
+    # Zero Trust Assessment reads it (41080): an enabled policy, whoever it is for, with the control on. Stricter in one
+    # way: Monitor only records a session and stops nothing, so it does not count. A kind the snapshot does not name, or
+    # one Graph had no name for, is not known.
+    $tokens = @($OrgProfile['licenses'] | Where-Object { $_ })
+    $appControl = @($enabled | Where-Object { (Get-PostureValue $_.session.cloudAppSecurity 'isEnabled' -AbsentIsAnswer) -eq $true -and @($_.targets.includeApplications | Where-Object { $_ -and $_.id -and $_.id -ne 'None' }).Count -gt 0 })
+    $appControlKind = { param($p) [string](Get-PostureValue $p.session.cloudAppSecurity 'cloudAppSecurityType' -AbsentIsAnswer) }
+    $appControlKnown = @($appControl | Where-Object { (& $appControlKind $_) -in 'mcasConfigured', 'blockDownloads' })
+    $appControlUnsaid = @($appControl | Where-Object { (& $appControlKind $_) -notin 'mcasConfigured', 'blockDownloads', 'monitorOnly' })
+    $facts.appControlPolicies = $(if ($appControlKnown.Count -gt 0 -or $appControlUnsaid.Count -eq 0) { $appControlKnown.Count } else { $null })
+    if ($null -eq $facts.appControlPolicies) { $notEvaluated['CA-040'] = "$($appControlUnsaid.Count) enabled policy(ies) use Defender for Cloud Apps session control, and the snapshot does not say what it does (cloudAppSecurityType). $again" }
+    $affected.appControlMonitorOnly = @(if ($facts.appControlPolicies -eq 0) { $appControl | ForEach-Object { & $label $_ 'uses session control that only watches (monitor only)' } })
+    # Nobody is asked to use a product the tenant is not known to hold.
+    if ($facts.appControlPolicies -eq 0 -and $tokens -notcontains 'MDCA') { $notEvaluated['CA-040'] = $(if ($tokens.Count -eq 0) { 'No enabled policy uses session control, and the profile names no licence, so whether the tenant holds Defender for Cloud Apps is not known. Name the licences in the profile.' } else { 'Requires MDCA.' }) }
+    # Defender for Cloud Apps on its own, without Entra ID P1, has no Conditional Access to route a session through.
+    if ($tokens -contains 'MDCA' -and @($tokens | Where-Object { $_ -in 'P1', 'P2', 'E3', 'E5', 'BusinessPremium', 'EntraSuite' }).Count -eq 0) { $notApplicable['CA-040'] = 'The tenant holds Defender for Cloud Apps without Entra ID P1, and a session control needs Conditional Access.' }
 
     # CA-024: an enabled policy that names no application, no user action and no authentication context applies to
     # nothing, whatever its name promises.
@@ -949,9 +1006,9 @@ function Get-PostureCaFact {
         }
     }
 
-    # CA-025: guests sign in again within a day, on all resources. A policy for all users that leaves no guest out, one
+    # CA-025: guests sign in again within a day, on all resources and from every location. A policy for all users that leaves no guest out, one
     # for guests as a whole, or policies that name the kinds of guest between them, each kind for any organisation.
-    $guestSessions = @($enabled | Where-Object { (& $allApps $_) -and (& $within $_.session.signInFrequency ([double]$t.maxGuestSessionHours)) })
+    $guestSessions = @($enabled | Where-Object { (& $allApps $_) -and (& $everyPlace $_) -and (& $within $_.session.signInFrequency ([double]$t.maxGuestSessionHours)) })
     $facts.guestSessionPolicies = $guestSessions.Count
     $heldKinds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($p in $guestSessions) {
@@ -976,6 +1033,8 @@ function Get-PostureCaFact {
     # compliant device it is not: that phone is managed by the organisation. Nor beside a hybrid joined device,
     # which a phone cannot be. With one control the operator decides
     # nothing; with more and no operator in the snapshot the policy could be either, and has no answer.
+    # The approved client app grant is such a control: Microsoft made policies with it read-only on June 30, 2026, and its
+    # page says they "continue to be enforced for end users" (Migrate approved client app, 2026-05-29).
     # The policy is for all users, and for Office 365 or all resources: one for a pilot group or one app leaves the rest
     # of the data open to any app.
     $asking = @($rawOn | Where-Object {

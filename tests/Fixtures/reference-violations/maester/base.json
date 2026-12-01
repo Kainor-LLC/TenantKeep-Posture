@@ -158,50 +158,6 @@
       "set": "Enabled: True"
     },
     {
-      "for": "MT.1078",
-      "file": "evidence/10-service-principals.json",
-      "path": [
-        {
-          "DisplayName": "Drawing Vault Sync"
-        },
-        "OwnerCount"
-      ],
-      "set": 0
-    },
-    {
-      "for": "MT.1078",
-      "file": "evidence/10-app-registration-owners.json",
-      "path": [
-        {
-          "DisplayName": "Drawing Vault Sync"
-        },
-        "OwnerCount"
-      ],
-      "set": 0
-    },
-    {
-      "for": "MT.1078",
-      "file": "evidence/10-app-registration-owners.json",
-      "path": [
-        {
-          "DisplayName": "Drawing Vault Sync"
-        },
-        "OwnerUpns"
-      ],
-      "set": ""
-    },
-    {
-      "for": "MT.1078",
-      "file": "evidence/10-app-registration-owners.json",
-      "path": [
-        {
-          "DisplayName": "Drawing Vault Sync"
-        },
-        "UserOwnerCount"
-      ],
-      "set": 0
-    },
-    {
       "for": "EIDSCA.AS04, EIDSCA.AV01",
       "file": "evidence/02-authentication-methods-policy.json",
       "path": [
@@ -692,6 +648,53 @@
         }
       ],
       "for": "MT.1193"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-909",
+        "displayName": "CA-909-Register or join devices-Require MFA",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [],
+            "excludeApplications": [],
+            "includeUserActions": [
+              "urn:user:registerdevice"
+            ]
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "MT.1061"
     }
   ]
 }

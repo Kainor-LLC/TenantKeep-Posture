@@ -64,12 +64,12 @@ BeforeAll {
     }
     # The catalog's results by check id, for the Conditional Access domain unless another is named.
     $script:Judge = {
-        param([string] $Dir, [string[]] $BreakGlass = @(), [string] $Domain = 'ca', [string] $Baseline = 'standard')
-        InModuleScope TenantKeep.Posture -Parameters @{ Dir = $Dir; Bg = $BreakGlass; Dom = $Domain; Base = $Baseline } {
-            param($Dir, $Bg, $Dom, $Base)
+        param([string] $Dir, [string[]] $BreakGlass = @(), [string] $Domain = 'ca', [string] $Baseline = 'standard', [string[]] $Licenses = @('P1', 'P2', 'Intune', 'E5', 'WorkloadID', 'MDCA'))
+        InModuleScope TenantKeep.Posture -Parameters @{ Dir = $Dir; Bg = $BreakGlass; Dom = $Domain; Base = $Baseline; Lic = $Licenses } {
+            param($Dir, $Bg, $Dom, $Base, $Lic)
             $org = Import-PostureProfile
             if ($Bg.Count) { $org.breakGlass = @($Bg) }
-            $org.licenses = @('P1', 'P2', 'Intune', 'E5', 'WorkloadID')
+            $org.licenses = @($Lic)
             if (-not $script:ScopeBaselines.ContainsKey($Base)) { $script:ScopeBaselines[$Base] = Import-PostureBaseline -Baseline $Base }
             $run = Invoke-PostureCheckEvaluation -Catalog $script:ScopeCatalog -Baseline $script:ScopeBaselines[$Base] -OrgProfile $org -Exception @() -Evidence $Dir -Domain $Dom -Entitlement (Get-PostureEntitlement -Evidence $Dir)
             $by = @{}; foreach ($r in $run.results) { $by[[string]$r.id] = $r }
@@ -234,6 +234,31 @@ Describe 'CA-003, CA-009, CA-004, CA-005, CA-001' {
         & $script:StatusOf 'CA-003' @(& $admin { param($p) $p.conditions.platforms = @{ includePlatforms = @('iOS'); excludePlatforms = @() } }) | Should -Be 'fail'
     }
 
+    It 'CA-004 counts no risk policy that leaves out a location, a trusted one included (<_>)' -ForEach 'AllTrusted', '55555555-5555-5555-5555-555555555501' {
+        $place = $_
+        $out = { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @($place) } }
+        $signIn = { param([scriptblock] $Change) & $script:NewPolicy 'sign-in risk' { param($p) $p.conditions.signInRiskLevels = @('high'); if ($Change) { & $Change $p } } }
+        $user = { param([scriptblock] $Change) & $script:NewPolicy 'user risk' { param($p) $p.conditions.userRiskLevels = @('high'); $p.grantControls.builtInControls = @('riskRemediation'); if ($Change) { & $Change $p } } }
+        & $script:StatusOf 'CA-004' @((& $signIn $null), (& $user $null)) | Should -Be 'pass'
+        foreach ($set in @((& $signIn $out), (& $user $null)), @((& $signIn $null), (& $user $out))) {
+            $r = (& $script:Judge (& $script:NewSnapshot $set))['CA-004']
+            $r.status | Should -Be 'fail'
+            $r.affected.Count | Should -Be 1
+            $r.affected[0].detail | Should -Match 'leaves out some locations'
+        }
+        $blockSignIn = & $signIn { param($p) $p.grantControls.builtInControls = @('block'); & $out $p }
+        $blockUser = & $user { param($p) $p.grantControls.builtInControls = @('block') }
+        & $script:StatusOf 'CA-004' @($blockSignIn, $blockUser) 'cisa-scuba' | Should -Be 'fail'
+    }
+
+    It 'CA-001 lists no policy when it passes' {
+        $legacy = { param([scriptblock] $Change) & $script:NewPolicy 'legacy' { param($p) $p.conditions.clientAppTypes = @('exchangeActiveSync', 'other'); $p.grantControls.builtInControls = @('block'); if ($Change) { & $Change $p } } }
+        $second = & $legacy { param($p) $p.id = 't-second'; $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } }
+        $r = (& $script:Judge (& $script:NewSnapshot @((& $legacy $null), $second)))['CA-001']
+        $r.status | Should -Be 'pass'
+        @($r.affected | Where-Object { $_ }).Count | Should -Be 0
+    }
+
     It 'CA-009 asks for every administrator role, all resources and at most a day' {
         $admin = { param([scriptblock] $Change) & $script:NewPolicy 'sessions' { param($p) $p.conditions.users.includeUsers = @(); $p.conditions.users.includeRoles = @($script:FourteenRoles.Keys); $p.sessionControls = @{ signInFrequency = @{ isEnabled = $true; type = 'hours'; value = 4; frequencyInterval = 'timeBased' }; persistentBrowser = @{ isEnabled = $true; mode = 'never' } }; if ($Change) { & $Change $p } } }
         & $script:StatusOf 'CA-009' @(& $admin $null) | Should -Be 'pass'
@@ -242,6 +267,14 @@ Describe 'CA-003, CA-009, CA-004, CA-005, CA-001' {
         & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.sessionControls.signInFrequency.type = 'days'; $p.sessionControls.signInFrequency.value = 90 }) | Should -Be 'fail'
         & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.conditions.users.includeUsers = @('All'); $p.conditions.users.includeRoles = @() }) | Should -Be 'pass'
         & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.conditions.devices = @{ deviceFilter = @{ mode = 'include'; rule = 'device.isCompliant -ne True' } } }) | Should -Be 'fail'
+        foreach ($place in 'AllTrusted', '55555555-5555-5555-5555-555555555501') {
+            & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @($place) } }) | Should -Be 'fail' -Because $place
+        }
+        # A day is the limit whatever the tenant holds (decided 2026-11-30).
+        foreach ($licenses in @('P1', 'P2'), @('P1'), @()) {
+            (& $script:Judge (& $script:NewSnapshot @(& $admin { param($p) $p.sessionControls.signInFrequency.value = 24 })) @() 'ca' 'standard' $licenses)['CA-009'].status | Should -Be 'pass'
+        }
+        & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.sessionControls.signInFrequency.value = 25 }) | Should -Be 'fail'
     }
 
     It 'CA-004 asks for all users, all resources, the high level and one risk a policy on both halves' {
@@ -298,12 +331,46 @@ Describe 'CA-016 to CA-029' {
             & $script:StatusOf $id @(& $flow { param($p) $p.conditions.platforms = @{ includePlatforms = @('iOS'); excludePlatforms = @() } }) | Should -Be 'fail'
         }
         & $script:StatusOf 'CA-016' @(& $flow { param($p) $p.conditions.users.excludeGroups = @('22222222-2222-2222-2222-222222222201') }) | Should -Be 'pass' -Because 'Microsoft lets the users who need it be left out'
-        # Microsoft's page allows device code flow from a specific network location for conference room devices. Its page
-        # on authentication transfer names no such use.
         $by = & $script:Judge (& $script:NewSnapshot @(& $flow { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } }))
-        $by['CA-016'].status | Should -Be 'pass'
-        $by['CA-018'].status | Should -Be 'fail'
-        $by['CA-018'].affected[0].detail | Should -Match 'leaves out some locations'
+        foreach ($id in 'CA-016', 'CA-018') {
+            $by[$id].status | Should -Be 'fail'
+            $by[$id].affected[0].detail | Should -Match 'leaves out some locations'
+        }
+    }
+
+    It 'CA-016 counts the one location exception Microsoft''s page gives: Android devices in a specific network' {
+        # "block device code flow everywhere except for Android devices in a specific network location" (2026-03-24).
+        $rooms = @{ '@odata.type' = '#microsoft.graph.ipNamedLocation'; id = '55555555-5555-5555-5555-5555555555a1'; displayName = 'Meeting rooms'; isTrusted = $false; ipRanges = @() }
+        $country = @{ '@odata.type' = '#microsoft.graph.countryNamedLocation'; id = '55555555-5555-5555-5555-5555555555a2'; displayName = 'Sweden'; countriesAndRegions = @('SE') }
+        $flow = { param([string] $Name, [string[]] $In, [string[]] $Not, [string[]] $Places) & $script:NewPolicy $Name { param($p) $p.conditions.authenticationFlows = @{ transferMethods = 'deviceCodeFlow' }; $p.grantControls.builtInControls = @('block'); if ($In) { $p.conditions.platforms = @{ includePlatforms = $In; excludePlatforms = @($Not | Where-Object { $_ }) } }; if ($Places) { $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = $Places } } } }
+        $of = { param([object[]] $Set) (& $script:Judge (& $script:NewSnapshot $Set -NamedLocations @($rooms, $country)))['CA-016'].status }
+        $rest = & $flow 'all but Android' @('all') @('android')
+        & $of @($rest) | Should -Be 'fail' -Because 'Android is left open everywhere'
+        & $of @($rest, (& $flow 'Android' @('android') @() @($rooms.id))) | Should -Be 'pass'
+        & $of @($rest, (& $flow 'Android' @('android') @() @('AllTrusted'))) | Should -Be 'fail'
+        & $of @($rest, (& $flow 'Android' @('android') @() @($country.id))) | Should -Be 'fail' -Because 'a country is not a specific network'
+        & $of @($rest, (& $flow 'Android' @('android') @() @('55555555-5555-5555-5555-5555555555ff'))) | Should -Be 'fail' -Because 'the snapshot does not have that location'
+        & $of @($rest, (& $flow 'Android and iOS' @('android', 'iOS') @() @($rooms.id))) | Should -Be 'fail' -Because 'the page names Android alone'
+        & $of @((& $flow 'every platform' @('all') @() @($rooms.id))) | Should -Be 'fail'
+        & $of @((& $flow 'no platform condition' @() @() @($rooms.id))) | Should -Be 'fail'
+    }
+
+    It 'CA-040 asks for a session control that does more than watch, and gates on the licence' {
+        $mcas = { param([string] $Type, [scriptblock] $Change) & $script:NewPolicy 'app control' { param($p) $p.grantControls = $null; $p.conditions.applications.includeApplications = @('Office365'); $p.sessionControls = @{ cloudAppSecurity = @{ isEnabled = $true; cloudAppSecurityType = $Type } }; if ($Change) { & $Change $p } } }
+        $of = { param($Policy, [string[]] $Lic = @('P1', 'MDCA')) (& $script:Judge (& $script:NewSnapshot @($Policy)) @() 'ca' 'standard' $Lic)['CA-040'] }
+        foreach ($type in 'mcasConfigured', 'blockDownloads') { (& $of (& $mcas $type)).status | Should -Be 'pass' }
+        $r = & $of (& $mcas 'monitorOnly')
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Match 'only watches'
+        (& $of (& $mcas 'unknownFutureValue')).status | Should -Be 'notEvaluated'
+        (& $of (& $mcas 'mcasConfigured' { param($p) $p.sessionControls.cloudAppSecurity.Remove('cloudAppSecurityType') })).status | Should -Be 'notEvaluated'
+        (& $of (& $mcas 'blockDownloads' { param($p) $p.state = 'enabledForReportingButNotEnforced' })).status | Should -Be 'fail'
+        (& $of (& $mcas 'blockDownloads' { param($p) $p.sessionControls.cloudAppSecurity.isEnabled = $false })).status | Should -Be 'fail'
+        (& $of (& $mcas 'blockDownloads' { param($p) $p.conditions.applications.includeApplications = @('None') })).status | Should -Be 'fail'
+        (& $of (& $script:NewPolicy 'plain')).status | Should -Be 'fail'
+        (& $of (& $script:NewPolicy 'plain') @('P1', 'P2')).status | Should -Be 'notEvaluated' -Because 'the tenant does not hold Defender for Cloud Apps'
+        (& $of (& $script:NewPolicy 'plain') @()).status | Should -Be 'notEvaluated' -Because 'the profile does not say'
+        (& $of (& $script:NewPolicy 'plain') @('MDCA')).status | Should -Be 'notApplicable' -Because 'a session policy needs Conditional Access'
     }
 
     It 'CA-017 under CISA asks for the managed device, not the device or MFA' {
@@ -329,6 +396,10 @@ Describe 'CA-016 to CA-029' {
         & $script:StatusOf 'CA-022' @(& $unmanaged $null) | Should -Be 'pass'
         & $script:StatusOf 'CA-022' @(& $unmanaged { param($p) $p.conditions.users.includeUsers = @(); $p.conditions.users.includeGroups = @('g') }) | Should -Be 'fail'
         & $script:StatusOf 'CA-022' @(& $unmanaged { param($p) $p.conditions.applications.includeApplications = @('Office365') }) | Should -Be 'fail'
+        foreach ($places in @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') }, @{ includeLocations = @('All'); excludeLocations = @('55555555-5555-5555-5555-555555555501') }, @{ includeLocations = @('55555555-5555-5555-5555-555555555501'); excludeLocations = @() }) {
+            & $script:StatusOf 'CA-022' @(& $unmanaged { param($p) $p.conditions.locations = $places }) | Should -Be 'fail'
+        }
+        & $script:StatusOf 'CA-022' @(& $unmanaged { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @() } }) | Should -Be 'pass'
         (& $script:Judge (& $script:NewSnapshot @(& $unmanaged $null)) @() 'experience')['UX-007'].status | Should -Be 'pass' -Because 'it is Microsoft''s template for unmanaged devices, and CA-022 asks for it'
         (& $script:Judge (& $script:NewSnapshot @(& $unmanaged { param($p) $p.conditions.devices = $null })) @() 'experience')['UX-007'].status | Should -Be 'fail'
         (& $script:Judge (& $script:NewSnapshot @(& $unmanaged { param($p) $p.conditions.devices = $null; $p.conditions.platforms = @{ includePlatforms = @('iOS'); excludePlatforms = @() } })) @() 'experience')['UX-007'].status | Should -Be 'pass'
@@ -337,6 +408,10 @@ Describe 'CA-016 to CA-029' {
     It 'CA-025 asks for every kind of guest and all resources' {
         $session = { param([scriptblock] $Change) & $script:NewPolicy 'guest session' { param($p) $p.conditions.users.includeUsers = @(); $p.conditions.users.includeGuestsOrExternalUsers = $script:AllGuests; $p.sessionControls = @{ signInFrequency = @{ isEnabled = $true; type = 'hours'; value = 12 } }; if ($Change) { & $Change $p } } }
         & $script:StatusOf 'CA-025' @(& $session $null) | Should -Be 'pass'
+        foreach ($places in @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') }, @{ includeLocations = @('All'); excludeLocations = @('55555555-5555-5555-5555-555555555501') }, @{ includeLocations = @('55555555-5555-5555-5555-555555555501'); excludeLocations = @() }) {
+            & $script:StatusOf 'CA-025' @(& $session { param($p) $p.conditions.locations = $places }) | Should -Be 'fail'
+        }
+        & $script:StatusOf 'CA-025' @(& $session { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @() } }) | Should -Be 'pass'
         $one = & $session { param($p) $p.displayName = 'one'; $p.conditions.users.includeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'b2bCollaborationGuest'; externalTenants = @{ membershipKind = 'all' } } }
         $rest = & $session { param($p) $p.displayName = 'rest'; $p.conditions.users.includeGuestsOrExternalUsers = @{ guestOrExternalUserTypes = 'internalGuest,b2bCollaborationMember,b2bDirectConnectUser,otherExternalUser,serviceProvider'; externalTenants = @{ membershipKind = 'all' } } }
         & $script:StatusOf 'CA-025' @($one) | Should -Be 'fail'

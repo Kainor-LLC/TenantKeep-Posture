@@ -73,7 +73,7 @@ Describe 'Get-PostureCaFact on the sample snapshot' {
         InModuleScope TenantKeep.Posture -Parameters @{ S = $script:Sample } {
             $p = Import-PostureProfile
             $p.breakGlass = @('breakglass01@contoso.example', 'breakglass02@contoso.example')
-            $p.platforms = @('windows')
+            $p.platforms = @('windows'); $p.licenses = @('P1', 'MDCA')
             $f = Get-PostureCaFact -Evidence $S -OrgProfile $p -Thresholds @{ maxExclusionGroupMembers = 500; reportOnlyMaxDays = 3650; namePattern = '^CA-\d{3}-' }
             $f.facts.exclusionGroupsOverThreshold | Should -Be 0
             $f.facts.reportOnlyOverThreshold | Should -Be 0
@@ -100,8 +100,8 @@ Describe 'Invoke-PostureChecks on the sample snapshot (shipped catalog)' {
         $script:By = @{}; foreach ($r in $script:Run.results) { $script:By[$r.id] = $r }
     }
 
-    It 'evaluates all 39 CA checks against the shipped catalog version' {
-        $script:Run.results.Count | Should -Be 39
+    It 'evaluates all 40 CA checks against the shipped catalog version' {
+        $script:Run.results.Count | Should -Be 40
         $script:Run.catalogVersion | Should -Match '^\d{4}\.'
         Join-Path $script:Root 'checks.json' | Should -Exist
     }
@@ -501,12 +501,13 @@ Describe 'An excluded group whose members could not be read' {
     }
 }
 
-Describe 'Multifactor authentication for device registration asked in one place (CA-036)' {
-    # Maester's MT.1061: when an enabled policy targets the user action Register or join devices, the device setting
-    # that requires MFA to register or join must be off, or Microsoft says the policy is not properly enforced.
+Describe 'Multifactor authentication for device registration asked by Conditional Access (CA-036)' {
+    # Microsoft's Zero Trust Assessment (21872): an enabled policy on the user action Register or join devices asks for
+    # MFA, and the device setting that requires it is off, or Microsoft says the policy is not properly enforced, which
+    # is Maester's MT.1061.
     BeforeAll {
         $script:Registration = {
-            param([string] $Name, [string] $Mfa, [string] $State = 'enabled', [switch] $NoPolicy, [switch] $NoFile)
+            param([string] $Name, [string] $Mfa, [string] $State = 'enabled', [switch] $NoPolicy, [switch] $NoFile, [scriptblock] $Edit)
             $dir = Join-Path $script:Root "devreg-$Name"
             Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
             if (-not $NoPolicy) {
@@ -518,6 +519,7 @@ Describe 'Multifactor authentication for device registration asked in one place 
                     grantControls = [ordered]@{ operator = 'OR'; builtInControls = @('mfa'); customAuthenticationFactors = @(); termsOfUse = @() }
                     sessionControls = $null
                 }
+                if ($Edit) { & $Edit $p }
                 ConvertTo-Json -InputObject @($list + @($p)) -Depth 20 | Set-Content -LiteralPath $file
             }
             if (-not $NoFile) {
@@ -536,13 +538,30 @@ Describe 'Multifactor authentication for device registration asked in one place 
         $r.status | Should -Be 'fail' -Because $r.reason
     }
 
-    It 'passes when <What>' -ForEach @(
-        @{ What = 'only the policy asks for MFA'; Name = 'ca-only'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $false }
-        @{ What = 'only the device setting asks for MFA'; Name = 'setting-only'; Mfa = 'required'; State = 'enabled'; NoPolicy = $true }
-        @{ What = 'the policy on registering devices is only in report-only'; Name = 'report-only'; Mfa = 'required'; State = 'enabledForReportingButNotEnforced'; NoPolicy = $false }
-    ) {
-        $r = & $script:Registration $Name $Mfa $State -NoPolicy:$NoPolicy
+    It 'passes when only the policy asks for MFA' {
+        $r = & $script:Registration 'ca-only' 'notRequired'
         $r.status | Should -Be 'pass' -Because $r.reason
+        $r = & $script:Registration 'strength' 'notRequired' -Edit { param($p) $p.grantControls.builtInControls = @(); $p.grantControls.authenticationStrength = @{ id = '00000000-0000-0000-0000-000000000002'; displayName = 'Multifactor authentication' } }
+        $r.status | Should -Be 'pass' -Because $r.reason
+        $r = & $script:Registration 'break-glass' 'notRequired' -Edit { param($p) $p.conditions.users.excludeUsers = @('11111111-1111-1111-1111-111111111111') }
+        $r.status | Should -Be 'pass' -Because 'Microsoft''s page leaves the emergency accounts out'
+    }
+
+    It 'fails when <What>' -ForEach @(
+        @{ What = 'only the device setting asks for MFA'; Name = 'setting-only'; Mfa = 'required'; State = 'enabled'; NoPolicy = $true; Edit = $null }
+        @{ What = 'nothing asks for MFA'; Name = 'neither'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $true; Edit = $null }
+        @{ What = 'the policy is only in report-only'; Name = 'report-only'; Mfa = 'notRequired'; State = 'enabledForReportingButNotEnforced'; NoPolicy = $false; Edit = $null }
+        @{ What = 'the policy asks for terms of use alone'; Name = 'terms'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $false; Edit = { param($p) $p.grantControls.builtInControls = @(); $p.grantControls.termsOfUse = @('tou-1') } }
+        @{ What = 'the policy is for a pilot group'; Name = 'pilot'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $false; Edit = { param($p) $p.conditions.users.includeUsers = @(); $p.conditions.users.includeGroups = @('g-pilot') } }
+        @{ What = 'the policy leaves out the trusted locations'; Name = 'trusted'; Mfa = 'notRequired'; State = 'enabled'; NoPolicy = $false; Edit = { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @('AllTrusted') } } }
+    ) {
+        $r = & $script:Registration $Name $Mfa $State -NoPolicy:$NoPolicy -Edit $Edit
+        $r.status | Should -Be 'fail' -Because $r.reason
+    }
+
+    It 'has no answer when the grant operator that decides is not in the snapshot' {
+        $r = & $script:Registration 'operator' 'notRequired' -Edit { param($p) $p.grantControls.operator = $null; $p.grantControls.termsOfUse = @('tou-1') }
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
     }
 
     It 'has no answer when the device registration policy was not collected, or does not say whether it requires MFA' {

@@ -1,0 +1,13 @@
+{
+  "item": "41022",
+  "breaks": "One alert over seven days old is new and not classified.",
+  "edits": [
+    {
+      "file": "evidence/def-12-identity-alerts.json",
+      "path": [
+        "Stale"
+      ],
+      "set": 1
+    }
+  ]
+}

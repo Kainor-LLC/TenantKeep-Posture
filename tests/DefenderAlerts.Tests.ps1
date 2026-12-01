@@ -28,7 +28,7 @@ BeforeAll {
         New-Item -ItemType Directory -Path $dir | Out-Null
         $script:Pages = $Page; $script:Asked = [System.Collections.Generic.List[string]]::new()
         Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest {
-            if ($Uri -notmatch '^security/alerts_v2') { throw 'refused in this test' }
+            if ($Uri -notmatch '^security/alerts_v2\?\$filter=status eq') { throw 'refused in this test' }
             $script:Asked.Add("$ApiVersion $(if ($PSBoundParameters.ContainsKey('Method')) { $PSBoundParameters['Method'] } else { 'GET' }) $Uri")
             foreach ($p in $script:Pages) { & $OnPage @($p) }
         }

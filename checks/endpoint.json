@@ -2169,6 +2169,535 @@
           "24549"
         ]
       }
+    },
+    {
+      "id": "EP-047",
+      "domain": "endpoint",
+      "title": "Windows LAPS creates and manages the local administrator account",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json",
+        "09-intune-summary-windows-builds.json"
+      ],
+      "pass": "facts.lapsManagesAccount",
+      "remediation": [
+        "In Intune, Endpoint security, Account protection, open the Windows LAPS policy, or create one.",
+        "Set the backup directory to Microsoft Entra ID, or to Active Directory, and Automatic Account Management Enabled to the value that turns it on.",
+        "Have it manage a new custom account, and leave the built-in Administrator account disabled.",
+        "Remove scripts and policies that create or change the same account, then assign the policy to the Windows devices."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "None for users. Support staff look up the account by the name the policy gives it."
+      },
+      "learn": "https://learn.microsoft.com/windows-server/identity/laps/laps-concepts-account-management-modes",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/accountprotection",
+      "narrative": "In manual mode Windows LAPS rotates a password and leaves the account itself to scripts and other policies, and anyone with administrator rights can rename, disable or remove it. In automatic mode Windows LAPS creates the account, keeps it in the Administrators group and refuses changes from anything else. Microsoft recommends automatic mode at all times, except in the rare case that the account needs its own configuration, which is a reason for an exception. The check reads account protection policies that back the password up, and applies once a Windows device runs Windows 11 24H2 or later, where automatic mode works; older devices that get the policy keep manual mode.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-01",
+        "iso27001": "A.5.17",
+        "cmmc": "IA.L2-3.5.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "24560"
+        ]
+      },
+      "attack": [
+        "T1078.003",
+        "T1098"
+      ]
+    },
+    {
+      "id": "EP-048",
+      "domain": "endpoint",
+      "title": "Device control and removable storage policies reach somebody",
+      "severityDefault": "Low",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*",
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json",
+        "09-intune-unassigned-policy-settings.json"
+      ],
+      "pass": "facts.deviceControlReaches",
+      "affected": "facts.deviceControlUnassigned",
+      "remediation": [
+        "In Intune, open the policy listed, and assign it to the groups whose devices it should protect.",
+        "Delete a policy nobody means to use."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People the policy reaches can no longer use the USB drives or other devices it blocks."
+      },
+      "learn": "https://learn.microsoft.com/defender-endpoint/device-control-overview",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/asr",
+      "narrative": "A device control or removable storage policy stops files from leaving on a USB drive and malware from arriving on one. Here such policies exist and none is assigned to a group, to all users or to all devices, so they protect nobody, while the portal makes it look as if the work is done. The check judges settings catalog policies only. A draft under test, or removable storage controlled some other way (a template or custom profile, Group Policy, another product), is a reason for an exception.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.7.10",
+        "cmmc": "MP.L2-3.8.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41051"
+        ]
+      }
+    },
+    {
+      "id": "EP-049",
+      "domain": "endpoint",
+      "title": "Every policy that carries Disable Local Admin Merge sets it and is assigned",
+      "severityDefault": "Low",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*",
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "09-intune-policy-settings.json",
+        "09-intune-unassigned-policy-settings.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.avMergePolicyProblems == 0",
+      "affected": "facts.avMergePolicyProblems",
+      "remediation": [
+        "Set Disable Local Admin Merge to Enable in each policy listed that turns it off.",
+        "Assign each policy listed that reaches nobody, or delete it."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "None, until a policy that reached nobody is assigned."
+      },
+      "learn": "https://learn.microsoft.com/mem/intune/protect/endpoint-security-antivirus-policy",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/antivirus",
+      "narrative": "EP-030 asks that local administrators cannot add their own Defender exclusions on the devices policies reach. This check is the upkeep beside it: a policy that turns the setting off, or one that turns it on and is assigned to nobody. A policy that reaches nobody protects nothing, and the next person to assign or copy it may not know what it was for. A draft under test does not need it and can be accepted with an exception.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-01",
+        "iso27001": "A.8.9",
+        "cmmc": "CM.L2-3.4.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41119"
+        ]
+      },
+      "attack": [
+        "T1204.002"
+      ]
+    },
+    {
+      "id": "EP-050",
+      "domain": "endpoint",
+      "title": "Endpoint Privilege Management is set up where the tenant holds it",
+      "severityDefault": "Low",
+      "license": [
+        "Intune",
+        "IntuneSuite"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "windows"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-config-profiles-settings-catalog.json",
+        "01-subscribed-skus.json"
+      ],
+      "pass": "facts.epmSettingsAssigned && facts.epmRulesAssigned",
+      "remediation": [
+        "In Intune, Endpoint security, Endpoint Privilege Management, create an elevation settings policy with the default response Require support approval or Deny, as Microsoft recommends, and assign it.",
+        "Read the elevation report for what people run as administrator, and create an elevation rules policy for what is approved, each rule with a file path, and assign it.",
+        "Then take people out of the local Administrators group."
+      ],
+      "effort": "L",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "People run approved programs with Run with elevated access, and ask for the rest. Those who were local administrators no longer are."
+      },
+      "learn": "https://learn.microsoft.com/intune/epm/overview",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/epm",
+      "narrative": "Someone who is an administrator on their own computer gives every program they run, malware included, the same rights. Endpoint Privilege Management lets people work as standard users and raises only the programs an administrator approved. The tenant holds the licence, and no elevation settings policy, or no elevation rules policy, is assigned. An organisation whose people are standard users already and need nothing raised, or that uses another product for it, does not need this and can accept it with an exception.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "51001"
+        ]
+      },
+      "attack": [
+        "T1078.003"
+      ]
+    },
+    {
+      "id": "EP-051",
+      "domain": "endpoint",
+      "title": "Work apps on phones refuse jailbroken and rooted devices",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS",
+          "android"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-app-protection-device-conditions.json"
+      ],
+      "pass": "facts.appProtectionTamperedDevice",
+      "affected": "facts.appProtectionTamperedDeviceLacking",
+      "remediation": [
+        "In Intune, Apps, App protection policies, open the iOS and the Android policy that people are assigned.",
+        "Under Conditional launch, Device conditions, set Jailbroken/rooted devices to Block access, or Wipe data.",
+        "On Android, add the Play Integrity verdict condition with the value Check basic integrity and device integrity, and the action Block access or Wipe data."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on a jailbroken or rooted phone, or an Android phone Google has not certified, lose access to the work apps."
+      },
+      "learn": "https://learn.microsoft.com/intune/app-management/protection/data-protection-framework",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Apps/MainMenu/~/appProtectionPolicies",
+      "narrative": "On a jailbroken or rooted phone the wall between apps is gone, and another app can read what a work app holds, whatever else the app protection policy asks. EP-018 and EP-046 ask compliance policies to block such devices, which works only on enrolled ones; this check reads the app protection policies, which work on personal phones too. Microsoft's level 1 configuration, the minimum it recommends, blocks access on both platforms and on Android also asks Google whether the device is certified and unmodified. Each phone platform in the profile needs one assigned policy that does all of it.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "51014"
+        ]
+      }
+    },
+    {
+      "id": "EP-052",
+      "domain": "endpoint",
+      "title": "No alert that marks an account as compromised is left open with no remediation recorded",
+      "severityDefault": "High",
+      "license": [
+        "MDI"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-12-identity-alerts.json",
+        "13-mdi-sensors.json"
+      ],
+      "evidenceOptional": [
+        "13-mdi-sensors.json"
+      ],
+      "pass": "facts.compromisedAccountsNotRemediated == 0",
+      "affected": "facts.compromisedAccountsNotRemediated",
+      "remediation": [
+        "In the Defender portal, Incidents & alerts, Alerts, filter on Defender for Identity and the statuses New and In progress, and open each alert that marks an account as compromised.",
+        "Contain the account from the alert: disable it or require a new password, and revoke its sessions. Automatic attack disruption can do this for you.",
+        "Where the alert is wrong, or the account was contained another way, classify the alert and resolve it. It counts until it is resolved, whatever was done elsewhere."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "The person whose account is contained cannot sign in until it is given back."
+      },
+      "learn": "https://learn.microsoft.com/defender-for-identity/remediation-actions",
+      "deepLink": "https://security.microsoft.com/alerts",
+      "narrative": "When Defender for Identity marks an account as compromised, somebody else may be using it until it is disabled, its password is changed and its sessions are ended. This check counts the open Defender for Identity alerts that mark an account as compromised and record no remediation. Defender records what it did itself, so an account contained by hand counts until its alert is resolved, and an open alert is one nobody has finished with. There is no grace period: an alert can be minutes old, and the finding says how many are over a day old. An alert whose remediation still runs, or that does not say, is no answer. Nor is a tenant with no alert in 30 days and no sensor known to run.",
+      "frameworks": {
+        "nist-csf-2": "RS.MI-01",
+        "iso27001": "A.5.26",
+        "cmmc": "IR.L2-3.6.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41019"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "EP-053",
+      "domain": "endpoint",
+      "title": "Defender for Identity alerts are classified",
+      "severityDefault": "Low",
+      "license": [
+        "MDI"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "siem:*"
+      ],
+      "thresholds": {
+        "minIdentityAlertsClassifiedPct": 80,
+        "minIdentityAlerts": 5
+      },
+      "evidence": [
+        "def-12-identity-alerts.json"
+      ],
+      "pass": "facts.identityAlertsStale == 0 && facts.identityAlertsClassifiedPct >= thresholds.minIdentityAlertsClassifiedPct",
+      "remediation": [
+        "In the Defender portal, Incidents & alerts, Alerts, filter on Defender for Identity and give each alert a classification: true positive, expected activity or false positive.",
+        "Start with the alerts that are new and over a week old.",
+        "Tune the alert for a known service account, scanner or subnet that keeps raising it, so that the rest are worth reading."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Security team work users never see."
+      },
+      "learn": "https://learn.microsoft.com/defender-xdr/investigate-alerts",
+      "deepLink": "https://security.microsoft.com/alerts",
+      "narrative": "Attackers who move through a domain raise these alerts early. In a queue nobody works, a real one looks like the hundred harmless ones around it. The check reads the Defender for Identity alerts of the last 30 days, resolved ones too, and asks that 80 percent carry a classification and that none is still new and unclassified after seven days. Today's alerts count toward the share. With fewer than five alerts the check does not apply. A team that works its alerts in a SIEM does not need this, and names the SIEM in the profile.",
+      "frameworks": {
+        "nist-csf-2": "DE.AE-02",
+        "iso27001": "A.5.25",
+        "cmmc": "IR.L2-3.6.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41022"
+        ]
+      }
+    },
+    {
+      "id": "EP-054",
+      "domain": "endpoint",
+      "title": "No mail incident without an owner goes a day without a change",
+      "severityDefault": "Medium",
+      "license": [
+        "MDO2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "siem:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "def-13-mail-incidents.json"
+      ],
+      "pass": "facts.mailIncidentsStale == 0",
+      "remediation": [
+        "In the Defender portal, Incidents & alerts, Incidents, filter on Defender for Office 365 and give each open incident an owner.",
+        "In Email & collaboration, Investigations, or in the Action center, approve or reject the actions that wait, so that the messages found malicious leave the mailboxes.",
+        "Decide who looks at mail incidents on weekends and holidays. A small team with nobody there then can let Defender remove what it finds by itself (Settings, Email & collaboration, MDO automation settings), turn on email notifications for incidents, and give each incident an owner on the next working day."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A message found malicious disappears from the mailbox it reached."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/air-review-approve-pending-completed-actions",
+      "deepLink": "https://security.microsoft.com/incidents",
+      "narrative": "Defender for Office 365 investigates a malicious message by itself and proposes to remove it. Until somebody approves that, the message is still in the mailbox, and its link still works. This check counts incidents of the last 30 days that are active or in progress, hold an alert of Defender for Office 365, have no owner and have not changed for 24 hours. Weekends count, so in a small organization with no weekend cover a run on a Monday can list incidents from Friday: work them that morning, and let Defender remove messages without waiting for a person.",
+      "frameworks": {
+        "nist-csf-2": "RS.MA-01",
+        "iso27001": "A.5.26",
+        "cmmc": "IR.L2-3.6.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41041"
+        ]
+      },
+      "attack": [
+        "T1566.001",
+        "T1566.002"
+      ]
+    },
+    {
+      "id": "EP-055",
+      "domain": "endpoint",
+      "title": "No discovered device that can be onboarded is left without Defender",
+      "severityDefault": "Low",
+      "license": [
+        "MDE2",
+        "MDEBusiness"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [
+        "edr:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "def-14-discovered-devices.json"
+      ],
+      "pass": "facts.discoveredDevicesNotOnboarded == 0",
+      "affected": "facts.discoveredDevicesNotOnboarded",
+      "remediation": [
+        "In the Defender portal, Assets, Devices, filter the onboarding status on Can be onboarded, and find out whose each device is.",
+        "Onboard the ones that belong to the organization.",
+        "Take a guest's or personal device off the internal network, and exclude a device that stays and cannot be onboarded, with the reason.",
+        "In Settings, Device discovery, Monitored networks, ignore a network that is not yours."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Onboarding happens in the background."
+      },
+      "learn": "https://learn.microsoft.com/defender-endpoint/device-discovery",
+      "deepLink": "https://security.microsoft.com/machines",
+      "narrative": "Devices that run Defender see the others on the same network. One that can run Defender and does not is a place an attacker can work from without being seen. EP-019 compares the Intune fleet; this check counts the devices Defender found, managed or not, in the last seven days that can be onboarded and are not. Devices an administrator excluded, and ones Defender calls transient because they come and go, are left out. A personal or guest device on the internal network counts until it is excluded or gone. An organization with no network of its own has nothing listed here.",
+      "frameworks": {
+        "nist-csf-2": "ID.AM-01",
+        "iso27001": "A.8.1",
+        "cmmc": "SI.L2-3.14.6",
+        "cisa-scuba": ""
+      }
+    },
+    {
+      "id": "EP-056",
+      "domain": "endpoint",
+      "title": "No device holds critical and ordinary credentials together",
+      "severityDefault": "Medium",
+      "license": [
+        "MDE2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-15-shared-credentials.json"
+      ],
+      "pass": "facts.devicesSharingCriticalCredentials == 0",
+      "affected": "facts.devicesSharingCriticalCredentials",
+      "remediation": [
+        "For each device listed, see in Defender, Exposure management, Attack surface map, which accounts it leads to.",
+        "Give each administrator of the highest level a privileged access workstation, and sign in with the privileged account there and nowhere else.",
+        "Do not let accounts of a lower level sign in to a server or jump host that the highest level uses.",
+        "Sign out and remove the leftover profiles and cached credentials of privileged accounts from ordinary devices."
+      ],
+      "effort": "L",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "Administrators of the highest level use a separate device for that work."
+      },
+      "learn": "https://learn.microsoft.com/security/privileged-access-workstations/privileged-access-devices",
+      "deepLink": "https://security.microsoft.com/machines",
+      "narrative": "Whoever controls a device can use every account that signs in to it. On a device where an ordinary account and an account of the highest criticality both leave credentials, a phishing mail to the ordinary one is enough to reach the other. The devices listed are ones from which Defender's exposure graph reaches both kinds over credential paths in three steps or fewer. An account is of the highest criticality when Defender classifies it at level 0; every other account counts as ordinary, an administrator of a lower level on a shared jump host included, because that account must not reach the highest level either.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1086"
+        ]
+      },
+      "attack": [
+        "T1003.001",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "EP-057",
+      "domain": "endpoint",
+      "title": "Devices with critical credentials have a TPM",
+      "severityDefault": "Medium",
+      "license": [
+        "MDE2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "def-16-critical-credentials-tpm.json"
+      ],
+      "pass": "facts.criticalCredentialsWithoutTpm == 0",
+      "affected": "facts.criticalCredentialsWithoutTpm",
+      "remediation": [
+        "For each device listed, turn the TPM on in the firmware, or add a virtual TPM to a virtual machine.",
+        "Replace a device whose hardware has none, or stop using privileged accounts on it.",
+        "Keep the most privileged accounts off ordinary devices: sign in with them only from a privileged access workstation."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A device may need a restart, or a replacement."
+      },
+      "learn": "https://learn.microsoft.com/windows/security/hardware-security/tpm/trusted-platform-module-overview",
+      "deepLink": "https://security.microsoft.com/machines",
+      "narrative": "A TPM keeps keys in hardware, where software on the device cannot copy them. Without one, the keys behind Windows Hello, BitLocker and the device's sign-in can be taken and used elsewhere. The devices listed are ones Defender says have no TPM in use, and from which an account of the highest criticality can be reached in three steps or fewer. A device that says nothing about a TPM, such as a Mac, is not counted as one without.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.1",
+        "cmmc": "IA.L2-3.5.10",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1003.001"
+      ]
     }
   ]
 }

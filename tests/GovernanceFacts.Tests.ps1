@@ -130,3 +130,26 @@ Describe 'Enterprise applications without an owner (GV-010) when Graph sent no o
         $r.reason | Should -Match 'without their owners'
     }
 }
+
+Describe 'Two owners for every enterprise application (GV-010)' {
+    It 'fails one with no owner or one owner, passes two, and takes the number from the profile''s threshold' {
+        $sp = { param([string] $Id, [int] $Owners) [ordered]@{ Id = $Id; AppId = "app-$Id"; DisplayName = "App $Id"; AccountEnabled = $true; ServicePrincipalType = 'Application'; HomeTenantApp = $true; IsEnterpriseAppListed = $true; OwnerCount = $Owners } }
+        $judge = {
+            param([string] $Name, $Rows, $Minimum)
+            $d = Join-Path $script:Root $Name
+            & $script:Write $d '06-users-summary' @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+            & $script:Write $d '10-service-principals' @($Rows)
+            $profileData = @{ version = 1; licenses = @('P2') }
+            if ($Minimum) { $profileData.thresholds = @{ minimumApplicationOwners = $Minimum } }
+            $pf = Join-Path $d 'profile.json'; $profileData | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $pf
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            @((Invoke-PostureChecks -Evidence $d -Domain governance -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'GV-010' })[0]
+        }
+        InModuleScope TenantKeep.Posture { @((Import-PostureCheckCatalog).checks | Where-Object { $_.id -eq 'GV-010' })[0].pass | Should -Be 'facts.enterpriseAppsWithFewerThanTwoOwners == 0' }
+        (& $judge 'owners-two' @((& $sp 'a' 2), (& $sp 'b' 3))).status | Should -Be 'pass'
+        $r = & $judge 'owners-few' @((& $sp 'a' 2), (& $sp 'b' 1), (& $sp 'c' 0))
+        $r.status | Should -Be 'fail'
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('App c: enterprise application with no owner', 'App b: enterprise application with one owner')
+        (& $judge 'owners-one' @((& $sp 'a' 1)) 1).status | Should -Be 'pass'
+    }
+}

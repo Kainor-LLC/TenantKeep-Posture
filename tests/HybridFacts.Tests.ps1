@@ -84,11 +84,11 @@ Describe 'Hybrid checks from the Windows collector files' {
         $script:By['HY-029'].affected[0].name | Should -Be 'VPN-Legacy'
     }
 
-    It 'is not applicable on a cloud-only profile and not evaluated without the AD files' {
+    It 'is not applicable on a cloud-only profile but for federation, and not evaluated without the AD files' {
         $cloud = Join-Path $script:Root 'cloud.json'
         '{ "version": 1, "identityModel": "cloud-only" }' | Set-Content -LiteralPath $cloud
         $r = Invoke-PostureChecks -Evidence $script:Ev -ProfilePath $cloud -Domain hybrid -PassThru
-        @($r.results | Where-Object { $_.status -ne 'notApplicable' }).Count | Should -Be 0
+        @($r.results | Where-Object { $_.status -ne 'notApplicable' } | ForEach-Object { "$($_.id) $($_.status)" }) | Should -Be @('HY-003 pass') -Because 'a cloud-only tenant can be federated with another identity provider'
         $entraOnly = Join-Path $script:Root 'entra-only'
         New-Item -ItemType Directory -Path $entraOnly | Out-Null
         Copy-Item (Join-Path $script:Ev '01-onprem-sync-features.json') $entraOnly

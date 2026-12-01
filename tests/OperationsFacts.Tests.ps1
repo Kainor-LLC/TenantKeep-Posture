@@ -72,6 +72,19 @@ Describe 'Get-PostureOperationsFact' {
         }
     }
 
+    It 'takes "<Answer>" in the SIEM question for <Want> (OP-001)' -ForEach @(
+        @{ Answer = 'Splunk'; Want = 'pass' }, @{ Answer = 'Microsoft Sentinel'; Want = 'pass' }, @{ Answer = 'none'; Want = 'fail' }, @{ Answer = 'No'; Want = 'fail' }
+        @{ Answer = 'n/a'; Want = 'notEvaluated' }, @{ Answer = 'na'; Want = 'notEvaluated' }, @{ Answer = 'unknown'; Want = 'notEvaluated' }, @{ Answer = 'not sure'; Want = 'notEvaluated' }, @{ Answer = '-'; Want = 'notEvaluated' }, @{ Answer = 'tbd'; Want = 'notEvaluated' }, @{ Answer = ''; Want = 'notEvaluated' }
+    ) {
+        $doc = Get-Content -Raw -LiteralPath $script:ProfilePath | ConvertFrom-Json -AsHashtable
+        $doc['thirdParty']['siem'] = $Answer
+        $pf = Join-Path $script:Root 'profile-siem.json'
+        ConvertTo-Json -InputObject $doc -Depth 10 | Set-Content -LiteralPath $pf
+        $r = @((Invoke-PostureChecks -Evidence $script:Ev -ProfilePath $pf -Domain operations -PassThru).results | Where-Object id -eq 'OP-001')[0]
+        $r.status | Should -Be $Want -Because $r.reason
+        if ($Want -eq 'notEvaluated') { $r.reason | Should -Match 'SIEM' }
+    }
+
     It 'leaves the answered checks not evaluated without a profile' {
         InModuleScope TenantKeep.Posture -Parameters @{ E = $script:Ev; AsOf = $script:AsOf } {
             $r = Get-PostureOperationsFact -Evidence $E -OrgProfile (Import-PostureProfile) -Thresholds @{} -AsOf $AsOf

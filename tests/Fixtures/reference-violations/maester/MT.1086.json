@@ -1,0 +1,19 @@
+{
+  "item": "MT.1086",
+  "breaks": "A device leads to an account of the highest criticality and to ordinary ones.",
+  "edits": [
+    {
+      "file": "evidence/def-15-shared-credentials.json",
+      "path": [
+        "Rows"
+      ],
+      "set": [
+        {
+          "DeviceName": "JUMP-01",
+          "CriticalUsers": 1,
+          "OtherUsers": 3
+        }
+      ]
+    }
+  ]
+}

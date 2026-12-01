@@ -72,11 +72,25 @@ BeforeAll {
                 @{ Name = 'Old'; State = 'Disabled'; Priority = 1; HostedOutboundSpamFilterPolicy = 'Old'; From = @('someone@fernquill.example'); FromMemberOf = @(); SenderDomainIs = @(); ExceptIfFrom = @(); ExceptIfFromMemberOf = @(); ExceptIfSenderDomainIs = @() }
             ) -Depth 10))
 
+    # An application with single sign-on that asks for no assignment and provisions a chosen set (GV-018).
+    $spFile = Join-Path $script:Ev '10-service-principals.json'
+    $spRows = @(Get-Content -Raw -LiteralPath $spFile | ConvertFrom-Json -AsHashtable)
+    $archiver = @($spRows | Where-Object { $_['DisplayName'] -eq 'Mailbox Archiver' })[0]
+    $archiver['PreferredSingleSignOnMode'] = 'oidc'
+    [System.IO.File]::WriteAllText($spFile, (ConvertTo-Json -InputObject $spRows -Depth 10))
+    [System.IO.File]::WriteAllText((Join-Path $script:Ev '10-app-provisioning.json'), (ConvertTo-Json -InputObject @(@{ Id = $archiver['Id']; AppId = $archiver['AppId']; DisplayName = 'Mailbox Archiver'; Jobs = 1; UnscopedJobs = 0 }) -Depth 5))
+
     # An insider risk policy that is on and feeds nothing (PV-025), and a communication compliance policy on Copilot that
     # is off (PV-026). The demo tenant has neither kind.
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'pv-04-insider-risk-policies.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Data leaks'; Enabled = $true; InsiderRiskScenario = 'LeakOfInformation'; OptInDrpForDlp = $false }) -Depth 5))
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'pv-04-communication-compliance.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Copilot interactions'; Enabled = $false; Guid = '5d5d0000-0000-4000-8000-000000000001'; HasReviewMailbox = $true }) -Depth 5))
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'pv-04-communication-compliance-rules.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Copilot interactions rule'; Policy = '5d5d0000-0000-4000-8000-000000000001'; ReadsCopilot = $true }) -Depth 5))
+
+    # Every agent is on, so that ID-047 rests on the owners alone and a change to them can move it.
+    $agentFile = Join-Path $script:Ev '10-agent-identities.json'
+    $agentRows = @(Get-Content -Raw -LiteralPath $agentFile | ConvertFrom-Json -AsHashtable)
+    foreach ($a in $agentRows) { $a['AccountEnabled'] = $true }
+    [System.IO.File]::WriteAllText($agentFile, (ConvertTo-Json -InputObject $agentRows -Depth 10))
 
     # A role assignment policy that lets people install Outlook add-ins (EM-047).
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'exo-08-role-assignment-policies.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Roles = @('My Marketplace Apps') }) -Depth 5))
@@ -127,6 +141,12 @@ BeforeAll {
     # incidents, and an Entra Domain Services instance. Made up as the collectors write them.
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'def-05-incidents.json'), (ConvertTo-Json -InputObject @(@{ IncidentId = 101; Title = 'Suspicious sign-in'; Severity = 'Medium'; Status = 'Active'; AssignedTo = ''; CreatedTime = '2026-11-01T09:00:00Z'; LastUpdateTime = '2026-11-02T09:00:00Z' }) -Depth 5))
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'az-16-entra-domain-services.json'), (ConvertTo-Json -InputObject @(@{ Name = 'aadds.fernquill.example'; SubscriptionId = 'sub-1'; NtlmV1 = 'Disabled'; TlsV1 = 'Disabled'; SyncNtlmPasswords = 'Enabled'; KerberosRc4Encryption = 'Disabled' }) -Depth 5))
+
+    # The applications Entra ID Protection flags, which the demo, without Workload ID, has none of (ID-087).
+    [System.IO.File]::WriteAllText((Join-Path $script:Ev '11-risky-workload-identities.json'), (ConvertTo-Json -Depth 5 -InputObject @(
+                @{ Id = 'sp-risk-1'; AppId = 'app-risk-1'; DisplayName = 'Nightly sync'; IsEnabled = $true; RiskLevel = 'high'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = '2026-10-01T08:00:00Z' }
+                @{ Id = 'sp-risk-2'; AppId = 'app-risk-2'; DisplayName = 'Old export'; IsEnabled = $false; RiskLevel = 'high'; RiskState = 'confirmedCompromised'; RiskLastUpdatedDateTime = '2026-10-02T08:00:00Z' }
+            )))
 
     # The computers in Active Directory, as the Windows collector writes them: a list read a row at a time from its CSV.
     & $write 'ad-06-computers' @(
@@ -181,6 +201,8 @@ $text = $(if ($list.Count -eq 0) { '' } else { ((@((@($Columns | ForEach-Object 
     $profileDoc['identityModel'] = 'hybrid-connect'; $profileDoc['azure'] = 'workloads'; $profileDoc['thirdParty']['siem'] = 'none'
     # A share of hybrid joined devices to judge (DEV-003), which has no default: the organisation chooses it.
     $profileDoc['thresholds']['maxHybridJoinedPct'] = 50
+    # Workload ID, so that the checks it gates are judged (ID-087).
+    $profileDoc['licenses'] = @($profileDoc['licenses']) + 'WorkloadID'
     $script:ProfilePath = Join-Path $script:Root 'profile.json'
     [System.IO.File]::WriteAllText($script:ProfilePath, (ConvertTo-Json -InputObject $profileDoc -Depth 10))
 
@@ -631,32 +653,35 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
     }
 
     # Every check the search finds. One that drops out is no longer held to the contract by any property of this tenant.
+    # DEV-025 (the demo has no approval policy) and EP-049 (it has no policy with Disable Local Admin Merge) are not
+    # found: tests/IntuneHighestStandard.Tests.ps1 removes each property they depend on.
     It 'finds <_> depending on a property of a file' -ForEach @(
         'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-006', 'AU-008', 'AU-009', 'AU-010', 'AU-011', 'AU-012', 'AU-013', 'AU-014', 'AU-015', 'AU-016', 'AU-017',
         'AZ-001', 'AZ-002', 'AZ-003', 'AZ-004', 'AZ-005', 'AZ-006', 'AZ-008', 'AZ-009', 'AZ-010', 'AZ-011', 'AZ-012', 'AZ-014', 'AZ-016', 'AZ-022', 'AZ-023', 'AZ-026',
         'AZ-027', 'AZ-028', 'AZ-029', 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036', 'AZ-037', 'AZ-038', 'AZ-039', 'AZ-040', 'AZ-041', 'AZ-043', 'AZ-044',
-        'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-051', 'AZ-052', 'AZ-053', 'AZ-054', 'AZ-055', 'AZ-056',
+        'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-051', 'AZ-052', 'AZ-053', 'AZ-054', 'AZ-055', 'AZ-056', 'AZ-058', 'AZ-059',
         'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008',
         'CA-001', 'CA-002', 'CA-003', 'CA-004', 'CA-005', 'CA-006', 'CA-007', 'CA-008', 'CA-009', 'CA-010', 'CA-011', 'CA-012', 'CA-013', 'CA-014', 'CA-015', 'CA-016',
         'CA-017', 'CA-018', 'CA-019', 'CA-020', 'CA-021', 'CA-022', 'CA-023', 'CA-024', 'CA-025', 'CA-028', 'CA-029', 'CA-030', 'CA-031', 'CA-032', 'CA-033', 'CA-034',
-        'CA-035', 'CA-036', 'CA-037', 'CA-038', 'CA-039',
+        'CA-035', 'CA-036', 'CA-037', 'CA-038', 'CA-039', 'CA-040',
         'CL-001', 'CL-002', 'CL-003', 'CL-004', 'CL-005', 'CL-008', 'CL-009', 'CL-010', 'CL-011', 'CL-012', 'CL-013', 'CL-014', 'CL-016', 'CL-017', 'CL-019', 'CL-020',
-        'CL-021', 'CL-022', 'CL-023', 'CL-024', 'CL-025', 'CL-026', 'CL-027', 'CL-028', 'CL-029',
+        'CL-021', 'CL-022', 'CL-023', 'CL-024', 'CL-025', 'CL-026', 'CL-027', 'CL-028', 'CL-029', 'CL-030',
         'CP-001', 'CP-004', 'CP-005', 'CP-006', 'CP-007', 'CP-011', 'CP-012', 'CP-018',
         'DEV-002', 'DEV-003', 'DEV-005', 'DEV-006', 'DEV-009', 'DEV-011', 'DEV-012', 'DEV-013', 'DEV-015', 'DEV-016', 'DEV-017', 'DEV-020', 'DEV-026', 'DEV-027', 'DEV-028', 'DEV-029', 'DEV-030',
         'DEV-031', 'DEV-033', 'DEV-034', 'DEV-035', 'DEV-037', 'DEV-038', 'DEV-039', 'DEV-040', 'DEV-041', 'DEV-042', 'DEV-043', 'DEV-044', 'DEV-045', 'DEV-046', 'DEV-047', 'DEV-048',
         'EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-008', 'EM-009', 'EM-012', 'EM-014', 'EM-016', 'EM-017', 'EM-018', 'EM-019', 'EM-020',
         'EM-022', 'EM-023', 'EM-025', 'EM-026', 'EM-027', 'EM-028', 'EM-029', 'EM-030', 'EM-031', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-039', 'EM-040',
-        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048',
+        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048', 'EM-049',
         'EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-014', 'EP-015', 'EP-016', 'EP-018', 'EP-019', 'EP-020', 'EP-021', 'EP-022', 'EP-023', 'EP-024',
-        'EP-025', 'EP-027', 'EP-028', 'EP-029', 'EP-031', 'EP-033', 'EP-034', 'EP-035', 'EP-036', 'EP-037', 'EP-038', 'EP-039', 'EP-040', 'EP-041', 'EP-042', 'EP-043', 'EP-046',
-        'GV-001', 'GV-002', 'GV-003', 'GV-004', 'GV-006', 'GV-009', 'GV-010', 'GV-012', 'GV-013', 'GV-014', 'GV-015', 'GV-016', 'GV-017',
+        'EP-025', 'EP-027', 'EP-028', 'EP-029', 'EP-031', 'EP-033', 'EP-034', 'EP-035', 'EP-036', 'EP-037', 'EP-038', 'EP-039', 'EP-040', 'EP-041', 'EP-042', 'EP-043', 'EP-046', 'EP-047', 'EP-048', 'EP-050', 'EP-051',
+        'EP-052', 'EP-053', 'EP-054', 'EP-055',
+        'GV-001', 'GV-002', 'GV-003', 'GV-004', 'GV-006', 'GV-009', 'GV-010', 'GV-012', 'GV-013', 'GV-014', 'GV-015', 'GV-016', 'GV-017', 'GV-018', 'GV-019', 'GV-020', 'GV-021', 'GV-022',
         'HY-001', 'HY-002', 'HY-003', 'HY-004', 'HY-011', 'HY-012', 'HY-013', 'HY-014', 'HY-015', 'HY-016', 'HY-017', 'HY-018', 'HY-020', 'HY-022', 'HY-023', 'HY-024',
         'HY-025', 'HY-026', 'HY-027', 'HY-028', 'HY-029', 'HY-030', 'HY-031', 'HY-032', 'HY-033', 'HY-036', 'HY-037', 'HY-038', 'HY-039', 'HY-040', 'HY-041', 'HY-042', 'HY-043',
         'ID-001', 'ID-002', 'ID-003', 'ID-004', 'ID-005', 'ID-006', 'ID-007', 'ID-008', 'ID-009', 'ID-011', 'ID-012', 'ID-013', 'ID-014', 'ID-015', 'ID-016', 'ID-017',
         'ID-018', 'ID-020', 'ID-021', 'ID-023', 'ID-024', 'ID-025', 'ID-026', 'ID-027', 'ID-030', 'ID-031', 'ID-033', 'ID-034', 'ID-035', 'ID-036', 'ID-037', 'ID-040',
         'ID-041', 'ID-042', 'ID-043', 'ID-044', 'ID-045', 'ID-046', 'ID-047', 'ID-048', 'ID-049', 'ID-050', 'ID-053', 'ID-054', 'ID-055', 'ID-056', 'ID-057', 'ID-058',
-        'ID-059', 'ID-060', 'ID-061', 'ID-062', 'ID-063', 'ID-070', 'ID-071', 'ID-072', 'ID-074', 'ID-075', 'ID-076', 'ID-077', 'ID-078', 'ID-079', 'ID-080', 'ID-081', 'ID-082',
+        'ID-059', 'ID-060', 'ID-061', 'ID-062', 'ID-063', 'ID-070', 'ID-071', 'ID-072', 'ID-074', 'ID-075', 'ID-076', 'ID-077', 'ID-078', 'ID-079', 'ID-080', 'ID-081', 'ID-082', 'ID-083', 'ID-084', 'ID-085', 'ID-086', 'ID-087',
         'OP-005', 'OP-009', 'OP-010', 'OP-011',
         'PP-001', 'PP-002', 'PP-003', 'PP-004', 'PP-005', 'PP-006', 'PP-007',
         'PV-001', 'PV-002', 'PV-004', 'PV-006', 'PV-010', 'PV-011', 'PV-012', 'PV-013', 'PV-014', 'PV-016', 'PV-017', 'PV-018', 'PV-019', 'PV-020', 'PV-021', 'PV-022', 'PV-023', 'PV-024', 'PV-025', 'PV-026', 'PV-027',

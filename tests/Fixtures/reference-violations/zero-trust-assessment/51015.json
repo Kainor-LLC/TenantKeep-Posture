@@ -1,0 +1,14 @@
+{
+  "item": "51015",
+  "breaks": "The one multi-admin approval policy names no approver group.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-approval-policies.json",
+      "path": [
+        0,
+        "ApproverGroupCount"
+      ],
+      "set": 0
+    }
+  ]
+}

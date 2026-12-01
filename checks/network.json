@@ -1174,7 +1174,7 @@
       "affected": "facts.networkLogCategoriesMissing",
       "remediation": [
         "In Entra, Monitoring and health, Diagnostic settings, add or edit the setting that sends logs to your Log Analytics workspace.",
-        "Tick NetworkAccessTrafficLogs, NetworkAccessAlerts, RemoteNetworkHealthLogs and EnrichedOffice365AuditLogs.",
+        "Tick NetworkAccessTrafficLogs, NetworkAccessAlerts, NetworkAccessConnectionEvents, NetworkAccessGenerativeAIInsights, RemoteNetworkHealthLogs and EnrichedOffice365AuditLogs. A log of something you do not use sends nothing.",
         "Set the workspace's retention to what your investigations need (AZ-045 asks the same of a Sentinel workspace)."
       ],
       "effort": "S",
@@ -1185,7 +1185,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/monitoring-health/concept-diagnostic-settings-logs-options",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/DiagnosticSettings",
-      "narrative": "Global Secure Access keeps its traffic logs for a short time in the portal and nowhere else. Sent to a workspace, they are where an investigation finds which device spoke to a malicious address and what an account reached after it was taken over. The categories listed are not sent to a workspace or an event hub.",
+      "narrative": "Global Secure Access keeps its traffic logs for a short time in the portal and nowhere else. Sent to a workspace, they are where an investigation finds which device spoke to a malicious address and what an account reached after it was taken over. The categories listed are not sent to a workspace or an event hub. They include the connections behind the traffic and what people and agents send to AI services, which Microsoft names among the logs to send.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",

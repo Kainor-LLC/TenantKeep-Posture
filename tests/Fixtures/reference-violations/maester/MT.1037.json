@@ -1,0 +1,13 @@
+{
+  "item": "MT.1037",
+  "breaks": "The global meeting policy lets participants give and take control of a shared screen.",
+  "edits": [
+    {
+      "file": "evidence/teams-meeting-policy-global.json",
+      "path": [
+        "AllowParticipantGiveRequestControl"
+      ],
+      "set": true
+    }
+  ]
+}

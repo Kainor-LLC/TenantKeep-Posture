@@ -1,0 +1,16 @@
+{
+  "item": "51001",
+  "breaks": "The Endpoint Privilege Management elevation rules are assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-epm-rules"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}

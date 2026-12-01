@@ -1,0 +1,21 @@
+{
+  "item": "MT.1091",
+  "breaks": "People chosen by name become local administrators of the devices they join.",
+  "edits": [
+    {
+      "file": "evidence/02-device-registration-policy.json",
+      "path": [
+        "azureADJoin",
+        "localAdmins",
+        "registeringUsers"
+      ],
+      "set": {
+        "@odata.type": "#microsoft.graph.enumeratedDeviceRegistrationMembership",
+        "users": [],
+        "groups": [
+          "tech"
+        ]
+      }
+    }
+  ]
+}

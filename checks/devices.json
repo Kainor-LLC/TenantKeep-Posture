@@ -1068,7 +1068,7 @@
     {
       "id": "DEV-025",
       "domain": "devices",
-      "title": "Multi-admin approval protects changes that reach every device",
+      "title": "Multi-admin approval protects changes that reach every device, with approvers named",
       "severityDefault": "Medium",
       "license": [
         "Intune"
@@ -1079,7 +1079,7 @@
       "evidence": [
         "09-intune-approval-policies.json"
       ],
-      "pass": "facts.multiAdminApprovalPolicies > 0",
+      "pass": "facts.multiAdminApprovalPolicies > 0 && facts.multiAdminApprovalWithApprovers > 0",
       "remediation": [
         "Intune admin center, Tenant administration, Multi Admin Approval, Access policies: create a policy.",
         "Start with the profile types that can do the most harm at once: device actions such as wipe and retire, scripts, and role changes.",
@@ -1093,7 +1093,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/fundamentals/multi-admin-approval",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/multiAdminApproval",
-      "narrative": "One Intune administrator session can wipe every device, or push a script to every device, in a few clicks. Attackers who take such a session have done exactly that. With multi-admin approval, a protected change one administrator starts does nothing until a second administrator approves it. The check passes when at least one approval policy exists, and the facts say which kinds of change the policies cover.",
+      "narrative": "One Intune administrator session can wipe every device, or push a script to every device, in a few clicks. Attackers who take such a session have done exactly that. With multi-admin approval, a protected change one administrator starts does nothing until a second administrator approves it. The check passes when at least one approval policy names an approver group, and the facts say which kinds of change the policies cover.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.3",
@@ -1101,6 +1101,9 @@
         "cisa-scuba": ""
       },
       "references": {
+        "zeroTrust": [
+          "51015"
+        ],
         "maester": [
           "MT.1096"
         ]
@@ -1919,7 +1922,7 @@
     {
       "id": "DEV-043",
       "domain": "devices",
-      "title": "Joining a device does not make everyone its local administrator",
+      "title": "Joining a device does not make anyone its local administrator",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -1928,10 +1931,10 @@
       "evidence": [
         "02-device-registration-policy.json"
       ],
-      "pass": "facts.deviceJoinRegisteringUserLocalAdmin == 'none' || facts.deviceJoinRegisteringUserLocalAdmin == 'selected'",
+      "pass": "facts.deviceJoinRegisteringUserLocalAdmin == 'none'",
       "remediation": [
         "Decide how people get administrator rights when they need them, such as Intune Endpoint Privilege Management, or IT signing in with the password Windows LAPS manages.",
-        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Registering user is added as local administrator on the device during Microsoft Entra join to None, or to Selected for the few people who set up computers for others.",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Registering user is added as local administrator on the device during Microsoft Entra join to None. For the people who set up computers for others, use Windows Autopilot, a bulk enrolment package, or an Intune account protection policy that names an administrators group for the devices it covers.",
         "With Windows Autopilot, set the user account type to Standard in each deployment profile as well."
       ],
       "effort": "M",
@@ -1942,12 +1945,17 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/devices/assign-local-admin",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
-      "narrative": "By default, whoever joins a computer to Entra becomes an administrator of it. Anything that person runs, a malicious attachment included, can then turn off protection, install software that survives a restart and read the credentials of other accounts that sign in to the computer. Everyday work with a standard account, and administrator rights given separately where they are needed, take that away. Choosing Selected, for the few people who set up computers for others, passes this check. Everyone who joins a computer is added to its local Administrators group, or the setting is of a kind this check does not know.",
+      "narrative": "By default, whoever joins a computer to Entra becomes an administrator of it. Anything that person runs, a malicious attachment included, can then turn off protection, install software that survives a restart and read the credentials of other accounts that sign in to the computer. Everyday work with a standard account, and administrator rights given separately where they are needed, take that away. Selected fails too: the people chosen stay administrators of every computer they join, for as long as the computer lasts, and a technician's account is the one worth stealing. The person who joins a computer is added to its local Administrators group, or the setting is of a kind this check does not know.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.6",
         "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1091"
+        ]
       },
       "attack": [
         "T1078.003"

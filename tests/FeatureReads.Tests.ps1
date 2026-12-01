@@ -2,7 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # The reads added with catalog 2026.11.1, which need no new permission: Secure Score over 90 days, subscriptions,
-# Apple Automated Device Enrollment tokens and certificate connectors, applications that hold Graph permissions
+# Apple Automated Device Enrollment tokens and certificate connectors, applications that hold application permissions
 # they have stopped using, Azure Policy compliance, Azure Lighthouse delegations, Direct Send, and three OneDrive
 # and SharePoint settings. Each from evidence written here; every value is made up.
 BeforeAll {
@@ -49,6 +49,92 @@ Describe 'Secure Score over the last 90 days (OP-009)' {
         & $script:Write $f 'def-06-secure-score-history' @(0..2 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = 500; MaxScore = 1000 } })
         (& $script:Ops $f).notEvaluated['OP-009'] | Should -Match '3 day\(s\) of history'
         (& $script:Ops (& $script:Folder 'score-none')).notEvaluated['OP-009'] | Should -Match 'def-06-secure-score-history\.json was not collected'
+    }
+
+    It 'takes a day without <Field> for no answer, never for a score of zero' -ForEach @(@{ Field = 'CurrentScore' }, @{ Field = 'MaxScore' }) {
+        $days = { @(0..20 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = 600; MaxScore = 1000 } }) }
+        # The newest day decides what the score is now.
+        $f = & $script:Folder "score-newest-$Field"
+        $h = & $days; $h[0][$Field] = $null
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.notEvaluated['OP-009'] | Should -Match 'newest day of the Secure Score history'
+        $r.facts['secureScoreDropPoints'] | Should -BeNullOrEmpty -Because 'a score that was not read is not a fall to zero'
+        # An earlier day could have been the best one: no fall seen is no answer, and a fall seen stands.
+        $f = & $script:Folder "score-earlier-$Field"
+        $h = & $days; $h[9][$Field] = $null
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.notEvaluated['OP-009'] | Should -Match '1 of the 21 days'
+        @($r.facts['secureScoreHistory'] | ForEach-Object { $_.value }) | Should -Not -Contain 0
+        $f = & $script:Folder "score-fell-$Field"
+        $h = & $days; $h[9][$Field] = $null; $h[10].CurrentScore = 700
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.notEvaluated.ContainsKey('OP-009') | Should -BeFalse
+        $r.facts.secureScoreDropPoints | Should -Be 10
+        # The engine's answer: a fail that says how much of the history it stands on, and with every day read no such note.
+        $judged = { param([string] $Folder) @((Invoke-PostureChecks -Evidence $Folder -Domain operations -PassThru).results | Where-Object id -eq 'OP-009')[0] }
+        $fell = & $judged $f
+        $fell.status | Should -Be 'fail' -Because $fell.reason
+        $fell.judgedOnPart | Should -Match '^Judged on 20 of the 21 days of Secure Score history; the other 1 does not say the score or a maximum above zero'
+        $fell.reason | Should -Be $fell.judgedOnPart
+        $f = & $script:Folder "score-fell-whole-$Field"
+        $h[9] = @{ Date = (& $script:Day 9); CurrentScore = 600; MaxScore = 1000 }
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $whole = & $judged $f
+        $whole.status | Should -Be 'fail'
+        $whole.judgedOnPart | Should -BeNullOrEmpty
+        # A day whose score is gone altogether, on every row.
+        $f = & $script:Folder "score-all-$Field"
+        $h = & $days; foreach ($x in $h) { $x.Remove($Field) }
+        & $script:Write $f 'def-06-secure-score-history' $h
+        (& $script:Ops $f).notEvaluated['OP-009'] | Should -Not -BeNullOrEmpty
+    }
+
+    It 'takes a day whose maximum is <Max> for unread' -ForEach @(@{ Max = 0 }, @{ Max = -1 }) {
+        $days = { @(0..20 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = 600; MaxScore = 1000 } }) }
+        $f = & $script:Folder "score-max-newest$Max"
+        $h = & $days; $h[0].MaxScore = $Max
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.notEvaluated['OP-009'] | Should -Match '^The newest day of the Secure Score history does not say its score or a maximum above zero'
+        $r.facts['secureScoreDropPoints'] | Should -BeNullOrEmpty
+        # An earlier day could have been the best one: no fall seen is no answer, and a fall seen stands in part.
+        $f = & $script:Folder "score-max-earlier$Max"
+        $h = & $days; $h[9].MaxScore = $Max
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.notEvaluated['OP-009'] | Should -Match '^1 of the 21 days of Secure Score history does not say the score or a maximum above zero'
+        $r.facts['secureScoreHistoryDays'] | Should -Be 20
+        $f = & $script:Folder "score-max-fell$Max"
+        $h = & $days; $h[9].MaxScore = $Max; $h[10].CurrentScore = 700
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $fell = @((Invoke-PostureChecks -Evidence $f -Domain operations -PassThru).results | Where-Object id -eq 'OP-009')[0]
+        $fell.status | Should -Be 'fail' -Because $fell.reason
+        $fell.judgedOnPart | Should -Match '^Judged on 20 of the 21 days'
+    }
+
+    It 'has no answer where a day does not say its date, whatever fall is seen' {
+        foreach ($gone in $false, $true) {
+            $f = & $script:Folder "score-date-$gone"
+            $h = @(0..20 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = 600; MaxScore = 1000 } })
+            $h[10].CurrentScore = 700
+            if ($gone) { $h[9].Remove('Date') } else { $h[9].Date = $null }
+            & $script:Write $f 'def-06-secure-score-history' $h
+            $r = & $script:Ops $f
+            $r.notEvaluated['OP-009'] | Should -BeExactly 'A day of the history does not say its date, so which day is the newest is not known.'
+            $r.facts['secureScoreDropPoints'] | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'counts a score of zero that Microsoft sent as a fall' {
+        $f = & $script:Folder 'score-zero'
+        $h = @(0..20 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = $(if ($_ -eq 0) { 0 } else { 600 }); MaxScore = 1000 } })
+        & $script:Write $f 'def-06-secure-score-history' $h
+        $r = & $script:Ops $f
+        $r.facts.secureScoreDropPoints | Should -Be 60
+        $r.notEvaluated.ContainsKey('OP-009') | Should -BeFalse
     }
 }
 
@@ -146,6 +232,7 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
             )
             if ($DropServicePrincipal) { $sps = @($sps | Where-Object { $_.Id -ne 'sp-archiver' }) }
             & $script:Write $Folder '10-service-principals' $sps
+            & $script:Write $Folder '10-exchange-sharepoint-app-permissions' @()
             if (-not $NoActivity) { & $script:Write $Folder '10-app-signin-activity' @(@{ AppId = 'app-sync'; LastSignIn = (& $script:Day 1) }, @{ AppId = 'app-export'; LastSignIn = (& $script:Day 200) }) }
         }
     }
@@ -156,10 +243,27 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         $r.facts.appsWithGraphPermissions | Should -Be 4
         $r.facts.unusedAppsWithPermissions | Should -Be 2
         @($r.affected.unusedAppsWithPermissions | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @(
-            'Archiver: 1 Graph permission(s): Mail.ReadWrite; no sign-in on record'
-            'Export: 2 Graph permission(s): Group.Read.All, User.Read.All; last sign-in 2026-05-05'
+            'Archiver: 1 application permission(s): Mail.ReadWrite; no sign-in on record'
+            'Export: 2 application permission(s): Group.Read.All, User.Read.All; last sign-in 2026-05-05'
         )
         $r.notEvaluated.ContainsKey('ID-024') | Should -BeFalse
+    }
+
+    It 'counts the permissions on Exchange Online and SharePoint Online, and has no answer on none found without them' {
+        $f = & $script:Folder 'apps-exo'; & $script:Apps $f
+        & $script:Write $f '10-exchange-sharepoint-app-permissions' @(@{ Resource = 'Office 365 Exchange Online'; PrincipalDisplayName = 'No permissions'; PrincipalId = 'sp-other'; PrincipalType = 'ServicePrincipal'; Permission = 'full_access_as_app' })
+        $r = & $script:Identity $f
+        $r.facts.unusedAppsWithPermissions | Should -Be 3
+        @($r.affected.unusedAppsWithPermissions | ForEach-Object { $_.detail }) | Should -Contain '1 application permission(s): full_access_as_app; no sign-in on record'
+        $g = & $script:Folder 'apps-exo-missing'; & $script:Apps $g
+        Remove-Item -LiteralPath (Join-Path $g '10-exchange-sharepoint-app-permissions.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = & $script:Identity $g
+        $r.facts.unusedAppsWithPermissions | Should -Be 2
+        $r.notes['ID-024'] | Should -Match '10-exchange-sharepoint-app-permissions\.json was not collected'
+        & $script:Write $g '10-graph-app-permissions' @(@{ PrincipalDisplayName = 'Sync'; PrincipalId = 'sp-sync'; PrincipalType = 'ServicePrincipal'; Permission = 'Sites.ReadWrite.All' })
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        (& $script:Identity $g).notEvaluated['ID-024'] | Should -Match '10-exchange-sharepoint-app-permissions\.json was not collected'
     }
 
     It 'has no answer without the sign-in record: an application is never called unused because nothing was read' {
@@ -173,12 +277,12 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         $f = & $script:Folder 'apps-partial'; & $script:Apps $f -DropServicePrincipal
         $r = & $script:Identity $f
         $r.facts.unusedAppsWithPermissions | Should -Be 1
-        $r.notes['ID-024'] | Should -Be "Judged on 3 of the 4 applications that hold Graph permissions; the other 1 are not in this run's service principal list."
+        $r.notes['ID-024'] | Should -Be "Judged on 3 of the 4 applications that hold application permissions; the other 1 are not in this run's service principal list."
         # Only the application that is in use can be found: nothing is wrong among what was judged, which is not a pass.
         $g = & $script:Folder 'apps-unknown'; & $script:Apps $g
         & $script:Write $g '10-service-principals' @(@{ Id = 'sp-sync'; AppId = 'app-sync'; DisplayName = 'Sync'; CreatedDateTime = (& $script:Day 800) })
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        (& $script:Identity $g).notEvaluated['ID-024'] | Should -Match "^3 of the 4 applications that hold Graph permissions are not in this run's service principal list"
+        (& $script:Identity $g).notEvaluated['ID-024'] | Should -Match "^3 of the 4 applications that hold application permissions are not in this run's service principal list"
     }
 }
 

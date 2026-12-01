@@ -1100,12 +1100,16 @@
       "thresholds": {},
       "evidence": [
         "az-15-sentinel.json",
-        "az-15-sentinel-summary.json"
+        "az-15-sentinel-summary.json",
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
       ],
       "evidenceOptional": [
-        "az-15-sentinel-summary.json"
+        "az-15-sentinel-summary.json",
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json"
       ],
-      "pass": "facts.sentinelWorkspaces == 0 || facts.sentinelWithCoreConnectors >= 1",
+      "pass": "facts.sentinelWorkspaces == 0 || (facts.sentinelWithCoreConnectors >= 1 && facts.sentinelDefenderXdrSolution)",
       "affected": "facts.sentinelWithCoreConnectors",
       "remediation": [
         "In the Sentinel workspace, Content hub, install the Microsoft Entra ID, Microsoft 365 and Microsoft Defender XDR solutions and connect their data connectors.",
@@ -1119,12 +1123,17 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/connect-data-sources",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A Sentinel workspace without the Microsoft 365 sources sees little of what attackers do in a Microsoft 365 tenant: no sign-ins, no mailbox activity, no Defender alerts. These three connectors carry the evidence most investigations start from.",
+      "narrative": "A Sentinel workspace without the Microsoft 365 sources sees little of what attackers do in a Microsoft 365 tenant: no sign-ins, no mailbox activity, no Defender alerts. These three connectors carry the evidence most investigations start from. The check asks for the three connectors and for the Microsoft Defender XDR solution, which carries the Defender connector and the rules, queries and workbooks that use its data; the Defender portal installs it by itself, and in the Azure portal someone has to. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
         "cmmc": "AU.L2-3.3.1",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61024"
+        ]
       }
     },
     {
@@ -1701,7 +1710,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/detect-threats-built-in",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A workspace that collects logs and has no rule reading them is storage, not detection. Fusion, the one rule that is on by default, correlates signals other rules and products raise and finds little alone. This check looks for at least one scheduled, near-real-time or incident-creation rule that is turned on in a workspace.",
+      "narrative": "A workspace that collects logs and has no rule reading them is storage, not detection. Fusion, the one rule that is on by default, correlates signals other rules and products raise and finds little alone. This check looks for at least one scheduled, near-real-time or incident-creation rule that is turned on in a workspace. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -1749,7 +1758,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/automate-incident-handling-with-automation-rules",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Automation rules are where a workspace says what happens to an incident before a person looks at it: who owns it, how urgent it is, whether it is closed as known noise. With none that is on, every incident waits in one queue for someone to sort by hand. A rule past its expiry date counts as off.",
+      "narrative": "Automation rules are where a workspace says what happens to an incident before a person looks at it: who owns it, how urgent it is, whether it is closed as known noise. With none that is on, every incident waits in one queue for someone to sort by hand. A rule past its expiry date counts as off. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "RS.MA-01",
         "iso27001": "A.5.26",
@@ -1798,7 +1807,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/automate-responses-with-playbooks",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A playbook is a Logic App that acts on an incident: it can contain an account or a device in the minutes before an analyst can look at it. This check looks for an active automation rule that runs one, and fails when a playbook a rule runs is turned off, because the rule then runs nothing and says so nowhere obvious.",
+      "narrative": "A playbook is a Logic App that acts on an incident: it can contain an account or a device in the minutes before an analyst can look at it. This check looks for an active automation rule that runs one, and fails when a playbook a rule runs is turned off, because the rule then runs nothing and says so nowhere obvious. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "RS.MI-01",
         "iso27001": "A.5.26",
@@ -1842,7 +1851,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/enable-entity-behavior-analytics",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Behaviour analytics builds a picture of what is normal for each account and device and marks what is not: a first sign-in from a country, a first use of an admin tool. Rules catch what you thought to write; this catches the account that is doing something new. It is off until someone turns it on, and on with no data source chosen it analyses nothing.",
+      "narrative": "Behaviour analytics builds a picture of what is normal for each account and device and marks what is not: a first sign-in from a country, a first use of an admin tool. Rules catch what you thought to write; this catches the account that is doing something new. It is off until someone turns it on, and on with no data source chosen it analyses nothing. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.AE-06",
         "iso27001": "A.8.16",
@@ -1890,7 +1899,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/understand-threat-intelligence",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Threat intelligence indicators are known-bad addresses, domains and file hashes. In a workspace they let a rule say that a device in your network just spoke to one. This check passes when a workspace holds indicators, from any source.",
+      "narrative": "Threat intelligence indicators are known-bad addresses, domains and file hashes. In a workspace they let a rule say that a device in your network just spoke to one. This check passes when a workspace holds indicators, from any source. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "ID.RA-01",
         "iso27001": "A.8.16",
@@ -1939,7 +1948,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/enable-monitoring",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A connector that stops sending and a rule that fails every run look, from the incident queue, exactly like a quiet day. The health table says which is which, and the audit table says who changed or turned off a rule. Neither exists until this is turned on.",
+      "narrative": "A connector that stops sending and a rule that fails every run look, from the incident queue, exactly like a quiet day. The health table says which is which, and the audit table says who changed or turned off a rule. Neither exists until this is turned on. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-09",
         "iso27001": "A.8.15",
@@ -1991,7 +2000,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/logs/data-retention-configure",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Intrusions are often found months after they began, and an investigation can only go back as far as the logs do. This check asks for 90 days to hand in the workspace and a year in total on the sign-in, audit, mail, alert and endpoint tables that hold the trail, and reads only the tables the workspace has.",
+      "narrative": "Intrusions are often found months after they began, and an investigation can only go back as far as the logs do. This check asks for 90 days to hand in the workspace and a year in total on the sign-in, audit, mail, alert, endpoint and Global Secure Access traffic tables that hold the trail, and reads only the tables the workspace has. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "PR.DS-11",
         "iso27001": "A.8.15",
@@ -2039,7 +2048,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/watchlists",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A watchlist tells detection what your organisation cares about most, which no built-in rule can know. With it, the same sign-in alert can be routine for one account and urgent for another. A watchlist that was deleted does not count.",
+      "narrative": "A watchlist tells detection what your organisation cares about most, which no built-in rule can know. With it, the same sign-in alert can be routine for one account and urgent for another. A watchlist that was deleted does not count. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "ID.AM-08",
         "iso27001": "A.8.16",
@@ -2087,7 +2096,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/hunting",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Rules find what someone anticipated. Hunting is how a team looks for the rest, and saved hunting queries and bookmarks are the trace it leaves. A workspace with neither has only ever been asked the questions its rules ask. The check looks for bookmarks: saved hunting queries alone do not count, since the solutions you install add their own and the evidence cannot tell them from your team's.",
+      "narrative": "Rules find what someone anticipated. Hunting is how a team looks for the rest, and saved hunting queries and bookmarks are the trace it leaves. A workspace with neither has only ever been asked the questions its rules ask. The check looks for bookmarks: saved hunting queries alone do not count, since the solutions you install add their own and the evidence cannot tell them from your team's. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.AE-06",
         "iso27001": "A.8.16",
@@ -2136,7 +2145,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/sentinel/monitor-your-data",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Workbooks are the dashboards of a workspace: what is arriving, from where, how much, and what changed. Without one the only view of the data is a query someone has to write.",
+      "narrative": "Workbooks are the dashboards of a workspace: what is arriving, from where, how much, and what changed. Without one the only view of the data is a query someone has to write. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -2185,7 +2194,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/essentials/data-collection-rule-overview",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "A data collection rule is where you say which events are sent and in what shape. Without one a workspace takes whatever its connectors send by default: more than the rules need, and still not the events that have to be asked for by name.",
+      "narrative": "A data collection rule is where you say which events are sent and in what shape. Without one a workspace takes whatever its connectors send by default: more than the rules need, and still not the events that have to be asked for by name. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.15",
@@ -2234,7 +2243,7 @@
       },
       "learn": "https://learn.microsoft.com/azure/azure-monitor/logs/logs-table-plans",
       "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
-      "narrative": "Scheduled rules and behaviour analytics run only against tables on the Analytics plan. A sign-in, audit, mail or alert table moved to Basic or Auxiliary still fills, and the rules that read it quietly stop finding anything.",
+      "narrative": "Scheduled rules and behaviour analytics run only against tables on the Analytics plan. A sign-in, audit, mail or alert table moved to Basic or Auxiliary still fills, and the rules that read it quietly stop finding anything. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",
@@ -2532,6 +2541,158 @@
       "attack": [
         "T1190"
       ]
+    },
+    {
+      "id": "AZ-057",
+      "domain": "azure",
+      "title": "Microsoft Sentinel is on where logs are kept and no other SIEM watches them",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-15-sentinel.json",
+        "az-15-sentinel-summary.json",
+        "profile.json"
+      ],
+      "evidenceOptional": [
+        "profile.json"
+      ],
+      "pass": "facts.sentinelOn",
+      "remediation": [
+        "If another SIEM watches these logs, name it in the profile's third-party controls; the check then does not apply.",
+        "Otherwise choose the Log Analytics workspace that holds the sign-in, audit and Defender logs, and add Microsoft Sentinel to it.",
+        "Connect the data sources and turn on detection rules: AZ-027 and AZ-039 look at those next."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people; the security team sees attacks in logs that are only stored today."
+      },
+      "learn": "https://learn.microsoft.com/azure/sentinel/quickstart-onboard",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
+      "narrative": "Log Analytics keeps logs; it does not watch them. Microsoft Sentinel on a workspace turns what is stored into detections and incidents. This check finds log workspaces with no Sentinel on any of them, in a tenant whose profile says no SIEM is in place. It looks at the workspaces in the subscriptions the sign-in can read, and leaves out the ones Defender for Cloud makes by itself, which cannot hold Sentinel. OP-001 asks the wider question, from the profile. Where the profile names another SIEM, or there is no workspace, the check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "DE.AE-02",
+        "iso27001": "A.8.16",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61002"
+        ]
+      }
+    },
+    {
+      "id": "AZ-058",
+      "domain": "azure",
+      "title": "Agent risk logs reach Microsoft Sentinel",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-09-entra-diagnostic-settings.json",
+        "az-15-sentinel.json",
+        "az-15-sentinel-summary.json",
+        "10-agent-summary.json"
+      ],
+      "evidenceOptional": [
+        "az-15-sentinel-summary.json"
+      ],
+      "pass": "facts.sentinelAgentRiskLogs",
+      "affected": "facts.sentinelAgentRiskLogs",
+      "remediation": [
+        "In Entra, Monitoring and health, Diagnostic settings, open the setting that sends logs to the Sentinel workspace.",
+        "Tick RiskyAgents and AgentRiskEvents, and save."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "An admin setting users never see."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-protection/concept-risky-agents",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
+      "narrative": "Entra ID Protection marks an AI agent as risky when it signs in far more than usual, tries resources it was never given, or uses a credential that was just added. It keeps those detections for 90 days. Sent to the workspace, they can be set beside what the agent then did in mail, files and Azure. The check asks for both logs in one Sentinel workspace, of a tenant that has agent identities. Where the team works agent risk from the Entra portal alone, accept the risk; where the tenant has no agent, the check does not apply. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.15",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61016"
+        ]
+      }
+    },
+    {
+      "id": "AZ-059",
+      "domain": "azure",
+      "title": "Sensitivity label activity can reach Microsoft Sentinel",
+      "severityDefault": "Low",
+      "license": [
+        "E3",
+        "E5",
+        "BusinessPremium",
+        "Purview"
+      ],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-22-sentinel-settings.json",
+        "az-22-sentinel-settings-summary.json",
+        "pv-01-sensitivity-labels.json"
+      ],
+      "evidenceOptional": [
+        "az-22-sentinel-settings-summary.json"
+      ],
+      "pass": "facts.sentinelPurviewSolution",
+      "remediation": [
+        "In the Sentinel workspace, Content hub, install the Microsoft Purview Information Protection solution.",
+        "Open its data connector and select Connect."
+      ],
+      "effort": "S",
+      "category": "improve",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for people; the security team can see when a label was lowered or removed."
+      },
+      "learn": "https://learn.microsoft.com/azure/sentinel/connect-microsoft-purview",
+      "deepLink": "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/microsoft.securityinsightsarg%2Fsentinel",
+      "narrative": "A label that is lowered or taken off just before a file leaves is one of the few traces data theft leaves behind. The Purview Information Protection connector sends those events to Sentinel, beside the sign-in and the mail. The check looks for its solution in a workspace, not for the events. A team that reads label activity in Purview's Activity explorer, or keeps it from the Microsoft 365 connector's table, does not need a second copy and can accept the risk. The check is for tenants that have sensitivity labels. Where the profile names another SIEM, a Sentinel workspace that is there is still judged; with none, the check does not apply.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-01",
+        "iso27001": "A.8.15",
+        "cmmc": "AU.L2-3.3.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61018"
+        ]
+      }
     }
   ]
 }

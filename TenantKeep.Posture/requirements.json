@@ -169,6 +169,19 @@
     },
     {
       "collector": "Entra",
+      "match": "^Risky workload identities$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "IdentityRiskyServicePrincipal.Read.All"
+      ],
+      "noBroaderPermission": "Microsoft lists IdentityRiskyServicePrincipal.Read.All for risky service principals, and beyond it only its ReadWrite form; Directory.Read.All does not read them (verify). The TenantKeep app and the managed identity's grant carry no ReadWrite form.",
+      "licence": "Microsoft Entra Workload ID Premium"
+    },
+    {
+      "collector": "Entra",
       "match": "^(Risky users|Risk detections)$",
       "roles": [
         "Security Reader",
@@ -196,7 +209,7 @@
     },
     {
       "collector": "Entra",
-      "match": "^PIM alerts$",
+      "match": "^PIM (alerts|stale account alert|outside assignment alert)$",
       "roles": [
         "Global Reader",
         "Security Reader",
@@ -206,7 +219,7 @@
         "RoleManagementAlert.Read.Directory"
       ],
       "licence": "Microsoft Entra ID P2 or ID Governance",
-      "note": "Graph beta, the only version Microsoft has for it: the alert for administrators who do not use their privileged roles, for ID-081 (not yet seen from a live tenant, verify)."
+      "note": "Graph beta, the only version Microsoft has for it: the alerts for administrators who do not use their privileged roles, for stale accounts in one and for roles assigned outside PIM, for ID-081, ID-084 and ID-085 (not yet seen from a live tenant, verify)."
     },
     {
       "collector": "Entra",
@@ -277,6 +290,19 @@
         "AuditLog.Read.All"
       ],
       "licence": "Microsoft Entra ID P1 for the last sign-in dates"
+    },
+    {
+      "collector": "Entra",
+      "match": "^Guest sponsors$",
+      "roles": [
+        "Global Reader",
+        "Directory Readers"
+      ],
+      "scopes": [
+        "User.Read.All"
+      ],
+      "licence": "",
+      "note": "Microsoft's page names Directory Readers among the roles that read sponsors; Global Reader is not named (verify)."
     },
     {
       "collector": "Entra",
@@ -421,7 +447,7 @@
     },
     {
       "collector": "Intune",
-      "match": "^(Intune apps|App protection policies|App protection access settings)$",
+      "match": "^(Intune apps|App protection policies|App protection access settings|App protection device conditions)$",
       "scopes": [
         "DeviceManagementApps.Read.All"
       ]
@@ -519,7 +545,7 @@
     },
     {
       "collector": "Defender",
-      "match": "^(Defender devices|Defender antivirus state|Defender secure configuration assessment|Defender vulnerabilities)$",
+      "match": "^(Defender devices|Defender discovered devices|Defender antivirus state|Defender secure configuration assessment|Defender vulnerabilities)$",
       "roles": [
         "Security Reader",
         "Global Reader"
@@ -544,7 +570,7 @@
     },
     {
       "collector": "Defender",
-      "match": "^(Critical asset approvals|Devices exposed to the internet|Devices with critical credentials|Linked accounts)$",
+      "match": "^(Critical asset approvals|Devices exposed to the internet|Devices with critical credentials|Devices with shared credentials|Devices with critical credentials and no TPM|Linked accounts)$",
       "roles": [
         "Security Reader",
         "Global Reader"
@@ -553,7 +579,7 @@
         "ThreatHunting.Read.All"
       ],
       "licence": "Defender for Endpoint P2 (the exposure management and vulnerability tables) or Defender for Identity (the IdentityAccountInfo table)",
-      "note": "Advanced hunting, for EP-041 to EP-043 and ID-082. Which licence brings which table was not seen on a live tenant (verify)."
+      "note": "Advanced hunting, for EP-041 to EP-043, EP-056, EP-057 and ID-082. Which licence brings which table was not seen on a live tenant (verify)."
     },
     {
       "collector": "Defender",
@@ -565,6 +591,32 @@
       "scopes": [
         "SecurityIncident.Read.All"
       ]
+    },
+    {
+      "collector": "Defender",
+      "match": "^Defender mail incidents$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "SecurityIncident.Read.All"
+      ],
+      "licence": "Defender for Office 365 Plan 2",
+      "note": "The open incidents of the last 30 days with the service of their alerts, counted, for EP-054. Asked only where the subscriptions hold Plan 2. The options inside $expand were not seen on v1.0 (verify)."
+    },
+    {
+      "collector": "Defender",
+      "match": "^Defender for Identity alerts$",
+      "roles": [
+        "Security Reader",
+        "Global Reader"
+      ],
+      "scopes": [
+        "SecurityAlert.Read.All"
+      ],
+      "licence": "Microsoft Defender for Identity",
+      "note": "Open alerts and those of the last 30 days, counted, for EP-052 and EP-053. Asked only where the subscriptions hold Defender for Identity. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
     },
     {
       "collector": "Defender",
@@ -613,6 +665,19 @@
       "scopes": [],
       "licence": "Defender for Office 365 Plan 1 or Plan 2",
       "note": "Get-ATPBuiltInProtectionRule: who the built-in protection preset leaves out, for EM-045. Expected to be readable under Global Reader like the other Defender for Office 365 cmdlets, not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
+      "match": "^Teams protection policy$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "licence": "Defender for Office 365 Plan 1 or Plan 2",
+      "note": "Get-TeamsProtectionPolicy: whether messages in Teams are purged after delivery, for EM-049. Expected to be readable under Global Reader like the other Defender for Office 365 cmdlets, not yet seen on a tenant (verify)."
     },
     {
       "collector": "Exchange",
@@ -1103,6 +1168,19 @@
         "AgentIdentity.Read.All"
       ],
       "note": "Microsoft names Agent ID Administrator as the least privileged role for an account that does not own the agents. Whether Global Reader may list them is not yet seen on a live tenant (verify). The scheduled run reads with the permission alone."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Application provisioning$",
+      "roles": [
+        "Application Administrator",
+        "Cloud Application Administrator",
+        "Hybrid Identity Administrator"
+      ],
+      "scopes": [
+        "Synchronization.Read.All"
+      ],
+      "note": "The provisioning jobs, and the scope of each, of the applications with single sign-on that ask for no assignment; asked of no other. Whether Global Reader may read them is not yet seen on a live tenant (verify)."
     },
     {
       "collector": "Entra",

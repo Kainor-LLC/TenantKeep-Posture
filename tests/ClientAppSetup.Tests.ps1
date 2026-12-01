@@ -65,9 +65,7 @@ Describe 'TenantKeep.Posture/app.json' {
         # and takes the name off this list; the test below fails while a name is on both.
         $script:PlannedForCollector = [ordered]@{
             'DirectoryRecommendations.Read.All'      = 'Directory recommendations'
-            'Synchronization.Read.All'               = 'Provisioning'
             'TeamworkAppSettings.Read.All'           = 'Teams app settings'
-            'IdentityRiskyServicePrincipal.Read.All' = 'Risky service principals'
             'CustomSecAttributeAssignment.Read.All'  = 'Custom security attributes'
         }
     }

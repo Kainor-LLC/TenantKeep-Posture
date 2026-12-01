@@ -4,44 +4,51 @@
     {
       "id": "ID-001",
       "domain": "identity",
-      "title": "Global Administrator count between two and five",
+      "title": "Fewer than five Global Administrators, eligible ones counted, and two who hold the role for good",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
         "minGlobalAdmins": 2,
-        "maxGlobalAdmins": 5
+        "maxGlobalAdmins": 4
       },
       "evidence": [
         "04-role-assignments-active.json",
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
-        "04-role-holders-summary.json"
+        "04-role-holders-summary.json",
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
       ],
-      "pass": "facts.globalAdmins >= thresholds.minGlobalAdmins && facts.globalAdmins <= thresholds.maxGlobalAdmins",
-      "affected": "facts.globalAdmins",
+      "pass": "facts.globalAdminsStandingPeople >= thresholds.minGlobalAdmins && facts.globalAdminsHeld <= thresholds.maxGlobalAdmins",
+      "affected": "facts.globalAdminsHeld",
       "remediation": [
-        "Reduce permanent Global Administrators to the break-glass accounts plus at most a few named people.",
-        "Move day-to-day administration to least-privilege roles and make the remaining Global Administrator assignments eligible in PIM with approval and a time limit."
+        "Keep Global Administrator for the two break-glass accounts, which hold it permanently, and at most two named people, who are eligible for it in PIM with approval and a time limit.",
+        "Give everyone else the narrower role their work needs, and take the eligible assignment away as well as the permanent one.",
+        "CISA's baseline allows up to eight."
       ],
       "effort": "M",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "Administrators who lose standing Global Administrator activate it in PIM when they need it, a minute or two each time."
+        "text": "Administrators who lose Global Administrator use a narrower role for their work; those who keep it eligible activate it in PIM when they need it."
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "Every Global Administrator is a full tenant takeover away from any phishing kit or malware on that person's machine. Microsoft recommends fewer than five, and two is the floor because the break-glass accounts hold the role. Counts above that usually come from convenience assignments that nobody revisited.",
+      "narrative": "Every Global Administrator is a full tenant takeover away from any phishing kit or malware on that person's machine, and an eligible one is a single activation further. Microsoft recommends fewer than five people with the role. This check counts everyone who holds it, is eligible for it or gets it through a group, and every service principal that does, since an application with the role is as much a way in. It also asks that two people hold it permanently, as Microsoft asks of the break-glass accounts. Higher counts usually come from convenience assignments that nobody revisited.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
-        "cisa-scuba": ""
+        "cisa-scuba": "MS.AAD.7.1v1"
       },
       "references": {
         "secureScore": [
@@ -108,32 +115,33 @@
     {
       "id": "ID-003",
       "domain": "identity",
-      "title": "No administrators synced from on-premises AD",
+      "title": "No administrators synced from on-premises AD, eligible ones included",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {
-        "syncedAdminScope": "standing"
+        "syncedAdminScope": "all"
       },
       "evidence": [
         "04-role-assignments-active.json",
         "04-role-holders.json",
         "04-role-holders-summary.json",
-        "06-users-admins.json"
+        "06-users-admins.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "evidenceOptional": [
         "04-role-holders.json",
         "04-role-holders-summary.json",
-        "06-users-admins.json"
+        "06-users-admins.json",
+        "04-role-assignments-pim-eligible.json"
       ],
       "pass": "facts.adminsSyncedFromOnPrem == 0",
       "affected": "facts.adminsSyncedFromOnPrem",
       "remediation": [
         "Create cloud-only accounts for the administrators listed.",
         "Assign the roles to those accounts.",
-        "Remove the roles from the synced accounts. Cloud-only admin accounts do not inherit an on-premises compromise.",
-        "CISA's baseline also counts accounts that are eligible for a role through PIM, and needs the eligible assignments in the run to pass."
+        "Remove the roles, and the eligible assignments in PIM, from the synced accounts. Cloud-only admin accounts do not inherit an on-premises compromise."
       ],
       "effort": "M",
       "category": "fix",
@@ -143,7 +151,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/architecture/protect-m365-from-on-premises-attacks",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "A synced account's password and status are controlled from on-premises Active Directory. If a domain controller falls, every synced administrator falls with it, and the attacker reaches the cloud without touching it. Microsoft's guidance for protecting Microsoft 365 from on-premises attacks starts with cloud-only privileged accounts.",
+      "narrative": "A synced account's password and status are controlled from on-premises Active Directory. If a domain controller falls, every synced administrator falls with it, and the attacker reaches the cloud without touching it. Microsoft's guidance for protecting Microsoft 365 from on-premises attacks starts with cloud-only privileged accounts. An account that is only eligible counts too: whoever controls it activates the role.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -155,7 +163,11 @@
           "aad_admin_accounts_separate_unassigned_cloud_only"
         ],
         "maester": [
-          "MT.1026"
+          "MT.1026",
+          "MT.1081"
+        ],
+        "zeroTrust": [
+          "21814"
         ]
       },
       "attack": [
@@ -313,7 +325,7 @@
       "remediation": [
         "In PIM, for Global Administrator, Privileged Role Administrator, Security Administrator and Conditional Access Administrator: require MFA on activation, or a Conditional Access authentication context whose policy asks for MFA or an authentication strength, which Microsoft recommends to make people sign in again at activation.",
         "Where a context is used, enable its policy before setting it in PIM, for all users, with nobody left out but the break-glass accounts and no other condition. PIM asks for MFA by itself only when no policy targets the context: a policy that is off, report-only or leaves an eligible person out leaves their activation with no MFA at all.",
-        "Require justification, cap activation at eight hours, and require approval for Global Administrator."
+        "Require justification, cap activation at eight hours, and require approval for Global Administrator. Name the approvers, two where you can."
       ],
       "effort": "S",
       "category": "fix",
@@ -323,12 +335,17 @@
       },
       "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
-      "narrative": "Eligible assignments only help if activation is harder than a click. MFA on activation, asked for directly or through an authentication context, stops a stolen session from elevating, a duration cap limits how long an activated role lives, and approval on Global Administrator puts a second person between an attacker and the tenant. Where a role asks for an authentication context, the policies for it are read: one that asks for MFA counts when it is for all users and leaves out nobody but the break-glass accounts. With any narrower policy this check cannot say whether the people eligible for the role are reached, and has no answer.",
+      "narrative": "Eligible assignments only help if activation is harder than a click. MFA on activation, asked for directly or through an authentication context, stops a stolen session from elevating, a duration cap limits how long an activated role lives, and approval on Global Administrator puts a second person between an attacker and the tenant. The approval has to name an approver: with none named, the active Global Administrators and Privileged Role Administrators approve, and Microsoft warns that a tenant where none of them is active is then locked out. Where a role asks for an authentication context, the policies for it are read: one that asks for MFA counts when it is for all users and leaves out nobody but the break-glass accounts. With any narrower policy this check cannot say whether the people eligible for the role are reached, and has no answer.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": "MS.AAD.7.6v1"
+      },
+      "references": {
+        "zeroTrust": [
+          "21817"
+        ]
       },
       "attack": [
         "T1078.004",
@@ -1105,7 +1122,7 @@
     {
       "id": "ID-024",
       "domain": "identity",
-      "title": "No application holds Graph permissions it has stopped using",
+      "title": "No application holds permissions it has stopped using",
       "severityDefault": "Medium",
       "license": [
         "P1"
@@ -1117,8 +1134,12 @@
       },
       "evidence": [
         "10-graph-app-permissions.json",
+        "10-exchange-sharepoint-app-permissions.json",
         "10-service-principals.json",
         "10-app-signin-activity.json"
+      ],
+      "evidenceOptional": [
+        "10-exchange-sharepoint-app-permissions.json"
       ],
       "pass": "facts.unusedAppsWithPermissions == 0",
       "affected": "facts.unusedAppsWithPermissions",
@@ -1135,7 +1156,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/recommendation-remove-unused-apps",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "An application permission works with no user present, for as long as the application has a credential. An application that has not signed in for months and still holds permissions on Microsoft Graph is access nobody is watching: its secret can be in an old script, a retired server or a former supplier's hands. Applications made in the last 90 days are too new to judge and are left out.",
+      "narrative": "An application permission works with no user present, for as long as the application has a credential. An application that has not signed in for months and still holds permissions on Microsoft Graph, Exchange Online or SharePoint Online is access nobody is watching: its secret can be in an old script, a retired server or a former supplier's hands. Applications made in the last 90 days are too new to judge and are left out.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.18",
@@ -2142,7 +2163,7 @@
     {
       "id": "ID-047",
       "domain": "identity",
-      "title": "Every AI agent and agent blueprint has an owner",
+      "title": "Every AI agent and agent blueprint has an owner, and none is left disabled",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
@@ -2153,12 +2174,13 @@
         "10-agent-blueprints.json",
         "10-agent-blueprint-principals.json"
       ],
-      "pass": "facts.agentObjectsWithoutOwner == 0",
-      "affected": "facts.agentObjectsWithoutOwner",
+      "pass": "facts.agentObjectsUnownedOrDisabled == 0",
+      "affected": "facts.agentObjectsUnownedOrDisabled",
       "remediation": [
         "In Entra, Agent ID, open each agent or blueprint listed and add an owner: the person or team that builds it and runs it.",
         "Give each one two owners where you can, so that one person leaving does not leave it with none.",
-        "An agent nobody will own is a candidate for removal: disable it, wait for someone to miss it, then delete it."
+        "An agent nobody will own is a candidate for removal: disable it, wait for someone to miss it, then delete it.",
+        "An agent or blueprint principal listed as disabled is in ID-049 too: delete it, or leave it with an owner and a date to look again. Fixing it clears both."
       ],
       "effort": "M",
       "category": "improve",
@@ -2168,12 +2190,17 @@
       },
       "learn": "https://learn.microsoft.com/entra/agent-id/agent-owners-sponsors-managers",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/AllAgents.MenuView/~/allAgentIds",
-      "narrative": "An owner is the technical contact for an agent: the one who can change its credentials, see what it is doing and switch it off. An agent with no owner keeps its access, and nobody is placed to notice when it is misused or no longer needed. This check counts the owners on agent identities, on agent blueprints and on the blueprints' service principals. It does not tell an owner whose account is disabled from one who is still here.",
+      "narrative": "An owner is the technical contact for an agent: the one who can change its credentials, see what it is doing and switch it off. An agent with no owner keeps its access, and nobody is placed to notice when it is misused or no longer needed. This check counts the owners on agent identities, on agent blueprints and on the blueprints' service principals. It does not tell an owner whose account is disabled from one who is still here. An agent identity, or a blueprint's service principal, that is turned off and still there is listed as well: it keeps its access, and turning it back on restores all of it.",
       "frameworks": {
         "nist-csf-2": "GV.RR-02",
         "iso27001": "A.5.2",
         "cmmc": "CM.L2-3.4.1",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "61014"
+        ]
       },
       "attack": [
         "T1078.004"
@@ -2875,7 +2902,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "A guest signs in with an account another organisation controls: its password, its MFA and whether it is still in use are that organisation's to manage, and its offboarding never reaches you. A guest with a privileged role can change your tenant from there. Microsoft's Zero Trust Assessment fails any guest in a role Entra marks as privileged; this check counts every way the role is held, directly, as eligible or through a group. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed.",
+      "narrative": "A guest signs in with an account another organisation controls: its password, its MFA and whether it is still in use are that organisation's to manage, and its offboarding never reaches you. A guest with a privileged role can change your tenant from there. Microsoft's Zero Trust Assessment fails any guest in a role Entra marks as privileged; this check counts every way the role is held, directly, as eligible or through a group. Every role Entra marks as privileged counts, as well as the sixteen the catalog has always listed. Roles that the Enterprise Access Model puts in its Control Plane count as well, such as Groups Administrator, because their holders can reach the accounts and settings that control the tenant.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.5.19",
@@ -2885,6 +2912,9 @@
       "references": {
         "zeroTrust": [
           "22128"
+        ],
+        "maester": [
+          "MT.1025"
         ]
       },
       "attack": [
@@ -2933,7 +2963,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/role-based-access-control/best-practices",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles",
-      "narrative": "An eligible Global Administrator is one activation away from full control of the tenant, so an attacker who takes over the account takes the role with it. ID-001 counts those who hold the role now; this check counts everyone who can hold it: eligible in PIM, through a group, and service principals. Microsoft's Zero Trust Assessment fails more than eight, and so does this check.",
+      "narrative": "An eligible Global Administrator is one activation away from full control of the tenant, so an attacker who takes over the account takes the role with it. ID-001 counts the same people and service principals and asks for fewer than five; this check is the higher line, so a tenant above eight shows in both. Microsoft's Zero Trust Assessment fails more than eight, and so does this check.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
@@ -3044,7 +3074,7 @@
     {
       "id": "ID-071",
       "domain": "identity",
-      "title": "No application holding a directory role has an owner",
+      "title": "Owners of an application that holds a directory role hold that role too",
       "severityDefault": "High",
       "license": [],
       "applicableWhen": {},
@@ -3054,16 +3084,24 @@
         "04-role-assignments-active.json",
         "04-role-assignments-pim-eligible.json",
         "10-service-principals.json",
-        "10-app-registration-owners.json"
+        "10-app-registration-owners.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
       ],
       "evidenceOptional": [
-        "04-role-assignments-pim-eligible.json"
+        "04-role-assignments-pim-eligible.json",
+        "04-role-holders.json",
+        "04-role-holders-summary.json",
+        "04-role-holders-service-principals.json",
+        "04-role-holders-service-principals-summary.json"
       ],
-      "pass": "facts.appsWithRolesAndOwners == 0",
-      "affected": "facts.appsWithRolesAndOwners",
+      "pass": "facts.appsOwnedBelowTheirRole == 0",
+      "affected": "facts.appsOwnedBelowTheirRole",
       "remediation": [
-        "For each application listed, remove its owners, on the app registration and on the enterprise application, and leave it to the administrators whose role already covers it.",
-        "If someone must look after the application day to day, ask whether it needs the directory role at all. A Graph permission scoped to what it does, or a role for an administrative unit only, is often enough.",
+        "For each application listed, ask first whether it needs the directory role at all. A Graph permission scoped to what it does, or a role for an administrative unit only, is often enough, and it ends the finding.",
+        "Where it keeps the role, replace the owners who are not assigned it, on the app registration and on the enterprise application, with administrators who are. Do not assign anybody a role for good only to make them an owner: leave the application to those who manage all applications and record an exception.",
         "Check the sign-in and audit logs for credentials added to these applications by their owners."
       ],
       "effort": "S",
@@ -3074,17 +3112,12 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/overview-assign-app-owners",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-      "narrative": "An application that holds a directory role acts with that role whenever it signs in. Its owners can add a secret or a certificate to it, so each owner can use the role without holding it, outside PIM, approval and the role's own Conditional Access. Every directory role counts here, held, eligible or activated, and owners on either the app registration or the enterprise application. A service principal that holds a role only through a group it belongs to is not counted.",
+      "narrative": "An application that holds a directory role acts with that role whenever it signs in. Its owners can add a secret or a certificate to it, so an owner without the role can use it all the same, outside PIM, approval and the role's own Conditional Access. An owner who is only eligible for the role can too, without ever activating it, so being eligible is not enough here, and neither is an activation that ends. Microsoft's page on application owners warns of an owner who holds less than the application, and asks for at least two owners where possible: here they should be people who hold the role anyway. An owner counts as holding it when the role is assigned to them, directly or through a group, over the whole tenant or over the application's own scope, or when they are assigned Global Administrator or Privileged Role Administrator. Every directory role counts, and owners on either the app registration or the enterprise application. Where nobody should hold the role for good, take it from the application (ID-080) rather than give it to the owners. A service principal that holds a role only through a group it belongs to is not counted.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.2",
         "cmmc": "AC.L2-3.1.5",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "MT.1078"
-        ]
       },
       "attack": [
         "T1098.001",
@@ -3590,6 +3623,227 @@
         "maester": [
           "MT.1112"
         ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-083",
+      "domain": "identity",
+      "title": "No PIM notification about a privileged role goes to nobody",
+      "severityDefault": "Low",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-pim-role-policies.json",
+        "04-role-privilege.json"
+      ],
+      "evidenceOptional": [
+        "04-role-privilege.json"
+      ],
+      "pass": "facts.pimNotificationGaps == 0",
+      "affected": "facts.pimNotificationGaps",
+      "remediation": [
+        "In the Entra admin center, open ID Governance, Privileged Identity Management, Microsoft Entra roles, Roles.",
+        "For each role listed, open Role settings, Edit, Notifications, and turn the default recipients of the notice named back on, or name a mailbox that someone reads."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People get an email when a privileged role is given to them, when they activate one, and when they are asked to approve or renew one."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-change-default-settings",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/CommonMenuBlade/~/quickStart",
+      "narrative": "PIM can send nine kinds of email about each role: to the administrators, to the person concerned, and to the approvers, when someone is made eligible, is made active or activates. The person concerned is often the first to see a role they did not ask for, and an approver who is not told leaves the request waiting. ID-026 and ID-027 judge the three alerts to administrators; this check asks that none of the nine is switched off for a privileged role. A tenant that does not use PIM for its roles, or that watches these events in a SIEM, loses little by leaving some off.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-03",
+        "iso27001": "A.8.16",
+        "cmmc": "SI.L2-3.14.7",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21818"
+        ]
+      },
+      "attack": [
+        "T1098.003",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-084",
+      "domain": "identity",
+      "title": "PIM finds no stale account in a privileged role",
+      "severityDefault": "Medium",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-pim-alert-stale.json"
+      ],
+      "pass": "facts.pimStaleAccounts == 0",
+      "affected": "facts.pimStaleAccounts",
+      "remediation": [
+        "For each account and role listed, ask whether the person still needs the role, and remove the assignment where they do not. Disable the account if nobody uses it.",
+        "A break-glass account listed has gone more than 90 days without a sign-in. Test it, and do so at least every 90 days, as Microsoft asks.",
+        "Review the privileged roles regularly in PIM, so the next one is found sooner."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Only accounts nobody uses lose their roles; an administrator who comes back asks for the role again."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
+      "narrative": "An administrator account nobody uses is one nobody would notice being used. PIM raises this alert for accounts in a privileged role that have not signed in for the number of days set in PIM, between 1 and 365. Everyone the alert names is listed, whatever the role. A break-glass account that signed in within the last 90 days is left out, because it is meant to sit unused between tests and Microsoft asks for a test at least every 90 days; the result says how many were. ID-059 asks the same of every holder of a privileged role at a fixed 90 days, so the same account can be in both findings.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-085",
+      "domain": "identity",
+      "title": "PIM finds no role assigned outside it",
+      "severityDefault": "High",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "04-pim-alert-outside.json"
+      ],
+      "pass": "facts.pimAssignedOutside == 0",
+      "affected": "facts.pimAssignedOutside",
+      "remediation": [
+        "For each person and role listed, find out who made the assignment and why, in the Entra audit log. One that nobody can explain is treated as an incident.",
+        "Make the assignment in PIM instead, eligible for people and active only where it has to be, and remove the one made outside it.",
+        "Make new role assignments in PIM only."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Administrators whose role becomes eligible activate it in PIM before admin work."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/privileged-identity-management/pim-how-to-configure-security-alerts",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_Azure_PIMCommon/ResourceMenuBlade/~/aadmigratedroles",
+      "narrative": "A role given out beside PIM skips its approval, activation rules and record, and is how an attacker with one administrator account keeps access. Microsoft rates this alert High and says such an assignment might indicate an active attack. The alert looks back 30 days, so it is seen here soon after it happens or not at all. Everyone it names is listed, whatever the role. ID-058 looks for the same in the assignments themselves, for the sixteen roles the catalog lists, so the same assignment can be in both findings.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.2",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1031"
+        ]
+      },
+      "attack": [
+        "T1098.003",
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "ID-086",
+      "domain": "identity",
+      "title": "App registrations use safe redirect addresses",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-app-registrations.json"
+      ],
+      "pass": "facts.appsWithUnsafeRedirects == 0",
+      "affected": "facts.appsWithUnsafeRedirects",
+      "remediation": [
+        "Open each application listed under App registrations, Authentication, and remove the addresses nobody uses any more.",
+        "Replace an address with a wildcard by the exact addresses the application uses, and http by https. Plain http is fine only for localhost on a developer's machine.",
+        "Replace a URL shortener by the address it leads to."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People notice nothing when the application already uses the new address. Sign-in to it fails if an address still in use is removed."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity-platform/reply-url",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+      "narrative": "After a sign-in, Entra sends the result to a redirect address registered on the application. An address with a wildcard matches hosts nobody meant it to, plain http can be read on the way, and a shortened address can be pointed elsewhere. Each lets someone else receive what was meant for the application. Microsoft's page on redirect addresses strongly recommends against wildcards and allows plain http for localhost only, and its Zero Trust guidance says not to use URL shorteners. That guidance names azurewebsites.net too; it is not counted here, because App Service's own page has people register that address. Remove it when the App Service app is deleted. The applications listed are your own registrations, with how many of each kind they have; the addresses themselves are not collected. Agent blueprints are judged by ID-055 as well.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.26",
+        "cmmc": "IA.L2-3.5.3",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1528"
+      ]
+    },
+    {
+      "id": "ID-087",
+      "domain": "identity",
+      "title": "No risky workload identity left unaddressed",
+      "severityDefault": "High",
+      "license": [
+        "WorkloadID"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {
+        "riskyWorkloadMaxAgeDays": 7
+      },
+      "evidence": [
+        "11-risky-workload-identities.json"
+      ],
+      "pass": "facts.riskyWorkloadsUnaddressed == 0",
+      "affected": "facts.riskyWorkloadsUnaddressed",
+      "remediation": [
+        "Investigate each application listed in ID Protection, Risky workload identities: its sign-ins, changes to its credentials and permissions, and what it can reach.",
+        "If it was compromised, disable the service principal, remove every credential, add a new certificate, and rotate the Key Vault secrets it could read. Then confirm it as compromised.",
+        "If it was not, dismiss the risk, so the next one stands out.",
+        "Block risky workload identities with Conditional Access, so the next one is stopped before anyone looks (CA-026)."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "An application that is disabled or given new credentials stops until it has them."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-protection/concept-workload-identity-risk",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/IdentityProtectionMenuBlade/~/RiskyServicePrincipals",
+      "narrative": "An application flagged as risky has leaked credentials, unusual sign-ins or suspicious calls on record. It cannot answer an MFA prompt, so nothing but a person looking ends the risk. A week with no decision means nobody is watching the report, and whoever holds the credential can still use it. Every level of risk counts. The week is counted from the last change of its risk, the only date Microsoft gives, so an application that is flagged again and again can stay under it: look at the report itself as well. One confirmed as compromised fails at once while it is on, whatever its age, and passes when it is turned off.",
+      "frameworks": {
+        "nist-csf-2": "RS.MA-01",
+        "iso27001": "A.5.24",
+        "cmmc": "IR.L2-3.6.1"
       },
       "attack": [
         "T1078.004"

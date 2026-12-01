@@ -1,0 +1,18 @@
+{
+  "item": "41051",
+  "breaks": "The removable storage policy is assigned to an excluded group and nobody else.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-usb"
+        },
+        "Targets"
+      ],
+      "set": [
+        "groupExcluded"
+      ]
+    }
+  ]
+}

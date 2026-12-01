@@ -1,5 +1,5 @@
 {
-  "meets": "The demo tenant brought up to every Zero Trust Assessment test that has a fixture beside this file, so that each fixture fails its checks by its own change. The profile says the tenant syncs from Active Directory, with Entra Connect, so that ID-019 and HY-035 are judged; the evidence they read is the demo's own. It names no SIEM, so that EP-038 is judged here. It holds Internet Access, set up as every Global Secure Access test asks.",
+  "meets": "The demo tenant brought up to every Zero Trust Assessment test that has a fixture beside this file, so that each fixture fails its checks by its own change. The profile says the tenant syncs from Active Directory, with Entra Connect, so that ID-019 and HY-035 are judged; the evidence they read is the demo's own. It names no SIEM, so that EP-038 is judged here. It holds Internet Access, set up as every Global Secure Access test asks. It has workloads in Azure and one Microsoft Sentinel workspace, set up as the Sentinel tests ask.",
   "edits": [
     {
       "file": "client/profile.json",
@@ -1141,6 +1141,285 @@
         "sessionControls": null
       },
       "for": "21799"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [],
+      "append": {
+        "PolicyId": "sc-av",
+        "PolicyName": "Windows - Defender Antivirus",
+        "TemplateFamily": "endpointSecurityAntivirus",
+        "TemplateDisplayName": "Microsoft Defender Antivirus",
+        "Platforms": "windows10",
+        "SettingDefinitionId": "device_vendor_msft_defender_configuration_disablelocaladminmerge",
+        "Value": "device_vendor_msft_defender_configuration_disablelocaladminmerge_1",
+        "Secret": false
+      },
+      "for": "41119"
+    },
+    {
+      "file": "evidence/09-intune-approval-policies.json",
+      "path": [],
+      "append": {
+        "Id": "maa-1",
+        "DisplayName": "Wipe needs a second admin",
+        "PolicyType": "deviceWipe",
+        "PolicyPlatform": "notApplicable",
+        "ApproverGroupCount": 1
+      },
+      "for": "51015"
+    },
+    {
+      "file": "client/profile.json",
+      "path": [
+        "azure"
+      ],
+      "set": "workloads",
+      "for": "61002, 61016, 61018, 61024"
+    },
+    {
+      "file": "evidence/az-01-subscriptions.json",
+      "write": [
+        {
+          "SubscriptionId": "sub-1",
+          "Name": "Production",
+          "State": "Enabled",
+          "ManagementGroupChain": "Tenant Root Group / Landing zones",
+          "ManagementGroupNames": [
+            "root",
+            "mg-lz"
+          ],
+          "AtTenantRoot": false,
+          "DetailRead": true
+        }
+      ],
+      "for": "61002, 61016, 61018, 61024"
+    },
+    {
+      "file": "evidence/az-15-sentinel.json",
+      "write": [
+        {
+          "Workspace": "law-sec",
+          "SubscriptionId": "sub-1",
+          "WorkspaceId": "/subscriptions/sub-1/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec",
+          "Connectors": "AzureActiveDirectory, MicrosoftThreatProtection, Office365"
+        }
+      ],
+      "for": "61002, 61016, 61024"
+    },
+    {
+      "file": "evidence/az-15-sentinel-summary.json",
+      "write": {
+        "Read": 1,
+        "Total": 1,
+        "Truncated": false,
+        "Limit": 50,
+        "LogWorkspaces": 2
+      },
+      "for": "61002"
+    },
+    {
+      "file": "evidence/az-22-sentinel-settings.json",
+      "write": [
+        {
+          "Workspace": "law-sec",
+          "SubscriptionId": "sub-1",
+          "Solutions": "Microsoft Defender XDR; Microsoft Entra ID; Microsoft Purview Information Protection",
+          "NotRead": ""
+        }
+      ],
+      "for": "61018, 61024"
+    },
+    {
+      "file": "evidence/az-22-sentinel-settings-summary.json",
+      "write": {
+        "Read": 1,
+        "Total": 1,
+        "Truncated": false,
+        "Limit": 50
+      },
+      "for": "61018, 61024"
+    },
+    {
+      "file": "evidence/az-09-entra-diagnostic-settings.json",
+      "write": [
+        {
+          "Name": "to-sentinel",
+          "WorkspaceId": "/subscriptions/sub-1/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec",
+          "EventHub": null,
+          "StorageAccountId": null,
+          "Categories": [
+            "AuditLogs",
+            "SignInLogs",
+            "RiskyAgents",
+            "AgentRiskEvents"
+          ]
+        }
+      ],
+      "for": "61016"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-240",
+        "displayName": "CA-240-Register or join devices-Require MFA",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [],
+            "excludeApplications": [],
+            "includeUserActions": [
+              "urn:user:registerdevice"
+            ]
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": {
+          "operator": "OR",
+          "builtInControls": [
+            "mfa"
+          ],
+          "customAuthenticationFactors": [],
+          "termsOfUse": []
+        },
+        "sessionControls": null
+      },
+      "for": "21872"
+    },
+    {
+      "file": "evidence/policies.json",
+      "append": {
+        "id": "p-241",
+        "displayName": "CA-241-Office 365-App Control",
+        "state": "enabled",
+        "createdDateTime": "2026-06-01T09:00:00Z",
+        "modifiedDateTime": "2026-06-01T09:00:00Z",
+        "conditions": {
+          "authenticationFlows": null,
+          "users": {
+            "includeUsers": [
+              "All"
+            ],
+            "excludeUsers": [],
+            "includeGroups": [],
+            "excludeGroups": [],
+            "includeRoles": [],
+            "excludeRoles": []
+          },
+          "applications": {
+            "includeApplications": [
+              "Office365"
+            ],
+            "excludeApplications": [],
+            "includeUserActions": []
+          },
+          "clientAppTypes": [
+            "all"
+          ],
+          "platforms": null,
+          "locations": null,
+          "signInRiskLevels": [],
+          "userRiskLevels": []
+        },
+        "grantControls": null,
+        "sessionControls": {
+          "cloudAppSecurity": {
+            "isEnabled": true,
+            "cloudAppSecurityType": "blockDownloads"
+          }
+        }
+      },
+      "for": "41080"
+    },
+    {
+      "file": "evidence/10-agent-identities.json",
+      "path": [
+        "*",
+        "Owners"
+      ],
+      "set": 1,
+      "for": "61014"
+    },
+    {
+      "file": "evidence/10-agent-blueprints.json",
+      "path": [
+        "*",
+        "Owners"
+      ],
+      "set": 1,
+      "for": "61014"
+    },
+    {
+      "file": "evidence/10-agent-blueprint-principals.json",
+      "path": [
+        "*",
+        "Owners"
+      ],
+      "set": 1,
+      "for": "61014"
+    },
+    {
+      "file": "evidence/10-agent-identities.json",
+      "path": [
+        "*",
+        "AccountEnabled"
+      ],
+      "set": true,
+      "for": "61014"
+    },
+    {
+      "for": "21869",
+      "file": "evidence/10-service-principals.json",
+      "path": [
+        {
+          "DisplayName": "Mailbox Archiver"
+        },
+        "PreferredSingleSignOnMode"
+      ],
+      "set": "saml"
+    },
+    {
+      "for": "21869",
+      "file": "evidence/10-service-principals.json",
+      "path": [
+        {
+          "DisplayName": "Mailbox Archiver"
+        },
+        "Id"
+      ],
+      "set": "a21869a0-0000-4000-8000-000000000001"
+    },
+    {
+      "for": "21869",
+      "file": "evidence/10-app-provisioning.json",
+      "write": [
+        {
+          "Id": "a21869a0-0000-4000-8000-000000000001",
+          "AppId": "a21869a0-0000-4000-8000-000000000002",
+          "DisplayName": "Mailbox Archiver",
+          "Jobs": 1,
+          "UnscopedJobs": 0
+        }
+      ]
     }
   ]
 }

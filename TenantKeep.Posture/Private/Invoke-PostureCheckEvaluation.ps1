@@ -205,8 +205,12 @@ function Invoke-PostureCheckEvaluation {
 
         # Third-party coverage.
         $covered = $null
+        # The SIEM question is read one way everywhere (Get-PostureSiemAnswer): "no" is none, and an answer that names no
+        # product (n/a, unknown, a dash) covers nothing.
+        $siemCovers = (Get-PostureSiemAnswer -OrgProfile $OrgProfile).state -in 'sentinel', 'other'
         foreach ($cb in @($c['coveredBy'])) {
             $cat, $vendor = ([string]$cb).Split(':', 2)
+            if ($cat -eq 'siem' -and -not $siemCovers) { continue }
             if ($OrgProfile.thirdParty -and $OrgProfile.thirdParty.Contains($cat)) {
                 $have = [string]$OrgProfile.thirdParty[$cat]
                 if ($have -and $have -ne 'none' -and ($vendor -eq '*' -or $vendor -eq $have)) { $covered = "$cat`:$have"; break }

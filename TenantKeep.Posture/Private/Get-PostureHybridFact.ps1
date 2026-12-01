@@ -47,7 +47,7 @@ function Get-PostureHybridFact {
 
     $sync = & $load '01-onprem-sync-features'; $domains = & $load '01-domains'; $health = & $load 'az-08-entra-connect-health'
     $forest = & $load 'ad-01-forest-domain'
-    if ($null -eq $sync -and $null -eq $forest) { return @{ available = $false; reason = 'No hybrid evidence: neither the Entra sync features nor the ad-* files from the Windows collector are in the folder.' } }
+    if ($null -eq $sync -and $null -eq $forest -and $null -eq $domains) { return @{ available = $false; reason = 'No hybrid evidence: none of the Entra sync features, the domains and the ad-* files from the Windows collector is in the folder.' } }
 
     # Entra side (HY-001 to HY-004)
     if ($null -eq $sync -or @(& $rows $sync).Count -eq 0) { foreach ($id in 'HY-001', 'HY-002', 'HY-039') { $notEvaluated[$id] = '01-onprem-sync-features.json is empty or missing (OnPremDirectorySynchronization.Read.All); the tenant may not be synced.' } }
@@ -63,7 +63,10 @@ function Get-PostureHybridFact {
         $facts.objectIdentifierUpdatesAllowed = & $flag $s1 'features.allowOnPremUpdateOfOnPremisesObjectIdentifierEnabled'
     }
     if ($null -eq $domains) { $notEvaluated['HY-003'] = '01-domains.json was not collected (Entra collector).' }
-    else { $facts.federatedDomains = & $count (& $rows $domains) 'AuthenticationType' { [string](Get-PostureValue $_ 'AuthenticationType') -eq 'Federated' } }
+    else {
+        $facts.federatedDomains = & $count (& $rows $domains) 'AuthenticationType' { [string](Get-PostureValue $_ 'AuthenticationType') -eq 'Federated' }
+        $affected.federatedDomains = @(& $rows $domains | Where-Object { [string](Get-PostureValue $_ 'AuthenticationType') -eq 'Federated' } | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Id'); detail = 'federated' } })
+    }
     if ($null -eq $health) { $notEvaluated['HY-004'] = 'az-08-entra-connect-health.json was not collected (Azure collector).' }
     else {
         # The collector writes ActiveAlerts empty for a service with none found; not there is no answer.

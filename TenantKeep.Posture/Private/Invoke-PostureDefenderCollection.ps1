@@ -5,7 +5,8 @@ function Invoke-PostureDefenderCollection {
         The Defender effective-state collector (spec 4.11, Defender half, and the scores of 4.12) through Microsoft
         Graph: advanced hunting for device onboarding, sensor health, antivirus mode, secure configuration assessment
         and vulnerabilities; outbound mail from the onmicrosoft.com domain (Defender for Office 365 Plan 2); exposure
-        management findings and linked accounts; security incidents; the open alerts, counted; Secure Score and its control profiles.
+        management findings and linked accounts; discovered devices, counted; security incidents, and the open mail ones counted; the
+        open alerts and the alerts of Defender for Identity, counted; Secure Score and its control profiles.
     .DESCRIPTION
         Everything is a Graph read on the signed-in session: advanced hunting is a query-style POST
         (security/runHuntingQuery) that changes nothing. Scopes: ThreatHunting.Read.All (hunting),
@@ -304,6 +305,94 @@ function Invoke-PostureDefenderCollection {
                 ) -join "`n"))
         & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'UserCount') } }) }) 'def-10-critical-credentials'
     } | Out-Null
+    Invoke-PostureStep -Label 'Devices with shared credentials' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2')) { return }
+        # EP-056 (MT.1086): devices from which, over the edges that mean a credential, both a user of the highest
+        # criticality and another user can be reached in three steps or fewer. Maester's own query; how many users of
+        # each kind is kept, never who.
+        $rows = @(& $found (@(
+                    'let xspm_users = materialize('
+                    '    ExposureGraphNodes'
+                    '    | where NodeLabel == ''user'''
+                    '    | extend CriticalityLevel = todynamic(NodeProperties).rawData.criticalityLevel.criticalityLevel'
+                    '    | extend RuleNames = todynamic(NodeProperties).rawData.criticalityLevel.ruleNames'
+                    '    | distinct NodeName, NodeId, tostring(CriticalityLevel), tostring(RuleNames)'
+                    ');'
+                    'let critical_users = toscalar('
+                    '    xspm_users'
+                    '    | where CriticalityLevel == 0'
+                    '    | summarize make_set(NodeName)'
+                    ');'
+                    'let non_critical_users = toscalar('
+                    '    xspm_users'
+                    '    | where CriticalityLevel != 0'
+                    '    | summarize make_set(NodeName)'
+                    ');'
+                    'ExposureGraphEdges'
+                    '| where EdgeLabel in (''contains'', ''can impersonate as'', ''has credentials of'', ''can authenticate as'', ''has permissions to'', ''frequently logged in by'')'
+                    '| make-graph SourceNodeId --> TargetNodeId with ExposureGraphNodes on NodeId'
+                    '| graph-match (SourceNode)-[anyEdge*1..3]->(TargetNode)'
+                    '    where SourceNode.NodeLabel in (''device'', ''microsoft.compute/virtualmachines'') and TargetNode.NodeLabel == ''user'''
+                    '    project DeviceName = SourceNode.NodeName,'
+                    '    Edges = anyEdge.EdgeLabel,'
+                    '    TargetNodeName = TargetNode.NodeName,'
+                    '    TargetNodeLabel = TargetNode.NodeLabel'
+                    '| summarize UserList = make_set(TargetNodeName) by DeviceName'
+                    '| where array_length(UserList) > 1'
+                    '| extend CriticalUserList = set_intersect(UserList, critical_users),'
+                    '    NonCriticalUserList = set_intersect(UserList, non_critical_users)'
+                    '| where array_length(CriticalUserList) > 0 and array_length(NonCriticalUserList) > 0'
+                    '| sort by array_length(UserList) desc'
+                    '| project DeviceName, CriticalUsers = array_length(CriticalUserList), OtherUsers = array_length(NonCriticalUserList)'
+                ) -join "`n"))
+        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'CriticalUsers'); OtherUsers = (& $v $_ 'OtherUsers') } }) }) 'def-15-shared-credentials'
+    } | Out-Null
+    Invoke-PostureStep -Label 'Devices with critical credentials and no TPM' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2')) { return }
+        # EP-057: the devices of Maester's MT.1088, which says of none that its TPM is supported, on or activated, and
+        # from which a user of the highest criticality can be reached in three steps or fewer. Maester counts a device
+        # that says nothing about a TPM (a Mac has none to say) as one without; here the three answers are kept, and
+        # only a device that says no counts.
+        $rows = @(& $found (@(
+                    'let no_tpm_devices = ('
+                    '    ExposureGraphNodes'
+                    '    | mv-expand EntityIds'
+                    '    | where EntityIds.type == "DeviceInventoryId"'
+                    '    | extend TpmSupported = tostring(parse_json(NodeProperties)["rawData"]["tpmData"]["supported"]),'
+                    '        TpmEnabled = tostring(parse_json(NodeProperties)["rawData"]["tpmData"]["enabled"]),'
+                    '        TpmActivated = tostring(parse_json(NodeProperties)["rawData"]["tpmData"]["activated"]),'
+                    '        DeviceName = tostring(parse_json(NodeProperties)["rawData"]["deviceName"])'
+                    '    | extend DeviceName = iff(isempty(DeviceName), NodeName, DeviceName)'
+                    '    | distinct NodeId, DeviceName, TpmSupported, TpmEnabled, TpmActivated'
+                    '    | where TpmSupported != "true" and TpmActivated != "true" and TpmEnabled != "true"'
+                    ');'
+                    'let critical_users = toscalar('
+                    '    ExposureGraphNodes'
+                    '    | where NodeLabel == "user"'
+                    '    | extend CriticalityLevel = todynamic(NodeProperties).rawData.criticalityLevel.criticalityLevel'
+                    '    | where CriticalityLevel == 0'
+                    '    | summarize make_set(NodeName)'
+                    ');'
+                    'ExposureGraphEdges'
+                    '| make-graph SourceNodeId --> TargetNodeId with ExposureGraphNodes on NodeId'
+                    '| graph-match (SourceNode)-[anyEdge*1..3]->(TargetNode)'
+                    '    where SourceNode.NodeLabel in ("device", "microsoft.compute/virtualmachines") and TargetNode.NodeLabel == "user" and TargetNode.NodeName in ( critical_users )'
+                    '    project SourceNodeId = SourceNode.NodeId, TargetNodeId = TargetNode.NodeId'
+                    '| distinct SourceNodeId, TargetNodeId'
+                    '| join kind=inner no_tpm_devices on $left.SourceNodeId == $right.NodeId'
+                    '| summarize CriticalUsers = dcount(TargetNodeId) by DeviceName, TpmSupported, TpmEnabled, TpmActivated'
+                    '| sort by CriticalUsers desc'
+                ) -join "`n"))
+        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); TpmSupported = (& $v $_ 'TpmSupported'); TpmEnabled = (& $v $_ 'TpmEnabled'); TpmActivated = (& $v $_ 'TpmActivated'); CriticalUsers = (& $v $_ 'CriticalUsers') } }) }) 'def-16-critical-credentials-tpm'
+    } | Out-Null
+    Invoke-PostureStep -Label 'Defender discovered devices' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDE2', 'MDEBusiness')) { return }
+        # EP-055: how many devices of each kind Defender knows, the ones it discovered on the network among them, by
+        # whether they are onboarded. Counted by the service, so the answer is short whatever the tenant's size. A device
+        # whose record was merged into another's is that other device.
+        $rows = @(& $found "DeviceInfo | where Timestamp > ago($($windowDays)d) | summarize arg_max(Timestamp, *) by DeviceId | where isempty(MergedToDeviceId) | summarize Devices = count() by OnboardingStatus, OSPlatform, DeviceType, IsExcluded, IsTransient")
+        & $saveOne ([ordered]@{ WindowDays = $windowDays; Rows = @($rows | ForEach-Object { [ordered]@{ OnboardingStatus = (& $v $_ 'OnboardingStatus'); OSPlatform = (& $v $_ 'OSPlatform'); DeviceType = (& $v $_ 'DeviceType'); IsExcluded = (& $v $_ 'IsExcluded'); IsTransient = (& $v $_ 'IsTransient'); Devices = (& $v $_ 'Devices') } }) }) 'def-14-discovered-devices'
+    } | Out-Null
     Invoke-PostureStep -Label 'Linked accounts' -Folder $Folder -Script {
         if (-not (& $licensed 'MDI')) { return }
         # ID-082 (MT.1112): enabled Entra accounts that Defender links to a person whose primary account is disabled. The
@@ -369,6 +458,101 @@ function Invoke-PostureDefenderCollection {
         & $saveOne ([ordered]@{ Days = 90; Incidents = $seen.n; Weeks = @($weeks.Values) }) 'def-05-incidents-weekly'
     } | Out-Null
 
+    # What Defender found, and what became of it. A question about an alert or an incident is answered yes, no, or not
+    # said: $all is yes when every answer is, $any when one is, and a missing property that could change the answer makes
+    # it not said. Nothing an alert or an incident names is saved, only counts.
+    $all = { param([object[]] $Answer) if ($Answer -contains $false) { $false } elseif (@($Answer | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $true } }
+    $any = { param([object[]] $Answer) if ($Answer -contains $true) { $true } elseif (@($Answer | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $false } }
+    $isOneOf = { param($o, [string] $p, [string[]] $values) if (Test-PostureValuePresent $o $p) { [string](& $v $o $p) -in $values } else { $null } }
+    $noOwner = { param($o) if (Test-PostureValuePresent $o 'assignedTo') { [string]::IsNullOrWhiteSpace([string](& $v $o 'assignedTo')) } else { $null } }
+    $olderThan = { param($o, [string] $p, [datetime] $moment) $at = ConvertTo-PostureUtcDateTime (& $v $o $p); if ($at) { $at -lt $moment } else { $null } }
+    # There and a list, an empty one included: null says no more than a property that is not there.
+    $listed = { param($o, [string] $p) $x = Resolve-PostureValuePath -Object $o -Path $p; [bool]($x.found -and $null -ne $x.value) }
+    # Graph hides the newer values of a list of states behind unknownFutureValue unless this header asks for them.
+    $allValues = @{ Prefer = 'include-unknown-enum-members' }
+
+    Invoke-PostureStep -Label 'Defender mail incidents' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDO2')) { return }
+        # EP-054 (Zero Trust 41041): open incidents of the last 30 days with an alert of Defender for Office 365, and
+        # whether one with no owner has not changed for 24 hours. The alerts are asked for by their service alone, as
+        # Microsoft's test asks on beta; that v1.0 honours the options inside $expand was not seen (verify), and each
+        # alert's own service is read whether it does or not.
+        $windowDays = 30; $staleHours = 24
+        $since = $AsOf.ToUniversalTime().AddDays(-$windowDays); $late = $AsOf.ToUniversalTime().AddHours(-$staleHours)
+        $t = @{ open = 0; stale = 0; unknown = 0 }
+        $null = Invoke-PostureGraphRequest -Uri "security/incidents?`$filter=(status eq 'active' or status eq 'inProgress') and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$select=id,status,assignedTo,lastUpdateDateTime&`$expand=alerts(`$select=id,serviceSource;`$filter=serviceSource eq 'microsoftDefenderForOffice365')&`$top=50" -ApiVersion 'v1.0' -Label 'Defender mail incidents' -OnPage {
+            param($page)
+            foreach ($incident in $page) {
+                $open = & $isOneOf $incident 'status' @('active', 'inProgress')
+                $mail = $(if (& $listed $incident 'alerts') {
+                        # The rest of a list that goes on (its next link) could hold a mail alert.
+                        & $any @(@(@(& $v $incident 'alerts') | Where-Object { $_ } | ForEach-Object { & $isOneOf $_ 'serviceSource' @('microsoftDefenderForOffice365') }) + @($(if ($incident -is [System.Collections.IDictionary] -and $incident.Contains('alerts@odata.nextLink')) { $null } else { $false })))
+                    })
+                $isOpenMail = & $all @($open, $mail)
+                if ($isOpenMail -eq $true) { $t.open++ }
+                $stale = & $all @($isOpenMail, (& $noOwner $incident), (& $olderThan $incident 'lastUpdateDateTime' $late))
+                if ($stale -eq $true) { $t.stale++ } elseif ($null -eq $stale) { $t.unknown++ }
+            }
+        }
+        & $saveOne ([ordered]@{ WindowDays = $windowDays; StaleHours = $staleHours; Open = $t.open; Stale = $t.stale; Unknown = $t.unknown }) 'def-13-mail-incidents'
+    } | Out-Null
+
+    Invoke-PostureStep -Label 'Defender for Identity alerts' -Folder $Folder -Script {
+        if (-not (& $licensed 'MDI')) { return }
+        # EP-052 and EP-053 (Zero Trust 41019 and 41022). SecurityAlert.Read.All. Two lists, each counted as its pages
+        # arrive: the open alerts with their evidence, for what was done about the accounts each names as compromised,
+        # and the alerts raised in the last 30 days, for how many were classified. No account is saved. That v1.0
+        # honours $select here is (verify), as for the open alerts below.
+        $windowDays = 30; $staleDays = 7
+        $since = $AsOf.ToUniversalTime().AddDays(-$windowDays); $late = $AsOf.ToUniversalTime().AddDays(-$staleDays); $yesterday = $AsOf.ToUniversalTime().AddHours(-24)
+        $t = @{ open = 0; notRemediated = 0; overDay = 0; ageUnknown = 0; inProgress = 0; unknown = 0; raised = 0; classified = 0; classifiedUnknown = 0; stale = 0; staleUnknown = 0 }
+        $ours = { param($o) $(if (Test-PostureValuePresent $o 'serviceSource') { [string](& $v $o 'serviceSource') -eq 'microsoftDefenderForIdentity' } else { $true }) }
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and status ne 'resolved'&`$select=status,serviceSource,createdDateTime,evidence&`$top=100" -ApiVersion 'v1.0' -Headers $allValues -Label 'Defender for Identity alerts' -OnPage {
+            param($page)
+            foreach ($alert in $page) {
+                if (-not (& $ours $alert) -or (& $isOneOf $alert 'status' @('resolved')) -eq $true) { continue }
+                $t.open++
+                if (-not (& $listed $alert 'evidence')) { $t.unknown++; continue }
+                $states = @(foreach ($item in @(@(& $v $alert 'evidence') | Where-Object { $_ })) {
+                        $kind = & $isOneOf $item '@odata.type' @('#microsoft.graph.security.userEvidence')
+                        $role = $(if (& $listed $item 'roles') { @(& $v $item 'roles') -contains 'compromised' } else { $null })
+                        $about = & $all @($kind, $role)
+                        if ($about -eq $false) { continue }
+                        $done = [string](& $v $item 'remediationStatus')
+                        if ($done -in 'remediated', 'prevented', 'blocked') { continue }
+                        # An empty status, as on an alert just raised, and one Graph does not name yet say nothing.
+                        if ($null -eq $about -or -not $done -or $done -eq 'unknownFutureValue') { 'unknown' }
+                        elseif ($done -in 'active', 'running', 'pendingApproval', 'partiallyRemediated') { 'inProgress' }
+                        else { 'notRemediated' }
+                    })
+                if ($states -contains 'notRemediated') {
+                    $t.notRemediated++
+                    # How old it is decides nothing; the finding says it.
+                    $old = & $olderThan $alert 'createdDateTime' $yesterday
+                    if ($old -eq $true) { $t.overDay++ } elseif ($null -eq $old) { $t.ageUnknown++ }
+                }
+                elseif ($states -contains 'unknown') { $t.unknown++ } elseif ($states -contains 'inProgress') { $t.inProgress++ }
+            }
+        }
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$select=status,serviceSource,classification,createdDateTime&`$top=100" -ApiVersion 'v1.0' -Label 'Defender for Identity alerts' -OnPage {
+            param($page)
+            foreach ($alert in $page) {
+                if (-not (& $ours $alert)) { continue }
+                $t.raised++
+                $classified = & $isOneOf $alert 'classification' @('truePositive', 'falsePositive', 'informationalExpectedActivity')
+                if ($classified -eq $true) { $t.classified++ } elseif ($null -eq $classified) { $t.classifiedUnknown++ }
+                $untouched = $(if (Test-PostureValuePresent $alert 'classification') { [string](& $v $alert 'classification') -in '', 'unknown' } else { $null })
+                $stale = & $all @((& $isOneOf $alert 'status' @('new')), $untouched, (& $olderThan $alert 'createdDateTime' $late))
+                if ($stale -eq $true) { $t.stale++ } elseif ($null -eq $stale) { $t.staleUnknown++ }
+            }
+        }
+        & $saveOne ([ordered]@{
+                WindowDays = $windowDays; StaleDays = $staleDays
+                Open = $t.open; CompromisedNotRemediated = $t.notRemediated; CompromisedOverDay = $t.overDay; CompromisedAgeUnknown = $t.ageUnknown; CompromisedInProgress = $t.inProgress; CompromisedUnknown = $t.unknown
+                Raised = $t.raised; Classified = $t.classified; ClassifiedUnknown = $t.classifiedUnknown; Stale = $t.stale; StaleUnknown = $t.staleUnknown
+            }) 'def-12-identity-alerts'
+    } | Out-Null
+
     Invoke-PostureStep -Label 'Defender alerts' -Folder $Folder -Script {
         # SecurityAlert.Read.All, approved for the app on 2026-11-29: a tenant that approved it earlier refuses this step
         # until an administrator approves the app again. Every open alert of every Defender service, for EP-037 and
@@ -382,9 +566,7 @@ function Invoke-PostureDefenderCollection {
         # so that a check never passes on it.
         $windowHours = 24
         $since = $AsOf.ToUniversalTime().AddHours(-$windowHours)
-        $all = { param([object[]] $Answer) if ($Answer -contains $false) { $false } elseif (@($Answer | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $true } }
         $before = { param($o, [string] $p) $at = ConvertTo-PostureUtcDateTime (& $v $o $p); if ($at) { $at -lt $since } else { $null } }
-        $isOneOf = { param($o, [string] $p, [string[]] $values) if (Test-PostureValuePresent $o $p) { [string](& $v $o $p) -in $values } else { $null } }
         $t = @{ open = 0; highNotTriaged = 0; highNotTriagedUnknown = 0; actionWaiting = 0; actionUnfinished = 0; actionUnknown = 0 }
         $groups = @{}
         $count = {
@@ -407,7 +589,7 @@ function Invoke-PostureDefenderCollection {
                 # High, open for over a day, and either still new or assigned to nobody. Microsoft leaves out an alert
                 # somebody has classified as harmless.
                 $isNew = & $isOneOf $alert 'status' @('new')
-                $unassigned = $(if (Test-PostureValuePresent $alert 'assignedTo') { [string]::IsNullOrWhiteSpace([string](& $v $alert 'assignedTo')) } else { $null })
+                $unassigned = & $noOwner $alert
                 $notTriaged = $(if ($isNew -eq $true -or $unassigned -eq $true) { $true } elseif ($null -eq $isNew -or $null -eq $unassigned) { $null } else { $false })
                 $harmless = & $isOneOf $alert 'classification' @('falsePositive', 'informationalExpectedActivity')
                 $answer = & $all @((& $isOneOf $alert 'severity' @('high')), $old, $notTriaged, $(if ($null -eq $harmless) { $null } else { -not $harmless }))

@@ -278,6 +278,16 @@ function Get-PostureExperienceFact {
             elseif (Test-PostureRowValue $brandAll 'HasDisplayName', 'HasPrivacyUrl') { $false }
             else { $null }
         )
+        # Zero Trust 24823: the default profile, which everyone outside a targeted group sees, has the organisation name
+        # and a support phone number and email address. Microsoft's test also passes an assigned profile that is not the
+        # default; the people outside its groups still have nobody to call, so this check does not.
+        $defaultBrand = @($brandAll | Where-Object { (& $v $_ 'IsDefault') -eq $true })
+        $support = @(foreach ($p in $defaultBrand) { $said = @('HasDisplayName', 'HasSupportPhone', 'HasSupportEmail' | ForEach-Object { & $v $p $_ }); if ($said -contains $false) { 'no' } elseif (@($said | Where-Object { $_ -isnot [bool] }).Count) { 'unsure' } else { 'yes' } })
+        $facts.intuneBrandingSupportDetails = $(
+            if ($support -contains 'no') { $false }
+            elseif ($support -contains 'unsure' -or ($support.Count -eq 0 -and -not (Test-PostureRowValue $brandAll 'IsDefault'))) { $null }
+            else { $support.Count -gt 0 }
+        )
     }
 
     return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }

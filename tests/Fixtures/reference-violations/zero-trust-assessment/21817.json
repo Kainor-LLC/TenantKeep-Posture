@@ -1,0 +1,16 @@
+{
+  "item": "21817",
+  "breaks": "Activating Global Administrator needs approval, and the approval names no approver.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Global Administrator"
+        },
+        "ApproverCount"
+      ],
+      "set": 0
+    }
+  ]
+}

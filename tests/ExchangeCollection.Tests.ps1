@@ -129,6 +129,14 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
             "$($irm.AzureRMSLicensingEnabled) $($irm.InternalLicensingEnabled)" | Should -Be 'True True'
         }
 
+        It 'reads the Teams protection policy, its name and its purge switch only (EM-049)' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureExoCommand -ParameterFilter { $Name -eq 'Get-TeamsProtectionPolicy' } -Scope Context
+            $policy = @(& $script:Read 'exo-05-teams-protection')
+            $policy.Count | Should -Be 1
+            @($policy[0].get_Keys()) | Should -Be @('Name', 'ZapEnabled')
+            $policy[0].ZapEnabled | Should -BeTrue
+        }
+
         It 'keeps what it read when one of the lists is refused, so a finding stands and nothing passes' {
             $env:TKP_TEST_TABL = 'denied'
             try {

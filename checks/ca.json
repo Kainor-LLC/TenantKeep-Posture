@@ -225,10 +225,11 @@
         "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.signInRiskPolicies >= 1 && facts.userRiskPolicies >= 1",
+      "affected": "facts.riskPoliciesShort",
       "remediation": [
         "Create a policy for all users and all cloud apps that requires multifactor authentication for medium and high sign-in risk.",
         "Create a second policy for high user risk that requires risk remediation, which Microsoft now recommends: people with a password change it after MFA, and passwordless people sign in again. Requiring MFA and a password change also counts.",
-        "Exclude the break-glass accounts from both.",
+        "Exclude the break-glass accounts from both, and no location.",
         "Run both in report-only mode for a week, watch the Identity Protection reports, then enable them.",
         "CISA's baseline asks for a block instead: one policy that blocks high user risk and one that blocks high sign-in risk, for all users and all cloud apps, so MFA or a password change does not pass there."
       ],
@@ -240,7 +241,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-risk-based-sign-in",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response. The check counts an enabled policy for all users and all resources on each of the two risks, with the high level ticked: one on a lower level alone lets the riskiest sign-ins through, and one with both risks acts only when both are met (CA-020).",
+      "narrative": "Identity Protection scores sign-ins and users on leaked credentials, anonymous networks, impossible travel and attacker infrastructure. Without a policy that acts on the score, the detections are a report nobody reads until after the incident. Requiring MFA on risky sign-ins and a password change on risky users turns the detection into an automatic response. The check counts an enabled policy for all users and all resources on each of the two risks, with the high level ticked: one on a lower level alone lets the riskiest sign-ins through, and one with both risks acts only when both are met (CA-020). A policy that leaves out a location, a trusted one included, is not counted: a risky sign-in from there would meet nothing.",
       "frameworks": {
         "nist-csf-2": "DE.CM-03",
         "iso27001": "A.8.16",
@@ -466,7 +467,7 @@
         "named-locations.json"
       ],
       "pass": "facts.adminRolesWithoutSessionControls == 0",
-      "remediation": "Create an enabled policy targeting the privileged directory roles for all resources with the session controls sign-in frequency (4 hours where you have Entra ID P2, a day at most) and persistent browser session set to never persistent. Administrators then re-authenticate on a schedule and shared machines keep no admin session.",
+      "remediation": "Create an enabled policy targeting the privileged directory roles for all resources with the session controls sign-in frequency (4 hours where you have Entra ID P2, a day at most) and persistent browser session set to never persistent. Leave out no location. Administrators then re-authenticate on a schedule and shared machines keep no admin session.",
       "effort": "S",
       "category": "fix",
       "userImpact": {
@@ -475,7 +476,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/concept-conditional-access-session",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "An administrator session that persists for weeks is a token worth stealing. Limiting how long the session lives and preventing the browser from keeping it caps what a stolen cookie is worth, and it is the control that makes a token replay noticeable rather than silent. The check asks both controls for each of the administrator roles CA-003 lists, on all resources, in one policy or several; a policy for all users counts too.",
+      "narrative": "An administrator session that persists for weeks is a token worth stealing. Limiting how long the session lives and preventing the browser from keeping it caps what a stolen cookie is worth, and it is the control that makes a token replay noticeable rather than silent. The check asks both controls for each of the administrator roles CA-003 lists, on all resources, in one policy or several; a policy for all users counts too. A policy that leaves out a location, a trusted one included, does not count.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.2",
@@ -778,9 +779,10 @@
         "06-users-breakglass-candidates.json"
       ],
       "pass": "facts.deviceCodeFlowBlockPolicies >= 1",
+      "affected": "facts.deviceCodeBlocksShort",
       "remediation": [
         "Create a Conditional Access policy for all users and all resources with the condition Authentication flows, Device code flow (and Authentication transfer), and the grant Block access.",
-        "Exclude only the break-glass accounts and a group for devices that really need device code sign-in (meeting room displays, some command-line work), and keep that group small.",
+        "Exclude only the break-glass accounts and a group for accounts that really need device code sign-in (meeting room displays, some command-line work), and keep that group small. Leave out no location: for Android devices in meeting rooms, use one block for every platform but Android and one for Android that leaves out the rooms' network.",
         "Start in report-only mode for a week and check the sign-in log for device code sign-ins you did not expect."
       ],
       "effort": "S",
@@ -791,7 +793,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-block-authentication-flows",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Device code phishing is a sign-in on the attacker's behalf: the attacker starts a device code sign-in with a trusted app, sends the code to a user as an urgent request, and the user signs in with MFA on the real Microsoft page, handing the attacker a token. MFA does not stop it because the user completes MFA. Few organisations need device code sign-in at all, so blocking it closes the attack and disturbs almost no one. The check counts a block for all users and all resources, for every client app, network and platform. The people and devices that need the flow may be left out, as Microsoft's page allows, and so may the trusted networks: its page on authentication flows (2026-03-24) lets conference room devices use device code from a specific network location.",
+      "narrative": "Device code phishing is a sign-in on the attacker's behalf: the attacker starts a device code sign-in with a trusted app, sends the code to a user as an urgent request, and the user signs in with MFA on the real Microsoft page, handing the attacker a token. MFA does not stop it because the user completes MFA. Few organisations need device code sign-in at all, so blocking it closes the attack and disturbs almost no one. The check counts a block for all users and all resources, for every client app, network and platform. The people and devices that need the flow may be left out, as Microsoft's page allows. A location may be left out in one case, the one its page on authentication flows (2026-03-24) gives: Android devices, such as those in conference rooms, in a specific network. That is a block on Android alone that leaves out named IP networks, beside a block on every other platform that leaves out none. A block that leaves out all trusted locations, or a location on every platform, does not count.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -928,9 +930,9 @@
       "pass": "facts.retiredGrantPolicies == 0",
       "affected": "facts.retiredGrantPolicies",
       "remediation": [
-        "Open each listed policy and look at Grant.",
-        "Replace Require approved client app with Require app protection policy, or tick both with Require one of the selected controls while you move over.",
-        "Check that the apps people use have an app protection policy in Intune before you remove the old control."
+        "Check that the apps people use on phones support app protection and have an app protection policy in Intune. An app that does not support it is blocked by the new policy.",
+        "Make a new policy with the same users, resources and platforms as each listed one, with Require app protection policy under Grant, in report-only first.",
+        "Turn the new policy on, then turn off or delete the listed one. Microsoft made policies with the old grant read-only on June 30, 2026, so it cannot be edited."
       ],
       "effort": "S",
       "category": "fix",
@@ -940,7 +942,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/migrate-approved-client-app",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "Microsoft retired the approved client app grant and replaced it with the app protection policy grant. A policy that still asks for the old control is a rule Microsoft no longer enforces as written, so the phones it was meant to hold to managed apps are not held to anything.",
+      "narrative": "Microsoft retired the approved client app grant in favour of the app protection policy grant. A policy that asks for it is still enforced as long as it is on, but since June 30, 2026 it is read-only: it can be turned off or deleted, and not changed, so it cannot follow a change in who or what it should cover. The old grant asks that the app is on Microsoft's list, and does not ask for a protection policy that keeps the data in it. Microsoft's page (2026-05-29) asks for the app protection policy grant alone on any new policy.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.1",
@@ -1065,7 +1067,7 @@
       "remediation": [
         "Create a Conditional Access policy for all users and all resources with a device filter that picks out unmanaged devices. Microsoft's template includes device.trustType -ne \"ServerAD\" -or device.isCompliant -ne True.",
         "Under Session, set Persistent browser session to Never persistent and Sign-in frequency to a number of hours (Microsoft's template uses one).",
-        "Start in report-only mode and exclude the break-glass accounts."
+        "Start in report-only mode and exclude the break-glass accounts, and no location."
       ],
       "effort": "M",
       "category": "improve",
@@ -1075,7 +1077,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-persistent-browser",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A browser on a home or hotel computer keeps a session for weeks unless told otherwise, and the next person at that keyboard, or malware that copies the cookie, has the mailbox. On a device you manage you can protect the session; on one you do not, the only control is to make it short. The check counts a policy for all users and all resources whose device filter picks out the devices that are not compliant.",
+      "narrative": "A browser on a home or hotel computer keeps a session for weeks unless told otherwise, and the next person at that keyboard, or malware that copies the cookie, has the mailbox. On a device you manage you can protect the session; on one you do not, the only control is to make it short. The check counts a policy for all users, all resources and every location whose device filter picks out the devices that are not compliant; one that leaves out a location, a trusted one included, ends no session there.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.2",
@@ -1207,7 +1209,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/concept-session-lifetime",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A guest's account lives in another organisation, which you cannot see: you do not know when they left it, or when their password was last stolen. A short session is the one control on your side that limits how long a token taken from a guest stays useful. This check looks for a sign-in frequency within the threshold, on all resources, for every kind of guest, in one enabled policy or several.",
+      "narrative": "A guest's account lives in another organisation, which you cannot see: you do not know when they left it, or when their password was last stolen. A short session is the one control on your side that limits how long a token taken from a guest stays useful. This check looks for a sign-in frequency within the threshold, on all resources, for every kind of guest, in one enabled policy or several. A policy that leaves out a location, a trusted one included, does not count.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -1379,7 +1381,7 @@
       },
       "learn": "https://learn.microsoft.com/intune/device-security/conditional-access-integration/create-app-based-policy",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
-      "narrative": "A phone that is not enrolled can still hold your mail and files in whatever app the person chose, with no control over copying, backup or what happens when they leave. Requiring an app protection policy keeps work data inside apps you can protect and wipe, without managing the phone itself. This check looks for an enabled policy for all users, on Office 365 or all resources, with that grant for iOS and for Android, in one policy or two, where the grant is required: offered as one choice beside MFA, an authentication strength or the retired approved client app grant, it lets any app in. Beside a compliant device it still counts, since that phone is managed, and beside a hybrid joined device, which a phone cannot be.",
+      "narrative": "A phone that is not enrolled can still hold your mail and files in whatever app the person chose, with no control over copying, backup or what happens when they leave. Requiring an app protection policy keeps work data inside apps you can protect and wipe, without managing the phone itself. This check looks for an enabled policy for all users, on Office 365 or all resources, with that grant for iOS and for Android, in one policy or two, where the grant is required: offered as one choice beside MFA, an authentication strength or the retired approved client app grant, it lets any app in. Microsoft's template offers it beside the approved client app grant (2026-11-16), but Microsoft asks for app protection alone in a new policy, and says policies with the retired grant, read-only since June 30, 2026, are still enforced (Migrate approved client app, 2026-05-29), so such a policy can be met without app protection. Beside a compliant device it still counts, since that phone is managed, and beside a hybrid joined device, which a phone cannot be.",
       "frameworks": {
         "nist-csf-2": "PR.DS-01",
         "iso27001": "A.8.1",
@@ -1685,7 +1687,7 @@
     {
       "id": "CA-036",
       "domain": "ca",
-      "title": "MFA to register or join a device is asked in one place",
+      "title": "MFA to register or join a device is asked by Conditional Access alone",
       "severityDefault": "Low",
       "license": [
         "P1"
@@ -1697,21 +1699,21 @@
         "policies.json",
         "02-device-registration-policy.json"
       ],
-      "pass": "facts.deviceRegistrationPolicies == 0 || facts.deviceRegistrationMfaSetting != 'required'",
+      "pass": "facts.deviceRegistrationMfaPolicies >= 1 && facts.deviceRegistrationMfaSetting != 'required'",
       "affected": "facts.deviceRegistrationMfaConflict",
       "remediation": [
-        "Check that the Conditional Access policy on the user action Register or join devices is on, for all users except the break-glass accounts, and asks for MFA or an authentication strength.",
-        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Require multifactor authentication to register or join devices with Microsoft Entra to No."
+        "Create a Conditional Access policy on the user action Register or join devices, for all users except the break-glass accounts, that asks for MFA or an authentication strength, and turn it on. Microsoft's page uses the built-in Multifactor authentication strength.",
+        "In the Microsoft Entra admin center, Entra ID, Devices, Device settings, set Require multifactor authentication to register or join devices with Microsoft Entra to No, once the policy is on."
       ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "none",
-        "text": "People are still asked for MFA when they register or join a device, by the Conditional Access policy."
+        "text": "People are asked for MFA when they register or join a device."
       },
       "learn": "https://learn.microsoft.com/entra/identity/conditional-access/policy-all-users-device-registration",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Devices/DevicesMenuBlade/~/DeviceSettings/menuId/Overview",
-      "narrative": "Entra can ask for MFA when someone registers or joins a device in two ways: a device setting for the whole tenant, and a Conditional Access policy on the user action Register or join devices, which can ask for an authentication strength and leave out the break-glass accounts. Microsoft recommends the policy, and says that with such a policy the device setting must be No, or the policy is not properly enforced. The device setting requires MFA to register or join, and an enabled policy also targets Register or join devices.",
+      "narrative": "Entra can ask for MFA when someone registers or joins a device in two ways: a device setting for the whole tenant, and a Conditional Access policy on the user action Register or join devices, which can ask for an authentication strength and leave out the break-glass accounts. With neither, a stolen password or session is enough to add the attacker's own device. Microsoft's page (Require MFA for device registration, 2026-03-24) asks for it by Conditional Access alone: it sets up the policy in place of the tenant-wide setting, and says that with such a policy the device setting must be No, or the policy is not properly enforced. The check counts an enabled policy for all users that asks for MFA and leaves out nobody but the break-glass accounts and the directory sync accounts, and no location. A tenant that asks through the device setting alone is protected, but cannot leave the break-glass accounts out or ask for a strength, and fails here.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
@@ -1721,6 +1723,9 @@
       "references": {
         "maester": [
           "MT.1061"
+        ],
+        "zeroTrust": [
+          "21872"
         ]
       },
       "attack": [
@@ -1862,6 +1867,52 @@
       "attack": [
         "T1556.009",
         "T1098.007"
+      ]
+    },
+    {
+      "id": "CA-040",
+      "domain": "ca",
+      "title": "Browser sessions to cloud apps go through Defender for Cloud Apps",
+      "severityDefault": "Low",
+      "license": [
+        "MDCA"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "policies.json"
+      ],
+      "pass": "facts.appControlPolicies >= 1",
+      "affected": "facts.appControlMonitorOnly",
+      "remediation": [
+        "Choose the apps that hold sensitive data and the sessions you trust least, such as browsers on devices you do not manage, or partner accounts.",
+        "Create a Conditional Access policy for those users and apps with the session control Use Conditional Access App Control, set to Block downloads or to a custom policy. Monitor only records the session and stops nothing.",
+        "With a custom policy, create the session policy in the Microsoft Defender portal, Cloud apps, Policies, and block native clients there, since the control sees browsers only.",
+        "If every sign-in already needs a managed device (CA-035) and no partner uses your apps, you may not need this: record an exception."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "low",
+        "text": "People in the policy open the app in a browser through Defender for Cloud Apps, and a download may be blocked."
+      },
+      "learn": "https://learn.microsoft.com/defender-cloud-apps/proxy-intro-aad",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies",
+      "narrative": "Conditional Access decides at sign-in and then lets go. Session control in Defender for Cloud Apps, part of a licence the tenant holds, stays with the browser session: it can block a download to a device you do not manage, or an upload of malware. The check counts an enabled policy on any app whose session control blocks downloads or applies a custom policy; what a custom policy does is set in Defender and is not read. A tenant that lets no unmanaged device and no partner in has little left for it to do.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.12",
+        "cmmc": "AC.L2-3.1.18",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41080"
+        ]
+      },
+      "attack": [
+        "T1530"
       ]
     }
   ]

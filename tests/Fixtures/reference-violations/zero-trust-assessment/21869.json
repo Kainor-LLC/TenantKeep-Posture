@@ -1,0 +1,16 @@
+{
+  "item": "21869",
+  "breaks": "An application with single sign-on asks for no assignment and has no provisioning job.",
+  "edits": [
+    {
+      "file": "evidence/10-app-provisioning.json",
+      "path": [
+        {
+          "DisplayName": "Mailbox Archiver"
+        },
+        "Jobs"
+      ],
+      "set": 0
+    }
+  ]
+}

@@ -373,9 +373,31 @@ function Invoke-PostureAzureCollection {
         $cut = Limit-PostureList -InputObject @($ws | Where-Object { $_.workspaceId }) -Limit 50
         & $save @($cut.Items | ForEach-Object {
                 $kinds = @(& $rest "$($_.workspaceId)/providers/Microsoft.SecurityInsights/dataConnectors?api-version=2024-03-01" | ForEach-Object { & $str (& $v $_ 'kind') } | Sort-Object -Unique)
-                [ordered]@{ Workspace = (Split-Path ([string]$_.workspaceId) -Leaf); SubscriptionId = (& $str $_.subscriptionId); Connectors = ($kinds -join ', ') }
+                [ordered]@{ Workspace = (Split-Path ([string]$_.workspaceId) -Leaf); SubscriptionId = (& $str $_.subscriptionId); WorkspaceId = (& $str $_.workspaceId); Connectors = ($kinds -join ', ') }
             }) 'az-15-sentinel' $true
-        & $saveOne $cut.Coverage 'az-15-sentinel-summary'
+        $summary = [ordered]@{}; foreach ($k in $cut.Coverage.get_Keys()) { $summary[$k] = $cut.Coverage[$k] }
+        # How many Log Analytics workspaces there are to put Sentinel on (AZ-057): not the ones Defender for Cloud makes
+        # by itself, which cannot hold it. Where no Sentinel solution is listed, each is asked whether Sentinel is on:
+        # 404 is no, any other refusal is not read, and so is one beyond the first 200. Not read at all leaves the
+        # counts out, and the check has no answer.
+        try {
+            $everyLog = @(& $q "resources | where type =~ 'microsoft.operationalinsights/workspaces' | project id = tostring(id) | order by id asc" | ForEach-Object { & $str (& $v $_ 'id') } | Where-Object { $_ })
+            $logWorkspaces = @($everyLog | Where-Object { (Split-Path $_ -Leaf) -notlike 'DefaultWorkspace-*' })
+            $summary.DefaultWorkspaces = $everyLog.Count - $logWorkspaces.Count
+            $summary.LogWorkspaces = $logWorkspaces.Count
+            if ($cut.Coverage.Total -eq 0) {
+                $on = 0; $unread = 0
+                $asked = Limit-PostureList -InputObject $logWorkspaces -Limit 200
+                foreach ($id in $asked.Items) {
+                    try { $state = @(& $rest "$id/providers/Microsoft.SecurityInsights/onboardingStates/default?api-version=2024-09-01" | Where-Object { $_ }); if ($state.Count -gt 0) { $on++ } else { $unread++ } }
+                    catch { if ($_.Exception.Data['StatusCode'] -ne 404) { $unread++; Write-Verbose "Sentinel onboarding state not read for $(Split-Path $id -Leaf): $($_.Exception.Message)" } }
+                }
+                $summary.OnboardedWorkspaces = $on
+                $summary.OnboardingNotRead = $unread + ($logWorkspaces.Count - @($asked.Items).Count)
+            }
+        }
+        catch { Write-Verbose "Log Analytics workspaces not read: $($_.Exception.Message)" }
+        & $saveOne $summary 'az-15-sentinel-summary'
     } | Out-Null
     Invoke-PostureStep -Label 'Microsoft Sentinel configuration' -Folder $Folder -Script {
         # What each Sentinel workspace is set up to do with what it receives: detect, respond, keep, and watch
@@ -393,7 +415,7 @@ function Invoke-PostureAzureCollection {
             try { $shared.rules = @(& $q "resources | where type =~ 'microsoft.insights/datacollectionrules' | mv-expand destination = properties.destinations.logAnalytics | extend destinationName = tostring(destination.name), workspace = tolower(tostring(destination.workspaceResourceId)) | where isnotempty(workspace) | mv-expand flow = properties.dataFlows | where flow.destinations has destinationName | summarize flows = count() by id, workspace | order by id asc, workspace asc") } catch { Write-Verbose "Data collection rules not read: $($_.Exception.Message)" }
             try { $shared.logicApps = @(& $q "resources | where type =~ 'microsoft.logic/workflows' | project id = tolower(id), state = tostring(properties.state) | order by id asc") } catch { Write-Verbose "Logic Apps not read: $($_.Exception.Message)" }
         }
-        $securityTables = @('SecurityEvent', 'SigninLogs', 'AuditLogs', 'AADNonInteractiveUserSignInLogs', 'AADServicePrincipalSignInLogs', 'OfficeActivity', 'SecurityAlert', 'SecurityIncident', 'CommonSecurityLog', 'Syslog', 'WindowsFirewall', 'DeviceLogonEvents', 'IdentityLogonEvents', 'EmailEvents', 'CloudAppEvents')
+        $securityTables = @('SecurityEvent', 'SigninLogs', 'AuditLogs', 'AADNonInteractiveUserSignInLogs', 'AADServicePrincipalSignInLogs', 'OfficeActivity', 'SecurityAlert', 'SecurityIncident', 'CommonSecurityLog', 'Syslog', 'WindowsFirewall', 'DeviceLogonEvents', 'IdentityLogonEvents', 'EmailEvents', 'CloudAppEvents', 'NetworkAccessTraffic', 'NetworkAccessConnectionEvents', 'NetworkAccessAlerts')
         $detectionTables = @('SigninLogs', 'AuditLogs', 'AADNonInteractiveUserSignInLogs', 'AADServicePrincipalSignInLogs', 'OfficeActivity', 'SecurityAlert', 'SecurityIncident', 'IdentityLogonEvents', 'EmailEvents', 'CloudAppEvents', 'SecurityEvent')
         $now = [datetime]::UtcNow
         & $save @($ws | ForEach-Object {

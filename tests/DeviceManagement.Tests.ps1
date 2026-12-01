@@ -595,7 +595,7 @@ Describe 'Who may join a device to Entra, and who becomes its local administrato
     # The tenant's device registration policy (policies/deviceRegistrationPolicy, v1.0), as the Entra collector saves it.
     # DEV-041: joining restricted to selected people or to nobody (Maester's MT.1070). DEV-042: Global Administrators
     # are not added as local administrators on join (MT.1090). DEV-043: the person who joins a device is not added as
-    # its local administrator for everyone; Maester's MT.1091 also fails "Selected", which DEV-043 passes (planned).
+    # its local administrator, nobody (MT.1091): Selected fails too.
     BeforeAll {
         $script:Join = { param([string] $Kind) @{ '@odata.type' = "#microsoft.graph.$($Kind)DeviceRegistrationMembership" } }
         $script:Good = {
@@ -627,11 +627,11 @@ Describe 'Who may join a device to Entra, and who becomes its local administrato
         foreach ($id in $script:RegIds) { $by[$id].status | Should -Be 'pass' -Because "$id`: $($by[$id].reason)" }
     }
 
-    It 'passes DEV-041 when nobody may join, and DEV-043 when only selected people become local administrators' {
+    It 'passes DEV-041 when nobody may join, and fails DEV-043 when selected people become local administrators (MT.1091)' {
         $p = & $script:Good; $p.azureADJoin.allowedToJoin = & $script:Join 'no'; $p.azureADJoin.localAdmins.registeringUsers = @{ '@odata.type' = '#microsoft.graph.enumeratedDeviceRegistrationMembership'; users = @('u-tech'); groups = @() }
         $by = & $script:RegRun 'reg-none-selected' $p
         $by['DEV-041'].status | Should -Be 'pass' -Because $by['DEV-041'].reason
-        $by['DEV-043'].status | Should -Be 'pass' -Because $by['DEV-043'].reason
+        $by['DEV-043'].status | Should -Be 'fail' -Because $by['DEV-043'].reason
     }
 
     It 'fails each on Microsoft''s defaults: anyone may join, and Global Administrators and the joining person become local administrators' {

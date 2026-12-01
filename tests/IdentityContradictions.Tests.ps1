@@ -181,7 +181,8 @@ Describe 'PIM activation through an authentication context (ID-006)' {
             param($Context, $Policies, [bool] $Mfa = $false, $Other)
             $row = [ordered]@{ Role = 'Security Administrator'; MaxActivationHours = 8; ActivationMfaRequired = $Mfa; ActivationJustificationRequired = $true; ApprovalRequired = $false }
             if ($null -ne $Context) { $row.ActivationAuthContext = $Context }
-            $files = [ordered]@{ '04-pim-role-policies' = @($row) }
+            $ga = [ordered]@{ Role = 'Global Administrator'; MaxActivationHours = 8; ActivationMfaRequired = $true; ActivationAuthContext = ''; ActivationJustificationRequired = $true; ApprovalRequired = $true; ApproverCount = 2 }
+            $files = [ordered]@{ '04-pim-role-policies' = @($row, $ga) }
             if ($null -ne $Policies) { $files['policies'] = @{ value = @($Policies) } }
             $files['resolved-names'] = @{ 'bg-id' = @{ displayName = 'BG One'; type = 'user'; userPrincipalName = 'bg1@contoso.example' }; 'adm-id' = @{ displayName = 'Admins'; type = 'group' } }
             if ($Other) { $files['04-pim-role-policies'] += $Other }

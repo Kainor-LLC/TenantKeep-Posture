@@ -1,0 +1,150 @@
+{
+  "item": "MS.AAD.7.1v1",
+  "breaks": "Nine people in all hold or are eligible for Global Administrator, most of them eligible.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000011",
+        "UserPrincipalName": "eligible1@fernquill.example",
+        "DisplayName": "Eligible 1",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000012",
+        "UserPrincipalName": "eligible2@fernquill.example",
+        "DisplayName": "Eligible 2",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000013",
+        "UserPrincipalName": "eligible3@fernquill.example",
+        "DisplayName": "Eligible 3",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000014",
+        "UserPrincipalName": "eligible4@fernquill.example",
+        "DisplayName": "Eligible 4",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000015",
+        "UserPrincipalName": "eligible5@fernquill.example",
+        "DisplayName": "Eligible 5",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000016",
+        "UserPrincipalName": "eligible6@fernquill.example",
+        "DisplayName": "Eligible 6",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000017",
+        "UserPrincipalName": "eligible7@fernquill.example",
+        "DisplayName": "Eligible 7",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    },
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000018",
+        "UserPrincipalName": "eligible8@fernquill.example",
+        "DisplayName": "Eligible 8",
+        "AccountEnabled": true,
+        "Synced": false,
+        "Role": "Global Administrator",
+        "RoleDefinitionId": "62e90394-69f5-4237-9190-012177145e10",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    }
+  ]
+}

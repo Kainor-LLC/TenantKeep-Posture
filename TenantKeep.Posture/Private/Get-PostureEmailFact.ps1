@@ -7,7 +7,8 @@ function Get-PostureEmailFact {
         Filtering, DKIM, SPF, DMARC, MTA-STS and TLS-RPT, legacy protocols, shared mailbox sign-in, auditing, attack
         simulation, ARC, internal sender malware notices, modern authentication, delicensing resiliency, mail
         from the onmicrosoft.com domain, exceptions to the built-in protection rule, the Tenant Allow/Block List's
-        allow entries, Outlook add-ins people install themselves and impersonation protection for partner domains.
+        allow entries, Outlook add-ins people install themselves, impersonation protection for partner domains
+        and Teams protection.
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
@@ -877,40 +878,97 @@ function Get-PostureEmailFact {
     $carries = { param($x, [string] $Name) if ($x -is [System.Collections.IDictionary]) { $x.Contains($Name) } else { $null -ne $x.PSObject.Properties[$Name] } }
     $again = "Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))."
 
+    # Whether a quarantine policy leaves what it holds to administrators: Microsoft's own by name, a custom one by what it
+    # allows (no permission, or the header view every policy has: quarantine policies page, 2026-08-31, 128 and 0). $null
+    # where the policies were not read, do not list it or do not say. Which of the two properties
+    # Get-QuarantinePolicy fills, and how it writes the permissions, is not yet seen on a tenant (verify).
+    $quarantineList = @(& $rows (& $load 'exo-05-quarantine-policies'))
+    $adminOnly = {
+        param([string] $Tag)
+        if ($Tag -eq 'AdminOnlyAccessPolicy') { return $true }
+        if ($Tag -in 'DefaultFullAccessPolicy', 'DefaultFullAccessWithNotificationPolicy') { return $false }
+        $held = @($quarantineList | Where-Object { [string](& $v $_ 'Name') -eq $Tag })
+        if ($held.Count -ne 1) { return $null }
+        $number = [string](& $v $held[0] 'EndUserQuarantinePermissionsValue')
+        if ($number -match '^\d+$') { return [long]$number -in 0, 128 }
+        $said = [string](& $v $held[0] 'EndUserQuarantinePermissions')
+        if ($said -match '(?i)PermissionTo\w+\s*[:=]\s*(True|False)') { return $said -notmatch '(?i)PermissionTo(?!ViewHeader\b)\w+\s*[:=]\s*True' }
+        if ($said -eq 'None') { return $true }
+        if ($said -in 'Full', 'Limited') { return $false }
+        return $null
+    }
+
     # EM-034: what the anti-spam policies do with what they catch. EM-039: individual senders they let through.
     if ($null -eq $cf) { & $missing @('EM-034', 'EM-039') 'exo-04-eop-content-filter' }
     else {
-        if (-not $facts.Contains('presetEopAllUsers')) { & $missing @('EM-034') 'exo-04-preset-rules-eop' }
+        # The default policy and the custom ones, unless a preset covers everyone: presets come first (Microsoft's preset
+        # page, 2026-07-03), so nobody is under any other policy then. Microsoft's Zero Trust 41034 judges them there too,
+        # so it is not filed here. A preset covers everyone with a rule that is on, leaves nobody out, and names nobody or
+        # every accepted domain. Where that is not known there is no answer.
+        $presetRules = & $load 'exo-04-preset-rules-eop'
+        $presetCovers = $null
+        if ($null -ne $presetRules) {
+            $presetAnswers = @(& $rows $presetRules | ForEach-Object {
+                    $rule = $_
+                    $state = [string](& $v $rule 'State'); $ruleName = [string](& $v $rule 'Name')
+                    if (($state -and $state -ne 'Enabled') -or ($ruleName -and $ruleName -notmatch '(?i)standard|strict')) { 'no' }
+                    elseif (@('SentTo', 'SentToMemberOf', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs' | Where-Object { @(& $v $rule $_ | Where-Object { $_ }).Count -gt 0 }).Count -gt 0) { 'no' }
+                    elseif (-not $state -or -not $ruleName) { 'unknown' }
+                    elseif (-not (& $carry @($rule) 'SentTo', 'SentToMemberOf', 'RecipientDomainIs', 'ExceptIfSentTo', 'ExceptIfSentToMemberOf', 'ExceptIfRecipientDomainIs')) { 'unknown' }
+                    else {
+                        $named = @(& $v $rule 'RecipientDomainIs' | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+                        if ($named.Count -eq 0) { 'yes' }
+                        elseif ($acceptedNames.Count -eq 0 -or $acceptedNames -contains '') { 'unknown' }
+                        elseif (@($acceptedNames | Where-Object { $_ -notin $named }).Count -eq 0) { 'yes' }
+                        else { 'no' }
+                    }
+                })
+            $presetCovers = $(if ($presetAnswers -contains 'yes') { $true } elseif ($presetAnswers -contains 'unknown') { $null } else { $false })
+        }
+        $cfAll = @(& $rows $cf)
+        $spam = @($(if ($presetCovers -eq $true) { @() } else { @($cfAll | Where-Object { -not (& $isPreset $_) }) }))
+        $asf = 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail'
+        $need = @('SpamAction', 'BulkSpamAction', 'HighConfidenceSpamAction', 'PhishSpamAction', 'HighConfidencePhishAction', 'HighConfidencePhishQuarantineTag', 'BulkThreshold', 'MarkAsSpamBulkMail', 'QuarantineRetentionPeriod', 'InlineSafetyTipsEnabled', 'PhishZapEnabled', 'SpamZapEnabled', 'AllowedSenders', 'AllowedSenderDomains') + $asf
+        if ($presetCovers -ne $true -and $cfAll.Count -gt 0 -and @($cfAll | Where-Object { [string](& $v $_ 'SpamAction') }).Count -eq 0) { $notEvaluated['EM-034'] = "exo-04-eop-content-filter.json does not say what each policy does with spam. $again" }
+        elseif ($presetCovers -ne $true -and (-not (& $typed $cfAll) -or -not (& $carry $cfAll 'IsDefault'))) { $notEvaluated['EM-034'] = "Which anti-spam policies are the default, a custom or a preset one is not known: a policy does not say what kind it is. $again" }
+        elseif ($presetCovers -ne $true -and @($spam | Where-Object { (Get-PostureFlag $_ 'IsDefault') -eq $true }).Count -eq 0) { $notEvaluated['EM-034'] = "exo-04-eop-content-filter.json does not list the default anti-spam policy, which every organisation has. $again" }
+        elseif (-not (& $carry $spam $need) -or @($spam | Where-Object { $p = $_; @('SpamAction', 'BulkSpamAction', 'HighConfidenceSpamAction', 'PhishSpamAction', 'HighConfidencePhishAction', 'HighConfidencePhishQuarantineTag', 'MarkAsSpamBulkMail' | Where-Object { -not [string](& $v $p $_) }).Count -gt 0 }).Count -gt 0) { $notEvaluated['EM-034'] = "An anti-spam policy in exo-04-eop-content-filter.json does not carry every setting this check reads. $again" }
         else {
-            $spam = @($(if ($facts.presetEopAllUsers) { @() } else { @(& $rows $cf | Where-Object { -not (& $isPreset $_) }) }))
-            $asf = 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail'
-            if ($spam.Count -gt 0 -and @($spam | Where-Object { [string](& $v $_ 'SpamAction') }).Count -eq 0) { $notEvaluated['EM-034'] = "exo-04-eop-content-filter.json does not say what each policy does with spam. $again" }
-            elseif ($null -eq $facts.presetEopAllUsers -or (-not $facts.presetEopAllUsers -and -not (& $typed (& $rows $cf)))) { $notEvaluated['EM-034'] = "Which anti-spam policies apply is not known: a preset rule or a policy does not say whom it covers or what kind it is. $again" }
-            elseif (-not (& $carry $spam (@('SpamAction', 'BulkSpamAction', 'HighConfidenceSpamAction', 'PhishSpamAction', 'BulkThreshold', 'MarkAsSpamBulkMail', 'QuarantineRetentionPeriod', 'InlineSafetyTipsEnabled') + $asf))) { $notEvaluated['EM-034'] = "An anti-spam policy in exo-04-eop-content-filter.json does not carry every setting this check reads. $again" }
-            else {
-                $maxBulk = [int]$(if ($t.ContainsKey('maxBulkThreshold')) { $t.maxBulkThreshold } else { 6 })
-                $wanted = @(
-                    @{ setting = 'SpamAction'; what = 'spam'; ok = @('MoveToJmf', 'Quarantine') }, @{ setting = 'BulkSpamAction'; what = 'bulk mail'; ok = @('MoveToJmf', 'Quarantine') },
-                    @{ setting = 'HighConfidenceSpamAction'; what = 'high-confidence spam'; ok = @('Quarantine') }, @{ setting = 'PhishSpamAction'; what = 'phishing'; ok = @('Quarantine') }
-                )
-                $spamGaps = foreach ($p in $spam) {
-                    $issues = [System.Collections.Generic.List[string]]::new()
-                    $bulk = & $v $p 'BulkThreshold'
-                    if ($null -ne $bulk -and [int]$bulk -gt $maxBulk) { $issues.Add("bulk threshold $bulk (limit $maxBulk)") }
-                    $markBulk = [string](& $v $p 'MarkAsSpamBulkMail')
-                    if ($markBulk -and $markBulk -ne 'On') { $issues.Add('bulk mail is not marked as spam') }
-                    foreach ($w in $wanted) { $act = [string](& $v $p $w.setting); if ($act -and $act -notin $w.ok) { $issues.Add("$($w.what): $act") } }
-                    $keep = & $v $p 'QuarantineRetentionPeriod'
-                    if ($null -ne $keep -and [int]$keep -lt 30) { $issues.Add("quarantine kept $keep days") }
-                    if ((& $v $p 'InlineSafetyTipsEnabled') -eq $false) { $issues.Add('safety tips off') }
-                    $asfOn = @($asf | Where-Object { [string](& $v $p $_) -eq 'On' })
-                    if ($asfOn.Count -gt 0) { $issues.Add("$($asfOn.Count) advanced spam filter option(s) on") }
-                    if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
-                }
-                $facts.antiSpamPoliciesJudged = $spam.Count
-                $facts.antiSpamSettingGaps = @($spamGaps).Count
-                $affected.antiSpamSettingGaps = @($spamGaps)
+            $maxBulk = [int]$(if ($t.ContainsKey('maxBulkThreshold')) { $t.maxBulkThreshold } else { 6 })
+            $wanted = @(
+                @{ setting = 'SpamAction'; what = 'spam'; ok = @('MoveToJmf', 'Quarantine') }, @{ setting = 'BulkSpamAction'; what = 'bulk mail'; ok = @('MoveToJmf', 'Quarantine') },
+                @{ setting = 'HighConfidenceSpamAction'; what = 'high-confidence spam'; ok = @('Quarantine') }, @{ setting = 'PhishSpamAction'; what = 'phishing'; ok = @('Quarantine') }, @{ setting = 'HighConfidencePhishAction'; what = 'high-confidence phishing'; ok = @('Quarantine') }
+            )
+            $spamGaps = foreach ($p in $spam) {
+                $issues = [System.Collections.Generic.List[string]]::new()
+                $bulk = & $v $p 'BulkThreshold'
+                if ($null -ne $bulk -and [int]$bulk -gt $maxBulk) { $issues.Add("bulk threshold $bulk (limit $maxBulk)") }
+                $markBulk = [string](& $v $p 'MarkAsSpamBulkMail')
+                if ($markBulk -and $markBulk -ne 'On') { $issues.Add('bulk mail is not marked as spam') }
+                foreach ($w in $wanted) { $act = [string](& $v $p $w.setting); if ($act -and $act -notin $w.ok) { $issues.Add("$($w.what): $act") } }
+                $keep = & $v $p 'QuarantineRetentionPeriod'
+                if ($null -ne $keep -and [int]$keep -lt 30) { $issues.Add("quarantine kept $keep days") }
+                $phishTag = [string](& $v $p 'HighConfidencePhishQuarantineTag')
+                if ((& $adminOnly $phishTag) -eq $false) { $issues.Add("high-confidence phishing held under $phishTag") }
+                if ((& $v $p 'PhishZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for phishing') }
+                if ((& $v $p 'SpamZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for spam') }
+                $allowedHere = @(& $v $p 'AllowedSenders' | Where-Object { $_ }).Count; $allowedDomainsHere = @(& $v $p 'AllowedSenderDomains' | Where-Object { $_ }).Count
+                if ($allowedHere -gt 0) { $issues.Add("$allowedHere allowed sender(s)") }
+                if ($allowedDomainsHere -gt 0) { $issues.Add("$allowedDomainsHere allowed sender domain(s)") }
+                if ((& $v $p 'InlineSafetyTipsEnabled') -ne $true) { $issues.Add('safety tips off') }
+                $asfOn = @($asf | Where-Object { [string](& $v $p $_) -eq 'On' })
+                if ($asfOn.Count -gt 0) { $issues.Add("$($asfOn.Count) advanced spam filter option(s) on") }
+                if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
             }
+            $tagUnknown = @($spam | Where-Object { $null -eq (& $adminOnly ([string](& $v $_ 'HighConfidencePhishQuarantineTag'))) }).Count -gt 0
+            $facts.antiSpamPoliciesJudged = $spam.Count
+            $facts.antiSpamSettingGaps = & $either ($null -ne $presetCovers -and (@($spamGaps).Count -gt 0 -or -not $tagUnknown)) @($spamGaps).Count
+            if ($null -eq $facts.antiSpamSettingGaps) {
+                $notEvaluated['EM-034'] = $(if ($null -eq $presetRules) { "exo-04-preset-rules-eop.json was not collected, so whether another anti-spam policy applies to anyone is not known. $again" }
+                    elseif ($null -eq $presetCovers) { "Whether a preset covers everyone, so that no other anti-spam policy applies to anyone, is not known: a preset rule, or the accepted domains, do not say. $again" }
+                    else { "What the quarantine policy that holds high-confidence phishing allows is not known: exo-05-quarantine-policies.json does not say. $again" })
+            }
+            $affected.antiSpamSettingGaps = @($spamGaps)
         }
         $allowedSenders = @(& $rows $cf | ForEach-Object {
                 $policy = $_
@@ -975,22 +1033,32 @@ function Get-PostureEmailFact {
         }
     }
 
-    # EM-037: Safe Attachments that holds back what it cannot clear, and Safe Documents with no way past the warning.
-    # As with Safe Links, the built-in protection policy is judged only when it is the one policy there is.
+    # EM-037: Safe Attachments that blocks what it cannot clear and holds it for an administrator, and
+    # Safe Documents with no way past the warning. The built-in protection policy is judged beside the others: it covers
+    # everyone they do not. Microsoft's page (2026-08-10) has Block and AdminOnlyAccessPolicy in every column; a
+    # custom quarantine policy that lets people do nothing is its equal. Zero Trust 41031 asks for the name, so it fails
+    # that and is not filed here.
+    # A policy that is off holds nothing, so what its quarantine policy is does not matter.
+    $saBlank = @(& $rows $sa | Where-Object { (& $v $_ 'Enable') -eq $true -and -not [string](& $v $_ 'QuarantineTag') }).Count -gt 0
     if ($null -eq $sa) { & $missing @('EM-037') 'exo-05-mdo-safeattachments' }
     elseif ($null -eq $g) { & $missing @('EM-037') 'exo-05-mdo-global' }
     elseif (@(& $rows $sa).Count -eq 0) { $notEvaluated['EM-037'] = 'There is no Safe Attachments policy to judge. EM-005 comes first.' }
-    elseif (-not (& $carry (& $rows $sa) 'Enable', 'Action', 'IsBuiltInProtection') -or (@(& $rows $g).Count -gt 0 -and -not (& $carry @(& $rows $g | Select-Object -First 1) 'EnableSafeDocs', 'AllowSafeDocsOpen'))) { $notEvaluated['EM-037'] = "A Safe Attachments policy, or the global settings, does not carry every setting this check reads. $again" }
+    elseif ($saBlank -or -not (& $carry (& $rows $sa) 'Enable', 'Action', 'IsBuiltInProtection') -or (@(& $rows $g).Count -gt 0 -and -not (& $carry @(& $rows $g | Select-Object -First 1) 'EnableSafeDocs', 'AllowSafeDocsOpen'))) { $notEvaluated['EM-037'] = "A Safe Attachments policy, or the global settings, does not carry every setting this check reads. $again" }
     else {
-        $saAll = @(& $rows $sa); $saOwn = @($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -ne $true })
+        $saAll = @(& $rows $sa)
         $saGaps = [System.Collections.Generic.List[object]]::new()
-        foreach ($p in @($(if ($saOwn.Count -gt 0) { $saOwn } else { $saAll }))) {
-            if ((& $v $p 'Enable') -ne $true) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = 'the policy is off' }) }
-            elseif ([string](& $v $p 'Action') -notin @('Block', 'DynamicDelivery')) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = "an attachment it cannot clear: $([string](& $v $p 'Action'))" }) }
+        if (@($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -eq $true }).Count -eq 0) { $saGaps.Add([ordered]@{ name = 'Built-in protection'; detail = 'the built-in protection policy, which covers everyone no other policy does, is not there' }) }
+        foreach ($p in $saAll) {
+            if ((& $v $p 'Enable') -ne $true) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = 'the policy is off' }); continue }
+            $tag = [string](& $v $p 'QuarantineTag')
+            $issues = @($(if ([string](& $v $p 'Action') -ne 'Block') { "an attachment it cannot clear: $([string](& $v $p 'Action'))" }), $(if ((& $adminOnly $tag) -eq $false) { "held under $tag, which lets people act on what it holds" }) | Where-Object { $_ })
+            if ($issues.Count -gt 0) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') }) }
         }
         $global = @(& $rows $g | Select-Object -First 1)
         if ($global.Count -gt 0 -and (& $v $global[0] 'EnableSafeDocs') -eq $true -and (& $v $global[0] 'AllowSafeDocsOpen') -eq $true) { $saGaps.Add([ordered]@{ name = 'Safe Documents'; detail = 'people can leave Protected View for a file Safe Documents flagged' }) }
-        $facts.safeAttachmentGaps = $saGaps.Count
+        $saTagUnknown = @($saAll | Where-Object { (& $v $_ 'Enable') -eq $true -and $null -eq (& $adminOnly ([string](& $v $_ 'QuarantineTag'))) }).Count -gt 0
+        $facts.safeAttachmentGaps = & $either ($saGaps.Count -gt 0 -or -not $saTagUnknown) $saGaps.Count
+        if ($null -eq $facts.safeAttachmentGaps) { $notEvaluated['EM-037'] = "What the quarantine policy of a Safe Attachments policy allows is not known: exo-05-quarantine-policies.json was not collected or does not say. $again" }
         $affected.safeAttachmentGaps = $saGaps.ToArray()
     }
 
@@ -1002,6 +1070,31 @@ function Get-PostureEmailFact {
         # SetHeaderName is empty on a rule that sets no header.
         $facts.safeScanBypassRules = & $either (& $carry (& $rows $tr) 'State' -Present 'SetHeaderName') $skips.Count
         $affected.safeScanBypassRules = @($skips | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "sets $([string](& $v $_ 'SetHeaderName'))" } })
+    }
+
+    # EM-049 (Zero Trust 41114): the four parts of Teams protection. A part that is off is a finding; with none off, a
+    # part that does not say leaves no answer. Every Safe Links policy is judged, one whose rule is off included, as the
+    # rules are not collected: stricter than Microsoft's test. It reads a tenant with no Teams protection policy, with more
+    # than one, or with no built-in Safe Links policy as one to look at, so each is no answer here.
+    $teamsZap = & $load 'exo-05-teams-protection'; $reporting = & $load 'exo-13-report-submission'
+    if ($null -eq $g) { & $missing @('EM-049') 'exo-05-mdo-global' }
+    elseif ($null -eq $sl) { & $missing @('EM-049') 'exo-05-mdo-safelinks' }
+    elseif ($null -eq $teamsZap) { & $missing @('EM-049') 'exo-05-teams-protection' }
+    elseif ($null -eq $reporting) { & $missing @('EM-049') 'exo-13-report-submission' }
+    else {
+        $one = { param($Rows, [string] $Name) if (@($Rows).Count -eq 1) { Get-PostureFlag @($Rows)[0] $Name } else { $null } }
+        $slRowsAll = @(& $rows $sl); $zapRows = @(& $rows $teamsZap); $gRows = @(& $rows $g | Select-Object -First 1)
+        $parts = @(
+            @{ name = 'Safe Attachments for SharePoint, OneDrive and Teams'; on = (& $one $gRows 'EnableATPForSPOTeamsODB'); detail = 'off in the global settings' }
+            @{ name = $(if ($zapRows.Count -eq 1) { & $nameOf $zapRows[0] } else { 'Teams protection policy' }); on = (& $one $zapRows 'ZapEnabled'); detail = 'zero-hour auto purge is off for Teams messages' }
+            foreach ($p in $slRowsAll) { @{ name = (& $nameOf $p); on = (Get-PostureFlag $p 'EnableSafeLinksForTeams'); detail = 'Safe Links is off for Teams in this policy' } }
+            @{ name = 'User reported settings'; on = (& $one @(& $rows $reporting) 'ReportChatMessageEnabled'); detail = 'what people report in Teams is not sent to Microsoft' }
+        )
+        $teamsOff = @($parts | Where-Object { $_.on -eq $false })
+        $teamsKnown = @($parts | Where-Object { $null -eq $_.on }).Count -eq 0 -and (& $carry $slRowsAll 'IsBuiltInProtection') -and @($slRowsAll | Where-Object { (Get-PostureFlag $_ 'IsBuiltInProtection') -eq $true }).Count -gt 0
+        $facts.teamsProtectionGaps = & $either ($teamsOff.Count -gt 0 -or $teamsKnown) $teamsOff.Count
+        if ($null -eq $facts.teamsProtectionGaps) { $notEvaluated['EM-049'] = "Whether every part of Teams protection is on is not known: the Safe Links policies, the Teams protection policy, the global settings or the user reported settings do not say. $again" }
+        $affected.teamsProtectionGaps = @($teamsOff | ForEach-Object { [ordered]@{ name = $_.name; detail = $_.detail } })
     }
 
     # EM-047 (Maester MT.1041): the roles that let people install Outlook add-ins, on the policy named Default Role

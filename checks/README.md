@@ -111,6 +111,10 @@ documentation, is listed here.
   on a listener or a path rule under those alone (verify). AZ-037: whether a category group other than allLogs holds
   the logs asked for (verify). AZ-046: that Sentinel lists a deleted
   watchlist (verify).
+- AZ-027, AZ-059: the solutions' names as Sentinel lists them (verify). AZ-027: that the Defender portal installs the
+  Microsoft Defender XDR solution by itself on every workspace it takes over (verify). AZ-057: that a workspace without Sentinel
+  answers 404 to its onboarding state (verify). AZ-058: the categories' names, RiskyAgents and AgentRiskEvents, in a
+  diagnostic setting (verify).
 - CA-010: that Microsoft's Apple deployment guide sets Apple devices up in a policy of their own (verify).
 - CL-010: that Get-CsExternalAccessPolicy returns CommunicationWithExternalOrgs on every policy, Microsoft's own named
   ones included (verify on a live run).
@@ -125,7 +129,18 @@ documentation, is listed here.
   default policy be removed; and that a policy with the notice on carries it from an older configuration (verify).
 - EP-037, EP-038: that Graph honours `$select` on security/alerts_v2, sends assignedTo and classification as null rather
   than leaving them out, and answers a tenant without Defender for Endpoint (verify on a live run).
+- EP-052: what Defender for Identity records in remediationStatus when an account is contained by hand, and that v1.0
+  sends evidence with `$select` (verify on a tenant with Defender for Identity).
+- EP-054: that v1.0 honours `$select` and `$filter` inside `$expand=alerts` (verify).
+- EP-055: that IsExcluded and IsTransient are filled for a discovered device, and as what (verify).
+- EP-056, EP-057: the exposure graph queries, and which devices beside workstations and servers they name, such as a
+  domain controller (verify on a tenant with Defender for Endpoint P2).
 - GV-011: the connector names (verify).
+- GV-018: that Synchronization.Read.All and Global Reader read the provisioning jobs, what Graph answers for an application
+  that never had one, and that an unscoped mapping carries scope as null rather than leaving it out (verify).
+- GV-022: the first thing to look at on a live run. Whether Graph answers a reader without the role to read sponsors
+  with no sponsors instead of a refusal: every guest without one cannot be told from that (verify). And that it expands
+  sponsors on a list of users, with $top=999 (verify).
 - HY-035: that an account named ADToAADSyncServiceAccount is Entra cloud sync's, and who holds the second of the two
   directory synchronization roles (verify).
 - HY-036: that Global Reader reads the sensors, and what Graph lists for a sensor of version 3 (verify on a tenant with
@@ -134,6 +149,9 @@ documentation, is listed here.
   alert is 1 to 365 days (verify).
 - ID-071: whether a service principal that holds a role only through a group should count (verify).
 - ID-073: that a log category for AD FS sends nothing in a tenant without it (verify).
+- ID-045: where the certificate that verifies signed SAML requests is kept,
+  since a Verify key on a service principal counts as a credential, and whether a managed identity's own certificate is
+  among its keys (verify).
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).

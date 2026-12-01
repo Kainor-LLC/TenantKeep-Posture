@@ -114,7 +114,9 @@ function Get-AzureFixtureQuery {
         "microsoft\.authorization/locks'" { @(); break }
         "microsoft\.dataprotection/backupvaults'" { & $o @{ name = 'rsv1'; type = 'microsoft.recoveryservices/vaults'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; softDelete = 'AlwaysON'; immutability = 'Disabled' }; break }
         "microsoft\.network/networksecuritygroups'" { & $o @{ nsg = 'nsg-web'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-rdp'; port = '3389'; ports = '[]' }; & $o @{ nsg = 'nsg-web'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-https'; port = '443'; ports = '[]' }; & $o @{ nsg = 'nsg-app'; subscriptionId = 'sub-1'; resourceGroup = 'rg1'; rule = 'allow-range'; port = ''; ports = '["20-25","8080"]' }; break }
-        "microsoft\.operationsmanagement/solutions'" { & $o @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec'; subscriptionId = 'sub-1' }; break }
+        "microsoft\.operationsmanagement/solutions'" { if ($env:TKP_AZ_NO_SENTINEL) { return }; & $o @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec'; subscriptionId = 'sub-1' }; break }
+        # The Log Analytics workspaces, one of them made by Defender for Cloud.
+        "microsoft\.operationalinsights/workspaces'" { & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-sec' }; & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-app' }; & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law-closed' }; & $o @{ id = '/subscriptions/sub-1/resourceGroups/DefaultResourceGroup-EUS/providers/Microsoft.OperationalInsights/workspaces/DefaultWorkspace-sub-1-EUS' }; break }
         # Microsoft Sentinel configuration: one workbook and one data collection rule for the workspace, and the
         # playbook an automation rule runs is a Logic App that is turned off.
         "microsoft\.insights/workbooks'" { & $o @{ source = '/subscriptions/sub-1/resourcegroups/rg1/providers/microsoft.operationalinsights/workspaces/law-sec' }; break }
@@ -167,6 +169,12 @@ function Get-AzureFixtureRequest {
             'refused' { if ($onSentinel) { & $refuse 403 'AuthorizationFailed' } else { return @() } }
         }
     }
+    # Whether Sentinel is on: yes on law-sec, no (404) on law-app, refused on law-closed.
+    if ($Path -match '/providers/Microsoft\.SecurityInsights/onboardingStates/default') {
+        if ($Path -match '/law-sec/') { return @{ name = 'default'; properties = @{ customerManagedKey = $false } } }
+        if ($Path -match '/law-closed/') { & $refuse 403 'AuthorizationFailed' }
+        & $refuse 404 'NotFound'
+    }
     switch -Regex ($Path) {
         # Diagnostic settings of the network resources: the firewall sends logs to a workspace, the gateway has no
         # setting, Front Door has one with every category off, one protected address sends to storage and the other refuses.
@@ -183,7 +191,7 @@ function Get-AzureFixtureRequest {
         '/providers/Microsoft\.SecurityInsights/bookmarks' { @(); break }
         '/providers/Microsoft\.SecurityInsights/contentPackages' { @{ properties = @{ displayName = 'Microsoft Entra ID' } }, @{ properties = @{ displayName = 'Microsoft Defender XDR' } }; break }
         '/workspaces/law-sec/savedSearches' { @{ properties = @{ category = 'Hunting Queries' } }, @{ properties = @{ category = 'General Exploration' } }; break }
-        '/workspaces/law-sec/tables' { @{ name = 'SigninLogs'; properties = @{ plan = 'Analytics'; retentionInDays = 90; totalRetentionInDays = 365 } }, @{ name = 'AuditLogs'; properties = @{ plan = 'Basic'; retentionInDays = 30; totalRetentionInDays = 90 } }, @{ name = 'Heartbeat'; properties = @{ plan = 'Analytics'; retentionInDays = 30; totalRetentionInDays = 30 } }; break }
+        '/workspaces/law-sec/tables' { @{ name = 'SigninLogs'; properties = @{ plan = 'Analytics'; retentionInDays = 90; totalRetentionInDays = 365 } }, @{ name = 'AuditLogs'; properties = @{ plan = 'Basic'; retentionInDays = 30; totalRetentionInDays = 90 } }, @{ name = 'NetworkAccessTraffic'; properties = @{ plan = 'Analytics'; retentionInDays = 30; totalRetentionInDays = 30 } }, @{ name = 'Heartbeat'; properties = @{ plan = 'Analytics'; retentionInDays = 30; totalRetentionInDays = 30 } }; break }
         '/workspaces/law-sec\?api-version' { @{ properties = @{ retentionInDays = 90 } }; break }
         'azureFirewalls/fw1/providers/Microsoft\.Insights/diagnosticSettings' { @{ name = 'to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ categoryGroup = 'allLogs'; enabled = $true }) } }; break }
         'applicationGateways/agw1/providers/Microsoft\.Insights/diagnosticSettings' { @(); break }

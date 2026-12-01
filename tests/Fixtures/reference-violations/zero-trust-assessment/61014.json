@@ -1,0 +1,14 @@
+{
+  "item": "61014",
+  "breaks": "An agent identity with an owner is turned off and still in the directory.",
+  "edits": [
+    {
+      "file": "evidence/10-agent-identities.json",
+      "path": [
+        0,
+        "AccountEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

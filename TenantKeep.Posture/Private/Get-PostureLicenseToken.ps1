@@ -67,6 +67,36 @@ function Get-PostureOwnedFeature {
     return @($data.features.Keys | Where-Object { $have.Contains($_) })
 }
 
+function Test-PostureServicePlanHeld {
+    <#
+    .SYNOPSIS
+        Whether an enabled subscription includes one of the named service plans and Microsoft has set it up: true, false,
+        or null when a subscription that does not say its state, its plans or a plan's state could be the one.
+    .PARAMETER Sku
+        The rows of 01-subscribed-skus.json. With none, or null, the answer is null: every tenant has a subscription.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()] [AllowNull()] [AllowEmptyCollection()] [object[]] $Sku, [Parameter(Mandatory)] [string[]] $Plan)
+
+    $ErrorActionPreference = 'Stop'
+    $skuRows = @($Sku | Where-Object { $_ })
+    $unsure = $skuRows.Count -eq 0
+    foreach ($s in $skuRows) {
+        $state = [string](Get-PostureValue $s 'capabilityStatus')
+        if ($state -and $state -ne 'Enabled') { continue }
+        if (-not (Test-PostureValuePresent $s 'servicePlans')) { $unsure = $true; continue }
+        foreach ($p in @(@(Get-PostureValue $s 'servicePlans') | Where-Object { $_ })) {
+            $name = [string](Get-PostureValue $p 'servicePlanName'); $setUp = [string](Get-PostureValue $p 'provisioningStatus')
+            if ($name -and $name -notin $Plan) { continue }
+            if ($name -and $state -and $setUp -eq 'Success') { return $true }
+            if (-not $name -or -not $state -or -not $setUp) { $unsure = $true }
+        }
+    }
+    if ($unsure) { return $null }
+    return $false
+}
+
 function Get-PostureLicenseToken {
     <#
     .SYNOPSIS

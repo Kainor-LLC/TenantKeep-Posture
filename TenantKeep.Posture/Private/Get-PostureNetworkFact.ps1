@@ -491,7 +491,7 @@ function Get-PostureNetworkFact {
     if ($null -eq $diag) { $notEvaluated['NET-024'] = "az-09-entra-diagnostic-settings.json was not collected (the Azure collector reads the Entra diagnostic settings; $(Get-PostureResumeCommand -Collector Azure))." }
     else {
         $sent = @(@($diag | Where-Object { $_ -and ((& $v $_ 'WorkspaceId') -or (& $v $_ 'EventHub')) }) | ForEach-Object { @(& $v $_ 'Categories') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique)
-        $wanted = @('NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs')
+        $wanted = @('NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'NetworkAccessConnectionEvents', 'NetworkAccessGenerativeAIInsights', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs')
         $lost = @($wanted | Where-Object { $_ -notin $sent })
         $facts.networkLogCategoriesMissing = $lost.Count
         $affected.networkLogCategoriesMissing = @($lost | ForEach-Object { [ordered]@{ name = $_; detail = 'not sent to a workspace or an event hub' } })

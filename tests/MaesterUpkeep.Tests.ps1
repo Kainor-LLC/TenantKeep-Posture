@@ -63,7 +63,7 @@ Describe 'A sound tenant, and one whose file was not collected' {
         @{ Id = 'GV-015'; File = 'gov-02-catalog-resources'; Good = $null }, @{ Id = 'GV-015'; File = 'gov-02-package-approvers'; Good = $null }, @{ Id = 'GV-016'; File = 'gov-02-package-approvers'; Good = $null }
         @{ Id = 'GV-017'; File = 'gov-02-catalog-resources'; Good = $null }, @{ Id = 'NET-026'; File = 'gsa-01-forwarding-profiles'; Good = $null }, @{ Id = 'NET-027'; File = 'gsa-07-private-apps'; Good = $null }
         @{ Id = 'EP-041'; File = 'def-09-exposed-devices'; Good = $null }, @{ Id = 'EP-042'; File = 'def-10-critical-credentials'; Good = $null }, @{ Id = 'EP-043'; File = 'def-08-critical-asset-approvals'; Good = @{ Rows = @() } }
-        @{ Id = 'ID-081'; File = '04-pim-alerts'; Good = $null }, @{ Id = 'ID-082'; File = 'def-11-linked-accounts'; Good = $null }
+        @{ Id = 'ID-081'; File = '04-pim-alerts'; Good = $null }, @{ Id = 'ID-084'; File = '04-pim-alert-stale'; Good = $null }, @{ Id = 'ID-085'; File = '04-pim-alert-outside'; Good = $null }, @{ Id = 'ID-083'; File = '04-pim-role-policies'; Good = $null }, @{ Id = 'ID-082'; File = 'def-11-linked-accounts'; Good = $null }
     ) {
         $r = & $script:Judge $Id $(if ($Good) { @{ $File = $Good } } else { @{} })
         $r.status | Should -Be 'pass' -Because $r.reason
@@ -158,22 +158,56 @@ Describe 'Exposure management (EP-041 to EP-043), linked accounts (ID-082) and t
         (& $script:Judge $Id @{ $File = @{ Other = 1 } }).status | Should -Be 'notEvaluated'
     }
 
-    It 'ID-081 <What>' -ForEach @(
-        @{ What = 'fails when the active alert names someone'; Alert = @{ IsActive = $true; IsEnabled = $true; Incidents = @(@{ AssigneeUserPrincipalName = 'a@contoso.example'; Role = 'Reports Reader' }) }; Status = 'fail' }
-        @{ What = 'passes an alert that is on and not active'; Alert = @{ IsActive = $false; IsEnabled = $true; Incidents = @() }; Status = 'pass' }
-        @{ What = 'has no answer from an alert that is off'; Alert = @{ IsActive = $false; IsEnabled = $false; Incidents = @() }; Status = 'notEvaluated' }
-        @{ What = 'has no answer when whether it is on is not there'; Alert = @{ IsActive = $false; Incidents = @() }; Status = 'notEvaluated' }
-        @{ What = 'has no answer when whether it is active is not there'; Alert = @{ IsEnabled = $true; Incidents = @() }; Status = 'notEvaluated' }
-        @{ What = 'has no answer when whom an active alert names is not there'; Alert = @{ IsActive = $true; IsEnabled = $true }; Status = 'notEvaluated' }
+    It '<Id> <What>' -ForEach @(
+        foreach ($a in @{ Id = 'ID-081'; File = '04-pim-alerts' }, @{ Id = 'ID-084'; File = '04-pim-alert-stale' }, @{ Id = 'ID-085'; File = '04-pim-alert-outside' }) {
+            $scan = '2026-11-14T00:00:00Z'
+            @{ Id = $a.Id; File = $a.File; What = 'fails when the active alert names someone, whatever the role'; Alert = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = $scan; Incidents = @(@{ AssigneeUserPrincipalName = 'a@contoso.example'; Role = 'Reports Reader' }) }; Status = 'fail' }
+            @{ Id = $a.Id; File = $a.File; What = 'passes an alert that is on, has run and is not active'; Alert = @{ IsActive = $false; IsEnabled = $true; LastScannedDateTime = $scan; Incidents = @() }; Status = 'pass' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer from an alert that is off'; Alert = @{ IsActive = $false; IsEnabled = $false; LastScannedDateTime = $scan; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer when whether it is on is not there'; Alert = @{ IsActive = $false; LastScannedDateTime = $scan; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer when whether it is active is not there'; Alert = @{ IsEnabled = $true; LastScannedDateTime = $scan; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer when whom an active alert names is not there'; Alert = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = $scan }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer from an active alert that names nobody'; Alert = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = $scan; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer from an alert that never ran'; Alert = @{ IsActive = $false; IsEnabled = $true; LastScannedDateTime = $null; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer from an alert whose last run is the year 1'; Alert = @{ IsActive = $false; IsEnabled = $true; LastScannedDateTime = '0001-01-01T00:00:00Z'; Incidents = @() }; Status = 'notEvaluated' }
+            @{ Id = $a.Id; File = $a.File; What = 'has no answer when when it last ran is not there'; Alert = @{ IsActive = $false; IsEnabled = $true; Incidents = @() }; Status = 'notEvaluated' }
+        }
     ) {
-        $r = & $script:Judge 'ID-081' @{ '04-pim-alerts' = $Alert }
+        $r = & $script:Judge $Id @{ $File = $Alert }
         $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It 'ID-085 counts a break-glass account the alert names, and says why' {
+        $bg = @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Path 'client' 'profile.json') | ConvertFrom-Json -AsHashtable)['breakGlass'])[0]
+        $upn = $(if ($bg -is [string]) { $bg } else { [string]$bg['upn'] })
+        $r = & $script:Judge 'ID-085' @{ '04-pim-alert-outside' = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = '2026-11-14T00:00:00Z'; Incidents = @(@{ AssigneeUserPrincipalName = $upn; Role = 'Global Administrator' }) } }
+        $r.status | Should -Be 'fail'
+        $r.affected[0].detail | Should -Match 'break-glass account, whose permanent assignment'
+    }
+
+    It 'ID-084 judges a break-glass account by its last sign-in, tested at least every 90 days (<Case>)' -ForEach @(
+        @{ Case = 'tested 60 days ago'; Days = 60; Other = $false; Status = 'pass' }
+        @{ Case = 'last tested 120 days ago'; Days = 120; Other = $false; Status = 'fail' }
+        @{ Case = 'no date'; Days = $null; Other = $false; Status = 'notEvaluated' }
+        @{ Case = 'the year 1'; Days = 'year1'; Other = $false; Status = 'notEvaluated' }
+        @{ Case = 'no date, and another account is stale'; Days = $null; Other = $true; Status = 'fail' }
+    ) {
+        $bg = @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Path 'client' 'profile.json') | ConvertFrom-Json -AsHashtable)['breakGlass'])[0]
+        $upn = $(if ($bg -is [string]) { $bg } else { [string]$bg['upn'] })
+        $incident = @{ AssigneeUserPrincipalName = $upn; Role = 'Global Administrator' }
+        if ($null -ne $Days) { $incident.LastSignInDateTime = $(if ($Days -eq 'year1') { '0001-01-01T00:00:00Z' } else { [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }) }
+        $named = @($incident) + @(if ($Other) { @{ AssigneeUserPrincipalName = 'old@contoso.example'; Role = 'User Administrator'; LastSignInDateTime = '2026-01-01T00:00:00Z' } })
+        $r = & $script:Judge 'ID-084' @{ '04-pim-alert-stale' = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = '2026-11-14T00:00:00Z'; Window = 'P30D'; Incidents = $named } }
+        $r.status | Should -Be $Status -Because $r.reason
+        if ($Other) { @($r.affected.name) | Should -Be @('old@contoso.example: User Administrator'); $r.reason | Should -Match 'break-glass' }
+        elseif ($Status -eq 'pass') { $r.reason | Should -Match '1 break-glass account.*left out.*30 days' -Because 'the result says what it left out, and the alert''s window' }
+        elseif ($Status -eq 'fail') { $r.affected[0].detail | Should -Match 'break-glass account.*at least every 90 days' }
     }
 
     It 'ID-081 counts a break-glass account the alert names, and says it should hold its role permanently' {
         $bg = @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Path 'client' 'profile.json') | ConvertFrom-Json -AsHashtable)['breakGlass'])[0]
         $upn = $(if ($bg -is [string]) { $bg } else { [string]$bg['upn'] })
-        $r = & $script:Judge 'ID-081' @{ '04-pim-alerts' = @{ IsActive = $true; IsEnabled = $true; Incidents = @(@{ AssigneeUserPrincipalName = $upn; Role = 'Global Administrator' }) } }
+        $r = & $script:Judge 'ID-081' @{ '04-pim-alerts' = @{ IsActive = $true; IsEnabled = $true; LastScannedDateTime = '2026-11-14T00:00:00Z'; Incidents = @(@{ AssigneeUserPrincipalName = $upn; Role = 'Global Administrator' }) } }
         $r.status | Should -Be 'fail'
         $r.affected[0].detail | Should -Match 'break-glass account, which should hold its role permanently'
     }
@@ -266,6 +300,33 @@ Describe 'What the collectors write' {
         $alert = & $script:Read '04-pim-alerts'
         @($alert.IsActive, $alert.IsEnabled) | Should -Be @($true, $true)
         @($alert.Incidents | ForEach-Object { "$($_.AssigneeUserPrincipalName)/$($_.Role)" }) | Should -Be @('admin3@contoso.example/Security Administrator')
+    }
+
+    It 'writes each of the other two PIM alerts in a file of its own, with its date' {
+        $stale = & $script:Read '04-pim-alert-stale'
+        "$($stale.Alert)/$($stale.IsActive)/$($stale.IsEnabled)" | Should -Be 'StaleSignInAlert/True/True'
+        ([datetime]$stale.Incidents[0].LastSignInDateTime).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2026-02-03'
+        $stale.Window | Should -Be 'P30D' -Because 'the number of days the tenant set'
+        $outside = & $script:Read '04-pim-alert-outside'
+        $outside.Alert | Should -Be 'RolesAssignedOutsidePimAlert'
+        ([datetime]$outside.Incidents[0].AssignmentCreatedDateTime).ToUniversalTime().ToString('yyyy-MM-dd') | Should -Be '2026-01-05'
+        foreach ($f in '04-pim-alert-stale', '04-pim-alert-outside') { @((& $script:ReadHard $f).Incidents).Count | Should -Be 0 -Because 'an alert that is not active names nobody' }
+        @($script:Hard.Errors | Where-Object { $_ -match '^PIM (stale|outside)' }).Count | Should -Be 0
+    }
+
+    It 'writes no file and fails its own step for each alert whose incidents are refused, and its check has no answer' {
+        $env:TKP_TEST_PIMALERT = 'refused'
+        try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'alert-refused') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
+        finally { Remove-Item Env:TKP_TEST_PIMALERT }
+        foreach ($f in '04-pim-alert-stale', '04-pim-alert-outside') { Join-Path $r.Folder "$f.json" | Should -Not -Exist }
+        foreach ($step in 'PIM stale account alert', 'PIM outside assignment alert') { @($r.Errors | Where-Object { $_ -like "$step ::*" }).Count | Should -Be 1 }
+        @($r.Errors | Where-Object { $_ -like 'PIM alerts ::*' }).Count | Should -Be 0 -Because 'each alert is a step of its own'
+        Join-Path $r.Folder '04-pim-alerts.json' | Should -Exist
+        $pf = Join-Path $script:Root 'alert-refused-profile.json'
+        '{ "version": 1, "identityModel": "cloud-only", "licenses": ["P1", "P2"] }' | Set-Content -LiteralPath $pf
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain identity -ProfilePath $pf -OutputPath (Join-Path $script:Root 'alert-refused-out') -PassThru).results) { $by[$x.id] = $x }
+        foreach ($id in 'ID-084', 'ID-085') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match '04-pim-alert-' }
+        $by['ID-081'].status | Should -Be 'fail'
     }
 
     It 'does not read the incidents of an alert that is not active' {

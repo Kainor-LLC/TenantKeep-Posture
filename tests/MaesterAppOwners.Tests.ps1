@@ -5,7 +5,8 @@
 # (App registration owners, $expand=owners on the applications list) into 10-app-registration-owners: OwnerCount,
 # UserOwnerCount, OwnerUpns and OwnersCapped, one row per registration:
 #   ID-070 (MT.1063): every owner of an app registration has MFA registered;
-#   ID-071 (MT.1078): no application that holds a directory role has an owner.
+#   ID-071: no owner of an application that holds a directory role lacks that role (Microsoft's page on application
+#   owners; it was filed under Maester's MT.1078, which fails any owner).
 # Maester's code: powershell/public/maester/entra/Test-MtAppRegistrationOwnersWithoutMFA.ps1 and
 # powershell/public/xspm/Test-MtXspmAppRegWithPrivilegedRolesAndOwners.ps1.
 BeforeAll {
@@ -27,12 +28,14 @@ BeforeAll {
             $row.UserOwnerCount = $(if ($null -ne $Users) { $Users } else { @($Owners).Count })
             $row.OwnerUpns = (@($Owners) -join ';')
             $row.OwnersCapped = $Capped
+            # The id of a user owner is the name before the @.
+            $row.OwnerIds = (@(@($Owners) | ForEach-Object { ([string]$_ -split '@')[0] }) -join ';'); $row.OwnerIdsComplete = -not $Capped
         }
         $row
     }
     $script:Sp = {
         param([string] $Id, [string] $AppId, [string] $Name, [int] $Owners = 0, [bool] $HomeApp = $true, [string] $Type = 'Application')
-        [ordered]@{ Id = $Id; AppId = $AppId; DisplayName = $Name; AccountEnabled = $true; ServicePrincipalType = $Type; HomeTenantApp = $HomeApp; IsEnterpriseAppListed = $true; OwnerCount = $Owners }
+        [ordered]@{ Id = $Id; AppId = $AppId; DisplayName = $Name; AccountEnabled = $true; ServicePrincipalType = $Type; HomeTenantApp = $HomeApp; IsEnterpriseAppListed = $true; OwnerCount = $Owners; OwnerIds = (@(for ($n = 1; $n -le $Owners; $n++) { "spowner$n" }) -join ';'); OwnerIdsComplete = $true }
     }
     $script:Reg = {
         param([string] $Upn, [object] $Mfa)
@@ -175,43 +178,125 @@ Describe 'App registration owners without MFA (ID-070, MT.1063)' {
     }
 }
 
-Describe 'Applications that hold a directory role and have an owner (ID-071, MT.1078)' {
+Describe 'Applications that hold a directory role and have an owner without it (ID-071)' {
+    BeforeAll {
+        # A person's assignment: ann is 'ann'.
+        $script:UserRole = { param([string] $Id, [string] $RoleId = 'role-id', [string] $Scope = '/', [string] $Type = 'Assigned') [ordered]@{ Role = 'Application Administrator'; RoleDefinitionId = $RoleId; AssignmentType = $Type; MemberType = 'Direct'; DirectoryScopeId = $Scope; PrincipalType = 'user'; PrincipalName = $Id; PrincipalUpn = "$Id@contoso.example"; PrincipalId = $Id } }
+        $script:HolderRow = { param([string] $Id, [string] $Held = 'Group') [ordered]@{ UserId = $Id; UserPrincipalName = "$Id@contoso.example"; DisplayName = $Id; AccountEnabled = $true; Synced = $false; Role = 'Application Administrator'; RoleDefinitionId = 'role-id'; DirectoryScopeId = '/'; AssignmentType = 'Assigned'; Held = $Held; GroupId = 'g1'; GroupName = 'Admins'; Membership = 'Member' } }
+    }
+
+    It 'passes two owners who hold the role, eligible for it as well or not, through a group, or as a Global or Privileged Role Administrator' {
+        $n = 0
+        foreach ($case in @(
+                @{ active = @((& $script:UserRole 'ann'), (& $script:UserRole 'bob')) }
+                @{ active = @((& $script:UserRole 'ann'), (& $script:UserRole 'bob')); eligible = @((& $script:UserRole 'ann' 'role-id' '/' 'Eligible')) }
+                @{ active = @((& $script:UserRole 'ann' '62e90394-69f5-4237-9190-012177145e10'), (& $script:UserRole 'bob' 'e8611ab8-c189-46e8-94e1-60213ab1f814')) }
+                @{ active = @(); holders = @((& $script:HolderRow 'ann'), (& $script:HolderRow 'bob')) }
+            )) {
+            $n++
+            $dir = & $script:Tenant "role-held-$n" -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example', 'bob@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @(@((& $script:SpRole 'sp1' 'Sync')) + @($case['active'])) -Eligible @($case['eligible'] | Where-Object { $_ })
+            if ($case['holders']) { & $script:Write $dir '04-role-holders' @($case['holders']); & $script:Write $dir '04-role-holders-summary' @{ GroupsNotRead = @(); EligibleMembersNotRead = @() } }
+            (& $script:Judge $dir)['ID-071'].status | Should -Be 'pass' -Because "case $n"
+        }
+    }
+
+    It 'fails an owner who is only eligible for the role, or has activated it for now: owning the application goes round PIM' {
+        $n = 0
+        foreach ($case in @(
+                @{ eligible = @((& $script:UserRole 'ann' 'role-id' '/' 'Eligible')) }
+                @{ eligible = @((& $script:UserRole 'ann' '62e90394-69f5-4237-9190-012177145e10' '/' 'Eligible')) }
+                @{ active = @((& $script:UserRole 'ann' 'role-id' '/' 'Activated')); eligible = @((& $script:UserRole 'ann' 'role-id' '/' 'Eligible')) }
+                @{ holders = @((& $script:HolderRow 'ann' 'EligibleGroup')) }
+            )) {
+            $n++
+            $dir = & $script:Tenant "role-eligible-$n" -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @(@((& $script:SpRole 'sp1' 'Sync')) + @($case['active'] | Where-Object { $_ })) -Eligible @($case['eligible'] | Where-Object { $_ })
+            if ($case['holders']) { & $script:Write $dir '04-role-holders' @($case['holders']); & $script:Write $dir '04-role-holders-summary' @{ GroupsNotRead = @(); EligibleMembersNotRead = @() } }
+            (& $script:Judge $dir)['ID-071'].status | Should -Be 'fail' -Because "case $n"
+        }
+    }
+
+    It 'has no answer for the part held through groups where a summary of who was read is not there' {
+        $group = & $script:UserRole 'g1'; $group.PrincipalType = 'group'; $group.PrincipalName = 'Admins'
+        $spNone = @{ ServicePrincipalGroupsNotRead = @() }; $none = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() }
+        $make = {
+            param([string] $Name, $Owners, [hashtable] $Files)
+            $dir = & $script:Tenant $Name -Apps @((& $script:App 'Sync' 'a1' $Owners)) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'), $group, (& $script:UserRole 'bob'))
+            foreach ($f in @($Files.get_Keys())) { & $script:Write $dir $f $Files[$f] }
+            (& $script:Judge $dir)['ID-071']
+        }
+        $all = @{ '04-role-holders' = @(); '04-role-holders-summary' = $none; '04-role-holders-service-principals' = @(); '04-role-holders-service-principals-summary' = $spNone }
+        (& $make 'groups-whole' @('ann@contoso.example') $all).status | Should -Be 'fail' -Because 'every list that could hold the owner was read'
+        foreach ($gone in @($all.get_Keys())) {
+            $files = $all.Clone(); $files.Remove($gone)
+            (& $make "groups-no-$gone" @('ann@contoso.example') $files).status | Should -Be 'notEvaluated' -Because $gone
+            (& $make "groups-held-$gone" @('bob@contoso.example') $files).status | Should -Be 'pass' -Because "an owner who holds the role directly needs no group ($gone)"
+        }
+        $files = $all.Clone(); $files['04-role-holders-summary'] = @{ EligibleMembersNotRead = @() }
+        (& $make 'groups-vague' @('ann@contoso.example') $files).status | Should -Be 'notEvaluated'
+    }
+
+    It 'fails an owner who holds another role, or the role over less than the application has it' {
+        $other = & $script:Tenant 'role-other' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'), (& $script:UserRole 'ann' 'another'))
+        (& $script:Judge $other)['ID-071'].status | Should -Be 'fail'
+        $narrow = & $script:Tenant 'role-narrow' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'), (& $script:UserRole 'ann' 'role-id' '/administrativeUnits/au1'))
+        (& $script:Judge $narrow)['ID-071'].status | Should -Be 'fail'
+    }
+
+    It 'never fails an owner who could hold the role through a group that was not read, or on a row that names no owner' {
+        $dir = & $script:Tenant 'role-group-unread' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
+        & $script:Write $dir '04-role-holders' @(); & $script:Write $dir '04-role-holders-summary' @{ GroupsNotRead = @('Admins'); EligibleMembersNotRead = @() }
+        $r = (& $script:Judge $dir)['ID-071']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'role holders were not all read'
+        $app = & $script:App 'Sync' 'a1' @('ann@contoso.example'); $app.Remove('OwnerIds'); $app.Remove('OwnerIdsComplete')
+        $old = & $script:Tenant 'role-noids' -Apps @($app) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
+        $r = (& $script:Judge $old)['ID-071']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'owners its row does not name'
+        $capped = & $script:Tenant 'role-capped' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example') -Capped $true)) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'), (& $script:UserRole 'ann'))
+        (& $script:Judge $capped)['ID-071'].status | Should -Be 'notEvaluated'
+        $app = & $script:App 'Sync' 'a1' @(); $app.Remove('AppId')
+        $unsaid = & $script:Tenant 'role-noappid' -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
+        & $script:Write $unsaid '10-app-registration-owners' @($app)
+        (& $script:Judge $unsaid)['ID-071'].status | Should -Be 'notEvaluated'
+    }
+
     It 'passes when no application that holds a role has an owner, an owned application with no role left aside' {
         $dir = & $script:Tenant 'role-pass' -Apps @((& $script:App 'Sync' 'a1' @()), (& $script:App 'Portal' 'a2' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync'), (& $script:Sp 'sp2' 'a2' 'Portal' 1)) -Active @((& $script:SpRole 'sp1' 'Sync'))
         $f = & $script:Facts $dir
-        $f.facts.appsWithRolesAndOwners | Should -Be 0
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 0
         (& $script:Judge $dir)['ID-071'].status | Should -Be 'pass'
     }
 
     It 'fails an application with a role whose app registration has an owner' {
         $dir = & $script:Tenant 'role-app-owner' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync' 'Directory Readers'))
         $f = & $script:Facts $dir
-        $f.facts.appsWithRolesAndOwners | Should -Be 1 -Because 'any directory role counts, a stricter bar than the privileged roles Maester reads'
-        @($f.affected.appsWithRolesAndOwners)[0].name | Should -Be 'Sync'
-        @($f.affected.appsWithRolesAndOwners)[0].detail | Should -Match 'Directory Readers'
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 1 -Because 'any directory role counts, a stricter bar than the privileged roles Maester reads'
+        @($f.affected.appsOwnedBelowTheirRole)[0].name | Should -Be 'Sync'
+        @($f.affected.appsOwnedBelowTheirRole)[0].detail | Should -Match 'Directory Readers'
         (& $script:Judge $dir)['ID-071'].status | Should -Be 'fail'
     }
 
     It 'fails one whose service principal has an owner, one eligible for its role, and one from another organisation with a local owner' {
         $sp = & $script:Tenant 'role-sp-owner' -Apps @((& $script:App 'Sync' 'a1' @())) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync' 1)) -Active @((& $script:SpRole 'sp1' 'Sync'))
-        (& $script:Facts $sp).facts.appsWithRolesAndOwners | Should -Be 1
+        (& $script:Facts $sp).facts.appsOwnedBelowTheirRole | Should -Be 1
         $eligible = & $script:Tenant 'role-eligible' -Apps @((& $script:App 'Sync' 'a1' @('ann@contoso.example'))) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Eligible @((& $script:SpRole 'sp1' 'Sync' 'Global Administrator' 'Eligible'))
-        (& $script:Facts $eligible).facts.appsWithRolesAndOwners | Should -Be 1
+        (& $script:Facts $eligible).facts.appsOwnedBelowTheirRole | Should -Be 1
         $foreign = & $script:Tenant 'role-foreign' -Sps @((& $script:Sp 'sp1' 'x1' 'Vendor tool' 1 $false)) -Active @((& $script:SpRole 'sp1' 'Vendor tool'))
-        (& $script:Facts $foreign).facts.appsWithRolesAndOwners | Should -Be 1
+        (& $script:Facts $foreign).facts.appsOwnedBelowTheirRole | Should -Be 1
     }
 
     It 'judges a managed identity and an application from another organisation on the service principal alone' {
         $dir = & $script:Tenant 'role-mi' -Sps @((& $script:Sp 'sp1' 'mi1' 'Automation' 0 $true 'ManagedIdentity'), (& $script:Sp 'sp2' 'x1' 'Vendor tool' 0 $false)) -Active @((& $script:SpRole 'sp1' 'Automation'), (& $script:SpRole 'sp2' 'Vendor tool'))
         $f = & $script:Facts $dir
-        $f.facts.appsWithRolesAndOwners | Should -Be 0
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 0
         $f.notEvaluated.Contains('ID-071') | Should -BeFalse
     }
 
     It 'judges an application of this tenant whose registration is gone on its service principal alone, and says so' {
         $noApp = & $script:Tenant 'role-noapp' -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
         $f = & $script:Facts $noApp
-        $f.facts.appsWithRolesAndOwners | Should -Be 0
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 0
         $f.notes['ID-071'] | Should -Match 'Judged on the enterprise application alone for Sync'
         (& $script:Judge $noApp)['ID-071'].status | Should -Be 'pass'
         $owned = & $script:Tenant 'role-noapp-owned' -Sps @((& $script:Sp 'sp1' 'a1' 'Sync' 1)) -Active @((& $script:SpRole 'sp1' 'Sync'))
@@ -229,9 +314,9 @@ Describe 'Applications that hold a directory role and have an owner (ID-071, MT.
     It 'fails a holder whose service principal has an owner though its registration''s owners were not read, and has no answer when it has none' {
         $owned = & $script:Tenant 'role-reg-unread-owned' -Apps @((& $script:App 'Sync' 'a1' 'absent')) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync' 1)) -Active @((& $script:SpRole 'sp1' 'Sync'))
         $f = & $script:Facts $owned
-        $f.facts.appsWithRolesAndOwners | Should -Be 1 -Because 'the owner that was read can use the role, whoever else owns the registration'
-        @($f.affected.appsWithRolesAndOwners)[0].name | Should -Be 'Sync'
-        @($f.affected.appsWithRolesAndOwners)[0].detail | Should -Match '1 owner\(s\) on its enterprise application; its app registration''s owners were not read'
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 1 -Because 'the owner that was read can use the role, whoever else owns the registration'
+        @($f.affected.appsOwnedBelowTheirRole)[0].name | Should -Be 'Sync'
+        @($f.affected.appsOwnedBelowTheirRole)[0].detail | Should -Match '1 owner\(s\) without its role, and it has an app registration whose owners were not read'
         (& $script:Judge $owned)['ID-071'].status | Should -Be 'fail'
         $none = & $script:Tenant 'role-reg-unread' -Apps @((& $script:App 'Sync' 'a1' 'absent')) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
         $r = (& $script:Judge $none)['ID-071']
@@ -254,7 +339,7 @@ Describe 'Applications that hold a directory role and have an owner (ID-071, MT.
         $owned = & $script:App 'Sync' 'a1' @('ann@contoso.example')
         & $script:Write $dir '10-app-registration-owners' @($owned)
         $f = & $script:Facts $dir
-        $f.facts.appsWithRolesAndOwners | Should -Be 1
+        $f.facts.appsOwnedBelowTheirRole | Should -Be 1
         $f.notes['ID-071'] | Should -Match 'read in part'
     }
 

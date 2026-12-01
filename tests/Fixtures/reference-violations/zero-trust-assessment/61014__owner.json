@@ -1,0 +1,14 @@
+{
+  "item": "61014",
+  "breaks": "An agent identity that is on has no owner.",
+  "edits": [
+    {
+      "file": "evidence/10-agent-identities.json",
+      "path": [
+        0,
+        "Owners"
+      ],
+      "set": 0
+    }
+  ]
+}

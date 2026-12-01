@@ -279,6 +279,10 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
         @($run.results | Where-Object { $_.id -eq 'ID-060' })[0].status | Should -Be 'notApplicable'
+        # Several subscriptions: the one that brings P1 is found wherever it stands in the list.
+        foreach ($order in @(, @($script:Standard, $script:Premium)), @(, @($script:Premium, $script:Standard))) {
+            (& $script:Facts (& $script:Defaults "sd-several-$($order[0][0].skuPartNumber)" @{ isEnabled = $false } $order[0])).notApplicable['ID-060'] | Should -Match 'Entra ID P1' -Because 'one of two subscriptions brings it'
+        }
         $f = & $script:Facts (& $script:Defaults 'sd-p1-stale-profile' @{ isEnabled = $false } $script:Standard) @{} @('P1')
         $f.notApplicable.Contains('ID-060') | Should -BeFalse -Because 'the subscriptions this run read hold no Entra ID P1, whatever an older profile says'
         $f.facts.securityDefaultsEnabled | Should -BeFalse

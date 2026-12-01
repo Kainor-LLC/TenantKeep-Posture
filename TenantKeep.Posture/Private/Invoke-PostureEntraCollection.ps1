@@ -79,7 +79,7 @@ function Invoke-PostureEntraCollection {
         # staged, and how the last automatic renewal went. The day it lapses, everyone in the domain stops signing
         # in. Only the dates and the thumbprint are kept, never the certificate. A tenant with no federated domain
         # sends nothing and writes an empty list. Domain-InternalFederation.Read.All.
-        $federated = @(& $load '01-domains' | Where-Object { $_ -and [string]$_.AuthenticationType -eq 'Federated' })
+        $federated = @((& $load '01-domains') | Where-Object { $_ -and [string]$_.AuthenticationType -eq 'Federated' })
         $certificate = {
             param([string] $Base64)
             if (-not $Base64) { return $null }
@@ -114,7 +114,7 @@ function Invoke-PostureEntraCollection {
         # browser tab (in a redacted copy they are left out). Read only when the branding says there is one. What
         # comes back is the tenant's to choose, so it is kept only when its first bytes are those of a PNG, a JPEG,
         # a GIF or an icon, and never above half a megabyte. No check reads this.
-        $branding = @(& $load '01-company-branding' | Where-Object { $_ })
+        $branding = @((& $load '01-company-branding') | Where-Object { $_ })
         $orgId = [string](@(& $load '01-organization')[0].id)
         $kindOf = {
             param([byte[]] $Bytes)
@@ -168,7 +168,7 @@ function Invoke-PostureEntraCollection {
     # The synced users whose name starts with krbtgt, for HY-038 (Maester MT.1147): krbtgt_AzureAD, the account of cloud
     # Kerberos trust, belongs in Active Directory alone. Asked only of a tenant that syncs. One advanced query in place
     # of Maester's three (verify that Graph takes the or across the three names).
-    if (@(& $load '01-organization' | Where-Object { $_ -and (& $v $_ 'onPremisesSyncEnabled') -eq $true }).Count -gt 0) {
+    if (@((& $load '01-organization') | Where-Object { $_ -and (& $v $_ 'onPremisesSyncEnabled') -eq $true }).Count -gt 0) {
         Invoke-PostureStep -Label 'Synced krbtgt accounts' -Folder $Folder -Script {
             $uri = "users?`$count=true&`$filter=onPremisesSyncEnabled eq true and (startsWith(displayName,'krbtgt') or startsWith(userPrincipalName,'krbtgt') or startsWith(mailNickname,'krbtgt'))&`$select=id,displayName,userPrincipalName,mailNickname,onPremisesSamAccountName,onPremisesDistinguishedName"
             $found = @(Invoke-PostureGraphRequest -Uri $uri -ApiVersion 'v1.0' -Headers @{ ConsistencyLevel = 'eventual' })
@@ -254,7 +254,7 @@ function Invoke-PostureEntraCollection {
     # ---------- 3. Global Secure Access, only where licensed ----------
     # A tenant without Internet Access or Private Access answers these APIs with errors that would land in Run Health
     # on every run, so they are read only when the subscriptions carry one of them.
-    $gsaOwned = @(Get-PostureOwnedFeature -Sku @(& $load '01-subscribed-skus' | Where-Object { $_ }) | Where-Object { $_ -in 'internetAccess', 'privateAccess' })
+    $gsaOwned = @(Get-PostureOwnedFeature -Sku @((& $load '01-subscribed-skus') | Where-Object { $_ }) | Where-Object { $_ -in 'internetAccess', 'privateAccess' })
     if ($gsaOwned.Count) {
         # In a file of its own (Invoke-PostureNetworkAccessCollection.ps1): the profiles, what is linked to them, the
         # filtering and TLS inspection policies, the Private Access applications and the tenant settings.
@@ -430,19 +430,37 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 4b. PIM role management policies (ID-006) ----------
     # The policies are named by the role definitions the step above wrote; without them every row would have no role.
-    Invoke-PostureStep -Label 'PIM alerts' -Folder $Folder -DependsOn @{ 'Organization' = 'the tenant id was not read' } -Script {
-        # PIM's alert "Administrators aren't using their privileged roles" (ID-081): whether it is on, whether it found
-        # anyone, and each person and role it names. The incidents are read page by page only while the alert is active,
-        # as an alert that is not names nobody. RoleManagementAlert.Read.Directory, beta: Microsoft has no v1.0 for it.
+    # PIM's alerts, each in a step and a file of its own, so that one that fails leaves the others whole: whether the alert
+    # is on, whether it found anyone, and each person and role it names. The incidents are read page by page only while the
+    # alert is active, as an alert that is not names nobody. RoleManagementAlert.Read.Directory, beta: Microsoft has no
+    # v1.0 for it.
+    $pimAlert = {
+        param([string] $AlertName, [string] $File, [string] $DateColumn, [string] $DateProperty)
         $orgId = [string](& $v @(& $load '01-organization')[0] 'id')
-        $alertId = "DirectoryRole_$($orgId)_RedundantAssignmentAlert"
+        $alertId = "DirectoryRole_$($orgId)_$AlertName"
         $alert = & $one "identityGovernance/roleManagementAlerts/alerts/$($alertId)?`$expand=alertConfiguration" 'beta'
         $active = & $given $alert 'isActive'
         $incidents = $(if ($active -eq $true) { @(& $get "identityGovernance/roleManagementAlerts/alerts/$alertId/alertIncidents" 'beta' | Where-Object { $_ }) })
-        & $saveOne ([ordered]@{
-                Alert = 'RedundantAssignmentAlert'; IsActive = $active; IsEnabled = (& $given $alert 'alertConfiguration.isEnabled'); LastScannedDateTime = (& $given $alert 'lastScannedDateTime')
-                Incidents = @($incidents | Where-Object { $_ } | ForEach-Object { [ordered]@{ AssigneeDisplayName = (& $given $_ 'assigneeDisplayName'); AssigneeUserPrincipalName = (& $given $_ 'assigneeUserPrincipalName'); Role = (& $given $_ 'roleDisplayName'); LastActivationDateTime = (& $given $_ 'lastActivationDateTime') } })
-            }) '04-pim-alerts'
+        # The stale account alert's window, the number of days the tenant set, as Graph sends it (P30D).
+        $window = $(if ($AlertName -eq 'StaleSignInAlert') { & $given $alert 'alertConfiguration.duration' })
+        $doc = [ordered]@{
+            Alert = $AlertName; IsActive = $active; IsEnabled = (& $given $alert 'alertConfiguration.isEnabled'); LastScannedDateTime = (& $given $alert 'lastScannedDateTime')
+            Incidents = @($incidents | Where-Object { $_ } | ForEach-Object { [ordered]@{ AssigneeDisplayName = (& $given $_ 'assigneeDisplayName'); AssigneeUserPrincipalName = (& $given $_ 'assigneeUserPrincipalName'); Role = (& $given $_ 'roleDisplayName'); $DateColumn = (& $given $_ $DateProperty) } })
+        }
+        if ($AlertName -eq 'StaleSignInAlert') { $doc['Window'] = $window }
+        & $saveOne $doc $File
+    }
+    # "Administrators aren't using their privileged roles" (ID-081).
+    Invoke-PostureStep -Label 'PIM alerts' -Folder $Folder -DependsOn @{ 'Organization' = 'the tenant id was not read' } -Script {
+        & $pimAlert 'RedundantAssignmentAlert' '04-pim-alerts' 'LastActivationDateTime' 'lastActivationDateTime'
+    } | Out-Null
+    # "Potential stale accounts in a privileged role" (ID-084).
+    Invoke-PostureStep -Label 'PIM stale account alert' -Folder $Folder -DependsOn @{ 'Organization' = 'the tenant id was not read' } -Script {
+        & $pimAlert 'StaleSignInAlert' '04-pim-alert-stale' 'LastSignInDateTime' 'lastSignInDateTime'
+    } | Out-Null
+    # "Roles are being assigned outside of Privileged Identity Management" (ID-085).
+    Invoke-PostureStep -Label 'PIM outside assignment alert' -Folder $Folder -DependsOn @{ 'Organization' = 'the tenant id was not read' } -Script {
+        & $pimAlert 'RolesAssignedOutsidePimAlert' '04-pim-alert-outside' 'AssignmentCreatedDateTime' 'assignmentCreatedDateTime'
     } | Out-Null
     Invoke-PostureStep -Label 'PIM role policies' -Folder $Folder -DependsOn @{ 'Role assignments' = 'the role definitions were not read' } -Script {
         # Policy assignments map a role to its policy; the rules carry activation MFA, justification, duration and approval. (verify) scope: RoleManagement.Read.Directory
@@ -459,14 +477,21 @@ function Invoke-PostureEntraCollection {
                 $enabled = @(& $v $en 'enabledRules')
                 # Who is emailed when someone is made eligible, is made active, or activates the role (ID-026, ID-027):
                 # whether the administrators who get it by default do, and how many further addresses. The addresses
-                # are counted, not saved. A rule Graph did not return leaves both values empty.
+                # are counted, not saved. A rule Graph did not return leaves both values empty, and one that does not
+                # say whether the default recipients get it leaves that empty. The six below them are the notices to the
+                # assignee or the person activating, and to the approvers (ID-083).
                 $notice = {
                     param([string] $Id)
                     $r = & $rule $Id
                     if ($null -eq $r) { return @{ admins = $null; others = $null } }
-                    @{ admins = [bool]((& $v $r 'isDefaultRecipientsEnabled') -eq $true); others = @(& $v $r 'notificationRecipients' | Where-Object { $_ }).Count }
+                    @{ admins = $(if ((& $v $r 'isDefaultRecipientsEnabled') -is [bool]) { & $v $r 'isDefaultRecipientsEnabled' }); others = @(& $v $r 'notificationRecipients' | Where-Object { $_ }).Count }
                 }
                 $nEligible = & $notice 'Notification_Admin_Admin_Eligibility'; $nActive = & $notice 'Notification_Admin_Admin_Assignment'; $nActivation = & $notice 'Notification_Admin_EndUser_Assignment'
+                $toAssignee = @{}; $toApprover = @{}
+                foreach ($ruleEvent in 'Admin_Eligibility', 'Admin_Assignment', 'EndUser_Assignment') { $toAssignee[$ruleEvent] = & $notice "Notification_Requestor_$ruleEvent"; $toApprover[$ruleEvent] = & $notice "Notification_Approver_$ruleEvent" }
+                # How many approvers the rule names, over its stages; not known when the rule or its stages did not come back.
+                $stages = & $v $ap 'setting.approvalStages'
+                $approvers = $(if (Test-PostureValuePresent $ap 'setting.approvalStages') { $named = 0; $said = $true; foreach ($stage in @($stages | Where-Object { $_ })) { if (Test-PostureValuePresent $stage 'primaryApprovers') { $named += @(& $v $stage 'primaryApprovers' | Where-Object { $_ }).Count } else { $said = $false } }; if ($said -or $named -gt 0) { $named } })
                 # The other way to ask for MFA on activation: a Conditional Access authentication context. The claim value when
                 # the rule is on, empty when it is off, left out when Graph did not return the rule or whether it is on.
                 $context = & $rule 'AuthenticationContext_EndUser_Assignment'
@@ -479,10 +504,16 @@ function Invoke-PostureEntraCollection {
                     RoleDefinitionId = (& $given $_ 'roleDefinitionId'); Role = $roleName[[string](& $v $_ 'roleDefinitionId')]; PolicyId = (& $given $_ 'policyId')
                     MaxActivationHours = $hours; ActivationExpirationRequired = (& $flag (& $v $exp 'isExpirationRequired'))
                     ActivationMfaRequired = (& $isOn $en 'MultiFactorAuthentication'); ActivationAuthContext = $contextClaim; ActivationJustificationRequired = (& $isOn $en 'Justification'); ActivationTicketRequired = (& $isOn $en 'Ticketing')
-                    ApprovalRequired = (& $flag (& $v $ap 'setting.isApprovalRequired'))
+                    ApprovalRequired = (& $flag (& $v $ap 'setting.isApprovalRequired')); ApproverCount = $approvers
                     EligibleAlertToAdmins = $nEligible.admins; EligibleAlertOtherRecipients = $nEligible.others
                     ActiveAlertToAdmins = $nActive.admins; ActiveAlertOtherRecipients = $nActive.others
                     ActivationAlertToAdmins = $nActivation.admins; ActivationAlertOtherRecipients = $nActivation.others
+                    EligibleNoticeToAssignee = $toAssignee['Admin_Eligibility'].admins; EligibleNoticeOtherRecipients = $toAssignee['Admin_Eligibility'].others
+                    EligibleNoticeToApprovers = $toApprover['Admin_Eligibility'].admins; EligibleApproverOtherRecipients = $toApprover['Admin_Eligibility'].others
+                    ActiveNoticeToAssignee = $toAssignee['Admin_Assignment'].admins; ActiveNoticeOtherRecipients = $toAssignee['Admin_Assignment'].others
+                    ActiveNoticeToApprovers = $toApprover['Admin_Assignment'].admins; ActiveApproverOtherRecipients = $toApprover['Admin_Assignment'].others
+                    ActivationNoticeToRequestor = $toAssignee['EndUser_Assignment'].admins; ActivationNoticeOtherRecipients = $toAssignee['EndUser_Assignment'].others
+                    ActivationNoticeToApprovers = $toApprover['EndUser_Assignment'].admins; ActivationApproverOtherRecipients = $toApprover['EndUser_Assignment'].others
                 }
             })
         & $save $flat '04-pim-role-policies' $true
@@ -703,6 +734,17 @@ function Invoke-PostureEntraCollection {
         & $saveOne $summary '06-users-summary'
         $planRows = [ordered]@{}; foreach ($k in @($planUse.Keys | Sort-Object)) { $planRows[$k] = $planUse[$k] }
         if ($null -ne $skus) { & $saveOne ([ordered]@{ LicensedEnabledUsers = $licensing.enabled; UsersByServicePlan = $planRows }) '06-users-license-plans' }
+    } | Out-Null
+
+    # ---------- 6a. Sponsors of guests (GV-022) ----------
+    Invoke-PostureStep -Label 'Guest sponsors' -Folder $Folder -Script {
+        # Every guest and how many sponsors it has, never who they are. A list of its own, so that a refusal leaves the
+        # user list whole. $expand=sponsors on a list of guests is the form the agent identities are read in (verify: not
+        # yet seen live, nor $top=999 beside $expand); a guest sent without sponsors leaves the count out. User.Read.All, v1.0.
+        $null = & $streamed 'users?$filter=userType eq ''Guest''&$select=id,userPrincipalName&$expand=sponsors($select=id)&$top=999' '06-guest-sponsors' {
+            $sent = & $given $_ 'sponsors'
+            [ordered]@{ Id = $_.id; UserPrincipalName = (& $given $_ 'userPrincipalName'); SponsorCount = $(if (Test-PostureNotReturned $sent) { $sent } else { @(@($sent) | Where-Object { $_ }).Count }) }
+        }
     } | Out-Null
 
     # ---------- 6b. Legacy per-user MFA state (AU-009) ----------
@@ -983,8 +1025,12 @@ function Invoke-PostureEntraCollection {
 
     # ---------- 10. Applications and service principals ----------
     Invoke-PostureStep -Label 'App registrations' -Folder $Folder -Script {
-        $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain,servicePrincipalLockConfiguration&$top=999' '10-app-registrations' {
+        $null = & $streamed 'applications?$select=id,appId,displayName,signInAudience,createdDateTime,passwordCredentials,keyCredentials,publisherDomain,servicePrincipalLockConfiguration,web,spa,publicClient&$top=999' '10-app-registrations' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
+            # What is wrong with its redirect addresses, as counts (ID-086): the addresses are not kept. Not returned when
+            # Graph left out one of the three places that hold them, a platform's null and an empty list alike being none.
+            $app = $_
+            $redirects = $(if (@('web', 'spa', 'publicClient' | Where-Object { Test-PostureNotReturned (& $given $app $_) }).Count -gt 0) { $null } else { Get-PostureRedirectSummary -Uri @('web', 'spa', 'publicClient' | ForEach-Object { @(& $v $app "$_.redirectUris") } | Where-Object { $_ }) })
             [ordered]@{
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); SignInAudience = (& $given $_ 'signInAudience'); PublisherDomain = (& $given $_ 'publisherDomain'); CreatedDateTime = (& $given $_ 'createdDateTime')
                 Secrets = @(& $v $_ 'passwordCredentials').Count; Certs = @(& $v $_ 'keyCredentials').Count
@@ -998,6 +1044,8 @@ function Invoke-PostureEntraCollection {
                 PropertyLockEnabled = $(if (Test-PostureNotReturned (& $given $_ 'servicePrincipalLockConfiguration')) { $script:PostureNotReturned } elseif ($null -eq (& $v $_ 'servicePrincipalLockConfiguration')) { $false } else { & $given $_ 'servicePrincipalLockConfiguration.isEnabled' })
                 # The longest any of its certificates is valid for, start to end, in days; 0 with none.
                 LongestCertDays = [int](@(@(& $v $_ 'keyCredentials') | Where-Object { $_ } | ForEach-Object { $from = & $date (& $v $_ 'startDateTime'); $to = & $date (& $v $_ 'endDateTime'); if ($from -and $to) { [Math]::Ceiling(($to - $from).TotalDays) } }) + 0 | Measure-Object -Maximum).Maximum
+                WildcardRedirects = $(if ($redirects) { $redirects.wildcard } else { $script:PostureNotReturned }); HttpRedirects = $(if ($redirects) { $redirects.http } else { $script:PostureNotReturned })
+                ShortenerRedirects = $(if ($redirects) { $redirects.shortener } else { $script:PostureNotReturned })
             }
         }
     } | Out-Null
@@ -1035,8 +1083,11 @@ function Invoke-PostureEntraCollection {
             $entry
         }
     } | Out-Null
+    # The applications with single sign-on that ask for no assignment, gathered by the step that reads the list.
+    $openSso = [System.Collections.Generic.List[object]]::new()
     Invoke-PostureStep -Label 'Service principals' -Folder $Folder -Script {
         $tenantId = [string](Get-MgContext).TenantId
+        $openSso.Clear()
         $null = & $streamed 'servicePrincipals?$select=id,appId,displayName,accountEnabled,servicePrincipalType,appOwnerOrganizationId,preferredSingleSignOnMode,signInAudience,tags,keyCredentials,passwordCredentials,createdDateTime,appRoleAssignmentRequired&$expand=owners($select=id)&$top=999' '10-service-principals' {
             $ends = @(@(& $v $_ 'passwordCredentials') + @(& $v $_ 'keyCredentials') | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ })
             $saml = @(@(& $v $_ 'keyCredentials') | Where-Object { (& $v $_ 'usage') -eq 'Verify' } | ForEach-Object { & $date (& $v $_ 'endDateTime') } | Where-Object { $_ } | Sort-Object | Select-Object -First 1)
@@ -1044,13 +1095,19 @@ function Invoke-PostureEntraCollection {
             # key with usage Sign, the matching key with usage Verify and the password of the private key, all three
             # carrying the certificate's thumbprint as customKeyIdentifier (Graph's addTokenSigningCertificate; verify
             # on a tenant with SAML applications). Only a Sign key marks the set: a Verify key alone is how a
-            # certificate an application signs in with is held, and is a credential of its own.
+            # certificate an application signs in with is held, and is a credential of its own. A key with usage Encrypt is
+            # the public key SAML tokens are encrypted for (howto-saml-token-encryption, 2025-03-06): nobody signs in with it,
+            # so it is set aside with the signing set.
             $keys = @(@(& $v $_ 'keyCredentials') | Where-Object { $_ }); $passwords = @(@(& $v $_ 'passwordCredentials') | Where-Object { $_ })
             $signing = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
             foreach ($k in $keys) { $id = [string](& $v $k 'customKeyIdentifier'); if ((& $v $k 'usage') -eq 'Sign' -and $id) { $null = $signing.Add($id) } }
             $isSigning = { param($c) $id = [string](& $v $c 'customKeyIdentifier'); [bool]($id -and $signing.Contains($id)) }
-            $ownKeys = @($keys | Where-Object { (& $v $_ 'usage') -ne 'Sign' -and -not (& $isSigning $_) })
+            $ownKeys = @($keys | Where-Object { (& $v $_ 'usage') -notin 'Sign', 'Encrypt' -and -not (& $isSigning $_) })
             $ownPasswords = @($passwords | Where-Object { -not (& $isSigning $_) })
+            # For the provisioning step below (GV-018): on, with single sign-on set up, and open to every account.
+            if ((& $v $_ 'accountEnabled') -eq $true -and (& $v $_ 'appRoleAssignmentRequired') -eq $false -and [string](& $v $_ 'preferredSingleSignOnMode') -in $script:PostureSsoModes) {
+                $openSso.Add([ordered]@{ Id = [string]$_.id; AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName') })
+            }
             [ordered]@{
                 Id = $_.id; AppId = $_.appId; DisplayName = (& $given $_ 'displayName'); AccountEnabled = (& $given $_ 'accountEnabled'); ServicePrincipalType = (& $given $_ 'servicePrincipalType')
                 AppOwnerOrganizationId = (& $given $_ 'appOwnerOrganizationId'); PreferredSingleSignOnMode = (& $given $_ 'preferredSingleSignOnMode'); SignInAudience = (& $given $_ 'signInAudience')
@@ -1068,6 +1125,44 @@ function Invoke-PostureEntraCollection {
                 OwnerIdsComplete = (& $given $_ 'owners' { param($x) $o = @($x | Where-Object { $_ }); $o.Count -lt 20 -and @($o | Where-Object { [string](Get-PostureValue $_ 'id') }).Count -eq $o.Count })
             }
         }
+    } | Out-Null
+    Invoke-PostureStep -Label 'Application provisioning' -Folder $Folder -DependsOn @{ 'Service principals' = 'the service principal list was not read' } -Script {
+        # Whether an application with single sign-on that asks for no assignment provisions accounts for a chosen set
+        # (GV-018): its provisioning jobs, and for each the mappings of its schema that have no scope. v1.0,
+        # Synchronization.Read.All, batched twenty to a request; nothing is asked when every such application asks for an
+        # assignment. Kept: how many jobs, and how many of them provision without a scope. Not the jobs, their status,
+        # their secrets or the mappings. (verify) on a tenant that provisions, and that Global Reader may read it.
+        $asked = $openSso.ToArray()
+        $jobs = @(Invoke-PostureGraphBatch -Url @($asked | ForEach-Object { "servicePrincipals/$($_.Id)/synchronization/jobs" }) -ApiVersion 'v1.0' -Label 'Application provisioning')
+        $answered = { param($a) $a.status -gt 0 -and $a.status -lt 400 }
+        $schemas = [System.Collections.Generic.List[object]]::new(); $rows = [System.Collections.Generic.List[object]]::new(); $failures = [System.Collections.Generic.List[string]]::new()
+        for ($i = 0; $i -lt $asked.Count; $i++) {
+            $row = [ordered]@{ Id = $asked[$i].Id; AppId = $asked[$i].AppId; DisplayName = $asked[$i].DisplayName; Jobs = $script:PostureNotReturned; UnscopedJobs = $script:PostureNotReturned }
+            $rows.Add($row)
+            $sent = $(if (& $answered $jobs[$i]) { & $given $jobs[$i].body 'value' } else { $script:PostureNotReturned })
+            if (Test-PostureNotReturned $sent) { $failures.Add("$($jobs[$i].status) $($jobs[$i].error)"); continue }
+            $list = @($sent | Where-Object { $_ })
+            $row.Jobs = $list.Count; $row.UnscopedJobs = 0
+            foreach ($job in $list) { $schemas.Add(@{ row = $row; url = "servicePrincipals/$($row.Id)/synchronization/jobs/$([uri]::EscapeDataString([string](& $v $job 'id')))/schema" }) }
+        }
+        # Twenty at a time, so no more than one request's schemas, which are long, are held.
+        for ($start = 0; $start -lt $schemas.Count; $start += 20) {
+            $part = @($schemas.GetRange($start, [Math]::Min(20, $schemas.Count - $start)))
+            $answers = @(Invoke-PostureGraphBatch -Url @($part | ForEach-Object { $_.url }) -ApiVersion 'v1.0' -Label 'Application provisioning')
+            for ($i = 0; $i -lt $part.Count; $i++) {
+                $row = $part[$i].row
+                $rules = $(if (& $answered $answers[$i]) { & $given $answers[$i].body 'synchronizationRules' } else { $script:PostureNotReturned })
+                if (Test-PostureNotReturned $rules) { $failures.Add("$($answers[$i].status) $($answers[$i].error)"); $row.UnscopedJobs = $script:PostureNotReturned; continue }
+                if (Test-PostureNotReturned $row.UnscopedJobs) { continue }
+                # No rules at all, or a mapping whose scope is empty: the job provisions whoever signs up, as Microsoft's
+                # test counts it. A mapping Graph sent without the property is not known.
+                $mappings = @($rules | Where-Object { $_ } | ForEach-Object { @(& $v $_ 'objectMappings') } | Where-Object { $_ })
+                if (@($mappings | Where-Object { Test-PostureNotReturned (& $given $_ 'scope') }).Count -gt 0) { $row.UnscopedJobs = $script:PostureNotReturned }
+                elseif (@($rules | Where-Object { $_ }).Count -eq 0 -or @($mappings | Where-Object { -not (& $v $_ 'scope') }).Count -gt 0) { $row.UnscopedJobs++ }
+            }
+        }
+        & $save $rows.ToArray() '10-app-provisioning' $true
+        if ($failures.Count -gt 0) { throw "The provisioning of $($failures.Count) application(s) or job(s) could not be read: $($failures[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Application Proxy applications' -Folder $Folder -Script {
         # How each application published through Application Proxy checks people before it lets them through (ID-077).
@@ -1139,6 +1234,13 @@ function Invoke-PostureEntraCollection {
         # and the chart read. Remediated and dismissed users stay out of it.
         $null = & $streamed "identityProtection/riskyUsers?`$filter=riskState eq 'atRisk' or riskState eq 'confirmedCompromised'&`$top=500" '11-risky-users' { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime'); IsDeleted = (& $given $_ 'isDeleted'); IsProcessing = (& $given $_ 'isProcessing') } }
     } | Out-Null
+    Invoke-PostureStep -Label 'Risky workload identities' -Folder $Folder -Script {
+        # Applications Entra ID Protection flags (ID-087). IdentityRiskyServicePrincipal.Read.All, v1.0; Microsoft asks for
+        # Workload ID Premium. Read unfiltered: Microsoft says $filter works and not on which properties, and a filter
+        # Graph refused would take the whole answer with it, for little: the list holds only applications that ever had a
+        # risk, and the provider leaves out the ones decided on (verify).
+        $null = & $streamed 'identityProtection/riskyServicePrincipals?$top=500' '11-risky-workload-identities' { [ordered]@{ Id = (& $given $_ 'id'); AppId = (& $given $_ 'appId'); DisplayName = (& $given $_ 'displayName'); IsEnabled = (& $given $_ 'isEnabled'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskLastUpdatedDateTime = (& $given $_ 'riskLastUpdatedDateTime') } }
+    } | Out-Null
     Invoke-PostureStep -Label 'Risk detections' -Folder $Folder -Script {
         $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
         $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskEventType = (& $given $_ 'riskEventType'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); DetectionTimingType = (& $given $_ 'detectionTimingType'); ActivityDateTime = (& $given $_ 'activityDateTime'); IPAddress = (& $given $_ 'ipAddress'); Country = (& $given $_ 'location.countryOrRegion') } }
@@ -1187,7 +1289,8 @@ function Invoke-PostureEntraCollection {
         $state
     }
     Invoke-PostureStep -Label 'Access package policies' -Folder $Folder -Script {
-        # Who each access package policy lets in and what ends their access (GV-013). EntitlementManagement.Read.All, v1.0.
+        # Who each access package policy lets in (GV-019), whether it asks for approval (GV-020) and what ends the access
+        # (GV-013, GV-021). EntitlementManagement.Read.All, v1.0.
         # A step of its own, so a refusal leaves the packages read. The people and groups a policy names are not kept:
         # the approvers are held only until the step after this one has looked them up.
         $packageApproval.Clear()
@@ -1199,6 +1302,9 @@ function Invoke-PostureEntraCollection {
             $policy = $_
             $said = @($flags | ForEach-Object { & $v $policy "requestorSettings.$_" } | Where-Object { $_ -is [bool] })
             $requests = $(if ($null -eq $settings) { $false } elseif (Test-PostureNotReturned $settings) { $settings } elseif ($said -contains $true) { $true } elseif ($said.Count -eq $flags.Count) { $false } else { $script:PostureNotReturned })
+            # Whether anyone can ask to be let in through it (GV-020): the two of the six that add access, answered the same way.
+            $addSaid = @('enableTargetsToSelfAddAccess', 'enableOnBehalfRequestorsToAddAccess' | ForEach-Object { & $v $policy "requestorSettings.$_" } | Where-Object { $_ -is [bool] })
+            $addRequests = $(if ($null -eq $settings) { $false } elseif (Test-PostureNotReturned $settings) { $settings } elseif ($addSaid -contains $true) { $true } elseif ($addSaid.Count -eq 2) { $false } else { $script:PostureNotReturned })
             # Microsoft's null is no expiration, no reviews or no repeat: the row says so with null, and leaves out a
             # part Microsoft did not send.
             $part = { param([string[]] $Path) foreach ($p in $Path) { $x = & $given $policy $p; if ((Test-PostureNotReturned $x) -or $null -eq $x) { return $x } }; $x }
@@ -1218,6 +1324,10 @@ function Invoke-PostureEntraCollection {
                 ExpirationType = (& $part 'expiration', 'expiration.type')
                 ReviewEnabled = (& $part 'reviewSettings', 'reviewSettings.isEnabled')
                 ReviewRecurrence = (& $part 'reviewSettings', 'reviewSettings.schedule', 'reviewSettings.schedule.recurrence', 'reviewSettings.schedule.recurrence.pattern', 'reviewSettings.schedule.recurrence.pattern.type')
+                AddRequestsAllowed = $addRequests
+                AddApprovalRequired = $(if ($null -eq $approval) { $false } elseif (Test-PostureNotReturned $approval) { $approval } elseif ($adds -is [bool]) { $adds } else { $script:PostureNotReturned })
+                # Microsoft: the settings are only present for an automatic assignment policy, so not there is an answer.
+                Automatic = ($null -ne (& $v $policy 'automaticRequestSettings'))
             }
         }
     } | Out-Null
@@ -1396,7 +1506,7 @@ function Invoke-PostureEntraCollection {
     # Its sensors sit on the domain controllers, so a tenant that does not sync from a domain is not asked: the
     # read would only say that there is no Defender for Identity here. SecurityIdentitiesHealth.Read.All.
     $syncs = $false
-    foreach ($o in @(& $load '01-organization' | Where-Object { $_ })) { if ((& $v $o 'onPremisesSyncEnabled') -eq $true) { $syncs = $true } }
+    foreach ($o in @((& $load '01-organization') | Where-Object { $_ })) { if ((& $v $o 'onPremisesSyncEnabled') -eq $true) { $syncs = $true } }
     if ($syncs) {
         Invoke-PostureStep -Label 'Defender for Identity health' -Folder $Folder -Script {
             $open = & $get "security/identities/healthIssues?`$filter=status eq 'open'"

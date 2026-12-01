@@ -6,8 +6,9 @@ function Get-PostureGovernanceFact {
         access packages and their policies, lifecycle workflows, PIM for Groups, the SSO protocol mix, SAML certificate expiry,
         administrative units, application owners and an HR-driven provisioning connector.
     .DESCRIPTION
-        Reads 06-users-summary, 07-groups, 04-role-holders, 10-service-principals and the gov-* files. Profile read: breakGlass. Thresholds read:
-        maxInactiveMemberPct, maxPasswordSsoPct, samlCertWarningDays, adminUnitScaleUsers. The interview items in the
+        Reads 06-users-summary, 06-guest-sponsors, 07-groups, 04-role-holders, 10-service-principals and the gov-* files. Profile read: breakGlass. Thresholds read:
+        maxInactiveMemberPct, maxPasswordSsoPct, samlCertWarningDays, adminUnitScaleUsers,
+        minimumApplicationOwners. The interview items in the
         spec (deprovisioning SLA, orphan accounts against an HR extract, SCIM error review) are not checks yet.
     #>
     [CmdletBinding()]
@@ -20,7 +21,7 @@ function Get-PostureGovernanceFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ maxInactiveMemberPct = 5; maxPasswordSsoPct = 10; samlCertWarningDays = 90; adminUnitScaleUsers = 1000 }
+    $t = @{ maxInactiveMemberPct = 5; maxPasswordSsoPct = 10; samlCertWarningDays = 90; adminUnitScaleUsers = 1000; minimumApplicationOwners = 2 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -34,7 +35,7 @@ function Get-PostureGovernanceFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $pct = { param($n, $d) if ($null -eq $n -or $null -eq $d) { $null } elseif ($d -le 0) { 0 } else { [Math]::Round(100.0 * $n / $d, 1) } }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $affectedCounts = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
     # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
     $partial = @{}
     $missing = { param([string[]] $Ids, [string] $File, [string] $Scope) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Entra collector; needs $Scope; check errors.txt)." } }
@@ -84,11 +85,27 @@ function Get-PostureGovernanceFact {
     # leaves the check with no answer, unless another policy already fails it.
     $reach = 'specificConnectedOrganizationUsers', 'allConfiguredConnectedOrganizationUsers', 'allExternalUsers', 'allDirectoryUsers'
     $inside = 'notSpecified', 'specificDirectoryUsers', 'specificDirectoryServicePrincipals', 'allMemberUsers', 'allDirectoryServicePrincipals', 'allDirectoryAgentIdentities'
-    $packageState = @{ external = 0; unknown = 0 }; $open = [System.Collections.Generic.List[object]]::new()
+    $packageState = @{ external = 0; unknown = 0; anyoneUnknown = 0; approvalUnknown = 0; insideUnknown = 0 }; $open = [System.Collections.Generic.List[object]]::new()
+    # From the same rows. GV-019 (21875): no policy is for everyone outside, whether or not anyone can ask through it now,
+    # as Microsoft's test reads it; every configured organisation is only to look into there, and passes. GV-020, filed
+    # under none: a policy that reaches guests, by the scopes of GV-013, asks for approval before it lets anyone in. Microsoft's 21879
+    # reads the acceptRequests and isApprovalRequired of Graph beta from v1.0, which lists neither, so it fails nobody (verify).
+    # GV-021, filed under none: every policy GV-013 leaves out, for people inside or with requests off, ends its access by
+    # an expiration or a repeating review. Automatic assignment ends when the rule no longer matches, and Microsoft offers
+    # no expiration on it, so it is left out; Microsoft's 21878 fails it, and a policy that is reviewed.
+    $anyone = [System.Collections.Generic.List[object]]::new(); $unapproved = [System.Collections.Generic.List[object]]::new(); $insideOpen = [System.Collections.Generic.List[object]]::new()
     $havePolicies = Read-PostureEvidenceJsonRow -Folder $Evidence -Name 'gov-02-assignment-policies' -OnRow {
         param($p)
         $target = [string](Get-PostureValue $p 'AllowedTargetScope'); $asks = Get-PostureValue $p 'RequestsAllowed'
-        if ($target -in $inside -or ($asks -is [bool] -and -not $asks)) { return }
+        $package = [string](Get-PostureValue $p 'AccessPackageName'); $label = "$(if ($package) { "$package`: " })$([string](Get-PostureValue $p 'DisplayName'))"
+        $known = $target -in $reach -or $target -in $inside
+        if ($target -eq 'allExternalUsers') { $anyone.Add([ordered]@{ name = $label; detail = "for everyone outside$(if ($asks -is [bool] -and -not $asks) { '; nobody can ask through it now' })" }) }
+        elseif (-not $known) { $packageState.anyoneUnknown++ }
+        $adds = Get-PostureValue $p 'AddRequestsAllowed'; $approval = Get-PostureValue $p 'AddApprovalRequired'
+        if ($target -notin $inside -and $approval -ne $true -and -not ($adds -is [bool] -and -not $adds)) {
+            if ($target -in $reach -and $adds -is [bool] -and $approval -is [bool]) { $unapproved.Add([ordered]@{ name = $label; detail = 'guests get access through this policy without approval' }) }
+            else { $packageState.approvalUnknown++ }
+        }
         # There and null is Microsoft's null: no expiration, no reviews, no repeat. Not there is not known.
         $expires = $(if (-not (Test-PostureValuePresent $p 'ExpirationType')) { $null } else { [string](Get-PostureValue $p 'ExpirationType') -in 'afterDateTime', 'afterDuration' })
         $reviewed = $(
@@ -96,19 +113,60 @@ function Get-PostureGovernanceFact {
             elseif ((Get-PostureValue $p 'ReviewEnabled') -ne $true) { $false }
             elseif (-not (Test-PostureValuePresent $p 'ReviewRecurrence')) { $null }
             else { [bool](Get-PostureValue $p 'ReviewRecurrence') })
+        $off = $target -in $inside -or ($asks -is [bool] -and -not $asks)
+        if (-not ($known -and $target -in $reach -and $asks -is [bool] -and $asks)) {
+            $automatic = Get-PostureValue $p 'Automatic'
+            if ($automatic -ne $true -and $expires -ne $true -and $reviewed -ne $true) {
+                if ($known -and $off -and $automatic -is [bool] -and $null -ne $expires -and $null -ne $reviewed) { $insideOpen.Add([ordered]@{ name = $label; detail = 'access through this policy has no expiration and no repeating review' }) }
+                else { $packageState.insideUnknown++ }
+            }
+        }
+        if ($off) { return }
         $judged = $target -in $reach -and $asks -is [bool]
         if ($judged) { $packageState.external++ }
         if ($expires -eq $true -or $reviewed -eq $true) { return }
         if (-not $judged -or $null -eq $expires -or $null -eq $reviewed) { $packageState.unknown++; return }
-        $package = [string](Get-PostureValue $p 'AccessPackageName')
-        $open.Add([ordered]@{ name = "$(if ($package) { "$package`: " })$([string](Get-PostureValue $p 'DisplayName'))"; detail = 'guests can ask for access through this policy, which has no expiration and no repeating review' })
+        $open.Add([ordered]@{ name = $label; detail = 'guests can ask for access through this policy, which has no expiration and no repeating review' })
     }
-    if (-not $havePolicies) { & $missing @('GV-013') 'gov-02-assignment-policies' 'EntitlementManagement.Read.All' }
+    if (-not $havePolicies) { & $missing @('GV-013', 'GV-019', 'GV-020', 'GV-021') 'gov-02-assignment-policies' 'EntitlementManagement.Read.All' }
     else {
         $facts.guestPackagePolicies = $packageState.external
         $facts.guestPackagePoliciesOpenEnded = $(if ($open.Count -gt 0 -or $packageState.unknown -eq 0) { $open.Count } else { $null })
         $affected.guestPackagePoliciesOpenEnded = @($open | Sort-Object { $_.name })
         if ($open.Count -eq 0 -and $packageState.unknown -gt 0) { $notEvaluated['GV-013'] = "$($packageState.unknown) access package polic$(if ($packageState.unknown -eq 1) { 'y does' } else { 'ies do' }) not say who can ask, whether access expires or whether it is reviewed (gov-02-assignment-policies.json)." }
+        foreach ($set in @(
+                @{ id = 'GV-019'; fact = 'packagePoliciesForAnyone'; rows = $anyone; unknown = $packageState.anyoneUnknown; what = 'whom they let in, or name a kind Microsoft has not documented' }
+                @{ id = 'GV-020'; fact = 'guestPackagePoliciesWithoutApproval'; rows = $unapproved; unknown = $packageState.approvalUnknown; what = 'whom they let in, whether anyone can ask or whether approval is required' }
+                @{ id = 'GV-021'; fact = 'insidePackagePoliciesOpenEnded'; rows = $insideOpen; unknown = $packageState.insideUnknown; what = 'whom they let in, whether anyone can ask, whether they assign automatically, whether access expires or whether it is reviewed' }
+            )) {
+            $facts[$set.fact] = $(if ($set.rows.Count -gt 0 -or $set.unknown -eq 0) { $set.rows.Count } else { $null })
+            $affected[$set.fact] = @($set.rows | Sort-Object { $_.name })
+            if ($set.unknown -eq 0) { continue }
+            $said = "$($set.unknown) access package polic$(if ($set.unknown -eq 1) { 'y does' } else { 'ies do' }) not say $($set.what) (gov-02-assignment-policies.json)"
+            if ($set.rows.Count -eq 0) { $notEvaluated[$set.id] = "$said. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } else { $notes[$set.id] = "Judged on the others; $said." }
+        }
+    }
+
+    # GV-022 (Zero Trust 21877): every guest has a sponsor. Read a row at a time; a guest whose sponsors Graph did not send
+    # could have one or not.
+    $sponsor = @{ guests = 0; none = 0; unknown = 0 }; $unsponsored = [System.Collections.Generic.List[object]]::new()
+    $haveSponsors = Read-PostureEvidenceRow -Folder $Evidence -Name '06-guest-sponsors' -OnRow {
+        param($r)
+        $sponsor.guests++; $n = Get-PostureNumber $r 'SponsorCount'
+        if ($null -eq $n) { $sponsor.unknown++; return }
+        if ($n -gt 0) { return }
+        $sponsor.none++
+        if ($unsponsored.Count -lt 500) { $unsponsored.Add([ordered]@{ name = [string](Get-PostureValue $r 'UserPrincipalName'); detail = 'guest with no sponsor' }) }
+    }
+    if (-not $haveSponsors) { & $missing @('GV-022') '06-guest-sponsors' 'User.Read.All' }
+    else {
+        $facts.guestsRead = $sponsor.guests
+        $facts.guestsWithoutSponsor = $(if ($sponsor.none -gt 0 -or $sponsor.unknown -eq 0) { $sponsor.none } else { $null })
+        $affected.guestsWithoutSponsor = @($unsponsored); $affectedCounts.guestsWithoutSponsor = $sponsor.none
+        if ($sponsor.unknown -gt 0) {
+            $said = "$($sponsor.unknown) guest(s) came back without their sponsors (06-guest-sponsors.json)"
+            if ($sponsor.none -eq 0) { $notEvaluated['GV-022'] = "$said. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } else { $notes['GV-022'] = "Judged on the others; $said." }
+        }
     }
 
     # Access package upkeep (Maester's MT.1107, MT.1109 and MT.1110): no package, catalog or policy names a group that is
@@ -312,7 +370,7 @@ function Get-PostureGovernanceFact {
     # The list read a row at a time into a summary the other domains share (Get-PostureServicePrincipalSummary): the
     # enterprise apps and the HR connectors are its rows, and whether every row says it is listed and on.
     $sps = Get-PostureServicePrincipalSummary -Evidence $Evidence
-    if ($null -eq $sps) { & $missing @('GV-007', 'GV-008', 'GV-010', 'GV-011', 'GV-012') '10-service-principals' 'Directory.Read.All' }
+    if ($null -eq $sps) { & $missing @('GV-007', 'GV-008', 'GV-010', 'GV-011', 'GV-012', 'GV-018') '10-service-principals' 'Directory.Read.All' }
     else {
         $apps = @($sps.enterpriseApps)
         # Which service principals are enterprise apps is only known when each says whether it is listed and on.
@@ -325,6 +383,26 @@ function Get-PostureGovernanceFact {
         $openToAll = @($apps | Where-Object { (Get-PostureValue $_ 'HomeTenantApp') -ne $true -and [string](Get-PostureValue $_ 'AppOwnerOrganizationId') -ne 'f8cdef31-a31e-4b4a-93e4-5f571e91255a' -and (Get-PostureValue $_ 'AppRoleAssignmentRequired') -ne $true })
         $facts.thirdPartyAppsOpenToAll = $(if ($listed -and (Test-PostureRowValue $apps 'HomeTenantApp', 'AppRoleAssignmentRequired') -and (Test-PostureRowPresent $apps 'AppOwnerOrganizationId')) { $openToAll.Count } else { $null })
         $affected.thirdPartyAppsOpenToAll = @($openToAll | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = 'any account in the tenant can sign in to it' } })
+        # GV-018 (Zero Trust 21869): an application that is on, has single sign-on set up, asks for no assignment and does not
+        # provision accounts for a chosen set either. Microsoft's own applications count where they have single sign-on set
+        # up, as Microsoft's test counts them. 10-app-provisioning has a row for each such application: its provisioning
+        # jobs and how many have a mapping without a scope; an application it does not answer for is unknown.
+        $openSso = @($sps.openSso); $unscoped = [System.Collections.Generic.List[object]]::new(); $provisioningUnknown = 0
+        $provisioning = $(if ($openSso.Count -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '10-app-provisioning' -Key 'Id' -Value @($openSso | ForEach-Object { [string](Get-PostureValue $_ 'Id') } | Where-Object { $_ }) })
+        foreach ($app in $openSso) {
+            $id = [string](Get-PostureValue $app 'Id')
+            $row = $(if ($null -ne $provisioning -and $id -and $provisioning.ContainsKey($id)) { $provisioning[$id] })
+            $jobs = Get-PostureNumber $row 'Jobs'; $wide = Get-PostureNumber $row 'UnscopedJobs'
+            if ($jobs -eq 0 -and $null -ne $jobs) { $unscoped.Add([ordered]@{ name = [string](Get-PostureValue $app 'DisplayName'); detail = 'asks for no assignment and has no provisioning job' }) }
+            elseif ($wide -gt 0) { $unscoped.Add([ordered]@{ name = [string](Get-PostureValue $app 'DisplayName'); detail = "asks for no assignment; $wide provisioning job(s) without a scope" }) }
+            elseif ($null -eq $jobs -or $null -eq $wide) { $provisioningUnknown++ }
+        }
+        $facts.ssoAppsOpenToAll = $(if ($unscoped.Count -gt 0 -or ($provisioningUnknown -eq 0 -and $sps.openSsoUnknown -eq 0)) { $unscoped.Count } else { $null })
+        $affected.ssoAppsOpenToAll = @($unscoped | Sort-Object { $_.name })
+        $ssoGap = @($(if ($provisioningUnknown -gt 0) { "the provisioning of $provisioningUnknown application(s) with single sign-on that ask for no assignment was not read (10-app-provisioning.json; needs Synchronization.Read.All)" }),
+            $(if ($sps.openSsoUnknown -gt 0) { "$($sps.openSsoUnknown) service principal(s) do not say whether they have single sign-on, are on or ask for an assignment" })) | Where-Object { $_ }
+        if (@($ssoGap).Count -gt 0 -and $unscoped.Count -eq 0) { $notEvaluated['GV-018'] = "None is open to all among the applications that were read, but $(@($ssoGap) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (@($ssoGap).Count -gt 0) { $notes['GV-018'] = "Judged on the applications that were read; $(@($ssoGap) -join '; ')." }
         $byMode = @{}
         foreach ($a in $apps) { $m = [string](Get-PostureValue $a 'PreferredSingleSignOnMode'); if (-not $m) { $m = 'none' }; $byMode[$m] = 1 + $(if ($byMode.ContainsKey($m)) { $byMode[$m] } else { 0 }) }
         $facts.ssoByMode = [ordered]@{}; foreach ($k in ($byMode.Keys | Sort-Object)) { $facts.ssoByMode[$k] = $byMode[$k] }
@@ -344,9 +422,9 @@ function Get-PostureGovernanceFact {
         if (@($apps | Where-Object { $_.Contains('OwnerCount') }).Count -eq 0 -and $apps.Count -gt 0) { $notEvaluated['GV-010'] = "10-service-principals.json does not say how many owners any application has: it predates the owner count, or Graph sent the service principals without their owners. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif (-not $listed -or -not (Test-PostureRowValue $apps 'OwnerCount')) { $notEvaluated['GV-010'] = "A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has (Graph may have sent it without its owners). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else {
-            $ownerless = @($apps | Where-Object { [int](Get-PostureValue $_ 'OwnerCount') -eq 0 })
-            $facts.enterpriseAppsWithoutOwner = $ownerless.Count
-            $affected.enterpriseAppsWithoutOwner = @($ownerless | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = 'enterprise application with no owner' } })
+            $ownerless = @($apps | Where-Object { [int](Get-PostureValue $_ 'OwnerCount') -lt [int]$t.minimumApplicationOwners } | Sort-Object { [int](Get-PostureValue $_ 'OwnerCount') })
+            $facts.enterpriseAppsWithFewerThanTwoOwners = $ownerless.Count
+            $affected.enterpriseAppsWithFewerThanTwoOwners = @($ownerless | ForEach-Object { $n = [int](Get-PostureValue $_ 'OwnerCount'); [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "enterprise application with $(if ($n -eq 0) { 'no owner' } elseif ($n -eq 1) { 'one owner' } else { "$n owners" })" } })
         }
 
         # (verify) HR connector detection by name (the pattern is in Get-PostureServicePrincipalSummary)
@@ -358,5 +436,5 @@ function Get-PostureGovernanceFact {
     if ($null -eq $aus) { & $missing @('GV-009') 'gov-05-administrative-units' 'AdministrativeUnit.Read.All' }
     else { $facts.administrativeUnits = @(& $rows $aus).Count }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; partial = $partial; notes = $notes; evidence = @('06-users-summary.json', '10-service-principals.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partial; notes = $notes; evidence = @('06-users-summary.json', '10-service-principals.json') }
 }

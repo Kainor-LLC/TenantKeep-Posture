@@ -122,6 +122,32 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
     }
 
+    It 'reads "<Answer>" as <Say> for the checks a SIEM covers (ID-014, EP-025, EP-038, EP-053, EP-054)' -ForEach @(
+        @{ Answer = 'Splunk'; Covered = $true; Say = 'a SIEM' }, @{ Answer = 'Microsoft Sentinel'; Covered = $true; Say = 'a SIEM' }, @{ Answer = 'SentinelOne'; Covered = $true; Say = 'a SIEM' }
+        @{ Answer = 'none'; Covered = $false; Say = 'no SIEM' }, @{ Answer = 'no'; Covered = $false; Say = 'no SIEM' }
+        @{ Answer = 'n/a'; Covered = $false; Say = 'no product' }, @{ Answer = 'unknown'; Covered = $false; Say = 'no product' }, @{ Answer = 'Not sure'; Covered = $false; Say = 'no product' }
+        @{ Answer = '-'; Covered = $false; Say = 'no product' }, @{ Answer = 'tbd'; Covered = $false; Say = 'no product' }, @{ Answer = ''; Covered = $false; Say = 'no product' }
+    ) {
+        $dir = Join-Path $script:Evidence "siem-$([guid]::NewGuid().ToString('n'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        foreach ($n in 'az-09-entra-diagnostic-settings', 'def-05-incidents-summary', 'def-05-incidents', 'def-08-alerts-summary', 'def-12-identity-alerts', 'def-13-mail-incidents') { '[]' | Set-Content (Join-Path $dir "$n.json") }
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $dir; A = $Answer; C = $Covered } {
+            param($Ev, $A, $C)
+            $p = Import-PostureProfile
+            $p.present = $true; $p.thirdParty = @{ siem = $A }; $p.licenses = @('E5', 'P1', 'MDE2', 'MDI', 'MDO2')
+            $provider = @{
+                identity = { @{ available = $true; facts = @{ logExportConfigured = $false }; affected = @{}; notEvaluated = @{}; evidence = @() } }
+                endpoint = { @{ available = $true; facts = @{ incidentsOpenOver7DaysUnassigned = 2; defenderHighAlertsNotTriaged = 1; identityAlertsStale = 1; identityAlertsClassifiedPct = 0; mailIncidentsStale = 1 }; affected = @{}; notEvaluated = @{}; evidence = @() } }
+            }
+            $run = Invoke-PostureCheckEvaluation -Catalog (Import-PostureCheckCatalog) -Baseline (Import-PostureBaseline -Baseline standard) -OrgProfile $p -Evidence $Ev -Domain identity, endpoint -FactProvider $provider
+            $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
+            foreach ($id in 'ID-014', 'EP-025', 'EP-038', 'EP-053', 'EP-054') {
+                $by[$id].status | Should -Be $(if ($C) { 'coveredBy' } else { 'fail' }) -Because "$id $($by[$id].reason)"
+                $by[$id].coveredBy | Should -Be $(if ($C) { "siem:$A" } else { $null })
+            }
+        }
+    }
+
     It 'applies the baseline: selection, per-check thresholds, severity override' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Strict -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $script:Provider

@@ -363,8 +363,9 @@ function Get-PostureDevicesFact {
                     $targets = @(@(& $v $r 'Targets') | Where-Object { $_ } | ForEach-Object { [string]$_ }); $priority = [string](& $v $r 'Priority')
                     @{
                         name = [string](& $v $r 'DisplayName'); state = (& $stateOf $r $Key); priority = $(if ($priority -match '^\d+$') { [int]$priority } else { 0 }); targets = $targets
-                        # Whom it reaches, or in which order, is not known.
-                        unknown = ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -match '^(unknown|allDevices)' }).Count -gt 0 -or $priority -notmatch '^\d+$' -or -not $assigned)
+                        # Whom it reaches, or in which order, is not known. Who is in a Configuration Manager collection
+                        # is not read, so one that names a collection is neither a closing nor an opening.
+                        unknown = ($targets.Count -eq 0 -or @($targets | Where-Object { $_ -match '^(unknown|allDevices|configurationManagerCollection)' }).Count -gt 0 -or $priority -notmatch '^\d+$' -or -not $assigned)
                     }
                 })
             $open = [System.Collections.Generic.List[string]]::new(); $unsaid = $false; $ended = $false; $tie = $false
@@ -681,6 +682,10 @@ function Get-PostureDevicesFact {
     else {
         $approvalList = @($approval | Where-Object { $_ })
         $facts.multiAdminApprovalPolicies = $approvalList.Count
+        # A policy asks nobody until it names an approver group (Zero Trust 51015). With none known to name one, a policy
+        # that does not say (one collected before each was read on its own) could be the one.
+        $withApprovers = @($approvalList | Where-Object { (Get-PostureNumber $_ 'ApproverGroupCount') -gt 0 }).Count
+        $facts.multiAdminApprovalWithApprovers = $(if ($withApprovers -gt 0 -or @($approvalList | Where-Object { $null -eq (Get-PostureNumber $_ 'ApproverGroupCount') }).Count -eq 0) { $withApprovers } else { $null })
         $facts.multiAdminApprovalCovers = (@($approvalList | ForEach-Object { [string](Get-PostureValue $_ 'PolicyType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')
     }
     # DEV-047 (Maester's MT.1103): each group that holds an Intune role is protected: it can hold a role, or it is in a

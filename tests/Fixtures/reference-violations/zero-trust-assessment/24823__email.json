@@ -1,0 +1,14 @@
+{
+  "item": "24823",
+  "breaks": "The default Company Portal profile has no support email address.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-branding.json",
+      "path": [
+        0,
+        "HasSupportEmail"
+      ],
+      "set": false
+    }
+  ]
+}

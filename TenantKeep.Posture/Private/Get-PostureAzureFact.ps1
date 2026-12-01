@@ -780,6 +780,13 @@ function Get-PostureAzureFact {
         $affected.publicIpsUnprotected = @($bare | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "$(if ([string](Get-PostureValue $_ 'ProtectionMode') -eq 'VirtualNetworkInherited') { "inherits from $(if ((Get-PostureValue $_ 'VirtualNetwork')) { (Get-PostureValue $_ 'VirtualNetwork') } else { 'its virtual network' }), which has no DDoS protection plan" } else { 'DDoS protection is off for this address' }), attached to a $([string](Get-PostureValue $_ 'AttachedTo')), $(& $label (Get-PostureValue $_ 'SubscriptionId'))" } })
     }
 
+    # What the profile says of a SIEM. One that names Sentinel can mean a workspace in another tenant (the question says
+    # so), so it never stands for the workspaces here. That is why AZ-027 and AZ-057 to AZ-059 carry "coveredBy": [] in
+    # the catalog: with siem:* a Sentinel in another tenant would read as covering these workspaces, and one that is
+    # here would never be judged. They are not applicable instead, where the profile names another product.
+    $siem = Get-PostureSiemAnswer -OrgProfile $OrgProfile
+    $noSentinel = 'No Microsoft Sentinel workspace in the subscriptions; OP-001 and AZ-057 ask whether a SIEM receives the logs.'
+
     # AZ-027: a Sentinel workspace receives Entra, Microsoft 365 and Defender XDR.
     $sentinel = & $load 'az-15-sentinel'
     if ($null -eq $sentinel) { & $missing @('AZ-027') 'az-15-sentinel' }
@@ -790,25 +797,65 @@ function Get-PostureAzureFact {
         $facts.sentinelWorkspaces = $ws.Count
         # The connectors are empty on a workspace with none; one without the field cannot say.
         $facts.sentinelWithCoreConnectors = $(if ($complete.Count -gt 0 -or (Test-PostureRowPresent $ws 'Connectors')) { $complete.Count } else { $null })
-        if ($ws.Count -eq 0) { $notEvaluated['AZ-027'] = 'No Microsoft Sentinel workspace in the subscriptions; OP-001 asks whether a SIEM receives these logs.' }
+        if ($ws.Count -eq 0) { $notEvaluated['AZ-027'] = $noSentinel }
         $affected.sentinelWithCoreConnectors = @($ws | Where-Object { $_ -notin $complete } | ForEach-Object { $have = @(([string](Get-PostureValue $_ 'Connectors')) -split ',\s*'); [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = "missing $(@($core | Where-Object { $_ -notin $have }) -join ', ')" } })
-        # The connectors are read for the first 50 workspaces: one of those with all three answers for the tenant.
-        & $onCoverage 'AZ-027' (& $coverage $ws 'az-15-sentinel-summary' 50 'Sentinel workspaces') ($facts.sentinelWithCoreConnectors -ge 1)
+        # AZ-057: where there are log workspaces, Sentinel is on for one. Without a workspace, or with another SIEM,
+        # there is nothing to judge; a Sentinel the profile names and this sign-in does not see has no answer.
+        $summary = & $load 'az-15-sentinel-summary'
+        $logs = Get-PostureValue $summary 'LogWorkspaces'; $onboarded = Get-PostureValue $summary 'OnboardedWorkspaces'; $notAsked = Get-PostureValue $summary 'OnboardingNotRead'
+        $facts.logWorkspaces = $logs
+        $facts.sentinelOn = $(if ($ws.Count -gt 0 -or [int]$onboarded -ge 1) { $true } elseif ($null -ne $logs -and $null -ne $onboarded -and $null -ne $notAsked -and [int]$notAsked -eq 0) { $false })
+        if ($facts.sentinelOn -ne $true) {
+            if ($siem.state -eq 'other') { $notApplicable['AZ-057'] = "The profile names $($siem.name) as the SIEM, so Microsoft Sentinel is not asked for. Verify there that it receives these logs." }
+            elseif ($null -eq $logs) { $notEvaluated['AZ-057'] = "az-15-sentinel-summary.json does not say how many Log Analytics workspaces there are. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
+            elseif ([int]$logs -eq 0 -and [int](Get-PostureValue $summary 'DefaultWorkspaces') -ge 1) { $notApplicable['AZ-057'] = "The only Log Analytics workspaces in the subscriptions are the $([int](Get-PostureValue $summary 'DefaultWorkspaces')) that Defender for Cloud makes by itself, which cannot hold Microsoft Sentinel; OP-001 asks whether a SIEM is in place." }
+            elseif ([int]$logs -eq 0) { $notApplicable['AZ-057'] = 'No Log Analytics workspace in the subscriptions for Microsoft Sentinel to watch; OP-001 asks whether a SIEM is in place.' }
+            elseif ($siem.state -eq 'sentinel') { $notEvaluated['AZ-057'] = "The profile names $($siem.name), and none of the $([int]$logs) Log Analytics workspace(s) this sign-in can see has Microsoft Sentinel. It may be in a subscription or tenant this sign-in does not read." }
+            elseif ($siem.state -eq 'unanswered') { $notEvaluated['AZ-057'] = 'The profile does not say whether a SIEM is in place, and another SIEM would watch these logs as well. Answer it with New-PostureProfile.' }
+            elseif ($null -eq $facts.sentinelOn) { $notEvaluated['AZ-057'] = "Whether Microsoft Sentinel is on could not be read for every Log Analytics workspace. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure)) with Reader on the subscriptions." }
+        }
+        # AZ-058: both agent risk logs reach one Sentinel workspace, by one diagnostic setting or several. Asked only of
+        # a tenant that has agents, whose risk the logs are about.
+        $agentSummary = & $load '10-agent-summary'
+        $agents = $(if ($null -ne $agentSummary) { Get-PostureValue $agentSummary 'AgentIdentities' })
+        if ($ws.Count -eq 0) { $notEvaluated['AZ-058'] = $noSentinel }
+        elseif ($null -ne $agentSummary -and $null -eq $agents) { $notEvaluated['AZ-058'] = '10-agent-summary.json does not say how many agent identities there are; its NotRead names what could not be read.' }
+        elseif ($null -ne $agents -and [int]$agents -eq 0) { $notApplicable['AZ-058'] = 'The tenant has no agent identity, so there is no agent risk to log.' }
+        $facts.sentinelAgentRiskLogs = $null
+        $entraLogs = & $load 'az-09-entra-diagnostic-settings'
+        if ($null -ne $entraLogs) {
+            $entraLogs = @(& $rows $entraLogs)
+            $same = { param($x) ([string]$x).Trim().TrimEnd('/').ToLowerInvariant() }
+            $wanted = @('RiskyAgents', 'AgentRiskEvents')
+            # One answer per workspace: which of the two do not reach it. A workspace without its id cannot be matched.
+            $short = @(foreach ($w in @($ws | Where-Object { Get-PostureValue $_ 'WorkspaceId' })) {
+                    $id = & $same (Get-PostureValue $w 'WorkspaceId')
+                    $sent = @($entraLogs | Where-Object { (& $same (Get-PostureValue $_ 'WorkspaceId')) -eq $id } | ForEach-Object { @(Get-PostureValue $_ 'Categories') } | ForEach-Object { [string]$_ })
+                    [pscustomobject]@{ Label = [string](Get-PostureValue $w 'Workspace'); Missing = @($wanted | Where-Object { $_ -notin $sent }) }
+                })
+            # A setting says where it sends (null is nowhere) and what; one without either could be the one.
+            $said = (Test-PostureRowValue $ws 'WorkspaceId') -and (Test-PostureRowPresent $entraLogs 'WorkspaceId') -and (Test-PostureRowPresent $entraLogs 'Categories')
+            $facts.sentinelAgentRiskLogs = $(if (@($short | Where-Object { $_.Missing.Count -eq 0 }).Count -gt 0) { $true } elseif ($said) { $false })
+            $affected.sentinelAgentRiskLogs = @($short | Where-Object { $_.Missing.Count -gt 0 } | ForEach-Object { [ordered]@{ name = $_.Label; detail = "does not receive $($_.Missing -join ', ')" } })
+        }
+        # The first 50 workspaces are read (az-15-sentinel-summary): one of those that has it answers for the tenant.
+        # AZ-027 waits for the solutions, below.
+        & $onCoverage 'AZ-058' (& $coverage $ws 'az-15-sentinel-summary' 50 'Sentinel workspaces') ($facts.sentinelAgentRiskLogs -eq $true)
     }
 
-    # AZ-039 to AZ-050: how each Microsoft Sentinel workspace is set up, one row per workspace in
+    # AZ-039 to AZ-050 and AZ-059: how each Microsoft Sentinel workspace is set up, one row per workspace in
     # az-22-sentinel-settings. A part the collector could not read is empty in the row and named in NotRead, and a
     # workspace with an empty field has no answer for the check that reads it. A check that asks for one workspace
     # passes on the first that has it and fails only when every workspace was read and none has it. A check that
     # asks it of every workspace fails on the first that lacks it, and has no answer when none lacks it and one was
     # not read.
-    $sentinelChecks = @('AZ-039', 'AZ-040', 'AZ-041', 'AZ-042', 'AZ-043', 'AZ-044', 'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050')
+    $sentinelChecks = @('AZ-039', 'AZ-040', 'AZ-041', 'AZ-042', 'AZ-043', 'AZ-044', 'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-059')
     $settings = & $load 'az-22-sentinel-settings'
     if ($null -eq $settings) { & $missing $sentinelChecks 'az-22-sentinel-settings' }
     else {
         $sw = @(& $rows $settings)
         $facts.sentinelSettingsWorkspaces = $sw.Count
-        if ($sw.Count -eq 0) { foreach ($id in $sentinelChecks) { $notEvaluated[$id] = 'No Microsoft Sentinel workspace in the subscriptions; OP-001 asks whether a SIEM receives the logs.' } }
+        if ($sw.Count -eq 0) { foreach ($id in $sentinelChecks) { $notEvaluated[$id] = $noSentinel } }
         else {
             # $one: true when a workspace has it, false when all were read and none has it, otherwise unknown.
             $one = {
@@ -888,6 +935,14 @@ function Get-PostureAzureFact {
             & $every 'sentinelWithoutCollectionRule' @('CollectionRules') { [int](Get-PostureValue $_ 'CollectionRules') -ge 1 } { 'no data collection rule sends to it' }
             # AZ-050: the tables detection reads are on the Analytics plan.
             & $every 'sentinelOffPlanTables' @('TablePlans') { @((& $pairs (Get-PostureValue $_ 'TablePlans')).get_Values() | Where-Object { $_ -ne 'Analytics' }).Count -eq 0 } { $plans = & $pairs (Get-PostureValue $_ 'TablePlans'); @($plans.get_Keys() | Where-Object { $plans[$_] -ne 'Analytics' } | ForEach-Object { "$_ on $($plans[$_])" }) -join ', ' }
+            # AZ-027 and AZ-059: a solution from the Content hub, by its whole name, in a workspace. Defender XDR's
+            # carries its connector, and had another name before.
+            $installed = { param($w, [string[]] $Names) @(([string](Get-PostureValue $w 'Solutions')) -split ';\s*' | Where-Object { $_ -in $Names }).Count -gt 0 }
+            $facts.sentinelDefenderXdrSolution = & $one @('Solutions') { & $installed $_ @('Microsoft Defender XDR', 'Microsoft 365 Defender') }
+            $facts.sentinelPurviewSolution = & $one @('Solutions') { & $installed $_ @('Microsoft Purview Information Protection') }
+            if ($facts.sentinelDefenderXdrSolution -eq $false) { $affected.sentinelWithCoreConnectors = @(@($affected.sentinelWithCoreConnectors) + @($sw | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Workspace'); detail = 'the Microsoft Defender XDR solution is not installed' } }) | Where-Object { $_ }) }
+            $labels = & $load 'pv-01-sensitivity-labels'
+            if ($null -ne $labels -and @(& $rows $labels).Count -eq 0) { $notApplicable['AZ-059'] = 'The tenant has no sensitivity label, so there is no label activity to send.' }
             $unread = @($sw | Where-Object { [string](Get-PostureValue $_ 'NotRead') })
             if ($unread.Count -gt 0) { foreach ($id in $sentinelChecks) { $notes[$id] = "Not everything could be read in $($unread.Count) of $($sw.Count) workspace(s): $(@($unread | ForEach-Object { "$([string](Get-PostureValue $_ 'Workspace')) ($([string](Get-PostureValue $_ 'NotRead')))" }) -join '; ')." } }
             # The first 50 workspaces are read. Beyond them, a check that asks for one workspace answers when one of
@@ -898,8 +953,28 @@ function Get-PostureAzureFact {
                 'AZ-042' = ($facts.sentinelWithoutUeba -ge 1); 'AZ-043' = ($facts.sentinelThreatIntel -eq $true); 'AZ-044' = ($facts.sentinelHealthLogs -eq $true)
                 'AZ-045' = ($facts.sentinelShortRetention -ge 1); 'AZ-046' = ($facts.sentinelWatchlist -eq $true); 'AZ-047' = ($facts.sentinelHunting -eq $true)
                 'AZ-048' = ($facts.sentinelWithoutWorkbook -ge 1); 'AZ-049' = ($facts.sentinelWithoutCollectionRule -ge 1); 'AZ-050' = ($facts.sentinelOffPlanTables -ge 1)
+                'AZ-059' = ($facts.sentinelPurviewSolution -eq $true)
             }
             foreach ($id in $sentinelChecks) { & $onCoverage $id $swCover ([bool]$answered[$id]) }
+        }
+    }
+    # AZ-027 stands on both files: the first 50 workspaces are read, and one with the connectors and one with the
+    # solution answer for the tenant.
+    if ($null -ne $sentinel) {
+        $passes = $facts.sentinelWithCoreConnectors -ge 1 -and $facts['sentinelDefenderXdrSolution'] -eq $true
+        & $onCoverage 'AZ-027' (& $coverage @(& $rows $sentinel) 'az-15-sentinel-summary' 50 'Sentinel workspaces') $passes
+        if ($null -ne $settings) { & $onCoverage 'AZ-027' (& $coverage @(& $rows $settings) 'az-22-sentinel-settings-summary' 50 'Sentinel workspaces') $passes }
+    }
+    # A workspace that is there is judged, whatever SIEM the profile names: someone pays for it and may rely on it. With
+    # another SIEM and no Sentinel listed there is nothing to ask. A Sentinel its onboarding state shows, and the list
+    # does not, was not read, so it keeps no answer.
+    $listed = @(& $rows $sentinel).Count + @(& $rows $settings).Count
+    if ($siem.state -eq 'other' -and $listed -eq 0 -and $facts['sentinelOn'] -ne $true) {
+        # Where the onboarding state was not read, a Sentinel that is not listed can be there.
+        $sentinelNone = $(if ($facts['sentinelOn'] -eq $false) { 'the subscriptions have no Microsoft Sentinel workspace' } else { 'no Sentinel workspace is listed in the subscriptions' })
+        foreach ($id in @('AZ-027', 'AZ-058') + $sentinelChecks) {
+            $notEvaluated.Remove($id)
+            $notApplicable[$id] = "The profile names $($siem.name) as the SIEM and $sentinelNone. Verify there that it receives these logs."
         }
     }
 

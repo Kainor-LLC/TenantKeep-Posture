@@ -1,0 +1,24 @@
+{
+  "item": "MT.1081",
+  "breaks": "An account synced from on-premises AD is eligible for User Administrator.",
+  "edits": [
+    {
+      "file": "evidence/04-role-holders.json",
+      "append": {
+        "UserId": "99999999-0000-0000-0000-000000000001",
+        "UserPrincipalName": "synced.admin@fernquill.example",
+        "DisplayName": "Synced Admin",
+        "AccountEnabled": true,
+        "Synced": true,
+        "Role": "User Administrator",
+        "RoleDefinitionId": "fe930be7-5e62-47db-91af-98c3a49a38b1",
+        "DirectoryScopeId": "/",
+        "AssignmentType": "Eligible",
+        "Held": "Eligible",
+        "GroupId": null,
+        "GroupName": null,
+        "Membership": ""
+      }
+    }
+  ]
+}

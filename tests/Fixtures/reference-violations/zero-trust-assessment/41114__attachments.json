@@ -1,0 +1,13 @@
+{
+  "item": "41114",
+  "breaks": "Safe Attachments is off for SharePoint, OneDrive and Teams.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-global.json",
+      "path": [
+        "EnableATPForSPOTeamsODB"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -136,11 +136,13 @@ Describe 'Administrators who hold a role as eligible only, or through a group' {
         $r.reason | Should -BeNullOrEmpty -Because 'everyone was read'
     }
 
-    It 'counts Global Administrators as people: the group''s two members, not the group as one (ID-001)' {
+    It 'counts Global Administrators as people: the group''s two members, not the group as one, and the eligible one (ID-001)' {
         $r = $script:T.by['ID-001']
-        $r.observed['globalAdmins'] | Should -Be 4
-        $r.status | Should -Be 'pass'
-        @($r.affected | Where-Object { $_.name -eq 'Tina Tier' })[0].detail | Should -Be 'user tina.tier0@contoso.example (through the group SG-Tier0-Admins)'
+        $r.observed['globalAdminsHeld'] | Should -Be 5
+        $r.observed['globalAdminsStandingPeople'] | Should -Be 4
+        $r.status | Should -Be 'fail' -Because 'Microsoft asks for fewer than five, and an eligible one counts'
+        @($r.affected | Where-Object { $_.name -eq 'Erin Eligible' })[0].detail | Should -Be 'user erin.eligible@contoso.example, Eligible'
+        @($r.affected | Where-Object { $_.name -eq 'Tina Tier' })[0].detail | Should -Be 'user tina.tier0@contoso.example, through the group SG-Tier0-Admins'
     }
 
     It 'lists a permanent role held through a group among the permanent assignments (ID-002)' {
@@ -215,10 +217,10 @@ Describe 'A group that holds a role and was not opened' {
             $r.reason | Should -Be 'Judged on the 4 administrators that were read; 1 group(s) hold a role and this evidence is from before their members were read (SG-Tier0-Admins).'
         }
 
-        It 'has no count of Global Administrators: two were seen and the group''s people are unknown (ID-001)' {
+        It 'has no count of Global Administrators: two and an eligible one were seen and the group''s people are unknown (ID-001)' {
             $r = $script:T.by['ID-001']
-            $r.status | Should -Be 'notEvaluated' -Because 'two would pass, and the group could hold twenty more'
-            $r.reason | Should -Match '^2 Global Administrator\(s\) among the role holders that were read, but 1 group\(s\) hold Global Administrator'
+            $r.status | Should -Be 'notEvaluated' -Because 'three would pass, and the group could hold twenty more'
+            $r.reason | Should -Match '^3 Global Administrator\(s\) among the role holders that were read, but 1 group\(s\) hold Global Administrator'
             $r.reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Entra"
         }
 
@@ -244,7 +246,75 @@ Describe 'A group that holds a role and was not opened' {
     It 'fails ID-001 on a floor that is already over the limit' {
         $t = & $script:Checks (& $script:Tenant 'old-many' -NoHolders -ExtraGlobalAdmins 5)
         $t.by['ID-001'].status | Should -Be 'fail'
-        $t.by['ID-001'].reason | Should -Match '^At least 7: 1 group\(s\) hold Global Administrator'
+        $t.by['ID-001'].reason | Should -Match '^At least 8: 1 group\(s\) hold Global Administrator'
+    }
+
+    It 'takes no group as read from a summary that does not carry the list (<_>)' -ForEach 'GroupsNotRead', 'EligibleMembersNotRead' {
+        $dir = & $script:Tenant "summary-without-$_"
+        $summary = Get-Content -Raw (Join-Path $dir '04-role-holders-summary.json') | ConvertFrom-Json -AsHashtable
+        $summary.Remove($_)
+        & $script:Write $dir '04-role-holders-summary' $summary
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        (& $script:Checks $dir).by['ID-003'].status | Should -Be 'notEvaluated' -Because 'a synced person in the group could have gone unread'
+    }
+
+    It 'takes no group as read when the holders'' summary is not there (<Id>)' -ForEach @{ Id = 'ID-001' }, @{ Id = 'ID-003' }, @{ Id = 'ID-062' } {
+        $dir = & $script:Tenant "no-summary-$Id"
+        # Without the eligible one, four hold the role, which would pass.
+        & $script:Write $dir '04-role-assignments-pim-eligible' @()
+        & $script:Write $dir '04-role-assignments-summary' @{ source = 'pim' }
+        & $script:Write $dir '04-role-holders' @(@(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable) | Where-Object { $_.Held -ne 'Eligible' })
+        & $script:Write $dir '04-role-privilege' @(@{ Id = 'r-GlobalAdministrator'; DisplayName = 'Global Administrator'; IsBuiltIn = $true; IsPrivileged = $true }, @{ Id = 'r-ExchangeAdministrator'; DisplayName = 'Exchange Administrator'; IsBuiltIn = $true; IsPrivileged = $false })
+        $r = (& $script:Checks $dir).by[$Id]
+        $r.status | Should -Be 'pass' -Because $r.reason
+        Remove-Item -LiteralPath (Join-Path $dir '04-role-holders-summary.json')
+        $r = (& $script:Checks $dir).by[$Id]
+        $r.status | Should -Be 'notEvaluated' -Because 'nothing says the group was read'
+        $r.reason | Should -Match 'SG-Tier0-Admins'
+    }
+
+    It 'ID-001 counts the service principals eligible for the role or in a group that holds it, and has no answer when the group''s were not read' {
+        $with = {
+            param([string] $Name, $Sp, [hashtable] $More = @{})
+            $dir = & $script:Tenant $Name -GroupServicePrincipals $Sp @More
+            & $script:Write $dir '04-role-assignments-pim-eligible' @()
+            & $script:Write $dir '04-role-assignments-summary' @{ source = 'pim' }
+            & $script:Write $dir '04-role-holders' @(@(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable) | Where-Object { $_.Held -ne 'Eligible' })
+            (& $script:Checks $dir).by['ID-001']
+        }
+        (& $with 'sp-none' @()).status | Should -Be 'pass' -Because 'four people'
+        $r = & $with 'sp-one' @(@{ Id = 'sp-in-group'; Name = 'Deploy Pipeline' })
+        $r.status | Should -Be 'fail' -Because 'four people and an application'
+        $r.observed['globalAdminsHeld'] | Should -Be 5
+        $r = & $with 'sp-unread' @() @{ ServicePrincipalsNotRead = $true }
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'service principals among the members of 1 group'
+        (& $with 'sp-old' @() @{ NoServicePrincipalRead = $true }).status | Should -Be 'notEvaluated'
+    }
+
+    It 'takes an eligible assignment that does not say what holds it, or which role, for unknown, not for an application (<_>)' -ForEach 'PrincipalType', 'Role' {
+        $dir = & $script:Tenant "eligible-vague-$_"
+        # Four people: the two break-glass accounts, Tom through the group, and Erin, eligible.
+        & $script:Write $dir '04-role-holders' @(@(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable) | Where-Object { $_.UserId -ne 'u-tina' })
+        (& $script:Checks $dir).by['ID-001'].status | Should -Be 'pass'
+        $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-pim-eligible.json') | ConvertFrom-Json -AsHashtable)
+        $gone = $_
+        foreach ($r in $rows) { $r.Remove($gone) }
+        & $script:Write $dir '04-role-assignments-pim-eligible' $rows
+        $t = & $script:Checks $dir
+        foreach ($id in 'ID-001', 'ID-063') { $t.by[$id].status | Should -Be 'notEvaluated' -Because $id; $t.by[$id].reason | Should -Match 'eligible assignment' }
+    }
+
+    It 'holds the 67 Control Plane roles as Maester 2.3.0 carries them' {
+        InModuleScope TenantKeep.Posture {
+            # Microsoft Enterprise Access Model classification (EntraOps): a digest of the sorted ids, so that a role
+            # taken out, added or mistyped fails here.
+            $ids = [string[]]@($script:PostureControlPlaneRole | ForEach-Object { $_.ToLowerInvariant() })
+            $ids.Count | Should -Be 67
+            [array]::Sort($ids, [System.StringComparer]::Ordinal)
+            $digest = [System.Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($ids -join "`n"))).ToLowerInvariant()
+            $digest | Should -Be '57e791acb54d536949577676d12db823f9853eb435ea66ba7cd853aca33ca624'
+        }
     }
 
     It 'says so in the collector''s own words when it could not open the group' {
@@ -256,8 +326,9 @@ Describe 'A group that holds a role and was not opened' {
     It 'treats who can join a group as unknown for who is an administrator, not for who holds the role today' {
         $t = & $script:Checks (& $script:Tenant 'pim-denied' -EligibleNotRead 'SG-Tier0-Admins')
         $t.by['AU-008'].reason | Should -Match 'who can join 1 group\(s\) that hold a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
-        $t.by['ID-001'].status | Should -Be 'pass' -Because 'the members were read: the people who hold the role today are known'
-        $t.by['ID-001'].reason | Should -BeNullOrEmpty
+        $t.by['ID-001'].status | Should -Be 'fail' -Because 'five were seen, and who can join the group can only add'
+        $t.by['ID-001'].reason | Should -Match '^At least 5: who can join 1 group'
+        $t.by['ID-002'].reason | Should -Not -Match 'who can join' -Because 'it asks who holds the role today'
     }
 
     It 'ID-063 counts every Global Administrator, eligible and through a group included, and fails above eight' {
@@ -288,7 +359,8 @@ Describe 'A group that holds a role and was not opened' {
         $t.identity.globalAdminsAnyHold | Should -Be 9
         $t.by['ID-063'].status | Should -Be 'fail'
         @($t.by['ID-063'].affected.name) | Should -Contain 'Deploy Pipeline'
-        $t.by['ID-001'].status | Should -Not -Be 'notEvaluated' -Because 'the people checks do not read the service principal file'
+        @($t.by['ID-001'].affected.name) | Should -Contain 'Deploy Pipeline' -Because 'it counts the service principals ID-063 does'
+        $t.by['ID-001'].observed['globalAdminsHeld'] | Should -Be 9
     }
 
     It 'ID-063 has no answer on a collection from before the service principals in role groups were read, unless already over eight' {
@@ -304,7 +376,7 @@ Describe 'A group that holds a role and was not opened' {
         $t = & $script:Checks (& $script:Tenant 'ga-sp-refused' -ExtraGlobalAdmins 3 -ServicePrincipalsNotRead)
         $t.by['ID-063'].status | Should -Be 'notEvaluated'
         $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
-        $t.by['ID-001'].status | Should -Not -Be 'notEvaluated' -Because 'the people were read'
+        $t.by['ID-001'].status | Should -Be 'fail' -Because 'eight people are over the limit, whoever else is in the group'
         $t = & $script:Checks (& $script:Tenant 'ga-sp-refused-many' -ExtraGlobalAdmins 4 -ServicePrincipalsNotRead)
         $t.by['ID-063'].status | Should -Be 'fail'
         $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
@@ -553,11 +625,38 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $f.affected.guestsWithPrivilegedRoles[0].detail | Should -Be 'guest reader@contoso.example: Global Reader (Eligible)'
     }
 
+    It 'ID-062 fails a guest in a Control Plane role Entra does not mark, by the role''s id, and has no answer without one' {
+        $dir = & $script:Priv 'priv-guest-plane' -UserType @{ 'groups@contoso.example' = 'Guest' } -Extra @(@{ Id = 'p-g1'; Upn = 'groups@contoso.example'; Name = 'Partner'; Role = 'Groups Administrator'; Type = 'Assigned'; Held = 'Direct' })
+        $rows = @(Get-Content -Raw (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
+        $defs = @(Get-Content -Raw (Join-Path $dir '04-role-privilege.json') | ConvertFrom-Json -AsHashtable) + @(@{ Id = 'x'; DisplayName = 'Groups Administrator'; IsBuiltIn = $true; IsPrivileged = $false })
+        & $script:Write $dir '04-role-privilege' $defs
+        $judge = { param($RoleId) foreach ($r in $rows) { if ($r.UserPrincipalName -eq 'groups@contoso.example') { $r.RoleDefinitionId = $RoleId } }; & $script:Write $dir '04-role-holders' $rows; & $script:Id $dir }
+        $f = & $judge 'fdd7a751-b60b-444a-984c-02652fe8fa1c'
+        $f.facts.guestsWithPrivilegedRoles | Should -Be 1 -Because 'Maester''s MT.1025 fails a guest in it'
+        $f.affected.guestsWithPrivilegedRoles[0].detail | Should -Be 'guest groups@contoso.example: Groups Administrator (Direct)'
+        $f = & $judge '11111111-2222-3333-4444-555555555555'
+        $f.facts.guestsWithPrivilegedRoles | Should -Be 0 -Because 'a custom role of the same name is not the built-in one'
+        $f.notEvaluated.Contains('ID-062') | Should -BeFalse
+        (& $judge $null).notEvaluated['ID-062'] | Should -Match '1 role\(s\) held by a guest carry no id'
+    }
+
+    It 'ID-001 asks for two people who hold the role for good, whoever is eligible, and never takes none read for too few' {
+        $ga = '62e90394-69f5-4237-9190-012177145e10'
+        $dir = & $script:Priv 'ga-floor'
+        $row = { param($Name, $Held, $Type) @{ UserId = $Name; UserPrincipalName = "$Name@contoso.example"; DisplayName = $Name; AccountEnabled = $true; Synced = $false; Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = $Type; Held = $Held; GroupId = $null; GroupName = $null; Membership = '' } }
+        $put = { param($Rows) & $script:Write $dir '04-role-assignments-active' @(); & $script:Write $dir '04-role-holders' $Rows; InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }; & $script:Checks $dir }
+        (& $put @((& $row 'a' 'Direct' 'Assigned'), (& $row 'b' 'Eligible' 'Eligible'), (& $row 'c' 'Direct' 'Activated'))).by['ID-001'].status | Should -Be 'fail' -Because 'one person holds it for good'
+        (& $put @((& $row 'a' 'Direct' 'Assigned'), (& $row 'b' 'Direct' 'Assigned'), (& $row 'c' 'Eligible' 'Eligible'), (& $row 'd' 'Eligible' 'Eligible'))).by['ID-001'].status | Should -Be 'pass' -Because 'four in all'
+        (& $put @((& $row 'a' 'Direct' 'Assigned'), (& $row 'b' 'Direct' 'Assigned'), (& $row 'c' 'Eligible' 'Eligible'), (& $row 'd' 'Eligible' 'Eligible'), (& $row 'e' 'Eligible' 'Eligible'))).by['ID-001'].status | Should -Be 'fail'
+        $r = (& $put @()).by['ID-001']
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+    }
+
     It 'ID-062 has no answer without the file when a guest, or a holder whose account type is not said, holds a role off the list' {
-        $reader = @(@{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Global Reader'; Type = 'Eligible'; Held = 'Eligible' })
+        $reader = @(@{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Custom Reader'; Type = 'Eligible'; Held = 'Eligible' })
         $f = & $script:Id (& $script:Priv 'priv-guest-reader-old' -NoDefinitions -UserType @{ 'reader@contoso.example' = 'Guest' } -Extra $reader)
         $f.facts.guestsWithPrivilegedRoles | Should -Be 0
-        $f.notEvaluated['ID-062'] | Should -Match '04-role-privilege\.json was not collected, so whether 1 role\(s\) held by guests are privileged is not known \(Global Reader\)' -Because 'Entra may mark the role, and Microsoft''s test would fail the guest'
+        $f.notEvaluated['ID-062'] | Should -Match '04-role-privilege\.json was not collected, so whether 1 role\(s\) held by guests are privileged is not known \(Custom Reader\)' -Because 'Entra may mark the role, and Microsoft''s test would fail the guest'
         $f = & $script:Id (& $script:Priv 'priv-type-reader-old' -NoDefinitions -UserType @{ 'reader@contoso.example' = $null } -Extra $reader)
         $f.notEvaluated['ID-062'] | Should -Match 'does not say whether the account is a guest: reader@contoso\.example'
         $f = & $script:Id (& $script:Priv 'priv-member-reader-old' -NoDefinitions -Extra $reader)

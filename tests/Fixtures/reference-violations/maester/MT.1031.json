@@ -1,0 +1,25 @@
+{
+  "item": "MT.1031",
+  "breaks": "PIM's alert for roles assigned outside PIM is active and names a Groups Administrator, a Control Plane role.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-alert-outside.json",
+      "path": [
+        "IsActive"
+      ],
+      "set": true
+    },
+    {
+      "file": "evidence/04-pim-alert-outside.json",
+      "path": [
+        "Incidents"
+      ],
+      "append": {
+        "AssigneeDisplayName": "Riley Okonkwo",
+        "AssigneeUserPrincipalName": "riley@fernquill.example",
+        "Role": "Groups Administrator",
+        "AssignmentCreatedDateTime": "2026-03-02T08:00:00Z"
+      }
+    }
+  ]
+}

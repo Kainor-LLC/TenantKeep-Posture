@@ -121,6 +121,7 @@ BeforeAll {
     $script:KnownCaps = @(
         'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 50'    # Sentinel workspaces whose data connectors are read (az-15-sentinel-summary)
         'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 50'    # Sentinel workspaces whose configuration is read (az-22-sentinel-settings-summary)
+        'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 200'   # log workspaces asked whether Sentinel is on, where none is listed (OnboardingNotRead in az-15-sentinel-summary counts the rest)
         'Invoke-PostureAzureCollection.ps1 | Limit-PostureList -Limit 200'   # network resources whose diagnostic settings are read (az-20-network-diagnostics-summary)
         'Invoke-PostureNetworkAccessCollection.ps1 | Limit-PostureList -Limit 500'   # private applications whose assignment is looked up (gsa-07-private-apps-summary)
         'Invoke-PostureNetworkAccessCollection.ps1 | Limit-PostureList -Limit 500'   # private applications whose segments are read (gsa-10-private-app-segments-summary)
@@ -166,7 +167,7 @@ BeforeAll {
         [ordered]@{
             Workspace = "law-$n"; SubscriptionId = 'sub-1'; RulesEnabled = 4; RuleKinds = 'Fusion, Scheduled'; AutomationActive = 1; PlaybookRules = 1; PlaybooksOff = 0
             Watchlists = 1; ActiveWatchlists = 1; Ueba = 'on'; UebaSources = 'AuditLogs, SigninLogs'; ThreatIntelConnectors = 1; ThreatIndicators = 400; HealthLogs = 'on'; RetentionDays = 90
-            TableRetention = 'SigninLogs=730; AuditLogs=730'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics'; HuntingQueries = 2; Bookmarks = 1; Workbooks = 1; CollectionRules = 1; Solutions = 'Microsoft Entra ID'; NotRead = ''
+            TableRetention = 'SigninLogs=730; AuditLogs=730'; TablePlans = 'SigninLogs=Analytics; AuditLogs=Analytics'; HuntingQueries = 2; Bookmarks = 1; Workbooks = 1; CollectionRules = 1; Solutions = 'Microsoft Entra ID; Microsoft Defender XDR'; NotRead = ''
         }
     }
     $script:Sentinel = {

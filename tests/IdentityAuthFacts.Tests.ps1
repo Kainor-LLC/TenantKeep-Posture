@@ -270,7 +270,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         (& $script:IdFacts $unsaid @{ guestInviters = 'guestInviters' }).facts.guestInvitesTooOpen | Should -BeNullOrEmpty
     }
 
-    It 'ID-003 counts a synced account eligible for a role only under syncedAdminScope all, and has no answer when its row does not say' {
+    It 'ID-003 counts a synced account eligible for a role unless syncedAdminScope is standing, and has no answer when its row does not say' {
         $ga = '62e90394-69f5-4237-9190-012177145e10'
         $active = @(@{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Assigned'; PrincipalType = 'user'; PrincipalName = 'Cloud Admin'; PrincipalUpn = 'cloud@contoso.example'; PrincipalSynced = $false; PrincipalId = 'u-1' })
         $eligible = @(@{ Role = 'Global Administrator'; RoleDefinitionId = $ga; AssignmentType = 'Eligible'; PrincipalType = 'user'; PrincipalName = 'Synced Admin'; PrincipalUpn = 'synced@contoso.example'; PrincipalSynced = $true; PrincipalId = 'u-2' })
@@ -280,9 +280,9 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         )
         $files = @{ '04-role-assignments-active' = $active; '04-role-assignments-pim-eligible' = $eligible; '04-role-holders' = $holders; '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() } }
         $dir = & $script:Folder 'id003' $files
-        (& $script:IdFacts $dir @{}).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'the standard reading judges who holds a role today'
-        $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
-        $f.facts.adminsSyncedFromOnPrem | Should -Be 1
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'standing' }).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'that reading judges who holds a role today'
+        $f = & $script:IdFacts $dir @{}
+        $f.facts.adminsSyncedFromOnPrem | Should -Be 1 -Because 'every holder counts by default (Zero Trust 21814)'
         $f.affected.adminsSyncedFromOnPrem[0].name | Should -Be 'Synced Admin: Global Administrator'
         $holders[1].Remove('Synced'); $files['04-role-holders'] = $holders; $eligible[0].Remove('PrincipalSynced'); $files['04-role-assignments-pim-eligible'] = $eligible
         $dir = & $script:Folder 'id003-unsaid' $files
@@ -302,7 +302,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
             # so a flag is compared as text, not 'absent' as a flag).
             if ('absent' -ne $Synced) { $a['PrincipalSynced'] = $Synced; $h['Synced'] = $Synced }
             if ('absent' -ne $UserSynced) { $u['OnPremisesSyncEnabled'] = $UserSynced }
-            @{ '04-role-assignments-active' = @($a); '04-role-assignments-pim-eligible' = @(); '04-role-holders' = @($h); '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() }; '06-users-admins' = @($u) }
+            @{ '04-role-assignments-active' = @($a); '04-role-assignments-pim-eligible' = @(); '04-role-holders' = @($h); '04-role-holders-summary' = @{ GroupsNotRead = @(); EligibleMembersNotRead = @() }; '04-role-assignments-summary' = @{ source = 'pim' }; '06-users-admins' = @($u) }
         }
 
         # Graph sent onPremisesSyncEnabled with the principal, null: never synced.
@@ -344,7 +344,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
 
         # The eligible assignments not collected at all.
         $dir = & $script:Folder 'id003-noeligible' $base
-        (& $script:IdFacts $dir @{}).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'the standard reading asks only about who holds a role today'
+        (& $script:IdFacts $dir @{ syncedAdminScope = 'standing' }).facts.adminsSyncedFromOnPrem | Should -Be 0 -Because 'the standing reading asks only about who holds a role today'
         $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
         $f.notEvaluated['ID-003'] | Should -Match '04-role-assignments-pim-eligible.json was not collected'
         $seen = $base.Clone(); $seen['04-role-assignments-active'] = @(& $row 'u-1' 'cloud@contoso.example' $true); $seen['04-role-holders'] = @(& $person 'u-1' 'cloud@contoso.example' $true)
@@ -371,6 +371,12 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         (& $script:IdFacts (& $script:Folder 'id003-fallback-gov' $governanceSkus) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance'
         $p1Skus = $fallback.Clone(); $p1Skus['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
         (& $script:IdFacts (& $script:Folder 'id003-fallback-p1skus' $p1Skus) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'subscriptions read whole without P2 or Governance say nobody can be eligible'
+
+        # A tenant with several subscriptions: each one's plans are read, not the list as one object.
+        $several = $fallback.Clone(); $several['01-subscribed-skus'] = @(@{ skuPartNumber = 'FLOW_FREE'; servicePlans = @(@{ servicePlanName = 'FLOW_FREE' }) }, @{ skuPartNumber = 'EMSPREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }, @{ servicePlanName = 'AAD_PREMIUM_P2' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-several' $several) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'and the tenant has Entra ID P2' -Because 'the second of two subscriptions carries it'
+        $none = $fallback.Clone(); $none['01-subscribed-skus'] = @(@{ skuPartNumber = 'FLOW_FREE'; servicePlans = @(@{ servicePlanName = 'FLOW_FREE' }) }, @{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-several-none' $none) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'neither of two subscriptions carries P2 or Governance, so nobody can be eligible'
 
         # An empty eligible list with no summary, or a summary that does not say its source, was not shown to be read.
         $noSummary = $fallback.Clone(); $noSummary.Remove('04-role-assignments-summary')

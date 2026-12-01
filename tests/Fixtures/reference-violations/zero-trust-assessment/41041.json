@@ -1,0 +1,13 @@
+{
+  "item": "41041",
+  "breaks": "One open mail incident has no owner and has not changed for 24 hours.",
+  "edits": [
+    {
+      "file": "evidence/def-13-mail-incidents.json",
+      "path": [
+        "Stale"
+      ],
+      "set": 1
+    }
+  ]
+}

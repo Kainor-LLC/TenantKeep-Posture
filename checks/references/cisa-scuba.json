@@ -155,10 +155,6 @@
     "MS.TEAMS.5.1v2": {
       "reason": "outOfScope",
       "note": "Out of scope until the publisher decides which reading of the policy to hold a tenant to; no check is filed here until then. ScubaGear v2.0.0's code and CISA's text disagree. The code passes only when the org-wide setting for Microsoft apps (DefaultApp, from Get-M365UnifiedTenantSettings) is None, so that no Microsoft app is available by default, or, where the org-wide settings cannot be read, when no app permission policy allows every Microsoft app (DefaultCatalogAppsType BlockedAppList). CISA's own instructions for the policy say to set Microsoft apps to On. Both settings are collected (teams-app-settings, teams-app-permission-policies; verify what None and All mean for DefaultApp on a live tenant)."
-    },
-    "MS.AAD.7.1v1": {
-      "reason": "planned",
-      "note": "ScubaGear counts the users who hold Global Administrator and, where the tenant has Entra ID P2, those eligible for it, and passes two to eight (verify). ID-001 counts the people who hold the role now, so a tenant with three of them and six more eligible passes it and fails the policy. ID-063 counts eligible ones too and fails above eight, but does not judge the least. No one check holds both ends of the policy's range."
     }
   }
 }

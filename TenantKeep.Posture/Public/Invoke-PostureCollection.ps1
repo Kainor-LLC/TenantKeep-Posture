@@ -176,6 +176,7 @@ function Invoke-PostureCollection {
         'AgentIdentity.Read.All'                  = 'Agent identities'
         'AgentIdentityBlueprint.Read.All'         = 'Agent identity blueprints'
         'AgentIdentityBlueprintPrincipal.Read.All' = 'Agent identity blueprint principals'
+        'Synchronization.Read.All'                = 'Application provisioning'
         'BackupRestore-Configuration.Read.All'    = 'Microsoft 365 Backup (with the Azure collector)'
         'ThreatHunting.Read.All'                  = 'Defender devices, antivirus state, secure configuration, vulnerabilities (advanced hunting)'
         'SecurityIncident.Read.All'               = 'Defender incidents'

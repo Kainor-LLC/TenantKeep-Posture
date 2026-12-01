@@ -1,0 +1,14 @@
+{
+  "item": "61016",
+  "breaks": "Both agent risk logs are sent to a workspace that has no Sentinel.",
+  "edits": [
+    {
+      "file": "evidence/az-09-entra-diagnostic-settings.json",
+      "path": [
+        0,
+        "WorkspaceId"
+      ],
+      "set": "/subscriptions/sub-1/resourceGroups/rg-sec/providers/Microsoft.OperationalInsights/workspaces/law-sec-app"
+    }
+  ]
+}

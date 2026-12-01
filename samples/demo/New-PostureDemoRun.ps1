@@ -87,9 +87,9 @@ $sku = { param([string] $Part, [int] $Enabled, [int] $Used, [int] $N, [object[]]
 # Microsoft 365 E5 lists its plans; only those a reader looks for are written, with Graph's ids: the two the email
 # checks read by id (EM-043 counts the Exchange plan's seats, EM-044 reads outbound mail where Defender for Office
 # 365 Plan 2 is held), and Entra ID P2, which a reader of the plan names looks for (the P2 id from Microsoft's
-# licensing service plan reference, verify).
+# licensing service plan reference, verify), and Endpoint Privilege Management, by its name (EP-050; its id is verify).
 $plan = { param([string] $Id, [string] $Name) @{ servicePlanId = $Id; servicePlanName = $Name; provisioningStatus = 'Success'; appliesTo = 'User' } }
-$e5Plans = @((& $plan 'efb87545-963c-4e0d-99df-69c6916d9eb0' 'EXCHANGE_S_ENTERPRISE'), (& $plan '8e0c0a52-6a6c-4d40-8370-dd62790dcd70' 'THREAT_INTELLIGENCE'), (& $plan 'eec0eb4f-6444-4f95-aba0-50c24d67f998' 'AAD_PREMIUM_P2'))
+$e5Plans = @((& $plan 'efb87545-963c-4e0d-99df-69c6916d9eb0' 'EXCHANGE_S_ENTERPRISE'), (& $plan '8e0c0a52-6a6c-4d40-8370-dd62790dcd70' 'THREAT_INTELLIGENCE'), (& $plan 'eec0eb4f-6444-4f95-aba0-50c24d67f998' 'AAD_PREMIUM_P2'), (& $plan 'bb73f429-78ef-4ff2-83c8-722b04c3e7d1' 'Intune-EPM'))
 Write-Demo '01-subscribed-skus' @(
     (& $sku 'SPE_E5' 400 384 1 $e5Plans)
     (& $sku 'Microsoft_365_Copilot' 40 31 2)
@@ -175,6 +175,8 @@ $synced = @($users | Where-Object { $_.OnPremisesSyncEnabled }).Count
 $guests = @($users | Where-Object { $_.UserType -eq 'Guest' })
 Write-Demo '06-users' @($users)
 Write-Demo '06-users-guests' @($guests)
+# Every guest has a sponsor (GV-022).
+Write-Demo '06-guest-sponsors' @($guests | ForEach-Object { [ordered]@{ Id = $_.Id; UserPrincipalName = $_.UserPrincipalName; SponsorCount = 1 } })
 # Three people outside the named administrators hold a role all the same: one through the admin group, one as
 # eligible only, one as someone PIM for Groups lets join the admin group. The collector's admin files include them.
 $viaGroup = @($users | Where-Object { $_.Id -eq (Get-DemoId 'b1000000' 1) })[0]
@@ -284,20 +286,23 @@ $roleDefs = @(
 )
 Write-Demo '04-role-privilege' @($roleDefs | ForEach-Object { [ordered]@{ Id = $_[1]; DisplayName = $_[0]; IsBuiltIn = $true; IsPrivileged = $_[2] } })
 $pimPolicies = @(
-    @{ Role = 'Global Administrator'; RoleDefinitionId = $ga; PolicyId = 'p-ga'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
-    @{ Role = 'Privileged Role Administrator'; RoleDefinitionId = 'e8611ab8-c189-46e8-94e1-60213ab1f814'; PolicyId = 'p-pra'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $true; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
-    @{ Role = 'Security Administrator'; RoleDefinitionId = '194ae4cb-b126-40b2-bd5b-6091b380977d'; PolicyId = 'p-sec'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
-    @{ Role = 'Conditional Access Administrator'; RoleDefinitionId = 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9'; PolicyId = 'p-caa'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
-    @{ Role = 'Intune Administrator'; RoleDefinitionId = '3a2c62db-5318-420d-8d74-23affee5d9d5'; PolicyId = 'p-int'; MaxActivationHours = 10; ActivationExpirationRequired = $true; ActivationMfaRequired = $false; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
+    @{ Role = 'Global Administrator'; RoleDefinitionId = $ga; PolicyId = 'p-ga'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $true; ApproverCount = 2; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
+    @{ Role = 'Privileged Role Administrator'; RoleDefinitionId = 'e8611ab8-c189-46e8-94e1-60213ab1f814'; PolicyId = 'p-pra'; MaxActivationHours = 4; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $true; ApproverCount = 2; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
+    @{ Role = 'Security Administrator'; RoleDefinitionId = '194ae4cb-b126-40b2-bd5b-6091b380977d'; PolicyId = 'p-sec'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; ApproverCount = 0; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
+    @{ Role = 'Conditional Access Administrator'; RoleDefinitionId = 'b1be1c3e-b65d-4f19-8427-f6fa0d97feb9'; PolicyId = 'p-caa'; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; ApproverCount = 0; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
+    @{ Role = 'Intune Administrator'; RoleDefinitionId = '3a2c62db-5318-420d-8d74-23affee5d9d5'; PolicyId = 'p-int'; MaxActivationHours = 10; ActivationExpirationRequired = $true; ActivationMfaRequired = $false; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; ApproverCount = 0; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
 )
 # Every other privileged role has a policy of its own, as PIM keeps one for every role, with the default settings.
 $withPolicy = @($pimPolicies | ForEach-Object { $_.Role })
 $pimPolicies += @($roleDefs | Where-Object { $_[2] -and $_[0] -notin $withPolicy } | ForEach-Object {
-        @{ Role = $_[0]; RoleDefinitionId = $_[1]; PolicyId = "p-$($_[1].Substring(0, 8))"; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1 }
+        @{ Role = $_[0]; RoleDefinitionId = $_[1]; PolicyId = "p-$($_[1].Substring(0, 8))"; MaxActivationHours = 8; ActivationExpirationRequired = $true; ActivationMfaRequired = $true; ActivationJustificationRequired = $true; ActivationAuthContext = ''; ActivationTicketRequired = $false; ApprovalRequired = $false; ApproverCount = 0; EligibleAlertToAdmins = $true; EligibleAlertOtherRecipients = 0; ActiveAlertToAdmins = $true; ActiveAlertOtherRecipients = 0; ActivationAlertToAdmins = $true; ActivationAlertOtherRecipients = 1; EligibleNoticeToAssignee = $true; EligibleNoticeOtherRecipients = 0; EligibleNoticeToApprovers = $true; EligibleApproverOtherRecipients = 0; ActiveNoticeToAssignee = $true; ActiveNoticeOtherRecipients = 0; ActiveNoticeToApprovers = $true; ActiveApproverOtherRecipients = 0; ActivationNoticeToRequestor = $true; ActivationNoticeOtherRecipients = 0; ActivationNoticeToApprovers = $true; ActivationApproverOtherRecipients = 0 }
     })
 Write-Demo '04-pim-role-policies' $pimPolicies
 # PIM's alert for administrators who do not use their privileged roles: on, and it names nobody (ID-081).
 Write-Demo '04-pim-alerts' @{ Alert = 'RedundantAssignmentAlert'; IsActive = $false; IsEnabled = $true; LastScannedDateTime = Get-DemoDate 1; Incidents = @() }
+# The alerts for stale accounts and for roles assigned outside PIM: on, and they name nobody (ID-084, ID-085).
+Write-Demo '04-pim-alert-stale' @{ Alert = 'StaleSignInAlert'; IsActive = $false; IsEnabled = $true; Window = 'P30D'; LastScannedDateTime = Get-DemoDate 1; Incidents = @() }
+Write-Demo '04-pim-alert-outside' @{ Alert = 'RolesAssignedOutsidePimAlert'; IsActive = $false; IsEnabled = $true; LastScannedDateTime = Get-DemoDate 1; Incidents = @() }
 
 # --- Tenant-wide policies ------------------------------------------------------------------------------------------------
 Write-Demo '02-authorization-policy' @{
@@ -423,6 +428,8 @@ Write-Demo '11-risky-users' @(
     @{ UserPrincipalName = $members[40].UserPrincipalName; RiskLevel = 'medium'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 3 }
     @{ UserPrincipalName = $members[95].UserPrincipalName; RiskLevel = 'low'; RiskState = 'remediated'; RiskLastUpdatedDateTime = Get-DemoDate 30 }
 )
+# No application is flagged (ID-087).
+Write-Demo '11-risky-workload-identities' @()
 Write-Demo '11-risk-detections-30d' @(@{ RiskEventType = 'unfamiliarFeatures'; RiskLevel = 'medium'; DetectedDateTime = Get-DemoDate 3; UserPrincipalName = $members[40].UserPrincipalName })
 
 # --- Groups and apps ---------------------------------------------------------------------------------------------------------
@@ -456,14 +463,14 @@ Write-Demo '07-groups-ownerless' @(@{ Id = (Get-DemoId 'e5000000' 9); DisplayNam
 Write-Demo '07-groups-ownerless-summary' @{ UnifiedGroups = 18; Ownerless = 2 }
 
 Write-Demo '10-app-registrations' @(
-    @{ Id = (Get-DemoId 'f6000000' 1); AppId = (Get-DemoId 'f7000000' 1); DisplayName = 'Drawing Vault Sync'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 900; Secrets = 1; Certs = 0; EarliestExpiry = Get-DemoDate -19; NextExpiry = Get-DemoDate -19; LatestExpiry = Get-DemoDate -19; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 0 }
-    @{ Id = (Get-DemoId 'f6000000' 2); AppId = (Get-DemoId 'f7000000' 2); DisplayName = 'Timesheet Export'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 1200; Secrets = 2; Certs = 0; EarliestExpiry = Get-DemoDate 60; NextExpiry = Get-DemoDate -200; LatestExpiry = Get-DemoDate -200; ExpiredCredentials = 1; PropertyLockEnabled = $false; LongestCertDays = 0 }
-    @{ Id = (Get-DemoId 'f6000000' 3); AppId = (Get-DemoId 'f7000000' 3); DisplayName = 'Intranet Search'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 400; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -280; NextExpiry = Get-DemoDate -280; LatestExpiry = Get-DemoDate -280; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 730 }
-    @{ Id = (Get-DemoId 'f6000000' 4); AppId = (Get-DemoId 'f7000000' 4); DisplayName = 'Plotter Gateway'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 600; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -500; NextExpiry = Get-DemoDate -500; LatestExpiry = Get-DemoDate -500; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 180 }
+    @{ Id = (Get-DemoId 'f6000000' 1); AppId = (Get-DemoId 'f7000000' 1); DisplayName = 'Drawing Vault Sync'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 900; Secrets = 1; Certs = 0; EarliestExpiry = Get-DemoDate -19; NextExpiry = Get-DemoDate -19; LatestExpiry = Get-DemoDate -19; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 0; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
+    @{ Id = (Get-DemoId 'f6000000' 2); AppId = (Get-DemoId 'f7000000' 2); DisplayName = 'Timesheet Export'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 1200; Secrets = 2; Certs = 0; EarliestExpiry = Get-DemoDate 60; NextExpiry = Get-DemoDate -200; LatestExpiry = Get-DemoDate -200; ExpiredCredentials = 1; PropertyLockEnabled = $false; LongestCertDays = 0; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
+    @{ Id = (Get-DemoId 'f6000000' 3); AppId = (Get-DemoId 'f7000000' 3); DisplayName = 'Intranet Search'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 400; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -280; NextExpiry = Get-DemoDate -280; LatestExpiry = Get-DemoDate -280; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 730; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
+    @{ Id = (Get-DemoId 'f6000000' 4); AppId = (Get-DemoId 'f7000000' 4); DisplayName = 'Plotter Gateway'; SignInAudience = 'AzureADMyOrg'; PublisherDomain = $domain; CreatedDateTime = Get-DemoDate 600; Secrets = 0; Certs = 1; EarliestExpiry = Get-DemoDate -500; NextExpiry = Get-DemoDate -500; LatestExpiry = Get-DemoDate -500; ExpiredCredentials = 0; PropertyLockEnabled = $false; LongestCertDays = 180; WildcardRedirects = 0; HttpRedirects = 0; ShortenerRedirects = 0 }
 )
 # The owners of each registration, as the owners step writes them: OwnerCount counts every owner, UserOwnerCount the
 # users, OwnerUpns names them and OwnerIds holds every owner's id. Plotter Gateway's second owner is a service
-# principal. Drawing Vault Sync holds a directory role and has an owner (ID-071).
+# principal. Drawing Vault Sync holds a directory role, and its owner is only eligible for one that covers it (ID-071).
 $owners = { param([int] $N, [string] $Name, [int] $Count, [string[]] $Users, [string[]] $Ids) [ordered]@{ Id = (Get-DemoId 'f6000000' $N); AppId = (Get-DemoId 'f7000000' $N); DisplayName = $Name; OwnerCount = $Count; UserOwnerCount = @($Users).Count; OwnerUpns = (@($Users) -join ';'); OwnersCapped = $false; OwnerIds = (@($Ids) -join ';'); OwnerIdsComplete = $true } }
 Write-Demo '10-app-registration-owners' @(
     (& $owners 1 'Drawing Vault Sync' 1 @($admins[1].Upn) @($admins[1].Id))
@@ -505,6 +512,8 @@ Write-Demo '10-service-principals' @(
     (& $sp (Get-DemoId 'f7000000' 4) 'Plotter Gateway' $true $true)
     (& $sp (Get-DemoId 'f7000000' 5) 'Mailbox Archiver' $true $false)
 )
+# No application with single sign-on is open to every account, so there is no provisioning to read (GV-018).
+Write-Demo '10-app-provisioning' @()
 # One application is published through Application Proxy, behind an Entra sign-in (ID-077).
 Write-Demo '10-app-proxy' @(@{ Id = (Get-DemoId 'f6000000' 4); AppId = (Get-DemoId 'f7000000' 4); DisplayName = 'Plotter Gateway'; ExternalAuthenticationType = 'aadPreAuthentication' })
 # Two administrators each granted an application more than it needs, on their own behalf, years ago (ID-078, ID-079).
@@ -603,7 +612,7 @@ Write-Demo '09-apple-ade-profile-devices' @(@{ TokenName = 'Fernquill Apple Busi
 # Company Portal branded with the organisation's name (UX-025).
 Write-Demo '09-android-enterprise' @{ NotFound = $false; BindStatus = 'boundAndValidated'; LastAppSyncStatus = 'success'; LastAppSyncDateTime = Get-DemoDate 0.3; DaysSinceLastAppSync = 0; ManagedGooglePlayEnterpriseType = 'managedGoogleDomain'; LastModifiedDateTime = Get-DemoDate 200 }
 Write-Demo '09-intune-mdm-authority' @{ MobileDeviceManagementAuthority = 'intune' }
-Write-Demo '09-intune-branding' @(@{ Id = 'brand-default'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $true; HasPrivacyUrl = $false })
+Write-Demo '09-intune-branding' @(@{ Id = 'brand-default'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $true; HasPrivacyUrl = $false; HasSupportPhone = $true; HasSupportEmail = $true })
 # Two certificate connectors: the second has not been heard from for twelve days (DEV-024).
 Write-Demo '09-certificate-connectors' @(
     @{ DisplayName = 'Certificate Connector'; MachineName = 'FQ-PKI01'; State = 'active'; LastConnectionDateTime = Get-DemoDate 0.01; DaysSinceLastConnection = 0; EnrolledDateTime = Get-DemoDate 500; ConnectorVersion = '6.2406.0.1001' }
@@ -675,7 +684,14 @@ $profiles = @(
     @{ Id = 'sc-mac-upd'; Name = 'macOS - Software updates'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null }
     @{ Id = 'sc-appctl'; Name = 'Windows - App Control for Business'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business' }
 )
-Write-Demo '09-intune-config-profiles-settings-catalog' @($profiles | ForEach-Object { $_ + @{ SettingCount = 4 + $rnd.Next(20); CreatedDateTime = Get-DemoDate 500; LastModifiedDateTime = Get-DemoDate (10 + $rnd.Next(200)); Assignments = 1 } })
+Write-Demo '09-intune-config-profiles-settings-catalog' (@($profiles | ForEach-Object { $_ + @{ SettingCount = 4 + $rnd.Next(20); CreatedDateTime = Get-DemoDate 500; LastModifiedDateTime = Get-DemoDate (10 + $rnd.Next(200)); Assignments = 1; Targets = @('group') } }) + @(
+        # Removable storage (EP-048) and Endpoint Privilege Management (EP-050), each assigned.
+        @{ Id = 'sc-usb'; Name = 'Windows - Removable storage'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 1; CreatedDateTime = Get-DemoDate 300; LastModifiedDateTime = Get-DemoDate 90; Assignments = 1; Targets = @('group') }
+        @{ Id = 'sc-epm-set'; Name = 'Windows - Elevation settings'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation settings policy'; SettingCount = 3; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 60; Assignments = 1; Targets = @('group') }
+        @{ Id = 'sc-epm-rules'; Name = 'Windows - Elevation rules'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation rules policy'; SettingCount = 4; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 30; Assignments = 1; Targets = @('group') }
+    ))
+# No unassigned policy carries device control or Disable Local Admin Merge (EP-048, EP-049).
+Write-Demo '09-intune-unassigned-policy-settings' @()
 # The two update rings whose settings 09-intune-config-profile-settings holds. The collector reads both policy lists on
 # beta and says so beside each (Invoke-PostureIntuneCollection).
 Write-Demo '09-intune-config-profiles-templates' @(
@@ -698,6 +714,7 @@ $settings = @(
     (& $set 'sc-fw' 'vendor_msft_firewall_mdmstore_publicprofile_enablefirewall' 'vendor_msft_firewall_mdmstore_publicprofile_enablefirewall_true')
     (& $set 'sc-laps' 'device_vendor_msft_laps_policies_backupdirectory' 'device_vendor_msft_laps_policies_backupdirectory_1')
     (& $set 'sc-laps' 'device_vendor_msft_laps_policies_postauthenticationactions' 'device_vendor_msft_laps_policies_postauthenticationactions_3')
+    (& $set 'sc-laps' 'device_vendor_msft_laps_policies_automaticaccountmanagementenabled' 'device_vendor_msft_laps_policies_automaticaccountmanagementenabled_true')
     (& $set 'sc-av' 'device_vendor_msft_policy_config_defender_allowrealtimemonitoring' 'device_vendor_msft_policy_config_defender_allowrealtimemonitoring_1')
     (& $set 'sc-av' 'device_vendor_msft_policy_config_defender_allowcloudprotection' 'device_vendor_msft_policy_config_defender_allowcloudprotection_1')
     (& $set 'sc-av' 'device_vendor_msft_policy_config_defender_puaprotection' 'device_vendor_msft_policy_config_defender_puaprotection_1')
@@ -735,6 +752,7 @@ $settings = @(
 )
 $asrMode = @{ blockwin32apicallsfromofficemacros = 'audit'; blockprocesscreationsfrompsexecandwmicommands = 'audit' }
 $settings += @($asrIds | ForEach-Object { & $set 'sc-asr' "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$_" "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$($_)_$(if ($asrMode.ContainsKey($_)) { $asrMode[$_] } else { 'block' })" })
+$settings += [ordered]@{ PolicyId = 'sc-usb'; PolicyName = 'Windows - Removable storage'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess'; Value = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess_1'; Secret = $false }
 Write-Demo '09-intune-policy-settings' $settings
 Write-Demo '09-intune-apps' @(@{ DisplayName = 'Microsoft 365 Apps for enterprise'; Type = 'officeSuiteApp'; Assignments = 1 }, @{ DisplayName = 'Company Portal'; Type = 'iosStoreApp'; Assignments = 1 }, @{ DisplayName = 'AutoCAD 2026'; Type = 'win32LobApp'; Assignments = 1 })
 Write-Demo '09-intune-app-protection-policies' @(
@@ -745,6 +763,11 @@ Write-Demo '09-intune-app-protection-policies' @(
 Write-Demo '09-intune-app-protection-access' @(
     @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; PinRequired = $true; OrganizationalCredentialsRequired = $false; PeriodOnlineBeforeAccessCheck = 'PT30M'; AppActionIfUnableToAuthenticateUser = 'block' }
     @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; PinRequired = $true; OrganizationalCredentialsRequired = $false; PeriodOnlineBeforeAccessCheck = 'PT30M'; AppActionIfUnableToAuthenticateUser = 'block' }
+)
+# And block on a jailbroken or rooted device (EP-051).
+Write-Demo '09-intune-app-protection-device-conditions' @(
+    @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block' }
+    @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block'; RequiredAndroidSafetyNetDeviceAttestationType = 'basicIntegrityAndDeviceCertification'; AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'block' }
 )
 
 # --- Defender ----------------------------------------------------------------------------------------------------------------
@@ -774,6 +797,19 @@ Write-Demo 'def-08-critical-asset-approvals' @{ Rows = @(@{ Classification = 'Vi
 Write-Demo 'def-09-exposed-devices' @{ Rows = @() }
 Write-Demo 'def-10-critical-credentials' @{ Rows = @() }
 Write-Demo 'def-11-linked-accounts' @{ Rows = @() }
+# Devices with critical credentials (EP-056, EP-057): none. Defender also sees two printers, which take
+# no sensor, and a visitor's laptop that comes and goes (EP-055).
+Write-Demo 'def-15-shared-credentials' @{ Rows = @() }
+Write-Demo 'def-16-critical-credentials-tpm' @{ Rows = @() }
+Write-Demo 'def-14-discovered-devices' @{ WindowDays = 7; Rows = @(
+        [ordered]@{ OnboardingStatus = 'Onboarded'; OSPlatform = 'Windows11'; DeviceType = 'Workstation'; IsExcluded = $false; IsTransient = $false; Devices = $windows.Count }
+        [ordered]@{ OnboardingStatus = 'Unsupported'; OSPlatform = 'Other'; DeviceType = 'Printer'; IsExcluded = $false; IsTransient = $false; Devices = 2 }
+        [ordered]@{ OnboardingStatus = 'Can be onboarded'; OSPlatform = 'Windows11'; DeviceType = 'Workstation'; IsExcluded = $false; IsTransient = $true; Devices = 1 }
+    )
+}
+# What became of what Defender found (EP-052 to EP-054): nothing is left over.
+Write-Demo 'def-12-identity-alerts' ([ordered]@{ WindowDays = 30; StaleDays = 7; Open = 2; CompromisedNotRemediated = 0; CompromisedOverDay = 0; CompromisedAgeUnknown = 0; CompromisedInProgress = 0; CompromisedUnknown = 0; Raised = 12; Classified = 11; ClassifiedUnknown = 0; Stale = 0; StaleUnknown = 0 })
+Write-Demo 'def-13-mail-incidents' ([ordered]@{ WindowDays = 30; StaleHours = 24; Open = 1; Stale = 0; Unknown = 0 })
 Write-Demo 'def-05-incidents-summary' @{ Active = 3; OpenOver7Days = 1; OpenOver7DaysUnassigned = 0; BySeverity = @(@{ Name = 'Medium'; Count = 2 }, @{ Name = 'Low'; Count = 1 }) }
 # Seven open alerts, none of them high and untriaged for a day, and no investigation stuck (EP-037, EP-038).
 Write-Demo 'def-08-alerts-summary' ([ordered]@{ Open = 7; WindowHours = 24; HighNotTriaged = 0; HighNotTriagedUnknown = 0; EndpointActionsWaiting = 0; EndpointActionsUnfinished = 0; EndpointActionsUnknown = 0; Groups = @() })
@@ -825,6 +861,8 @@ Write-Demo 'exo-04-preset-rules-mdo' @(@{ Name = 'Standard Preset Security Polic
 Write-Demo 'exo-04-builtin-protection-rule' @(@{ Identity = 'ATP Built-In Protection Rule'; State = 'Enabled'; ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() })
 Write-Demo 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $true; AllowSafeDocsOpen = $false }
 Write-Demo 'exo-05-mdo-safeattachments' @(@{ Name = 'Standard Preset Security Policy'; Enable = $true; Action = 'Block'; Redirect = $false; IsBuiltInProtection = $false; IsDefault = $false; QuarantineTag = 'AdminOnlyAccessPolicy' }, @{ Name = 'Built-In Protection Policy'; Enable = $true; Action = 'Block'; Redirect = $false; IsBuiltInProtection = $true; IsDefault = $false; QuarantineTag = 'AdminOnlyAccessPolicy' })
+# The one Teams protection policy, with purging after delivery on (EM-049).
+Write-Demo 'exo-05-teams-protection' @(@{ Name = 'Teams Protection Policy'; ZapEnabled = $true })
 Write-Demo 'exo-05-mdo-safelinks' @(@{ Name = 'Standard Preset Security Policy'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; TrackClicks = $true; AllowClickThrough = $false; ScanUrls = $true; EnableForInternalSenders = $true; DeliverMessageAfterScan = $true; DisableUrlRewrite = $false; IsBuiltInProtection = $false }, @{ Name = 'Built-In Protection Policy'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; TrackClicks = $true; AllowClickThrough = $true; ScanUrls = $true; EnableForInternalSenders = $false; DeliverMessageAfterScan = $true; DisableUrlRewrite = $false; IsBuiltInProtection = $true })
 Write-Demo 'exo-05-quarantine-policies' @(@{ Name = 'AdminOnlyAccessPolicy'; EndUserQuarantinePermissions = 'None'; ESNEnabled = $false; QuarantinePolicyType = 'QuarantinePolicy' }, @{ Name = 'DefaultFullAccessPolicy'; EndUserQuarantinePermissions = 'Full'; ESNEnabled = $false; QuarantinePolicyType = 'QuarantinePolicy' }, @{ Name = 'DefaultFullAccessWithNotificationPolicy'; EndUserQuarantinePermissions = 'Full'; ESNEnabled = $true; QuarantinePolicyType = 'QuarantinePolicy' })
 Write-Demo 'exo-06-remote-domains' @(@{ DomainName = '*'; AutoForwardEnabled = $false; AllowedOOFType = 'External' })
@@ -846,7 +884,7 @@ $psPeople = @($mailboxes | Where-Object { $_.RecipientTypeDetails -notmatch '^(S
 Write-Demo 'exo-12-remote-powershell-users' @($psPeople | Select-Object -First 500 | ForEach-Object { @{ UserPrincipalName = $_.UserPrincipalName; RecipientTypeDetails = $_.RecipientTypeDetails } })
 Write-Demo 'exo-12-remote-powershell-summary' @{ RemotePowerShellEnabled = $mailboxes.Count; NonAdmin = $psPeople.Count; Listed = [Math]::Min(500, $psPeople.Count); AdminsExcluded = $true }
 Write-Demo 'exo-13-external-in-outlook' @(@{ Enabled = $true; AllowList = @() })
-Write-Demo 'exo-13-report-submission' @(@{ EnableReportToMicrosoft = $true; ReportJunkToCustomizedAddress = $true; ReportPhishToCustomizedAddress = $true })
+Write-Demo 'exo-13-report-submission' @(@{ ReportChatMessageEnabled = $true; ReportChatMessageToCustomizedAddressEnabled = $true; EnableReportToMicrosoft = $true; ReportJunkToCustomizedAddress = $true; ReportPhishToCustomizedAddress = $true })
 # The allow entries of the Tenant Allow/Block List, one with an end date and one with a note (EM-046), and the rights
 # management switches (PV-021).
 Write-Demo 'exo-14-allow-block-list' @(
@@ -885,7 +923,7 @@ Write-Demo 'spo-dag-site-permissions' @{ Sites = @($sites | Where-Object { -not 
 Write-Demo 'teams-federation' @{ Identity = 'Global'; AllowFederatedUsers = $true; AllowPublicUsers = $false; AllowedDomains = 'AllowAllKnownDomains'; BlockedDomains = @(); AllowTeamsConsumer = $false; AllowTeamsConsumerInbound = $false; AllowTeamsSms = $false; ExternalAccessWithTrialTenants = 'Blocked'; TreatDiscoveredPartnersAsUnverified = $true; BlockAllSubdomains = $false }
 Write-Demo 'teams-external-access' @(@{ Identity = 'Global'; EnableFederationAccess = $true; CommunicationWithExternalOrgs = 'OrganizationDefault'; EnableTeamsConsumerAccess = $false; EnableTeamsConsumerInbound = $false; EnablePublicCloudAudioVideoAccess = $true; EnableOutsideAccess = $true })
 Write-Demo 'teams-client-config' @{ Identity = 'Global'; AllowEmailIntoChannel = $false; AllowDropBox = $false; AllowBox = $false; AllowGoogleDrive = $false; AllowShareFile = $false; AllowEgnyte = $false; AllowGuestUser = $true; AllowSkypeBusinessInterop = $false }
-Write-Demo 'teams-meeting-policy-global' @{ Identity = 'Global'; AllowAnonymousUsersToJoinMeeting = $true; AllowAnonymousUsersToStartMeeting = $false; AllowAnonymousUsersToDialOut = $false; AutoAdmittedUsers = 'EveryoneInCompanyExcludingGuests'; AllowExternalParticipantGiveRequestControl = $false; DesignatedPresenterRoleMode = 'EveryoneInCompanyUserOverride'; AllowCloudRecording = $true; AllowTranscription = $true; MeetingChatEnabledType = 'Enabled'; AllowExternalNonTrustedMeetingChat = $false; ExplicitRecordingConsent = 'Disabled'; AllowPSTNUsersToBypassLobby = $false }
+Write-Demo 'teams-meeting-policy-global' @{ Identity = 'Global'; AllowAnonymousUsersToJoinMeeting = $true; AllowAnonymousUsersToStartMeeting = $false; AllowAnonymousUsersToDialOut = $false; AutoAdmittedUsers = 'EveryoneInCompanyExcludingGuests'; AllowExternalParticipantGiveRequestControl = $false; AllowParticipantGiveRequestControl = $false; DesignatedPresenterRoleMode = 'EveryoneInCompanyUserOverride'; AllowCloudRecording = $true; AllowTranscription = $true; MeetingChatEnabledType = 'Enabled'; AllowExternalNonTrustedMeetingChat = $false; ExplicitRecordingConsent = 'Disabled'; AllowPSTNUsersToBypassLobby = $false }
 Write-Demo 'teams-live-event-policy-global' @{ Identity = 'Global'; AllowBroadcastScheduling = $true; AllowBroadcastTranscription = $false; BroadcastAttendeeVisibilityMode = 'EveryoneInCompany'; BroadcastRecordingMode = 'UserOverride' }
 # The older permission policy says what the org-wide app settings below say, kind by kind: third-party apps limited,
 # custom apps open. The two are sources for the same answers (CL-014, CL-029), so they must not disagree.
@@ -946,10 +984,10 @@ Write-Demo 'gov-01-access-reviews' @(
     @{ DisplayName = 'Quarterly - privileged roles'; Status = 'NotStarted'; Recurring = $true; ScopeQuery = '/roleManagement/directory/roleAssignmentScheduleInstances'; AutoApply = $true }
 )
 Write-Demo 'gov-02-access-packages-summary' @{ Packages = 2; Catalogs = 1; ConnectedOrganizations = 1 }
-# One package for a partner, whose access runs out, and one for staff, which GV-013 does not judge.
+# One package for a partner, whose access runs out and who waits for approval, and one for staff, which is reviewed.
 Write-Demo 'gov-02-assignment-policies' @(
-    [ordered]@{ Id = (Get-DemoId 'e9000000' 1); DisplayName = 'Partner engineers'; AccessPackageId = (Get-DemoId 'e8000000' 1); AccessPackageName = 'Joint project workspace'; AllowedTargetScope = 'specificConnectedOrganizationUsers'; RequestsAllowed = $true; ExpirationType = 'afterDuration'; ReviewEnabled = $false; ReviewRecurrence = $null }
-    [ordered]@{ Id = (Get-DemoId 'e9000000' 2); DisplayName = 'All staff'; AccessPackageId = (Get-DemoId 'e8000000' 2); AccessPackageName = 'Survey tools'; AllowedTargetScope = 'allMemberUsers'; RequestsAllowed = $true; ExpirationType = 'noExpiration'; ReviewEnabled = $false; ReviewRecurrence = $null }
+    [ordered]@{ Id = (Get-DemoId 'e9000000' 1); DisplayName = 'Partner engineers'; AccessPackageId = (Get-DemoId 'e8000000' 1); AccessPackageName = 'Joint project workspace'; AllowedTargetScope = 'specificConnectedOrganizationUsers'; RequestsAllowed = $true; ExpirationType = 'afterDuration'; ReviewEnabled = $false; ReviewRecurrence = $null; AddRequestsAllowed = $true; AddApprovalRequired = $true; Automatic = $false }
+    [ordered]@{ Id = (Get-DemoId 'e9000000' 2); DisplayName = 'All staff'; AccessPackageId = (Get-DemoId 'e8000000' 2); AccessPackageName = 'Survey tools'; AllowedTargetScope = 'allMemberUsers'; RequestsAllowed = $true; ExpirationType = 'noExpiration'; ReviewEnabled = $true; ReviewRecurrence = 'absoluteMonthly'; AddRequestsAllowed = $true; AddApprovalRequired = $false; Automatic = $false }
 )
 # Whether those policies' approvers are there (GV-016), and what the catalog holds and the packages hand out (GV-015, GV-017).
 Write-Demo 'gov-02-package-approvers' @(

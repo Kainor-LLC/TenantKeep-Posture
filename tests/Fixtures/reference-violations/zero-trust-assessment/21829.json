@@ -1,0 +1,23 @@
+{
+  "item": "21829",
+  "breaks": "One domain is federated, in a tenant the profile says is cloud-only.",
+  "edits": [
+    {
+      "file": "client/profile.json",
+      "path": [
+        "identityModel"
+      ],
+      "set": "cloud-only"
+    },
+    {
+      "file": "evidence/01-domains.json",
+      "path": [
+        {
+          "IsDefault": true
+        },
+        "AuthenticationType"
+      ],
+      "set": "Federated"
+    }
+  ]
+}

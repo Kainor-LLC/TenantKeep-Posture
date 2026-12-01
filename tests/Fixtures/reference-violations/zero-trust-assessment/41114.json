@@ -1,0 +1,14 @@
+{
+  "item": "41114",
+  "breaks": "Zero-hour auto purge is off for Teams messages.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-teams-protection.json",
+      "path": [
+        0,
+        "ZapEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

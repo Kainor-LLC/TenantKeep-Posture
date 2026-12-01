@@ -830,7 +830,7 @@
     {
       "id": "UX-025",
       "domain": "experience",
-      "title": "The Company Portal shows the organisation's name or privacy statement",
+      "title": "The Company Portal shows the organisation's name and how to reach IT",
       "severityDefault": "Low",
       "license": [
         "Intune"
@@ -843,11 +843,11 @@
       "evidence": [
         "09-intune-branding.json"
       ],
-      "pass": "facts.intuneBrandingCustomised",
+      "pass": "facts.intuneBrandingCustomised && facts.intuneBrandingSupportDetails",
       "remediation": [
         "In Intune, Tenant administration, Customization, edit the default policy.",
-        "Set the organization name, and the link to the organisation's privacy statement.",
-        "Add the logo, and the IT contact and support website people should use."
+        "Set the organization name, and the phone number and email address people should use for support.",
+        "Add the link to the organisation's privacy statement, the logo and the support website."
       ],
       "effort": "S",
       "category": "improve",
@@ -857,9 +857,12 @@
       },
       "learn": "https://learn.microsoft.com/intune/app-management/configuration/configure-company-portal",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/companyPortalBranding",
-      "narrative": "The Company Portal is where people enrol their devices and install work apps. With the organisation's name, its privacy statement and who to contact, people know whose portal it is and who to ask when enrolment stops. Either no branding profile has the organisation name or a privacy statement link, or there is no default profile to show them.",
+      "narrative": "The Company Portal is where people enrol their devices and install work apps. With the organisation's name and who to contact, people know whose portal it is and who to ask when enrolment stops. Either the default profile, which everyone outside a targeted group sees, has no organisation name, no support phone number or no support email address, or there is no default profile to show them. An organisation whose help desk takes no calls, or no mail, can accept this with an exception.",
       "frameworks": {},
       "references": {
+        "zeroTrust": [
+          "24823"
+        ],
         "maester": [
           "MT.1101"
         ]

@@ -86,6 +86,24 @@ function Get-PostureAgentFinding {
         $affected.disabledAgentObjects = @($off | ForEach-Object { [ordered]@{ name = (& $name $_.row); detail = "$($_.kind), disabled" } })
     }
 
+    # ID-047 judges both (Microsoft's Zero Trust Assessment 61014, which fails an agent identity or a blueprint principal
+    # with no owner, or turned off), each object once, whatever it fails on. ID-049 lists the disabled ones by themselves.
+    if ($facts.Contains('agentObjectsWithoutOwner') -and $facts.Contains('disabledAgentObjects')) {
+        $bad = [System.Collections.Generic.List[object]]::new()
+        foreach ($k in $kinds) {
+            foreach ($row in @($k.rows)) {
+                $faults = @(
+                    $(if ($null -ne (Get-PostureValue $row 'Owners') -and [int](Get-PostureValue $row 'Owners') -eq 0) { 'with no owner' })
+                    $(if ($k.kind -ne 'agent blueprint' -and (Get-PostureValue $row 'AccountEnabled') -eq $false) { 'disabled' })
+                ) | Where-Object { $_ }
+                if (@($faults).Count -eq 0) { continue }
+                $bad.Add([ordered]@{ name = (& $name $row); detail = "$($k.kind)$(if (@($faults)[0] -eq 'disabled') { ',' }) $(@($faults) -join ', ')" })
+            }
+        }
+        $affected.agentObjectsUnownedOrDisabled = $bad.ToArray()
+        $facts.agentObjectsUnownedOrDisabled = $(if ($bad.Count -gt 0 -or ($null -ne $facts.agentObjectsWithoutOwner -and $null -ne $facts.disabledAgentObjects)) { $bad.Count })
+    }
+
     # ID-050: an object whose parent is gone. An agent identity names its blueprint by application id; an agent user
     # names its agent identity by object id; a blueprint's service principal in the tenant that owns the blueprint
     # has the blueprint itself beside it. A principal for a blueprint another organisation publishes has none here,

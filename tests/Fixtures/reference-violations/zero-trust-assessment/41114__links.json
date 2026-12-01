@@ -1,0 +1,16 @@
+{
+  "item": "41114",
+  "breaks": "One Safe Links policy leaves Teams out while the others cover it.",
+  "edits": [
+    {
+      "file": "evidence/exo-05-mdo-safelinks.json",
+      "path": [
+        {
+          "Name": "Built-In Protection Policy"
+        },
+        "EnableSafeLinksForTeams"
+      ],
+      "set": false
+    }
+  ]
+}

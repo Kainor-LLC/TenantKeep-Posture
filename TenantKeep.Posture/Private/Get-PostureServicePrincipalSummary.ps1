@@ -22,6 +22,7 @@ function Get-PostureServicePrincipalSummary {
           legacy Azure AD PowerShell module (ID-064), by app id.
         - withCredentials: those with a secret or a certificate of their own (ID-045, ID-046).
         - enterpriseApps: those listed as enterprise applications and not turned off (GV-007, GV-008, GV-010, GV-012).
+        - openSso: those that are on, have single sign-on set up and ask for no assignment (GV-018).
         - samlWithExpiry: SAML applications with a signing certificate date (OP-006).
         - hrConnectors: those named like an HR provisioning connector (GV-011).
         - owned: for those with an owner, the name, the owners' ids and whether there may be more (ID-076); not the row.
@@ -45,6 +46,9 @@ function Get-PostureServicePrincipalSummary {
         toolsByAppId = @{}
         withCredentials = [System.Collections.Generic.List[object]]::new()
         enterpriseApps = [System.Collections.Generic.List[object]]::new()
+        openSso = [System.Collections.Generic.List[object]]::new()
+        # Rows with single sign-on, or that do not say, which do not say whether they are on or ask for an assignment.
+        openSsoUnknown = 0
         samlWithExpiry = [System.Collections.Generic.List[object]]::new()
         hrConnectors = [System.Collections.Generic.List[object]]::new()
         owned = [System.Collections.Generic.List[object]]::new()
@@ -80,6 +84,14 @@ function Get-PostureServicePrincipalSummary {
         if ($null -eq $secrets -or $null -eq $certs) { $s.credentialsKnown = $false }
         elseif ($secrets + $certs -gt 0) { $s.withCredentials.Add($row) }
         if ((Get-PostureValue $row 'IsEnterpriseAppListed') -eq $true -and (Get-PostureValue $row 'AccountEnabled') -ne $false) { $s.enterpriseApps.Add($row) }
+        $modeSaid = Test-PostureValuePresent $row 'PreferredSingleSignOnMode'
+        if (-not $modeSaid -or [string](Get-PostureValue $row 'PreferredSingleSignOnMode') -in $script:PostureSsoModes) {
+            $on = Get-PostureValue $row 'AccountEnabled'; $asks = Get-PostureValue $row 'AppRoleAssignmentRequired'
+            # Off, or asking for an assignment, settles it whatever else the row leaves out.
+            $settled = $on -eq $false -or $asks -eq $true
+            if (-not $settled -and (-not $modeSaid -or $on -isnot [bool] -or $asks -isnot [bool])) { $s.openSsoUnknown++ }
+            elseif (-not $settled) { $s.openSso.Add($row) }
+        }
         $ownerIds = Get-PostureValue $row 'OwnerIds'; $allOwners = Get-PostureValue $row 'OwnerIdsComplete'
         if ($null -eq $ownerIds -or $allOwners -isnot [bool]) { $s.ownersKnown = $false }
         elseif ([string]$ownerIds -or -not $allOwners) { $s.owned.Add(@{ name = [string](Get-PostureValue $row 'DisplayName'); ids = @(([string]$ownerIds).Split(';') | Where-Object { $_ }); notAll = -not $allOwners }) }
@@ -88,7 +100,7 @@ function Get-PostureServicePrincipalSummary {
     }
     $summary = $null
     if ($read) {
-        foreach ($list in 'withCredentials', 'enterpriseApps', 'samlWithExpiry', 'hrConnectors', 'owned') { $s[$list] = $s[$list].ToArray() }
+        foreach ($list in 'withCredentials', 'enterpriseApps', 'openSso', 'samlWithExpiry', 'hrConnectors', 'owned') { $s[$list] = $s[$list].ToArray() }
         $summary = $s
     }
     if ($share) { $script:PostureEvaluationShared[$key] = $summary }

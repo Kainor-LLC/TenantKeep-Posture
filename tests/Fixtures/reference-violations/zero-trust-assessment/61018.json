@@ -1,0 +1,14 @@
+{
+  "item": "61018",
+  "breaks": "The Microsoft Purview Information Protection solution is installed in no Sentinel workspace.",
+  "edits": [
+    {
+      "file": "evidence/az-22-sentinel-settings.json",
+      "path": [
+        0,
+        "Solutions"
+      ],
+      "set": "Microsoft Defender XDR; Microsoft Entra ID"
+    }
+  ]
+}

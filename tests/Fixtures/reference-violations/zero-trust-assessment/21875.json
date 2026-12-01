@@ -1,0 +1,16 @@
+{
+  "item": "21875",
+  "breaks": "A policy lets everyone outside ask for an access package.",
+  "edits": [
+    {
+      "file": "evidence/gov-02-assignment-policies.json",
+      "path": [
+        {
+          "DisplayName": "Partner engineers"
+        },
+        "AllowedTargetScope"
+      ],
+      "set": "allExternalUsers"
+    }
+  ]
+}

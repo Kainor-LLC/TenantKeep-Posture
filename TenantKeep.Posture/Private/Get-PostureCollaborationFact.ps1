@@ -254,7 +254,7 @@ function Get-PostureCollaborationFact {
         $facts.teamsGuestAccessGoverned = $(if ($facts.teamsGuestAccess -eq $false) { $true } elseif ($null -eq $facts.teamsGuestAccess) { $null } elseif ($facts.Contains('guestExpirationOk') -and $null -ne $facts.guestExpirationOk) { [bool]$facts.guestExpirationOk } else { $null })
     }
     $meeting = & $load 'teams-meeting-policy-global'
-    if ($null -eq $meeting) { & $missing @('CL-013', 'CL-023', 'CL-024', 'CL-027') 'teams-meeting-policy-global' 'Teams' }
+    if ($null -eq $meeting) { & $missing @('CL-013', 'CL-023', 'CL-024', 'CL-027', 'CL-030') 'teams-meeting-policy-global' 'Teams' }
     else {
         $facts.anonymousMeetingJoin = & $flag $meeting 'AllowAnonymousUsersToJoinMeeting'
         $facts.anonymousCanStartMeeting = & $flag $meeting 'AllowAnonymousUsersToStartMeeting'
@@ -283,6 +283,10 @@ function Get-PostureCollaborationFact {
         $control = & $v $meeting 'AllowExternalParticipantGiveRequestControl'
         if ($null -eq $control) { $notEvaluated['CL-023'] = 'The global meeting policy did not say whether outside participants may take control.' }
         else { $facts.teamsExternalControl = [bool]($control -eq $true) }
+        # CL-030 (Maester MT.1037): the same for everyone else in the meeting, colleagues included.
+        $anyControl = & $flag $meeting 'AllowParticipantGiveRequestControl'
+        if ($null -eq $anyControl) { $notEvaluated['CL-030'] = 'The global meeting policy did not say whether participants may take control.' }
+        else { $facts.teamsParticipantControl = $anyControl }
         $dialIn = & $v $meeting 'AllowPSTNUsersToBypassLobby'
         if ($null -eq $dialIn) { $notEvaluated['CL-024'] = 'The global meeting policy did not say whether callers by phone skip the lobby.' }
         else { $facts.teamsDialInBypassLobby = [bool]($dialIn -eq $true) }

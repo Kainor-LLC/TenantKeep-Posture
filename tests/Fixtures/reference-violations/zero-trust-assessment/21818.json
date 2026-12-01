@@ -1,0 +1,16 @@
+{
+  "item": "21818",
+  "breaks": "For Security Administrator, the notice to the person who activated the role goes to nobody: default recipients off and no other address.",
+  "edits": [
+    {
+      "file": "evidence/04-pim-role-policies.json",
+      "path": [
+        {
+          "Role": "Security Administrator"
+        },
+        "ActivationNoticeToRequestor"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -448,8 +448,8 @@ that is only the key of a list in the evidence or that a service cut short. A De
 unless Azure says it is Microsoft's own. A name with no letter in it is a number too: it is hidden unless it is part of
 something longer (a version, an id, 113 in PRJ-113), a real date or time, or a count (before a unit or a word such as
 members, or after one such as limit), so "42 members" stays even where a group is called 42, and "on 2026-11-16" where
-a device is called that. After a word such as group or device it is always hidden. Read the copy before
-sending it. share/ holds the report and findings.json only: the CSV of each check's affected objects
+a device is called that. After a word such as group or device it is hidden even where
+it reads as a date or a count; only being part of something longer keeps it. Read the copy before sending it. share/ holds the report and findings.json only: the CSV of each check's affected objects
 (affected/<id>.csv, which findings.json names) is not redacted, so keep it private. logs/redaction-key.csv maps the
 placeholders back; keep that too.
 

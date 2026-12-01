@@ -213,9 +213,10 @@ Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
     }
 }
 
-Describe 'The Company Portal carries the organisation''s name or privacy statement (UX-025)' {
+Describe 'The Company Portal carries the organisation''s name (UX-025)' {
     # Maester's MT.1101: the default Intune branding profile has an organisation name or a privacy statement link, or
-    # there is more than one branding profile. The check also asks that one of them is not blank.
+    # there is more than one branding profile. The check asks for the name on the default profile, with the support
+    # phone number and email address (Zero Trust 24823; tests/IntuneHighestStandard.Tests.ps1).
     BeforeAll {
         $script:Branding = {
             param($Profiles)
@@ -225,14 +226,14 @@ Describe 'The Company Portal carries the organisation''s name or privacy stateme
             InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             (& $script:Checks $d)['UX-025']
         }
-        $script:Default = @{ Id = 'b0'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $false; HasPrivacyUrl = $false }
+        $script:Default = @{ Id = 'b0'; ProfileName = 'Default'; IsDefault = $true; HasDisplayName = $false; HasPrivacyUrl = $false; HasSupportPhone = $true; HasSupportEmail = $true }
     }
 
     It 'gives <Status> when <What>' -ForEach @(
         @{ What = 'the default profile has the organisation name'; Status = 'pass'; Name = $true; Url = $false; Extra = $null }
-        @{ What = 'the default profile has the privacy statement link'; Status = 'pass'; Name = $false; Url = $true; Extra = $null }
-        @{ What = 'the default profile is blank and another has the organisation name'; Status = 'pass'; Name = $false; Url = $false; Extra = @{ HasDisplayName = $true } }
-        @{ What = 'the default profile is blank and another has the privacy statement link'; Status = 'pass'; Name = $false; Url = $false; Extra = @{ HasPrivacyUrl = $true } }
+        @{ What = 'the default profile has the privacy statement link and no name'; Status = 'fail'; Name = $false; Url = $true; Extra = $null }
+        @{ What = 'the default profile is blank and another has the organisation name'; Status = 'fail'; Name = $false; Url = $false; Extra = @{ HasDisplayName = $true } }
+        @{ What = 'the default profile is blank and another has the privacy statement link'; Status = 'fail'; Name = $false; Url = $false; Extra = @{ HasPrivacyUrl = $true } }
         @{ What = 'the default profile has the name and the other is blank'; Status = 'pass'; Name = $true; Url = $false; Extra = @{} }
         @{ What = 'two profiles exist and both are blank'; Status = 'fail'; Name = $false; Url = $false; Extra = @{} }
         @{ What = 'the default profile has neither and is the only one'; Status = 'fail'; Name = $false; Url = $false; Extra = $null }
@@ -249,25 +250,25 @@ Describe 'The Company Portal carries the organisation''s name or privacy stateme
         (& $script:Branding @($p)).status | Should -Be 'fail' -Because 'Maester reads the default profile, and with one profile there is no other'
     }
 
-    It 'takes a property that was not sent on one of several profiles as unknown, not blank' {
+    It 'judges the default profile among several, whatever the others say' {
+        $named = $script:Default.Clone(); $named.HasDisplayName = $true
         $other = @{ Id = 'b1'; ProfileName = 'Sales'; IsDefault = $false; HasDisplayName = $false; HasPrivacyUrl = $false }
-        foreach ($gone in 'HasDisplayName', 'HasPrivacyUrl') {
+        foreach ($gone in 'HasDisplayName', 'HasPrivacyUrl', 'IsDefault') {
             $p = $other.Clone(); $p.Remove($gone)
-            (& $script:Branding @($script:Default, $p)).status | Should -Be 'notEvaluated' -Because "$gone was not sent"
+            (& $script:Branding @($named, $p)).status | Should -Be 'pass' -Because "the default profile has it all, and $gone was not sent on another"
+            (& $script:Branding @($script:Default, $p)).status | Should -Be 'fail' -Because 'the default profile has no name'
         }
-        $named = $other.Clone(); $named.HasDisplayName = $true; $named.Remove('HasPrivacyUrl')
-        (& $script:Branding @($script:Default, $named)).status | Should -Be 'pass' -Because 'one profile that is not blank is enough'
-        $noKind = $other.Clone(); $noKind.Remove('IsDefault'); $noKind.HasDisplayName = $true
-        (& $script:Branding @($script:Default, $noKind)).status | Should -Be 'pass' -Because 'with two profiles Maester passes whichever is the default'
+        $unsaid = $named.Clone(); $unsaid.Remove('IsDefault')
+        (& $script:Branding @($unsaid, $other)).status | Should -Be 'notEvaluated' -Because 'which profile is the default is not known'
     }
 
     It 'has no answer when the file was not collected, or the one profile does not say what Maester reads' {
         (& $script:Branding $null).status | Should -Be 'notEvaluated'
-        $p = $script:Default.Clone(); $p.Remove('HasPrivacyUrl')
+        $p = $script:Default.Clone(); $p.Remove('HasDisplayName')
         (& $script:Branding @($p)).status | Should -Be 'notEvaluated'
         $p = $script:Default.Clone(); $p.Remove('IsDefault')
         (& $script:Branding @($p)).status | Should -Be 'notEvaluated'
         $p = $script:Default.Clone(); $p.Remove('HasPrivacyUrl'); $p.HasDisplayName = $true
-        (& $script:Branding @($p)).status | Should -Be 'pass' -Because 'the organisation name alone is enough'
+        (& $script:Branding @($p)).status | Should -Be 'pass' -Because 'the privacy statement link is not asked for beside the organisation name'
     }
 }

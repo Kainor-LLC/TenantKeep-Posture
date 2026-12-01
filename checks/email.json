@@ -202,7 +202,7 @@
       "affected": "facts.mdoProtectionGaps",
       "remediation": [
         "Enable Safe Links for email, Teams and Office apps in at least one policy.",
-        "Enable Safe Attachments with Block or Dynamic Delivery.",
+        "Enable Safe Attachments with Block.",
         "In the global settings, turn on Safe Attachments for SharePoint, OneDrive and Teams, and Safe Documents where the licence (E5 or Defender for Endpoint P2) includes it."
       ],
       "effort": "S",
@@ -1542,24 +1542,31 @@
       },
       "evidence": [
         "exo-04-eop-content-filter.json",
-        "exo-04-preset-rules-eop.json"
+        "exo-04-preset-rules-eop.json",
+        "exo-02-accepted-domains.json",
+        "exo-05-quarantine-policies.json"
+      ],
+      "evidenceOptional": [
+        "exo-04-preset-rules-eop.json",
+        "exo-02-accepted-domains.json",
+        "exo-05-quarantine-policies.json"
       ],
       "pass": "facts.antiSpamSettingGaps == 0",
       "affected": "facts.antiSpamSettingGaps",
       "remediation": [
-        "The simplest fix is to assign the Standard preset security policy to everyone (EM-001): it sets every value below and keeps them current.",
-        "Otherwise, in the Defender portal open Email & collaboration, Policies & rules, Threat policies, Anti-spam, and edit each listed policy.",
-        "Bulk threshold 6 or lower and bulk marked as spam; spam and bulk to Junk or Quarantine; high-confidence spam and phishing to Quarantine; quarantine kept 30 days; safety tips on; the advanced spam filter options off."
+        "The simplest fix is to assign the Standard preset security policy to everyone (EM-001): it sets every value below, keeps them current, and the default and custom policies then apply to nobody. Otherwise, in the Defender portal open Email & collaboration, Policies & rules, Threat policies, Anti-spam, and edit each listed policy.",
+        "Bulk threshold 6 or lower and bulk marked as spam; spam and bulk to Junk or Quarantine; high-confidence spam, phishing and high-confidence phishing to Quarantine, the last with the quarantine policy AdminOnlyAccessPolicy or one that gives people no rights; quarantine kept 30 days; zero-hour auto purge on for spam and phishing; safety tips on; the advanced spam filter options off.",
+        "Empty the allowed senders and allowed domains. A partner whose real mail is caught gets an entry in the Tenant Allow/Block List with an end date."
       ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "More junk lands in Junk or quarantine and less in the inbox. People release their own spam from quarantine if the quarantine policy lets them."
+        "text": "More junk lands in Junk or quarantine and less in the inbox. People release their own spam from quarantine if the quarantine policy lets them. Mail from a sender taken off an allowed list is filtered like any other."
       },
       "learn": "https://learn.microsoft.com/defender-office-365/recommended-settings-for-eop-and-office365#anti-spam-anti-malware-and-anti-phishing-protection-in-eop",
       "deepLink": "https://security.microsoft.com/antispam",
-      "narrative": "The default anti-spam policy ships looser than Microsoft's own recommendation: a bulk threshold of 7, and high-confidence spam sent to Junk where one click opens it. Each value here is one where the Standard preset is stricter than the default, so a policy that still has the default lets through what Microsoft itself would hold.",
+      "narrative": "The default anti-spam policy ships looser than Microsoft's own recommendation: a bulk threshold of 7, and high-confidence spam sent to Junk where one click opens it. Each value here is in the Standard column of Microsoft's recommended settings, and a policy off one of them lets through what Microsoft itself would hold. Where a preset covers everyone, the default policy and the custom ones reach nobody, because presets come first, so none of them is judged.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
@@ -1709,7 +1716,7 @@
     {
       "id": "EM-037",
       "domain": "email",
-      "title": "Safe Attachments holds back what it cannot clear",
+      "title": "Safe Attachments blocks what it cannot clear",
       "severityDefault": "Medium",
       "license": [
         "MDO1",
@@ -1722,24 +1729,28 @@
       "thresholds": {},
       "evidence": [
         "exo-05-mdo-safeattachments.json",
-        "exo-05-mdo-global.json"
+        "exo-05-mdo-global.json",
+        "exo-05-quarantine-policies.json"
+      ],
+      "evidenceOptional": [
+        "exo-05-quarantine-policies.json"
       ],
       "pass": "facts.safeAttachmentGaps == 0",
       "affected": "facts.safeAttachmentGaps",
       "remediation": [
-        "In the Defender portal open Email & collaboration, Policies & rules, Threat policies, Safe Attachments, and edit each listed policy.",
-        "Set the unknown malware response to Block, or to Dynamic Delivery if people need the message body at once.",
+        "In the Defender portal open Email & collaboration, Policies & rules, Threat policies, Safe Attachments, and edit each listed policy. A policy nobody uses can be deleted instead.",
+        "Set the unknown malware response to Block, with the quarantine policy AdminOnlyAccessPolicy or one that gives people no rights. If the built-in protection policy is the one listed, put back what was changed on it.",
         "Under Global settings, turn off the option that lets people click through Protected View when Safe Documents flags a file."
       ],
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "A message with an attachment that is still being checked arrives a little later, or arrives with the attachment following."
+        "text": "A message with an attachment arrives once the attachment has been checked, and an administrator releases one that was held by mistake."
       },
       "learn": "https://learn.microsoft.com/defender-office-365/safe-attachments-about#safe-attachments-policy-settings",
       "deepLink": "https://security.microsoft.com/safeattachmentv2",
-      "narrative": "Safe Attachments opens an attachment in a sandbox before the person does. With the response set to Off or Monitor it watches the malware being delivered and writes a report. Block and Dynamic Delivery are the two settings where the file a sandbox flagged never reaches the mailbox.",
+      "narrative": "Safe Attachments opens an attachment in a sandbox before the person does. With the response set to Off or Monitor it watches the malware being delivered and writes a report. Dynamic Delivery hands over the message first and the file later. Block holds the whole message until the file is cleared, and Microsoft's recommended settings have Block, with a quarantine only an administrator can release from, in every column. The built-in protection policy is judged beside the others, because it covers everyone they do not. A quarantine policy of your own passes when it gives people no rights.",
       "frameworks": {
         "nist-csf-2": "PR.DS-02",
         "iso27001": "A.8.7",
@@ -2258,6 +2269,56 @@
       "attack": [
         "T1657",
         "T1684.001"
+      ]
+    },
+    {
+      "id": "EM-049",
+      "domain": "email",
+      "title": "Every part of Teams protection is on",
+      "severityDefault": "Medium",
+      "license": [
+        "MDO1",
+        "MDO2"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-05-mdo-global.json",
+        "exo-05-mdo-safelinks.json",
+        "exo-05-teams-protection.json",
+        "exo-13-report-submission.json"
+      ],
+      "pass": "facts.teamsProtectionGaps == 0",
+      "affected": "facts.teamsProtectionGaps",
+      "remediation": [
+        "In the Defender portal open Settings, Email & collaboration, Microsoft Teams protection, and turn on zero-hour auto purge.",
+        "Under Policies & rules, Threat policies, Safe Links, turn on Safe Links for Microsoft Teams in each listed policy. Under Safe Attachments, Global settings, turn on Defender for Office 365 for SharePoint, OneDrive and Microsoft Teams.",
+        "Under Settings, Email & collaboration, Teams user reported settings, turn on the monitoring of reported items and send them to Microsoft and your reporting mailbox. Reporting a message also has to be on in the Teams admin center."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "A message in Teams found to be malware or phishing disappears from the chat. A message someone reports is copied to Microsoft with the messages around it."
+      },
+      "learn": "https://learn.microsoft.com/defender-office-365/mdo-support-teams-about",
+      "deepLink": "https://security.microsoft.com/securitysettings/teamsProtectionPolicy",
+      "narrative": "Phishing arrives in Teams chats as well as in mail, where no mail filter sees it. Defender for Office 365 checks links when they are clicked, opens files in a sandbox, takes back a message found bad after delivery and collects what people report. EM-027 asks that some Safe Links policy covers Teams; this check asks it of every policy, the built-in one included, with the purge and the reporting beside it. Reports that go to your own mailbox alone fail here, as Microsoft's own test has it, because then Microsoft's filters learn nothing from them. Accept that part if your rules keep message content from Microsoft's reviewers, or in a US government cloud, where Teams reporting is not offered. People left out of the purge by an exception are not looked at.",
+      "frameworks": {
+        "nist-csf-2": "DE.CM-09",
+        "iso27001": "A.8.7",
+        "cmmc": "SI.L2-3.14.2",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "41114"
+        ]
+      },
+      "attack": [
+        "T1566.003",
+        "T1204.002"
       ]
     }
   ]

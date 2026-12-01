@@ -111,9 +111,11 @@ function Get-PostureRoleHolder {
             }
         }
         $summary = Read-PostureEvidenceFile -Folder $Folder -Name '04-role-holders-summary'
+        # A summary that does not carry a list, or is not there, does not say which groups were read, so none is taken as read.
+        $notRead = { param([string] $List) if ($held.get_Count() -gt 0 -and -not (Test-PostureValuePresent $summary $List)) { @($held.get_Keys() | Sort-Object) } else { @(& $v $summary $List | Where-Object { $_ }) } }
         $out.unread = @(
-            @(& $v $summary 'GroupsNotRead' | Where-Object { $_ } | ForEach-Object { & $unread ([string]$_) 'members' }) +
-            @(& $v $summary 'EligibleMembersNotRead' | Where-Object { $_ } | ForEach-Object { & $unread ([string]$_) 'eligible' })
+            @(& $notRead 'GroupsNotRead' | ForEach-Object { & $unread ([string]$_) 'members' }) +
+            @(& $notRead 'EligibleMembersNotRead' | ForEach-Object { & $unread ([string]$_) 'eligible' })
         )
         & $fromUsers
         return $out

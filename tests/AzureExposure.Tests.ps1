@@ -107,6 +107,141 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
         finally { Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue }
     }
 
+    Context 'Microsoft Sentinel and the SIEM the profile names' {
+        BeforeAll {
+            $script:Law = '/subscriptions/0b1c2d3e-0000-4000-8000-000000000001/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/law-sec'
+            # A workspace that meets every check here; a test changes the files it is about. $Siem $null leaves the question unanswered.
+            $script:Judge = {
+                param([scriptblock] $Change = {}, [AllowNull()] [string] $Siem = 'none', [bool] $WithProfile = $true)
+                $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-azsiem-$([guid]::NewGuid().ToString('n'))"
+                try {
+                    & $script:Base $dir
+                    $files = [ordered]@{
+                        'az-15-sentinel'                 = @(@{ Workspace = 'law-sec'; SubscriptionId = $script:Sub; WorkspaceId = $script:Law; Connectors = 'AzureActiveDirectory, MicrosoftThreatProtection, Office365' })
+                        'az-15-sentinel-summary'         = @{ Read = 1; Total = 1; Truncated = $false; Limit = 50; LogWorkspaces = 2; OnboardedWorkspaces = 0; OnboardingNotRead = 0 }
+                        'az-22-sentinel-settings'        = @(@{ Workspace = 'law-sec'; SubscriptionId = $script:Sub; Solutions = 'Microsoft Defender XDR; Microsoft Purview Information Protection'; NotRead = '' })
+                        'az-09-entra-diagnostic-settings' = @(@{ Name = 'one'; WorkspaceId = $script:Law.ToUpperInvariant(); Categories = @('RiskyAgents') }, @{ Name = 'two'; WorkspaceId = $script:Law; Categories = @('AgentRiskEvents', 'AuditLogs') })
+                        '10-agent-summary'               = @{ AgentIdentities = 3; NotRead = @() }
+                        'pv-01-sensitivity-labels'       = @(@{ Name = 'Confidential' })
+                    }
+                    & $Change $files
+                    foreach ($k in $files.get_Keys()) { & $script:Write $dir $k $files[$k] }
+                    $doc = @{ version = 1; azure = 'workloads'; licenses = @('E5', 'P2'); thirdParty = @{} }
+                    if ($PSBoundParameters.ContainsKey('Siem') -eq $false -or $Siem) { $doc.thirdParty.siem = $Siem }
+                    $pf = Join-Path $dir 'profile.json'
+                    if ($WithProfile) { $doc | ConvertTo-Json -Depth 5 | Set-Content $pf }
+                    InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                    $run = $(if ($WithProfile) { Invoke-PostureChecks -Evidence $dir -Domain azure -ProfilePath $pf -PassThru } else { Invoke-PostureChecks -Evidence $dir -Domain azure -PassThru })
+                    $by = @{}; foreach ($x in $run.results) { $by[[string]$x.id] = $x }
+                    $by
+                }
+                finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+            $script:NoSentinel = { param($f) $f['az-15-sentinel'] = @(); $f['az-22-sentinel-settings'] = @(); $f['az-15-sentinel-summary'].Read = 0; $f['az-15-sentinel-summary'].Total = 0 }
+        }
+
+        It 'passes a workspace set up as every check asks' {
+            $by = & $script:Judge
+            foreach ($id in 'AZ-027', 'AZ-057', 'AZ-058', 'AZ-059') { $by[$id].status | Should -Be 'pass' -Because "$id $($by[$id].reason)" }
+        }
+
+        It 'AZ-057 fails log workspaces with neither Sentinel nor another SIEM over them' {
+            (& $script:Judge $script:NoSentinel)['AZ-057'].status | Should -Be 'fail'
+            $on = & $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].OnboardedWorkspaces = 1 }
+            $on['AZ-057'].status | Should -Be 'pass' -Because 'the onboarding state says Sentinel is on where the solution is not listed'
+        }
+
+        It 'AZ-057 does not fail a tenant with another SIEM, with no log workspace, or with nothing known' {
+            $other = (& $script:Judge $script:NoSentinel 'Splunk')['AZ-057']
+            $other.status | Should -Be 'notApplicable'
+            $other.reason | Should -Match 'Splunk'
+            (& $script:Judge $script:NoSentinel 'SentinelOne')['AZ-057'].status | Should -Be 'notApplicable' -Because 'SentinelOne is another product'
+            $elsewhere = (& $script:Judge $script:NoSentinel 'Sentinel in another tenant')['AZ-057']
+            $elsewhere.status | Should -Be 'notEvaluated' -Because 'the Sentinel the profile names can be where this sign-in does not see'
+            (& $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].LogWorkspaces = 0 })['AZ-057'].status | Should -Be 'notApplicable'
+            (& $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].OnboardingNotRead = 1 })['AZ-057'].status | Should -Be 'notEvaluated'
+            foreach ($key in 'LogWorkspaces', 'OnboardedWorkspaces', 'OnboardingNotRead') {
+                $by = & $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].Remove($key) }
+                $by['AZ-057'].status | Should -Be 'notEvaluated' -Because "$key is not in the summary"
+            }
+            (& $script:Judge $script:NoSentinel $null)['AZ-057'].status | Should -Be 'notEvaluated' -Because 'the profile does not answer the question'
+            (& $script:Judge $script:NoSentinel -WithProfile $false)['AZ-057'].status | Should -Be 'notEvaluated'
+        }
+
+        It 'judges a Sentinel workspace that is there, whatever SIEM the profile names' {
+            $by = & $script:Judge { param($f) $f['az-15-sentinel'][0].Connectors = ''; $f['az-22-sentinel-settings'][0].Solutions = ''; $f['az-22-sentinel-settings'][0].Workbooks = 0; $f['az-09-entra-diagnostic-settings'] = @() } 'Splunk'
+            foreach ($id in 'AZ-027', 'AZ-048', 'AZ-058', 'AZ-059') { $by[$id].status | Should -Be 'fail' -Because "$id $($by[$id].reason)" }
+            $by['AZ-057'].status | Should -Be 'pass' -Because 'Sentinel is on, whatever else there is'
+        }
+
+        It 'does not apply where the profile names another SIEM and no Sentinel workspace is listed' {
+            $all = @('AZ-027') + @(39..50 | ForEach-Object { "AZ-0$_" }) + @('AZ-058', 'AZ-059')
+            $by = & $script:Judge $script:NoSentinel 'Splunk'
+            foreach ($id in $all) { $by[$id].status | Should -Be 'notApplicable' -Because $id; $by[$id].reason | Should -Match 'Splunk as the SIEM and the subscriptions have no Microsoft Sentinel workspace\.' -Because $id }
+            # Where the onboarding state was not read, all that is known is that none is listed.
+            foreach ($change in { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].OnboardingNotRead = 1 }, { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].Remove('OnboardedWorkspaces') }, { param($f) & $script:NoSentinel $f; $f.Remove('az-15-sentinel-summary') }) {
+                $by = & $script:Judge $change 'Splunk'
+                foreach ($id in $all) { $by[$id].status | Should -Be 'notApplicable' -Because $id; $by[$id].reason | Should -Match 'Splunk as the SIEM and no Sentinel workspace is listed' -Because "$id $change" }
+            }
+            $by = & $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].OnboardedWorkspaces = 1 } 'Splunk'
+            foreach ($id in $all) { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: Sentinel is on and its workspace was not read" }
+            $by = & $script:Judge $script:NoSentinel
+            foreach ($id in $all) { $by[$id].status | Should -Be 'notEvaluated' -Because $id; $by[$id].reason | Should -Match 'OP-001 and AZ-057' -Because $id }
+        }
+
+        It 'takes "<Answer>" for <State>' -ForEach @(
+            @{ Answer = 'no'; State = 'none' }, @{ Answer = ' None '; State = 'none' }
+            @{ Answer = 'n/a'; State = 'unanswered' }, @{ Answer = 'NA'; State = 'unanswered' }, @{ Answer = 'unknown'; State = 'unanswered' }, @{ Answer = 'Not sure'; State = 'unanswered' }
+            @{ Answer = '-'; State = 'unanswered' }, @{ Answer = 'TBD'; State = 'unanswered' }, @{ Answer = ''; State = 'unanswered' }
+            @{ Answer = 'Microsoft Sentinel'; State = 'sentinel' }, @{ Answer = 'Sentinel in another tenant'; State = 'sentinel' }
+            @{ Answer = 'SentinelOne'; State = 'other' }, @{ Answer = 'Sentinel One'; State = 'other' }, @{ Answer = 'Nagios'; State = 'other' }, @{ Answer = 'Splunk'; State = 'other' }
+        ) {
+            InModuleScope TenantKeep.Posture -Parameters @{ A = $Answer; S = $State } { param($A, $S) (Get-PostureSiemAnswer -OrgProfile @{ present = $true; thirdParty = @{ siem = $A } }).state | Should -Be $S; (Get-PostureSiemAnswer -OrgProfile @{ present = $false; thirdParty = @{ siem = $A } }).state | Should -Be 'unanswered' -Because 'there is no profile' }
+            $by = & $script:Judge $script:NoSentinel $Answer
+            $by['AZ-057'].status | Should -Be @{ none = 'fail'; unanswered = 'notEvaluated'; sentinel = 'notEvaluated'; other = 'notApplicable' }[$State] -Because $by['AZ-057'].reason
+            foreach ($id in 'AZ-027', 'AZ-048', 'AZ-058', 'AZ-059') { $by[$id].status | Should -Be $(if ($State -eq 'other') { 'notApplicable' } else { 'notEvaluated' }) -Because $id }
+        }
+
+        It 'AZ-057 says when the only log workspaces are the ones Defender for Cloud makes' {
+            $by = & $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].LogWorkspaces = 0; $f['az-15-sentinel-summary'].DefaultWorkspaces = 2 }
+            $by['AZ-057'].status | Should -Be 'notApplicable'
+            $by['AZ-057'].reason | Should -Match 'only Log Analytics workspaces.*2.*Defender for Cloud'
+        }
+
+        It 'AZ-027 also asks for the Defender XDR solution' {
+            $by = & $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = 'Microsoft Entra ID' }
+            $by['AZ-027'].status | Should -Be 'fail'
+            @($by['AZ-027'].affected)[0].detail | Should -Match 'Microsoft Defender XDR solution is not installed'
+            (& $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = 'Microsoft 365 Defender' })['AZ-027'].status | Should -Be 'pass' -Because 'its earlier name'
+            (& $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = $null })['AZ-027'].status | Should -Be 'notEvaluated'
+            (& $script:Judge { param($f) $f.Remove('az-22-sentinel-settings') })['AZ-027'].status | Should -Be 'notEvaluated'
+            (& $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = $null; $f['az-15-sentinel'][0].Connectors = 'Office365' })['AZ-027'].status | Should -Be 'fail' -Because 'the missing connectors were seen'
+        }
+
+        It 'AZ-058 asks for both agent risk logs in one Sentinel workspace, and only of a tenant with agents' {
+            (& $script:Judge { param($f) $f['az-09-entra-diagnostic-settings'][1].Categories = @('AuditLogs') })['AZ-058'].status | Should -Be 'fail'
+            (& $script:Judge { param($f) $f['az-09-entra-diagnostic-settings'][1].WorkspaceId = "$($script:Law)-other" })['AZ-058'].status | Should -Be 'fail' -Because 'the other workspace has no Sentinel'
+            (& $script:Judge { param($f) $f['az-09-entra-diagnostic-settings'] = @() })['AZ-058'].status | Should -Be 'fail'
+            (& $script:Judge { param($f) $f['10-agent-summary'].AgentIdentities = 0 })['AZ-058'].status | Should -Be 'notApplicable'
+            foreach ($change in @(
+                    { param($f) $f['10-agent-summary'].Remove('AgentIdentities') }, { param($f) $f.Remove('10-agent-summary') }, { param($f) $f.Remove('az-09-entra-diagnostic-settings') }, { param($f) $f['az-15-sentinel'][0].Remove('WorkspaceId') }
+                    { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('WorkspaceId') } }, { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('Categories') } }, $script:NoSentinel)) {
+                (& $script:Judge $change)['AZ-058'].status | Should -Be 'notEvaluated' -Because "$change"
+            }
+        }
+
+        It 'AZ-059 asks for the solution in one workspace, of a tenant with labels' {
+            $by = & $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = 'Microsoft Purview' }
+            $by['AZ-059'].status | Should -Be 'fail' -Because 'it is asked by its whole name'
+            $by['AZ-059'].severity | Should -Be 'Low'
+            (& $script:Judge { param($f) $f['az-22-sentinel-settings'] += @{ Workspace = 'law-dev'; SubscriptionId = $script:Sub; Solutions = ''; NotRead = '' } })['AZ-059'].status | Should -Be 'pass' -Because 'one workspace is enough'
+            (& $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = $null })['AZ-059'].status | Should -Be 'notEvaluated'
+            (& $script:Judge { param($f) $f['pv-01-sensitivity-labels'] = @() })['AZ-059'].status | Should -Be 'notApplicable' -Because 'no label, no label activity'
+            (& $script:Judge { param($f) $f.Remove('pv-01-sensitivity-labels') })['AZ-059'].status | Should -Be 'notEvaluated'
+            (& $script:Judge $script:NoSentinel)['AZ-059'].status | Should -Be 'notEvaluated' -Because 'no workspace is not a pass'
+        }
+    }
+
     It 'AZ-023 and AZ-025 count a budget only when it alerts someone' {
         $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-azbudget-$([guid]::NewGuid().ToString('n'))"
         try {

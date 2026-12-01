@@ -1,0 +1,16 @@
+{
+  "item": "51014",
+  "breaks": "The iOS policy only warns on a jailbroken device.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-device-conditions.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "AppActionIfDeviceComplianceRequired"
+      ],
+      "set": "warn"
+    }
+  ]
+}

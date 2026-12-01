@@ -1,0 +1,22 @@
+{
+  "item": "61002",
+  "breaks": "There are log workspaces, and Microsoft Sentinel is on for none of them.",
+  "edits": [
+    {
+      "file": "evidence/az-15-sentinel.json",
+      "write": []
+    },
+    {
+      "file": "evidence/az-15-sentinel-summary.json",
+      "write": {
+        "Read": 0,
+        "Total": 0,
+        "Truncated": false,
+        "Limit": 50,
+        "LogWorkspaces": 2,
+        "OnboardedWorkspaces": 0,
+        "OnboardingNotRead": 0
+      }
+    }
+  ]
+}

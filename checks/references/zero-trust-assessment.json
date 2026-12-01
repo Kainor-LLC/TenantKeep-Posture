@@ -376,11 +376,11 @@
   "notCovered": {
     "21770": {
       "reason": "planned",
-      "note": "ID-024 judges the Microsoft Graph application permissions of applications that have not signed in for 90 days, leaving out applications made in that time. Microsoft's test fails an application with no sign-in on record that holds a high-risk permission, however new it is, and counts application permissions on every API by name, SharePoint and Exchange among them. Only those on Microsoft Graph are collected (10-graph-app-permissions.json), so an application whose only such permission is on another API would pass; covering it needs that read, which no collector makes."
+      "note": "ID-024 judges the application permissions on Microsoft Graph, Exchange Online and SharePoint Online of applications that have not signed in for 90 days, leaving out applications made in that time. Microsoft's test fails an application with no sign-in on record that holds a high-risk permission, however new it is, and counts application permissions on every API by name. Only those on the three APIs are collected (10-graph-app-permissions.json, 10-exchange-sharepoint-app-permissions.json), an application made today has had no chance to sign in, and which permissions Microsoft's test counts as high-risk or unranked is in a helper that was not read, so a match cannot be shown."
     },
     "21771": {
       "reason": "planned",
-      "note": "Microsoft's test fails an application with no recent sign-in that holds a role Entra marks as privileged. The privileged roles are now read (04-role-privilege.json, isPrivileged); with the role assignments and the applications' last sign-ins (04-role-assignments-active.json, 10-app-signin-activity.json) it now needs only a check."
+      "note": "Microsoft's test fails an application with no recorded sign-in that holds a role Entra marks as privileged, Microsoft's own service principals included. The role assignments and the applications' last sign-ins are collected (04-role-assignments-active.json, 04-role-privilege.json, 10-app-signin-activity.json). A service principal of Microsoft's with no sign-in on record may be in use all the same, as the sign-in report may not carry Microsoft's own calls (verify), so failing it would take a missing record as a fact. ID-080 fails every other application that holds a privileged role for good, used or not."
     },
     "21772": {
       "reason": "planned",
@@ -388,7 +388,7 @@
     },
     "21773": {
       "reason": "planned",
-      "note": "ID-044 judges the certificates of app registrations by how long each was issued for. Microsoft's test fails any certificate, on an app registration or on a service principal, that is still valid more than 180 days from the day it runs; a SAML application's token signing certificate on its service principal is one (verify)."
+      "note": "ID-044 judges the certificates of app registrations by how long each was issued for, at 180 days: a certificate on one that is still valid more than 180 days from today was issued for longer, unless it starts later. ID-045 and ID-046 fail a certificate added to a service principal. Microsoft's test also fails the token signing certificate of a SAML application, which Entra makes for three years; Microsoft's page on those certificates (2025-04-30) takes any date up to three years and names 1 to 3 years as typical, so a documented setup would be failed, and it stays planned."
     },
     "21774": {
       "reason": "outOfScope",
@@ -416,11 +416,11 @@
     },
     "21783": {
       "reason": "planned",
-      "note": "CA-003 judges the fourteen administrator roles Microsoft recommends protecting. Microsoft's test asks a phishing-resistant authentication strength for every built-in role Entra marks as privileged, a longer list. The privileged roles are now read (04-role-privilege.json, isPrivileged); it now needs only a check on that file with policies.json."
+      "note": "CA-003 asks phishing-resistant MFA for the fourteen administrator roles Microsoft's template names (Require phishing-resistant MFA for administrators, 2026-03-24: \"at least the following roles\"). Microsoft's test asks an authentication strength for every built-in role Entra marks as privileged, a longer list, and looks for each role by name, so it fails a tenant that deploys that template, and one whose policy for all users already holds every role. Covering it means failing both."
     },
     "21784": {
       "reason": "planned",
-      "note": "Microsoft's test passes an enabled policy for all users whose authentication strength allows any phishing-resistant method, and fails when any such policy leaves out a user by name, a break-glass account included. CA-032 asks for phishing-resistant MFA for all users and all cloud apps and lets the break-glass accounts be left out, as Microsoft's own guidance does, so it passes a tenant that leaves them out by name. Covering the test means failing that, which is the publisher's decision."
+      "note": "Microsoft's test passes an enabled policy for all users whose authentication strength allows any phishing-resistant method, and fails when any such policy leaves out a user by name, a break-glass account included. CA-032 lets the break-glass accounts be left out by name, as the template's steps do (Exclude, Users and groups). The page that says to use groups instead of listing each user (Plan a Conditional Access deployment, 2026-06-01) says it to keep a policy under its size limit. Covering the test means failing that setup."
     },
     "21789": {
       "reason": "outOfScope",
@@ -432,7 +432,7 @@
     },
     "21796": {
       "reason": "planned",
-      "note": "CA-001 passes legacy authentication blocked for all users and all cloud apps by one policy or two, one for each legacy client type. Microsoft's test asks for one enabled policy for all users that blocks both Exchange ActiveSync and other clients, so it fails a tenant that blocks the two in separate policies, which leaves nothing open. Covering it means failing that tenant, which is the publisher's decision."
+      "note": "CA-001 passes legacy authentication blocked for all users and all cloud apps by one policy or two, one for each legacy client type. Microsoft's test asks for one enabled policy for all users that blocks both Exchange ActiveSync and other clients, so it fails a tenant that blocks the two in separate policies, which leaves nothing open. Microsoft's page (2026-03-24) sets up one policy and says nothing against two, so covering it would fail a tenant for no weakness."
     },
     "21797": {
       "reason": "planned",
@@ -452,15 +452,11 @@
     },
     "21810": {
       "reason": "planned",
-      "note": "Microsoft's test reads the Teams resource-specific consent settings, which no collector reads."
+      "note": "Microsoft's test fails a tenant whose Teams resource-specific consent is ManagedByMicrosoft. Microsoft's page on it (preapproval-rsc-permissions, 2026-11-27, read 2026-12-01) says to keep that state, so a setup that page recommends would be failed. The state is one no collector reads: Microsoft documents a cmdlet for it (Get-MgBetaTeamRscConfiguration), and teamsAppSettings, the Graph resource beside it, carries consent for chats and personal scope, not for teams."
     },
     "21811": {
       "reason": "planned",
-      "note": "ID-017 judges the verified domains that are not federated. Microsoft's test fails any domain whose password validity is not set to never, a federated or unverified one included."
-    },
-    "21814": {
-      "reason": "planned",
-      "note": "ID-003 under the standard baseline judges the accounts that hold a role now. Microsoft's test also fails a synced account eligible for a privileged role. ID-003 under syncedAdminScope all (the CISA SCuBA baseline's reading) meets it; covering it under the standard baseline needs that reading made the default or a check of its own, which is the owner's call."
+      "note": "ID-017 judges the verified domains that are not federated. Microsoft's test fails any domain whose password validity is not set to never, a federated, unverified or child one included: Entra does not hold a federated domain's passwords, a child domain takes its root's value and carries none of its own, and what Entra returns for either has not been seen (verify on a tenant that has them), so a tenant that cannot set the value could fail."
     },
     "21815": {
       "reason": "planned",
@@ -468,15 +464,7 @@
     },
     "21816": {
       "reason": "planned",
-      "note": "ID-002 and ID-058 each judge part of it. The privileged roles are now read (04-role-privilege.json, isPrivileged); Microsoft's test also asks that each group holding a privileged role uses PIM for Groups with no standing members, reads each role's members from directoryRoles, and fails when no Global Administrator is eligible or more than two are permanent. No check judges these together yet."
-    },
-    "21817": {
-      "reason": "planned",
-      "note": "ID-006 judges that activating Global Administrator needs approval. Microsoft's test also asks that the approval names at least one approver, which 04-pim-role-policies.json does not record."
-    },
-    "21818": {
-      "reason": "planned",
-      "note": "ID-026 judges two alerts, someone made eligible and someone made active, on every role Entra marks as privileged (04-role-privilege.json). Microsoft's test judges all nine notification rules of each role's PIM policy, the requestor and approver notices included; the PIM role policies read returns them, and the collector saves only the three administrator alerts."
+      "note": "Microsoft's test fails every account that holds a role Entra marks as privileged (Global Administrator aside) for good, the account Microsoft Entra Connect signs in with among them, which holds the Directory Synchronization Accounts role for good and cannot activate one, and every service principal. So every tenant that syncs with such an account fails it. ID-002, ID-058, ID-080 and ID-085 judge the rest: permanent assignments outside break-glass, assignments made outside PIM, and applications in a privileged role."
     },
     "21821": {
       "reason": "outOfScope",
@@ -492,11 +480,11 @@
     },
     "21825": {
       "reason": "planned",
-      "note": "CA-009 asks, for each of the fourteen administrator roles CA-003 lists, a sign-in frequency of a day at most and no persistent browser. Microsoft's test asks, for each role Entra marks as privileged, an enabled policy that includes the role with a sign-in frequency of four hours or less (24 hours without Entra ID P2). The privileged roles are now read (04-role-privilege.json, isPrivileged); it now needs only a check on that file with policies.json."
+      "note": "CA-009 asks, for each of the fourteen administrator roles CA-003 lists, a sign-in frequency of a day at most, the test's own limit without Entra ID P2, and no persistent browser, with no location left out. Microsoft's test asks four hours where the tenant holds P2, of every role Entra marks as privileged and looks for each role by name, and does not take a frequency of every time, so it fails a tenant whose policy for all users holds every role, for four hours or less. Microsoft's page on session lifetime (2026-11-01) gives no such limits. Covering it means failing that tenant."
     },
     "21830": {
       "reason": "planned",
-      "note": "Microsoft's test asks for Conditional Access policies that hold privileged roles to privileged access workstations. The policies (policies.json) and the privileged roles (04-role-privilege.json) are collected; it now needs only a check."
+      "note": "Microsoft's test asks for one enabled policy that names a privileged role and requires a compliant device, and one that names a privileged role, leaves out devices by filter and blocks: a privileged access workstation. Microsoft's deployment page (2026-06-01) says to do that \"only after establishing a PAW deployment strategy and provisioning secure devices\", so a tenant without such workstations, or one whose device policy is for all users, would fail with nothing wrong in its policies. CA-037 asks a managed device of administrators."
     },
     "21831": {
       "reason": "outOfScope",
@@ -516,11 +504,11 @@
     },
     "21835": {
       "reason": "planned",
-      "note": "ID-005 asks for at least two cloud-only, enabled, permanent Global Administrators with a passkey or certificate registered, and CA-012 judges that the accounts the profile names are left out of every enabled policy known to apply to them, as Microsoft's page asks. Microsoft's test also asks that their methods, the password aside, are passkeys or certificates only, read from each user's own methods. The registration report collected (05-auth-registration-admins.json) is not known to list every method that read does (verify)."
+      "note": "ID-005 asks for at least two cloud-only, enabled, permanent Global Administrators with a passkey or certificate registered, and CA-012 judges that the accounts the profile names are left out of every enabled policy known to apply to them and to block or restrict sign-in, as Microsoft's page asks (2026-06-04). Microsoft's test also fails an account that holds any other method, where that page accepts a registered device all administrators can reach, and one that a policy on a user action or an authentication context reaches, which is no sign-in. Covering it means failing setups the page accepts."
     },
     "21836": {
       "reason": "planned",
-      "note": "ID-080 fails an application or managed identity that holds a privileged role for good, directly or through a group, and ID-007 one that holds Global Administrator. Microsoft's test also fails one that is eligible for such a role, and leaves out neither Microsoft's own service principals nor the directory synchronization roles."
+      "note": "ID-080 fails an application or managed identity that holds a privileged role for good, directly or through a group, and ID-007 one that holds Global Administrator. Microsoft's test also fails one that is eligible for such a role, and leaves out neither Microsoft's own service principals nor the directory synchronization roles. Microsoft's services may have put their own principals in such a role, and no page read says whether a tenant may remove them (verify), so a tenant that assigned nothing could fail. Whether ID-080 drops those two exceptions is the owner's call."
     },
     "21843": {
       "reason": "outOfScope",
@@ -528,7 +516,7 @@
     },
     "21845": {
       "reason": "planned",
-      "note": "AU-005 judges that the Temporary Access Pass is on and usable once by default. Microsoft's test asks that it is on for all users and that an enabled Conditional Access policy on registering security information asks for an authentication strength that accepts it. AU-005 advises scoping the pass to the groups that onboard people, and CA-017 accepts a compliant device or MFA for registration, so copying Microsoft's reading would fail a setup the checks recommend: the choice is the publisher's."
+      "note": "AU-005 judges that the Temporary Access Pass is on and usable once by default. Microsoft's test asks that it is on for all users and that an enabled Conditional Access policy on registering security information asks for an authentication strength that accepts it. Microsoft's page on that policy (policy-all-users-security-info-registration, 2026-03-24) says to use Require multifactor authentication, not a strength, where external authentication methods are in use, and takes other grant controls in its place, so a setup that page recommends would be failed. A pass limited to the groups that onboard people is also narrower, not weaker."
     },
     "21850": {
       "reason": "planned",
@@ -556,15 +544,15 @@
     },
     "21861": {
       "reason": "planned",
-      "note": "ID-015 fails a high-risk user left unaddressed for more than seven days. Microsoft's test fails any user at high risk, however recent."
+      "note": "ID-015 fails a high-risk user left unaddressed for more than seven days. Microsoft's test fails any user at high risk, however recent, which a security team triages hour by hour; failing it would mark every tenant in which a detection was made this morning."
     },
     "21862": {
       "reason": "planned",
-      "note": "Microsoft's test reads risky service principals and their risk detections, which no collector reads."
+      "note": "ID-087 fails a workload identity left at risk for more than seven days. Microsoft's test fails any risk, however recent, and any risk detection of a service principal still at risk, which no collector reads; a security team triages those hour by hour."
     },
     "21863": {
       "reason": "planned",
-      "note": "Microsoft's test fails a high-risk sign-in that was not triaged. The risk detections of the last days are already collected (11-risk-detections-*.json); no check judges them yet."
+      "note": "Microsoft's test fails any high-risk sign-in not yet triaged, however recent. ID-015 fails the person a detection puts at high risk and leaves there for more than seven days."
     },
     "21864": {
       "reason": "outOfScope",
@@ -572,47 +560,31 @@
     },
     "21866": {
       "reason": "planned",
-      "note": "Microsoft's test reads Entra's recommendations (directory/recommendations), which no collector reads."
+      "note": "Microsoft's test fails any recommendation that is active or postponed, the minor ones and the adoption of its own products included (Migrate to Microsoft Authenticator, Review inactive users with Access Reviews). The list now includes Identity Secure Score, which this report does not use as a grade; each control that protects a tenant has a check of its own. The recommendations are a list no collector reads (DirectoryRecommendations.Read.All, which the app holds)."
     },
     "21867": {
       "reason": "planned",
-      "note": "GV-010 fails an enterprise application with no owner. Microsoft's test asks for two owners on every service principal that holds a high-privilege permission, Microsoft's own included, which the customer does not look after, and ID-071 asks that an application holding a directory role has none, because an owner can use what the application holds. It also counts application permissions on every API, and only those on Microsoft Graph are collected (10-graph-app-permissions.json). Covering it would fail a sound setup, so it stays planned."
-    },
-    "21869": {
-      "reason": "planned",
-      "note": "Microsoft's test asks enterprise applications to require assignment or scoped provisioning. Whether each service principal requires assignment is already collected (10-service-principals.json); no check judges it yet."
+      "note": "GV-010 asks for two owners on every enterprise application, and ID-071 that the owners of an application holding a directory role hold that role too. Microsoft's test asks for two owners on every service principal that holds a high-privilege permission, Microsoft's own included, which the customer does not look after: an owner there can add a credential, which ID-046 fails. The helper that decides which it counts was not read. It also counts application permissions on every API, and only those on Microsoft Graph, Exchange Online and SharePoint Online are collected (10-graph-app-permissions.json, 10-exchange-sharepoint-app-permissions.json)."
     },
     "21870": {
       "reason": "outOfScope",
       "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. UX-008 judges how many members can reset their own password."
     },
-    "21872": {
-      "reason": "planned",
-      "note": "Microsoft's test asks for multifactor authentication on device join and registration, in Conditional Access or in the device registration policy. The policies are collected (policies.json); the device registration policy is not."
-    },
     "21874": {
       "reason": "planned",
       "note": "ID-013 judges the cross-tenant access inbound default. Microsoft's test asks for a list of allowed domains in the external collaboration settings (the B2B management policy), which no collector reads."
-    },
-    "21875": {
-      "reason": "planned",
-      "note": "Microsoft's test reads whom each access package policy lets in, which is now collected (gov-02-assignment-policies.json). GV-013 judges how that access ends, and no check judges whom the policy lets in yet."
     },
     "21876": {
       "reason": "outOfScope",
       "note": "Microsoft's test is a placeholder in release 3.1.0: it is always skipped as under construction and judges nothing. ID-002 judges permanent privileged assignments."
     },
-    "21877": {
-      "reason": "planned",
-      "note": "Microsoft's test fails a guest with no sponsor. Guests' sponsors are not collected."
-    },
     "21878": {
       "reason": "planned",
-      "note": "Microsoft's test fails any access package policy without an expiration, internal ones included. The policies are now collected (gov-02-assignment-policies.json). GV-013 judges those guests can ask through, and takes a repeating review instead of an expiration."
+      "note": "Microsoft's test fails any access package policy without an expiration, automatic assignment included, for which Microsoft offers none, and one whose access is reviewed. GV-013 and GV-021 take an expiration or a repeating review, and leave automatic assignment out, so a tenant with automatic assignment fails Microsoft's test and passes both."
     },
     "21879": {
       "reason": "planned",
-      "note": "Microsoft's test fails a policy for external users that does not require approval. Whether each policy requires approval is in gov-02-package-approvers.json and whom it is for is in gov-02-assignment-policies.json; GV-016 judges whether the approvers can answer, and no check asks that a policy for external users requires approval."
+      "note": "Microsoft's test reads acceptRequests and isApprovalRequired, which Microsoft documents on Graph beta, from v1.0, which does not list them, so it finds no policy to judge and fails nobody (verify). GV-020 judges what it means to: a policy that reaches guests requires approval."
     },
     "21881": {
       "reason": "outOfScope",
@@ -624,15 +596,15 @@
     },
     "21884": {
       "reason": "planned",
-      "note": "CA-027 passes one enabled policy that blocks named service principals from every location but the named ones. Microsoft's test asks that every service principal of the tenant that holds a credential is under such a policy."
+      "note": "CA-027 passes one enabled policy that blocks named service principals from every location but the named ones. Microsoft's test asks that every service principal of the tenant that holds a credential is under such a policy, and counts a policy for all of them only when it leaves none out. Microsoft's page (workload-identity, 2026-03-24) says to select the appropriate service principals, that multitenant applications are not covered by these policies, and its sample leaves service principals out. So the test fails a tenant whose multitenant application no such policy can hold, or whose one exception has a policy of its own. Covering it means failing those."
     },
     "21885": {
       "reason": "planned",
-      "note": "Microsoft's test reads the redirect URIs of app registrations, which no collector reads."
+      "note": "ID-086 judges the redirect addresses of app registrations: wildcards, plain http and URL shorteners. Microsoft's test, by its own synopsis, also fails an address on azurewebsites.net, which App Service's page (configure-authentication-provider-aad, 2026-04-27) tells people to register, so a documented setup would be failed. What else it calls unsafe is in a helper that was not read (Get-ZtAppWithUnsafeRedirectUris)."
     },
     "21886": {
       "reason": "planned",
-      "note": "Microsoft's test reads the provisioning jobs of enterprise applications, which no collector reads."
+      "note": "Microsoft's test fails an application with single sign-on that offers provisioning and has no job. As written it reads the jobs from a property of the answer (Jobs.value), where the same assessment's 21869 reads the same answer whole, so an application with a job may fail too (the helper was not read). Provisioning is also optional for each application, and an application can be provisioned from elsewhere. No collector reads which applications offer it."
     },
     "21887": {
       "reason": "outOfScope",
@@ -640,7 +612,7 @@
     },
     "21888": {
       "reason": "planned",
-      "note": "Microsoft's test reads the redirect URIs of app registrations, which no collector reads."
+      "note": "Microsoft's test fails an app registration with a redirect address whose name does not resolve. How it decides is in a helper that was not read (Get-ZtAppWithUnsafeRedirectUris), a name used inside an organisation does not resolve outside it, and no collector reads the names: the redirect addresses are counted by kind, not kept (ID-086)."
     },
     "21890": {
       "reason": "outOfScope",
@@ -684,7 +656,7 @@
     },
     "21955": {
       "reason": "planned",
-      "note": "Microsoft's test, skipped where Intune is licensed, fails a tenant where nobody holds the role that makes a person a local administrator on every Entra joined device. The role cannot be limited to some devices, so a tenant that gives it to nobody and uses Windows LAPS instead, or that has no joined device, is sound and fails. The role holders are collected (04-role-holders.json); no check judges this."
+      "note": "Microsoft's test, skipped where Intune is licensed, fails a tenant where nobody holds the role that makes a person a local administrator on every Entra joined device. The role cannot be limited to some devices, so a tenant that gives it to nobody and uses Windows LAPS instead, or that has no joined device, is sound and fails. Microsoft's page on local administrators (2026-11-23) describes the role and does not ask for it to be held. The role holders are collected (04-role-holders.json)."
     },
     "21964": {
       "reason": "outOfScope",
@@ -704,7 +676,7 @@
     },
     "21992": {
       "reason": "planned",
-      "note": "Microsoft's test asks that application certificates are rotated regularly. The collected app registrations keep the longest lifetime of a certificate and the earliest expiry (10-app-registrations.json), not when each was issued, so this is not judged."
+      "note": "ID-044 asks that a certificate on an app registration is valid for no more than 180 days, so one older than that has expired, and ID-010 lists expired credentials. Microsoft's test also fails the token signing certificate of a SAML application older than 180 days, which Microsoft's page on those certificates (2025-04-30) takes with any date up to three years, and any certificate on a managed identity or on Microsoft's own service principal, which Microsoft rotates and the customer cannot. A documented setup would be failed, so it stays planned."
     },
     "22072": {
       "reason": "outOfScope",
@@ -712,19 +684,19 @@
     },
     "22124": {
       "reason": "planned",
-      "note": "Microsoft's test reads Entra's recommendations (directory/recommendations), which no collector reads."
+      "note": "As 21866, for the recommendations Microsoft calls high priority: one postponed on purpose fails, and so does one that asks for a product. The risk policy recommendations also list the emergency accounts Microsoft says to leave out. The recommendations are a list no collector reads."
     },
     "22659": {
       "reason": "planned",
-      "note": "Microsoft's test reads the risk detections of service principals, which no collector reads."
+      "note": "Microsoft's test fails any risky sign-in of a workload identity not yet triaged, however recent, from the risk detections of service principals, which no collector reads. ID-087 fails a workload identity left at risk for more than seven days."
     },
     "23183": {
       "reason": "planned",
-      "note": "Microsoft's test reads the redirect URIs of service principals, which no collector reads."
+      "note": "ID-086 judges the redirect addresses of the tenant's own app registrations. Microsoft's test reads those of service principals, which for another organisation's application are that organisation's to change, and which it calls unsafe is in a helper that was not read (Get-ZtAppWithUnsafeRedirectUris). No collector reads a service principal's redirect addresses."
     },
     "24518": {
       "reason": "planned",
-      "note": "GV-010 fails an enterprise application with no owner. Microsoft's test asks for two owners on every service principal that holds any permission that is not high privilege, Microsoft's own included, which the customer does not look after; a tenant that uses any Microsoft application with a delegated grant fails it. It also counts application permissions on every API, and only those on Microsoft Graph are collected (10-graph-app-permissions.json). Covering it would fail a sound setup, so it stays planned."
+      "note": "GV-010 asks for two owners on every enterprise application. Microsoft's test asks for them on every service principal that holds any permission that is not high privilege, Microsoft's own included, which the customer does not look after; a tenant that uses any Microsoft application with a delegated grant fails it, and an owner there can add a credential, which ID-046 fails. The helper that decides which it counts was not read. Covering it would fail a sound setup, so it stays planned."
     },
     "24551": {
       "reason": "planned",
@@ -732,11 +704,7 @@
     },
     "24555": {
       "reason": "planned",
-      "note": "Microsoft's test asks for scope tags in use for delegated administration. The scope tags are already collected (09-intune-scope-tags.json); no check judges them yet."
-    },
-    "24560": {
-      "reason": "planned",
-      "note": "EP-004 asks for backup to Entra and a password reset after use. Microsoft's test asks for an assigned account protection policy that backs the password up to Entra or Active Directory and turns on automatic account management, which Windows supports from Windows 11 24H2 (verify). It fails a LAPS policy that manages a named local administrator account on earlier Windows. Covering it means failing those tenants, which is the publisher's decision."
+      "note": "Microsoft's test fails a tenant with no scope tag assigned besides the default. A scope tag only narrows what an Intune role assignment shows: it does not limit people who hold the Intune Administrator role in Entra (Use RBAC and scope tags for distributed IT, ms.date 2026-04-09, read 2026-12-01), so a tenant that one team manages, or that uses no Intune roles, would fail for nothing. The scope tags are collected (09-intune-scope-tags.json), and what each is assigned to is not read. DEV-026 judges Intune roles assigned over every device and user."
     },
     "24573": {
       "reason": "planned",
@@ -744,23 +712,19 @@
     },
     "24576": {
       "reason": "planned",
-      "note": "Microsoft's test asks for Endpoint analytics, which no collector reads."
+      "note": "Microsoft's test fails a tenant with no assigned Windows health monitoring profile, which is how Endpoint analytics gets start-up, restart and app reliability data. That is using an optional reporting feature, and Microsoft's page recommends no one turn it on (Configure Endpoint analytics, ms.date 2025-10-09, read 2026-12-01). Going without leaves no protection off, so no check asks for it. The profiles are collected (09-intune-config-profiles-templates.json)."
     },
     "24794": {
       "reason": "planned",
-      "note": "Microsoft's test asks for Intune terms and conditions, which no collector reads."
-    },
-    "24823": {
-      "reason": "planned",
-      "note": "Microsoft's test reads the Company Portal branding, which no collector reads."
+      "note": "Microsoft's test fails a tenant with no assigned Intune terms and conditions, which no collector reads. Microsoft's own page offers Entra terms of use for \"stricter compliance requirements\" (Set terms and conditions in Microsoft Intune, ms.date 2025-01-27, read 2026-12-01), and a person asked for both must accept both, so a tenant that asks for the stricter one would fail for leaving the other out."
     },
     "24824": {
       "reason": "planned",
-      "note": "Microsoft's test counts every enabled policy with compliantDevice among its grant controls, whoever and whatever it targets and even when the device is offered beside another control, and passes one with no platform condition or Android, iOS, macOS and Windows each named. It does not count a hybrid joined device, and fails a policy whose platforms are given as all. CA-035 asks for more (all users, all resources, the device required) but counts a hybrid joined device and all platforms, so it passes tenants this test fails. Covering it means failing those, which is the publisher's decision."
+      "note": "Microsoft's test counts every enabled policy with compliantDevice among its grant controls, whoever and whatever it targets and even when the device is offered beside another control, and passes one with no platform condition or Android, iOS, macOS and Windows each named. It does not count a hybrid joined device, and fails a policy whose platforms are given as all, which holds the same devices as no condition. CA-035 asks for more (all users, all resources, the device required) and counts both. Covering it means failing a tenant for writing all platforms out."
     },
     "24827": {
       "reason": "planned",
-      "note": "CA-029 counts a policy with no platform condition as covering phones. Microsoft's test reads only the enabled policies that name iOS or Android and asks for app protection on each, so it fails a policy that requires a compliant device, a hybrid joined device or app protection on every platform, which protects phones. Covering it means failing that tenant, which is the publisher's decision."
+      "note": "CA-029 counts a policy with no platform condition, or for any platform, as covering phones. Microsoft's test reads only the enabled policies that name iOS or Android, as Microsoft's template does (2026-11-16), so it fails a tenant whose policy requires app protection on every platform, which holds phones to the same. Covering it means failing that tenant."
     },
     "25372": {
       "reason": "planned",
@@ -828,11 +792,11 @@
     },
     "25419": {
       "reason": "planned",
-      "note": "NET-024 asks for four network access log categories sent to a workspace or an event hub. Microsoft's test asks for six, NetworkAccessConnectionEvents and NetworkAccessGenerativeAIInsights among them, sent to a workspace by one setting."
+      "note": "NET-024 asks for the same six network access log categories, sent to workspaces or event hubs by any number of settings. Microsoft's test fails a tenant unless one setting sends all six to a workspace, so it also fails one that splits them over two settings to the same workspace, which loses nothing."
     },
     "25420": {
       "reason": "planned",
-      "note": "NET-024 asks where the network access logs go. Microsoft's test also asks that the workspace keeps them at least 90 days."
+      "note": "NET-024 asks where the network access logs go, and AZ-045 how long a Sentinel workspace keeps their tables. Microsoft's test reads the workspace's default retention, so it fails a workspace whose network access tables are kept 90 days by a retention of their own, and one setting must send all the categories."
     },
     "25466": {
       "reason": "noReadApi",
@@ -888,7 +852,7 @@
     },
     "35007": {
       "reason": "planned",
-      "note": "Microsoft's test reads IrmEnabled from the SharePoint tenant settings, which no collector reads."
+      "note": "Microsoft's test fails a tenant with Information Rights Management on in SharePoint. It reads IrmEnabled, which no collector reads: PnP.PowerShell 3.2.0 does not return it, so only the Windows collector could. Microsoft's page on labels in SharePoint (2026-10-14) calls IRM an older technology, says both can be used together and that files are then protected when downloaded; turning it off takes the protection from the libraries that rely on it. A check would have to see that none does."
     },
     "35009": {
       "reason": "planned",
@@ -912,11 +876,11 @@
     },
     "35026": {
       "reason": "planned",
-      "note": "Microsoft's test reads SimplifiedClientAccessEnabled of Exchange Online's IRM configuration, which no collector reads: the read of that configuration (exo-15-irm-configuration.json) keeps the two licensing switches only."
+      "note": "Microsoft's test asks that Outlook on the web shows its Encrypt button, with Azure Rights Management on (PV-021). It reads SimplifiedClientAccessEnabled of Exchange Online's IRM configuration, which no collector reads: the read of that configuration (exo-15-irm-configuration.json) keeps the two licensing switches only. Where sensitivity labels encrypt mail the button is not needed, so the test fails a tenant that labels, and it passes one whose button offers neither of its two choices, which Microsoft's page on labels in Office apps (2026-06-30) describes turning off."
     },
     "35027": {
       "reason": "planned",
-      "note": "Microsoft's test reads the Message Encryption branding templates, which no collector reads."
+      "note": "Microsoft's test fails a tenant whose encrypted mail carries Microsoft's look rather than its own. It reads the Message Encryption branding templates, which no collector reads. Branding is how the mail and the portal look: a tenant with none is no less protected, and one that sends no encrypted mail would fail for nothing (Microsoft's branding page, 2026-11-25, offers it and recommends nothing)."
     },
     "35028": {
       "reason": "planned",
@@ -924,7 +888,7 @@
     },
     "35029": {
       "reason": "planned",
-      "note": "Microsoft's test asks for mail flow rules that apply rights protection. The transport rules are already collected (exo-03-transport-rules.json); no check judges this yet."
+      "note": "Microsoft's test asks for an enabled mail flow rule that encrypts, applies a rights template or applies a message classification. It fails a tenant that encrypts mail through DLP or auto-labelling instead, and passes one whose rule only classifies, which protects nothing. Microsoft's branding page (2026-11-25) puts DLP rules beside mail flow rules as a way to encrypt. The mail flow rules are read without those actions."
     },
     "35032": {
       "reason": "planned",
@@ -970,17 +934,9 @@
       "reason": "planned",
       "note": "Microsoft's test fails when Defender for Identity's Secure Score control on the Entra Connect account's replication rights is below full points. A tenant that uses password hash sync needs the rights, and the score does not say how the control treats it. The report shows Microsoft's scores and does not grade on them. They are collected (def-06-secure-score-controls.json)."
     },
-    "41019": {
-      "reason": "planned",
-      "note": "Microsoft's test fails a Defender for Identity alert that names a compromised user and is open, minutes after it is raised. EP-038 gives a high-severity alert a day. The open alerts are counted (def-08-alerts-summary.json); who they name is not saved."
-    },
-    "41022": {
-      "reason": "planned",
-      "note": "Microsoft's test fails below 80 percent of Defender for Identity alerts classified, today's counted, or one still new after seven days. EP-038 judges high-severity alerts of every service after a day; resolved alerts are not read."
-    },
     "41031": {
       "reason": "planned",
-      "note": "EM-005 asks that Safe Attachments is on. Microsoft's test also asks for the Block action and the admin-only quarantine policy."
+      "note": "EM-037 asks for Block, in the built-in policy and every other, with a quarantine policy that gives people no rights. Microsoft's test asks for AdminOnlyAccessPolicy by name, so it fails a tenant whose custom quarantine policy gives people no rights, which is as sound and which Microsoft's quarantine page (2026-08-31) sets up for Safe Attachments."
     },
     "41032": {
       "reason": "planned",
@@ -992,27 +948,19 @@
     },
     "41034": {
       "reason": "planned",
-      "note": "Microsoft's test judges the anti-spam policies, with their rules, against Microsoft's recommended settings. The policies are already collected (exo-04-eop-content-filter.json); their rules are not."
-    },
-    "41041": {
-      "reason": "planned",
-      "note": "Microsoft's test asks that automated investigation recommendations in incidents are reviewed. The incidents are collected (def-05-incidents.json); no check judges this yet."
+      "note": "EM-034 judges the default and the custom anti-spam policies, unless a preset covers everyone. Microsoft's test fails a tenant whose Standard or Strict preset covers everyone for settings of the other policies, which then apply to nobody (Microsoft's preset page, 2026-07-03, puts the presets first), and asks for AdminOnlyAccessPolicy by name."
     },
     "41045": {
       "reason": "planned",
-      "note": "EP-019 compares the Intune fleet with Defender's device list. Microsoft's test also fails a device Defender discovered on the network that can be onboarded and is not, whether Intune manages it or not."
+      "note": "Microsoft's test fails every device seen in 30 days that can be onboarded, one an administrator has excluded among them, and every onboarded device whose sensor is not active, one retired last week among them. A tenant that did what Microsoft's pages say would still fail for a month, so nothing here is filed under it. EP-055 counts discovered devices that can be onboarded and are neither excluded nor transient, EP-019 compares the Intune fleet, and EP-020 judges the sensors heard from in the last seven days."
     },
     "41049": {
       "reason": "planned",
-      "note": "Microsoft's test fails a tenant when any settings catalog policy that sets the Defender Antivirus interface is not assigned, even where an assigned one hides it, and when a policy shows it. The Intune collector saves the settings of assigned policies only (09-intune-policy-settings.json), so a check cannot see the unassigned policy. Covering it means failing a tenant for a policy that reaches nobody, which is the publisher's decision, and saving the settings of unassigned policies."
+      "note": "Microsoft's test fails a tenant when a policy shows the Defender Antivirus page of Windows Security, or hides it and is assigned to nobody, and, where no settings catalog policy sets it, when any endpoint protection template profile leaves it showing, which every such profile does unless someone changed it. Microsoft's page on hiding the interface recommends neither, and says hiding it also hides Defender Antivirus notifications from the person at the computer (ms.date 2026-07-02, read 2026-12-01). Failing a BitLocker or firewall template profile for that would be a wrong answer, so no check judges it."
     },
     "41050": {
       "reason": "planned",
       "note": "EP-008 judges the attack surface reduction rules the assigned policies set. Microsoft's test fails when Secure Score gives any of nineteen rules less than full points, so one device behind, or one rule left out for an application that breaks, fails a tenant whose policies are right. The report shows Microsoft's scores and does not grade on them. They are collected (def-06-secure-score-controls.json); a check on them is the publisher's call."
-    },
-    "41051": {
-      "reason": "planned",
-      "note": "Microsoft's test fails when device control or removable storage policies exist and none is assigned to a group, all devices or all users. The Intune collector saves how many assignments a policy has, not what each targets, and the settings of assigned policies only, so a policy assigned only to an excluded group would read as assigned and an unassigned one is not seen. Covering it needs the assignment targets saved, and the settings of unassigned policies read."
     },
     "41053": {
       "reason": "planned",
@@ -1034,14 +982,6 @@
       "reason": "planned",
       "note": "EP-005 judges the antivirus settings the assigned policies set. Microsoft's test fails when any of three Secure Score actions, for Windows, macOS and Linux, is below full points, marked as risk accepted or not scored at all, so a tenant with no device of one platform can fail. The report shows Microsoft's scores and does not grade on them. They are collected (def-06-secure-score-controls.json); a check on them is the publisher's call."
     },
-    "41061": {
-      "reason": "planned",
-      "note": "EP-025 fails an incident open more than seven days without an owner. Microsoft's test fails any unassigned incident, a high-severity one open more than four hours, and one resolved with an unknown classification."
-    },
-    "41080": {
-      "reason": "planned",
-      "note": "Microsoft's test asks for Conditional Access App Control session policies. The policies are already collected (policies.json); no check judges this yet."
-    },
     "41081": {
       "reason": "planned",
       "note": "Microsoft's test fails a tenant with no Defender for Cloud Apps anomaly alert in 90 days, so a quiet tenant fails. The open alerts of every service are counted (def-08-alerts-summary.json); resolved ones are not read."
@@ -1050,21 +990,13 @@
       "reason": "planned",
       "note": "Microsoft's test asks for step-up authentication on a risky in-session action through an authentication context. The authentication contexts and the policies are already collected (auth-context.json, policies.json); no check judges this yet."
     },
-    "41114": {
-      "reason": "planned",
-      "note": "Microsoft's test reads the Teams protection policy and its rules, which no collector reads."
-    },
     "41116": {
       "reason": "planned",
       "note": "Microsoft's test runs advanced hunting queries on the email and collaboration tables, which no collector runs."
     },
-    "41119": {
-      "reason": "planned",
-      "note": "EP-030 fails when an assigned Windows policy sets Disable Local Admin Merge to No, or none sets it to Yes. Microsoft's test also fails a tenant for any unassigned settings catalog policy that carries the setting, whatever it sets, and only the settings of assigned policies are collected (09-intune-policy-settings.json); covering it means failing a policy that reaches nobody, the same reading as 41049."
-    },
     "41201": {
       "reason": "planned",
-      "note": "AZ-027 passes when one Sentinel workspace receives Entra, Microsoft 365 and Defender XDR. Microsoft's test asks that every workspace with Sentinel has at least one Microsoft data connector."
+      "note": "AZ-027 passes when one Sentinel workspace receives Entra, Microsoft 365 and Defender XDR. Microsoft's test asks a Microsoft data connector of every workspace, and reads a list that leaves out the connectors set up through diagnostic settings (Entra's logs and the activity log among them), so it fails a workspace that receives those."
     },
     "41202": {
       "reason": "outOfScope",
@@ -1072,11 +1004,11 @@
     },
     "41203": {
       "reason": "planned",
-      "note": "Microsoft's test reads the custom data connector definitions of Sentinel, which no collector reads."
+      "note": "Microsoft's test asks for a data connector the customer wrote, whether or not the tenant has a source without a built-in one, and tells one by the publisher's name. It reads the custom data connector definitions of Sentinel, which no collector reads."
     },
     "41214": {
       "reason": "planned",
-      "note": "AZ-041 passes when one automation rule in any workspace runs a playbook and none it runs is turned off. Microsoft's test asks it of every Sentinel workspace, and also fails a playbook that is missing."
+      "note": "AZ-041 passes when an automation rule in any workspace runs a playbook and none it runs is turned off. Microsoft's test asks it of every Sentinel workspace, and fails one answered by a rule of the Defender portal that covers several workspaces, or by a generated playbook, which is not a Logic App. It also fails a playbook that is missing."
     },
     "41215": {
       "reason": "outOfScope",
@@ -1090,25 +1022,9 @@
       "reason": "planned",
       "note": "Microsoft's test reads only the subscriptions tagged ZeroTrustAssessment: Infrastructure, and reports each Defender for Cloud recommendation as a result of its own under Microsoft's assessment id, failing one that any resource is unhealthy on. The report lists the recommendations (az-02-assessments-summary.json, az-02-assessments-top.json) as facts, not grades; holding a check to every recommendation would grade the tenant on Microsoft's whole catalogue, which is the publisher's call."
     },
-    "51001": {
-      "reason": "planned",
-      "note": "Microsoft's test asks for an assigned Endpoint Privilege Management policy. The settings catalog policies are already collected (09-intune-config-profiles-settings-catalog.json); no check judges this yet."
-    },
-    "51014": {
-      "reason": "planned",
-      "note": "EP-018 and EP-046 ask for compliance policies that block jailbroken and rooted devices. Microsoft's test asks app protection policies to require a compliant device on iOS and device attestation on Android, with an action that blocks or wipes."
-    },
-    "51015": {
-      "reason": "planned",
-      "note": "DEV-025 counts every multi-admin approval policy. Microsoft's test asks for one that names an approver group, reading each policy on its own because, its code says, the list can leave approverGroupIds out. Microsoft's Graph page says the list returns every property and that a policy needs approver groups when it is made. The count read from the list is what is collected (09-intune-approval-policies.json), so a list that left the property out would read as no approver group; covering it needs either a read of each policy or a collection that tells a missing property from an empty one (verify what the list returns on a live tenant)."
-    },
     "51016": {
       "reason": "planned",
       "note": "ID-002 fails a permanent Intune Administrator outside break-glass. Microsoft's test also asks the role's PIM settings for multifactor authentication, a justification and an activation of eight hours at most, which ID-006 judges for four other roles only."
-    },
-    "61002": {
-      "reason": "planned",
-      "note": "OP-001 asks the profile whether a SIEM receives the logs, Sentinel or another. Microsoft's test asks for Microsoft Sentinel on a workspace."
     },
     "61005": {
       "reason": "planned",
@@ -1120,11 +1036,11 @@
     },
     "61008": {
       "reason": "planned",
-      "note": "Microsoft's test reads custom security attributes on agents, which needs a further permission (CustomSecAttributeAssignment.Read.All) that the app does not hold."
+      "note": "Microsoft's test fails an agent identity when neither it nor its blueprint's service principal carries a custom security attribute. Graph answers a reader without the Attribute Assignment Reader role with null for the attributes (Microsoft's examples page, 2023-02-14, updated 2025-07-23), and no administrator role includes that one, so a refusal cannot be told from an agent with none assigned. An attribute alone changes nothing either, until a Conditional Access policy uses it. No collector reads them."
     },
     "61009": {
       "reason": "planned",
-      "note": "CA-030 passes a tenant with no agents. Microsoft's test asks for enabled policies that block agent identities and agent users whether there are agents or not."
+      "note": "CA-030 passes a tenant with no agents. Microsoft's test asks, of a tenant that holds Agent 365, for enabled policies that block agent identities and agent users whether there are agents or not. Microsoft's page on the policy (Secure autonomous agents with Conditional Access, 2026-07-31) lists \"at least one agent identity registered in your tenant\" as a prerequisite, so a tenant without agents would fail for a policy it is not yet asked to make."
     },
     "61011": {
       "reason": "outOfScope",
@@ -1132,43 +1048,27 @@
     },
     "61012": {
       "reason": "planned",
-      "note": "CA-031 under the standard baseline passes a tenant with no agent identities. Microsoft's test asks for an enabled policy that blocks high-risk agent identities whether there are agents or not."
+      "note": "CA-031 under the standard baseline passes a tenant with no agent identities; under CISA's it asks every tenant that holds Agent 365 for the policy. Microsoft's test asks, of a tenant that holds Agent 365 and Entra ID P2, for an enabled policy that blocks high-risk agent identities whether there are agents or not. Microsoft's page on the policy (2026-07-31) lists \"at least one agent identity registered in your tenant\" as a prerequisite, and agent risk is in preview."
     },
     "61013": {
       "reason": "planned",
       "note": "Sponsors are judged by ID-048. The other two parts of this test, an access package that agents can be assigned and a lifecycle workflow with agent sponsor tasks, are not read yet."
     },
-    "61014": {
-      "reason": "planned",
-      "note": "Microsoft's test fails an agent identity or blueprint principal that has no owner or is turned off. ID-047 judges the owners and ID-049 the ones turned off, so a tenant that fails the test on one of the two passes the other check."
-    },
-    "61016": {
-      "reason": "planned",
-      "note": "Microsoft's test asks that ID Protection risk events reach Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
-    },
     "61017": {
       "reason": "planned",
-      "note": "Microsoft's test asks that Defender for AI Services alerts reach Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
-    },
-    "61018": {
-      "reason": "planned",
-      "note": "Microsoft's test asks for the Purview Information Protection connector in Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
+      "note": "AZ-052 judges the Defender for AI Services plan. Microsoft's test also asks that the alerts reach Sentinel by one path, and counts the Microsoft Defender for Cloud and the Microsoft Defender XDR solutions installed together as two, where Microsoft's page on the integration has a customer install and connect both. The connectors are collected (az-15-sentinel.json), the analytics rules by kind only."
     },
     "61021": {
       "reason": "planned",
-      "note": "Microsoft's test asks for the Microsoft 365 Copilot solution in Sentinel. The solutions installed in each workspace are already collected (az-22-sentinel-settings.json); no check judges this one."
+      "note": "Microsoft's test asks for the Microsoft Copilot solution in Sentinel. A team that reads Copilot's audit events in the Purview audit log or in Defender's advanced hunting does not need a second copy in Sentinel, so a check would fail a sound tenant. The names of the solutions installed are collected (az-22-sentinel-settings.json), and no check judges this one."
     },
     "61023": {
       "reason": "planned",
-      "note": "Microsoft's test asks for the Agent 365 connector in Sentinel. The connectors of each workspace are already collected (az-15-sentinel.json); no check judges this one."
+      "note": "Microsoft's test asks for the Agent 365 solution in Sentinel, whose connector feeds the Sentinel data lake alone and has no published prerequisites (verify). The names of the solutions installed are collected (az-22-sentinel-settings.json), and no check judges this one."
     },
-    "61024": {
+    "41061": {
       "reason": "planned",
-      "note": "AZ-027 reads the data connectors of each Sentinel workspace. Microsoft's test reads the Content hub solutions installed and asks for Defender XDR among them."
-    },
-    "21829": {
-      "reason": "planned",
-      "note": "HY-003 asks that no domain is federated, of a tenant the profile says is hybrid. Microsoft's test fails any tenant with a federated domain, so a cloud-only tenant federated to another identity provider fails it where HY-003 is not applicable."
+      "note": "Microsoft's test fails an incident of the last 24 hours with no owner, minutes after it is created, a high-severity one active for over four hours, and one resolved with no classification, which automation does too. That is how a security team works a queue, not how the tenant is set up, and a finding here would be the normal state of a working day. EP-025 judges incidents open for over seven days with no owner, and EP-038 high-severity alerts untriaged for over a day."
     }
   }
 }

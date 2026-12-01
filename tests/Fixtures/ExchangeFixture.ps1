@@ -79,6 +79,8 @@ function Get-ExchangeFixtureObject {
         'Get-ATPBuiltInProtectionRule' { & $o @{ Identity = 'ATP Built-In Protection Rule'; Name = 'ATP Built-In Protection Rule'; State = 'Enabled'; Priority = -1; ExceptIfSentTo = @('pilot@contoso.example'); ExceptIfSentToMemberOf = $null; ExceptIfRecipientDomainIs = @(); WhenChanged = [datetime]'2026-01-01' } }
         'Get-SafeLinksPolicy' { & $o @{ Name = 'Standard Preset Security Policy1234'; IsEnabled = $true; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true; ScanUrls = $true; DeliverMessageAfterScan = $true; TrackClicks = $true; AllowClickThrough = $false } }
         'Get-SafeAttachmentPolicy' { & $o @{ Name = 'Standard Preset Security Policy1234'; Enable = $true; Action = 'Block'; Redirect = $false; QuarantineTag = 'AdminOnlyAccessPolicy' } }
+        # One policy in an organisation (Microsoft); the shape is not yet seen on a tenant (verify).
+        'Get-TeamsProtectionPolicy' { & $o @{ Name = 'Teams Protection Policy'; ZapEnabled = $true; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; MalwareQuarantineTag = 'AdminOnlyAccessPolicy' } }
         'Get-AtpPolicyForO365' { & $o @{ Name = 'Default'; EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false; AllowSafeDocsOpen = $false } }
         'Get-QuarantinePolicy' {
             & $o @{ Name = 'AdminOnlyAccessPolicy'; EndUserQuarantinePermissions = 'none'; ESNEnabled = $false; QuarantinePolicyType = 'QuarantinePolicy'; EndUserQuarantinePermissionsValue = 0 }

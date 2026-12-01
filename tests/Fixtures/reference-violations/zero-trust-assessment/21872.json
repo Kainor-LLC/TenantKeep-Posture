@@ -1,0 +1,16 @@
+{
+  "item": "21872",
+  "breaks": "The Conditional Access policy on registering or joining devices is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-240"
+        },
+        "state"
+      ],
+      "set": "disabled"
+    }
+  ]
+}

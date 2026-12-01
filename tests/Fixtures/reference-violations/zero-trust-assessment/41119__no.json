@@ -1,0 +1,16 @@
+{
+  "item": "41119",
+  "breaks": "An assigned policy sets Disable Local Admin Merge to No.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_defender_configuration_disablelocaladminmerge"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_defender_configuration_disablelocaladminmerge_0"
+    }
+  ]
+}

@@ -93,40 +93,40 @@
     {
       "id": "HY-003",
       "domain": "hybrid",
-      "title": "No federated domains, or a dated migration plan",
+      "title": "No federated domains",
       "severityDefault": "Medium",
       "license": [],
-      "applicableWhen": {
-        "identityModel": [
-          "hybrid-connect",
-          "hybrid-cloud-sync",
-          "hybrid-adfs"
-        ]
-      },
+      "applicableWhen": {},
       "coveredBy": [],
       "thresholds": {},
       "evidence": [
         "01-domains.json"
       ],
       "pass": "facts.federatedDomains == 0",
+      "affected": "facts.federatedDomains",
       "remediation": [
-        "Move each federated domain to password hash sync or pass-through authentication with staged rollout, recording the plan as an exception while it runs.",
-        "Decommission AD FS."
+        "Move each federated domain to managed authentication (password hash sync, pass-through authentication, or cloud-only accounts) with staged rollout, recording the plan as an exception while it runs.",
+        "Decommission AD FS, or end the sign-in federation with the other identity provider."
       ],
       "effort": "L",
       "category": "fix",
       "userImpact": {
         "level": "low",
-        "text": "Users sign in on the Microsoft page instead of the AD FS page, once the domain is converted."
+        "text": "Users sign in on the Microsoft page instead of the AD FS page or the other provider's, once the domain is converted."
       },
       "learn": "https://learn.microsoft.com/entra/identity/hybrid/connect/migrate-from-federation-to-cloud-authentication",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_Connect_Provisioning/AADConnectMenuBlade/~/GetStarted",
-      "narrative": "ADFS is a Tier 0 server farm whose only purpose Entra now performs natively. Every federated domain keeps it alive.",
+      "narrative": "A federated domain hands sign-in to another system, AD FS or another identity provider, and Entra believes what that system says. Whoever takes it over can sign in as anyone in the domain, and Entra's own smart lockout, leaked password detection and sign-in page protect nobody there. Microsoft recommends managed authentication. A tenant with no on-premises directory counts too.",
       "frameworks": {
         "nist-csf-2": "PR.AA-03",
         "iso27001": "A.8.5",
         "cmmc": "IA.L2-3.5.3",
         "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21829"
+        ]
       },
       "attack": [
         "T1484.002",

@@ -58,6 +58,17 @@ function Invoke-PostureIntuneCollection {
     # The same, for a row that must tell "Graph did not say" from a kind: an absent or empty @odata.type is not returned.
     $odataTypeGiven = { param($o) $t = & $odataType $o; if ([string]::IsNullOrEmpty($t)) { $script:PostureNotReturned } else { $t } }
 
+    # Whom a policy reaches: the kind of an assignment target and whether a filter narrows it, never which group or
+    # filter. A target that does not say its kind is unknown.
+    $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded'; configurationManagerCollectionAssignmentTarget = 'configurationManagerCollection' }
+    $targetOf = {
+        param($Assignment)
+        $target = & $v $Assignment 'target'
+        $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
+        $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
+        "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
+    }
+
     # ---------- 9. Intune managed devices (beta for joinType and autopilotEnrolled) ----------
     # The step returns the flattened list so the summaries and the return value share it.
     # Streamed: one pass writes the device rows and tallies the three summaries (the Group-Object shape: Name
@@ -161,7 +172,8 @@ function Invoke-PostureIntuneCollection {
             # Settings catalog policies carry templateReference.templateFamily: endpointSecurityAntivirus, endpointSecurityDiskEncryption,
             # endpointSecurityFirewall, endpointSecurityEndpointDetectionAndResponse, endpointSecurityAttackSurfaceReductionRules, endpointSecurityAccountProtection (LAPS), none. (beta)
             $rows = & $get 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' 'beta'
-            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = @(& $v $_ 'assignments').Count } }) '09-intune-config-profiles-settings-catalog' $true
+            # Targets is whom the policy reaches, for EP-048 and EP-049: one assigned to an excluded group alone reaches nobody.
+            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = @(& $v $_ 'assignments').Count; Targets = $(if (Test-PostureValuePresent $_ 'assignments') { , @(@(& $v $_ 'assignments') | Where-Object { $_ } | ForEach-Object { & $targetOf $_ } | Sort-Object -Unique) } else { $script:PostureNotReturned }) } }) '09-intune-config-profiles-settings-catalog' $true
             $rows
         })
 
@@ -257,10 +269,10 @@ function Invoke-PostureIntuneCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'Intune branding' -Folder $Folder -Script {
         # The Company Portal branding profiles (beta only), for UX-025: which is the default, and whether it has the
-        # organisation name and the privacy statement link. Flags only: no logos, no contact details. Not yet seen
-        # from a live tenant (verify).
+        # organisation name, the privacy statement link, and the support phone number and email address. Flags only: no
+        # logos, no contact details. Not yet seen from a live tenant (verify).
         $rows = & $get 'deviceManagement/intuneBrandingProfiles' 'beta'
-        & $save @($rows | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = (& $given $_ 'id'); ProfileName = (& $given $_ 'profileName'); IsDefault = (& $given $_ 'isDefaultProfile'); HasDisplayName = (& $given $_ 'displayName' { param($x) -not [string]::IsNullOrEmpty([string]$x) }); HasPrivacyUrl = (& $given $_ 'privacyUrl' { param($x) -not [string]::IsNullOrEmpty([string]$x) }) } }) '09-intune-branding' $true
+        & $save @($rows | Where-Object { $_ } | ForEach-Object { [ordered]@{ Id = (& $given $_ 'id'); ProfileName = (& $given $_ 'profileName'); IsDefault = (& $given $_ 'isDefaultProfile'); HasDisplayName = (& $given $_ 'displayName' { param($x) -not [string]::IsNullOrEmpty([string]$x) }); HasPrivacyUrl = (& $given $_ 'privacyUrl' { param($x) -not [string]::IsNullOrEmpty([string]$x) }); HasSupportPhone = (& $given $_ 'contactITPhoneNumber' { param($x) -not [string]::IsNullOrEmpty([string]$x) }); HasSupportEmail = (& $given $_ 'contactITEmailAddress' { param($x) -not [string]::IsNullOrEmpty([string]$x) }) } }) '09-intune-branding' $true
     } | Out-Null
     Invoke-PostureStep -Label 'MDM authority' -Folder $Folder -Script {
         # The tenant's mobile device management authority (intune, office365, sccm or unknown), for DEV-039. Intune
@@ -279,16 +291,7 @@ function Invoke-PostureIntuneCollection {
             # deviceEnrollmentPlatformRestrictionConfiguration is for one platform, named by platformType (allPlatforms,
             # ios, windows, windowsPhone, android, androidForWork, mac, linux; learn.microsoft.com, beta, ms.date
             # 2024-08-01, read 2026-11-30), so its restriction is written for that platform alone.
-            # Whom each restriction reaches, for DEV-009 and DEV-016: the kind of every assignment target and whether a
-            # filter narrows it, never which group or filter. A target that does not say its kind is unknown.
-            $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded' }
-            $targetOf = {
-                param($Assignment)
-                $target = & $v $Assignment 'target'
-                $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
-                $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
-                "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
-            }
+            # Whom each restriction reaches ($targetOf), for DEV-009 and DEV-016.
             $onePlatform = @{ windows = 'windows'; mac = 'macOS'; ios = 'ios'; android = 'android'; androidForWork = 'androidForWork' }
             $rows = & $get 'deviceManagement/deviceEnrollmentConfigurations?$expand=assignments' 'beta'
             $flat = @($rows | ForEach-Object {
@@ -368,6 +371,28 @@ function Invoke-PostureIntuneCollection {
         if ($refused.Count -gt 0) { throw "The settings of $($refused.Count) of $($assigned.Count) assigned settings catalog policies could not be read: $($refused[0])" }
     } | Out-Null
 
+    Invoke-PostureStep -Label 'Unassigned settings catalog policies' -Folder $Folder -DependsOn @{ 'Intune settings catalog and endpoint security policies' = 'the settings catalog policies were not read' } -Script {
+        # A policy assigned to nobody protects nothing, and Microsoft's Zero Trust Assessment fails one that carries
+        # device control (41051, EP-048) or Disable Local Admin Merge (41119, EP-049). Only the settings of those two
+        # are written, and of them only Disable Local Admin Merge with its value, which EP-049 judges: EP-048 asks only
+        # that a device control or removable storage setting is there. A draft's other settings are never saved.
+        $kept = '^(device_vendor_msft_defender_configuration_(devicecontrol|disablelocaladminmerge$)|device_vendor_msft_policy_config_(admx_removablestorage_|storage_removable))'
+        $out = [System.Collections.Generic.List[object]]::new()
+        $unassigned = @($catalog | Where-Object { $_ -and @(& $v $_ 'assignments').Count -eq 0 })
+        $answers = @(Invoke-PostureGraphBatch -Url @($unassigned | ForEach-Object { "deviceManagement/configurationPolicies/$($_.id)/settings" }) -ApiVersion 'beta' -Label 'Unassigned settings catalog policies')
+        $refused = [System.Collections.Generic.List[string]]::new()
+        for ($n = 0; $n -lt $unassigned.Count; $n++) {
+            $raw = $unassigned[$n]; $answer = $answers[$n]
+            if ($answer.status -ge 400 -or $answer.status -eq 0) { $refused.Add("$(& $v $raw 'name'): $($answer.status) $($answer.error)"); continue }
+            $p = [ordered]@{ Id = $raw.id; Name = (& $given $raw 'name'); TemplateFamily = (& $given $raw 'templateReference.templateFamily'); TemplateDisplayName = (& $given $raw 'templateReference.templateDisplayName'); Platforms = (& $given $raw 'platforms') }
+            foreach ($s in @(& $v $answer.body 'value' | Where-Object { $_ })) { & $flattenSetting (& $v $s 'settingInstance') '' $p $out }
+        }
+        $rows = @($out.ToArray() | Where-Object { [string]$_.SettingDefinitionId -match $kept })
+        foreach ($row in $rows) { if ([string]$row.SettingDefinitionId -ne 'device_vendor_msft_defender_configuration_disablelocaladminmerge') { $row.Value = $null } }
+        & $save $rows '09-intune-unassigned-policy-settings' $true
+        if ($refused.Count -gt 0) { throw "The settings of $($refused.Count) of $($unassigned.Count) unassigned settings catalog policies could not be read: $($refused[0])" }
+    } | Out-Null
+
     # Template profiles and compliance policies: every scalar property of an assigned policy, so the facts can read
     # deadlines, jailbreak detection, SmartScreen and the other classic settings without a per-type projection.
     $meta = @('id', 'displayName', 'description', 'createdDateTime', 'lastModifiedDateTime', 'version', 'assignments', '@odata.type', 'roleScopeTagIds', 'supportsScopeTags', 'deviceManagementApplicabilityRuleOsEdition', 'deviceManagementApplicabilityRuleOsVersion', 'deviceManagementApplicabilityRuleDeviceMode', 'scheduledActionsForRule')
@@ -434,6 +459,18 @@ function Invoke-PostureIntuneCollection {
         }
         & $save @($flat) '09-intune-app-protection-access' $true
     } | Out-Null
+    Invoke-PostureStep -Label 'App protection device conditions' -Folder $Folder -Script {
+        # What an iOS or Android policy does on a jailbroken or rooted device, and what Android asks of Google's device
+        # attestation (EP-051). A read of its own, so that Intune refusing one of these properties takes only EP-051's
+        # answer with it. Not yet seen from a live tenant (verify that beta takes them all in $select).
+        $flat = foreach ($platform in 'ios', 'android') {
+            $attestation = $(if ($platform -eq 'android') { ',requiredAndroidSafetyNetDeviceAttestationType,appActionIfAndroidSafetyNetDeviceAttestationFailed' })
+            foreach ($p in @(& $get "deviceAppManagement/$($platform)ManagedAppProtections?`$select=id,displayName,isAssigned,deviceComplianceRequired,appActionIfDeviceComplianceRequired$attestation" 'beta' | Where-Object { $_ })) {
+                [ordered]@{ Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Platform = $platform; IsAssigned = (& $given $p 'isAssigned'); DeviceComplianceRequired = (& $given $p 'deviceComplianceRequired'); AppActionIfDeviceComplianceRequired = (& $given $p 'appActionIfDeviceComplianceRequired'); RequiredAndroidSafetyNetDeviceAttestationType = (& $given $p 'requiredAndroidSafetyNetDeviceAttestationType'); AppActionIfAndroidSafetyNetDeviceAttestationFailed = (& $given $p 'appActionIfAndroidSafetyNetDeviceAttestationFailed') }
+            }
+        }
+        & $save @($flat) '09-intune-app-protection-device-conditions' $true
+    } | Out-Null
 
     Invoke-PostureStep -Label 'Feature update profiles' -Folder $Folder -Script {
         $rows = & $get 'deviceManagement/windowsFeatureUpdateProfiles?$expand=assignments' 'beta'
@@ -483,8 +520,19 @@ function Invoke-PostureIntuneCollection {
         & $save @($tags | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); IsBuiltIn = (& $given $_ 'isBuiltIn') } }) '09-intune-scope-tags' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Multi-admin approval' -Folder $Folder -Script {
-        $policies = & $get 'deviceManagement/operationApprovalPolicies' 'beta'
-        & $save @($policies | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); PolicyType = (& $given $_ 'policyType'); PolicyPlatform = (& $given $_ 'policyPlatform'); ApproverGroups = @(& $v $_ 'approverGroupIds' | Where-Object { $_ }).Count } }) '09-intune-approval-policies' $true
+        # ApproverGroupCount, for DEV-025, comes from a read of each policy: Microsoft's Zero Trust Assessment (51015) says
+        # the list can leave approverGroupIds out, and Microsoft's Graph page says it does not (verify on a live tenant).
+        $policies = @(& $get 'deviceManagement/operationApprovalPolicies' 'beta' | Where-Object { $_ })
+        $answers = @(Invoke-PostureGraphBatch -Url @($policies | ForEach-Object { "deviceManagement/operationApprovalPolicies/$($_.id)" }) -ApiVersion 'beta' -Label 'Multi-admin approval')
+        $refused = [System.Collections.Generic.List[string]]::new()
+        $flat = @(for ($n = 0; $n -lt $policies.Count; $n++) {
+                $p = $policies[$n]; $answer = $answers[$n]
+                $read = $answer.status -lt 400 -and $answer.status -ne 0
+                if (-not $read) { $refused.Add("$($answer.status) $($answer.error)") }
+                [ordered]@{ Id = $p.id; DisplayName = (& $given $p 'displayName'); PolicyType = (& $given $p 'policyType'); PolicyPlatform = (& $given $p 'policyPlatform'); ApproverGroupCount = $(if ($read) { & $given $answer.body 'approverGroupIds' { param($x) @(@($x) | Where-Object { $_ }).Count } } else { $script:PostureNotReturned }) }
+            })
+        & $save $flat '09-intune-approval-policies' $true
+        if ($refused.Count -gt 0) { throw "$($refused.Count) of $($policies.Count) multi-admin approval policies could not be read: $($refused[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Device management partners' -Folder $Folder -Script {
         # A Mac (or phone) MDM such as Jamf reports compliance to Intune as a compliance management partner (Partner

@@ -304,12 +304,21 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         $missing['ID-047'].reason | Should -Match '10-agent-blueprint-principals'
     }
 
-    It 'ID-047 leaves a disabled agent that has its owner to ID-049' {
+    It 'ID-047 lists a disabled agent that has its owner, as ID-049 does, and has no answer when a row does not say whether it is on' {
         $files = & $script:Tidy
         $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1'), (& $script:Agent 'ag2' 'Trial agent' 'bp-app-1' 1 1 $false))
         $by = & $script:Judge 'identity' $files
-        $by['ID-047'].status | Should -Be 'pass' -Because 'ID-047 judges the owners'
+        $by['ID-047'].status | Should -Be 'fail' -Because 'it judges owners and agents left disabled (Zero Trust 61014)'
+        @($by['ID-047'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Trial agent: agent identity, disabled')
         $by['ID-049'].status | Should -Be 'fail'
+        # With no owner as well it is one agent with two faults, listed once.
+        $files['10-agent-identities'] = @((& $script:Agent 'ag1' 'Invoice agent' 'bp-app-1'), (& $script:Agent 'ag2' 'Trial agent' 'bp-app-1' 0 1 $false))
+        $both = (& $script:Judge 'identity' $files)['ID-047']
+        @($both.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Trial agent: agent identity with no owner, disabled')
+        $both.affectedCount | Should -Be 1
+        $files['10-agent-identities'][1].Owners = 1
+        $files['10-agent-identities'][1].Remove('AccountEnabled')
+        (& $script:Judge 'identity' $files)['ID-047'].status | Should -Be 'notEvaluated'
     }
 
     It '<Id> has no answer when one object does not say its <What>, unless another has none' -ForEach @(

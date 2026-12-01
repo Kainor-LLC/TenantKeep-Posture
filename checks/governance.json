@@ -339,27 +339,29 @@
     {
       "id": "GV-010",
       "domain": "governance",
-      "title": "Every enterprise application has an owner",
+      "title": "Every enterprise application has at least two owners",
       "severityDefault": "Medium",
       "license": [],
       "applicableWhen": {},
       "coveredBy": [],
-      "thresholds": {},
+      "thresholds": {
+        "minimumApplicationOwners": 2
+      },
       "evidence": [
         "10-service-principals.json"
       ],
-      "pass": "facts.enterpriseAppsWithoutOwner == 0",
-      "affected": "facts.enterpriseAppsWithoutOwner",
-      "remediation": "Assign at least one owner to each listed application; owners receive the certificate expiry notices and answer for the access the application grants.",
+      "pass": "facts.enterpriseAppsWithFewerThanTwoOwners == 0",
+      "affected": "facts.enterpriseAppsWithFewerThanTwoOwners",
+      "remediation": "Assign at least two owners to each application listed, people who still work here and know what it does; owners receive the certificate expiry notices and answer for the access the application grants. For an application that holds a directory role, choose people who hold that role (ID-071).",
       "effort": "S",
       "category": "fix",
       "userImpact": {
         "level": "none",
         "text": "An admin record users never see."
       },
-      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/assign-app-owners",
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/overview-assign-app-owners",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "An ownerless application is one nobody renews, reviews or removes. The owner is who the expiry notice goes to.",
+      "narrative": "An application without an owner is one nobody renews, reviews or removes, and one with a single owner becomes that the day they leave. Microsoft's page on application owners asks for at least two, where possible. Where a small organisation has nobody else to name, set minimumApplicationOwners to 1 in the profile.",
       "frameworks": {
         "nist-csf-2": "GV.RR-02",
         "iso27001": "A.5.2",
@@ -661,6 +663,222 @@
       "references": {
         "maester": [
           "MT.1110"
+        ]
+      }
+    },
+    {
+      "id": "GV-018",
+      "domain": "governance",
+      "title": "Applications with single sign-on are not open to every account",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-service-principals.json",
+        "10-app-provisioning.json"
+      ],
+      "evidenceOptional": [
+        "10-app-provisioning.json"
+      ],
+      "pass": "facts.ssoAppsOpenToAll == 0",
+      "affected": "facts.ssoAppsOpenToAll",
+      "remediation": [
+        "For each application listed, open it under Enterprise applications, Properties, and set Assignment required to Yes.",
+        "Before you do, assign the groups that use it under Users and groups, or they lose access. Where it is meant for everybody, assign a group that holds everybody, without guests.",
+        "Where the application provisions accounts and you would rather limit access there, give every mapping of its provisioning job a scoping filter."
+      ],
+      "effort": "M",
+      "category": "improve",
+      "userImpact": {
+        "level": "medium",
+        "text": "People who are not assigned can no longer sign in to the application and need to ask for it."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/enterprise-apps/application-properties",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "An application with single sign-on that asks for no assignment lets in every account in the tenant, a guest and a compromised account among them, unless it only has accounts for the people it was provisioned for. The applications listed are on, have single sign-on set up (SAML, OpenID Connect or a stored password), ask for no assignment, and either have no provisioning job or have one with a mapping that has no scope. Your own applications and other organisations' count alike; GV-012 lists other organisations' whatever their sign-in, so an application can appear in both, and asking for an assignment clears both.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.15",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21869"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "GV-019",
+      "domain": "governance",
+      "title": "No access package is open to everyone outside",
+      "severityDefault": "Medium",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-assignment-policies.json"
+      ],
+      "pass": "facts.packagePoliciesForAnyone == 0",
+      "affected": "facts.packagePoliciesForAnyone",
+      "remediation": [
+        "For each policy listed, name the organisations the package is for and add them in Entra, Identity Governance, Entitlement management, Connected organizations.",
+        "Open the access package, edit the policy, and under Users who can request access choose Specific connected organizations in place of All users.",
+        "Remove a policy nobody can ask through and no administrator assigns from."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone outside whose organisation is not named can no longer ask for the package."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-access-package-request-policy",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "A policy for All users lets any person on the internet ask for the access package, and Entra adds their organisation to your directory as a proposed connected organisation when they do. Each request is then judged with nothing known of the organisation it came from, and where no approval is asked for, the answer is yes. A policy for specific connected organisations takes requests only from the ones you named. A policy nobody can ask through now is listed too, because turning requests on opens it, and so does an administrator's assignment. A policy for all configured connected organisations passes: Microsoft's test asks only that it be looked into.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21875"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "GV-020",
+      "domain": "governance",
+      "title": "Guests get access packages only with approval",
+      "severityDefault": "Medium",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-assignment-policies.json"
+      ],
+      "pass": "facts.guestPackagePoliciesWithoutApproval == 0",
+      "affected": "facts.guestPackagePoliciesWithoutApproval",
+      "remediation": [
+        "For each policy listed, open the access package in Entra, Identity Governance, Entitlement management, and edit the policy's Requests settings.",
+        "Set Require approval to Yes, with an approver who knows the partner, such as an internal sponsor of the connected organisation, and a fallback.",
+        "Where the policy is for all users in the directory and no guest needs the package, choose All members (excluding guests) in place of it."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Guests wait for an approver before they get the package."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-external-users",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "Where a policy reaches guests and asks for no approval, whoever the policy lets ask is given the access, and a guest account with it, by asking. Nobody in your organisation has seen who it is. Microsoft says that in most cases you want to require approval for people outside. Policies for connected organisations, for everyone outside and for all directory users, guests included, are judged; one nobody can ask for access through is not. Whether the approvers can answer is GV-016.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.20",
+        "cisa-scuba": ""
+      },
+      "attack": [
+        "T1078.004"
+      ]
+    },
+    {
+      "id": "GV-021",
+      "domain": "governance",
+      "title": "Access packages for people inside expire or are reviewed",
+      "severityDefault": "Low",
+      "license": [
+        "P2",
+        "Governance",
+        "EntraSuite"
+      ],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "gov-02-assignment-policies.json"
+      ],
+      "pass": "facts.insidePackagePoliciesOpenEnded == 0",
+      "affected": "facts.insidePackagePoliciesOpenEnded",
+      "remediation": [
+        "For each policy listed, open the access package in Entra, Identity Governance, Entitlement management, and edit the policy.",
+        "On the Lifecycle tab, set access package assignments to expire on a date or after a number of days that fits the work, and let people extend.",
+        "Where the access belongs to the job, use an automatic assignment policy, which ends with the rule, or require a repeating access review."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "People ask again when their access runs out, or a reviewer confirms it."
+      },
+      "learn": "https://learn.microsoft.com/entra/id-governance/entitlement-management-access-package-lifecycle-policy",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_ERM/DashboardBlade/~/elmEntitlement",
+      "narrative": "Access given for a project or a role stays when the person moves on, unless something ends it. A policy with no expiration and no repeating review gives access for good, and a person who changes jobs keeps what the old one needed. Policies for people inside, for access only administrators assign, and for guests where nobody can ask are judged here; those guests can ask through are GV-013. Automatic assignment is left out, because the access ends when the person no longer matches the rule. An organisation that does not use access packages has nothing to do, and needs none for this.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      }
+    },
+    {
+      "id": "GV-022",
+      "domain": "governance",
+      "title": "Every guest has a sponsor",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "06-guest-sponsors.json"
+      ],
+      "pass": "facts.guestsWithoutSponsor == 0",
+      "affected": "facts.guestsWithoutSponsor",
+      "remediation": [
+        "For each guest listed, find who works with them. A guest nobody knows is a guest to remove.",
+        "In Entra, Users, open the guest, Properties, Job information, and add a sponsor: a person, or a group that outlives one person.",
+        "For many guests, Microsoft's PowerShell script in the Microsoft Identity Tools module sets each guest's inviter as the sponsor. Look at the ones it cannot place.",
+        "When a sponsor leaves, hand their guests to someone else as part of offboarding."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "none",
+        "text": "Nothing changes for guests or for their sponsors; a sponsor gets no rights."
+      },
+      "learn": "https://learn.microsoft.com/entra/external-id/b2b-sponsors",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserManagementMenuBlade/~/AllUsers",
+      "narrative": "A sponsor is the person or group who answers for a guest: why the account exists, and whether it still should. Entra makes the inviter the sponsor of a new guest. Guests invited before that, and those SharePoint creates when a file is shared, a known issue Microsoft describes, have none. When a review or an incident asks about such a guest, nobody is there to say, and the account stays. A sponsor has no rights by it, so this is about knowing whom to ask.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.16",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "zeroTrust": [
+          "21877"
         ]
       }
     }

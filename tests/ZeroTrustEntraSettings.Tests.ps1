@@ -2,7 +2,7 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # Tests of Microsoft's Zero Trust Assessment 3.1.0 on settings the Entra collector reads: ID-012 (21858), ID-074 (21777),
-# ID-075 (21823), ID-076 (21868), ID-077 (25401), DEV-044 (21837), DEV-045 (21953), DEV-046 (24546), GV-013 (21929).
+# ID-075 (21823), ID-076 (21868), ID-077 (25401), DEV-044 (21837), DEV-045 (21953), DEV-046 (24546), GV-013 (21929), GV-019 (21875), GV-022 (21877), and the three filed under none, GV-020, GV-021 and ID-087.
 # Each case is the evidence as the collector writes it, broken one way at a time.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
@@ -21,7 +21,7 @@ BeforeAll {
     $script:Sp = { param([string] $Name, [string[]] $Ids = @(), [int] $Count = $Ids.Count) [ordered]@{ Id = "s-$Name"; AppId = "a-$Name"; DisplayName = $Name; AccountEnabled = $true; ServicePrincipalType = 'Application'; AppOwnerOrganizationId = 'x'; HomeTenantApp = $true; IsEnterpriseAppListed = $true; Secrets = 0; Certs = 0; SigningCredentials = 0; OwnerCount = $Count; OwnerIds = ($Ids -join ';'); OwnerIdsComplete = ($Count -lt 20 -and $Ids.Count -eq $Count) } }
     $script:Policy = {
         param([hashtable] $With = @{}, [string[]] $Without = @())
-        $p = [ordered]@{ Id = 'p1'; DisplayName = 'Partners'; AccessPackageId = 'k1'; AccessPackageName = 'Workspace'; AllowedTargetScope = 'specificConnectedOrganizationUsers'; RequestsAllowed = $true; ExpirationType = 'noExpiration'; ReviewEnabled = $false; ReviewRecurrence = $null }
+        $p = [ordered]@{ Id = 'p1'; DisplayName = 'Partners'; AccessPackageId = 'k1'; AccessPackageName = 'Workspace'; AllowedTargetScope = 'specificConnectedOrganizationUsers'; RequestsAllowed = $true; ExpirationType = 'noExpiration'; ReviewEnabled = $false; ReviewRecurrence = $null; AddRequestsAllowed = $true; AddApprovalRequired = $true; Automatic = $false }
         foreach ($k in $With.get_Keys()) { $p[$k] = $With[$k] }
         foreach ($k in $Without) { $p.Remove($k) }
         $p
@@ -40,12 +40,14 @@ BeforeAll {
             '02-device-registration-policy' = @{ userDeviceQuota = 20; localAdminPassword = @{ isEnabled = $true } }
             '02-mdm-policies' = @(@{ Id = 'm1'; DisplayName = 'Other MDM'; AppliesTo = 'none' }, @{ Id = 'm2'; DisplayName = 'Microsoft Intune'; AppliesTo = 'selected' })
             'gov-02-assignment-policies' = @(& $script:Policy @{ ExpirationType = 'afterDuration' })
+            '06-guest-sponsors' = @(@{ UserPrincipalName = 'g1#EXT#@contoso.example'; SponsorCount = 1 })
+            '11-risky-workload-identities' = @(@{ DisplayName = 'Sync'; AppId = 'a'; IsEnabled = $true; RiskLevel = 'high'; RiskState = 'dismissed'; RiskLastUpdatedDateTime = (& $script:Ago 60) })
         }
         foreach ($k in $With.get_Keys()) { $files[$k] = $With[$k] }
         foreach ($k in $files.get_Keys()) { if ($null -ne $files[$k]) { & $script:Write $dir $k $files[$k] } }
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $pf = Join-Path $dir 'profile.json'
-        @{ version = 1; identityModel = 'cloud-only'; platforms = $Platforms; licenses = @('P1', 'P2', 'Intune') } | ConvertTo-Json | Set-Content -LiteralPath $pf
+        @{ version = 1; identityModel = 'cloud-only'; platforms = $Platforms; licenses = @('P1', 'P2', 'Intune', 'WorkloadID') } | ConvertTo-Json | Set-Content -LiteralPath $pf
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results) { $by[[string]$x.id] = $x }
         $by
     }
@@ -58,7 +60,7 @@ AfterAll {
 }
 
 Describe 'Zero Trust Assessment settings the Entra collector reads' {
-    It 'passes <_> on a sound tenant' -ForEach 'ID-012', 'ID-074', 'ID-075', 'ID-076', 'ID-077', 'DEV-044', 'DEV-045', 'DEV-046', 'GV-013' {
+    It 'passes <_> on a sound tenant' -ForEach 'ID-012', 'ID-074', 'ID-075', 'ID-076', 'ID-077', 'DEV-044', 'DEV-045', 'DEV-046', 'GV-013', 'GV-019', 'GV-020', 'GV-021', 'GV-022', 'ID-087' {
         $r = (& $script:Run "good-$_" (& $script:DomainOf $_))[$_]
         $r.status | Should -Be 'pass' -Because "$_`: $($r.reason)"
     }
@@ -67,6 +69,7 @@ Describe 'Zero Trust Assessment settings the Entra collector reads' {
         @{ Id = 'ID-074'; File = '10-app-registrations' }, @{ Id = 'ID-075'; File = '02-authentication-flows-policy' }, @{ Id = 'ID-076'; File = '10-app-registration-owners' }, @{ Id = 'ID-076'; File = '10-service-principals' }
         @{ Id = 'ID-076'; File = '06-users-guests' }, @{ Id = 'ID-077'; File = '10-app-proxy' }, @{ Id = 'DEV-044'; File = '02-device-registration-policy' }, @{ Id = 'DEV-045'; File = '02-device-registration-policy' }
         @{ Id = 'DEV-046'; File = '02-mdm-policies' }, @{ Id = 'GV-013'; File = 'gov-02-assignment-policies' }
+        @{ Id = 'GV-019'; File = 'gov-02-assignment-policies' }, @{ Id = 'GV-020'; File = 'gov-02-assignment-policies' }, @{ Id = 'GV-021'; File = 'gov-02-assignment-policies' }, @{ Id = 'GV-022'; File = '06-guest-sponsors' }, @{ Id = 'ID-087'; File = '11-risky-workload-identities' }
     ) {
         $r = (& $script:Run "none-$Id-$File" (& $script:DomainOf $Id) @{ $File = $null })[$Id]
         $r.status | Should -Be 'notEvaluated'
@@ -255,5 +258,100 @@ Describe 'Access package policies for guests (GV-013, 21929)' {
 
     It 'fails on a policy that says, when another does not' {
         (& $script:Run 'gov-some' 'governance' @{ 'gov-02-assignment-policies' = @((& $script:Policy @{} @('ExpirationType')), (& $script:Policy)) })['GV-013'].status | Should -Be 'fail'
+    }
+}
+
+Describe 'Whom access packages let in, with whose approval and for how long (GV-019, GV-020, GV-021)' {
+    It '<Id> <What>' -ForEach @(
+        @{ Id = 'GV-019'; What = 'fails a policy for everyone outside'; With = @{ AllowedTargetScope = 'allExternalUsers' }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-019'; What = 'fails one nobody can ask through, as Microsoft does'; With = @{ AllowedTargetScope = 'allExternalUsers'; RequestsAllowed = $false; AddRequestsAllowed = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-019'; What = 'passes every configured organisation, which Microsoft only asks to look into'; With = @{ AllowedTargetScope = 'allConfiguredConnectedOrganizationUsers' }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-019'; What = 'has no answer when the target is not there'; With = @{}; Without = @('AllowedTargetScope'); Status = 'notEvaluated' }
+        @{ Id = 'GV-019'; What = 'has no answer on a kind of target Microsoft has not documented'; With = @{ AllowedTargetScope = 'unknownFutureValue' }; Without = @(); Status = 'notEvaluated' }
+        @{ Id = 'GV-020'; What = 'fails connected organisations without approval'; With = @{ AddApprovalRequired = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-020'; What = 'fails everyone outside without approval'; With = @{ AllowedTargetScope = 'allExternalUsers'; AddApprovalRequired = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-020'; What = 'fails all directory users, guests included, without approval'; With = @{ AllowedTargetScope = 'allDirectoryUsers'; AddApprovalRequired = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-020'; What = 'passes a policy that requires approval'; With = @{}; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-020'; What = 'leaves out members only'; With = @{ AllowedTargetScope = 'allMemberUsers'; AddApprovalRequired = $false }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-020'; What = 'leaves out a policy nobody can ask for access through'; With = @{ AddRequestsAllowed = $false; AddApprovalRequired = $false }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-020'; What = 'has no answer when the target is not there'; With = @{ AddApprovalRequired = $false }; Without = @('AllowedTargetScope'); Status = 'notEvaluated' }
+        @{ Id = 'GV-020'; What = 'has no answer when who can ask is not there'; With = @{ AddApprovalRequired = $false }; Without = @('AddRequestsAllowed'); Status = 'notEvaluated' }
+        @{ Id = 'GV-020'; What = 'has no answer when the approval is not there'; With = @{}; Without = @('AddApprovalRequired'); Status = 'notEvaluated' }
+        @{ Id = 'GV-021'; What = 'fails a policy for members with no end and no review'; With = @{ AllowedTargetScope = 'allMemberUsers' }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-021'; What = 'fails access only administrators assign, with no end and no review'; With = @{ AllowedTargetScope = 'notSpecified'; RequestsAllowed = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-021'; What = 'fails a policy for guests nobody can ask through, which GV-013 leaves out'; With = @{ RequestsAllowed = $false }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-021'; What = 'fails reviews that do not repeat'; With = @{ AllowedTargetScope = 'allMemberUsers'; ReviewEnabled = $true }; Without = @(); Status = 'fail' }
+        @{ Id = 'GV-021'; What = 'leaves out a policy GV-013 judges'; With = @{}; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-021'; What = 'leaves out automatic assignment, which ends with the rule'; With = @{ AllowedTargetScope = 'specificDirectoryUsers'; Automatic = $true }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-021'; What = 'passes an expiration'; With = @{ AllowedTargetScope = 'allMemberUsers'; ExpirationType = 'afterDuration' }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-021'; What = 'passes reviews that repeat'; With = @{ AllowedTargetScope = 'allMemberUsers'; ReviewEnabled = $true; ReviewRecurrence = 'absoluteMonthly' }; Without = @(); Status = 'pass' }
+        @{ Id = 'GV-021'; What = 'has no answer when it does not say whether it is automatic'; With = @{ AllowedTargetScope = 'allMemberUsers' }; Without = @('Automatic'); Status = 'notEvaluated' }
+        @{ Id = 'GV-021'; What = 'has no answer when the expiration is not there'; With = @{ AllowedTargetScope = 'allMemberUsers' }; Without = @('ExpirationType'); Status = 'notEvaluated' }
+        @{ Id = 'GV-021'; What = 'has no answer when the reviews are not there'; With = @{ AllowedTargetScope = 'allMemberUsers' }; Without = @('ReviewEnabled'); Status = 'notEvaluated' }
+        @{ Id = 'GV-021'; What = 'has no answer when the target is not there'; With = @{}; Without = @('AllowedTargetScope'); Status = 'notEvaluated' }
+        @{ Id = 'GV-021'; What = 'has no answer when who can ask is not there'; With = @{}; Without = @('RequestsAllowed'); Status = 'notEvaluated' }
+    ) {
+        $r = (& $script:Run "gov-$([guid]::NewGuid().ToString('n'))" 'governance' @{ 'gov-02-assignment-policies' = @(& $script:Policy $With $Without) })[$Id]
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It '<Id> passes a tenant with no policies, and fails on a policy that says when another does not' -ForEach @(
+        @{ Id = 'GV-019'; Bad = @{ AllowedTargetScope = 'allExternalUsers' }; Gone = 'AllowedTargetScope' }
+        @{ Id = 'GV-020'; Bad = @{ AddApprovalRequired = $false }; Gone = 'AddApprovalRequired' }
+        @{ Id = 'GV-021'; Bad = @{ AllowedTargetScope = 'allMemberUsers' }; Gone = 'AllowedTargetScope' }
+    ) {
+        (& $script:Run "pol-none-$Id" 'governance' @{ 'gov-02-assignment-policies' = @() })[$Id].status | Should -Be 'pass'
+        $r = (& $script:Run "pol-some-$Id" 'governance' @{ 'gov-02-assignment-policies' = @((& $script:Policy @{} @($Gone)), (& $script:Policy $Bad)) })[$Id]
+        $r.status | Should -Be 'fail'
+        @($r.affected)[0].name | Should -Be 'Workspace: Partners'
+    }
+}
+
+Describe 'Sponsors of guests (GV-022, 21877)' {
+    It '<What>' -ForEach @(
+        @{ What = 'passes a tenant with no guests'; Rows = @(); Status = 'pass' }
+        @{ What = 'fails a guest with no sponsor'; Rows = @(@{ UserPrincipalName = 'a'; SponsorCount = 1 }, @{ UserPrincipalName = 'b'; SponsorCount = 0 }); Status = 'fail' }
+        @{ What = 'has no answer when a guest came back without the property'; Rows = @(@{ UserPrincipalName = 'a'; SponsorCount = 1 }, @{ UserPrincipalName = 'b' }); Status = 'notEvaluated' }
+        @{ What = 'fails on a guest that says, when another does not'; Rows = @(@{ UserPrincipalName = 'a'; SponsorCount = 0 }, @{ UserPrincipalName = 'b' }); Status = 'fail' }
+    ) {
+        $r = (& $script:Run "sponsor-$([guid]::NewGuid().ToString('n'))" 'governance' @{ '06-guest-sponsors' = $Rows })['GV-022']
+        $r.status | Should -Be $Status -Because $r.reason
+        if ($What -like 'fails on*') { $r.reason | Should -Match '1 guest' }
+    }
+}
+
+Describe 'Risky workload identities (ID-087)' {
+    It '<What>' -ForEach @(
+        @{ What = 'passes none'; Row = $null; Status = 'pass' }
+        @{ What = 'fails one at risk for longer than the threshold, whatever the level'; Row = @{ RiskLevel = 'low' }; Status = 'fail' }
+        @{ What = 'fails one confirmed as compromised and still on'; Row = @{ RiskState = 'confirmedCompromised' }; Status = 'fail' }
+        @{ What = 'fails one confirmed a moment ago and still on, whatever its age'; Row = @{ RiskState = 'confirmedCompromised'; RiskLastUpdatedDateTime = 'fresh' }; Status = 'fail' }
+        @{ What = 'fails one confirmed and still on that does not say since when'; Row = @{ RiskState = 'confirmedCompromised'; RiskLastUpdatedDateTime = 'gone' }; Status = 'fail' }
+        @{ What = 'passes one confirmed a moment ago and turned off'; Row = @{ RiskState = 'confirmedCompromised'; IsEnabled = $false; RiskLastUpdatedDateTime = 'fresh' }; Status = 'pass' }
+        @{ What = 'has no answer on one confirmed a moment ago that does not say whether it is on'; Row = @{ RiskState = 'confirmedCompromised'; IsEnabled = 'gone'; RiskLastUpdatedDateTime = 'fresh' }; Status = 'notEvaluated' }
+        @{ What = 'passes one confirmed as compromised and turned off'; Row = @{ RiskState = 'confirmedCompromised'; IsEnabled = $false }; Status = 'pass' }
+        @{ What = 'has no answer on one confirmed that does not say whether it is on'; Row = @{ RiskState = 'confirmedCompromised'; IsEnabled = 'gone' }; Status = 'notEvaluated' }
+        @{ What = 'fails one at risk and turned off, which nobody has decided on'; Row = @{ IsEnabled = $false }; Status = 'fail' }
+        @{ What = 'passes one flagged within the threshold'; Row = @{ RiskLastUpdatedDateTime = 'fresh' }; Status = 'pass' }
+        @{ What = 'passes one dismissed'; Row = @{ RiskState = 'dismissed' }; Status = 'pass' }
+        @{ What = 'has no answer when the state is not there'; Row = @{ RiskState = 'gone' }; Status = 'notEvaluated' }
+        @{ What = 'has no answer when the date is not there'; Row = @{ RiskLastUpdatedDateTime = 'gone' }; Status = 'notEvaluated' }
+    ) {
+        $rows = @($(if ($Row) {
+                    $x = [ordered]@{ DisplayName = 'Sync'; AppId = 'a'; IsEnabled = $true; RiskLevel = 'high'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = (& $script:Ago 8) }
+                    foreach ($k in $Row.get_Keys()) { if ($Row[$k] -is [string] -and $Row[$k] -eq 'gone') { $x.Remove($k) } elseif ($Row[$k] -is [string] -and $Row[$k] -eq 'fresh') { $x[$k] = & $script:Ago 2 } else { $x[$k] = $Row[$k] } }
+                    $x
+                }))
+        $r = (& $script:Run "wid-$([guid]::NewGuid().ToString('n'))" 'identity' @{ '11-risky-workload-identities' = $rows })['ID-087']
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+}
+
+Describe 'What ID-087 says of its own age' {
+    It 'says it ages from the last change of risk, and that a confirmed one is not aged' {
+        $n = [string](InModuleScope TenantKeep.Posture { @((Import-PostureCheckCatalog).checks | Where-Object id -eq 'ID-087')[0].narrative })
+        $n | Should -Match 'last change of its risk'
+        $n | Should -Match 'again and again'
+        $n | Should -Match 'confirmed as compromised fails at once'
     }
 }

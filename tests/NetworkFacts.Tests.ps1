@@ -71,7 +71,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
                 'policies'                   = @(
                     @{ displayName = 'MFA for everything'; state = 'enabled'; conditions = @{ users = @{ includeUsers = @('All') }; applications = @{ includeApplications = @('All'); excludeApplications = @() }; locations = $null }; grantControls = @{ builtInControls = @('mfa'); operator = 'OR' }; sessionControls = $null }
                     @{ displayName = 'Compliant network only'; state = 'enabled'; conditions = @{ applications = @{ includeApplications = @('Office365') }; locations = @{ includeLocations = @('All'); excludeLocations = @('loc-compliant') } }; grantControls = @{ builtInControls = @('block') } })
-                'az-09-entra-diagnostic-settings' = @(@{ Name = 'to-law'; WorkspaceId = '/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/law'; Categories = @('AuditLogs', 'SignInLogs', 'NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs') })
+                'az-09-entra-diagnostic-settings' = @(@{ Name = 'to-law'; WorkspaceId = '/subscriptions/s/resourceGroups/r/providers/Microsoft.OperationalInsights/workspaces/law'; Categories = @('AuditLogs', 'SignInLogs', 'NetworkAccessTrafficLogs', 'NetworkAccessAlerts', 'NetworkAccessConnectionEvents', 'NetworkAccessGenerativeAIInsights', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs') })
             }
         }
         $script:Judge = {
@@ -581,7 +581,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $files['az-09-entra-diagnostic-settings'][0].Categories = @('AuditLogs', 'SignInLogs', 'NetworkAccessTrafficLogs')
         $by = & $script:Judge $files
         $by['NET-024'].status | Should -Be 'fail'
-        @($by['NET-024'].affected).name | Should -Be @('NetworkAccessAlerts', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs')
+        @($by['NET-024'].affected).name | Should -Be @('NetworkAccessAlerts', 'NetworkAccessConnectionEvents', 'NetworkAccessGenerativeAIInsights', 'RemoteNetworkHealthLogs', 'EnrichedOffice365AuditLogs')
         $files.Remove('az-09-entra-diagnostic-settings')
         $by = & $script:Judge $files
         $by['NET-024'].status | Should -Be 'notEvaluated'

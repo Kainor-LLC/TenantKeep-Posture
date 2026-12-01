@@ -77,6 +77,21 @@ Describe 'Enrollment restrictions (DEV-009, DEV-016)' {
         (& $status @((& $script:Default @{ windowsPersonalBlocked = $true }), (& $old $true))).status | Should -Be 'pass' -Because 'it says the same as the default'
     }
 
+    It 'takes a target whose reach is not known (<Kind>) for no answer, never for a closing or an opening' -ForEach @(@{ Kind = 'unknown' }, @{ Kind = 'configurationManagerCollection' }, @{ Kind = 'configurationManagerCollection+filter' }) {
+        $row = { param([string] $Platform, [bool] $Blocked, [string[]] $To, [int] $Priority = 1) & $script:Single $Platform @{ Id = "r$Priority"; DisplayName = "Restriction $Priority"; Priority = $Priority; Targets = $To; "$($Platform)PersonalBlocked" = $Blocked; "$($Platform)PlatformBlocked" = $false } }
+        $phones = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true; androidForWorkPersonalBlocked = $true }
+        $phonesOpen = $phones.Clone(); $phonesOpen.iosPersonalBlocked = $false
+        foreach ($case in @(@{ Id = 'DEV-009'; On = 'windows'; Open = (& $script:Default); Shut = (& $script:Default @{ windowsPersonalBlocked = $true }) }, @{ Id = 'DEV-016'; On = 'ios'; Open = (& $script:Default $phonesOpen); Shut = (& $script:Default $phones) })) {
+            $status = { param([object[]] $Rows) (& $script:Judge $case.Id 'devices' @{ '09-intune-enrollment-restrictions' = $Rows }).status }
+            & $status @($case.Open, (& $row $case.On $true @('allUsers', $Kind))) | Should -Be 'notEvaluated' -Because "$($case.Id): it hides no open default"
+            & $status @($case.Open, (& $row $case.On $true @($Kind))) | Should -Be 'notEvaluated' -Because $case.Id
+            & $status @($case.Shut, (& $row $case.On $false @($Kind))) | Should -Be 'notEvaluated' -Because $case.Id
+            & $status @($case.Shut, (& $row $case.On $false @($Kind) 1), (& $row $case.On $true @('allUsers') 2)) | Should -Be 'notEvaluated' -Because "$($case.Id): it comes before the one for everybody"
+            & $status @($case.Shut, (& $row $case.On $true @($Kind))) | Should -Be 'pass' -Because "$($case.Id): it says the same as the rest"
+            & $status @($case.Shut, (& $row $case.On $false @('group') 1), (& $row $case.On $false @($Kind) 2)) | Should -Be 'fail' -Because "$($case.Id): an opening that is known stands"
+        }
+    }
+
     It 'does the same for phones (DEV-016)' {
         $base = @{ iosPersonalBlocked = $true; macOSPersonalBlocked = $true; androidPersonalBlocked = $true }
         $work = { param([bool] $Blocked, [string[]] $To) & $script:Single 'androidForWork' @{ DisplayName = 'Work profile'; Targets = $To; androidForWorkPersonalBlocked = $Blocked; androidForWorkPlatformBlocked = $false } }

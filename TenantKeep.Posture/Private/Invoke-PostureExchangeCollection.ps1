@@ -61,6 +61,10 @@ function Invoke-PostureExchangeCollection {
         ('MDO Safe Links', 'Get-SafeLinksPolicy', 'exo-05-mdo-safelinks', $false, $null),
         ('MDO Safe Attachments', 'Get-SafeAttachmentPolicy', 'exo-05-mdo-safeattachments', $false, $null),
         ('MDO global settings', 'Get-AtpPolicyForO365', 'exo-05-mdo-global', $false, $null),
+        # Whether messages in Teams are purged after delivery (EM-049); its exclusions are another cmdlet's and are not read.
+        # Microsoft's page (2026-10-28) has one policy in an organisation. Global Reader is expected to be enough, as for
+        # the other Defender for Office 365 cmdlets; not yet seen on a tenant (verify).
+        ('Teams protection policy', 'Get-TeamsProtectionPolicy', 'exo-05-teams-protection', $false, @('Name', 'ZapEnabled')),
         ('External sender tag', 'Get-ExternalInOutlook', 'exo-13-external-in-outlook', $false, $null),
         ('User reported settings', 'Get-ReportSubmissionPolicy', 'exo-13-report-submission', $false, $null),
         ('Quarantine policies', 'Get-QuarantinePolicy', 'exo-05-quarantine-policies', $false, @('Name', 'EndUserQuarantinePermissions', 'ESNEnabled', 'QuarantinePolicyType', 'EndUserQuarantinePermissionsValue')),

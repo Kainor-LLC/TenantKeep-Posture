@@ -1,0 +1,18 @@
+{
+  "item": "41080",
+  "breaks": "The session control of the only policy that uses Defender for Cloud Apps is switched off.",
+  "edits": [
+    {
+      "file": "evidence/policies.json",
+      "path": [
+        {
+          "id": "p-241"
+        },
+        "sessionControls",
+        "cloudAppSecurity",
+        "isEnabled"
+      ],
+      "set": false
+    }
+  ]
+}

@@ -77,6 +77,16 @@ Describe 'Email settings (catalog 2026.11.3)' {
 }
 
 Describe 'Teams and SharePoint settings (catalog 2026.11.3)' {
+    It 'CL-030 asks that nobody under the global policy can hand over or take control of a shared screen (MT.1037)' {
+        $of = { param([hashtable] $Meeting) (& $script:Judge 'collaboration' (& $script:Teams @{} $Meeting))['CL-030'] }
+        (& $of @{ AllowParticipantGiveRequestControl = $false }).status | Should -Be 'pass'
+        (& $of @{ AllowParticipantGiveRequestControl = $true }).status | Should -Be 'fail'
+        (& $of @{ AllowParticipantGiveRequestControl = $null }).status | Should -Be 'notEvaluated'
+        $r = & $of @{ AllowExternalParticipantGiveRequestControl = $false }
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'did not say whether participants may take control'
+    }
+
     It 'CL-020, CL-023 and CL-024 judge one Teams setting each' {
         $good = & $script:Judge 'collaboration' (& $script:Teams @{ AllowEmailIntoChannel = $false } @{ AllowExternalParticipantGiveRequestControl = $false; AllowPSTNUsersToBypassLobby = $false })
         foreach ($id in 'CL-020', 'CL-023', 'CL-024') { $good[$id].status | Should -Be 'pass' -Because $id }
@@ -250,6 +260,42 @@ Describe 'Role alerts and the app management policy (catalog 2026.11.3)' {
         foreach ($id in 'ID-026', 'ID-027') { $nobody[$id].status | Should -Be 'fail' -Because $id }
         $nobody['ID-026'].affected[0].detail | Should -Be 'the alert that someone was made eligible goes to nobody; the alert that someone was made active goes to nobody'
         $nobody['ID-027'].affected[0].name | Should -Be 'Global Administrator'
+    }
+
+    It 'ID-006 asks that the approval of Global Administrator names an approver' {
+        $judge = { param([hashtable] $More) (& $script:Judge 'identity' (& $script:Pim (@{ ActivationAuthContext = '' } + $More)))['ID-006'] }
+        (& $judge @{ ApproverCount = 1 }).status | Should -Be 'pass'
+        $none = & $judge @{ ApproverCount = 0 }
+        $none.status | Should -Be 'fail'
+        $none.affected[0].detail | Should -Be 'approval names no approver'
+        foreach ($unsaid in @{}, @{ ApproverCount = $null }) { $r = & $judge $unsaid; $r.status | Should -Be 'notEvaluated'; $r.reason | Should -Match 'how many approvers' }
+        $off = & $script:Pim @{ ActivationAuthContext = '' }; $off['04-pim-role-policies'][0].MaxActivationHours = 24
+        (& $script:Judge 'identity' $off)['ID-006'].status | Should -Be 'fail' -Because 'another fault stands, whoever approves'
+        $noGa = & $script:Pim @{ ActivationAuthContext = ''; ApproverCount = 1 }; $noGa['04-pim-role-policies'][0].Role = 'Security Administrator'
+        $r = (& $script:Judge 'identity' $noGa)['ID-006']
+        $r.status | Should -Be 'fail' -Because 'the policy list is whole, and Microsoft''s test fails a tenant with none for Global Administrator'
+        $r.affected[0].detail | Should -Match 'no PIM policy came back'
+        $noGa['04-pim-role-policies'] += @{ RoleDefinitionId = 'x' }
+        (& $script:Judge 'identity' $noGa)['ID-006'].status | Should -Be 'notEvaluated' -Because 'the row that does not say its role could be Global Administrator''s'
+    }
+
+    It 'ID-083 fails a privileged role with any of its nine notifications sent to nobody, and has no answer when a rule does not say' {
+        $pairs = [ordered]@{
+            EligibleAlertToAdmins = 'EligibleAlertOtherRecipients'; EligibleNoticeToAssignee = 'EligibleNoticeOtherRecipients'; EligibleNoticeToApprovers = 'EligibleApproverOtherRecipients'
+            ActiveAlertToAdmins = 'ActiveAlertOtherRecipients'; ActiveNoticeToAssignee = 'ActiveNoticeOtherRecipients'; ActiveNoticeToApprovers = 'ActiveApproverOtherRecipients'
+            ActivationAlertToAdmins = 'ActivationAlertOtherRecipients'; ActivationNoticeToRequestor = 'ActivationNoticeOtherRecipients'; ActivationNoticeToApprovers = 'ActivationApproverOtherRecipients'
+        }
+        $all = @{}; foreach ($k in $pairs.get_Keys()) { $all[$k] = $true; $all[$pairs[$k]] = 0 }
+        (& $script:Judge 'identity' (& $script:Pim $all))['ID-083'].status | Should -Be 'pass'
+        foreach ($k in $pairs.get_Keys()) {
+            $one = $all.Clone(); $one[$k] = $false
+            (& $script:Judge 'identity' (& $script:Pim $one))['ID-083'].status | Should -Be 'fail' -Because $k
+            $one[$pairs[$k]] = 1
+            (& $script:Judge 'identity' (& $script:Pim $one))['ID-083'].status | Should -Be 'pass' -Because "$k goes to a named address"
+            foreach ($gone in $k, $pairs[$k]) { $one = $all.Clone(); $one.Remove($gone); (& $script:Judge 'identity' (& $script:Pim $one))['ID-083'].status | Should -Be 'notEvaluated' -Because "$gone is not there" }
+        }
+        $noFile = & $script:Pim $all; $noFile.Remove('04-role-privilege')
+        (& $script:Judge 'identity' $noFile)['ID-083'].status | Should -Be 'notEvaluated' -Because 'a role Entra marks could have a notification off'
     }
 
     It 'the CISA SCuBA baseline counts only an address beyond the default recipients' {
@@ -477,7 +523,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         # Policies as Exchange saves them whole. A key in $Set replaces the sound value.
         $script:Spam = {
             param([hashtable] $Set = @{})
-            $p = @{ Name = 'Default'; IsDefault = $true; RecommendedPolicyType = 'Custom'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; AllowedSenderDomains = @(); AllowedSenders = @(); BulkThreshold = 6; MarkAsSpamBulkMail = 'On'; SpamAction = 'MoveToJmf'; BulkSpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; QuarantineRetentionPeriod = 30; InlineSafetyTipsEnabled = $true; MarkAsSpamNdrBackscatter = 'Off' }
+            $p = @{ Name = 'Default'; IsDefault = $true; RecommendedPolicyType = 'Custom'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; HighConfidencePhishAction = 'Quarantine'; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; AllowedSenderDomains = @(); AllowedSenders = @(); BulkThreshold = 6; MarkAsSpamBulkMail = 'On'; SpamAction = 'MoveToJmf'; BulkSpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; QuarantineRetentionPeriod = 30; InlineSafetyTipsEnabled = $true; MarkAsSpamNdrBackscatter = 'Off' }
             foreach ($k in 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamSpfRecordHardFail') { $p[$k] = 'Off' }
             foreach ($k in $Set.Keys) { $p[$k] = $Set[$k] }
             $p
@@ -502,19 +548,72 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $r.affected[0].detail | Should -Be 'bulk threshold 7 (limit 6); high-confidence spam: MoveToJmf; 1 advanced spam filter option(s) on'
     }
 
-    It 'EM-034 judges only a policy that can apply' {
+    It 'EM-034 judges no other policy where a preset is known to cover everyone' {
         $loose = & $script:Spam @{ BulkThreshold = 7 }
-        (& $script:Judge 'email' (& $script:SpamFiles $loose $true))['EM-034'].status | Should -Be 'pass' -Because 'where the preset covers everyone the default policy reaches nobody'
+        $custom = & $script:Spam @{ Name = 'Finance'; IsDefault = $false; RecommendedPolicyType = 'Custom'; AllowedSenders = @('a@partner.example') }
+        (& $script:Judge 'email' (& $script:SpamFiles $loose $true))['EM-034'].status | Should -Be 'pass' -Because 'the default policy applies to nobody where a preset covers everyone'
+        (& $script:Judge 'email' (& $script:SpamFiles $loose))['EM-034'].status | Should -Be 'fail'
+        (& $script:Judge 'email' (& $script:SpamFiles @($loose, $custom) $true))['EM-034'].status | Should -Be 'pass' -Because 'a preset comes before a custom policy too, which then reaches nobody'
+        @((& $script:Judge 'email' (& $script:SpamFiles @($loose, $custom)))['EM-034'].affected.name) | Should -Be @('Default', 'Finance')
+        # A rule that names every accepted domain covers everyone too; one domain short, or one exception, does not.
+        $byDomain = { param([string[]] $Named, $Accepted = @('contoso.example', 'contoso.onmicrosoft.com'), [hashtable] $Set = @{})
+            $f = & $script:SpamFiles $loose $true
+            $f['exo-04-preset-rules-eop'].RecipientDomainIs = @($Named)
+            foreach ($k in @($Set.get_Keys())) { $f['exo-04-preset-rules-eop'][$k] = $Set[$k] }
+            if ($null -ne $Accepted) { $f['exo-02-accepted-domains'] = @($Accepted | ForEach-Object { @{ DomainName = $_; DomainType = 'Authoritative' } }) }
+            (& $script:Judge 'email' $f)['EM-034'].status }
+        & $byDomain @('Contoso.example', 'contoso.onmicrosoft.com') | Should -Be 'pass'
+        & $byDomain @('contoso.example') | Should -Be 'fail'
+        & $byDomain @('contoso.example') $null | Should -Be 'notEvaluated' -Because 'the accepted domains were not read'
+        & $byDomain @('contoso.example', 'contoso.onmicrosoft.com') @('contoso.example', 'contoso.onmicrosoft.com') @{ ExceptIfSentTo = @('a@contoso.example') } | Should -Be 'fail'
+        & $byDomain @() @('contoso.example') @{ State = 'Disabled' } | Should -Be 'fail'
+        # Unknown preset rules: no answer, as either policy may reach nobody.
+        $strip = { param($Policies, [string] $Property) $f = & $script:SpamFiles $Policies $true; if ($Property) { $f['exo-04-preset-rules-eop'].Remove($Property) } else { $f.Remove('exo-04-preset-rules-eop') }; (& $script:Judge 'email' $f)['EM-034'] }
+        foreach ($property in '', 'State', 'Name', 'SentTo', 'ExceptIfRecipientDomainIs') {
+            (& $strip $loose $property).status | Should -Be 'notEvaluated' -Because "preset rules without '$property'"
+            (& $strip @($loose, $custom) $property).status | Should -Be 'notEvaluated'
+        }
+        # An empty name or state is one that was not said.
+        foreach ($case in @('Name', ''), @('Name', $null), @('State', ''), @('State', $null)) {
+            $f = & $script:SpamFiles $loose $true; $f['exo-04-preset-rules-eop'][$case[0]] = $case[1]
+            (& $script:Judge 'email' $f)['EM-034'].status | Should -Be 'notEvaluated' -Because "an empty $($case[0]) is not known"
+        }
+        (& $strip $loose '').reason | Should -Match 'exo-04-preset-rules-eop'
         $preset = & $script:Spam @{ Name = 'Standard Preset Security Policy1700000000000'; RecommendedPolicyType = 'Standard'; IsDefault = $false; BulkThreshold = 9 }
         $r = (& $script:Judge 'email' (& $script:SpamFiles @($preset, $loose)))['EM-034']
         @($r.affected.name) | Should -Be @('Default') -Because 'a preset policy carries Microsoft''s values and is not second-guessed'
     }
 
-    It 'EM-034 has no answer without the preset rules, or from a policy list with no actions in it' {
-        $files = & $script:SpamFiles (& $script:Spam); $files.Remove('exo-04-preset-rules-eop')
-        $r = (& $script:Judge 'email' $files)['EM-034']
-        $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match 'exo-04-preset-rules-eop'
+    It 'EM-034 asks for the rest of what Microsoft judges: high-confidence phishing, purge and the allowed lists' {
+        foreach ($case in @(
+                @(@{ HighConfidencePhishAction = 'Redirect' }, 'high-confidence phishing: Redirect'), @(@{ HighConfidencePhishQuarantineTag = 'DefaultFullAccessPolicy' }, 'high-confidence phishing held under DefaultFullAccessPolicy'),
+                @(@{ PhishZapEnabled = $false }, 'zero-hour auto purge off for phishing'), @(@{ SpamZapEnabled = $false }, 'zero-hour auto purge off for spam'),
+                @(@{ AllowedSenders = @('a@partner.example') }, '1 allowed sender(s)'), @(@{ AllowedSenderDomains = @('partner.example', 'other.example') }, '2 allowed sender domain(s)'),
+                @(@{ InlineSafetyTipsEnabled = $false }, 'safety tips off'), @(@{ MarkAsSpamBulkMail = 'Off' }, 'bulk mail is not marked as spam'), @(@{ PhishSpamAction = 'MoveToJmf' }, 'phishing: MoveToJmf'))) {
+            $r = (& $script:Judge 'email' (& $script:SpamFiles (& $script:Spam $case[0])))['EM-034']
+            $r.status | Should -Be 'fail' -Because $case[1]
+            $r.affected[0].detail | Should -Be $case[1]
+        }
+        foreach ($property in 'HighConfidencePhishAction', 'HighConfidencePhishQuarantineTag', 'PhishZapEnabled', 'SpamZapEnabled', 'AllowedSenders', 'AllowedSenderDomains', 'BulkThreshold', 'RecommendedPolicyType', 'Name') {
+            $p = & $script:Spam; $p.Remove($property)
+            (& $script:Judge 'email' (& $script:SpamFiles $p))['EM-034'].status | Should -Be 'notEvaluated' -Because "$property did not come back"
+        }
+        (& $script:Judge 'email' (& $script:SpamFiles (& $script:Spam @{ HighConfidencePhishQuarantineTag = '' })))['EM-034'].status | Should -Be 'notEvaluated' -Because 'a blank setting says nothing'
+    }
+
+    It 'EM-034 judges a custom quarantine policy by what it allows' {
+        $of = { param($Quarantine) $f = & $script:SpamFiles (& $script:Spam @{ HighConfidencePhishQuarantineTag = 'NoAccess' }); if ($null -ne $Quarantine) { $f['exo-05-quarantine-policies'] = @($Quarantine) }; (& $script:Judge 'email' $f)['EM-034'].status }
+        & $of @{ Name = 'NoAccess'; EndUserQuarantinePermissionsValue = 0 } | Should -Be 'pass'
+        & $of @{ Name = 'NoAccess'; EndUserQuarantinePermissionsValue = 27 } | Should -Be 'fail'
+        & $of $null | Should -Be 'notEvaluated'
+    }
+
+    It 'EM-034 has no answer from a policy list with no actions in it, or with no policy' {
+        (& $script:Judge 'email' (& $script:SpamFiles @()))['EM-034'].status | Should -Be 'notEvaluated' -Because 'every organisation has the default policy'
+        $custom = & $script:Spam @{ Name = 'Finance'; IsDefault = $false }
+        (& $script:Judge 'email' (& $script:SpamFiles $custom))['EM-034'].status | Should -Be 'notEvaluated' -Because 'the default policy is not in the list'
+        $noKind = & $script:Spam; $noKind.Remove('IsDefault')
+        (& $script:Judge 'email' (& $script:SpamFiles $noKind))['EM-034'].status | Should -Be 'notEvaluated'
         (& $script:Judge 'email' (& $script:SpamFiles @(@{ Name = 'Default'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy' })))['EM-034'].status | Should -Be 'notEvaluated'
     }
 
@@ -545,16 +644,86 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $half['EM-035'].status | Should -Be 'pass' -Because 'the spoof settings lean on the EOP preset rules only'
     }
 
-    It 'EM-037 wants Safe Attachments to hold a file back, and Safe Documents to allow no click-through' {
-        $files = { param([string] $Action = 'Block', [bool] $ClickThrough = $false, [bool] $BuiltIn = $false) @{ 'exo-05-mdo-safeattachments' = @(@{ Name = 'Attachments'; Enable = $true; Action = $Action; IsBuiltInProtection = $BuiltIn }); 'exo-05-mdo-global' = @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $true; AllowSafeDocsOpen = $ClickThrough } } }
+    It 'EM-037 judges a custom quarantine policy by what it lets people do' {
+        $of = { param($Quarantine, [string] $Action = 'Block')
+            $f = @{
+                'exo-05-mdo-global' = @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $true; AllowSafeDocsOpen = $false }
+                'exo-05-mdo-safeattachments' = @(@{ Name = 'Attachments'; Enable = $true; Action = $Action; IsBuiltInProtection = $false; QuarantineTag = 'ContosoNoAccess' }, @{ Name = 'Built-In Protection Policy'; Enable = $true; Action = 'Block'; IsBuiltInProtection = $true; QuarantineTag = 'AdminOnlyAccessPolicy' })
+            }
+            if ($null -ne $Quarantine) { $f['exo-05-quarantine-policies'] = @($Quarantine) }
+            (& $script:Judge 'email' $f)['EM-037'] }
+        foreach ($set in @{ EndUserQuarantinePermissionsValue = 0 }, @{ EndUserQuarantinePermissionsValue = 128 }, @{ EndUserQuarantinePermissions = 'PermissionToViewHeader: True PermissionToDownload: False PermissionToRelease: False' }, @{ EndUserQuarantinePermissions = 'None' }) {
+            (& $of (@{ Name = 'contosonoaccess' } + $set)).status | Should -Be 'pass' -Because ($set | ConvertTo-Json -Compress)
+        }
+        foreach ($set in @{ EndUserQuarantinePermissionsValue = 4 }, @{ EndUserQuarantinePermissionsValue = 27 }, @{ EndUserQuarantinePermissions = 'PermissionToDownload: False PermissionToRequestRelease: True' }, @{ EndUserQuarantinePermissions = 'Full' }) {
+            $r = & $of (@{ Name = 'ContosoNoAccess' } + $set)
+            $r.status | Should -Be 'fail' -Because ($set | ConvertTo-Json -Compress)
+            $r.affected[0].detail | Should -Be 'held under ContosoNoAccess, which lets people act on what it holds'
+        }
+        (& $of $null).status | Should -Be 'notEvaluated' -Because 'the quarantine policies were not read'
+        (& $of @{ Name = 'Another'; EndUserQuarantinePermissionsValue = 0 }).status | Should -Be 'notEvaluated'
+        (& $of @{ Name = 'ContosoNoAccess' }).status | Should -Be 'notEvaluated'
+        (& $of $null 'Allow').status | Should -Be 'fail' -Because 'an attachment let through is a finding whatever the quarantine policy allows'
+    }
+
+    It 'EM-037 wants Safe Attachments to block a file, hold it for an administrator, and Safe Documents to allow no click-through' {
+        $builtInPolicy = @{ Name = 'Built-In Protection Policy'; Enable = $true; Action = 'Block'; IsBuiltInProtection = $true; QuarantineTag = 'AdminOnlyAccessPolicy' }
+        $files = { param([string] $Action = 'Block', [bool] $ClickThrough = $false, [hashtable] $BuiltIn = @{}, [string] $Tag = 'AdminOnlyAccessPolicy') @{ 'exo-05-mdo-safeattachments' = @(@{ Name = 'Attachments'; Enable = $true; Action = $Action; IsBuiltInProtection = $false; QuarantineTag = $Tag }, ($builtInPolicy.Clone() | ForEach-Object { $c = $_; foreach ($k in @($BuiltIn.get_Keys())) { $c[$k] = $BuiltIn[$k] }; $c })); 'exo-05-mdo-global' = @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $true; AllowSafeDocsOpen = $ClickThrough } } }
         (& $script:Judge 'email' (& $files))['EM-037'].status | Should -Be 'pass'
-        (& $script:Judge 'email' (& $files 'DynamicDelivery' $false $true))['EM-037'].status | Should -Be 'pass' -Because 'the built-in policy is what people get when it is the only one'
+        (& $script:Judge 'email' (& $files 'DynamicDelivery'))['EM-037'].status | Should -Be 'fail' -Because 'Microsoft''s page has Block in every column'
+        foreach ($case in @(@{ Enable = $false }, 'the policy is off'), @(@{ Action = 'DynamicDelivery' }, 'an attachment it cannot clear: DynamicDelivery'), @(@{ QuarantineTag = 'DefaultFullAccessPolicy' }, 'held under DefaultFullAccessPolicy, which lets people act on what it holds')) {
+            $b = (& $script:Judge 'email' (& $files 'Block' $false $case[0]))['EM-037']
+            $b.status | Should -Be 'fail' -Because 'the built-in policy covers everyone no other policy does'
+            @($b.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @("Built-In Protection Policy: $($case[1])")
+        }
+        (& $script:Judge 'email' (& $files 'Block' $false @{} 'DefaultFullAccessPolicy'))['EM-037'].status | Should -Be 'fail'
+        $alone = & $files; $alone['exo-05-mdo-safeattachments'] = @($alone['exo-05-mdo-safeattachments'][0])
+        $gone = (& $script:Judge 'email' $alone)['EM-037']
+        $gone.status | Should -Be 'fail'
+        $gone.affected[0].name | Should -Be 'Built-in protection'
+        foreach ($property in 'Enable', 'Action', 'IsBuiltInProtection', 'QuarantineTag') {
+            $part = & $files; $part['exo-05-mdo-safeattachments'][0].Remove($property)
+            (& $script:Judge 'email' $part)['EM-037'].status | Should -Be 'notEvaluated' -Because "$property did not come back"
+        }
+        $blank = (& $script:Judge 'email' (& $files 'Block' $false @{} ''))['EM-037']
+        $blank.status | Should -Be 'notEvaluated' -Because 'a blank quarantine policy does not say who may release the message'
+        $offBlank = & $files 'Block' $false @{ Enable = $false; QuarantineTag = '' }
+        (& $script:Judge 'email' $offBlank)['EM-037'].status | Should -Be 'fail' -Because 'a policy that is off holds nothing, so its blank quarantine policy does not hide that it is off'
+        $offNull = & $files; $offNull['exo-05-mdo-safeattachments'][0].Enable = $false; $offNull['exo-05-mdo-safeattachments'][0].QuarantineTag = $null
+        (& $script:Judge 'email' $offNull)['EM-037'].status | Should -Be 'fail'
         $r = (& $script:Judge 'email' (& $files 'Allow' $true))['EM-037']
         $r.status | Should -Be 'fail'
         @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Attachments: an attachment it cannot clear: Allow', 'Safe Documents: people can leave Protected View for a file Safe Documents flagged')
         $none = (& $script:Judge 'email' @{ 'exo-05-mdo-safeattachments' = @(); 'exo-05-mdo-global' = @{ EnableSafeDocs = $false } })['EM-037']
         $none.status | Should -Be 'notEvaluated'
         $none.reason | Should -Match 'EM-005 comes first'
+    }
+
+    It 'EM-049 asks for every part of Teams protection, in every Safe Links policy (41114)' {
+        $make = { @{
+                'exo-05-mdo-global' = @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $true; AllowSafeDocsOpen = $false }
+                'exo-05-mdo-safelinks' = @(@{ Name = 'Staff'; IsBuiltInProtection = $false; EnableSafeLinksForTeams = $true }, @{ Name = 'Built-In Protection Policy'; IsBuiltInProtection = $true; EnableSafeLinksForTeams = $true })
+                'exo-05-teams-protection' = @(@{ Name = 'Teams Protection Policy'; ZapEnabled = $true }); 'exo-13-report-submission' = @(@{ ReportChatMessageEnabled = $true })
+            } }
+        $of = { param($Files) (& $script:Judge 'email' $Files)['EM-049'] }
+        (& $of (& $make)).status | Should -Be 'pass'
+        $cases = [ordered]@{
+            'Safe Attachments for SharePoint, OneDrive and Teams' = { param($f) $f['exo-05-mdo-global'].EnableATPForSPOTeamsODB = $false }
+            'Teams Protection Policy' = { param($f) $f['exo-05-teams-protection'][0].ZapEnabled = $false }
+            'Staff' = { param($f) $f['exo-05-mdo-safelinks'][0].EnableSafeLinksForTeams = $false }
+            'Built-In Protection Policy' = { param($f) $f['exo-05-mdo-safelinks'][1].EnableSafeLinksForTeams = $false }
+            'User reported settings' = { param($f) $f['exo-13-report-submission'][0].ReportChatMessageEnabled = $false }
+        }
+        foreach ($name in @($cases.get_Keys())) { $f = & $make; & $cases[$name] $f; $r = & $of $f; $r.status | Should -Be 'fail' -Because $name; @($r.affected.name) | Should -Be @($name) }
+        $missing = @(
+            { param($f) $f['exo-05-mdo-global'].Remove('EnableATPForSPOTeamsODB') }, { param($f) $f['exo-05-teams-protection'][0].Remove('ZapEnabled') }, { param($f) $f['exo-05-teams-protection'] = @() }
+            { param($f) $f['exo-05-teams-protection'] += @{ Name = 'Second'; ZapEnabled = $true } }, { param($f) $f['exo-05-mdo-safelinks'][1].Remove('EnableSafeLinksForTeams') }, { param($f) $f['exo-05-mdo-safelinks'][0].Remove('IsBuiltInProtection') }
+            { param($f) $f['exo-05-mdo-safelinks'] = @($f['exo-05-mdo-safelinks'][0]) }, { param($f) $f['exo-05-mdo-safelinks'] = @() }, { param($f) $f['exo-13-report-submission'] = @() }, { param($f) $f['exo-13-report-submission'][0].Remove('ReportChatMessageEnabled') }
+            { param($f) $f.Remove('exo-05-teams-protection') }, { param($f) $f.Remove('exo-13-report-submission') }, { param($f) $f.Remove('exo-05-mdo-global') }, { param($f) $f.Remove('exo-05-mdo-safelinks') }
+        )
+        foreach ($m in $missing) { $f = & $make; & $m $f; (& $of $f).status | Should -Be 'notEvaluated' -Because "$m" }
+        $f = & $make; $f['exo-05-teams-protection'][0].ZapEnabled = $false; $f['exo-13-report-submission'] = @()
+        (& $of $f).status | Should -Be 'fail' -Because 'a part that is off is a finding whatever else was not read'
     }
 
     It 'EM-038 fails on an enabled rule that skips Safe Attachments or Safe Links' {
@@ -612,8 +781,19 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
         $r = & $script:Policies { param($p) $p['p-005'].grantControls.builtInControls = @('compliantDevice', 'approvedApplication'); $p['p-002'].conditions.signInRiskLevels = @('high'); $p['p-002'].conditions.userRiskLevels = @('high') }
         $r['CA-019'].status | Should -Be 'fail'
         @($r['CA-019'].affected.id) | Should -Be @('p-005')
+        $r['CA-019'].affected[0].detail | Should -Match 'still enforced' -Because 'Microsoft keeps enforcing it while the policy is enabled (2026-05-29)'
         $r['CA-020'].status | Should -Be 'fail'
         @($r['CA-020'].affected.id) | Should -Be @('p-002')
+    }
+
+    It 'CA-019 says the policies with the retired grant are still enforced, and asks for nothing Microsoft no longer lets an admin do' {
+        $check = InModuleScope TenantKeep.Posture { @((Import-PostureCheckCatalog).checks | Where-Object { $_.id -eq 'CA-019' })[0] }
+        $check | Should -Not -BeNullOrEmpty
+        "$($check.narrative)" | Should -Match 'still enforced' -Because 'existing policies are enforced as long as they are enabled (Migrate approved client app, 2026-05-29)'
+        "$($check.narrative)" | Should -Not -Match 'no longer enforces'
+        $advice = "$($check.remediation)"
+        $advice | Should -Match 'new policy' -Because 'a policy with the grant can be turned off or deleted, and not edited'
+        $advice | Should -Not -Match 'tick both|Replace Require approved'
     }
 
     It 'CA-021 passes on a block for every platform but the named ones' {
@@ -623,8 +803,9 @@ Describe 'Conditional Access detail (catalog 2026.11.3)' {
     }
 
     It 'CA-022 wants both session controls on a policy for unmanaged devices' {
-        $unmanaged = { param($p, [bool] $Frequency) $p['p-002'].conditions.devices = @{ deviceFilter = @{ mode = 'include'; rule = 'device.isCompliant -ne True' } }; $p['p-002'].sessionControls = @{ persistentBrowser = @{ isEnabled = $true; mode = 'never' }; signInFrequency = @{ isEnabled = $Frequency; value = 8; type = 'hours' } } }
+        $unmanaged = { param($p, [bool] $Frequency, [string[]] $Places = @()) $p['p-002'].conditions.locations = @{ includeLocations = @('All'); excludeLocations = $Places }; $p['p-002'].conditions.devices = @{ deviceFilter = @{ mode = 'include'; rule = 'device.isCompliant -ne True' } }; $p['p-002'].sessionControls = @{ persistentBrowser = @{ isEnabled = $true; mode = 'never' }; signInFrequency = @{ isEnabled = $Frequency; value = 8; type = 'hours' } } }
         (& $script:Policies { param($p) & $unmanaged $p $true })['CA-022'].status | Should -Be 'pass'
+        (& $script:Policies { param($p) & $unmanaged $p $true @('AllTrusted') })['CA-022'].status | Should -Be 'fail' -Because 'no session ends in the trusted locations'
         (& $script:Policies { param($p) & $unmanaged $p $false })['CA-022'].status | Should -Be 'fail' -Because 'the session never persists but is never asked to sign in again either'
         (& $script:Policies $null)['CA-022'].status | Should -Be 'fail' -Because 'the sample''s only device filter is about ownership'
     }
@@ -1089,6 +1270,49 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $r.status | Should -Be 'fail'
         @($r.affected).name | Should -Be @('Vendor CRM')
         $r.reason | Should -Match 'SAML'
+    }
+
+    It 'ID-086 lists app registrations with an unsafe redirect address by kind, and has no answer where one does not say' {
+        $app = { param([string] $Name, [int] $Wild = 0, [int] $Http = 0, [int] $Short = 0) $a = & $script:App $Name; $a.WildcardRedirects = $Wild; $a.HttpRedirects = $Http; $a.ShortenerRedirects = $Short; $a }
+        (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $app 'Clean')) })['ID-086'].status | Should -Be 'pass'
+        $by = & $script:Judge 'identity' @{ '10-app-registrations' = @((& $app 'Clean'), (& $app 'A' 2), (& $app 'B' 0 1), (& $app 'C' 0 0 1), (& $script:App 'Unsaid')) }
+        $by['ID-086'].status | Should -Be 'fail'
+        @($by['ID-086'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('A: redirect addresses: 2 with a wildcard', 'B: redirect addresses: 1 over plain http', 'C: redirect addresses: 1 on a URL shortener')
+        $r = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $app 'Clean'), (& $script:App 'Unsaid')) })['ID-086']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'redirect addresses'
+    }
+
+    It 'counts an unsafe redirect address once, and leaves safe ones and the schemes of apps alone' {
+        InModuleScope TenantKeep.Posture {
+            $s = Get-PostureRedirectSummary -Uri @('https://app.contoso.example/cb', 'https://contoso.azurewebsites.net/.auth/login/aad/callback', 'http://localhost/cb', 'http://127.0.0.1:8400/', 'msauth.com.contoso.app://auth', 'https://notbit.ly.example/x', 'https://azurewebsites.net.contoso.example/', 'urn:ietf:wg:oauth:2.0:oob', 'https://t.company.example/', '')
+            "$($s.wildcard) $($s.http) $($s.shortener)" | Should -Be '0 0 0' -Because 'App Service documents its own address'
+            $s = Get-PostureRedirectSummary -Uri @('http://*.azurewebsites.net/', 'http://x.azurewebsites.net/', 'https://X.AzureWebsites.net/cb', 'https://x-staging.scm.azurewebsites.net./', 'https://tinyurl.com/x', 'http://10.0.0.4/cb')
+            "$($s.wildcard) $($s.http) $($s.shortener)" | Should -Be '1 2 1'
+        }
+    }
+
+    It 'GV-018 lists applications with single sign-on that ask for no assignment and provision nobody chosen' {
+        $users = @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+        $sso = { param([string] $Name, [string] $Mode = 'saml', [bool] $Required = $false, [string] $Owner = 'own') $a = & $script:Sp $Name $Owner 0 0 $Required; $a.PreferredSingleSignOnMode = $Mode; $a }
+        $job = { param([string] $Name, $Jobs, $Unscoped) $r = @{ Id = "sp-$Name"; AppId = "app-$Name"; DisplayName = $Name }; if ($null -ne $Jobs) { $r.Jobs = $Jobs }; if ($null -ne $Unscoped) { $r.UnscopedJobs = $Unscoped }; $r }
+        $run = { param($Sps, $Rows) $f = @{ '06-users-summary' = $users; '10-service-principals' = @($Sps) }; if ($null -ne $Rows) { $f['10-app-provisioning'] = @($Rows) }; (& $script:Judge 'governance' $f)['GV-018'] }
+        $off = & $sso 'Off'; $off.AccountEnabled = $false
+        $sound = @((& $sso 'Payroll' 'saml' $true), $off, (& $script:Sp 'No SSO'))
+        (& $run $sound @()).status | Should -Be 'pass'
+        (& $run $sound $null).status | Should -Be 'pass' -Because 'with no application to ask about, the provisioning says nothing'
+        (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 0))).status | Should -Be 'pass'
+        $r = & $run @((& $sso 'Wiki'), (& $sso 'Vault' 'password'), (& $sso 'Portal' 'oidc' $false 'microsoft'), (& $sso 'CRM')) @((& $job 'Wiki' 1 0), (& $job 'Vault' 0 0), (& $job 'Portal' 2 1), (& $job 'CRM' $null $null))
+        $r.status | Should -Be 'fail'
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: asks for no assignment; 1 provisioning job(s) without a scope', 'Vault: asks for no assignment and has no provisioning job')
+        # Never a fail, and never a pass, on what was not read.
+        (& $run @((& $sso 'Wiki')) $null).status | Should -Be 'notEvaluated'
+        (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 $null))).status | Should -Be 'notEvaluated'
+        (& $run @((& $sso 'Wiki')) @()).status | Should -Be 'notEvaluated'
+        foreach ($gone in 'PreferredSingleSignOnMode', 'AccountEnabled', 'AppRoleAssignmentRequired') {
+            $row = & $sso 'Wiki'; $row.Remove($gone)
+            (& $run @($row) @((& $job 'Wiki' 1 0))).status | Should -Be 'notEvaluated' -Because $gone
+        }
     }
 
     It 'GV-012 lists applications from other organisations that ask for no assignment, and leaves your own and Microsoft''s alone' {

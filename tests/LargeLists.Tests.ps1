@@ -26,7 +26,7 @@ BeforeAll {
     # The lists. Each has a row per user, device, group, mailbox, site, service principal or app (or per grant of an
     # app to a user, which is more), and each is written as its pages arrive, with a CSV beside the JSON.
     $script:LargeLists = @(
-        '05-auth-registration', '05-per-user-mfa', '06-users', '06-users-guests', '07-groups', '08-entra-devices', '08-bitlocker-keys-by-device',
+        '05-auth-registration', '05-per-user-mfa', '06-users', '06-users-guests', '06-guest-sponsors', '07-groups', '08-entra-devices', '08-bitlocker-keys-by-device',
         '09-intune-managed-devices', '09-autopilot-devices', '09-intune-apps', '10-app-registrations', '10-app-registration-owners', '10-app-signin-activity',
         '10-oauth2-delegated-grants', '10-service-principals', '11-risky-users', 'def-01-devices', 'def-02-av-state',
         'exo-09-mailboxes', 'exo-10-cas-mailboxes', 'exo-12-remote-powershell-users', 'spo-sites'

@@ -43,10 +43,11 @@ function Get-PostureOperationsFact {
     $present = [bool]$OrgProfile['present']
     $third = $(if ($OrgProfile.Contains('thirdParty') -and $OrgProfile['thirdParty']) { $OrgProfile['thirdParty'] } else { @{} })
     $ops = $(if ($OrgProfile.Contains('operations') -and $OrgProfile['operations']) { $OrgProfile['operations'] } else { @{} })
-    $siem = [string]$(if ($third.Contains('siem')) { $third['siem'] })
+    $siem = Get-PostureSiemAnswer -OrgProfile $OrgProfile
     $backup = [string]$(if ($third.Contains('backup')) { $third['backup'] })
-    $facts.siemVendor = $siem
-    $facts.siemInPlace = [bool]($siem -and $siem -ne 'none')
+    $facts.siemVendor = $siem.name
+    $facts.siemInPlace = $(switch ($siem.state) { 'none' { $false } 'unanswered' { $null } default { $true } })
+    if ($siem.state -eq 'unanswered') { $notEvaluated['OP-001'] = 'The profile does not say whether a SIEM is in place. Answer thirdParty.siem with the product''s name, or none (New-PostureProfile).' }
     $facts.backupDecision = $backup
     $facts.backupDecisionRecorded = [bool]($backup -and $backup -ne 'none')
     $tested = ConvertTo-PostureUtcDateTime $(if ($ops.Contains('breakGlassTestedUtc')) { $ops['breakGlassTestedUtc'] })
@@ -112,7 +113,10 @@ function Get-PostureOperationsFact {
     $history = & $load 'def-06-secure-score-history'
     if ($null -eq $history) { $notEvaluated['OP-009'] = 'def-06-secure-score-history.json was not collected (Invoke-PostureCollection -Collector Defender; needs SecurityEvents.Read.All).' }
     else {
-        $points = @(& $rows $history | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Date'); $max = [double](& $v $_ 'MaxScore'); if ($day -and $max -gt 0) { [ordered]@{ date = $day; pct = [Math]::Round(100.0 * [double](& $v $_ 'CurrentScore') / $max, 1) } } } | Sort-Object { $_.date })
+        # A day without its date, its score or a maximum above zero is not a score of zero: it is left out, and counted as unread.
+        $days = @(& $rows $history | ForEach-Object { [ordered]@{ date = (ConvertTo-PostureUtcDateTime (& $v $_ 'Date')); score = (Get-PostureNumber $_ 'CurrentScore'); max = (Get-PostureNumber $_ 'MaxScore') } })
+        $unread = @($days | Where-Object { $null -eq $_.date -or $null -eq $_.score -or $null -eq $_.max -or $_.max -le 0 })
+        $points = @($days | Where-Object { $_ -notin $unread } | ForEach-Object { [ordered]@{ date = $_.date; pct = [Math]::Round(100.0 * $_.score / $_.max, 1) } } | Sort-Object { $_.date })
         $facts.secureScoreHistoryDays = $points.Count
         if ($points.Count -lt 7) { $notEvaluated['OP-009'] = "Secure Score has $($points.Count) day(s) of history in this run; a week is needed to say whether it has fallen." }
         else {
@@ -121,6 +125,24 @@ function Get-PostureOperationsFact {
             $facts.secureScorePeakDate = $peak.date.ToString('yyyy-MM-dd')
             $facts.secureScoreDropPoints = [Math]::Round([Math]::Max(0, $peak.pct - $points[-1].pct), 1)
             $facts.secureScoreHistory = @($points | ForEach-Object { [ordered]@{ label = $_.date.ToString('yyyy-MM-dd'); value = $_.pct } })
+            # Today's score is the newest day's, which a day with no date could be, and an unread day before it could have been the best: a fall that is
+            # seen stands, and no fall seen is no answer.
+            if (@($unread | Where-Object { $null -eq $_.date }).Count -gt 0) {
+                $facts.secureScoreDropPoints = $null
+                $notEvaluated['OP-009'] = 'A day of the history does not say its date, so which day is the newest is not known.'
+            }
+            elseif (@($unread | Where-Object { $_.date -gt $points[-1].date }).Count -gt 0) {
+                $facts.secureScoreDropPoints = $null
+                $notEvaluated['OP-009'] = 'The newest day of the Secure Score history does not say its score or a maximum above zero, so where the score is now is not known.'
+            }
+            elseif ($unread.Count -gt 0 -and $facts.secureScoreDropPoints -le [double]$t.maxSecureScoreDropPoints) {
+                $notEvaluated['OP-009'] = "$($unread.Count) of the $($days.Count) days of Secure Score history $(if ($unread.Count -eq 1) { 'does' } else { 'do' }) not say the score or a maximum above zero, so the best day may not have been seen."
+                $facts.secureScoreDropPoints = $null
+            }
+            elseif ($unread.Count -gt 0) {
+                $dayGap = "$($days.Count - $unread.Count) of the $($days.Count) days of Secure Score history; the other $($unread.Count) $(if ($unread.Count -eq 1) { 'does' } else { 'do' }) not say the score or a maximum above zero"
+                $partial['OP-009'] = @{ note = "Judged on $dayGap, so the fall may be larger."; noAnswer = "No answer yet: no fall was seen on $dayGap, so the best day may not have been seen." }
+            }
         }
     }
 

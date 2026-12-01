@@ -1276,6 +1276,45 @@
       "attack": [
         "T1671"
       ]
+    },
+    {
+      "id": "CL-030",
+      "domain": "collaboration",
+      "title": "Nobody hands over control of a shared screen in Teams by default",
+      "severityDefault": "Low",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "teams-meeting-policy-global.json"
+      ],
+      "pass": "!facts.teamsParticipantControl",
+      "remediation": [
+        "In the Teams admin center, open Meetings, Meeting policies, and edit the Global policy.",
+        "Under Content sharing, turn off \"Participants can give or request control\".",
+        "Give the help desk and anyone else who works on a colleague's screen a policy of their own with it on."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People under the Global policy can no longer give a colleague control of their screen in a meeting, or be given it. They still share the screen."
+      },
+      "learn": "https://learn.microsoft.com/microsoftteams/meeting-who-present-request-control#participants-can-give-or-request-control",
+      "deepLink": "https://admin.teams.microsoft.com/policies/meetings",
+      "narrative": "Whoever holds control of a shared screen works on that computer as the person signed in to it. A stolen colleague's account asks for it in a meeting and is trusted. Microsoft's default lets everyone in the meeting give and take it; CL-023 asks that of people outside only. You do not need this where control is how teams work every day and the devices are managed: accept it there.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.14",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1037"
+        ]
+      }
     }
   ]
 }

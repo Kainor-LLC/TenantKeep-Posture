@@ -207,8 +207,8 @@ Describe 'Invoke-PostureCollection' {
             $by['GV-004'].status | Should -Be 'pass'
             $by['GV-005'].status | Should -Be 'fail' -Because 'the joiner workflow is disabled'
             $by['GV-009'].status | Should -Be 'pass' -Because 'under the scale threshold'
-            $by['GV-010'].status | Should -Be 'fail' -Because 'the listed enterprise app has no owners'
-            $by['GV-010'].affectedCount | Should -Be 1
+            $by['GV-010'].status | Should -Be 'fail' -Because 'one listed enterprise app has no owner and the other has one'
+            $by['GV-010'].affectedCount | Should -Be 2
         }
 
         It 'reads the subscriptions with their state, and when each application last signed in' {
@@ -271,8 +271,38 @@ Describe 'Invoke-PostureCollection' {
             $roles = @(& $script:Read '09-intune-role-assignments')
             @($roles | ForEach-Object { "$($_.DisplayName): $($_.RoleName), $($_.ScopeType), $($_.MemberGroups) member group(s), $($_.ScopeGroups) scope group(s)" }) | Should -Be @('Help desk: Help Desk Operator, allDevicesAndLicensedUsers, 2 member group(s), 0 scope group(s)', 'Mac team: Policy and Profile manager, resourceScope, 1 member group(s), 1 scope group(s)')
             @(& $script:Read '09-intune-scope-tags').Count | Should -Be 2
-            @(& $script:Read '09-intune-approval-policies')[0].PolicyType | Should -Be 'deviceWipe'
+            $approval = @(& $script:Read '09-intune-approval-policies')[0]
+            $approval.PolicyType | Should -Be 'deviceWipe'
+            $approval.ApproverGroupCount | Should -Be 1 -Because 'the approver groups come from a read of each policy, which the list can leave out'
+            $text = (Get-ChildItem -LiteralPath $script:R.Folder -Recurse -File | Where-Object { $_.Name -match '^09-intune-(approval-policies|config-profiles-settings-catalog)' } | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+            foreach ($group in 'FIXTURE-GROUP', 'g-approvers') { $text | Should -Not -Match $group }
             @($script:GraphAsked | Where-Object { $_ -match '/beta/deviceManagement/(roleAssignments|roleScopeTags|operationApprovalPolicies)' }).Count | Should -BeGreaterOrEqual 3
+        }
+
+        It 'writes whom each settings catalog policy reaches, and of an unassigned one the two settings judged and nothing else' {
+            $catalog = @(& $script:Read '09-intune-config-profiles-settings-catalog')
+            @($catalog | Where-Object Id -eq 'sc1')[0].Targets | Should -Be @('group', 'groupExcluded')
+            @($catalog | Where-Object Id -eq 'sc2')[0].Targets | Should -Be @('allDevices+filter')
+            @($catalog | Where-Object Id -eq 'sc3')[0].Targets | Should -Be @('unknown') -Because 'a target that does not say its kind is unknown'
+            $draft = @($catalog | Where-Object Id -eq 'sc4')[0]
+            $draft.PSObject.Properties.Name | Should -Contain 'Targets'
+            @($draft.Targets).Count | Should -Be 0
+            $rows = @(& $script:Read '09-intune-unassigned-policy-settings')
+            @($rows | ForEach-Object { "$($_.PolicyId) $($_.SettingDefinitionId) $($_.Secret)" }) | Should -Be @('sc4 device_vendor_msft_defender_configuration_disablelocaladminmerge False', 'sc4 device_vendor_msft_defender_configuration_devicecontrol_policygroups_{groupid}_secret True', 'sc4 device_vendor_msft_policy_config_storage_removablediskdenywriteaccess False')
+            $rows[0].Value | Should -Be 'device_vendor_msft_defender_configuration_disablelocaladminmerge_1'
+            @($rows | Select-Object -Skip 1 | Where-Object { $null -ne $_.Value }) | Should -BeNullOrEmpty -Because 'of an unassigned policy only Disable Local Admin Merge keeps its value'
+            Get-Content -Raw (Join-Path $script:R.Folder '09-intune-unassigned-policy-settings.csv') | Should -Not -Match 'FIXTURE-DRAFT'
+            $text = (Get-ChildItem -LiteralPath $script:R.Folder -Recurse -File | Where-Object { $_.Name -match '^09-intune-(unassigned-policy-settings|policy-settings|branding)' } | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }) -join "`n"
+            foreach ($private in 'FIXTURE-DRAFT-SECRET', 'FIXTURE-DRAFT-SCRIPT', 'FIXTURE-DRAFT-PLAIN', 'FIXTURE-PHONE') { $text | Should -Not -Match $private -Because "$private must not reach evidence" }
+            $access = @(& $script:Read '09-intune-app-protection-device-conditions')
+            @($access[0].PSObject.Properties.Name) | Should -Not -Contain 'PinRequired'
+            "$($access[0].DeviceComplianceRequired) $($access[0].AppActionIfDeviceComplianceRequired)" | Should -Be 'True wipe'
+            $access[1].RequiredAndroidSafetyNetDeviceAttestationType | Should -Be 'none'
+            $access[1].PSObject.Properties.Name | Should -Not -Contain 'AppActionIfAndroidSafetyNetDeviceAttestationFailed' -Because 'a setting Graph did not send is left out'
+            @($script:GraphAsked | Where-Object { $_ -match 'iosManagedAppProtections' -and $_ -match 'SafetyNet' }) | Should -BeNullOrEmpty -Because 'iOS has no such property, and asking for it is refused'
+            $brand = @(& $script:Read '09-intune-branding')
+            "$($brand[0].HasSupportPhone) $($brand[0].HasSupportEmail)" | Should -Be 'True False'
+            $brand[1].PSObject.Properties.Name | Should -Not -Contain 'HasSupportPhone'
         }
 
         It 'reads what Microsoft has open and the Message Center posts with a date still ahead, and counts the rest' {
@@ -326,7 +356,7 @@ Describe 'Invoke-PostureCollection' {
             @(& $script:Read 'def-06-secure-score-controls').Count | Should -Be 1 -Because 'deprecated profiles are left out'
             @(& $script:Read 'def-06-secure-score-controls')[0].State | Should -Be 'ThirdParty' -Because 'the latest state update wins'
             @(& $script:Read 'def-06-secure-score-controls')[0].Service | Should -Be 'AzureAD' -Because 'the report lists the open actions by Microsoft''s product'
-            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 34 -Exactly -Scope Context -ParameterFilter { $Uri -like '*runHuntingQuery' -and $Method -eq 'POST' -and ([string]$Body -match 'DeviceInfo|DeviceTvmInfoGathering') } -Because 'two device tables, each one count by shard and then sixteen shards'
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 35 -Exactly -Scope Context -ParameterFilter { $Uri -like '*runHuntingQuery' -and $Method -eq 'POST' -and ([string]$Body -match 'DeviceInfo|DeviceTvmInfoGathering') } -Because 'two device tables, each one count by shard and then sixteen shards, and one count of the devices by kind'
         }
 
         It 'records the verified domains with their authentication type' {
@@ -391,6 +421,11 @@ Describe 'Invoke-PostureCollection' {
             $ga.ActivationAlertOtherRecipients | Should -Be 0
             $sec = $pim | Where-Object Role -eq 'Security Administrator'
             $sec.ActivationAlertToAdmins | Should -BeNullOrEmpty -Because 'a rule Graph did not return is unknown, not off'
+            "$($ga.ActivationNoticeToRequestor)/$($ga.ActivationNoticeOtherRecipients)" | Should -Be 'False/1'
+            "$($ga.ActivationNoticeToApprovers)/$($ga.ActivationApproverOtherRecipients)" | Should -Be '/0' -Because 'the rule does not say whether the default recipients get it'
+            $ga.EligibleNoticeToAssignee | Should -BeNullOrEmpty -Because 'a rule Graph did not return is unknown'
+            $ga.ApproverCount | Should -Be 2 -Because 'the approvers named in the approval''s stages, counted'
+            $sec.ApproverCount | Should -BeNullOrEmpty -Because 'the approval rule did not come back'
             Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '04-pim-role-policies.json') | Should -Not -Match 'soc@'
         }
 
@@ -430,8 +465,24 @@ Describe 'Invoke-PostureCollection' {
             $by['ap2'].RequestsAllowed | Should -BeFalse
             $by['ap2'].PSObject.Properties.Name | Should -Contain 'ExpirationType'
             "$($by['ap3'].ReviewEnabled) $($by['ap3'].ReviewRecurrence)" | Should -Be 'True absoluteMonthly'
-            foreach ($column in 'RequestsAllowed', 'ExpirationType', 'ReviewEnabled', 'ReviewRecurrence') { $by['ap4'].PSObject.Properties[$column] | Should -BeNullOrEmpty -Because "a part Microsoft did not send is left out ($column)" }
+            "$($by['ap1'].AddRequestsAllowed) $($by['ap1'].AddApprovalRequired) $($by['ap1'].Automatic)" | Should -Be 'True True True'
+            "$($by['ap2'].AddRequestsAllowed) $($by['ap2'].AddApprovalRequired) $($by['ap2'].Automatic)" | Should -Be 'False False False' -Because 'null approval settings are no approval, and Microsoft sends no automatic settings for a policy people ask through'
+            foreach ($column in 'AddRequestsAllowed', 'AddApprovalRequired', 'RequestsAllowed', 'ExpirationType', 'ReviewEnabled', 'ReviewRecurrence') { $by['ap4'].PSObject.Properties[$column] | Should -BeNullOrEmpty -Because "a part Microsoft did not send is left out ($column)" }
             Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder 'gov-02-assignment-policies.json') | Should -Not -Match 'secret-user'
+        }
+
+        It 'counts the sponsors of each guest, never who they are, and leaves the count out when Graph sent none' {
+            $rows = @(& $script:Read '06-guest-sponsors')
+            @($rows | ForEach-Object { $_.Id }) | Should -Be @('g1', 'g2', 'g3')
+            @($rows[0, 1] | ForEach-Object { $_.SponsorCount }) | Should -Be @(1, 0)
+            $rows[2].PSObject.Properties['SponsorCount'] | Should -BeNullOrEmpty -Because 'a guest sent without sponsors does not say'
+            Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '06-guest-sponsors.json') | Should -Not -Match 'secret-sponsor'
+        }
+
+        It 'reads the applications Entra ID Protection flags' {
+            $rows = @(& $script:Read '11-risky-workload-identities')
+            "$($rows[0].DisplayName) $($rows[0].IsEnabled) $($rows[0].RiskLevel) $($rows[0].RiskState)" | Should -Be 'Old App True medium atRisk'
+            foreach ($column in 'IsEnabled', 'RiskState', 'RiskLastUpdatedDateTime') { $rows[1].PSObject.Properties[$column] | Should -BeNullOrEmpty }
         }
 
         It 'reads per-user MFA state through batched requests and summarises it' {
@@ -645,7 +696,14 @@ Describe 'Invoke-PostureCollection' {
             # credential on the service principal. A SAML application's token signing set is not.
             "$($sps[0].Secrets) $($sps[0].Certs) $($sps[0].SigningCredentials)" | Should -Be '0 1 0'
             $saml = @($sps | Where-Object { $_.DisplayName -eq 'Payroll SAML' })[0]
-            "$($saml.Secrets) $($saml.Certs) $($saml.SigningCredentials)" | Should -Be '0 0 3' -Because 'the Sign key, its Verify key and the password of the key belong to the token signing certificate'
+            "$($saml.Secrets) $($saml.Certs) $($saml.SigningCredentials)" | Should -Be '0 0 4' -Because 'the Sign key, its Verify key and the password of the key belong to the token signing certificate, and nobody signs in with the key tokens are encrypted for'
+            $provisioning = @(& $script:Read '10-app-provisioning')
+            "$($provisioning.Count) $($provisioning[0].Id) $($provisioning[0].Jobs) $($provisioning[0].UnscopedJobs)" | Should -Be '1 sp2 2 1' -Because 'only the application with single sign-on and no assignment is asked about'
+            Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '10-app-provisioning.json') | Should -Not -Match 'MAPPING-NOT-SAVED|templateId|job\.1'
+            $registered = @{}; foreach ($x in @(& $script:Read '10-app-registrations')) { $registered[[string]$x.AppId] = $x }
+            "$($registered['app-2'].WildcardRedirects) $($registered['app-2'].HttpRedirects) $($registered['app-2'].ShortenerRedirects)" | Should -Be '1 1 1' -Because 'the App Service address is none of them'
+            $registered['app-1'].PSObject.Properties['WildcardRedirects'] | Should -BeNullOrEmpty -Because 'Graph sent no redirect addresses for it'
+            Get-Content -Raw -LiteralPath (Join-Path $script:R.Folder '10-app-registrations.json') | Should -Not -Match 'portal\.azurewebsites|bit\.ly'
             (& $script:Read '10-graph-app-permissions')[0].Permission | Should -Be 'Directory.Read.All'
             $other = @(& $script:Read '10-exchange-sharepoint-app-permissions')
             "$($other.Count) $($other[0].Resource) $($other[0].Permission)" | Should -Be '1 Office 365 Exchange Online full_access_as_app' -Because 'a default access assignment grants nothing, and a tenant without SharePoint has nothing to read'
@@ -680,7 +738,7 @@ Describe 'Invoke-PostureCollection' {
 
         It 'feeds the CA and devices checks from the same folder' {
             $r = Invoke-PostureChecks -Evidence $script:R.Folder -Domain ca, devices -PassThru
-            $r.results.Count | Should -Be 87
+            $r.results.Count | Should -Be 88
             $d = @{}; foreach ($x in $r.results) { $d[$x.id] = $x }
             $d['DEV-005'].status | Should -Be 'fail' -Because 'OLD-PC has no BitLocker key'
             $d['DEV-007'].status | Should -Be 'fail' -Because 'OLD-PC is Windows 10'
@@ -765,6 +823,19 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'the provisioning of an application refused' {
+        It 'fails its step, keeps what was read, and GV-018 never passes on the rest (<Mode>)' -ForEach @(@{ Mode = 'denied'; Jobs = $null }, @{ Mode = 'noSchema'; Jobs = 2 }) {
+            $env:TKP_TEST_PROVISIONING = $Mode
+            try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root "provisioning-$Mode") -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue 6>$null }
+            finally { Remove-Item Env:TKP_TEST_PROVISIONING -ErrorAction SilentlyContinue }
+            @(Get-Content -LiteralPath (Join-Path $r.Folder 'errors.txt') | Where-Object { $_ -match '^Application provisioning :: ' }).Count | Should -Be 1
+            $row = @(Get-Content -Raw (Join-Path $r.Folder '10-app-provisioning.json') | ConvertFrom-Json)[0]
+            $row.PSObject.Properties['UnscopedJobs'] | Should -BeNullOrEmpty
+            $(if ($row.PSObject.Properties['Jobs']) { $row.Jobs }) | Should -Be $Jobs
+            @((Invoke-PostureChecks -Evidence $r.Folder -Domain governance -PassThru).results | Where-Object id -eq 'GV-018')[0].status | Should -Be 'notEvaluated'
+        }
+    }
+
     Context 'an Application Proxy application refused' {
         It 'fails its step, keeps what was read, and ID-077 does not pass on the rest' {
             $env:TKP_TEST_APPPROXY = 'denied'
@@ -787,7 +858,7 @@ Describe 'Invoke-PostureCollection' {
         }
 
         BeforeEach {
-            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } {
                 $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
                 $guest = { param([string] $Id, $Activity, [int] $Made = 400) $g = @{ id = $Id; userPrincipalName = "$Id#EXT#@contoso.example"; accountEnabled = $true; userType = 'Guest'; createdDateTime = (& $ago $Made) }; if ($Activity) { $g.signInActivity = $Activity }; $g }
                 $member = { param([string] $Id, $Activity, [int] $Made = 400, [bool] $On = $true) $m = @{ id = $Id; userPrincipalName = "$Id@contoso.example"; accountEnabled = $On; userType = 'Member'; createdDateTime = (& $ago $Made) }; if ($Activity) { $m.signInActivity = $Activity }; $m }
@@ -834,7 +905,7 @@ Describe 'Invoke-PostureCollection' {
         }
 
         It 'takes an attempt for use where no success is on record for anyone, as the list cannot tell them apart' {
-            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } {
                 $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
                 @{ value = @(
                         @{ id = 'm1'; userPrincipalName = 'm1@contoso.example'; accountEnabled = $true; userType = 'Member'; createdDateTime = (& $ago 400); signInActivity = @{ lastSignInDateTime = (& $ago 2) } }
@@ -846,7 +917,7 @@ Describe 'Invoke-PostureCollection' {
         }
 
         It 'cannot tell a member with attempts alone that does not say when it was made' {
-            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } {
                 $ago = { param([int] $Days) [datetime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-ddTHH:mm:ssZ') }
                 @{ value = @(
                         @{ id = 'm1'; userPrincipalName = 'm1@contoso.example'; accountEnabled = $true; userType = 'Member'; createdDateTime = (& $ago 400); signInActivity = @{ lastSuccessfulSignInDateTime = (& $ago 2) } }
@@ -871,12 +942,12 @@ Describe 'Invoke-PostureCollection' {
             $folder = (& $script:GuestRun 'last-success-old').Folder
             $journal = Join-Path $folder 'journal.jsonl'
             $null = & $script:GuestRun 'last-success-old'
-            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -match '/v1\.0/users\?' } -Because 'the second collection keeps the list'
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } -Because 'the second collection keeps the list'
             $lines = @(Get-Content -LiteralPath $journal)
             @($lines | Where-Object { $_ -match ', last success' }).Count | Should -BeGreaterThan 0
             Set-Content -LiteralPath $journal -Value @($lines | ForEach-Object { $_.Replace(', last success', '') })
             $null = & $script:GuestRun 'last-success-old'
-            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 2 -Exactly -Scope It -ParameterFilter { $Uri -match '/v1\.0/users\?' } -Because 'the list under the older key has no last success'
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 2 -Exactly -Scope It -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } -Because 'the list under the older key has no last success'
         }
     }
 
@@ -989,6 +1060,27 @@ Describe 'Invoke-PostureCollection' {
                 $dev040.status | Should -Be 'notEvaluated' -Because $dev040.reason
             }
             finally { Remove-Item Env:TKP_TEST_ADE -ErrorAction SilentlyContinue }
+        }
+    }
+
+    Context 'an unassigned policy, an approval policy or the attestation properties refused' {
+        It 'writes what was read, fails the step, and leaves the checks with no answer' {
+            $env:TKP_TEST_DRAFT = 'refused'; $env:TKP_TEST_APPROVAL = 'refused'; $env:TKP_TEST_CONDITIONS = 'refused'
+            try {
+                $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'reach-refused') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+                @(Get-Content -Raw (Join-Path $r.Folder '09-intune-unassigned-policy-settings.json') | ConvertFrom-Json).Count | Should -Be 0
+                @(Get-Content -Raw (Join-Path $r.Folder '09-intune-approval-policies.json') | ConvertFrom-Json)[0].PSObject.Properties.Name | Should -Not -Contain 'ApproverGroupCount' -Because 'a policy that could not be read is not one with no approver'
+                @(Get-Content -Raw (Join-Path $r.Folder '09-intune-app-protection-access.json') | ConvertFrom-Json).Count | Should -Be 2 -Because 'what EP-039 and EP-040 read is asked for apart'
+                Join-Path $r.Folder '09-intune-app-protection-device-conditions.json' | Should -Not -Exist
+                $said = Get-Content -LiteralPath (Join-Path $r.Folder 'errors.txt')
+                foreach ($step in 'Unassigned settings catalog policies', 'Multi-admin approval', 'App protection device conditions') { @($said | Where-Object { $_ -match $step }).Count | Should -Be 1 -Because $step }
+                $pf = Join-Path $script:Root 'reach-refused-profile.json'
+                @{ version = 1; identityModel = 'cloud-only'; platforms = @('windows', 'iOS'); licenses = @('Intune', 'P1') } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $pf
+                $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain devices, endpoint -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }
+                foreach ($id in 'DEV-025', 'EP-048', 'EP-049', 'EP-051') { $by[$id].status | Should -Be 'notEvaluated' -Because "$id ($($by[$id].reason))" }
+                foreach ($id in 'EP-039', 'EP-040') { $by[$id].status | Should -Be 'pass' -Because "$id ($($by[$id].reason))" }
+            }
+            finally { Remove-Item Env:TKP_TEST_DRAFT, Env:TKP_TEST_APPROVAL, Env:TKP_TEST_CONDITIONS -ErrorAction SilentlyContinue }
         }
     }
 
@@ -1107,8 +1199,8 @@ Describe 'Invoke-PostureCollection' {
             # from a row after the one without owners.
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain identity -PassThru
             $id071 = @($run.results | Where-Object id -eq 'ID-071')[0]
-            $id071.status | Should -Be 'fail'
-            ($id071 | ConvertTo-Json -Depth 6) | Should -Match '2 owner\(s\); holds'
+            $id071.status | Should -Be 'fail' -Because ([string]$id071.reason)
+            ($id071 | ConvertTo-Json -Depth 6) | Should -Match 'owner\(s\) without its role; holds'
         }
     }
 
@@ -1243,7 +1335,7 @@ Describe 'Invoke-PostureCollection' {
             # Fifteen users, one to a page; signInActivity is refused, as in the rest of this file, so the read is the
             # one without it. The page in failAt answers that the sign-in has ended.
             $script:UsersPaged = @{ failAt = 0; asked = [System.Collections.Generic.List[string]]::new() }
-            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?' } {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/users\?\$(select|top)' } {
                 $script:UsersPaged.asked.Add([string]$Uri)
                 if ($Uri -match 'signInActivity') { throw 'Authorization_RequestDenied: Insufficient privileges' }
                 $n = $(if ($Uri -match 'skiptoken=u(\d+)') { [int]$Matches[1] } else { 1 })

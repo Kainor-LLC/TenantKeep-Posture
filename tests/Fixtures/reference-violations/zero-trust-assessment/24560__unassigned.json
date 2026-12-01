@@ -1,0 +1,16 @@
+{
+  "item": "24560",
+  "breaks": "The LAPS policy that manages the account is assigned to nobody.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-config-profiles-settings-catalog.json",
+      "path": [
+        {
+          "Id": "sc-laps"
+        },
+        "Assignments"
+      ],
+      "set": 0
+    }
+  ]
+}
