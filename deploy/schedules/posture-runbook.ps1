@@ -147,7 +147,7 @@ try {
     $skipped = [ordered]@{}
     # Purview: ExchangeOnlineManagement has no managed identity sign-in for Connect-IPPSSession, so the customer's setup
     # script (New-PosturePurviewApp.ps1) registers a certificate app with the certificate in the customer's Key Vault. The
-    # identity reads it here, in memory, never to disk (the CLAUDE.md carve-out). Without the variables, Purview is skipped.
+    # identity reads it here, in memory, never to disk (the carve-out in docs/conventions.md). Without the variables, Purview is skipped.
     $purviewOpen = $false
     if ($purviewAppId -and $purviewCert) {
         try {

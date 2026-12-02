@@ -147,7 +147,7 @@ function Invoke-PostureGraphRequest {
     .PARAMETER Body
         Request body for POST, as a hashtable.
     .PARAMETER ApiVersion
-        v1.0 or beta. Mandatory: every call pins its version (CLAUDE.md) and the set used is recorded in metadata.json.
+        v1.0 or beta. Mandatory: every call pins its version (docs/conventions.md) and the set used is recorded in metadata.json.
     .PARAMETER Single
         Return the single object as-is instead of unwrapping 'value'.
     .PARAMETER OnPage

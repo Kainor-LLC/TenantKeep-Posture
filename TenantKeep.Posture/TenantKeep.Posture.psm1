@@ -4,7 +4,7 @@ Set-StrictMode -Version Latest
 
 $script:ModuleRoot    = $PSScriptRoot
 $script:ModuleVersion = (Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'TenantKeep.Posture.psd1')).ModuleVersion
-# Graph API versions used by the current run, recorded into metadata.json (CLAUDE.md: pin every API version).
+# Graph API versions used by the current run, recorded into metadata.json (docs/conventions.md: pin every API version).
 $script:GraphApiVersionsUsed = [System.Collections.Generic.HashSet[string]]::new()
 # The run's sign-in (Connect-PostureSession): refresh tokens and per-resource access tokens, in memory only.
 $script:PostureSession = $null

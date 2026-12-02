@@ -287,7 +287,7 @@ work landed on main.
   the browser, the executive view; diagnostics take names out by pattern and are to be read before sending.
   `baselines/README.md` counts 84 checks mapped to CISA SCuBA. The run preview counts the user list at 500 users a
   page, the size Graph returns with sign-in activity, so a large tenant's estimate is about a quarter of what it said.
-  A test now holds CLAUDE.md's layout, the footprint's role list and the SCuBA count to the repository.
+  A test now holds the layout in the conventions, the footprint's role list and the SCuBA count to the repository.
 - The licence advisor follows Microsoft's pages of 2026-11-28 on five of the six points a review found (2026-11-28);
   the sixth, which licences Copilot brings SharePoint Advanced Management on, is open (verify): two of Microsoft's
   pages disagree on Business Premium, and until that is settled any Copilot licence still counts. The Defender Suite and

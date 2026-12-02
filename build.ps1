@@ -37,7 +37,7 @@
   ./build.ps1 -Task Package -CertificateThumbprint ABC123...
   # Windows cert store, or TENANTKEEP_SIGNING_THUMBPRINT
 .NOTES
-  checks/ and baselines/ are staged into the module at Build time once they exist (CLAUDE.md layout keeps them at the root). (verify) PowerShell Gallery layout for sibling data folders.
+  checks/ and baselines/ are staged into the module at Build time once they exist (the layout in docs/conventions.md keeps them at the root). (verify) PowerShell Gallery layout for sibling data folders.
 #>
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Build script output is for the console, not the pipeline.')]
@@ -695,7 +695,7 @@ function Invoke-Demo {
 }
 
 function Invoke-Catalog {
-    # The public catalog page for the website (CLAUDE.md, Licensing): ids, titles, the narrative and the licence required.
+    # The public catalog page for the website (docs/conventions.md, Licensing): ids, titles, the narrative and the licence required.
     # No pass logic, no remediation, no framework mappings: those are the product.
     Write-Task 'Catalog'
     $target = $(if ($CatalogPath) { $CatalogPath } else { $OutRoot })

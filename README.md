@@ -64,5 +64,5 @@ git config core.hooksPath .githooks            # once per clone: secret and comp
 ./build.ps1 -Task Package -CertificatePath ./signing.pfx   # release zip; fails without a code-signing cert
 ```
 
-Conventions for maintainers are in [CLAUDE.md](CLAUDE.md). Issues are welcome; pull requests are not accepted yet
+Conventions for maintainers are in [docs/conventions.md](docs/conventions.md). Issues are welcome; pull requests are not accepted yet
 ([CONTRIBUTING.md](CONTRIBUTING.md)). Security problems go to [SECURITY.md](SECURITY.md).

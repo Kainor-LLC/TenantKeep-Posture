@@ -8,7 +8,7 @@
 .DESCRIPTION
     Why this exists: ExchangeOnlineManagement signs in to Purview (Connect-IPPSSession) app-only with a certificate
     only; there is no managed identity option. This is the one carve-out from "delegated or managed identity only"
-    (CLAUDE.md, docs/architecture.md). The certificate is generated inside the Key Vault the deployment created, its
+    (docs/conventions.md, docs/architecture.md). The certificate is generated inside the Key Vault the deployment created, its
     public half goes on the app registration, and the Automation identity (Key Vault Secrets User) reads it at run
     time. It is never written to disk here, never in code or config, and the customer can revoke it by deleting the
     certificate or the app.

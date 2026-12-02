@@ -1,5 +1,6 @@
-# local notes with tenant and account details (CLAUDE.md: never commit)
+# local notes, never commit: tenant and account details, and the maintainer's working notes
 CLAUDE.local.md
+CLAUDE.md
 
 # build output
 out/
@@ -45,3 +46,4 @@ docs/*
 !docs/scheduling.md
 !docs/profile.md
 !docs/security-review.md
+!docs/conventions.md

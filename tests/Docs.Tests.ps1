@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
-# Statements in the docs that the repository can check for itself: the paths CLAUDE.md's layout names, the roles the
+# Statements in the docs that the repository can check for itself: the paths the layout in docs/conventions.md names, the roles the
 # scheduled run's identity is granted as docs/footprint.md lists them, and the number of checks baselines/README.md
 # says are mapped to CISA SCuBA. Each was found out of date once (the second pre-release review, D2); these keep the
 # words and the files from drifting apart again.
@@ -9,16 +9,16 @@
 BeforeAll {
     $script:Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
-    # The Layout block of CLAUDE.md: the first fenced block after the "## Layout" heading, one entry a line, the
+    # The Layout block of docs/conventions.md: the first fenced block after the "## Layout" heading, one entry a line, the
     # entry's own path first and what it holds after it.
     $script:LayoutEntries = {
         param([string] $Text)
         $lines = $Text -split '\r?\n'
         $start = [array]::IndexOf($lines, '## Layout')
-        if ($start -lt 0) { throw 'CLAUDE.md has no "## Layout" heading.' }
+        if ($start -lt 0) { throw 'docs/conventions.md has no "## Layout" heading.' }
         $open = -1
         for ($i = $start + 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^```') { $open = $i; break } }
-        if ($open -lt 0) { throw 'The Layout section of CLAUDE.md has no fenced block.' }
+        if ($open -lt 0) { throw 'The Layout section of docs/conventions.md has no fenced block.' }
         $entries = [System.Collections.Generic.List[object]]::new()
         for ($i = $open + 1; $i -lt $lines.Count -and $lines[$i] -notmatch '^```'; $i++) {
             if (-not $lines[$i].Trim()) { continue }
@@ -78,9 +78,9 @@ BeforeAll {
     }
 }
 
-Describe 'The layout in CLAUDE.md' {
+Describe 'The layout in docs/conventions.md' {
     It 'reads the layout block and finds names in it, so the test below has something to check' {
-        $entries = @(& $script:LayoutEntries (Get-Content -Raw -LiteralPath (Join-Path $script:Repo 'CLAUDE.md')))
+        $entries = @(& $script:LayoutEntries (Get-Content -Raw -LiteralPath (Join-Path $script:Repo 'docs' 'conventions.md')))
         $entries.Count | Should -BeGreaterThan 10
         $entries.Top | Should -Contain 'collectors/'
         $named = @($entries | ForEach-Object { & $script:NamedPaths $_.Text })
@@ -89,7 +89,7 @@ Describe 'The layout in CLAUDE.md' {
     }
 
     It 'names only paths that exist' {
-        $missing = foreach ($entry in @(& $script:LayoutEntries (Get-Content -Raw -LiteralPath (Join-Path $script:Repo 'CLAUDE.md')))) {
+        $missing = foreach ($entry in @(& $script:LayoutEntries (Get-Content -Raw -LiteralPath (Join-Path $script:Repo 'docs' 'conventions.md')))) {
             if (-not (Test-Path -LiteralPath (Join-Path $script:Repo $entry.Top.TrimEnd('/')))) { "$($entry.Top) (the entry itself)" }
             foreach ($named in @(& $script:NamedPaths $entry.Text)) {
                 if (-not (& $script:PathExists $entry.Top $named)) { "$named (in the $($entry.Top) entry)" }
@@ -103,6 +103,43 @@ Describe 'The layout in CLAUDE.md' {
         $old = 'Get-EntraBaseline, Get-ExchangePurviewBaseline, Get-SpoTeamsBaseline, Get-DefenderBaseline, Get-AzureBaseline, windows/Get-ADBaseline, windows/Get-SpoBaseline (the SharePoint admin read on Microsoft''s own shell, no third-party app). Export-PostureCollector writes one out.'
         $missing = @(& $script:NamedPaths $old | Where-Object { -not (& $script:PathExists 'collectors/' $_) })
         $missing | Should -Be @('Get-EntraBaseline', 'Get-ExchangePurviewBaseline', 'Get-SpoTeamsBaseline', 'Get-DefenderBaseline', 'Get-AzureBaseline')
+    }
+}
+
+Describe 'Where the repository sends a reader for its conventions' {
+    BeforeAll {
+        # The maintainer's local notes file at the root is gitignored and never committed, so no committed file may
+        # send a reader to it: the conventions are in docs/conventions.md. The name is built here so this file does
+        # not hold it. Files looked in: everything a clone holds, which is the repository less Git's folder, the
+        # build output, the local .claude folder, the gitignored notes themselves, and the planning docs (docs/
+        # other than the names .gitignore lets through).
+        $script:LocalNotes = 'CLAUDE' + '.md'
+        $script:Ignore = Get-Content -LiteralPath (Join-Path $script:Repo '.gitignore')
+        $tracked = @($script:Ignore | Where-Object { $_ -match '^!docs/(.+)$' } | ForEach-Object { $_.Substring(6) })
+        $script:Published = @(
+            Get-ChildItem -LiteralPath $script:Repo -Recurse -File -Force |
+                Where-Object { $_.FullName -notmatch '[\\/](out|\.git|\.claude)[\\/]' } |
+                Where-Object { $_.Name -notin $script:LocalNotes, 'CLAUDE.local.md', '.gitignore' } |
+                Where-Object {
+                    $rel = [System.IO.Path]::GetRelativePath($script:Repo, $_.FullName) -replace '\\', '/'
+                    -not ($rel -like 'docs/*') -or ($rel -match '^docs/([^/]+)$' -and $Matches[1] -in $tracked)
+                }
+        )
+    }
+
+    It 'publishes docs/conventions.md and keeps the local notes out of every commit' {
+        Join-Path $script:Repo 'docs' 'conventions.md' | Should -Exist
+        $script:Ignore | Should -Contain '!docs/conventions.md'
+        $script:Ignore | Should -Contain $script:LocalNotes
+        $script:Published.Count | Should -BeGreaterThan 100
+        @($script:Published | Where-Object { $_.Name -eq 'conventions.md' }).Count | Should -Be 1
+    }
+
+    It 'points no published file at the local notes' {
+        $pattern = '(?<![\w.])' + [regex]::Escape($script:LocalNotes)
+        $pointing = @($script:Published | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName -ErrorAction SilentlyContinue) -cmatch $pattern } |
+                ForEach-Object { [System.IO.Path]::GetRelativePath($script:Repo, $_.FullName) })
+        $pointing | Should -BeNullOrEmpty -Because 'the file is not in the repository, so a pointer to it sends the reader nowhere'
     }
 }
 

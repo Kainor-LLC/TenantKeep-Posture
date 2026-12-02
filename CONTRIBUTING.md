@@ -18,7 +18,7 @@ in the changelog and reference the issue.
 
 ## Working on the code
 
-The conventions a maintainer follows are in [CLAUDE.md](CLAUDE.md): read-only against the tenant, delegated or
+The conventions a maintainer follows are in [docs/conventions.md](docs/conventions.md): read-only against the tenant, delegated or
 managed identity only, every API version pinned, checks as data. Locally:
 
 ```powershell

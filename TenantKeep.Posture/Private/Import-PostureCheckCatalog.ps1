@@ -4,7 +4,7 @@ function Import-PostureCheckCatalog {
     .SYNOPSIS
         Loads and validates the check catalog: every checks/*.json plus optional custom check folders.
     .DESCRIPTION
-        Each file holds { "domain": "ca", "checks": [ ... ] }. Every check must carry the fields CLAUDE.md lists;
+        Each file holds { "domain": "ca", "checks": [ ... ] }. Every check must carry the fields docs/conventions.md lists;
         a bad check fails the load with the file, id and missing field named, so a broken catalog never ships.
         catalog.json in the folder gives the catalog version, chains.json the control chains
         (Import-PostureControlChain), facts.json the plain labels for facts and thresholds (returned as labels) and

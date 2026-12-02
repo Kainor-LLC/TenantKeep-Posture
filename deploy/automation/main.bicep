@@ -244,7 +244,7 @@ resource schedule 'Microsoft.Automation/automationAccounts/schedules@2023-11-01'
   }
 }
 
-// Purview has no managed identity sign-in (CLAUDE.md carve-out, decided 2026-10-15): the customer's setup script
+// Purview has no managed identity sign-in (the carve-out in docs/conventions.md, decided 2026-10-15): the customer's setup script
 // (deploy/setup/New-PosturePurviewApp.ps1) puts a certificate in this vault and registers the app; the identity reads
 // the certificate at run time. The vault is the customer's; nothing in it is ever in code, config or the repo.
 resource purviewVault 'Microsoft.KeyVault/vaults@2023-07-01' = if (includePosture) {

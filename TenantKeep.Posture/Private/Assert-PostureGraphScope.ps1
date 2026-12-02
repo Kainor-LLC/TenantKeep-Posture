@@ -4,7 +4,7 @@ function Assert-PostureGraphScope {
     .SYNOPSIS
         Throws unless there is a Graph session that carries every required scope.
     .DESCRIPTION
-        Cmdlets never connect on their own (CLAUDE.md). This check runs before any Graph call so a half-scoped session
+        Cmdlets never connect on their own (docs/conventions.md). This check runs before any Graph call so a half-scoped session
         fails up front instead of partway through a run. App-only sessions expose role names in the same Scopes list.
     #>
     [CmdletBinding()]

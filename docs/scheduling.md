@@ -155,7 +155,7 @@ Learned on the first Kainor runs (2026-10-15), all baked into the runbook:
   app with its public half, consents Exchange.ManageAsApp, assigns Global Reader and sets two Automation variables
   (the app id and the certificate's vault URL). The runbook reads the certificate in memory at run time. Without the
   step, Purview reads as not collected and the report says so. This is the one carve-out from "delegated or managed
-  identity only" (CLAUDE.md), and the credential is the customer's, in the customer's vault.
+  identity only" (docs/conventions.md), and the credential is the customer's, in the customer's vault.
 
   ```powershell
   ./deploy/setup/New-PosturePurviewApp.ps1 -ResourceGroup rg-tenantkeep-dev -AutomationAccount aa-tenantkeep-dev -VaultName <purviewVaultName output>
