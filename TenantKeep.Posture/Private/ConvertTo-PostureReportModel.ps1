@@ -451,7 +451,7 @@ function ConvertTo-PostureReportModel {
         $licenseAdvice = Get-PostureLicenseAdvice -Owned $ownedFeatures -Goal $goalIds -Seats $seatCount -UsersByPlan $byPlan -LicensedUsers $licensedUsers -ThirdParty $thirdPartyMap -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ }) -Price $LicensePrice -Record $choice
         # What the page needs to run the same advisor again when goals or vendors change (templates/licensing.js).
         $licenseAdvice.page = Get-PostureLicensePageData -Owned $ownedFeatures -ThirdParty $thirdPartyMap -Seats $seatCount -Goal $goalIds -OwnedSku @($skus | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'skuPartNumber') } | Where-Object { $_ }) -Record $choice
-        $licenseAdvice.notEvaluated = @($results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -match '^Requires (.+)\.$' } | Group-Object { [string]$_.reason } | Sort-Object Name | ForEach-Object { [ordered]@{ needs = ($_.Name -replace '^Requires |\.$', ''); checks = @($_.Group | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title } }) } })
+        $licenseAdvice.notEvaluated = @($results | Where-Object { $_.status -in 'notApplicable', 'notEvaluated' -and [string]$_.reason -match '^Requires (.+)\.$' } | Group-Object { [string]$_.reason } | Sort-Object Name | ForEach-Object { [ordered]@{ needs = ($_.Name -replace '^Requires |\.$', ''); checks = @($_.Group | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title } }) } })
     }
 
     # Who ran it, with which roles, from run.json (Start-PostureRun records them after the sign-in).
@@ -514,6 +514,27 @@ function ConvertTo-PostureReportModel {
     # judge): the static page and report.md list a pass by its title only, so the reason is listed here, where every
     # reader sees it. A pass whose reason is only how much was read is in judgedOnPart already.
     $runHealth.passReasons = @($results | Where-Object { $_.status -eq 'pass' -and $_.reason -and [string]$_.reason -ne [string]$(if ($_.Contains('judgedOnPart')) { $_.judgedOnPart }) } | ForEach-Object { [ordered]@{ id = [string]$_.id; title = [string]$_.title; reason = [string]$_.reason } })
+    # Licences the profile lists that no enabled subscription carries. The profile's list is the licence gate of every
+    # check (Invoke-PostureCheckEvaluation), so a licence listed in error has checks judged that the tenant cannot act
+    # on. Said only when the subscriptions were read whole, each row with its state and its service plans; a licence a
+    # suite carries counts, and a suspended subscription beside an enabled one that carries the plan is no reason.
+    $runHealth.profileLicences = $null
+    $profileTokens = @($(if ($OrgProfile.Contains('licenses')) { $OrgProfile['licenses'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $fromSubscriptions = $(if ($OrgProfile.present -and $profileTokens.Count -gt 0) { Get-PostureSubscriptionLicence -Evidence $Evidence })
+    if ($fromSubscriptions) {
+        $tokenData = Get-PostureLicensingData
+        $tokensKnown = @(@($tokenData.features.get_Values() | ForEach-Object { [string](Get-PostureValue $_ 'token') }) + @($tokenData.bundles | ForEach-Object { [string](Get-PostureValue $_ 'token') }) | Where-Object { $_ } | Select-Object -Unique)
+        $carried = @($fromSubscriptions.held)
+        # A licence the subscriptions cannot show either way (SAM, a suite token beside a suite the report does not
+        # know) is never one to remove.
+        $notCarried = @($profileTokens | Where-Object { $_ -in $tokensKnown -and $_ -notin $carried -and $_ -notin @($fromSubscriptions.cannotShow) } | Select-Object -Unique)
+        if ($notCarried.Count -gt 0) {
+            $runHealth.profileLicences = [ordered]@{
+                notCarried = $notCarried; carried = $carried
+                say = "The profile lists $($notCarried -join ', '), which no enabled subscription in 01-subscribed-skus.json carries. The subscriptions carry: $(if ($carried.Count) { $carried -join ', ' } else { 'none of the licences the checks name' }). Update the licences in the profile, or run New-PostureProfile again to read them from the subscriptions: the checks that need a licence are judged by the profile's list."
+            }
+        }
+    }
     # Where a collection stopped. From the journal (logs/journal.jsonl; a run made before it has none): the steps
     # the collection started and never finished, and the files left from an earlier attempt, which are not read.
     # From the plan and the manifest: the collectors the run set out to collect that did not finish (the same

@@ -120,6 +120,21 @@ Describe 'What a run still lacks' {
         @($r.Report.completion | Where-Object { $_.id -eq 'entra' }) | Should -BeNullOrEmpty -Because 'Entra ran: a file it lacks is a failed step, which Run Health explains'
     }
 
+    # A live run of 0.4.1 said "Azure: 4 checks waiting (Skipped when the run started: Profile says azure: none; the Azure
+    # domain is not applicable to this tenant.)", which contradicts itself: the checks wait on the profile's answer.
+    It 'says the Azure checks wait on the profile''s answer where it says azure: none, as Start-PostureRun writes it and as older runs did' -ForEach @(
+        @{ Said = 'Profile says azure: none; the Azure domain is not applicable to this tenant.' }
+        @{ Said = 'the profile says azure: none' }
+    ) {
+        $run = & $script:NewRun "azure-none-$($Said.Length)" @{ planned = @('Entra'); skipped = @{ Azure = $Said } }
+        $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
+        $az = @($r.Report.completion | Where-Object { $_.id -eq 'azure' })
+        $az.Count | Should -Be 1
+        $az[0].note | Should -Be 'Waiting on the profile, which says azure: none, so Azure was not read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.'
+        $az[0].note | Should -Not -Match 'not applicable'
+        $az[0].get | Should -Match "^Resume-PostureRun -Path '.*' -Collector Azure$"
+    }
+
     It 'gives one row for the steps that failed, and names the permissions the sign-in lacks' {
         $run = & $script:NewRun 'failed-step'
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = (Join-Path $run 'evidence') } {
@@ -196,7 +211,7 @@ Describe 'What a run still lacks' {
         $by['active-directory'].state | Should -Be 'notNeeded' -Because 'the profile says the tenant does not sync from a domain'
         $by['active-directory'].detail | Should -Be 'No check in this run waits for it. Needed by: A tenant that syncs users from an on-premises Active Directory domain.'
         $by['azure'].state | Should -Be 'notCollected'
-        $by['azure'].detail | Should -Match '^Skipped when the run started: the profile says azure: none\. .*To Complete This Assessment'
+        $by['azure'].detail | Should -Match '^Waiting on the profile, which says azure: none, so Azure was not read\. .*To Complete This Assessment'
         @($sources.state)[0] | Should -Be 'collected' -Because 'what the run holds comes first'
         @($sources.state)[-1] | Should -Be 'notNeeded'
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]

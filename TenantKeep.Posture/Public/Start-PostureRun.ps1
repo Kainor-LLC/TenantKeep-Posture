@@ -174,7 +174,7 @@ function Start-PostureRun {
         $profileParam.ProfilePath = $profilePath
         if ($existing.Contains('azure') -and [string]$existing['azure'] -eq 'none' -and 'Azure' -in $Collector) {
             $Collector = @($Collector | Where-Object { $_ -ne 'Azure' })
-            $skipped['Azure'] = 'Profile says azure: none; the Azure domain is not applicable to this tenant.'
+            $skipped['Azure'] = 'Profile says azure: none; if the tenant has Azure, set azure in the profile to platform or workloads.'
         }
     }
     if ($into) {

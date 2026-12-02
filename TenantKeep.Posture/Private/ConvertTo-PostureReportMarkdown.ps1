@@ -400,6 +400,7 @@ function ConvertTo-PostureReportMarkdown {
             & $table @('Domain', 'Step not attempted', 'Why') @(foreach ($x in $rh.notAttemptedAfterFailure) { , @($x.collector, $x.step, $x.reason) })
         }
     }
+    if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $line '### Profile to update'; & $line; & $line ([string]$rh.profileLicences.say); & $line }
     if ($rh -and $rh.Contains('notFinished') -and (@($rh.notFinished).Count + @($rh.stoppedIn).Count + @($rh.stale).Count + @($rh.cutShort).Count) -gt 0) {
         & $line '### Where the collection stopped'
         & $line

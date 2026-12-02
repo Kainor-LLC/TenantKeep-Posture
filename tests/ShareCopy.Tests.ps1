@@ -94,6 +94,35 @@ Describe 'A copy made to share' {
         @($script:Left | Where-Object { $_.File -eq $file } | ForEach-Object { "$($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
     }
 
+    # A live run of 0.4.1 kept the tenant id in the copy made to share, inside the links to Microsoft's Defender portal in
+    # the Secure Score recommendations table (...&tid=<tenant id>).
+    It 'holds neither the tenant id nor any id the key hides, in a link, an attribute or a sentence, in any file or the support text' {
+        $tenant = $script:Run.TenantId
+        $tenant | Should -Match '^[0-9a-f]{8}-'
+        $script:Mixed.Private.Contains("tid=$tenant") | Should -BeTrue -Because 'the private report links to the tenant''s own portal'
+        $ids = @(@(Import-Csv -LiteralPath (Join-Path $script:Run.Path 'logs' 'redaction-key.csv')) | Where-Object { $_.Value -match '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$' } | ForEach-Object { $_.Value })
+        $ids | Should -Contain $tenant
+        $files = @(Get-ChildItem -LiteralPath $script:Share -File | Where-Object Extension -NE '.zip') + @(Get-ChildItem -LiteralPath $script:Mixed.Out -File)
+        $left = @(foreach ($f in $files) { $text = [System.IO.File]::ReadAllText($f.FullName); foreach ($id in $ids) { if ($text.Contains($id, [System.StringComparison]::OrdinalIgnoreCase)) { "$($f.Name): $id" } } })
+        $left += @(foreach ($id in $ids) { if ($script:Mixed.Blocks.Contains($id, [System.StringComparison]::OrdinalIgnoreCase)) { "support blocks: $id" } })
+        $left | Should -BeNullOrEmpty
+        $share = [System.IO.File]::ReadAllText((Join-Path $script:Share 'report.html'))
+        $share.Contains('&amp;tid=00000000-0000-0000-0000-000000000000"') | Should -BeTrue -Because 'the link stays, with the placeholder for the id'
+    }
+
+    # R1-4: an id the key hides can key a map as well as stand in a value.
+    It 'hides an id the key holds where it keys a map, in a part the walk leaves as it is' {
+        $tenant = '5a5a0000-0000-4000-8000-00000000aa01'
+        $made = InModuleScope TenantKeep.Posture -Parameters @{ T = $tenant } {
+            param($T)
+            $actions = [ordered]@{ all = @([ordered]@{ id = 'a1'; url = "https://security.microsoft.com/securescore?tid=$T" }); byTenant = [ordered]@{ $T = 3 } }
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{ charts = [ordered]@{ secureScoreActions = $actions }; catalogText = @{}; admins = @(); tenantId = $T; tenantName = $null; clientName = $null; results = @() })
+        }
+        $json = ConvertTo-Json -InputObject $made.report -Depth 20
+        $json.Contains($tenant) | Should -BeFalse
+        @($made.report['charts']['secureScoreActions']['byTenant'].get_Keys()) | Should -Be @('00000000-0000-0000-0000-000000000000')
+    }
+
     It 'was searched whole: every other file under share/ and in the zip is clean too' {
         @($script:Left | ForEach-Object { "$($_.File) $($_.Kind): $($_.Value)" }) | Should -BeNullOrEmpty
     }
@@ -527,6 +556,61 @@ Describe 'A copy made to share' {
             $word = [System.Collections.Generic.HashSet[string]]::new([string[]]@('payroll', 'hubvnet'), [System.StringComparer]::OrdinalIgnoreCase)
             @((Get-PostureRunName -Evidence $ev -Word $word).names.get_Keys() | Sort-Object)
         } | Should -Be @('hubvnet', 'payroll')
+    }
+
+    # A live run of 0.4.1 printed "Device setting for MFA to register or join (required or notRequired): policy-167": a
+    # value of Microsoft's, in a property that was in neither list, was taken for a name.
+    Context 'the Graph documents the collectors save whole' {
+        BeforeAll {
+            . (Join-Path $PSScriptRoot 'Fixtures' 'RawGraphFixture.ps1')
+            $script:Raw = Get-RawGraphDocument
+            $script:RawText = @{}
+            $walkRaw = { param($Node, [string] $Key) if ($Node -is [System.Collections.IDictionary]) { foreach ($e in $Node.GetEnumerator()) { & $walkRaw $e.Value ([string]$e.Key) } } elseif ($Node -is [System.Collections.IList]) { foreach ($x in $Node) { & $walkRaw $x $Key } } elseif ($Node -is [string] -and $Key -match '^[A-Za-z]\w*$') { if (-not $script:RawText.ContainsKey($Key)) { $script:RawText[$Key] = [System.Collections.Generic.List[string]]::new() }; $script:RawText[$Key].Add($Node) } }
+            foreach ($doc in $script:Raw.get_Values()) { & $walkRaw $doc '' }
+        }
+
+        It 'lists every property that holds text in them as a name or as none' {
+            $script:RawText.get_Count() | Should -BeGreaterThan 60
+            $lists = InModuleScope TenantKeep.Posture { @{ name = @($script:PostureNameProperty); not = @($script:PostureNotNameProperty) } }
+            $name = [System.Collections.Generic.HashSet[string]]::new([string[]]$lists.name, [System.StringComparer]::OrdinalIgnoreCase); $not = [System.Collections.Generic.HashSet[string]]::new([string[]]$lists.not, [System.StringComparer]::OrdinalIgnoreCase)
+            @($script:RawText.get_Keys() | Where-Object { -not $name.Contains($_) -and -not $not.Contains($_) } | Sort-Object) | Should -BeNullOrEmpty -Because 'a property of a document saved whole is listed in Get-PostureNameProperty.ps1 as a name or as none'
+        }
+
+        It 'keeps Microsoft''s values in them and finds the tenant''s names' {
+            $ev = Join-Path $script:Root 'raw-graph'
+            New-Item -ItemType Directory -Path $ev -Force | Out-Null
+            foreach ($n in $script:Raw.get_Keys()) { [System.IO.File]::WriteAllText((Join-Path $ev "$n.json"), (ConvertTo-Json -InputObject $script:Raw[$n] -Depth 20)) }
+            $values = @($script:RawText.get_Values() | ForEach-Object { $_ } | Sort-Object -Unique)
+            $found = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Said = $values } {
+                param($Ev, $Said)
+                Clear-PostureEvidenceCache -Confirm:$false
+                $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($x in $Said) { Add-PostureWord -Text $x -Word $word }
+                @((Get-PostureRunName -Evidence $Ev -Word $word).names.get_Keys())
+            }
+            $found = [System.Collections.Generic.HashSet[string]]::new([string[]]@($found), [System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($n in 'CN=Fernvale Issuing CA, O=Fernvale Holdings', 'Fernvale Issuing CA', 'Fernvale plant keys', 'FVSYNC01', 'Sync_FVSYNC01_1a2b@contoso.onmicrosoft.com', 'fernvale-partners.example') { $found.Contains($n) | Should -BeTrue -Because "$n is the tenant's" }
+            $theirs = @(Get-RawGraphName) + 'Fernvale Issuing CA', 'O=Fernvale Holdings', 'Sync_FVSYNC01_1a2b'
+            @($found | Where-Object { $_ -notin $theirs -and $_ -notmatch '^[0-9a-f]{8}-' } | Sort-Object) | Should -BeNullOrEmpty -Because 'every other text in them is a value Microsoft sends to every tenant'
+            $found.Contains('notRequired') | Should -BeFalse
+        }
+
+        It 'never hides a value a check prints from a known set, though another file holds it in a property of no list' {
+            $ev = Join-Path $script:Root 'raw-enum'
+            New-Item -ItemType Directory -Path $ev -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $ev '09-intune-new-things.json'), '[{"BrandNewSetting":"notRequired","OtherNewSetting":"selected","Owner":"Pemberly Quay"}]')
+            $made = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+                param($Ev)
+                Clear-PostureEvidenceCache -Confirm:$false
+                $result = @{ id = 'CA-036'; title = 'T'; status = 'fail'; affected = @(); reason = 'Asked by Pemberly Quay.'; observed = [ordered]@{ deviceRegistrationMfaSetting = 'notRequired'; deviceJoinAllowed = 'selected' } }
+                ConvertTo-PostureRedactedReport -Evidence $Ev -Report ([ordered]@{ charts = $null; catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null; results = @($result) })
+            }
+            $r = @($made.report['results'])[0]
+            $r['observed']['deviceRegistrationMfaSetting'] | Should -Be 'notRequired'
+            $r['observed']['deviceJoinAllowed'] | Should -Be 'selected'
+            $r['reason'] | Should -Not -Match 'Pemberly' -Because 'a name in a property of no list is still hidden'
+            InModuleScope TenantKeep.Posture { $known = Get-PostureKnownValue; foreach ($v in 'required', 'notRequired', 'all', 'selected', 'none') { $known.Contains($v) | Should -BeTrue -Because "facts.json names $v as a value" }; $known.Contains('days') | Should -BeFalse -Because 'a word in brackets alone is not a set of values' }
+        }
     }
 
     It 'finds a name of every kind wherever a sentence says it, whether or not this run''s checks do' {

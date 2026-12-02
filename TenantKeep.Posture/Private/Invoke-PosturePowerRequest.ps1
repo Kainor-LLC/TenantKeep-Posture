@@ -116,7 +116,7 @@ function Invoke-PosturePowerRest {
             try { $asked = [int]([string]@($response.Headers['Retry-After'])[0]) } catch { $asked = 0 }
             $delay = [Math]::Min($policy.maxWaitSeconds, [Math]::Max($asked, $policy.baseSeconds * [Math]::Pow(2, $attempt - 1)))
             Write-Verbose "$label answered $status; waiting $([int]$delay) s (attempt $attempt of $($policy.maxAttempts))."
-            if ($script:PostureProgress) { $script:PostureProgress.label = "waiting $([int]$delay) s: $label asked to slow down ($status)"; Write-PostureProgress -Force }
+            if ($script:PostureProgress) { $script:PostureProgress.label = Get-PostureRetryLabel -Status $status -Seconds $delay -Service $label -RetryAfter:($asked -gt 0); Write-PostureProgress -Force }
             if ($delay -gt 0) { Start-Sleep -Seconds $delay }
             continue
         }

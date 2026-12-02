@@ -35,7 +35,7 @@ BeforeAll {
                 foreach ($k in $script:HuntAnswer.get_Keys()) { if ([string]$Body.Query -match $k) { return @{ results = $script:HuntAnswer[$k] } } }
                 throw 'refused in this test'
             }
-            $kind = $(if ($Uri -match "^security/alerts_v2\?\`$filter=serviceSource eq 'microsoftDefenderForIdentity' and status ne 'resolved'") { 'Open' } elseif ($Uri -match "^security/alerts_v2\?\`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge") { 'Raised' } elseif ($Uri -match '^security/incidents.*expand=alerts') { 'Mail' })
+            $kind = $(if ($Uri -match "^security/alerts_v2\?\`$filter=serviceSource eq 'microsoftDefenderForIdentity' and \(status eq 'new' or status eq 'inProgress'\)") { 'Open' } elseif ($Uri -match "^security/alerts_v2\?\`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge") { 'Raised' } elseif ($Uri -match '^security/incidents.*expand=alerts') { 'Mail' })
             if (-not $kind) { throw 'refused in this test' }
             # Two pages.
             $all = @($script:Answer[$kind])
@@ -99,7 +99,7 @@ Describe 'Accounts Defender for Identity found compromised (EP-052, 41019)' {
 
     It 'asks for the six values Graph hides, pages the list, and saves counts and nobody''s name' {
         $dir = & $script:Collect -Open @((& $script:Open), (& $script:Open), (& $script:Open @((& $script:User @{ remediationStatus = 'running' })))) -Raised @((& $script:Raised))
-        @($script:Asked | Where-Object { $_ -match "^v1\.0 GET security/alerts_v2.*status ne 'resolved'.* include-unknown-enum-members$" }).Count | Should -Be 1
+        @($script:Asked | Where-Object { $_ -match "^v1\.0 GET security/alerts_v2.*\(status eq 'new' or status eq 'inProgress'\).* include-unknown-enum-members$" }).Count | Should -Be 1
         $text = Get-Content -Raw -LiteralPath (Join-Path $dir 'def-12-identity-alerts.json')
         $text | Should -Not -Match 'dana|Dana|Stolen'
         $s = $text | ConvertFrom-Json -AsHashtable
@@ -110,7 +110,7 @@ Describe 'Accounts Defender for Identity found compromised (EP-052, 41019)' {
         $dir = & $script:Collect -Open @((& $script:Open), (& $script:Open @((& $script:User)) @{ createdDateTime = (& $script:Ago 30) }), (& $script:Open @((& $script:User)) @{} @('createdDateTime')), (& $script:Open @((& $script:User @{ remediationStatus = 'remediated' })) @{ createdDateTime = (& $script:Ago 30) }))
         $s = & $script:Read $dir 'def-12-identity-alerts'
         @($s.CompromisedNotRemediated, $s.CompromisedOverDay, $s.CompromisedAgeUnknown) | Should -Be @(3, 1, 1)
-        @($script:Asked | Where-Object { $_ -match "status ne 'resolved'.*select=[^&]*createdDateTime" }).Count | Should -Be 1 -Because 'the age comes with the list already read'
+        @($script:Asked | Where-Object { $_ -match "status eq 'inProgress'\)&\`$top=100 " }).Count | Should -Be 1 -Because 'the age comes with the list already read: every alert carries createdDateTime'
         $r = & $script:Judge 'EP-052' $dir
         $r.title | Should -Match 'open'
         @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Microsoft Defender for Identity: 3 open alerts that mark an account as compromised, with no remediation recorded; 1 over a day old, 1 not saying when it was raised')
@@ -283,6 +283,87 @@ Describe 'Devices with critical credentials (EP-056, MT.1086; EP-057)' {
         @($r.affected | ForEach-Object { $_.name }) | Should -Be @('PC-1')
         (& $script:Judge 'EP-057' (& $script:Collect -Hunt @{ 'let no_tpm_devices' = @() })).status | Should -Be 'pass'
         (& $script:Judge 'EP-057' (& $script:Write '' $null)).status | Should -Be 'notEvaluated'
+    }
+}
+
+Describe 'What is asked of Defender, and what its refusals say' {
+    BeforeAll {
+        # A tenant with Defender for Endpoint P2, whose every request is answered by the test's own mock.
+        $script:Licensed = {
+            $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $dir | Out-Null
+            ConvertTo-Json -InputObject @(@{ skuPartNumber = 'X'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'WINDEFATP' }) }) -Depth 5 | Set-Content -LiteralPath (Join-Path $dir '01-subscribed-skus.json')
+            $dir
+        }
+    }
+
+    # A live run of 0.4.1 had 500 eight times on the open alerts, asked with $select and evidence in it. Microsoft's v1.0
+    # page for the list (List alerts_v2) documents $filter (serviceSource, status and createdDateTime among the
+    # properties), $top, $skip and $count, and not $select (verify).
+    It 'asks for the Defender for Identity alerts with $filter and $top only' {
+        $null = & $script:Collect -Open @((& $script:Open)) -Raised @((& $script:Raised))
+        $mdi = @($script:Asked | Where-Object { $_ -match "GET security/alerts_v2\?\`$filter=serviceSource eq 'microsoftDefenderForIdentity'" })
+        $mdi.Count | Should -Be 2
+        foreach ($asked in $mdi) {
+            $asked | Should -Not -Match '\$select' -Because 'the page does not document it'
+            $asked | Should -Match '&\$top=100 '
+            $asked | Should -Not -Match ' ne ' -Because 'the open alerts are asked for by the statuses that are open'
+        }
+    }
+
+    # The same run had 400 Bad Request to the hunting query for devices exposed to the internet, which then read only
+    # as a step that could not be read. Advanced hunting says in its answer what it could not run.
+    It 'says why advanced hunting refused a query, for <Why>' -ForEach @(
+        @{ Why = 'a table this tenant does not have'; Said = "Failed to resolve table or column expression named 'DeviceTvmSoftwareVulnerabilitiesKB'"; Expect = "Advanced hunting in this tenant has no table or column named 'DeviceTvmSoftwareVulnerabilitiesKB', so this read does not exist here*"; Cause = 'notProvisioned' }
+        @{ Why = 'a query it cannot run'; Said = "Query could not be parsed at 'x' on line [3,10]"; Expect = 'Advanced hunting refused the query as written (400 Bad Request): Query could not be parsed at ''x'' on line `[3,10`]. Collecting again*'; Cause = 'unknown' }
+        @{ Why = 'an answer with no reason'; Said = ''; Expect = 'Advanced hunting refused the query as written (400 Bad Request). Microsoft gave no reason.*'; Cause = 'unknown' }
+    ) {
+        $dir = & $script:Licensed
+        $failed = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir; Said = $Said } {
+            param($D, $Said)
+            $script:HuntRefusal = $Said
+            Clear-PostureEvidenceCache -Confirm:$false
+            Mock Invoke-PostureGraphRequest { if ($Uri -eq 'security/runHuntingQuery') { throw "Response status code does not indicate success: BadRequest (Bad Request). [POST https://graph.microsoft.com/v1.0/security/runHuntingQuery] $($script:HuntRefusal)".TrimEnd() }; throw 'refused in this test' }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            @(Read-PostureRunFailure -Folder $D | Where-Object { $_['step'] -eq 'Devices exposed to the internet' } | ForEach-Object { [pscustomobject]@{ message = [string]$_['message']; cause = [string]$_['cause'] } })
+        }
+        @($failed).Count | Should -Be 1
+        $failed = @($failed)
+        $failed[0].message | Should -BeLike $Expect
+        $failed[0].message | Should -Not -Match 'does not indicate success' -Because 'the sentence says what the status means'
+        $failed[0].cause | Should -Be $Cause
+    }
+
+    It 'leaves any other refusal of a hunting query as Microsoft gave it' {
+        $dir = & $script:Licensed
+        $failed = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } {
+            param($D)
+            Clear-PostureEvidenceCache -Confirm:$false
+            Mock Invoke-PostureGraphRequest { if ($Uri -eq 'security/runHuntingQuery') { throw 'Response status code does not indicate success: Forbidden (Forbidden). [POST https://graph.microsoft.com/v1.0/security/runHuntingQuery] Insufficient privileges' }; throw 'refused in this test' }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            @(Read-PostureRunFailure -Folder $D | Where-Object { $_['step'] -eq 'Devices exposed to the internet' } | ForEach-Object { [pscustomobject]@{ message = [string]$_['message']; cause = [string]$_['cause'] } })
+        }
+        $failed = @($failed)
+        $failed[0].message | Should -BeLike '*Forbidden*Insufficient privileges'
+        $failed[0].cause | Should -Be 'permission'
+    }
+
+    It 'sends a query for exposed devices whose brackets close and that reads only the four tables it names' {
+        $dir = & $script:Licensed
+        $query = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } {
+            param($D)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $script:Queries = [System.Collections.Generic.List[string]]::new()
+            Mock Invoke-PostureGraphRequest { if ($Uri -eq 'security/runHuntingQuery') { $script:Queries.Add([string]$Body.Query); return @{ results = @() } }; throw 'refused in this test' }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            @($script:Queries | Where-Object { $_ -match 'let epss_threshold' })
+        }
+        @($query).Count | Should -Be 1
+        $q = @($query)[0]
+        foreach ($pair in @('(', ')'), @('[', ']')) { ([regex]::Matches($q, [regex]::Escape($pair[0]))).Count | Should -Be ([regex]::Matches($q, [regex]::Escape($pair[1]))).Count }
+        ([regex]::Matches($q, "'")).Count % 2 | Should -Be 0 -Because 'every quoted text closes'
+        # A table starts a pipeline on a line of its own; the query's own names (xspm_base, cve_base) start in lower case.
+        @([regex]::Matches($q, '(?m)^\s*([A-Z]\w+)\s*$') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) | Should -Be @('DeviceNetworkEvents', 'DeviceTvmSoftwareVulnerabilities', 'DeviceTvmSoftwareVulnerabilitiesKB', 'ExposureGraphNodes')
     }
 }
 

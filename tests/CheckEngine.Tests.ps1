@@ -98,11 +98,110 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
     }
 
+    It 'reads the licences from the subscriptions, read whole, when the profile lists none: <Case>' -ForEach @(
+        @{ Case = 'P2 held'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'P1 alone'; Expect = 'notApplicable'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) }
+        # Read-PostureEvidenceFile hands a list back whole: two rows or more must be read as rows (R1-1).
+        @{ Case = 'P1 and Exchange, two subscriptions'; Expect = 'notApplicable'; Skus = @((@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'EXCHANGESTANDARD'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
+        @{ Case = 'P2 in the second of two subscriptions'; Expect = 'pass'; Skus = @((@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
+        @{ Case = 'P2 suspended'; Expect = 'notApplicable'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'a subscription that does not list its plans'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }, @{ skuPartNumber = 'X'; capabilityStatus = 'Enabled' }) }
+        @{ Case = 'a subscription that does not say its state'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'no subscription list'; Expect = 'pass'; Skus = $null }
+    ) {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        Set-Content -LiteralPath (Join-Path $ev 'e.json') -Value '[]'
+        if ($null -ne $Skus) { ConvertTo-Json -InputObject @($Skus) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json') }
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $script:Provider
+            @($run.results | Where-Object { $_.id -eq 'TS-002' })[0]
+        }
+        $r.status | Should -Be $Expect -Because $r.reason
+        if ($Expect -eq 'notApplicable') { $r.reason | Should -Be 'Requires P2.' }
+    }
+
+    # R1-2: the subscriptions cannot show SAM (no service plan is known for it), nor a suite token while an enabled
+    # subscription's part number is one the report does not know. No check is gated on those.
+    It 'says which licences the subscriptions cannot show: <Case>' -ForEach @(
+        @{ Case = 'SAM, always, and no suite token for known part numbers'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'O365_BUSINESS_ESSENTIALS'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5', 'EntraSuite') }
+        @{ Case = 'the suite tokens beside an education suite the report does not know'; Skus = @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium', 'EntraSuite'); Can = @('P2', 'Intune') }
+        @{ Case = 'no suite token for an unknown part number that is suspended'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5') }
+    ) {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        ConvertTo-Json -InputObject @($Skus) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $l = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureSubscriptionLicence -Evidence $Ev }
+        foreach ($t in $Cannot) { @($l.cannotShow) | Should -Contain $t }
+        foreach ($t in $Can) { @($l.cannotShow) | Should -Not -Contain $t }
+    }
+
+    # R2-1: a government tenant's service plans carry names of their own (INTUNE_A_GOV, ATP_ENTERPRISE_GOV). Those
+    # Microsoft lists are read as the feature; any other plan named as a feature's plan with a suffix leaves that
+    # feature unknown, never not held.
+    It 'reads a government tenant''s service plans as their features, and leaves one with a suffix it does not know unknown' {
+        $gcc = @((@{ skuPartNumber = 'M365_G5_GCC'; capabilityStatus = 'Enabled'; servicePlans = @('ATP_ENTERPRISE_GOV', 'THREAT_INTELLIGENCE_GOV', 'RMS_S_PREMIUM_GOV', 'EQUIVIO_ANALYTICS_GOV', 'AAD_PREMIUM_P2' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }), (@{ skuPartNumber = 'INTUNE_A_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'INTUNE_A_GOV'; provisioningStatus = 'Success' }) }))
+        $other = @(@{ skuPartNumber = 'SOMETHING_NEW'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'INTUNE_A_SOVEREIGN'; provisioningStatus = 'Success' }, @{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) })
+        $off = @(@{ skuPartNumber = 'SOMETHING_NEW'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'INTUNE_A_SOVEREIGN'; provisioningStatus = 'Success' }) }, @{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) })
+        $read = {
+            param([object[]] $Skus)
+            $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            ConvertTo-Json -InputObject @($Skus) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+            InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureSubscriptionLicence -Evidence $Ev }
+        }
+        $g = & $read $gcc
+        foreach ($t in 'Intune', 'MDO1', 'MDO2', 'IP1', 'eDiscoveryPremium', 'P2') { @($g.held) | Should -Contain $t -Because 'Microsoft lists the government plan of each' }
+        $o = & $read $other
+        @($o.held) | Should -Not -Contain 'Intune'
+        @($o.cannotShow) | Should -Contain 'Intune' -Because 'INTUNE_A_SOVEREIGN is INTUNE_A with a suffix this report does not know'
+        @($o.cannotShow) | Should -Not -Contain 'MDO1'
+        @((& $read $off).cannotShow) | Should -Not -Contain 'Intune' -Because 'the subscription that carries it is suspended'
+    }
+
+    It 'gates no check on Intune or Defender for Office 365 for a government tenant that holds them' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        ConvertTo-Json -InputObject @((@{ skuPartNumber = 'M365_G5_GCC'; capabilityStatus = 'Enabled'; servicePlans = @('ATP_ENTERPRISE_GOV', 'THREAT_INTELLIGENCE_GOV', 'RMS_S_PREMIUM_GOV', 'EQUIVIO_ANALYTICS_GOV', 'AAD_PREMIUM_P2' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }), (@{ skuPartNumber = 'INTUNE_A_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'INTUNE_A_GOV'; provisioningStatus = 'Success' }) })) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $results = @((Invoke-PostureChecks -Evidence $ev -Domain devices, email -OutputPath (Join-Path $ev 'out') -PassThru 6>$null 3>$null).results)
+        foreach ($id in 'DEV-001', 'EM-002') { [string]@($results | Where-Object { $_.id -eq $id })[0].reason | Should -Not -Match '^Requires ' -Because $id }
+        @($results | Where-Object { [string]$_.reason -match '^Requires (Intune|MDO)' }) | Should -BeNullOrEmpty
+    }
+
+    It 'gates no check on SAM or on a suite token the subscriptions cannot show, and still gates the rest' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        ConvertTo-Json -InputObject @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $by = @{}; foreach ($r in (Invoke-PostureChecks -Evidence $ev -Domain collaboration, copilot, experience, identity -OutputPath (Join-Path $ev 'out') -PassThru 6>$null 3>$null).results) { $by[[string]$r.id] = $r }
+        foreach ($id in 'CL-008', 'CP-003', 'CP-007', 'CP-008', 'CP-010', 'UX-024') { [string]$by[$id].reason | Should -Not -Match '^Requires ' -Because "$id needs a licence the subscriptions cannot show" }
+        $by['ID-002'].status | Should -Be 'notApplicable' -Because 'Entra ID P2 comes from a service plan, which the subscriptions do show'
+    }
+
+    It 'takes the profile''s licences over the subscriptions, and counts a check gated on a licence as not applicable' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        Set-Content -LiteralPath (Join-Path $ev 'e.json') -Value '[]'
+        ConvertTo-Json -InputObject @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:Profile -Evidence $Ev -FactProvider $script:Provider
+            @{ result = @($run.results | Where-Object { $_.id -eq 'TS-002' })[0]; counts = $run.counts }
+        }
+        $r.result.status | Should -Be 'notApplicable' -Because 'the profile lists no P2, and the profile is the answer where it gives one'
+        $r.counts['notApplicable'] | Should -BeGreaterThan 0
+    }
+
     It 'applies the profile: license gate, applicability, third-party coverage, global thresholds' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:Profile -Evidence $Ev -FactProvider $script:Provider
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
-            $by['TS-002'].status | Should -Be 'notEvaluated'
+            # Not applicable since 2026-12-01 (Connor: "not applicable I guess"): the tenant does not hold what it needs.
+            $by['TS-002'].status | Should -Be 'notApplicable'
             $by['TS-002'].reason | Should -Be 'Requires P2.'
             $by['TS-003'].status | Should -Be 'notApplicable'
             $by['TS-003'].reason | Should -Match 'platforms is windows'

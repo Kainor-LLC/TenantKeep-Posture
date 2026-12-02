@@ -75,6 +75,7 @@ function ConvertTo-PostureRedactedReport {
     $names = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $keep = [System.Collections.Generic.HashSet[string]]::new($script:PostureMicrosoftName, [System.StringComparer]::OrdinalIgnoreCase)
     $keep.UnionWith($script:PostureMicrosoftValue)
+    $keep.UnionWith((Get-PostureKnownValue))
     $spare = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $word = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $memo = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
@@ -352,6 +353,46 @@ function ConvertTo-PostureRedactedReport {
         if ($copy['brand']['client'] -is [System.Collections.IDictionary]) { $copy['brand']['client']['logo'] = $null }
         # The logo and icon of whoever prepared it are files on this machine.
         if ($Report['brand']['preparedBy'] -is [System.Collections.IDictionary]) { foreach ($k in 'logo', 'icon') { if ($Report['brand']['preparedBy'].Contains($k)) { $copy['brand']['preparedBy'][$k] = $Report['brand']['preparedBy'][$k] } } }
+    }
+    # Every id the key hides, the tenant's first, wherever it stands: inside a link Microsoft wrote (the Secure Score
+    # actions point to the Defender portal with &tid=<tenant id>), an attribute, a map's key, or a part the walk leaves
+    # as it is. A
+    # live run of 0.4.1 kept the tenant id in those links. Each part that holds one is copied, never changed in place:
+    # the parts left as they are belong to the private report too.
+    $hiddenIds = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in $map.get_Keys()) { if ($k -match '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$' -and $map[$k].placeholder -ne $k) { $hiddenIds[$k] = [string]$map[$k].placeholder } }
+    if ($hiddenIds.get_Count() -gt 0) {
+        $idShape = [regex]::new('(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F])', 'CultureInvariant')
+        $swapIds = {
+            param($Node)
+            if ($Node -is [string]) {
+                if ($Node.Length -lt 36) { return $Node }
+                return $idShape.Replace($Node, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $to = $null; if ($hiddenIds.TryGetValue($m.Value, [ref]$to)) { $to } else { $m.Value } })
+            }
+            if ($Node -is [System.Collections.IDictionary]) {
+                $changed = $false; $made = [ordered]@{}
+                # A key can be an id too (a map by tenant or by object).
+                foreach ($k in @($Node.get_Keys())) {
+                    $was = $Node[$k]; $now = & $swapIds $was
+                    $to = $(if ($k -is [string]) { & $swapIds $k } else { $k })
+                    $made[$to] = $now
+                    if ($to -cne $k -or (-not [object]::ReferenceEquals($was, $now) -and -not ($was -is [string] -and $was -ceq $now))) { $changed = $true }
+                }
+                if ($changed) { return $made } else { return $Node }
+            }
+            if ($Node -is [System.Collections.IList]) {
+                $changed = $false; $made = [System.Collections.Generic.List[object]]::new()
+                foreach ($x in $Node) { $now = & $swapIds $x; $made.Add($now); if (-not [object]::ReferenceEquals($x, $now) -and -not ($x -is [string] -and $x -ceq $now)) { $changed = $true } }
+                if ($changed) { return , $made.ToArray() } else { return , $Node }
+            }
+            if ($Node -is [System.Management.Automation.PSCustomObject]) {
+                $asTable = [ordered]@{}; foreach ($p in $Node.PSObject.Properties) { $asTable[$p.Name] = $p.Value }
+                $now = & $swapIds $asTable
+                if ([object]::ReferenceEquals($now, $asTable)) { return $Node } else { return [pscustomobject]$now }
+            }
+            return $Node
+        }
+        foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $copy[$k] = & $swapIds $copy[$k] } }
     }
     if ($Report.Contains('findings') -and $Report['findings']) { $copy['findings'] = ConvertTo-PostureFindingsDocument -Report $copy }
     $copy['briefShared'] = $true

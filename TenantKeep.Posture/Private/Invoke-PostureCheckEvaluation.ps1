@@ -6,8 +6,17 @@ function Invoke-PostureCheckEvaluation {
     .DESCRIPTION
         Facts come from one provider per domain, Get-Posture<Domain>Fact, called once per domain as
         -Evidence <folder> -OrgProfile <profile> -Thresholds <merged domain thresholds>. -FactProvider overrides providers by domain (tests).
-        Statuses: pass, fail, notEvaluated (reason: license, data missing, provider failed), notApplicable (profile),
-        acceptedRisk (exception), coveredBy (third-party control in the profile).
+        Statuses: pass, fail, notEvaluated (reason: data missing, provider failed, licences not known), notApplicable
+        (profile, or a licence the tenant does not hold), acceptedRisk (exception), coveredBy (third-party control in
+        the profile).
+
+        The licence gate: a check whose license list names nothing the tenant holds is notApplicable, with the reason
+        "Requires <tokens>.", and counts in no score. The tenant's licences are known when the profile lists them, or
+        else when 01-subscribed-skus was read whole (every row says its state and its service plans), read through
+        Get-PostureLicenseToken. Unknown licences gate nothing. A provider that sees in the evidence that a check's
+        feature is not held (no enabled subscription carries its service plan) names it in notLicensed[<check id>]
+        with the reason, and the check is notApplicable whatever the profile lists and whichever of its files is
+        missing.
 
         The evidence contract: a check's evidence list is what it needs. A file in it that is not in the folder makes
         the check notEvaluated and names the file, before the pass expression runs, unless the check lists the file
@@ -133,6 +142,17 @@ function Invoke-PostureCheckEvaluation {
     $partialFiles = @{}
     foreach ($p in @(Get-PosturePartialEvidence -Folder $Evidence)) { if ($present.Contains([string]$p.name)) { $partialFiles[[string]$p.name] = $p } }
     $evidenceName = { param($x) ([string]$x) -replace '\.(json|csv)$', '' }
+
+    # The licences the tenant holds, for the licence gate: the profile's list when it states one; else what the
+    # subscriptions carry, when 01-subscribed-skus was read whole (Get-PostureSubscriptionLicence). Otherwise not known
+    # ($null), and the gate is not applied. From the subscriptions, a check that names a licence they cannot show (SAM,
+    # or a suite token beside a suite the report does not know) is not gated: the facts decide.
+    $heldLicences = $null; $unshowable = @()
+    if ($OrgProfile.present -and @($OrgProfile.licenses | Where-Object { $_ }).Count -gt 0) { $heldLicences = @($OrgProfile.licenses | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
+    else {
+        $fromSubscriptions = Get-PostureSubscriptionLicence -Evidence $Evidence
+        if ($fromSubscriptions) { $heldLicences = @($fromSubscriptions.held); $unshowable = @($fromSubscriptions.cannotShow) }
+    }
     # The sentences for the files a check needs and does not have, and the names of every file it reads that is absent.
     $evidenceGap = {
         param($Check)
@@ -218,16 +238,21 @@ function Invoke-PostureCheckEvaluation {
         }
         if ($covered) { $result.status = 'coveredBy'; $result.coveredBy = $covered; $result.reason = "Covered by $($covered.Split(':')[1]) per the profile; verify there."; $result; continue }
 
-        # License gate, only when the profile states licenses.
+        # License gate: not applicable when the tenant's licences are known and none the check names is held. Unknown
+        # licences gate nothing; the facts decide.
         $needs = @($c['license'])
-        if ($OrgProfile.present -and $needs.Count -gt 0 -and @($OrgProfile.licenses).Count -gt 0 -and @($needs | Where-Object { $_ -in @($OrgProfile.licenses) }).Count -eq 0) {
-            $result.status = 'notEvaluated'; $result.reason = "Requires $($needs -join ' or ')."; $result; continue
+        if ($null -ne $heldLicences -and $needs.Count -gt 0 -and @($needs | Where-Object { $_ -in $heldLicences -or $_ -in $unshowable }).Count -eq 0) {
+            $result.status = 'notApplicable'; $result.reason = "Requires $($needs -join ' or ')."; $result; continue
         }
 
         # Facts.
         $df = $domainFacts[$d]
         if (-not $df -or -not $df['available']) { $result.status = 'notEvaluated'; $result.reason = $(if ($df) { [string]$df['reason'] } else { 'No facts for this domain.' }); $result; continue }
         $result.evidence = @(@($c['evidence']) + @($df['evidence']) | Select-Object -Unique)
+        # A provider that sees the tenant does not hold what the check needs, whatever the profile lists.
+        if ($df.Contains('notLicensed') -and $df['notLicensed'] -and $df['notLicensed'].Contains($id)) {
+            $result.status = 'notApplicable'; $result.reason = [string]$df['notLicensed'][$id]; $result; continue
+        }
         # A provider may rule a specific check out with a reason (for example: no naming pattern configured).
         if ($df.Contains('notEvaluated') -and $df['notEvaluated'] -and $df['notEvaluated'].Contains($id)) {
             $result.status = 'notEvaluated'; $result.reason = [string]$df['notEvaluated'][$id]; $result; continue

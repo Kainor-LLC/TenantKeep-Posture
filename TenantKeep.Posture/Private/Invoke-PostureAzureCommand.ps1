@@ -91,7 +91,7 @@ function Invoke-PostureAzureRest {
         catch { $asked = 0 }
         $delay = [Math]::Min($policy.maxWaitSeconds, [Math]::Max($asked, $policy.baseSeconds * [Math]::Pow(2, $attempt - 1)))
         Write-Verbose "Azure answered $([int]$response.StatusCode); waiting $([int]$delay) s (attempt $attempt of $($policy.maxAttempts))."
-        if ($script:PostureProgress) { $script:PostureProgress.label = "waiting $([int]$delay) s: Azure asked to slow down ($([int]$response.StatusCode))"; Write-PostureProgress -Force }
+        if ($script:PostureProgress) { $script:PostureProgress.label = Get-PostureRetryLabel -Status ([int]$response.StatusCode) -Seconds $delay -Service 'Azure' -RetryAfter:($asked -gt 0); Write-PostureProgress -Force }
         if ($delay -gt 0) { Start-Sleep -Seconds $delay }
     }
 }

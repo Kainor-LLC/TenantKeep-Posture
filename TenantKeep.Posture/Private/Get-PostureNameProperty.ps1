@@ -2,7 +2,8 @@
 # The properties of the evidence, by whether their text is a name: of a person, a group, a device, an application, a
 # policy, a site, a domain, a subscription, a label or another object of the tenant's (Get-PostureRunName). A property in
 # neither list is taken for a name, so a collector's new one is hidden rather than shown until it is listed, and
-# tests/ShareCopy.Tests.ps1 fails until it is: it walks what the collectors and the fixtures write. Free text
+# tests/ShareCopy.Tests.ps1 fails until it is: it walks what the collectors and the fixtures write, and the Graph documents
+# the Entra collector saves whole as Microsoft's pages show them (tests/Fixtures/RawGraphFixture.ps1). Free text
 # (a description, a note) is in the second list.
 
 $script:PostureNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -39,6 +40,7 @@ administratorLogin contactITEmailAddress contactITPhoneNumber eventHubAuthorizat
 MalwareQuarantineTag profiles Resource ReviewMailbox Segments WorkspaceId
 EventHub PolicyDefinitionId redirectUris
 Applications ServicePrincipals
+clientMachineName identifier serviceAccount
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -252,4 +254,12 @@ ActiveNoticeToAssignee AddApprovalRequired AddRequestsAllowed ApproverCount Assi
 EligibleApproverOtherRecipients EligibleNoticeOtherRecipients EligibleNoticeToApprovers EligibleNoticeToAssignee Jobs
 code RiskLastUpdatedDateTime row ShortenerRedirects SponsorCount UnscopedJobs Window
 Credentials CredentialsNotRead DueByDay Expired Later SamlCertificates SamlDueByDay SamlExpired SamlLater SamlUndated Undated
+aaGuids allowedAAGUIDs allowedDomainGuidsForSyncApp allowExternalIdToUseEmailOtp anchorAttribute applicationId
+appliesToCombinations availableManagedPathsForSiteCreation customerRequestedSynchronizationInterval
+excludedFileExtensionsForSyncApp fallbackIdentityProvider imageTaggingOption maxLifetime policyVersion
+primaryIdentityProviderPrecedenceOrder queryRoot requirementsSatisfied restrictForAppsCreatedAfterDateTime
+restrictionType siteCreationDefaultManagedPath synchronizationClientVersion synchronizationInterval
+synchronizationPreventionType tenantDefaultTimezone trustAffinityLevel userProperty
+x509CertificateAuthenticationDefaultMode x509CertificateAuthenticationMode x509CertificateDefaultRequiredAffinityLevel
+x509CertificateField x509CertificateRequiredAffinityLevel x509CertificateRuleType
 '@), [System.StringComparer]::OrdinalIgnoreCase)

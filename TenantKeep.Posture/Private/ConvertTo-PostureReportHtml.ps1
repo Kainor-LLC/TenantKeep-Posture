@@ -756,7 +756,7 @@ function ConvertTo-PostureReportHtml {
             }
             & $w '</div>'
             if (@($la.notEvaluated).Count) {
-                & $w '<h3>Checks Waiting on a Licence</h3><p class="hint">These were not evaluated because the tenant does not hold what they need.</p><ul>'
+                & $w '<h3>Checks Waiting on a Licence</h3><p class="hint">These are not applicable: the tenant does not hold what they need. They count in no score.</p><ul>'
                 foreach ($ne in $la.notEvaluated) { & $w ('<li><strong>Needs ' + (& $h $ne.needs) + '</strong>: ' + (@($ne.checks | ForEach-Object { '<a href="#checks" data-check="' + (& $h $_.id) + '"><code>' + (& $h $_.id) + '</code> ' + (& $h $_.title) + '</a>' }) -join '; ') + '</li>') }
                 & $w '</ul>'
             }
@@ -790,6 +790,8 @@ function ConvertTo-PostureReportHtml {
         }
         & $w '</tbody></table>'
     }
+    # A profile whose licences the subscriptions contradict: the licence gate reads the profile.
+    if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $w "<h3>Profile to Update</h3><p class=`"banner warn`">$(& $h $rh.profileLicences.say)</p>" }
     # Where the collection stopped, from the run's journal: the steps it was in, the domains that did not finish,
     # files left from an earlier attempt and writes that were cut short. None of these is read as evidence.
     $stopped = @($(if ($rh -and $rh.Contains('stoppedIn')) { $rh.stoppedIn })); $unfinished = @($(if ($rh -and $rh.Contains('notFinished')) { $rh.notFinished }))

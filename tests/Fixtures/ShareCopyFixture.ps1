@@ -58,6 +58,11 @@ function New-ShareCopyRun {
     $utf8 = [System.Text.UTF8Encoding]::new($false)
     $write = { param([string] $Name, $Data) [System.IO.File]::WriteAllText((Join-Path $ev "$Name.json"), (ConvertTo-Json -InputObject $Data -Depth 20), $utf8) }
     if ($AzureFolder) { foreach ($f in Get-ChildItem -LiteralPath $AzureFolder -Recurse -File -Filter 'az-*.json') { Copy-Item -LiteralPath $f.FullName -Destination $ev -Force } }
+    # Microsoft's links to the Defender portal carry the tenant id, as a live run's Secure Score actions did (0.4.1).
+    $tenantId = [string](@(Get-Content -Raw -LiteralPath (Join-Path $ev '01-organization.json') | ConvertFrom-Json -AsHashtable)[0]['id'])
+    $controls = @(Get-Content -Raw -LiteralPath (Join-Path $ev 'def-06-secure-score-controls.json') | ConvertFrom-Json -AsHashtable -Depth 10)
+    foreach ($c in $controls) { $c['ActionUrl'] = "https://security.microsoft.com/securescore?viewid=actions&actionId=$($c['Id'])&tid=$tenantId" }
+    & $write 'def-06-secure-score-controls' $controls
     & $write 'gsa-01-forwarding-profiles' @(
         @{ Name = 'Contractor traffic'; TrafficForwardingType = 'internet'; State = 'enabled'; AssignmentRequired = $true; Assigned = 0; NestedGroups = 1 }
         @{ Name = 'Head office private'; TrafficForwardingType = 'private'; State = 'enabled'; AssignmentRequired = $true; Assigned = 0; NestedGroups = 2 })
@@ -165,7 +170,7 @@ function New-ShareCopyRun {
     $plan['resumes'] = @(@{ startedUtc = '2026-11-16T09:00:00Z'; collectors = @('Entra'); runAs = @{ account = 'zqkaccount2' } })
     [System.IO.File]::WriteAllText($planFile, (ConvertTo-Json -InputObject $plan -Depth 10), $utf8)
     [System.IO.File]::WriteAllText((Join-Path $root 'logs' 'imports.json'), (ConvertTo-Json -InputObject @(@{ kind = 'ad'; label = 'Active Directory'; source = '/media/zqkusb/clients/zqkclient'; collector = 'Get-ADBaseline.ps1'; account = 'zqkaccount'; checked = 'sha256'; collectedUtc = '2026-11-15T13:00:00Z'; importedUtc = '2026-11-16T08:35:00Z'; files = @('ad-01-forest-domain.json'); unchanged = @(); tenantCheck = 'matched: zqkdom.example is a verified domain' }) -Depth 6), $utf8)
-    [pscustomobject]@{ Path = $root; Evidence = $ev; Client = $made.Client; Markers = $markers.ToArray() }
+    [pscustomobject]@{ Path = $root; Evidence = $ev; Client = $made.Client; Markers = $markers.ToArray(); TenantId = $tenantId }
 }
 
 function Find-ShareCopyMarker {

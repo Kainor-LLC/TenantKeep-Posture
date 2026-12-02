@@ -36,8 +36,8 @@ function Invoke-PostureDefenderCollection {
     $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
     $hunt = {
         param([string] $Query)
-        # Advanced hunting: a query in the body, rows in the answer, nothing written.
-        $r = Invoke-PostureGraphRequest -Uri 'security/runHuntingQuery' -Method 'POST' -Body @{ Query = $Query } -ApiVersion 'v1.0'   # posture:read-only-post
+        # Advanced hunting: a query in the body, rows in the answer, nothing written. A refusal says what it means.
+        $r = Invoke-PostureHuntingQuery -Query $Query
         @(& $v $r 'results')
     }
     # What the last sharded read covered: rows the service says exist against rows it returned.
@@ -193,7 +193,7 @@ function Invoke-PostureDefenderCollection {
     }
     $found = {
         param([string] $Query)
-        $r = Invoke-PostureGraphRequest -Uri 'security/runHuntingQuery' -Method 'POST' -Body @{ Query = $Query } -ApiVersion 'v1.0'   # posture:read-only-post
+        $r = Invoke-PostureHuntingQuery -Query $Query
         if (-not (Test-PostureValuePresent $r 'results')) { throw 'The advanced hunting answer held no results.' }
         @(@(& $v $r 'results') | Where-Object { $_ })
     }
@@ -501,13 +501,16 @@ function Invoke-PostureDefenderCollection {
         if (-not (& $licensed 'MDI')) { return }
         # EP-052 and EP-053 (Zero Trust 41019 and 41022). SecurityAlert.Read.All. Two lists, each counted as its pages
         # arrive: the open alerts with their evidence, for what was done about the accounts each names as compromised,
-        # and the alerts raised in the last 30 days, for how many were classified. No account is saved. That v1.0
-        # honours $select here is (verify), as for the open alerts below.
+        # and the alerts raised in the last 30 days, for how many were classified. No account is saved.
+        # Asked as Microsoft's v1.0 page (List alerts_v2) documents the list: $filter on serviceSource, status and
+        # createdDateTime, and $top; it does not document $select (verify). A live run of 0.4.1 had 500 eight times on
+        # the open alerts asked with $select=...,evidence. The open ones are asked for by the statuses that are open.
+        # A server error that outlasts the retries is said as that (Invoke-PostureGraphPage).
         $windowDays = 30; $staleDays = 7
         $since = $AsOf.ToUniversalTime().AddDays(-$windowDays); $late = $AsOf.ToUniversalTime().AddDays(-$staleDays); $yesterday = $AsOf.ToUniversalTime().AddHours(-24)
         $t = @{ open = 0; notRemediated = 0; overDay = 0; ageUnknown = 0; inProgress = 0; unknown = 0; raised = 0; classified = 0; classifiedUnknown = 0; stale = 0; staleUnknown = 0 }
         $ours = { param($o) $(if (Test-PostureValuePresent $o 'serviceSource') { [string](& $v $o 'serviceSource') -eq 'microsoftDefenderForIdentity' } else { $true }) }
-        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and status ne 'resolved'&`$select=status,serviceSource,createdDateTime,evidence&`$top=100" -ApiVersion 'v1.0' -Headers $allValues -Label 'Defender for Identity alerts' -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and (status eq 'new' or status eq 'inProgress')&`$top=100" -ApiVersion 'v1.0' -Headers $allValues -Label 'Defender for Identity alerts' -OnPage {
             param($page)
             foreach ($alert in $page) {
                 if (-not (& $ours $alert) -or (& $isOneOf $alert 'status' @('resolved')) -eq $true) { continue }
@@ -534,7 +537,7 @@ function Invoke-PostureDefenderCollection {
                 elseif ($states -contains 'unknown') { $t.unknown++ } elseif ($states -contains 'inProgress') { $t.inProgress++ }
             }
         }
-        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$select=status,serviceSource,classification,createdDateTime&`$top=100" -ApiVersion 'v1.0' -Label 'Defender for Identity alerts' -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$top=100" -ApiVersion 'v1.0' -Label 'Defender for Identity alerts' -OnPage {
             param($page)
             foreach ($alert in $page) {
                 if (-not (& $ours $alert)) { continue }

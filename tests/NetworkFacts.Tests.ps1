@@ -36,7 +36,7 @@ Describe 'Global Secure Access (network domain)' {
         $by = & $script:Checks $d '{ "version": 1, "licenses": ["E3"], "thirdParty": { "swg": "Zscaler", "ztna": "none" } }'
         $by['NET-002'].status | Should -Be 'coveredBy'
         $by['NET-002'].reason | Should -Match 'Zscaler'
-        $by['NET-003'].status | Should -Be 'notEvaluated'
+        $by['NET-003'].status | Should -Be 'notApplicable' -Because 'the profile lists neither licence (not applicable since 2026-12-01)'
         $by['NET-003'].reason | Should -Match 'Requires PrivateAccess or EntraSuite'
     }
 }

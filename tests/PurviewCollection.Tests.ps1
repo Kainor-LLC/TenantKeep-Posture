@@ -324,7 +324,7 @@ Describe 'Insider risk, Copilot review and browser DLP (PV-024 to PV-027)' {
         & $s @((& $script:With $script:IrmRow @{ Enabled = '-' })) | Should -Be 'notEvaluated'
         & $s @((& $script:With $script:IrmRow @{ Enabled = $false; OptInDrpForDlp = '-' })) | Should -Be 'fail' -Because 'a policy that is off feeds nothing, whatever it says'
         & $s $null | Should -Be 'notEvaluated'
-        & $s @() @('E3') | Should -Be 'notEvaluated' -Because 'Insider Risk Management is not in E3'
+        & $s @() @('E3') | Should -Be 'notApplicable' -Because 'Insider Risk Management is not in E3 (not applicable since 2026-12-01: the tenant does not hold the licence)'
         & $s @() @('InsiderRisk') | Should -Be 'fail'
     }
 
@@ -377,7 +377,7 @@ Describe 'Insider risk, Copilot review and browser DLP (PV-024 to PV-027)' {
         foreach ($k in 'Policy', 'ReadsCopilot') { & $s @($script:ReviewRow) @((& $script:With $script:ReviewRuleRow @{ $k = '-' })) | Should -Be 'notEvaluated' -Because $k }
         & $s $null @() | Should -Be 'notEvaluated'
         & $s @() $null | Should -Be 'notEvaluated'
-        & $s @() @() @('E3') | Should -Be 'notEvaluated'
+        & $s @() @() @('E3') | Should -Be 'notApplicable' -Because 'Communication Compliance is not in E3 (not applicable since 2026-12-01: the tenant does not hold the licence)'
         & $s @() @() @('CommsCompliance') | Should -Be 'fail'
     }
 

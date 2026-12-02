@@ -75,6 +75,57 @@ Describe 'The Graph wrapper at scale' {
             @(Invoke-PostureGraphRequest -Uri 'users' -ApiVersion v1.0 -StartAt 'https://graph.microsoft.com/v1.0/users?page=2').id | Should -Be @(3)
         }
     }
+
+    # A live run of 0.4.1 said "Microsoft asked to slow down (500)" for a server error. Only 429 and 503, or an answer
+    # with Retry-After, ask the caller to wait; a 500 or a 502 is the service failing.
+    It 'says <Said> while it waits after <Answer>' -ForEach @(
+        @{ Answer = 'InternalServerError (Internal Server Error)'; Said = "waiting 0 s: Microsoft's service failed (500), trying again" }
+        @{ Answer = 'BadGateway (Bad Gateway)'; Said = "waiting 0 s: Microsoft's service failed (502), trying again" }
+        @{ Answer = 'GatewayTimeout (Gateway Timeout)'; Said = "waiting 0 s: Microsoft's service failed (504), trying again" }
+        @{ Answer = 'TooManyRequests (Too Many Requests)'; Said = 'waiting 0 s: Microsoft asked to slow down (429)' }
+        @{ Answer = 'ServiceUnavailable (Service Unavailable)'; Said = 'waiting 0 s: Microsoft asked to slow down (503)' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ Answer = $Answer } {
+            param($Answer)
+            $script:Calls = 0; $script:Answer = $Answer
+            $script:Labels = [System.Collections.Generic.List[string]]::new()
+            $script:PostureProgress = @{ label = '' }
+            try {
+                Mock Write-PostureProgress { $script:Labels.Add([string]$script:PostureProgress.label) }
+                Mock Start-Sleep { }
+                Mock Invoke-MgGraphRequest { $script:Calls++; if ($script:Calls -eq 1) { throw "Response status code does not indicate success: $($script:Answer)." }; @{ value = @() } }
+                $null = Invoke-PostureGraphRequest -Uri 'users' -ApiVersion v1.0
+            }
+            finally { $script:PostureProgress = $null }
+            @($script:Labels)
+        } | Should -Be @($Said)
+    }
+
+    It 'calls an answer with Retry-After a request to slow down, whatever its status' {
+        InModuleScope TenantKeep.Posture {
+            $ex = [System.Exception]::new('Response status code does not indicate success: InternalServerError (Internal Server Error).')
+            Add-Member -InputObject $ex -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = 500; Headers = [pscustomobject]@{ RetryAfter = [pscustomobject]@{ Delta = [timespan]::FromSeconds(3); Date = $null } } })
+            $record = [System.Management.Automation.ErrorRecord]::new($ex, 'x', 'NotSpecified', $null)
+            Get-PostureRetryLabel -ErrorRecord $record -Status 500 -Seconds 3 | Should -Be 'waiting 3 s: Microsoft asked to slow down (500)'
+            $plain = [System.Management.Automation.ErrorRecord]::new([System.Exception]::new('Response status code does not indicate success: InternalServerError (Internal Server Error).'), 'x', 'NotSpecified', $null)
+            Get-PostureRetryLabel -ErrorRecord $plain -Status 500 -Seconds 3 | Should -Be "waiting 3 s: Microsoft's service failed (500), trying again"
+            Get-PostureRetryLabel -ErrorRecord $plain -Status 0 -Seconds 3 | Should -Be 'waiting 3 s: no answer from Microsoft, trying again'
+            Get-PostureRetryLabel -Status 500 -Seconds 2 -Service 'Azure' | Should -Be "waiting 2 s: Azure's service failed (500), trying again"
+            Get-PostureRetryLabel -Status 429 -Seconds 2 -Service 'Power BI' | Should -Be 'waiting 2 s: Power BI asked to slow down (429)'
+            Get-PostureRetryLabel -Status 500 -Seconds 2 -Service 'Power BI' -RetryAfter | Should -Be 'waiting 2 s: Power BI asked to slow down (500)'
+        }
+    }
+
+    It 'says plainly that the service failed when a server error outlasts the retries' {
+        InModuleScope TenantKeep.Posture {
+            Mock Invoke-MgGraphRequest { throw 'Response status code does not indicate success: InternalServerError (Internal Server Error).' }
+            Mock Start-Sleep { }
+            $said = $null
+            try { $null = Invoke-PostureGraphRequest -Uri 'security/alerts_v2' -ApiVersion v1.0 } catch { $said = $_.Exception.Message }
+            $said | Should -BeLike "Microsoft's service failed (500) on each of 4 tries*security/alerts_v2] after 4 attempts*"
+            Get-PostureFailureCause -Message $said | Should -Be 'network' -Because 'a service error is tried again, like a network one'
+        }
+    }
 }
 
 Describe 'Sign-in log collector' {

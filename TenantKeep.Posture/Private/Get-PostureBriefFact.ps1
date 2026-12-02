@@ -45,7 +45,9 @@ function Get-PostureBriefFact {
     $number = { param([string] $File, [string] $Property) $n = & $v (& $load $File) $Property; if ($null -eq $n -or "$n" -notmatch '^\d+$') { $null } else { [long]$n } }
 
     $check = @{}; foreach ($c in @($Catalog['checks'])) { $check[[string](& $v $c 'id')] = $c }
-    $status = @{}; foreach ($r in @($Report['results'])) { if ($r) { $status[[string]$r.id] = [string]$r.status } }
+    # A check not applicable because the tenant does not hold its licence ("Requires ...") still waits on that licence:
+    # it is open here, as one not evaluated is, so the plan says what the licence would bring.
+    $status = @{}; foreach ($r in @($Report['results'])) { if ($r) { $status[[string]$r.id] = $(if ([string]$r.status -eq 'notApplicable' -and [string]$r.reason -match '^Requires ') { 'notEvaluated' } else { [string]$r.status }) } }
     $projects = @(Import-PostureProject -Catalog $Catalog)
     $projectOf = @{}; foreach ($p in $projects) { foreach ($c in @(& $v $p 'checks')) { $projectOf[[string]$c] = [string](& $v $p 'id') } }
     $projectName = @{}; foreach ($p in $projects) { $projectName[[string](& $v $p 'id')] = [string](& $v $p 'name') }
@@ -238,7 +240,7 @@ function Get-PostureBriefFact {
         $answers.Add($row)
         $answerChecks[$Id] = @(& $open $Checks)
     }
-    & $add 'licenses' 'Which licences does the organisation hold?' 'A check that needs a licence the profile does not list has no answer.' $OrgProfile['licenses'] @($check.get_Keys() | Where-Object { @(& $v $check[$_] 'license' | Where-Object { $_ }).Count })
+    & $add 'licenses' 'Which licences does the organisation hold?' 'A check that needs a licence the profile does not list is not applicable.' $OrgProfile['licenses'] @($check.get_Keys() | Where-Object { @(& $v $check[$_] 'license' | Where-Object { $_ }).Count })
     & $add 'platforms' 'Which device platforms are in scope?' 'It decides which device and endpoint checks apply.' $OrgProfile['platforms'] (& $byProfile 'platforms')
     & $add 'identityModel' 'Is identity cloud-only, or synced from Active Directory (and how)?' 'It decides whether the Active Directory work is part of the path.' $OrgProfile['identityModel'] (& $byProfile 'identityModel')
     & $add 'byod' 'Do people use their own phones for work: not at all, with app protection only, or enrolled?' 'It decides between app protection and enrolment for phones.' $OrgProfile['byod'] (& $byProfile 'byod')

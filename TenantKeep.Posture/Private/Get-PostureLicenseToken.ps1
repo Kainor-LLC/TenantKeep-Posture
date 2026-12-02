@@ -126,17 +126,20 @@ function Test-PostureServicePlanHeld {
         or null when a subscription that does not say its state, its plans or a plan's state could be the one.
     .PARAMETER Sku
         The rows of 01-subscribed-skus.json. With none, or null, the answer is null: every tenant has a subscription.
+    .PARAMETER Counted
+        The subscription states that count as held: Enabled, and for a caller that counts a subscription in its grace
+        period as the licence gate does (Get-PostureLicenseToken), Warning too.
     #>
     [CmdletBinding()]
     [OutputType([object])]
-    param([Parameter()] [AllowNull()] [AllowEmptyCollection()] [object[]] $Sku, [Parameter(Mandatory)] [string[]] $Plan)
+    param([Parameter()] [AllowNull()] [AllowEmptyCollection()] [object[]] $Sku, [Parameter(Mandatory)] [string[]] $Plan, [string[]] $Counted = @('Enabled'))
 
     $ErrorActionPreference = 'Stop'
     $skuRows = @($Sku | Where-Object { $_ })
     $unsure = $skuRows.Count -eq 0
     foreach ($s in $skuRows) {
         $state = [string](Get-PostureValue $s 'capabilityStatus')
-        if ($state -and $state -ne 'Enabled') { continue }
+        if ($state -and $state -notin $Counted) { continue }
         if (-not (Test-PostureValuePresent $s 'servicePlans')) { $unsure = $true; continue }
         foreach ($p in @(@(Get-PostureValue $s 'servicePlans') | Where-Object { $_ })) {
             $name = [string](Get-PostureValue $p 'servicePlanName'); $setUp = [string](Get-PostureValue $p 'provisioningStatus')
@@ -177,6 +180,58 @@ function Get-PostureLicenseToken {
         if ($part -and $bundleToken.ContainsKey($part)) { $null = $tokens.Add($bundleToken[$part]) }
     }
     return @($tokens | Sort-Object)
+}
+
+function Get-PostureSubscriptionLicence {
+    <#
+    .SYNOPSIS
+        The licence tokens a tenant's subscriptions carry, for the licence gate when the profile lists none and for
+        the Run Health note on a profile's licences: held, and which tokens the subscriptions cannot show, or $null
+        when 01-subscribed-skus was not read whole.
+    .DESCRIPTION
+        Read whole: the file is there, not read in part, not left from an earlier attempt, has a row, and every row
+        says its state (capabilityStatus) and its service plans by name. held is Get-PostureLicenseToken of the rows.
+        cannotShow is what the subscriptions cannot tell either way, so no check is gated on it and no profile is told
+        to drop it:
+          - a feature with no service plan Microsoft names (SAM, licensing/features.json), unless held through what
+            implies it;
+          - a feature whose plan is carried under its name with a suffix the report does not list (INTUNE_A_GOV-like
+            names of a government or sovereign cloud), on a subscription that is not suspended;
+          - the suite tokens that come from a part number alone (bundles.json: E3, E5, BusinessPremium, EntraSuite),
+            while an enabled subscription's part number is one the report does not know (Get-PostureKnownSku): an
+            education or government suite carries the same features under a name of its own.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [string] $Evidence)
+
+    $ErrorActionPreference = 'Stop'
+    $name = '01-subscribed-skus'
+    if ($name -in @(Get-PostureStaleEvidence -Folder $Evidence)) { return $null }
+    if (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq $name }).Count -gt 0) { return $null }
+    $rows = @(@($(Read-PostureEvidenceFile -Folder $Evidence -Name $name)) | Where-Object { $null -ne $_ })
+    if ($rows.Count -eq 0) { return $null }
+    $silent = @($rows | Where-Object { -not [string](Get-PostureValue $_ 'capabilityStatus') -or -not (Test-PostureValuePresent $_ 'servicePlans') -or @(@(Get-PostureValue $_ 'servicePlans') | Where-Object { -not [string](Get-PostureValue $_ 'servicePlanName') }).Count -gt 0 })
+    if ($silent.Count -gt 0) { return $null }
+    $held = @(Get-PostureLicenseToken -Sku $rows)
+    $data = Get-PostureLicensingData
+    $planned = @($data.features.get_Values() | Where-Object { @($_.plans | Where-Object { $_ }).Count -gt 0 } | ForEach-Object { [string]$_.token } | Where-Object { $_ })
+    $cannot = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in $data.features.get_Values()) { $t = [string]$f.token; if ($t -and $t -notin $planned -and $t -notin $held -and -not $cannot.Contains($t)) { $cannot.Add($t) } }
+    # A plan named as one of a feature's plans with a suffix (INTUNE_A_GOV beside INTUNE_A, in a government or
+    # sovereign cloud) on a subscription that is not suspended: the feature may be held under a name this report does
+    # not list, so it is not known to be missing.
+    $carriedPlans = @(foreach ($r in $rows) { if ([string](Get-PostureValue $r 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut') { foreach ($sp in @(Get-PostureValue $r 'servicePlans')) { [string](Get-PostureValue $sp 'servicePlanName') } } })
+    foreach ($f in $data.features.get_Values()) {
+        $t = [string]$f.token
+        if (-not $t -or $t -in $held -or $cannot.Contains($t)) { continue }
+        $like = @(@($f.plans | Where-Object { $_ }) | ForEach-Object { [string]$_ })
+        if (@($carriedPlans | Where-Object { $p = $_; @($like | Where-Object { $p -ne $_ -and $p.StartsWith("$($_)_", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }).Count -gt 0) { $cannot.Add($t) }
+    }
+    $known = Get-PostureKnownSku
+    $unknownSuite = @($rows | Where-Object { [string](Get-PostureValue $_ 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut' -and -not $known.Contains(([string](Get-PostureValue $_ 'skuPartNumber')).Trim()) }).Count -gt 0
+    if ($unknownSuite) { foreach ($b in $data.bundles) { $t = [string](Get-PostureValue $b 'token'); if ($t -and $t -notin $planned -and $t -notin $held -and -not $cannot.Contains($t)) { $cannot.Add($t) } } }
+    return @{ held = $held; cannotShow = @($cannot) }
 }
 
 function Get-PostureMaesterLicence {

@@ -1542,6 +1542,37 @@ work landed on main.
   `deltaLink`, `count` and `bind`, each written after `@odata.` in exactly that case and with nothing more to the name.
   Every other domain is judged as before, an address beside one of the four included; `odata.id` stays refused, since
   it could be a real domain. Nothing in the module changes.
+- What the first live run of 0.4.1 showed (2026-12-01):
+  - A check that needs a licence the tenant does not hold is not applicable, with the same "Requires ..." reason,
+    where it was not evaluated; it counts in no score, as before. The tenant's licences are the profile's list, or,
+    without one, what the subscriptions carry when `01-subscribed-skus.json` was read whole. Unknown licences gate
+    nothing, and neither does a licence the subscriptions cannot show: SAM, which has no known service plan, or a
+    suite (E3, E5, Business Premium, Entra Suite) while an enabled subscription is one the report does not know, or
+    a feature whose service plan a subscription carries under its name with a suffix the report does not list. The
+    government plans Microsoft lists for Intune, Defender for Office 365 Plans 1 and 2, Information Protection and
+    eDiscovery Premium (INTUNE_A_GOV, ATP_ENTERPRISE_GOV, THREAT_INTELLIGENCE_GOV, RMS_S_PREMIUM_GOV,
+    EQUIVIO_ANALYTICS_GOV) are read as those features (verify against Microsoft's service plan reference). Run Health names a licence the profile lists that no enabled subscription carries, with what they do
+    carry; a licence a suite carries counts, whatever a suspended subscription beside it says, and one the
+    subscriptions cannot show is never named.
+  - The PIM alert checks (ID-081, ID-084, ID-085) are not applicable where no enabled subscription carries Entra ID P2
+    or Entra ID Governance, whatever the profile lists, instead of asking for a scan the tenant cannot run. Where a
+    subscription that could carry them does not say its state or its plans, they have no answer.
+  - The Defender for Identity alerts are asked for with `$filter` and `$top` only, as Microsoft's page documents the
+    list (verify): the run had 500 eight times on the request with `$select` and the evidence in it. A server error
+    that outlasts the retries now says "Microsoft's service failed (500) on each of N tries" and reads in Run Health as
+    a service error to collect again. An advanced hunting query the service refuses (400) says why in words: a table
+    or column the tenant's advanced hunting does not have, or the query as written, with Microsoft's own message.
+    Why the query for devices exposed to the internet was refused on that tenant is not known yet (verify on the
+    next live run, which now records Microsoft's reason).
+  - The progress line says "Microsoft asked to slow down" only for 429, 503 or an answer with Retry-After; a 500, 502
+    or 504 reads "Microsoft's service failed (500), trying again". The same for Azure, Power BI and Power Platform.
+  - The copy made to share hides the tenant id and every id the redaction key holds wherever it stands, the links to
+    Microsoft's Defender portal in the Secure Score table (`&tid=`) included.
+  - The copy made to share keeps Microsoft's values: every property of the Graph documents the Entra collector saves
+    whole is listed as a name or not (a value such as `notRequired` was hidden as a policy name), and a value a check
+    prints from a known set (`required or notRequired`, `all, selected or none`) is never hidden.
+  - "To complete this assessment" says the Azure checks wait on the profile, which says `azure: none`, and how to
+    change it, where it said the domain was skipped as not applicable.
 
 ## 0.4.0-alpha (2026-11-24)
 

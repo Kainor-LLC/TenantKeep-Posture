@@ -123,7 +123,7 @@ Describe 'Invoke-PostureCollection -Collector SharePoint, Teams' {
             $by['CL-006'].status | Should -Be 'pass'
             $by['CL-007'].status | Should -Be 'fail'
             $by['CL-007'].affectedCount | Should -Be 1
-            $by['CL-008'].status | Should -Be 'notEvaluated' -Because 'SAM is not licensed in the profile'
+            $by['CL-008'].status | Should -Be 'notApplicable' -Because 'SAM is not licensed in the profile (not applicable since 2026-12-01: the tenant does not hold the licence)'
             $by['CL-009'].status | Should -Be 'pass'
             $by['CL-010'].status | Should -Be 'fail' -Because 'federation is open to all domains'
             $by['CL-011'].status | Should -Be 'fail'

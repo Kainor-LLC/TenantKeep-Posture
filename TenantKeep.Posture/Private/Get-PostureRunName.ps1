@@ -11,7 +11,7 @@ $script:PostureNameNotFile = [regex]::new('^(?:01-subscribed-skus|01-subscriptio
 $script:PostureMicrosoftName = [System.Collections.Generic.HashSet[string]]::new([string[]]@(
         'Default', 'Global', 'All users', 'All guests', 'AllUsers', 'AllGuests', 'GuestsOrExternalUsers', 'All guest and external users', 'All trusted locations', 'All trusted locations (built-in)', 'AllTrusted', 'Office365', 'Office 365', 'MicrosoftAdminPortals', 'Microsoft Admin Portals', 'ServicePrincipalsInMyTenant', 'Register security information', 'Microsoft', 'Microsoft Azure', 'Microsoft Graph', 'Windows Azure Active Directory', 'Microsoft Intune', 'Microsoft Intune Enrollment'
         'Windows', 'Windows10', 'Windows11', 'macOS', 'iOS', 'iPadOS', 'Android', 'Linux', 'Conditional Access', 'Microsoft Sentinel', 'Microsoft 365'
-        'Office365 AntiPhish Default', 'Standard Preset Security Policy', 'Strict Preset Security Policy', 'Built-In Protection Policy', 'ATP Built-In Protection Rule', 'AdminOnlyAccessPolicy', 'DefaultFullAccessPolicy', 'DefaultFullAccessWithNotificationPolicy', 'NotificationEnabledPolicy', 'Default Role Assignment Policy', 'Default Domain Policy', 'Default Domain Controllers Policy', 'Security Defaults', 'Authorization Policy', 'Authentication flows policy', 'Device Registration Policy', 'Default app management tenant policy', 'Password Rule Settings', 'Consent Policy Settings', 'Group.Unified'
+        'Office365 AntiPhish Default', 'Standard Preset Security Policy', 'Strict Preset Security Policy', 'Built-In Protection Policy', 'ATP Built-In Protection Rule', 'AdminOnlyAccessPolicy', 'DefaultFullAccessPolicy', 'DefaultFullAccessWithNotificationPolicy', 'NotificationEnabledPolicy', 'Default Role Assignment Policy', 'Default Domain Policy', 'Default Domain Controllers Policy', 'Security Defaults', 'Authorization Policy', 'Authentication flows policy', 'Authentication Methods Policy', 'Device Registration Policy', 'Default app management tenant policy', 'Password Rule Settings', 'Consent Policy Settings', 'Group.Unified'
         'Administrator', 'krbtgt', 'Administrators', 'Domain Admins', 'Enterprise Admins', 'Schema Admins', 'Account Operators', 'Backup Operators', 'Print Operators', 'Server Operators', 'DnsAdmins', 'Domain Controllers', 'Domain Users', 'Domain Computers', 'Domain Guests', 'Group Policy Creator Owners', 'Protected Users', 'Key Admins', 'Enterprise Key Admins', 'Cert Publishers', 'Remote Desktop Users', 'Remote Management Users', 'Authenticated Users', 'Replicator', 'Cryptographic Operators', 'Distributed COM Users', 'Hyper-V Administrators', 'Pre-Windows 2000 Compatible Access'
         'Owner', 'Contributor', 'Reader', 'User Access Administrator', 'Role Based Access Control Administrator', 'Account Administrator', 'Service Administrator', 'CoAdministrator', 'Security Admin', 'Network Contributor', 'Virtual Machine Contributor', 'Storage Blob Data Owner', 'Storage Blob Data Contributor', 'Storage Blob Data Reader', 'Key Vault Administrator', 'Log Analytics Contributor', 'Microsoft Sentinel Contributor', 'Help Desk Operator', 'Policy and Profile manager', 'Read Only Operator', 'Application Manager', 'Endpoint Security Manager', 'Intune Role Administrator', 'School Administrator', 'Organization Management', 'View-Only Organization Management', 'Recipient Management', 'Compliance Management', 'Hygiene Management', 'Records Management', 'Discovery Management', 'eDiscovery Manager'
         'Global Administrator', 'Global Reader', 'Privileged Role Administrator', 'Privileged Authentication Administrator', 'Authentication Administrator', 'Authentication Policy Administrator', 'Security Administrator', 'Security Operator', 'Security Reader', 'Conditional Access Administrator', 'Application Administrator', 'Application Developer', 'Cloud Application Administrator', 'Cloud Device Administrator', 'Compliance Administrator', 'Compliance Data Administrator', 'Intune Administrator', 'Hybrid Identity Administrator', 'Exchange Administrator', 'Exchange Recipient Administrator', 'SharePoint Administrator', 'Teams Administrator', 'Teams Communications Administrator', 'User Administrator', 'Guest Inviter', 'Groups Administrator', 'Helpdesk Administrator', 'Password Administrator', 'License Administrator', 'Billing Administrator', 'Reports Reader', 'Message Center Reader', 'Directory Readers', 'Directory Writers', 'Directory Synchronization Accounts', 'On Premises Directory Sync Account', 'Domain Name Administrator', 'External Identity Provider Administrator', 'Identity Governance Administrator', 'Lifecycle Workflows Administrator', 'Attribute Definition Administrator', 'Attribute Assignment Administrator', 'Azure DevOps Administrator', 'Azure Information Protection Administrator', 'Azure AD Joined Device Local Administrator', 'Microsoft Entra Joined Device Local Administrator', 'Fabric Administrator', 'Power BI Administrator', 'Power Platform Administrator', 'Dynamics 365 Administrator', 'Partner Tier1 Support', 'Partner Tier2 Support', 'Service Support Administrator', 'Windows 365 Administrator', 'Windows Update Deployment Administrator', 'Global Secure Access Administrator', 'Agent ID Administrator', 'Agent Registry Administrator', 'AI Administrator', 'Office Apps Administrator', 'Printer Administrator', 'Search Administrator', 'Knowledge Administrator', 'Usage Summary Reports Reader', 'User Experience Success Manager'
@@ -30,8 +30,43 @@ $script:PostureMicrosoftValue = [System.Collections.Generic.HashSet[string]]::ne
         'Suspicious email sending patterns detected', 'Suspicious connector activity', 'Suspicious email forwarding activity', 'Messages have been delayed', 'Tenant restricted from sending unprovisioned email', 'Tenant restricted from sending email', 'A potentially malicious URL click was detected'
         'Criminal activity', 'Hacking', 'Illegal software'
     ), [System.StringComparer]::OrdinalIgnoreCase)
+# The values a check prints from a known set, which checks/facts.json names in a fact's label: "(required or
+# notRequired)", "(all, selected or none)". Read once (Get-PostureKnownValue).
+$script:PostureKnownValue = $null
 # Words of a text: a run of letters, marks and digits of any script.
 $script:PostureWord = [regex]::new('[\p{L}\p{M}\p{N}]+', 'CultureInvariant, Compiled')
+
+function Get-PostureKnownValue {
+    <#
+    .SYNOPSIS
+        The values of Microsoft's that a check prints as what it observed, from a known set: each word of two or more
+        alternatives a fact's label in checks/facts.json gives in brackets ("Device setting for MFA to register or
+        join (required or notRequired)"). They are kept as they are in a copy made to share, wherever else the
+        evidence holds them: a live run of 0.4.1 hid notRequired as policy-167, because a property in no list of
+        Get-PostureNameProperty.ps1 held it too.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.HashSet[string]])]
+    param()
+
+    if ($null -eq $script:PostureKnownValue) {
+        $known = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $file = Join-Path (Get-PostureDataFolder -Name 'checks') 'facts.json'
+        if (Test-Path -LiteralPath $file -PathType Leaf) {
+            $doc = Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable
+            foreach ($label in @($(if ($doc['facts']) { $doc['facts'].get_Values() }))) {
+                foreach ($m in [regex]::Matches([string]$label, '\(([^()]*)\)')) {
+                    $choices = @(($m.Groups[1].Value -split ',|\bor\b') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                    # A word in brackets alone is a unit or an aside ("(days)"), not a set of values.
+                    if ($choices.Count -lt 2) { continue }
+                    foreach ($c in $choices) { if ($c -cmatch '^[a-z][A-Za-z0-9]+$') { $null = $known.Add($c) } }
+                }
+            }
+        }
+        $script:PostureKnownValue = $known
+    }
+    return , $script:PostureKnownValue
+}
 
 function Add-PostureWord {
     <#
@@ -97,6 +132,7 @@ function Get-PostureRunName {
     $names = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $keep = [System.Collections.Generic.HashSet[string]]::new($script:PostureMicrosoftName, [System.StringComparer]::OrdinalIgnoreCase)
     $keep.UnionWith($script:PostureMicrosoftValue)
+    $keep.UnionWith((Get-PostureKnownValue))
     $rank = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if (-not (Test-Path -LiteralPath $Evidence -PathType Container)) { return @{ names = $names; keep = $keep } }
     $row = @{ kind = '' }

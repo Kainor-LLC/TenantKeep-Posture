@@ -42,7 +42,7 @@ function Get-PostureIdentityFact {
         return $parsed
     }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
-    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notApplicable = @{}; $notes = @{}; $reasons = @{}
+    $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}; $notApplicable = @{}; $notLicensed = @{}; $notes = @{}; $reasons = @{}
     # A list of affected objects holds 500 at most; affectedCounts carries how many there are.
     $affectedCounts = @{}
     $missing = { param([string] $Id, [string] $File) $notEvaluated[$Id] = "$File.json was not collected (run Invoke-PostureCollection, check errors.txt and the scopes)." }
@@ -1626,6 +1626,22 @@ function Get-PostureIdentityFact {
     # name is eligible, and that is worth knowing. An alert that is off names nobody and says nothing.
     # Whether an alert has ever scanned the tenant: the date of the last run, there and not the year 1.
     $alertRan = { param($Alert) $x = & $v $Alert 'LastScannedDateTime'; $day = $(if ($x) { ConvertTo-PostureUtcDateTime $x }); [bool]($day -and $day.Year -gt 2010) }
+    # PIM scans for its alerts only in a tenant with Entra ID P2 or Entra ID Governance. Where the subscriptions, read
+    # whole, show that no enabled one carries either plan set up (a suite that includes Entra ID P2 counts; a suspended
+    # subscription does not), the three alert checks are not applicable, whatever the profile lists, rather than asking
+    # for a scan the tenant cannot run. Where a subscription that could carry them does not say its state, its plans or
+    # whether a plan is set up (Test-PostureServicePlanHeld answers null), whether PIM can scan is not known and the
+    # three have no answer. Without the list, or with it read in part, the alerts decide as before: the list is not
+    # what they are judged on, and the alerts' own files say whether PIM scanned.
+    $pimSkus = @((& $load '01-subscribed-skus') | Where-Object { $_ })
+    if ($pimSkus.Count -gt 0 -and @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -eq 0) {
+        # A subscription in Warning is in its grace period and still held, as the licence gate counts it.
+        $pimHeld = Test-PostureServicePlanHeld -Sku $pimSkus -Plan 'AAD_PREMIUM_P2', 'Entra_Identity_Governance' -Counted 'Enabled', 'Warning'
+        foreach ($id in 'ID-081', 'ID-084', 'ID-085') {
+            if ($pimHeld -eq $false) { $notLicensed[$id] = 'No enabled subscription in 01-subscribed-skus.json carries Entra ID P2 or Entra ID Governance, which PIM needs to scan for its alerts, whatever the profile lists. Nothing to collect or scan.' }
+            elseif ($null -eq $pimHeld) { $notEvaluated[$id] = "Whether the tenant holds Entra ID P2 or Entra ID Governance, which PIM needs to scan for its alerts, is not known: a subscription in 01-subscribed-skus.json does not say its state, its service plans or whether a plan is set up. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        }
+    }
     $pimAlert = & $load '04-pim-alerts'
     if ($null -eq $pimAlert) { & $missing 'ID-081' '04-pim-alerts' }
     else {
@@ -2101,5 +2117,5 @@ function Get-PostureIdentityFact {
 
     $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'ID-003' = @{ name = 'syncedAdminScope'; values = 'standing', 'all' }; 'ID-057' = @{ name = 'narrowerRoleList'; values = 'privileged', 'cisa' }; 'ID-058' = @{ name = 'pimRoleList'; values = 'privileged', 'cisa' }; 'ID-008' = @{ name = 'userConsentAllowed'; values = 'lowImpact', 'none' }; 'ID-020' = @{ name = 'guestInviters'; values = 'members', 'guestInviters' }; 'ID-021' = @{ name = 'guestAccess'; values = 'restricted', 'limited' } }
     foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('04-role-assignments-active.json', '06-users.json', '06-signins-summary.json', '02-authorization-policy.json', '10-app-registrations.json', '10-app-registration-owners.json', '10-graph-app-permissions.json', '10-agent-identities.json', '10-agent-blueprints.json', '10-agent-blueprint-principals.json', '10-agent-users.json', '10-service-principals.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notLicensed = $notLicensed; notes = $notes; reasons = $reasons; evidence = @('04-role-assignments-active.json', '06-users.json', '06-signins-summary.json', '02-authorization-policy.json', '10-app-registrations.json', '10-app-registration-owners.json', '10-graph-app-permissions.json', '10-agent-identities.json', '10-agent-blueprints.json', '10-agent-blueprint-principals.json', '10-agent-users.json', '10-service-principals.json') }
 }

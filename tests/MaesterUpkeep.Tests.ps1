@@ -177,6 +177,65 @@ Describe 'Exposure management (EP-041 to EP-043), linked accounts (ID-082) and t
         $r.status | Should -Be $Status -Because $r.reason
     }
 
+    # A live run of 0.4.1 was on a tenant whose standalone Entra ID P2 is suspended and which holds P2 through a suite.
+    # What decides is whether an enabled subscription carries the plan, not what the profile lists.
+    It 'ID-081, ID-084 and ID-085 are not applicable where no enabled subscription carries Entra ID P2 or Governance, and judged where one does: <Case>' -ForEach @(
+        @{ Case = 'Business Premium, and Entra ID P2 suspended'; Expect = 'notApplicable'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
+        @{ Case = 'Entra ID P2 in a suite, beside a suspended Entra ID P2'; Expect = 'pass'; Skus = @((@{ skuPartNumber = 'DEFENDER_SUITE_FOR_BUSINESS_PREMIUM_NEW'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }, @{ servicePlanName = 'ATA'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
+        # A subscription in Warning is in its grace period and still held, as the licence gate counts it (R1-3).
+        @{ Case = 'Entra ID P2 in its grace period (Warning)'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Warning'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'Entra ID Governance'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'Microsoft_Entra_ID_Governance'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'Entra_Identity_Governance'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'a subscription that does not list its plans'; Expect = 'notEvaluated'; Skus = @(@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }, @{ skuPartNumber = 'X'; capabilityStatus = 'Enabled' }) }
+        @{ Case = 'a subscription that does not say its state'; Expect = 'notEvaluated'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) }
+        # Without the list the alerts decide, as before: it is not what they are judged on.
+        @{ Case = 'no subscription list'; Expect = 'pass'; Skus = $null }
+    ) {
+        foreach ($a in @{ Id = 'ID-081'; File = '04-pim-alerts' }, @{ Id = 'ID-084'; File = '04-pim-alert-stale' }, @{ Id = 'ID-085'; File = '04-pim-alert-outside' }) {
+            $good = @{ IsActive = $false; IsEnabled = $true; LastScannedDateTime = '2026-11-14T00:00:00Z'; Incidents = @() }
+            $r = & $script:Judge $a.Id @{ '01-subscribed-skus' = $Skus; $a.File = $good }
+            $r.status | Should -Be $Expect -Because "$($a.Id): $($r.reason)"
+            if ($Expect -eq 'notApplicable') {
+                $r.reason | Should -Match '^No enabled subscription .* carries Entra ID P2 or Entra ID Governance'
+                $r.reason | Should -Not -Match 'Open PIM'
+                (& $script:Judge $a.Id @{ '01-subscribed-skus' = $Skus; $a.File = $null }).status | Should -Be 'notApplicable' -Because 'the alert was never scanned, and the subscriptions say why'
+            }
+            if ($Expect -eq 'notEvaluated') { $r.reason | Should -Match '^Whether the tenant holds Entra ID P2 or Entra ID Governance, .* is not known' }
+        }
+    }
+
+    It 'names in Run Health a licence the profile lists that no enabled subscription carries, and not one a suite carries' {
+        $make = {
+            param([object[]] $Skus)
+            $run = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path $run
+            ConvertTo-Json -InputObject $Skus -Depth 10 | Set-Content -LiteralPath (Join-Path $made.Evidence '01-subscribed-skus.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            (New-PostureReport -Evidence $made.Evidence -Client (Join-Path $made.Path 'client') -Format Markdown -OutputPath (Join-Path $run 'out') -PassThru 6>$null 3>$null).Report.runHealth.profileLicences
+        }
+        $suite = @{ skuPartNumber = 'DEFENDER_SUITE_FOR_BUSINESS_PREMIUM_NEW'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }, @{ servicePlanName = 'ATA'; provisioningStatus = 'Success' }) }
+        $p2Off = @{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }
+        $p1 = @{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }
+        $with = & $make @($suite, $p2Off, $p1)
+        $with | Should -Not -BeNullOrEmpty -Because 'the demo profile lists more than these carry'
+        @($with.notCarried) | Should -Not -Contain 'P2' -Because 'the suite carries Entra ID P2, whatever the suspended subscription beside it says'
+        @($with.notCarried) | Should -Not -Contain 'MDI'
+        @($with.notCarried) | Should -Contain 'Intune'
+        @($with.carried) | Should -Contain 'P2'
+        $without = & $make @($p2Off, $p1)
+        @($without.notCarried) | Should -Contain 'P2' -Because 'nothing enabled carries it'
+        $without.say | Should -Match '^The profile lists .*P2.*, which no enabled subscription in 01-subscribed-skus\.json carries\. The subscriptions carry: .*P1'
+        # R1-2: what the subscriptions cannot show is never one to remove. The demo profile lists SAM and E5.
+        @($with.notCarried) + @($without.notCarried) | Should -Not -Contain 'SAM' -Because 'no service plan is known for SAM'
+        $spb = @{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }
+        $edu = @{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }
+        @((& $make @($spb)).notCarried) | Should -Contain 'E5' -Because 'every part number is one the report knows, and none is E5'
+        @((& $make @($spb, $edu)).notCarried) | Should -Not -Contain 'E5' -Because 'a suite the report does not know may be E5 under a name of its own'
+        # R2-1: a government tenant's plans, which the demo profile's Intune and MDO2 are carried by.
+        $gcc = @((@{ skuPartNumber = 'M365_G5_GCC'; capabilityStatus = 'Enabled'; servicePlans = @('ATP_ENTERPRISE_GOV', 'THREAT_INTELLIGENCE_GOV', 'AAD_PREMIUM_P2' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }), (@{ skuPartNumber = 'INTUNE_A_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'INTUNE_A_GOV'; provisioningStatus = 'Success' }) }))
+        $gov = @((& $make $gcc).notCarried)
+        foreach ($t in 'Intune', 'MDO1', 'MDO2', 'P2') { $gov | Should -Not -Contain $t -Because "a government plan carries $t" }
+    }
+
     It 'ID-085 counts a break-glass account the alert names, and says why' {
         $bg = @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Path 'client' 'profile.json') | ConvertFrom-Json -AsHashtable)['breakGlass'])[0]
         $upn = $(if ($bg -is [string]) { $bg } else { [string]$bg['upn'] })
@@ -324,6 +383,10 @@ Describe 'What the collectors write' {
         Join-Path $r.Folder '04-pim-alerts.json' | Should -Exist
         $pf = Join-Path $script:Root 'alert-refused-profile.json'
         '{ "version": 1, "identityModel": "cloud-only", "licenses": ["P1", "P2"] }' | Set-Content -LiteralPath $pf
+        # A tenant that holds Entra ID P2 by its subscriptions too: where none carries it, the alert checks are not
+        # applicable whatever the profile lists, and the fixture's subscriptions carry no P2.
+        ConvertTo-Json -InputObject @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 5 }; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }, @{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) -Depth 5 | Set-Content -LiteralPath (Join-Path $r.Folder '01-subscribed-skus.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain identity -ProfilePath $pf -OutputPath (Join-Path $script:Root 'alert-refused-out') -PassThru).results) { $by[$x.id] = $x }
         foreach ($id in 'ID-084', 'ID-085') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match '04-pim-alert-' }
         $by['ID-081'].status | Should -Be 'fail'

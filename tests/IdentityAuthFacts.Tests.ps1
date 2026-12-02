@@ -189,7 +189,7 @@ Describe 'Invoke-PostureChecks for identity and auth on the fixture' {
         $null = New-PostureProfile -Path $p -NonInteractive -ThirdParty @{ mfa = 'duo' } -Licenses P1
         $r = Invoke-PostureChecks -Evidence $script:Ev -Domain auth, identity -Profile $p -OutputPath (Join-Path $script:Root 'p') -PassThru
         ($r.results | Where-Object id -eq 'AU-001').status | Should -Be 'coveredBy'
-        ($r.results | Where-Object id -eq 'ID-002').status | Should -Be 'notEvaluated'
+        ($r.results | Where-Object id -eq 'ID-002').status | Should -Be 'notApplicable' -Because 'the profile lists no P2 (not applicable since 2026-12-01)'
         ($r.results | Where-Object id -eq 'ID-002').reason | Should -Be 'Requires P2.'
     }
 }

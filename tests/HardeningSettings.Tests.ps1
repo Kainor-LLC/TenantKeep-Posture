@@ -1099,7 +1099,7 @@ Describe 'Passkey settings, Authenticator codes, guest sessions and workload ide
 
     It 'CA-026 and CA-027 need the Workload Identities licence, and say so without it' {
         $by = & $script:Policies $null
-        foreach ($id in 'CA-026', 'CA-027') { $by[$id].status | Should -Be 'notEvaluated'; $by[$id].reason | Should -Match 'WorkloadID' -Because $id }
+        foreach ($id in 'CA-026', 'CA-027') { $by[$id].status | Should -Be 'notApplicable' -Because 'not applicable since 2026-12-01: the tenant does not hold the licence'; $by[$id].reason | Should -Match 'WorkloadID' -Because $id }
     }
 }
 

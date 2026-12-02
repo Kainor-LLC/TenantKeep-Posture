@@ -293,7 +293,7 @@ function Invoke-PostureGraphPage {
             if ($transient -and $attempt -lt $policy.maxAttempts) {
                 $wait = Get-PostureRetryDelay -ErrorRecord $err -Attempt $attempt
                 Write-Verbose "Graph answered $(if ($status) { $status } else { 'no response' }) for $Url; waiting $([int]$wait) s (attempt $attempt of $($policy.maxAttempts))."
-                if ($script:PostureProgress) { $script:PostureProgress.label = "waiting $([int]$wait) s: Microsoft asked to slow down ($(if ($status) { $status } else { 'no response' }))"; Write-PostureProgress -Force }
+                if ($script:PostureProgress) { $script:PostureProgress.label = Get-PostureRetryLabel -ErrorRecord $err -Status $status -Seconds $wait; Write-PostureProgress -Force }
                 if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
                 continue
             }
@@ -310,8 +310,11 @@ function Invoke-PostureGraphPage {
             }
             $what = "$Method $Url"
             $tries = $(if ($attempt -gt 1) { " after $attempt attempts" } else { '' })
-            if ($graphMessage) { throw "$($err.Exception.Message) [$what]$tries $graphMessage" }
-            throw "$($err.Exception.Message) [$what]$tries"
+            # A server error that outlasted every retry is said in words first: the service failed, and nothing in the
+            # sign-in or the request is known to be wrong.
+            $plain = $(if ($transient -and $status -ge 500 -and $status -ne 503) { "Microsoft's service failed ($status) on each of $attempt tries. " } else { '' })
+            if ($graphMessage) { throw "$plain$($err.Exception.Message) [$what]$tries $graphMessage" }
+            throw "$plain$($err.Exception.Message) [$what]$tries"
         }
     }
 }
@@ -356,6 +359,39 @@ function Test-PostureTransientError {
         $ex = $ex.InnerException
     }
     return [bool]([string]$ErrorRecord.Exception.Message -match '(?i)(timed out|timeout|connection (was )?(reset|closed|refused)|No such host|temporarily unavailable)')
+}
+
+function Get-PostureRetryLabel {
+    <#
+    .SYNOPSIS
+        What the progress line says while a request waits to be sent again. Only 429 and 503, or an answer with
+        Retry-After, ask the caller to slow down; any other server error is the service failing, and no answer at all
+        is said as that.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [System.Management.Automation.ErrorRecord] $ErrorRecord,
+        [int] $Status,
+        [double] $Seconds,
+        # Who answered: Microsoft for Graph, Azure, Power BI or Power Platform.
+        [string] $Service = 'Microsoft',
+        # The answer carried Retry-After (the callers that read their own headers say so).
+        [switch] $RetryAfter
+    )
+
+    $asked = [bool]$RetryAfter
+    if (-not $asked -and $ErrorRecord) {
+        foreach ($candidate in @($ErrorRecord.Exception, $ErrorRecord.Exception.InnerException)) {
+            if (-not ($candidate -and $candidate.PSObject.Properties['Response'] -and $candidate.Response)) { continue }
+            try { $ra = $candidate.Response.Headers.RetryAfter; if ($ra -and ($ra.Delta -or $ra.Date)) { $asked = $true } }
+            catch { Write-Verbose 'No Retry-After header.' }
+        }
+    }
+    $wait = "waiting $([int]$Seconds) s: "
+    if ($Status -in 429, 503 -or ($asked -and $Status -gt 0)) { return "$wait$Service asked to slow down ($Status)" }
+    if ($Status -gt 0) { return "$wait$(if ($Service -eq 'Microsoft') { "Microsoft's" } else { "$Service's" }) service failed ($Status), trying again" }
+    return "${wait}no answer from $Service, trying again"
 }
 
 function Get-PostureRetryDelay {

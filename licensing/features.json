@@ -88,7 +88,8 @@
         "INTUNE_A",
         "INTUNE_A_VL",
         "INTUNE_EDU",
-        "INTUNE_SMBIZ"
+        "INTUNE_SMBIZ",
+        "INTUNE_A_GOV"
       ],
       "includes": [],
       "what": "Device enrollment, compliance, configuration, app protection.",
@@ -175,7 +176,8 @@
       "name": "Microsoft Defender for Office 365 Plan 1",
       "token": "MDO1",
       "plans": [
-        "ATP_ENTERPRISE"
+        "ATP_ENTERPRISE",
+        "ATP_ENTERPRISE_GOV"
       ],
       "includes": [],
       "what": "Safe Links, Safe Attachments, anti-phishing impersonation protection.",
@@ -187,7 +189,8 @@
       "name": "Microsoft Defender for Office 365 Plan 2",
       "token": "MDO2",
       "plans": [
-        "THREAT_INTELLIGENCE"
+        "THREAT_INTELLIGENCE",
+        "THREAT_INTELLIGENCE_GOV"
       ],
       "includes": [
         "mdo1"
@@ -225,7 +228,8 @@
       "token": "IP1",
       "plans": [
         "MIP_S_CLP1",
-        "RMS_S_PREMIUM"
+        "RMS_S_PREMIUM",
+        "RMS_S_PREMIUM_GOV"
       ],
       "includes": [],
       "what": "Manual sensitivity labels with encryption.",
@@ -294,7 +298,8 @@
       "name": "Purview eDiscovery (Premium)",
       "token": "eDiscoveryPremium",
       "plans": [
-        "EQUIVIO_ANALYTICS"
+        "EQUIVIO_ANALYTICS",
+        "EQUIVIO_ANALYTICS_GOV"
       ],
       "includes": [],
       "what": "Review sets, analytics and holds at scale.",

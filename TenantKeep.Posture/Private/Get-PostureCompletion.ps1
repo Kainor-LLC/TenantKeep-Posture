@@ -13,8 +13,9 @@ function Get-PostureCompletion {
           - one of the module's own collectors, only when it did not run at all (skipped when the run started, not
             finished, or none of its files are there). A step that failed inside a collector that ran is Run
             Health's to explain, and gets one row here that points to it.
-        A check that is not evaluated for want of a licence waits for nothing that can be collected and is not
-        counted. {run}, {client} and {imports} in the catalog's commands become this run's paths.
+        A check that needs a licence the tenant does not hold is not applicable (Invoke-PostureCheckEvaluation)
+        and waits for nothing; one an older run left not evaluated for that reason is not counted either.
+        {run}, {client} and {imports} in the catalog's commands become this run's paths.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -76,7 +77,10 @@ function Get-PostureCompletion {
             $wasSkipped = $skipped.Contains($collector)
             $anyFile = @($present | Where-Object { & $provides $e $_ }).Count -gt 0
             if (-not $wasSkipped -and ($collector -in $finished -or $anyFile)) { continue }
-            if ($wasSkipped) { $note = "Skipped when the run started: $(Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored)" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
+            # Azure left out because the profile says the tenant has none: the checks wait on that answer, which only
+            # the admin can change, so the row says how rather than calling the domain not applicable.
+            if ($wasSkipped -and $collector -eq 'Azure' -and [string]$skipped[$collector] -match '(?i)^\s*(the )?profile says azure: none') { $note = 'Waiting on the profile, which says azure: none, so Azure was not read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.' }
+            elseif ($wasSkipped) { $note = "Skipped when the run started: $(Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored)" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
         }
         elseif ($count -eq 0) { continue }
         $rows.Add([ordered]@{ id = $id; title = [string]$e['title']; checks = $count; who = [string]$e['who']; where = [string]$e['where']; get = (& $fill ([string]$e['get'])); bring = (& $fill ([string]$(if ($e.Contains('bring')) { $e['bring'] }))); note = $note; order = $order })

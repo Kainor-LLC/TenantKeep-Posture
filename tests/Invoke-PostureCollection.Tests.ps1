@@ -202,7 +202,14 @@ Describe 'Invoke-PostureCollection' {
         }
 
         It 'feeds the governance checks from the same folder' {
-            $run = Invoke-PostureChecks -Evidence $script:R.Folder -Domain governance -PassThru
+            # The fixture's subscriptions are Business Premium, which carries no Entra ID P2: without a profile, the
+            # checks that need it are not applicable (since 2026-12-01). A profile that lists the licences judges them.
+            $bare = @{}; foreach ($r in (Invoke-PostureChecks -Evidence $script:R.Folder -Domain governance -PassThru).results) { $bare[$r.id] = $r }
+            $bare['GV-002'].status | Should -Be 'notApplicable'
+            $bare['GV-002'].reason | Should -Match '^Requires '
+            $pf = Join-Path $TestDrive 'governance-profile.json'
+            '{ "version": 1, "licenses": ["E5", "P1", "P2", "Governance"] }' | Set-Content -LiteralPath $pf
+            $run = Invoke-PostureChecks -Evidence $script:R.Folder -Domain governance -ProfilePath $pf -OutputPath (Join-Path $TestDrive 'governance-out') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by['GV-002'].status | Should -Be 'pass' -Because 'a recurring review targets role assignments'
             $by['GV-003'].status | Should -Be 'pass'
