@@ -18,9 +18,9 @@
     Then, once, a Global Administrator runs Grant-ManagedIdentityGraphRole.ps1 with the tenant id and the printed
     principal id.
 .EXAMPLE
-    ./deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -WhatIf
+    ./deploy.ps1 -ResourceGroup rg-posture -Location centralus -WhatIf
 .EXAMPLE
-    ./deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -EmailTo secops@kainor.com -EmailFrom ca-monitor@kainor.com
+    ./deploy.ps1 -ResourceGroup rg-posture -Location centralus -EmailTo secops@contoso.example -EmailFrom ca-monitor@contoso.example
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Deployment script output is for the console.')]

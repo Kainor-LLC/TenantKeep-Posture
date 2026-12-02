@@ -181,6 +181,74 @@ Describe 'docs/footprint.md on the scheduled run''s identity' {
     }
 }
 
+Describe 'The examples a customer copies' {
+    BeforeAll {
+        # Examples (help, comments, docs) use placeholders: a customer who copies one must not deploy into the
+        # publisher's own resource names or send alerts to the publisher's mail. Files looked in: everything under
+        # deploy/, the published docs (the names .gitignore lets through), README.md, SECURITY.md and the module
+        # folder, which holds every public cmdlet's help.
+        # A mail address at the publisher's domain is allowed only when it is a contact the publisher means a reader
+        # to write to: security@ (SECURITY.md, how to report a vulnerability) and licensing@ (where a licence comes
+        # from, docs/architecture.md).
+        $script:PublisherContacts = @('security@kainor.com', 'licensing@kainor.com')
+        # The publisher's own dev resource group and Automation account, built from parts so this file does not hold
+        # the names whole.
+        $script:DevResourcePattern = '(?<![\w-])(?:rg|aa)-tenantkeep-' + 'dev(?![\w-])'
+        $script:MailPattern = '[A-Za-z0-9._%+-]+@kainor\.com(?![\w.-]*[A-Za-z0-9])'
+
+        $ignore = Get-Content -LiteralPath (Join-Path $script:Repo '.gitignore')
+        $docs = @($ignore | Where-Object { $_ -match '^!docs/(.+)$' } | ForEach-Object { Join-Path $script:Repo 'docs' $_.Substring(6) })
+        $script:ExampleFiles = @(
+            Get-ChildItem -LiteralPath (Join-Path $script:Repo 'deploy') -Recurse -File
+            Get-ChildItem -LiteralPath (Join-Path $script:Repo 'TenantKeep.Posture') -Recurse -File
+            Get-Item -LiteralPath (Join-Path $script:Repo 'README.md'), (Join-Path $script:Repo 'SECURITY.md')
+            $docs | Where-Object { Test-Path -LiteralPath $_ } | Get-Item
+        ) | Where-Object { $_.Extension -in '.ps1', '.psm1', '.psd1', '.md', '.json', '.bicep', '.yml', '.yaml', '.plist', '.txt' }
+
+        $script:FindIn = {
+            param([System.IO.FileInfo[]] $Files, [string] $Pattern, [string[]] $Allowed = @())
+            foreach ($f in $Files) {
+                $text = Get-Content -Raw -LiteralPath $f.FullName
+                if (-not $text) { continue }
+                foreach ($m in [regex]::Matches($text, $Pattern, 'IgnoreCase')) {
+                    if ($m.Value.ToLowerInvariant() -in $Allowed) { continue }
+                    '{0}: {1}' -f ([System.IO.Path]::GetRelativePath($script:Repo, $f.FullName) -replace '\\', '/'), $m.Value
+                }
+            }
+        }
+    }
+
+    It 'looks in the deploy scripts, the published docs, the README and the module''s help' {
+        $rel = @($script:ExampleFiles | ForEach-Object { [System.IO.Path]::GetRelativePath($script:Repo, $_.FullName) -replace '\\', '/' })
+        $rel | Should -Contain 'deploy/automation/deploy.ps1'
+        $rel | Should -Contain 'deploy/setup/New-PosturePurviewApp.ps1'
+        $rel | Should -Contain 'docs/scheduling.md'
+        $rel | Should -Contain 'README.md'
+        @($rel | Where-Object { $_ -like 'TenantKeep.Posture/Public/*.ps1' }).Count | Should -BeGreaterThan 10
+    }
+
+    It 'names no mail address at the publisher''s domain except its published contacts' {
+        $found = @(& $script:FindIn $script:ExampleFiles $script:MailPattern $script:PublisherContacts)
+        $found | Should -BeNullOrEmpty -Because 'an example that mails the publisher reads as alerts leaving the customer''s environment; use contoso.example'
+    }
+
+    It 'names none of the publisher''s own dev resources' {
+        $found = @(& $script:FindIn $script:ExampleFiles $script:DevResourcePattern)
+        $found | Should -BeNullOrEmpty -Because 'a customer copying the example would deploy into the publisher''s names; use a placeholder such as rg-posture'
+    }
+
+    It 'finds both kinds in a file that has them, and lets a published contact through' {
+        $tmp = Join-Path $TestDrive 'example.md'
+        $sample = "deploy.ps1 -ResourceGroup rg-tenantkeep-" + "dev -EmailTo ops" + "@kainor.com`nWrite to security" + "@kainor.com.`nSee https://kainor.com"
+        Set-Content -LiteralPath $tmp -Value $sample
+        $file = Get-Item -LiteralPath $tmp
+        $mail = @(& $script:FindIn $file $script:MailPattern $script:PublisherContacts)
+        $mail.Count | Should -Be 1
+        $mail[0] | Should -BeLike '*: ops@*'
+        @(& $script:FindIn $file $script:DevResourcePattern).Count | Should -Be 1
+    }
+}
+
 Describe 'baselines/README.md on CISA SCuBA' {
     It 'gives the number of checks the catalog maps to SCuBA' {
         Import-Module (Join-Path $script:Repo 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force

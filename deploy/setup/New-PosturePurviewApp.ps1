@@ -24,7 +24,7 @@
     Certificate validity. Renew by running this script again before it expires; the runbook always reads the current version.
 .EXAMPLE
     az login --tenant <tenant id>
-    ./deploy/setup/New-PosturePurviewApp.ps1 -ResourceGroup rg-tenantkeep-dev -AutomationAccount aa-tenantkeep-dev -VaultName kv-tenant-abcd1234
+    ./deploy/setup/New-PosturePurviewApp.ps1 -ResourceGroup rg-posture -AutomationAccount <automationAccountName output> -VaultName kv-tenant-abcd1234
 #>
 [CmdletBinding(SupportsShouldProcess)]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'One-time admin script output is for the console.')]

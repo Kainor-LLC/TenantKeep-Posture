@@ -38,13 +38,16 @@ services: Teams and email, above. A deployment that had the Automation variables
 
 ```powershell
 az login --tenant <tenant id>
-./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -WhatIf     # preview
-./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -Location centralus -EmailTo secops@contoso.example -EmailFrom ca-monitor@contoso.example
+./deploy/automation/deploy.ps1 -ResourceGroup rg-posture -Location centralus -WhatIf     # preview
+./deploy/automation/deploy.ps1 -ResourceGroup rg-posture -Location centralus -EmailTo secops@contoso.example -EmailFrom ca-monitor@contoso.example
 # then, once, as a Global Administrator:
 Connect-MgGraph -TenantId <tenant id> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All
 ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <printed id> -IncludeMailSend
-az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-CaSnapshotCycle
+az automation runbook start -g rg-posture --automation-account-name <automationAccountName output> -n Invoke-CaSnapshotCycle
 ```
+
+`rg-posture` stands for the resource group you choose. The Automation account's name comes from the template,
+`aa-<BaseName>-<EnvName>`, and deploy.ps1 prints it on its "Automation account" line.
 
 Since 0.4.1 the grant script takes `-TenantId` and refuses a Graph session in any other tenant, before it reads or
 grants anything. A command line saved from an earlier release stops at the missing parameter; add the tenant id to it:
@@ -67,12 +70,12 @@ succeeded, builds the report against the previous run for the trend, exports the
 collector that could not sign in is named in the job output and in the report's "not collected" list.
 
 ```powershell
-./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -IncludePosture -Organization contoso.onmicrosoft.com -ClientFolder ~/tenantkeep/clients/contoso
+./deploy/automation/deploy.ps1 -ResourceGroup rg-posture -IncludePosture -Organization contoso.onmicrosoft.com -ClientFolder ~/tenantkeep/clients/contoso
 Connect-MgGraph -TenantId <tenant id> -Scopes AppRoleAssignment.ReadWrite.All, Application.Read.All, RoleManagement.ReadWrite.Directory
 ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <printed id> -IncludePosture
 az role assignment create --assignee-object-id <printed id> --assignee-principal-type ServicePrincipal --role Reader --scope /subscriptions/<id>
 az role assignment create --assignee-object-id <printed id> --assignee-principal-type ServicePrincipal --role "Security Reader" --scope /subscriptions/<id>
-az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-PostureCycle
+az automation runbook start -g rg-posture --automation-account-name <automationAccountName output> -n Invoke-PostureCycle
 ```
 
 What the identity gets with -IncludePosture: the Graph application roles the collectors use (every one
@@ -130,9 +133,9 @@ stays in the sandbox at any size.
 # The worker group and its machine are the customer's to create (an Azure VM or an Arc-enabled server with the Hybrid
 # Worker extension, PowerShell 7.4 or later, and the modules: Install-Module TenantKeep.Posture, Microsoft.Graph.Authentication,
 # ExchangeOnlineManagement, PnP.PowerShell, MicrosoftTeams, Az.Accounts, Az.ResourceGraph).
-./deploy/automation/deploy.ps1 -ResourceGroup rg-tenantkeep-dev -IncludePosture -Organization contoso.onmicrosoft.com -HybridWorkerGroup posture-workers -HybridWorkerPrincipalId <object id of the worker machine's identity>
+./deploy/automation/deploy.ps1 -ResourceGroup rg-posture -IncludePosture -Organization contoso.onmicrosoft.com -HybridWorkerGroup posture-workers -HybridWorkerPrincipalId <object id of the worker machine's identity>
 ./deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -TenantId <tenant id> -PrincipalId <the same object id> -IncludePosture
-az automation runbook start -g rg-tenantkeep-dev --automation-account-name aa-tenantkeep-dev -n Invoke-PostureCycle --run-on posture-workers
+az automation runbook start -g rg-posture --automation-account-name <automationAccountName output> -n Invoke-PostureCycle --run-on posture-workers
 ```
 
 `-HybridWorkerGroup` makes the monthly schedule start the same runbook on that group; running the script again
@@ -158,7 +161,7 @@ Learned on the first Kainor runs (2026-10-15), all baked into the runbook:
   identity only" (docs/conventions.md), and the credential is the customer's, in the customer's vault.
 
   ```powershell
-  ./deploy/setup/New-PosturePurviewApp.ps1 -ResourceGroup rg-tenantkeep-dev -AutomationAccount aa-tenantkeep-dev -VaultName <purviewVaultName output>
+  ./deploy/setup/New-PosturePurviewApp.ps1 -ResourceGroup rg-posture -AutomationAccount <automationAccountName output> -VaultName <purviewVaultName output>
   ```
 
   Proven in Kainor on 2026-10-15. With Global Reader the app-only session reads labels, label policies, DLP, retention
