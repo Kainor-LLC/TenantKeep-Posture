@@ -48,10 +48,13 @@ BeforeAll {
     $script:Read = { param([string] $Dir, [string] $Name) Get-Content -Raw -LiteralPath (Join-Path $Dir "$Name.json") | ConvertFrom-Json -AsHashtable }
     $script:Write = { param([string] $Name, $Data) $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Path $dir | Out-Null; if ($Name) { ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $dir "$Name.json") }; $dir }
     $script:Judge = {
-        param([string] $Id, [string] $Dir)
+        param([string] $Id, [string] $Dir, [string] $IdentityModel = 'hybrid-connect')
         foreach ($f in '09-intune-config-profiles-settings-catalog', '09-intune-policy-settings') { '[]' | Set-Content -LiteralPath (Join-Path $Dir "$f.json") }
         $pf = Join-Path $Dir 'p.json'
-        '{ "version": 1, "identityModel": "hybrid-connect", "licenses": ["E5", "MDE2", "MDI", "MDO2"] }' | Set-Content -LiteralPath $pf
+        # An empty identity model is a profile that does not say it.
+        $said = [ordered]@{ version = 1; licenses = @('E5', 'MDE2', 'MDI', 'MDO2') }
+        if ($IdentityModel) { $said.identityModel = $IdentityModel }
+        ConvertTo-Json -InputObject $said | Set-Content -LiteralPath $pf
         $run = InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; P = $pf } {
             param($D, $P)
             Clear-PostureEvidenceCache -Confirm:$false
@@ -147,6 +150,64 @@ Describe 'Accounts Defender for Identity found compromised (EP-052, 41019)' {
         (& $script:Judge 'EP-052' (& $script:Write 'def-12-identity-alerts' $good)).status | Should -Be 'pass'
         foreach ($k in 'CompromisedNotRemediated', 'CompromisedInProgress', 'CompromisedUnknown') { (& $script:Judge 'EP-052' (& $script:Write 'def-12-identity-alerts' (& $script:Made $good @{} @($k)))).status | Should -Be 'notEvaluated' -Because $k }
         (& $script:Judge 'EP-052' (& $script:Write 'def-12-identity-alerts' (& $script:Made $good @{ Raised = 0; Open = 0 }))).status | Should -Be 'notEvaluated'
+    }
+
+    # Defender for Identity watches on-premises Active Directory: its sensors run on domain controllers, AD CS, AD FS
+    # and Entra Connect servers. A tenant the profile calls cloud-only, where nothing collected shows an on-premises
+    # directory or a sensor, has nothing for it to mark as compromised. The directory's own answer, 01-organization.json, is needed: Graph answers onPremisesSyncEnabled null for a
+    # directory that has never synced. Each case has that file as such a directory writes it unless Org says otherwise.
+    It '<Expected> with no alert in thirty days where the profile says <Model> and <Why>' -ForEach @(
+        @{ Model = 'cloud-only'; Why = 'nothing shows an on-premises directory'; Add = @{}; Org = 'never'; Expected = 'notApplicable' }
+        @{ Model = 'cloud-only'; Why = 'the directory says it syncs from AD'; Add = @{}; Org = 'synced'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = '01-organization.json was not collected'; Add = @{}; Org = 'absent'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = 'the directory does not say whether it syncs'; Add = @{}; Org = 'unsaid'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = '01-organization.json lists nothing'; Add = @{}; Org = 'empty'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = 'the AD collector''s forest file is there'; Add = @{ 'ad-01-forest-domain' = @{ ForestName = 'corp.example' } }; Org = 'never'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = 'a sensor that is stopped'; Add = @{ '13-mdi-sensors' = @(, @{ Id = 's1'; ServiceStatus = 'stopped' }) }; Org = 'never'; Expected = 'notEvaluated' }
+        @{ Model = 'cloud-only'; Why = 'a sensor that runs'; Add = @{ '13-mdi-sensors' = @(, @{ Id = 's1'; ServiceStatus = 'running' }) }; Org = 'never'; Expected = 'pass' }
+        @{ Model = 'hybrid-connect'; Why = 'nothing shows an on-premises directory'; Add = @{}; Org = 'never'; Expected = 'notEvaluated' }
+        @{ Model = ''; Why = 'nothing shows an on-premises directory'; Add = @{}; Org = 'never'; Expected = 'notEvaluated' }
+    ) {
+        $dir = & $script:Collect
+        $files = @{}; foreach ($k in $Add.get_Keys()) { $files[$k] = $Add[$k] }
+        switch ($Org) {
+            'never' { $files['01-organization'] = @(, @{ id = 'org'; onPremisesSyncEnabled = $null }) }
+            'synced' { $files['01-organization'] = @(, @{ id = 'org'; onPremisesSyncEnabled = $true }) }
+            'unsaid' { $files['01-organization'] = @(, @{ id = 'org' }) }
+            'empty' { $files['01-organization'] = @() }
+        }
+        foreach ($k in $files.get_Keys()) { ConvertTo-Json -InputObject $files[$k] -Depth 5 -AsArray:($files[$k] -is [array]) | Set-Content -LiteralPath (Join-Path $dir "$k.json") }
+        $r = & $script:Judge 'EP-052' $dir $Model
+        $r.status | Should -Be $Expected -Because $r.reason
+        if ($Expected -eq 'notApplicable') {
+            $r.reason | Should -Match 'cloud-only'
+            $r.reason | Should -Match 'Defender for Identity watches on-premises Active Directory'
+            $r.reason | Should -Not -Match '\u2014' -Because 'user-facing text has no em dash (U+2014)'
+        }
+    }
+
+    It 'stays as it was on a cloud-only tenant whose 01-organization.json was read in part' {
+        # The journal says the step wrote the file and then failed, written as ExperienceFacts.Tests.ps1 writes it.
+        $dir = & $script:Collect
+        ConvertTo-Json -InputObject @(, @{ id = 'org'; onPremisesSyncEnabled = $null }) -Depth 5 | Set-Content -LiteralPath (Join-Path $dir '01-organization.json')
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { param($D) (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = 'Organization' }
+            @{ kind = 'file'; name = '01-organization'; rows = 1; bytes = 60; collector = 'Entra'; step = 'Organization' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = 'Organization'; cause = 'unknown'; message = 'The rest of the organization could not be read.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        @(InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { param($D) Get-PosturePartialEvidence -Folder $D | ForEach-Object { [string]$_.name } }) | Should -Contain '01-organization'
+        $r = & $script:Judge 'EP-052' $dir 'cloud-only'
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+    }
+
+    It 'still fails on a cloud-only tenant where Defender for Identity marks an account compromised' {
+        $r = & $script:Judge 'EP-052' (& $script:Collect -Open @((& $script:Open))) 'cloud-only'
+        $r.status | Should -Be 'fail' -Because 'an alert shows it watches something here'
+        (& $script:Judge 'EP-052' (& $script:Collect -Raised @((& $script:Raised))) 'cloud-only').status | Should -Be 'pass'
+        (& $script:Judge 'EP-052' (& $script:Write 'def-12-identity-alerts' @{ Open = 0; CompromisedNotRemediated = 0; CompromisedInProgress = 0; CompromisedUnknown = 0 }) 'cloud-only').status | Should -Be 'notEvaluated' -Because 'a file that does not say how many were raised does not show there were none'
     }
 }
 
@@ -348,13 +409,110 @@ Describe 'What is asked of Defender, and what its refusals say' {
         $failed[0].cause | Should -Be 'permission'
     }
 
+    # Connor's second live run (2026-12-01), a tenant with Business Premium and the Defender Suite: advanced hunting
+    # refused the query for devices exposed to the internet with "'distinct' operator: Failed to resolve scalar
+    # expression named 'EpssScore'", and the step said Microsoft gave no reason. The response as the Graph SDK hands it
+    # over: the request, the status, the headers (one of which, x-ms-ags-diagnostic, is JSON of its own) and the body,
+    # whose error object carries code, message and innerError as Microsoft's page on Graph error responses documents
+    # it. Where the SDK puts the headers is not seen on a live 400 (verify); each body shape below is one the wrapper
+    # reads.
+    It 'puts Microsoft''s reason for a refused hunting query into the step''s message, for <Why>' -ForEach @(
+        @{ Why = 'a body after a header that holds JSON'; Body = '{"error":{"code":"BadRequest","message":"Query execution has failed due to a semantic error: ''distinct'' operator: Failed to resolve scalar expression named ''EpssScore''","innerError":{"date":"2026-12-01T10:00:00","request-id":"00000000-0000-0000-0000-000000000001","client-request-id":"00000000-0000-0000-0000-000000000002"}}}'; Expect = "*no table or column named 'EpssScore'*Failed to resolve scalar expression named 'EpssScore'*" }
+        @{ Why = 'a reason in innerError under an empty message'; Body = '{"error":{"code":"BadRequest","message":"","innerError":{"message":"Semantic error: ''distinct'' operator: Failed to resolve scalar expression named ''EpssScore''","date":"2026-12-01T10:00:00","request-id":"r1"}}}'; Expect = "*no table or column named 'EpssScore'*Semantic error*" }
+        @{ Why = 'a reason in a nested innerError'; Body = '{"error":{"code":"BadRequest","message":"Bad request.","innerError":{"date":"2026-12-01T10:00:00","innerError":{"message":"Query could not be parsed at ''|'' on line [3,10]"}}}}'; Expect = "Advanced hunting refused the query as written (400 Bad Request): Bad request.*Query could not be parsed at '|' on line ``[3,10``]*" }
+        @{ Why = 'a reason in details'; Body = '{"error":{"code":"BadRequest","message":"","details":[{"code":"SemanticError","message":"Failed to resolve scalar expression named ''EpssScore''"}]}}'; Expect = "*no table or column named 'EpssScore'*" }
+        @{ Why = 'a top-level Message'; Body = '{"Message":"Failed to resolve scalar expression named ''EpssScore''"}'; Expect = "*no table or column named 'EpssScore'*" }
+    ) {
+        $dir = & $script:Licensed
+        $failed = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir; B = $Body } {
+            param($D, $B)
+            $script:HuntBody = $B
+            Clear-PostureEvidenceCache -Confirm:$false
+            Mock Invoke-MgGraphRequest {
+                if ($Uri -notlike '*/security/runHuntingQuery') { throw 'refused in this test' }
+                $ex = [System.Exception]::new('Response status code does not indicate success: BadRequest (Bad Request).')
+                $rec = [System.Management.Automation.ErrorRecord]::new($ex, 'BadRequest', 'InvalidOperation', $null)
+                $headers = "POST https://graph.microsoft.com/v1.0/security/runHuntingQuery`nHTTP/1.1 400 Bad Request`nCache-Control: no-cache`nx-ms-ags-diagnostic: {""ServerInfo"":{""DataCenter"":""West US 2"",""Slice"":""E"",""Ring"":""1"",""ScaleUnit"":""000"",""RoleInstance"":""MW1"",""ADSiteName"":""WUS2""}}`nDate: Tue, 01 Dec 2026 10:00:00 GMT`n`n"
+                $rec.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($headers + $script:HuntBody)
+                throw $rec
+            }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            @(Read-PostureRunFailure -Folder $D | Where-Object { $_['step'] -eq 'Devices exposed to the internet' } | ForEach-Object { [string]$_['message'] })
+        }
+        @($failed).Count | Should -Be 1
+        @($failed)[0] | Should -BeLike $Expect
+        @($failed)[0] | Should -Not -Match 'gave no reason'
+        @($failed)[0] | Should -Not -Match 'ServerInfo|request-id' -Because 'a header and the ids of the request are not a reason'
+    }
+
+    # The same run: the tenant's DeviceTvmSoftwareVulnerabilitiesKB had these columns and no EpssScore, as the portal's
+    # schema pane showed them. The step asks for the columns it reads before the query, and with one missing saves
+    # that it could not judge, never an empty list of devices.
+    It 'judges no device where the vulnerability table has <Why>, and sends the query only where it has them all' -ForEach @(
+        @{ Why = 'no EpssScore column'; Epss = $false }
+        @{ Why = 'an EpssScore column as well'; Epss = $true }
+    ) {
+        $dir = & $script:Licensed
+        $seen = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir; E = $Epss } {
+            param($D, $E)
+            $script:KbColumns = @('CveId', 'CvssScore', 'CvssVector', 'CveSupportability', 'IsExploitAvailable', 'VulnerabilitySeverityLevel', 'LastModifiedTime', 'PublishedDate', 'VulnerabilityDescription', 'AffectedSoftware') + @(if ($E) { 'EpssScore' })
+            $script:Queries = [System.Collections.Generic.List[string]]::new()
+            Clear-PostureEvidenceCache -Confirm:$false
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -ne 'security/runHuntingQuery') { throw 'refused in this test' }
+                $q = [string]$Body.Query; $script:Queries.Add($q)
+                # getschema answers a row per column; the where clause keeps the names it lists.
+                if ($q -match '^DeviceTvmSoftwareVulnerabilitiesKB \| getschema \| where ColumnName in \((?<names>[^)]*)\)') {
+                    $asked = @([regex]::Matches($Matches['names'], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+                    return @{ results = @($script:KbColumns | Where-Object { $_ -in $asked } | ForEach-Object { @{ ColumnName = $_ } }) }
+                }
+                if ($q -match '^let epss_threshold') { return @{ results = @(@{ DeviceName = 'PC-1'; MaxEpssScore = 0.4; MaxCvssScore = 9.8; CveList = @('CVE-2026-0001'); PublicOpenPortList = @(3389) }) } }
+                throw 'refused in this test'
+            }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            [pscustomobject]@{ Queries = @($script:Queries); Failed = @(Read-PostureRunFailure -Folder $D | Where-Object { $_['step'] -eq 'Devices exposed to the internet' }).Count }
+        }
+        $seen.Failed | Should -Be 0 -Because 'a column the tenant does not have is not a failed read'
+        @($seen.Queries | Where-Object { $_ -match 'getschema' -and $_ -match "'EpssScore'" }).Count | Should -Be 1
+        @($seen.Queries | Where-Object { $_ -match 'column_ifexists' }).Count | Should -Be 0 -Because 'a column that is not there must not read as an empty list'
+        $doc = & $script:Read $dir 'def-09-exposed-devices'
+        $r = & $script:Judge 'EP-041' $dir
+        if ($Epss) {
+            @($seen.Queries | Where-Object { $_ -match '^let epss_threshold' }).Count | Should -Be 1
+            $doc.Contains('MissingColumns') | Should -BeFalse
+            @($doc.Rows).Count | Should -Be 1
+            $r.status | Should -Be 'fail'
+        }
+        else {
+            @($seen.Queries | Where-Object { $_ -match '^let epss_threshold' }).Count | Should -Be 0 -Because 'the query would be refused'
+            $doc.Contains('Rows') | Should -BeFalse -Because 'no list of devices was read'
+            @($doc.MissingColumns) | Should -Be @('DeviceTvmSoftwareVulnerabilitiesKB.EpssScore')
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -Match "EpssScore"
+            $r.reason | Should -Match 'DeviceTvmSoftwareVulnerabilitiesKB'
+            $r.reason | Should -Match 'EPSS'
+            $r.reason | Should -Not -Match 'Collect Defender again' -Because 'collecting again gives the same answer'
+        }
+    }
+
+    It 'has no answer for EP-041 from a file that says a column was missing, whatever rows it holds' {
+        $r = & $script:Judge 'EP-041' (& $script:Write 'def-09-exposed-devices' @{ WindowDays = 7; MissingColumns = @('DeviceTvmSoftwareVulnerabilitiesKB.EpssScore'); Rows = @() })
+        $r.status | Should -Be 'notEvaluated' -Because 'an empty list read without the column is not none'
+    }
+
     It 'sends a query for exposed devices whose brackets close and that reads only the four tables it names' {
         $dir = & $script:Licensed
         $query = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } {
             param($D)
             Clear-PostureEvidenceCache -Confirm:$false
             $script:Queries = [System.Collections.Generic.List[string]]::new()
-            Mock Invoke-PostureGraphRequest { if ($Uri -eq 'security/runHuntingQuery') { $script:Queries.Add([string]$Body.Query); return @{ results = @() } }; throw 'refused in this test' }
+            # A tenant whose vulnerability table has every column the query reads: getschema names each one asked for.
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -ne 'security/runHuntingQuery') { throw 'refused in this test' }
+                $q = [string]$Body.Query; $script:Queries.Add($q)
+                if ($q -match '\| getschema \| where ColumnName in \((?<names>[^)]*)\)') { return @{ results = @([regex]::Matches($Matches['names'], "'([^']+)'") | ForEach-Object { @{ ColumnName = $_.Groups[1].Value } }) } }
+                @{ results = @() }
+            }
             $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
             @($script:Queries | Where-Object { $_ -match 'let epss_threshold' })
         }

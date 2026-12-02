@@ -2027,7 +2027,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-vulnerability-management/tvm-weaknesses",
       "deepLink": "https://security.microsoft.com/vulnerabilities",
-      "narrative": "This is the short list an attacker works from: a device Defender gives a high exposure score, that took connections from public addresses in the last seven days, with a high or critical vulnerability that can be used over the network, needs nothing from the user, has a published exploit, and has at least a one in ten chance of being exploited in the next 30 days (EPSS). Each device listed meets all of these.",
+      "narrative": "This is the short list an attacker works from: a device Defender gives a high exposure score, that took connections from public addresses in the last seven days, with a high or critical vulnerability that can be used over the network, needs nothing from the user, has a published exploit, and has at least a one in ten chance of being exploited in the next 30 days (EPSS). Each device listed meets all of these. Where the tenant's advanced hunting has no EPSS score, no device is judged and the check has no answer.",
       "frameworks": {
         "nist-csf-2": "ID.RA-01",
         "iso27001": "A.8.8",
@@ -2459,10 +2459,16 @@
       "thresholds": {},
       "evidence": [
         "def-12-identity-alerts.json",
-        "13-mdi-sensors.json"
+        "13-mdi-sensors.json",
+        "01-organization.json",
+        "ad-01-forest-domain.json",
+        "profile.json"
       ],
       "evidenceOptional": [
-        "13-mdi-sensors.json"
+        "13-mdi-sensors.json",
+        "01-organization.json",
+        "ad-01-forest-domain.json",
+        "profile.json"
       ],
       "pass": "facts.compromisedAccountsNotRemediated == 0",
       "affected": "facts.compromisedAccountsNotRemediated",
@@ -2479,7 +2485,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-for-identity/remediation-actions",
       "deepLink": "https://security.microsoft.com/alerts",
-      "narrative": "When Defender for Identity marks an account as compromised, somebody else may be using it until it is disabled, its password is changed and its sessions are ended. This check counts the open Defender for Identity alerts that mark an account as compromised and record no remediation. Defender records what it did itself, so an account contained by hand counts until its alert is resolved, and an open alert is one nobody has finished with. There is no grace period: an alert can be minutes old, and the finding says how many are over a day old. An alert whose remediation still runs, or that does not say, is no answer. Nor is a tenant with no alert in 30 days and no sensor known to run.",
+      "narrative": "When Defender for Identity marks an account as compromised, somebody else may be using it until it is disabled, its password is changed and its sessions are ended. This check counts the open Defender for Identity alerts that mark an account as compromised and record no remediation. Defender records what it did itself, so an account contained by hand counts until its alert is resolved, and an open alert is one nobody has finished with. There is no grace period: an alert can be minutes old, and the finding says how many are over a day old. An alert whose remediation still runs, or that does not say, is no answer. Nor is a tenant with no alert in 30 days and no sensor known to run. Defender for Identity watches on-premises Active Directory, so the check does not apply where the profile says identities are cloud-only and nothing collected shows a directory on premises or a sensor.",
       "frameworks": {
         "nist-csf-2": "RS.MI-01",
         "iso27001": "A.5.26",

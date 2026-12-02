@@ -427,7 +427,12 @@ Describe 'What the collectors write' {
         New-Item -ItemType Directory -Path $folder | Out-Null
         InModuleScope TenantKeep.Posture -Parameters @{ Folder = $folder } {
             param($Folder)
-            Mock Invoke-PostureGraphRequest { if ($Uri -eq 'security/runHuntingQuery' -and [string]$Body.Query -match '^let epss') { @{ results = @(@{ DeviceName = 'PC-1'; CveList = '["CVE-2026-0001","CVE-2026-0002"]'; PublicOpenPortList = '[3389]' }) } } else { @{ results = @() } } }
+            # getschema names every column the exposed devices query asks for, so the query is sent.
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -eq 'security/runHuntingQuery' -and [string]$Body.Query -match '\| getschema \| where ColumnName in \((?<names>[^)]*)\)') { @{ results = @([regex]::Matches($Matches['names'], "'([^']+)'") | ForEach-Object { @{ ColumnName = $_.Groups[1].Value } }) } }
+                elseif ($Uri -eq 'security/runHuntingQuery' -and [string]$Body.Query -match '^let epss') { @{ results = @(@{ DeviceName = 'PC-1'; CveList = '["CVE-2026-0001","CVE-2026-0002"]'; PublicOpenPortList = '[3389]' }) } }
+                else { @{ results = @() } }
+            }
             $null = Invoke-PostureDefenderCollection -Folder $Folder -WarningAction SilentlyContinue
         }
         $row = @((Get-Content -Raw -LiteralPath (Join-Path $folder 'def-09-exposed-devices.json') | ConvertFrom-Json -AsHashtable).Rows)[0]

@@ -1,7 +1,3 @@
-# local notes, never commit: tenant and account details, and the maintainer's working notes
-CLAUDE.local.md
-CLAUDE.md
-
 # build output
 out/
 *.nupkg
@@ -27,7 +23,6 @@ errors.txt
 .env
 *.local.*
 local.settings.json
-.claude/settings.local.json
 
 # OS and editor
 .DS_Store

@@ -1573,6 +1573,19 @@ work landed on main.
     prints from a known set (`required or notRequired`, `all, selected or none`) is never hidden.
   - "To complete this assessment" says the Azure checks wait on the profile, which says `azure: none`, and how to
     change it, where it said the domain was skipped as not applicable.
+  - The second live run (2026-12-01) found why the query for devices exposed to the internet was refused: the
+    tenant's DeviceTvmSoftwareVulnerabilitiesKB has no EpssScore column (Business Premium with the Defender Suite;
+    which plan brings it is not known, verify). The step now asks advanced hunting for the columns it reads first,
+    and where one is missing saves which and sends no query. EP-041 then has no answer and says which column the
+    tenant lacks; it is not a failed step, and an empty list read without the column never passes.
+  - A refused Graph request says Microsoft's reason where the response held one after a header of JSON
+    (x-ms-ags-diagnostic) or in `innerError` or `details`: the same run read "Microsoft gave no reason" for a 400 whose
+    reason the Defender portal showed. Where the SDK places the headers on a live 400 was not seen (verify).
+  - EP-052 is not applicable on a tenant the profile calls cloud-only where nothing collected shows an on-premises
+    Active Directory (the directory, read whole, says it does not sync; no Defender for Identity sensor; no AD
+    collection) and Defender for Identity raised no alert in 30 days. Defender for Identity watches on-premises Active
+    Directory. A hybrid profile, one that does not say, a directory not read or read in part, or any of those signs
+    leaves the check as it was.
 
 ## 0.4.0-alpha (2026-11-24)
 

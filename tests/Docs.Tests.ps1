@@ -34,7 +34,7 @@ BeforeAll {
     #   and a script name, Verb-Noun with an approved verb (Get-SpoBaseline, Export-PostureCollector).
     # Words with a slash that are none of these (CSS/JS) are prose. Skipped, each for its reason:
     #   - anything under ~/ (the operator's home folder, never the repository);
-    #   - CLAUDE.local.md (gitignored, local to the maintainer's machine);
+    #   - CLAUDE.local.md (the maintainer's local notes, not among the files a clone holds);
     #   - hybrid/ (a folder of the client folder, not of the repository);
     #   - docs/* and docs/<name>.md (the planning docs are gitignored and local; the pattern is not a path).
     $script:Skipped = @('CLAUDE.local.md', 'hybrid/', 'docs/*')
@@ -108,10 +108,10 @@ Describe 'The layout in docs/conventions.md' {
 
 Describe 'Where the repository sends a reader for its conventions' {
     BeforeAll {
-        # The maintainer's local notes file at the root is gitignored and never committed, so no committed file may
-        # send a reader to it: the conventions are in docs/conventions.md. The name is built here so this file does
+        # The maintainer's local notes file at the root is not among the files a clone holds, and .gitignore does not
+        # name it, so no file a clone holds may send a reader to it: the conventions are in docs/conventions.md. The name is built here so this file does
         # not hold it. Files looked in: everything a clone holds, which is the repository less Git's folder, the
-        # build output, the local .claude folder, the gitignored notes themselves, and the planning docs (docs/
+        # build output, the local .claude folder, the local notes themselves, and the planning docs (docs/
         # other than the names .gitignore lets through).
         $script:LocalNotes = 'CLAUDE' + '.md'
         $script:Ignore = Get-Content -LiteralPath (Join-Path $script:Repo '.gitignore')
@@ -127,10 +127,14 @@ Describe 'Where the repository sends a reader for its conventions' {
         )
     }
 
-    It 'publishes docs/conventions.md and keeps the local notes out of every commit' {
+    # What this checks: .gitignore names neither local notes file, and docs/conventions.md is tracked by its !docs
+    # line. The next test checks that no file a clone holds points at the notes file. How the maintainer keeps the
+    # notes out of a commit is local to that clone and not checked here.
+    It 'publishes docs/conventions.md and names no local notes file in .gitignore' {
         Join-Path $script:Repo 'docs' 'conventions.md' | Should -Exist
         $script:Ignore | Should -Contain '!docs/conventions.md'
-        $script:Ignore | Should -Contain $script:LocalNotes
+        $script:Ignore | Should -Not -Contain $script:LocalNotes
+        $script:Ignore | Should -Not -Contain 'CLAUDE.local.md'
         $script:Published.Count | Should -BeGreaterThan 100
         @($script:Published | Where-Object { $_.Name -eq 'conventions.md' }).Count | Should -Be 1
     }

@@ -298,16 +298,7 @@ function Invoke-PostureGraphPage {
                 continue
             }
             # The SDK's message is only the status; Graph's own error text is in the response body.
-            $graphMessage = $null
-            $i = $detail.IndexOf('{')
-            if ($i -ge 0) {
-                try {
-                    $errorBody = ConvertFrom-Json $detail.Substring($i)
-                    # Graph proper puts it in error.message; the Intune service answers with a top-level Message.
-                    $graphMessage = if ($errorBody.PSObject.Properties['error']) { [string]$errorBody.error.message } elseif ($errorBody.PSObject.Properties['Message']) { ([string]$errorBody.Message -split ' - ')[0] } else { $null }
-                }
-                catch { $graphMessage = $null }
-            }
+            $graphMessage = Get-PostureGraphErrorText -Detail $detail
             $what = "$Method $Url"
             $tries = $(if ($attempt -gt 1) { " after $attempt attempts" } else { '' })
             # A server error that outlasted every retry is said in words first: the service failed, and nothing in the
@@ -317,6 +308,62 @@ function Invoke-PostureGraphPage {
             throw "$plain$($err.Exception.Message) [$what]$tries"
         }
     }
+}
+
+function Get-PostureGraphErrorText {
+    <#
+    .SYNOPSIS
+        Microsoft's own words in the text of a failed Graph response, or an empty string when it has none.
+    .DESCRIPTION
+        The text can hold more than the body: the request, the status and the headers come before it, and one header
+        Graph sends (x-ms-ags-diagnostic) is JSON of its own, so the first brace is not always the body's (verify where
+        the SDK puts the headers on a live 400). Each JSON object in the text is tried in turn, and the first that is an
+        error answer is read. Graph puts its words in error.message, as its page on error responses documents, and may
+        add more in error.innerError (nested) and error.details; advanced hunting's reason for a refused query was
+        not seen there on a live tenant (verify), so all three are read, each text once. The Intune service answers with
+        a top-level Message, whose first part is the reason.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowEmptyString()] [AllowNull()] [string] $Detail)
+
+    if (-not $Detail) { return '' }
+    # The object that starts at a brace: to the brace that closes it, outside quoted text.
+    $closing = {
+        param([int] $Start)
+        $depth = 0; $quoted = $false; $escaped = $false
+        for ($k = $Start; $k -lt $Detail.Length; $k++) {
+            $ch = $Detail[$k]
+            if ($quoted) { if ($escaped) { $escaped = $false } elseif ($ch -eq '\') { $escaped = $true } elseif ($ch -eq '"') { $quoted = $false }; continue }
+            if ($ch -eq '"') { $quoted = $true }
+            elseif ($ch -eq '{') { $depth++ }
+            elseif ($ch -eq '}') { $depth--; if ($depth -eq 0) { return $k } }
+        }
+        -1
+    }
+    $texts = [System.Collections.Generic.List[string]]::new()
+    $add = { param($x) $t = ([string]$x).Trim(); if ($t -and -not $texts.Contains($t)) { $texts.Add($t) } }
+    $member = { param($o, [string] $Name) if ($o -is [System.Management.Automation.PSCustomObject] -and $o.PSObject.Properties[$Name]) { $o.PSObject.Properties[$Name].Value } else { $null } }
+    $start = $Detail.IndexOf('{')
+    while ($start -ge 0) {
+        $end = & $closing $start
+        # A brace that never closes: no whole object starts here or after it.
+        if ($end -lt 0) { return '' }
+        $body = $null
+        try { $body = ConvertFrom-Json -InputObject $Detail.Substring($start, $end - $start + 1) } catch { Write-Verbose "Not JSON at $start of the error text." }
+        $err = & $member $body 'error'
+        if ($err -is [System.Management.Automation.PSCustomObject]) {
+            & $add (& $member $err 'message')
+            $inner = & $member $err 'innerError'
+            for ($depth = 0; $inner -is [System.Management.Automation.PSCustomObject] -and $depth -lt 5; $depth++) { & $add (& $member $inner 'message'); $inner = & $member $inner 'innerError' }
+            foreach ($d in @(& $member $err 'details')) { & $add (& $member $d 'message') }
+            return ($texts -join ' ')
+        }
+        $top = & $member $body 'Message'
+        if ($top) { return (([string]$top -split ' - ')[0]).Trim() }
+        $start = $Detail.IndexOf('{', $start + 1)
+    }
+    ''
 }
 
 function Get-PostureHttpStatus {

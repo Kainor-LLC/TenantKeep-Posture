@@ -756,7 +756,14 @@ function Get-PostureEndpointFact {
             @{ id = 'EP-056'; file = 'def-15-shared-credentials'; fact = 'devicesSharingCriticalCredentials'; affected = { param($r) $c = Get-PostureNumber $r 'CriticalUsers'; $o = Get-PostureNumber $r 'OtherUsers'; [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "$c $(if ($c -eq 1) { 'account' } else { 'accounts' }) of the highest criticality and $o other $(if ($o -eq 1) { 'account' } else { 'accounts' }) can be reached from it" } } }
         )) {
         $exposure = & $load $set.file
+        # A column the query reads that this tenant's advanced hunting does not have: the query was not sent, and
+        # collecting again gives the same answer until the tenant has it.
+        $absent = @(@(& $v $exposure 'MissingColumns') | Where-Object { $_ } | ForEach-Object { [string]$_ })
         if ($null -eq $exposure) { & $defMissing @($set.id) $set.file }
+        elseif ($absent.Count -gt 0) {
+            $named = @($absent | ForEach-Object { $table, $column = $_ -split '\.', 2; "$column in $table$(if ($column -eq 'EpssScore') { ' (the chance, by EPSS, that a vulnerability is exploited in the next 30 days)' })" }) -join '; '
+            $notEvaluated[$set.id] = "Advanced hunting in this tenant has no column $named, which this check reads, so no device was judged. Microsoft adds such a column with a Defender plan or feature the tenant may not have, and collecting again gives the same answer until it does."
+        }
         elseif (-not (Test-PostureValuePresent $exposure 'Rows')) { $notEvaluated[$set.id] = "$($set.file).json does not hold its rows. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
         else {
             $hits = @(@(& $v $exposure 'Rows') | Where-Object { $_ })
@@ -877,6 +884,27 @@ function Get-PostureEndpointFact {
             $notApplicable['EP-053'] = "Defender for Identity raised $(if ($raised -eq 1) { '1 alert' } else { "$raised alerts" }) in the last 30 days, too few to say how they are handled ($([int]$t.minIdentityAlerts) or more are judged)."
         }
         elseif ($null -eq $raised) { $facts.identityAlertsStale = $null }
+
+        # EP-052 on a cloud-only tenant. Defender for Identity watches on-premises Active Directory (its sensors run on
+        # domain controllers and the AD CS, AD FS and Entra Connect servers), so where the profile says cloud-only and
+        # nothing collected shows an on-premises directory or a sensor, and Defender for Identity raised no alert in
+        # 30 days, there is nothing for it to mark. Directory sync turned on, the AD collector's forest file, any
+        # sensor or any alert is a sign of one, and the check stays as above; so does a profile that says hybrid or
+        # does not say. The directory's own answer is needed: without 01-organization.json, or with one read in
+        # part, or with a row that leaves onPremisesSyncEnabled out (null is there, and is how a directory that has
+        # never synced answers), whether it syncs from Active Directory is not known, and the check stays as above.
+        $model = [string]$(if ($OrgProfile.Contains('identityModel')) { $OrgProfile['identityModel'] })
+        $organization = @(@(& $load '01-organization') | Where-Object { $_ })
+        $organizationWhole = $organization.Count -gt 0 -and @($organization | Where-Object { -not (Resolve-PostureValuePath -Object $_ -Path 'onPremisesSyncEnabled').found }).Count -eq 0 -and '01-organization' -notin @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })
+        if ($model -eq 'cloud-only' -and $organizationWhole -and $raised -eq 0 -and $openAlerts -eq 0) {
+            $synced = @($organization | Where-Object { $_ -and (& $v $_ 'onPremisesSyncEnabled') -eq $true }).Count -gt 0
+            $sensors = @(@(& $load '13-mdi-sensors') | Where-Object { $_ }).Count -gt 0
+            $forest = $null -ne (& $load 'ad-01-forest-domain')
+            if (-not ($synced -or $sensors -or $forest)) {
+                $facts.compromisedAccountsNotRemediated = $null; $notEvaluated.Remove('EP-052')
+                $notApplicable['EP-052'] = 'The profile says identities are cloud-only, and nothing collected shows an on-premises Active Directory: no directory sync, no Defender for Identity sensor, no AD collection, and no alert in the last 30 days. Defender for Identity watches on-premises Active Directory, so it has no accounts here to mark as compromised.'
+            }
+        }
     }
 
     # EP-037 and EP-038: the open alerts (Zero Trust 41062 and 41121).

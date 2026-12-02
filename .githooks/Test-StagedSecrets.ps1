@@ -84,7 +84,7 @@ $script:ContentPatterns = @(
 
 # Names that are public by design: the publisher, the product, Microsoft's fictitious companies, the demo tenant.
 # Mail domains may also be anything under the reserved .example top-level domain.
-$script:AllowedMailDomains = @('example.com', 'example.org', 'example.net', 'contoso.com', 'fabrikam.com', 'kainor.com', 'tenantkeep.com', 'tenantkeep.app', 'github.com', 'users.noreply.github.com', 'anthropic.com')
+$script:AllowedMailDomains = @('example.com', 'example.org', 'example.net', 'contoso.com', 'fabrikam.com', 'kainor.com', 'tenantkeep.com', 'tenantkeep.app', 'github.com', 'users.noreply.github.com')
 # Microsoft's own JSON annotations, written property@odata.nextLink: a closed list, held to the whole of what follows the
 # at sign and to its case, and none ends in a real top-level domain, so nothing that could be a mail domain passes with them.
 $script:ODataAnnotations = @('odata.nextLink', 'odata.deltaLink', 'odata.count', 'odata.bind')

@@ -197,6 +197,16 @@ function Invoke-PostureDefenderCollection {
         if (-not (Test-PostureValuePresent $r 'results')) { throw 'The advanced hunting answer held no results.' }
         @(@(& $v $r 'results') | Where-Object { $_ })
     }
+    # The columns of a table that a query reads and this tenant's advanced hunting does not have. A table's columns
+    # can differ from tenant to tenant: a live run on 2026-12-01 (Business Premium with the Defender Suite) had no EpssScore in
+    # DeviceTvmSoftwareVulnerabilitiesKB, and the query naming it was refused. Which plan brings the column was not
+    # seen (verify). getschema answers a row per column; asked for the names a query needs, a name it leaves out is a
+    # column the query cannot read. Each is returned as Table.Column.
+    $columnsMissing = {
+        param([string] $Table, [string[]] $Column)
+        $have = @(@(& $found "$Table | getschema | where ColumnName in ($(@($Column | ForEach-Object { "'$_'" }) -join ', ')) | project ColumnName") | ForEach-Object { [string](& $v $_ 'ColumnName') })
+        @($Column | Where-Object { $_ -cnotin $have } | ForEach-Object { "$Table.$_" })
+    }
     Invoke-PostureStep -Label 'Critical asset approvals' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2', 'MDI')) { return }
         # EP-043 (MT.1085): assets Microsoft thinks are critical and is not sure of, by the kind it proposes, counted.
@@ -207,7 +217,10 @@ function Invoke-PostureDefenderCollection {
         if (-not (& $licensed 'MDE2')) { return }
         # EP-041 (MT.1087): devices with a high exposure score, inbound connections from public addresses in the last 7
         # days, and a High or Critical CVE that is exploitable over the network with no user's help, with a public
-        # exploit and a 10% or better chance of use (EPSS).
+        # exploit and a 10% or better chance of use (EPSS). Where the vulnerability table lacks a column the query
+        # reads, the file says which and holds no rows: no device was judged, which is not none found.
+        $absent = @(& $columnsMissing 'DeviceTvmSoftwareVulnerabilitiesKB' 'CveId', 'EpssScore', 'CvssScore', 'CvssVector', 'IsExploitAvailable', 'AffectedSoftware')
+        if ($absent.Count -gt 0) { & $saveOne ([ordered]@{ WindowDays = 7; MissingColumns = $absent }) 'def-09-exposed-devices'; return }
         $rows = @(& $found (@(
                     'let epss_threshold = 0.1;'
                     'let exploit_statusses = dynamic([''ExploitIsPublic'',''ExploitIsInKit'',''ExploitIsVerified'']);'
