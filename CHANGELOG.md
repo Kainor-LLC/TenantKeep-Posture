@@ -1596,6 +1596,11 @@ work landed on main.
     collection) and Defender for Identity raised no alert in 30 days. Defender for Identity watches on-premises Active
     Directory. A hybrid profile, one that does not say, a directory not read or read in part, or any of those signs
     leaves the check as it was.
+- CI runs the analyzer and the suite on PowerShell 7.4, the oldest release the module supports (2026-12-02). The
+  manifest asks for 7.4, but every CI runner and every local run had a newer pwsh. A new job downloads 7.4.22,
+  stops unless the archive's SHA-256 is the one pinned from the release notes, confirms that the steps after it run
+  that version, and runs the same build as the test matrix. Raising the manifest's minimum fails a test until the job
+  moves with it. Nothing in the module changes.
 
 ## 0.4.0-alpha (2026-11-24)
 

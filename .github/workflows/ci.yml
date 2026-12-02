@@ -86,6 +86,83 @@ jobs:
           name: test-results-${{ matrix.os }}
           path: out/test-results.xml
 
+  test-oldest-pwsh:
+    name: Analyze and test (PowerShell 7.4, ubuntu)
+    # The manifest's PowerShellVersion is 7.4 and build.ps1 requires it, but each runner above brings its own, newer
+    # pwsh. This job runs the analyzer and the suite under the oldest release the module supports. The version is a
+    # fixed patch and its archive is checked against a fixed SHA-256 (from the release notes, 2026-12-02), so what runs
+    # here is what was chosen and a replaced archive stops the job. Moving to a newer 7.4 patch means changing both
+    # values below; raising the manifest's minimum fails tests/ReleaseWorkflow.Tests.ps1 until this job moves too.
+    runs-on: ubuntu-latest
+    env:
+      PWSH_VERSION: 7.4.22
+      PWSH_SHA256: 9DE443BEF974F219C98A33B0F4096AACE7F30B42188F37A1B14C5DA7E82C8A6A
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install PowerShell
+        shell: pwsh
+        # Runs on the runner's own pwsh. The folder it extracts to goes first on the path, so every pwsh step after
+        # this one runs the pinned release; the next step confirms that it does.
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "powershell-$env:PWSH_VERSION-linux-x64.tar.gz"
+          $url = "https://github.com/PowerShell/PowerShell/releases/download/v$env:PWSH_VERSION/powershell-$env:PWSH_VERSION-linux-x64.tar.gz"
+          Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRetryCount 4 -RetryIntervalSec 15
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($actual -ne $env:PWSH_SHA256) { throw "The SHA-256 of $url is $actual, not the pinned $env:PWSH_SHA256." }
+          $folder = Join-Path $env:RUNNER_TEMP "pwsh-$env:PWSH_VERSION"
+          New-Item -ItemType Directory -Path $folder | Out-Null
+          tar -xzf $archive -C $folder
+          if ($LASTEXITCODE -ne 0) { throw "tar could not extract $archive (exit code $LASTEXITCODE)." }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $folder
+
+      - name: Confirm the PowerShell version
+        shell: pwsh
+        run: |
+          Write-Host "PowerShell $($PSVersionTable.PSVersion) at $((Get-Process -Id $PID).Path)"
+          if ([string]$PSVersionTable.PSVersion -ne $env:PWSH_VERSION) { throw "This step ran PowerShell $($PSVersionTable.PSVersion), not $env:PWSH_VERSION." }
+
+      - name: Cache PowerShell modules
+        if: github.event_name != 'schedule'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/powershell/Modules
+          # A key of its own: modules installed under a newer pwsh are never restored here. Keyed on this file, as the
+          # others are, so a change to BUILD_DEPENDENCIES or to the pinned version starts a fresh cache.
+          key: psmodules-pwsh-${{ env.PWSH_VERSION }}-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          # Exact versions from BUILD_DEPENDENCIES at the top of this file; on the Monday run, the newest at or above each.
+          # The Gallery answers runners with an intermittent 404; retry before failing the run.
+          $pins = @{}
+          foreach ($entry in -split $env:BUILD_DEPENDENCIES) { $module, $exact = $entry -split '@', 2; $pins[$module] = $exact }
+          function Install-WithRetry([string] $Name) {
+            if (-not $pins.ContainsKey($Name)) { throw "$Name has no version in BUILD_DEPENDENCIES." }
+            $version = $(if ($env:GITHUB_EVENT_NAME -eq 'schedule') { "[$($pins[$Name]),)" } else { "[$($pins[$Name])]" })
+            for ($i = 1; $i -le 4; $i++) {
+              try { Install-PSResource -Name $Name -Version $version -Scope CurrentUser -TrustRepository -Quiet -ErrorAction Stop; return }
+              catch { if ($i -eq 4) { throw }; Write-Warning "Install of $Name failed (attempt $i, retrying in $(15 * $i)s): $($_.Exception.Message)"; Start-Sleep -Seconds (15 * $i) }
+            }
+          }
+          Install-WithRetry PSScriptAnalyzer
+          Install-WithRetry Pester
+          Install-WithRetry Microsoft.Graph.Authentication
+          Get-Module -ListAvailable PSScriptAnalyzer, Pester, Microsoft.Graph.Authentication | Format-Table Name, Version
+
+      - name: Analyze and test
+        shell: pwsh
+        # The property contract runs in its own job below, on the runner's pwsh.
+        run: ./build.ps1 -Task Analyze, Test -SkipInstall -SkipPropertyContract
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-pwsh-${{ env.PWSH_VERSION }}
+          path: out/test-results.xml
+
   property-contract:
     name: Property contract (ubuntu)
     # tests/PropertyContract.Tests.ps1 in full: every property the fact providers read on the demo tenant changed and

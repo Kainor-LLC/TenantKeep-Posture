@@ -170,14 +170,14 @@ BeforeAll {
 Describe 'Reading the workflow files' {
     It 'finds the jobs and the steps each file holds, so no test below passes by reading nothing' {
         @($script:Release.Jobs.Keys) | Should -Be @('draft', 'package')
-        @($script:Ci.Jobs.Keys) | Should -Be @('test', 'property-contract', 'build')
+        @($script:Ci.Jobs.Keys) | Should -Be @('test', 'test-oldest-pwsh', 'property-contract', 'build')
         @($script:Upkeep.Jobs.Keys) | Should -Be @('upkeep')
 
         $draft = @($script:Release.Jobs['draft'].Steps.Name)
         foreach ($name in 'The tag is a release tag', 'Install build dependencies', 'Tag matches the manifest', 'Changelog has a section for this version, and the notes fit on a release', 'Analyze and test', 'Open the draft release, or refresh its notes and catalog') { $draft | Should -Contain $name }
         $package = @($script:Release.Jobs['package'].Steps.Name)
         foreach ($name in "Use the release tooling from this workflow's commit", 'Install build dependencies', 'Azure sign-in through OpenID Connect', 'Sign every staged script, module and manifest', 'Verify, write the integrity manifest, package', 'Attach the package to the release', 'Publish to the PowerShell Gallery') { $package | Should -Contain $name }
-        foreach ($job in 'test', 'build') { @($script:Ci.Jobs[$job].Steps.Name) | Should -Contain 'Install build dependencies' }
+        foreach ($job in 'test', 'test-oldest-pwsh', 'build') { @($script:Ci.Jobs[$job].Steps.Name) | Should -Contain 'Install build dependencies' }
         @($script:Upkeep.Jobs['upkeep'].Steps.Name) | Should -Contain 'File it as the upkeep issue'
 
         # The line scan below reads every run: and uses: whatever its place; the step reading must have seen each.
@@ -361,7 +361,7 @@ Describe 'The build dependencies' {
         (Get-BuildDependency $script:Ci | ConvertTo-Json -Compress) | Should -Be ($release | ConvertTo-Json -Compress)
         # No script installs a module some other way, or names a version of its own.
         $installs = @($script:Scripts | Where-Object { $_.Text -match 'Install-Module|Install-PSResource|Save-PSResource|Save-Module' })
-        $installs.Count | Should -Be 5
+        $installs.Count | Should -Be 6
         foreach ($s in $installs) {
             ([regex]::Matches($s.Text, 'Install-PSResource')).Count | Should -Be 1 -Because "$($s.File) line $($s.Line) installs through its one helper"
             $s.Text | Should -Match 'Install-PSResource -Name \$Name -Version \$version '
@@ -373,6 +373,7 @@ Describe 'The build dependencies' {
         @{ File = 'release.yml'; Job = 'draft'; Modules = @('PSScriptAnalyzer', 'Pester', 'Microsoft.Graph.Authentication') }
         @{ File = 'release.yml'; Job = 'package'; Modules = @('Microsoft.Graph.Authentication', 'Microsoft.PowerShell.PSResourceGet') }
         @{ File = 'ci.yml'; Job = 'test'; Modules = @('PSScriptAnalyzer', 'Pester', 'Microsoft.Graph.Authentication') }
+        @{ File = 'ci.yml'; Job = 'test-oldest-pwsh'; Modules = @('PSScriptAnalyzer', 'Pester', 'Microsoft.Graph.Authentication') }
         @{ File = 'ci.yml'; Job = 'build'; Modules = @('Microsoft.Graph.Authentication') }
         @{ File = 'ci.yml'; Job = 'property-contract'; Modules = @('Pester', 'Microsoft.Graph.Authentication') }
     ) {
@@ -404,5 +405,83 @@ Describe 'The build dependencies' {
             $cache.Count | Should -Be 1
             $cache[0].With['key'] | Should -Be 'psmodules-${{ runner.os }}-${{ hashFiles(''.github/workflows/ci.yml'') }}'
         }
+    }
+}
+
+Describe 'The oldest PowerShell the module supports' {
+    # The manifest's PowerShellVersion is a promise to customers on that release; the test matrix runs only each
+    # runner's own pwsh, which is newer. CI's job test-oldest-pwsh downloads a pinned patch of that release, checks
+    # the download against a pinned SHA-256, and runs the analyzer and the suite under it.
+    BeforeAll {
+        $script:Oldest = $script:Ci.Jobs['test-oldest-pwsh']
+        $manifest = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Root 'TenantKeep.Posture' 'TenantKeep.Posture.psd1')
+        $script:Minimum = [string]$manifest.PowerShellVersion
+    }
+
+    It 'is the version the job pins: a patch of the manifest''s minimum, with a SHA-256 to check the download against' {
+        $script:Minimum | Should -Match '^[0-9]+\.[0-9]+$' -Because 'the manifest names a major and minor version'
+        $script:Oldest.Env['PWSH_VERSION'] | Should -Match "^$([regex]::Escape($script:Minimum))\.[0-9]+$" -Because 'raising the minimum in the manifest means moving this job with it'
+        $script:Oldest.Env['PWSH_SHA256'] | Should -Match '^[0-9A-Fa-f]{64}$'
+    }
+
+    It 'gets PowerShell, confirms the version, installs the build modules, then runs the analyzer and the suite under it' {
+        $names = @($script:Oldest.Steps.Name)
+        $order = foreach ($n in 'Install PowerShell', 'Confirm the PowerShell version', 'Install build dependencies', 'Analyze and test') {
+            $names.IndexOf($n) | Should -BeGreaterOrEqual 0 -Because "the job has a step named '$n'"
+            $names.IndexOf($n)
+        }
+        @($order) | Should -Be @($order | Sort-Object)
+        $run = [string](Get-WorkflowStep -Workflow $script:Ci -Job 'test-oldest-pwsh' -Name 'Analyze and test').Run
+        $run | Should -Match '^\./build\.ps1 -Task Analyze, Test -SkipInstall -SkipPropertyContract$'
+    }
+
+    It 'downloads the release''s linux-x64 archive, and stops on a SHA-256 that is not the pinned one before extracting anything' {
+        $temp = Join-Path $TestDrive 'mismatch'
+        New-Item -ItemType Directory -Path $temp | Out-Null
+        $pathFile = Join-Path $temp 'github_path'
+        Set-Content -LiteralPath $pathFile -Value '' -NoNewline
+        $script:Fetched = $null
+        $script:Extracted = $null
+        Mock Invoke-WebRequest { $script:Fetched = $Uri; Set-Content -LiteralPath $OutFile -Value 'not the release archive' -NoNewline }
+        function tar { $script:Extracted = $args; $global:LASTEXITCODE = 0 }
+        $step = Get-WorkflowStep -Workflow $script:Ci -Job 'test-oldest-pwsh' -Name 'Install PowerShell'
+        $environment = @{ PWSH_VERSION = $script:Oldest.Env['PWSH_VERSION']; PWSH_SHA256 = $script:Oldest.Env['PWSH_SHA256']; RUNNER_TEMP = $temp; GITHUB_PATH = $pathFile }
+        { Invoke-StepScript -Script $step.Run -Environment $environment } | Should -Throw '*SHA-256*'
+        $version = $script:Oldest.Env['PWSH_VERSION']
+        [string]$script:Fetched | Should -Be "https://github.com/PowerShell/PowerShell/releases/download/v$version/powershell-$version-linux-x64.tar.gz"
+        $script:Extracted | Should -BeNullOrEmpty
+        Get-Content -Raw -LiteralPath $pathFile | Should -BeNullOrEmpty
+    }
+
+    It 'extracts a download whose SHA-256 matches into a folder of its own and puts that folder first on the path' {
+        $temp = Join-Path $TestDrive 'match'
+        New-Item -ItemType Directory -Path $temp | Out-Null
+        $pathFile = Join-Path $temp 'github_path'
+        Set-Content -LiteralPath $pathFile -Value '' -NoNewline
+        $content = 'stands in for the release archive'
+        $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($content)))
+        $script:Extracted = $null
+        Mock Invoke-WebRequest { Set-Content -LiteralPath $OutFile -Value 'stands in for the release archive' -NoNewline }
+        function tar { $script:Extracted = $args; $global:LASTEXITCODE = 0 }
+        $step = Get-WorkflowStep -Workflow $script:Ci -Job 'test-oldest-pwsh' -Name 'Install PowerShell'
+        # Lower case, as some release notes print it: the comparison is of the value, not its case.
+        Invoke-StepScript -Script $step.Run -Environment @{ PWSH_VERSION = '7.4.22'; PWSH_SHA256 = $hash.ToLowerInvariant(); RUNNER_TEMP = $temp; GITHUB_PATH = $pathFile }
+        $folder = Join-Path $temp 'pwsh-7.4.22'
+        $script:Extracted | Should -Be @('-xzf', (Join-Path $temp 'powershell-7.4.22-linux-x64.tar.gz'), '-C', $folder)
+        Test-Path -LiteralPath $folder -PathType Container | Should -BeTrue
+        @(Get-Content -LiteralPath $pathFile) | Should -Be @($folder)
+    }
+
+    It 'fails the job when the pwsh that runs is not the pinned version, and lets the pinned one through' {
+        $step = Get-WorkflowStep -Workflow $script:Ci -Job 'test-oldest-pwsh' -Name 'Confirm the PowerShell version'
+        $running = [string]$PSVersionTable.PSVersion
+        { Invoke-StepScript -Script $step.Run -Environment @{ PWSH_VERSION = '7.3.99' } } | Should -Throw "*$running*"
+        { Invoke-StepScript -Script $step.Run -Environment @{ PWSH_VERSION = $running } } | Should -Not -Throw
+    }
+
+    It 'caches its modules under a key of its own, which changes with the list, so it never takes a newer runner''s cache' {
+        $cache = @($script:Oldest.Steps | Where-Object Uses -Like 'actions/cache@*')
+        $cache.Count | Should -Be 1
+        $cache[0].With['key'] | Should -Be 'psmodules-pwsh-${{ env.PWSH_VERSION }}-${{ runner.os }}-${{ hashFiles(''.github/workflows/ci.yml'') }}'
     }
 }
