@@ -1,10 +1,61 @@
 # Changelog
 
-One entry per release. Pre-release work is summarised under Unreleased until the first tag; after that, every
-entry names the version, the date and what changed for the person running the module. Dates are the day the
-work landed on main.
+One section per version. Work not yet released is summarised under an Unreleased heading until it is tagged; every
+released section names the version, the date and what changed for the person running the module, and a version
+that was never published says so in its heading. A release's notes on GitHub are its section up to the next
+heading, which GitHub limits to 125,000 characters, so a version with more to say than that keeps its summary in
+its section and its entries under a heading of their own after it. Dates in the entries are the day the work
+landed on main.
 
-## 0.4.1 (Unreleased)
+## 0.4.1-alpha (2026-12-02)
+
+The short version, for someone coming from 0.3.0-alpha, the last release published. 0.4.0-alpha was never tagged,
+so its changes first ship here too, and these bullets cover both. Its own short version is in CHANGELOG.md under
+"0.4.0-alpha".
+
+- The catalog holds 566 checks in 16 domains (catalog 2026.12.0), where 0.3.0-alpha had 204 in 13. User experience,
+  network access and Power Platform are new domains. Every check names the MITRE ATT&CK techniques it helps stop or
+  detect, or says why it names none.
+- The consent changed. Azure, Teams and Power Platform are read through a second app with an approval of its own,
+  because Microsoft offers no read-only permission for them. The TenantKeep app holds permissions that are
+  read-only by name on every API: Exchange.Manage, AllSites.FullControl, Sites.Read.All, Reports.Read.All,
+  Group.Read.All, Organization.Read.All and the Azure and Teams permissions are off it, and new read-only Graph
+  permissions are on it. An admin approves the TenantKeep app again, and the second app for the first time; until
+  then each read that needs a new permission has no answer and Run Health names the permission. The permissions an
+  earlier version was granted, Exchange.Manage and AllSites.FullControl among them, stay granted until
+  `deploy/setup/Remove-PostureStaleGrant.ps1` is run in the tenant; it removes only what app.json lists as
+  retired. `Grant-ManagedIdentityGraphRole.ps1` needs `-TenantId`.
+- A check is judged only on evidence it has. A missing evidence file, a property missing from a file that was
+  read, a read that failed but left a file, and a refused Conditional Access read give a check no answer: it never
+  passes and never fails on them, and says why.
+- The report draws what it used to list: outcomes, charts, sign-in flows, a licence recommendation, an inventory,
+  and a card for each failed check. Every report also writes ai-brief.md, a brief an AI can plan from, and the copy
+  made to share with `-Redact` holds no name the run knows the customer's objects by.
+- A run that stops carries on: after a failed step, after a sign-in that ended, and in Azure Automation after the
+  three-hour limit. The two Windows collectors ship with the module.
+- The Graph, Azure Resource Manager and Power Platform request functions refuse anything but a read before it is
+  sent.
+- A CISA SCuBA policy or a Maester test counts as covered only when the checks filed under it fail once it is
+  broken. A test breaks every covered SCuBA policy in made-up evidence and fails if a check still passes; it does
+  the same for the covered Maester tests that have such evidence so far, and the rest get theirs in later releases.
+- The faults 0.4.0-alpha listed as known are fixed, except two: a Resource Graph answer is still gathered whole
+  before it is saved, and PnP still hands the SharePoint site list over at once (the module writes its rows one at
+  a time). The per-user MFA read holds no member list and carries on where it stopped, and the Windows SharePoint
+  collector, `Get-SpoBaseline.ps1`, writes its site list a row at a time.
+- Run twice on a live tenant, Business Premium with the Defender Suite; the entry "What the first live run of 0.4.1
+  showed" says what both runs found. A check that needs a licence the tenant does not hold is now not applicable,
+  where it was not evaluated.
+- Not seen on a live tenant, and tested only against sample and made-up evidence: the reads that need Microsoft 365
+  E5, Purview's among them, which 0.4.0-alpha already listed as not seen live and which no live run since has had
+  the licence for. The same is likely of risky workload identities (ID-087, which needs Workload ID Premium),
+  Global Secure Access, guest sponsors (GV-022) and Copilot readiness, but not confirmed (verify): the entries for
+  the first three say their reads were not seen live, Copilot readiness has no such entry, and the two live runs
+  do not say either way.
+
+Every change since 0.4.0-alpha, and why, is in CHANGELOG.md under "Entry by entry: 0.4.1-alpha", which is too long
+for a release page.
+
+## Entry by entry: 0.4.1-alpha (the changes since 0.4.0-alpha)
 
 - The Graph and Azure Resource Manager request functions refuse anything but a read, before it is sent
   (2026-11-24). Every request the module sent through them was already a read, but the functions themselves took
@@ -1602,7 +1653,7 @@ work landed on main.
   that version, and runs the same build as the test matrix. Raising the manifest's minimum fails a test until the job
   moves with it. Nothing in the module changes.
 
-## 0.4.0-alpha (2026-11-24)
+## 0.4.0-alpha (2026-11-24, never published; its changes first ship in 0.4.1-alpha)
 
 The short version, for someone coming from 0.3.0-alpha. The entries under it say what changed and why.
 

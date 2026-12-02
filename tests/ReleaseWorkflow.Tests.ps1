@@ -326,6 +326,40 @@ Describe 'The release notes' {
         $version = "$($data.ModuleVersion)$(if ($pre) { "-$pre" })"
         Invoke-NotesStep -Version $version -Signing $Signing -Changelog (Join-Path $script:Root 'CHANGELOG.md') | Should -BeLessOrEqual 125000
     }
+
+    It 'are ready for the tag the manifest names: its section is the newest released one, dated, and nothing for it is Unreleased' {
+        # The version step as the draft job runs it, given the tag the manifest names, writes the version the notes step
+        # reads; a tag it should refuse proves the step looked at the manifest.
+        $step = Get-WorkflowStep -Workflow $script:Release -Job 'draft' -Name 'Tag matches the manifest'
+        $data = Import-PowerShellDataFile -Path (Join-Path $script:Root 'TenantKeep.Posture' 'TenantKeep.Posture.psd1')
+        $pre = [string]$data.PrivateData.PSData.Prerelease
+        $tag = "v$($data.ModuleVersion)$(if ($pre) { "-$pre" })"
+        $output = Join-Path $TestDrive 'version-output.txt'
+        Push-Location $script:Root
+        try {
+            { Invoke-StepScript -Script $step.Run -Environment @{ TAG = 'v0.0.0'; GITHUB_OUTPUT = (Join-Path $TestDrive 'refused.txt') } } |
+                Should -Throw '*does not match the manifest*'
+            Invoke-StepScript -Script $step.Run -Environment @{ TAG = $tag; GITHUB_OUTPUT = $output }
+        }
+        finally { Pop-Location }
+        $outputs = ConvertFrom-KeyLine ((Get-Content -LiteralPath $output) -replace '=', ': ' -join "`n")
+        $outputs['tag'] | Should -Be $tag
+        $version = $outputs['version']
+
+        # The notes step, with that version, against the repository's CHANGELOG.md: it finds the section and it fits.
+        Invoke-NotesStep -Version $version -Signing 'on' -Changelog (Join-Path $script:Root 'CHANGELOG.md') | Should -BeLessOrEqual 125000
+
+        # The heading the notes step takes (its own expression: the first line that is "## <version>" and a word end).
+        $headings = @(Get-Content -LiteralPath (Join-Path $script:Root 'CHANGELOG.md') | Where-Object { $_ -match '^## ' })
+        $taken = @($headings | Where-Object { $_ -match "^## $([regex]::Escape($version))\b" })[0]
+        $taken | Should -Match "^## $([regex]::Escape($version)) \(\d{4}-\d{2}-\d{2}\)" -Because 'the section released is dated the day it is released'
+        $taken | Should -Not -Match 'Unreleased|never published'
+        $forModule = @($headings | Where-Object { $_ -match "^## $([regex]::Escape([string]$data.ModuleVersion))(\b|-)" -and $_ -match 'Unreleased' })
+        $forModule | Should -BeNullOrEmpty -Because "an Unreleased heading for $($data.ModuleVersion) means its entries are not in the section the release takes"
+        # Above the released section there is only work for a later version, still Unreleased.
+        $above = @($headings[0..([array]::IndexOf($headings, $taken))] | Select-Object -SkipLast 1)
+        @($above | Where-Object { $_ -notmatch 'Unreleased' }) | Should -BeNullOrEmpty -Because 'the release tagged is the newest one released'
+    }
 }
 
 Describe 'The property contract' {
