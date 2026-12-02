@@ -747,8 +747,33 @@ function Get-PostureEndpointFact {
         }
     }
 
+    # The keys inside NodeProperties that an exposure query reads, by the kind of node that carries them. A key no node
+    # carries reads as null in the query, and a filter on it keeps no row, so an answer with no rows is none only where
+    # the file's counts (NodeKeys) say that every kind has no node, or has one that carries each key. A row found stands
+    # whatever the counts say. Missing or partial counts are no proof.
+    # Each pair is the kind of node and the key, as the collector names them in NodeKeys.
+    $exposureKeys = @{
+        'EP-041' = @(, @('device', 'rawData.exposureScore')) + @(, @('device', 'rawData.highRiskVulnerabilityInsights'))
+        'EP-042' = @(, @('device', 'rawData.hasGuardMisconfigurations')) + @(, @('user', 'rawData.criticalityLevel.criticalityLevel'))
+        'EP-056' = @(, @('user', 'rawData.criticalityLevel.criticalityLevel'))
+        'EP-057' = @(, @('user', 'rawData.criticalityLevel.criticalityLevel'))
+    }
+    $keysUnproven = {
+        param($Doc, [string] $Id, [string] $File)
+        $counted = @(@(& $v $Doc 'NodeKeys') | Where-Object { $_ })
+        $none = [System.Collections.Generic.List[string]]::new()
+        foreach ($need in $exposureKeys[$Id]) {
+            $kind, $key = $need
+            $entry = @($counted | Where-Object { [string](& $v $_ 'Kind') -ceq $kind -and [string](& $v $_ 'Key') -ceq $key }) | Select-Object -First 1
+            $nodes = $(if ($null -ne $entry) { Get-PostureNumber $entry 'Nodes' }); $with = $(if ($null -ne $entry) { Get-PostureNumber $entry 'WithKey' })
+            if ($null -eq $nodes -or $null -eq $with) { return "$File.json does not say how many $kind nodes of the exposure graph carry $key, which the query reads (runs before 0.4.1 did not count them), so finding no device is no answer. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
+            if ($nodes -gt 0 -and $with -le 0) { $none.Add("$key (none of $nodes $kind nodes)") }
+        }
+        if ($none.Count -gt 0) { return "The exposure graph's nodes carry no $($none -join '; '), which the query reads, so finding no device is no answer. Microsoft may not send that key on this tenant's plan, or may have moved it, and collecting again gives the same answer until it does." }
+    }
+
     # Exposure management (EP-041 to EP-043 and EP-056, Maester's MT.1087, MT.1089, MT.1085 and MT.1086): each row is a finding, and an answer
-    # with no rows is none. A file without its rows says nothing.
+    # with no rows is none, where the keys its query reads are there. A file without its rows says nothing.
     foreach ($set in @(
             @{ id = 'EP-041'; file = 'def-09-exposed-devices'; fact = 'devicesExposedAndExploitable'; affected = { param($r) $cves = @(@(& $v $r 'CveList') | Where-Object { $_ }); $ports = @(@(& $v $r 'PublicOpenPortList') | Where-Object { $_ }); [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "$($cves.Count) exploitable CVE(s)$(if ($cves.Count) { ": $(@($cves | Select-Object -First 5) -join ', ')" })$(if ($ports.Count) { "; reached from the internet on port $(@($ports | Select-Object -First 5) -join ', ')" })" } } }
             @{ id = 'EP-042'; file = 'def-10-critical-credentials'; fact = 'criticalCredentialsUnguarded'; affected = { param($r) [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "Credential Guard is not fully on; $((& $v $r 'CriticalUsers')) critical account(s) can be reached from it" } } }
@@ -765,6 +790,10 @@ function Get-PostureEndpointFact {
             $notEvaluated[$set.id] = "Advanced hunting in this tenant has no column $named, which this check reads, so no device was judged. Microsoft adds such a column with a Defender plan or feature the tenant may not have, and collecting again gives the same answer until it does."
         }
         elseif (-not (Test-PostureValuePresent $exposure 'Rows')) { $notEvaluated[$set.id] = "$($set.file).json does not hold its rows. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
+        elseif ($exposureKeys.ContainsKey($set.id) -and @(@(& $v $exposure 'Rows') | Where-Object { $_ }).Count -eq 0 -and $null -ne (& $keysUnproven $exposure $set.id $set.file)) {
+            $facts[$set.fact] = $null
+            $notEvaluated[$set.id] = & $keysUnproven $exposure $set.id $set.file
+        }
         else {
             $hits = @(@(& $v $exposure 'Rows') | Where-Object { $_ })
             $facts[$set.fact] = $hits.Count
@@ -780,12 +809,16 @@ function Get-PostureEndpointFact {
     elseif (-not (Test-PostureValuePresent $tpm 'Rows')) { $notEvaluated['EP-057'] = "def-16-critical-credentials-tpm.json does not hold its rows. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
     else {
         $without = [System.Collections.Generic.List[object]]::new(); $silent = 0
-        foreach ($r in @(@(& $v $tpm 'Rows') | Where-Object { $_ })) {
+        $tpmRows = @(@(& $v $tpm 'Rows') | Where-Object { $_ })
+        # No row at all is none only where the users the query reads carry the key it filters them by.
+        $unproven = $(if ($tpmRows.Count -eq 0) { & $keysUnproven $tpm 'EP-057' 'def-16-critical-credentials-tpm' })
+        foreach ($r in $tpmRows) {
             $said = @('TpmSupported', 'TpmEnabled', 'TpmActivated' | ForEach-Object { ([string](& $v $r $_)).ToLowerInvariant() })
             if ($said -contains 'true') { continue }
             if ($said -contains 'false') { $without.Add($r) } else { $silent++ }
         }
         if ($without.Count -eq 0 -and $silent -gt 0) { $facts.criticalCredentialsWithoutTpm = $null; $notEvaluated['EP-057'] = "$silent device(s) from which a critical account can be reached do not say whether they have a TPM (a Mac has none to report), and none says it has no TPM." }
+        elseif ($null -ne $unproven) { $facts.criticalCredentialsWithoutTpm = $null; $notEvaluated['EP-057'] = $unproven }
         else { $facts.criticalCredentialsWithoutTpm = $without.Count }
         $affected.criticalCredentialsWithoutTpm = @($without | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DeviceName'); detail = "Defender reports no TPM in use; $((& $v $_ 'CriticalUsers')) critical account(s) can be reached from it" } } | Sort-Object { $_.name })
         $affectedCounts.criticalCredentialsWithoutTpm = $without.Count

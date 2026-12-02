@@ -235,6 +235,9 @@ $script:GraphRoute = {
                 '^DeviceTvmSoftwareVulnerabilities.*summarize Devices = dcount\(DeviceId\), Cves' { @{ results = @(if (-not $env:TKP_HUNT_EMPTY) { @{ Devices = 1; Cves = 2; CvesOver30d = 1; DevicesOver30d = 1 } }) }; break }
                 '^DeviceTvmSoftwareVulnerabilities' { @{ results = @(@{ CveId = 'CVE-2026-0001'; SoftwareName = 'Reader'; SoftwareVendor = 'Vendor'; CvssScore = 9.8; PublishedDate = '2026-08-01T00:00:00Z'; Devices = 1 }) }; break }
                 # Exposure management and linked accounts (EP-041 to EP-043, ID-082).
+                # The keys inside NodeProperties each exposure query reads, counted first: three nodes of each kind, every
+                # one carrying them.
+                '^ExposureGraphNodes\b.*\| summarize Nodes = count\(\)' { @{ results = @(@{ Nodes = 3; WithKey0 = 3; WithKey1 = 3 }) }; break }
                 '^ExposureGraphNodes' { @{ results = @(@{ Classification = 'Domain Controller'; PendingApproval = 2 }) }; break }
                 '^let epss_threshold' { @{ results = @(@{ DeviceName = 'PC-1'; MaxEpssScore = 0.4; MaxCvssScore = 9.8; CveList = @('CVE-2026-0001'); PublicOpenPortList = @(3389) }) }; break }
                 '^let no_credguard_devices' { @{ results = @(@{ DeviceName = 'PC-1'; UserList = @('secret-admin'); UserCount = 1 }) }; break }

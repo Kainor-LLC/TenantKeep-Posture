@@ -1578,6 +1578,16 @@ work landed on main.
     which plan brings it is not known, verify). The step now asks advanced hunting for the columns it reads first,
     and where one is missing saves which and sends no query. EP-041 then has no answer and says which column the
     tenant lacks; it is not a failed step, and an empty list read without the column never passes.
+  - The same fault one level down: EP-041, EP-042, EP-056 and EP-057 read keys inside NodeProperties, a dynamic
+    column of ExposureGraphNodes whose keys getschema cannot list (the exposure score and the high-risk vulnerability
+    insights of a device, whether its Credential Guard is misconfigured, the criticality level of a user). A key
+    Microsoft does not send reads as nothing, a filter on it keeps no row, and the check passed on an empty answer.
+    Each step now also counts the nodes of each kind its query reads and how many carry each key, and writes the
+    counts beside the rows (`NodeKeys`). An empty answer from a graph that has such nodes and none carrying a key, or
+    from a file without the counts (any run before this one), now has no answer and names the key. A graph with no
+    node of the kind still passes, as before, and a device found still fails. Which keys Microsoft sends on which plan
+    was not seen on a live tenant (verify). EP-043 (critical assets waiting for approval) is unchanged: the key it
+    reads is the finding itself, so no count can tell a key not sent from nothing waiting.
   - A refused Graph request says Microsoft's reason where the response held one after a header of JSON
     (x-ms-ags-diagnostic) or in `innerError` or `details`: the same run read "Microsoft gave no reason" for a 400 whose
     reason the Defender portal showed. Where the SDK places the headers on a live 400 was not seen (verify).

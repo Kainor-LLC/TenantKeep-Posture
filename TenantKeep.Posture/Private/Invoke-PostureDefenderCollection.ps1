@@ -207,6 +207,24 @@ function Invoke-PostureDefenderCollection {
         $have = @(@(& $found "$Table | getschema | where ColumnName in ($(@($Column | ForEach-Object { "'$_'" }) -join ', ')) | project ColumnName") | ForEach-Object { [string](& $v $_ 'ColumnName') })
         @($Column | Where-Object { $_ -cnotin $have } | ForEach-Object { "$Table.$_" })
     }
+    # The same fault one level down: the exposure queries read keys inside NodeProperties, a dynamic column whose keys
+    # getschema cannot list. A key a node does not carry reads as null, a filter on it keeps no row, and an empty
+    # answer would read as none found. So each step counts the nodes of the kind its query reads and how many of them
+    # carry each key it depends on, one node once however many entity ids it has, and writes the counts beside its
+    # rows (NodeKeys). Which keys Microsoft sends on which plan was not seen on a live tenant (verify). A count the
+    # answer does not hold is written as null, and an answer with no row writes no counts for that kind: either is no
+    # proof, never a key that is there.
+    $keysCarried = {
+        param([string] $Kind, [string] $Nodes, [string[]] $Key)
+        $count = @(for ($i = 0; $i -lt $Key.Count; $i++) { "WithKey$i = countif(isnotnull(parse_json(NodeProperties)$(@($Key[$i] -split '\.' | ForEach-Object { "['$_']" }) -join '')))" })
+        $answer = @(& $found "ExposureGraphNodes | $Nodes | summarize NodeProperties = take_any(NodeProperties) by NodeId | summarize Nodes = count(), $($count -join ', ')")
+        if ($answer.Count -eq 0) { return }
+        for ($i = 0; $i -lt $Key.Count; $i++) { [ordered]@{ Kind = $Kind; Key = $Key[$i]; Nodes = (& $v $answer[0] 'Nodes'); WithKey = (& $v $answer[0] "WithKey$i") } }
+    }
+    # The nodes the queries below read: devices and virtual machines as the graph-match sources, users as the targets.
+    $deviceNodes = "where NodeLabel in ('device', 'microsoft.compute/virtualmachines')"
+    $userNodes = "where NodeLabel == 'user'"
+    $criticality = 'rawData.criticalityLevel.criticalityLevel'
     Invoke-PostureStep -Label 'Critical asset approvals' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2', 'MDI')) { return }
         # EP-043 (MT.1085): assets Microsoft thinks are critical and is not sure of, by the kind it proposes, counted.
@@ -221,6 +239,7 @@ function Invoke-PostureDefenderCollection {
         # reads, the file says which and holds no rows: no device was judged, which is not none found.
         $absent = @(& $columnsMissing 'DeviceTvmSoftwareVulnerabilitiesKB' 'CveId', 'EpssScore', 'CvssScore', 'CvssVector', 'IsExploitAvailable', 'AffectedSoftware')
         if ($absent.Count -gt 0) { & $saveOne ([ordered]@{ WindowDays = 7; MissingColumns = $absent }) 'def-09-exposed-devices'; return }
+        $nodeKeys = @(& $keysCarried 'device' "mv-expand EntityIds | where EntityIds.type == 'DeviceInventoryId'" 'rawData.exposureScore', 'rawData.highRiskVulnerabilityInsights')
         $rows = @(& $found (@(
                     'let epss_threshold = 0.1;'
                     'let exploit_statusses = dynamic([''ExploitIsPublic'',''ExploitIsInKit'',''ExploitIsVerified'']);'
@@ -274,12 +293,13 @@ function Invoke-PostureDefenderCollection {
                     '| sort by CveCount desc'
                     '| project-away DeviceId1, DeviceId, CveCount'
                 ) -join "`n"))
-        & $saveOne ([ordered]@{ WindowDays = 7; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); MaxEpssScore = (& $v $_ 'MaxEpssScore'); MaxCvssScore = (& $v $_ 'MaxCvssScore'); CveList = (& $listOf (& $v $_ 'CveList')); PublicOpenPortList = (& $listOf (& $v $_ 'PublicOpenPortList')) } }) }) 'def-09-exposed-devices'
+        & $saveOne ([ordered]@{ WindowDays = 7; NodeKeys = $nodeKeys; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); MaxEpssScore = (& $v $_ 'MaxEpssScore'); MaxCvssScore = (& $v $_ 'MaxCvssScore'); CveList = (& $listOf (& $v $_ 'CveList')); PublicOpenPortList = (& $listOf (& $v $_ 'PublicOpenPortList')) } }) }) 'def-09-exposed-devices'
     } | Out-Null
     Invoke-PostureStep -Label 'Devices with critical credentials' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2')) { return }
         # EP-042 (MT.1089): devices whose Credential Guard is misconfigured and from which a user of the highest
         # criticality can be reached in three steps or fewer. How many users is kept, never who.
+        $nodeKeys = @(& $keysCarried 'device' $deviceNodes 'rawData.hasGuardMisconfigurations') + @(& $keysCarried 'user' $userNodes $criticality)
         $rows = @(& $found (@(
                     'let no_credguard_devices = ('
                     '        ExposureGraphNodes'
@@ -316,13 +336,14 @@ function Invoke-PostureDefenderCollection {
                     '    | extend UserCount = array_length(UserList)'
                     '    | sort by UserCount desc'
                 ) -join "`n"))
-        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'UserCount') } }) }) 'def-10-critical-credentials'
+        & $saveOne ([ordered]@{ NodeKeys = $nodeKeys; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'UserCount') } }) }) 'def-10-critical-credentials'
     } | Out-Null
     Invoke-PostureStep -Label 'Devices with shared credentials' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2')) { return }
         # EP-056 (MT.1086): devices from which, over the edges that mean a credential, both a user of the highest
         # criticality and another user can be reached in three steps or fewer. Maester's own query; how many users of
         # each kind is kept, never who.
+        $nodeKeys = @(& $keysCarried 'user' $userNodes $criticality)
         $rows = @(& $found (@(
                     'let xspm_users = materialize('
                     '    ExposureGraphNodes'
@@ -358,14 +379,16 @@ function Invoke-PostureDefenderCollection {
                     '| sort by array_length(UserList) desc'
                     '| project DeviceName, CriticalUsers = array_length(CriticalUserList), OtherUsers = array_length(NonCriticalUserList)'
                 ) -join "`n"))
-        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'CriticalUsers'); OtherUsers = (& $v $_ 'OtherUsers') } }) }) 'def-15-shared-credentials'
+        & $saveOne ([ordered]@{ NodeKeys = $nodeKeys; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); CriticalUsers = (& $v $_ 'CriticalUsers'); OtherUsers = (& $v $_ 'OtherUsers') } }) }) 'def-15-shared-credentials'
     } | Out-Null
     Invoke-PostureStep -Label 'Devices with critical credentials and no TPM' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2')) { return }
         # EP-057: the devices of Maester's MT.1088, which says of none that its TPM is supported, on or activated, and
         # from which a user of the highest criticality can be reached in three steps or fewer. Maester counts a device
         # that says nothing about a TPM (a Mac has none to say) as one without; here the three answers are kept, and
-        # only a device that says no counts.
+        # only a device that says no counts. The TPM keys are judged by the provider, row by row; the critical users
+        # are those whose criticality level, a key inside NodeProperties, is 0, so that key is counted.
+        $nodeKeys = @(& $keysCarried 'user' $userNodes $criticality)
         $rows = @(& $found (@(
                     'let no_tpm_devices = ('
                     '    ExposureGraphNodes'
@@ -396,7 +419,7 @@ function Invoke-PostureDefenderCollection {
                     '| summarize CriticalUsers = dcount(TargetNodeId) by DeviceName, TpmSupported, TpmEnabled, TpmActivated'
                     '| sort by CriticalUsers desc'
                 ) -join "`n"))
-        & $saveOne ([ordered]@{ Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); TpmSupported = (& $v $_ 'TpmSupported'); TpmEnabled = (& $v $_ 'TpmEnabled'); TpmActivated = (& $v $_ 'TpmActivated'); CriticalUsers = (& $v $_ 'CriticalUsers') } }) }) 'def-16-critical-credentials-tpm'
+        & $saveOne ([ordered]@{ NodeKeys = $nodeKeys; Rows = @($rows | ForEach-Object { [ordered]@{ DeviceName = (& $v $_ 'DeviceName'); TpmSupported = (& $v $_ 'TpmSupported'); TpmEnabled = (& $v $_ 'TpmEnabled'); TpmActivated = (& $v $_ 'TpmActivated'); CriticalUsers = (& $v $_ 'CriticalUsers') } }) }) 'def-16-critical-credentials-tpm'
     } | Out-Null
     Invoke-PostureStep -Label 'Defender discovered devices' -Folder $Folder -Script {
         if (-not (& $licensed 'MDE2', 'MDEBusiness')) { return }

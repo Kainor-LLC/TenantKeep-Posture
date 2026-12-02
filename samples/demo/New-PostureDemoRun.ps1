@@ -806,13 +806,16 @@ Write-Demo 'def-04-vulnerabilities-summary' @{ CriticalCves = 4; DevicesWithCrit
 Write-Demo 'def-07-onmicrosoft-outbound' @{ Days = 14; Threshold = 100; Rows = @() }
 # Exposure management and linked accounts (EP-041 to EP-043, ID-082): one kind of critical asset waits for a decision.
 Write-Demo 'def-08-critical-asset-approvals' @{ Rows = @(@{ Classification = 'Virtualization server'; PendingApproval = 1 }) }
-Write-Demo 'def-09-exposed-devices' @{ Rows = @() }
-Write-Demo 'def-10-critical-credentials' @{ Rows = @() }
+# Beside each empty answer, the nodes of each kind its query reads and how many carry each key it reads: every one.
+$carried = { param([string] $Kind, [int] $Nodes, [string[]] $Key) @($Key | ForEach-Object { [ordered]@{ Kind = $Kind; Key = $_; Nodes = $Nodes; WithKey = $Nodes } }) }
+$criticalKey = { & $carried 'user' $members.Count 'rawData.criticalityLevel.criticalityLevel' }
+Write-Demo 'def-09-exposed-devices' @{ WindowDays = 7; NodeKeys = @(& $carried 'device' $windows.Count 'rawData.exposureScore', 'rawData.highRiskVulnerabilityInsights'); Rows = @() }
+Write-Demo 'def-10-critical-credentials' @{ NodeKeys = @(& $carried 'device' $windows.Count 'rawData.hasGuardMisconfigurations') + @(& $criticalKey); Rows = @() }
 Write-Demo 'def-11-linked-accounts' @{ Rows = @() }
 # Devices with critical credentials (EP-056, EP-057): none. Defender also sees two printers, which take
 # no sensor, and a visitor's laptop that comes and goes (EP-055).
-Write-Demo 'def-15-shared-credentials' @{ Rows = @() }
-Write-Demo 'def-16-critical-credentials-tpm' @{ Rows = @() }
+Write-Demo 'def-15-shared-credentials' @{ NodeKeys = @(& $criticalKey); Rows = @() }
+Write-Demo 'def-16-critical-credentials-tpm' @{ NodeKeys = @(& $criticalKey); Rows = @() }
 Write-Demo 'def-14-discovered-devices' @{ WindowDays = 7; Rows = @(
         [ordered]@{ OnboardingStatus = 'Onboarded'; OSPlatform = 'Windows11'; DeviceType = 'Workstation'; IsExcluded = $false; IsTransient = $false; Devices = $windows.Count }
         [ordered]@{ OnboardingStatus = 'Unsupported'; OSPlatform = 'Other'; DeviceType = 'Printer'; IsExcluded = $false; IsTransient = $false; Devices = 2 }

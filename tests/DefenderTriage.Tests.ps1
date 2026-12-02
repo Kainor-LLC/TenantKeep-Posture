@@ -27,6 +27,10 @@ BeforeAll {
         param([object[]] $Open = @(), [object[]] $Raised = @(), [object[]] $Mail = @(), [hashtable] $Hunt = @{})
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $dir | Out-Null
+        # The exposure steps count the keys their nodes carry (EP-041, EP-042, EP-056, EP-057): unless a test says
+        # otherwise, every node carries every key.
+        $probe = '^ExposureGraphNodes\b.*\| summarize Nodes = count\(\)'
+        if (-not $Hunt.ContainsKey($probe)) { $Hunt[$probe] = @(@{ Nodes = 5; WithKey0 = 5; WithKey1 = 5 }) }
         $script:Answer = @{ Open = $Open; Raised = $Raised; Mail = $Mail }; $script:HuntAnswer = $Hunt
         $script:Asked = [System.Collections.Generic.List[string]]::new()
         Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest {
@@ -347,6 +351,142 @@ Describe 'Devices with critical credentials (EP-056, MT.1086; EP-057)' {
     }
 }
 
+# The exposure graph queries (EP-041, EP-042, EP-056, EP-057) read keys inside NodeProperties, a dynamic column whose
+# keys getschema cannot list. A key Microsoft does not send reads as null, a filter on it keeps no row, and no row was
+# read as nothing found. Each step now counts, beside its answer, the nodes of each kind it reads and how many carry
+# each key; an empty answer from a graph whose nodes carry none of a key is no answer.
+Describe 'Exposure graph keys the queries read (EP-041, EP-042, EP-056, EP-057)' {
+    BeforeAll {
+        $script:ExposureFile = @{ 'EP-041' = 'def-09-exposed-devices'; 'EP-042' = 'def-10-critical-credentials'; 'EP-056' = 'def-15-shared-credentials'; 'EP-057' = 'def-16-critical-credentials-tpm' }
+        $script:ExposureKeys = @{
+            'EP-041' = @(@{ Kind = 'device'; Key = 'rawData.exposureScore' }, @{ Kind = 'device'; Key = 'rawData.highRiskVulnerabilityInsights' })
+            'EP-042' = @(@{ Kind = 'device'; Key = 'rawData.hasGuardMisconfigurations' }, @{ Kind = 'user'; Key = 'rawData.criticalityLevel.criticalityLevel' })
+            'EP-056' = @(@{ Kind = 'user'; Key = 'rawData.criticalityLevel.criticalityLevel' })
+            'EP-057' = @(@{ Kind = 'user'; Key = 'rawData.criticalityLevel.criticalityLevel' })
+        }
+        $script:ExposureRow = @{
+            'EP-041' = @{ DeviceName = 'PC-1'; MaxEpssScore = 0.4; MaxCvssScore = 9.8; CveList = @('CVE-2026-0001'); PublicOpenPortList = @(3389) }
+            'EP-042' = @{ DeviceName = 'PC-1'; CriticalUsers = 2 }
+            'EP-056' = @{ DeviceName = 'JUMP-1'; CriticalUsers = 1; OtherUsers = 4 }
+            'EP-057' = @{ DeviceName = 'PC-1'; TpmSupported = 'false'; TpmEnabled = 'false'; TpmActivated = 'false'; CriticalUsers = 2 }
+        }
+        # What a step writes beside its rows: every node of each kind carries every key, except the one named.
+        $script:NodeKeys = {
+            param([string] $Id, [string] $Absent = '', [int] $Nodes = 5)
+            , @($script:ExposureKeys[$Id] | ForEach-Object { [ordered]@{ Kind = $_.Kind; Key = $_.Key; Nodes = $Nodes; WithKey = $(if ($_.Key -eq $Absent) { 0 } else { $Nodes }) } })
+        }
+        $script:Exposure = { param([string] $Id, [object[]] $Rows, $NodeKeys) $doc = [ordered]@{ Rows = @($Rows) }; if ($null -ne $NodeKeys) { $doc.NodeKeys = @($NodeKeys) }; & $script:Write $script:ExposureFile[$Id] $doc }
+    }
+
+    It '<Id> has no answer from an empty answer when the nodes carry no <Key>' -ForEach @(
+        @{ Id = 'EP-041'; Key = 'rawData.exposureScore' }
+        @{ Id = 'EP-041'; Key = 'rawData.highRiskVulnerabilityInsights' }
+        @{ Id = 'EP-042'; Key = 'rawData.hasGuardMisconfigurations' }
+        @{ Id = 'EP-042'; Key = 'rawData.criticalityLevel.criticalityLevel' }
+        @{ Id = 'EP-056'; Key = 'rawData.criticalityLevel.criticalityLevel' }
+        @{ Id = 'EP-057'; Key = 'rawData.criticalityLevel.criticalityLevel' }
+    ) {
+        $r = & $script:Judge $Id (& $script:Exposure $Id @() (& $script:NodeKeys $Id $Key))
+        $r.status | Should -Be 'notEvaluated' -Because 'a filter on a key no node carries keeps no row, which is not none found'
+        $r.reason | Should -Match ([regex]::Escape($Key))
+        $r.reason | Should -Match '\b5\b' -Because 'the reason says how many nodes there were'
+    }
+
+    It '<Id> passes an empty answer when every key it reads is there' -ForEach @(
+        @{ Id = 'EP-041' }, @{ Id = 'EP-042' }, @{ Id = 'EP-056' }, @{ Id = 'EP-057' }
+    ) {
+        $r = & $script:Judge $Id (& $script:Exposure $Id @() (& $script:NodeKeys $Id))
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It '<Id> passes an empty answer from a graph with no node of the kind it reads, as it did before' -ForEach @(
+        @{ Id = 'EP-041' }, @{ Id = 'EP-042' }, @{ Id = 'EP-056' }, @{ Id = 'EP-057' }
+    ) {
+        $r = & $script:Judge $Id (& $script:Exposure $Id @() (& $script:NodeKeys $Id -Nodes 0))
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It '<Id> fails on what it found, whether or not the keys were counted' -ForEach @(
+        @{ Id = 'EP-041' }, @{ Id = 'EP-042' }, @{ Id = 'EP-056' }, @{ Id = 'EP-057' }
+    ) {
+        foreach ($keys in @((& $script:NodeKeys $Id), (& $script:NodeKeys $Id $script:ExposureKeys[$Id][0].Key), $null)) {
+            $r = & $script:Judge $Id (& $script:Exposure $Id @($script:ExposureRow[$Id]) $keys)
+            $r.status | Should -Be 'fail' -Because 'a device found is a finding, whatever else the graph lacks'
+            $r.affected[0].name | Should -Be $script:ExposureRow[$Id].DeviceName
+        }
+    }
+
+    It '<Id> has no answer from an empty answer whose file does not say <Why>' -ForEach @(
+        foreach ($id in 'EP-041', 'EP-042', 'EP-056', 'EP-057') {
+            @{ Id = $id; Why = 'which keys the nodes carry'; Change = { param($k) $null } }
+            @{ Id = $id; Why = 'how many nodes carry a key'; Change = { param($k) @($k | ForEach-Object { $_.Remove('WithKey'); $_ }) } }
+            @{ Id = $id; Why = 'how many nodes there are'; Change = { param($k) @($k | ForEach-Object { $_.Remove('Nodes'); $_ }) } }
+            @{ Id = $id; Why = 'a key the query reads'; Change = { param($k) @($k | Select-Object -Skip 1) } }
+        }
+    ) {
+        $keys = & $Change (& $script:NodeKeys $Id)
+        if ($null -ne $keys -and @($keys).Count -eq 0) { $keys = @(@{ Kind = 'other'; Key = 'rawData.other'; Nodes = 5; WithKey = 5 }) }
+        $r = & $script:Judge $Id (& $script:Exposure $Id @() $keys)
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+    }
+
+    It 'counts, beside each answer, the nodes of each kind and how many carry each key it reads' {
+        $probe = '^ExposureGraphNodes\b.*\| summarize Nodes = count\(\)'
+        # Every count has 7 nodes; the first key it asks for is carried by all of them and a second by none.
+        $answers = @{
+            $probe                     = @(@{ Nodes = 7; WithKey0 = 7; WithKey1 = 0 })
+            'let epss_threshold'       = @()
+            'let no_credguard_devices' = @()
+            'let xspm_users'           = @()
+            'let no_tpm_devices'       = @()
+            '\| getschema \|'           = @('CveId', 'EpssScore', 'CvssScore', 'CvssVector', 'IsExploitAvailable', 'AffectedSoftware' | ForEach-Object { @{ ColumnName = $_ } })
+        }
+        $dir = & $script:Collect -Hunt $answers
+        foreach ($id in 'EP-041', 'EP-042', 'EP-056', 'EP-057') {
+            $doc = & $script:Read $dir $script:ExposureFile[$id]
+            @($doc.Rows).Count | Should -Be 0
+            $doc.Contains('NodeKeys') | Should -BeTrue -Because "$id's file says which keys its nodes carry"
+            foreach ($want in $script:ExposureKeys[$id]) {
+                $have = @($doc.NodeKeys | Where-Object { $_.Kind -eq $want.Kind -and $_.Key -eq $want.Key })
+                $have.Count | Should -Be 1 -Because "$id counts $($want.Kind) nodes with $($want.Key)"
+                $have[0].Nodes | Should -Be 7
+            }
+            (& $script:Judge $id $dir).status | Should -Be $(if ($id -eq 'EP-041') { 'notEvaluated' } else { 'pass' }) -Because 'only EP-041 reads two keys of one kind, and its second is carried by none here'
+        }
+    }
+
+    It 'asks for the keys by the paths the queries read, of the nodes the queries read' {
+        $queries = InModuleScope TenantKeep.Posture -Parameters @{ D = (Join-Path $script:Root ([guid]::NewGuid().ToString('n'))) } {
+            param($D)
+            New-Item -ItemType Directory -Path $D | Out-Null
+            $script:Queries = [System.Collections.Generic.List[string]]::new()
+            Clear-PostureEvidenceCache -Confirm:$false
+            Mock Invoke-PostureGraphRequest {
+                if ($Uri -ne 'security/runHuntingQuery') { throw 'refused in this test' }
+                $q = [string]$Body.Query; $script:Queries.Add($q)
+                if ($q -match '\| getschema \| where ColumnName in \((?<names>[^)]*)\)') { return @{ results = @([regex]::Matches($Matches['names'], "'([^']+)'") | ForEach-Object { @{ ColumnName = $_.Groups[1].Value } }) } }
+                @{ results = @() }
+            }
+            $null = Invoke-PostureDefenderCollection -Folder $D -WarningAction SilentlyContinue 6>$null
+            @($script:Queries | Where-Object { $_ -match '^ExposureGraphNodes\b.*\| summarize Nodes = count\(\)' })
+        }
+        $device = @($queries | Where-Object { $_ -match "EntityIds\.type == 'DeviceInventoryId'" })
+        $device.Count | Should -Be 1
+        $device[0] | Should -Match ([regex]::Escape("isnotnull(parse_json(NodeProperties)['rawData']['exposureScore'])"))
+        $device[0] | Should -Match ([regex]::Escape("isnotnull(parse_json(NodeProperties)['rawData']['highRiskVulnerabilityInsights'])"))
+        $guard = @($queries | Where-Object { $_ -match "NodeLabel in \('device', 'microsoft\.compute/virtualmachines'\)" })
+        $guard.Count | Should -Be 1
+        $guard[0] | Should -Match ([regex]::Escape("isnotnull(parse_json(NodeProperties)['rawData']['hasGuardMisconfigurations'])"))
+        $users = @($queries | Where-Object { $_ -match "NodeLabel == 'user'" })
+        $users.Count | Should -Be 3 -Because 'EP-042, EP-056 and EP-057 each count the users they read'
+        foreach ($q in $users) { $q | Should -Match ([regex]::Escape("isnotnull(parse_json(NodeProperties)['rawData']['criticalityLevel']['criticalityLevel'])")) }
+        foreach ($q in $queries) {
+            $q | Should -Match '\| summarize NodeProperties = take_any\(NodeProperties\) by NodeId \|' -Because 'a node is counted once, however many entity ids it has'
+            $q | Should -Not -Match '\b(set|update|delete|drop|create|alter)\b' -Because 'the query only reads'
+        }
+    }
+}
+
 Describe 'What is asked of Defender, and what its refusals say' {
     BeforeAll {
         # A tenant with Defender for Endpoint P2, whose every request is answered by the test's own mock.
@@ -466,6 +606,8 @@ Describe 'What is asked of Defender, and what its refusals say' {
                     $asked = @([regex]::Matches($Matches['names'], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value })
                     return @{ results = @($script:KbColumns | Where-Object { $_ -in $asked } | ForEach-Object { @{ ColumnName = $_ } }) }
                 }
+                # The keys the exposure graph's nodes carry: all of them, on every node.
+                if ($q -match '^ExposureGraphNodes\b.*\| summarize Nodes = count\(\)') { return @{ results = @(@{ Nodes = 5; WithKey0 = 5; WithKey1 = 5 }) } }
                 if ($q -match '^let epss_threshold') { return @{ results = @(@{ DeviceName = 'PC-1'; MaxEpssScore = 0.4; MaxCvssScore = 9.8; CveList = @('CVE-2026-0001'); PublicOpenPortList = @(3389) }) } }
                 throw 'refused in this test'
             }
