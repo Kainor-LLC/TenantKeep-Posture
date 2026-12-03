@@ -15,6 +15,7 @@ if ! command -v pwsh >/dev/null 2>&1; then
 fi
 zero=0000000000000000000000000000000000000000
 while read -r local_ref local_sha remote_ref remote_sha; do
+  remote_sha=$(printf "%s" "$remote_sha" | tr -d "\r")   # git sends LF; a line ending in CR LF would carry the CR into the range
   [ "$local_sha" = "$zero" ] && continue   # a deleted ref publishes nothing
   if [ "$remote_sha" = "$zero" ]; then range="$local_sha --not --remotes"; else range="$remote_sha..$local_sha"; fi
   pwsh -NoProfile -NonInteractive -File "$ROOT/.githooks/Test-StagedSecrets.ps1" -Outgoing "$range" -PushedObject "$local_sha" || exit 1
