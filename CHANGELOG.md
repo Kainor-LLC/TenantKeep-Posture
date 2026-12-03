@@ -7,15 +7,19 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
-## 0.4.2-alpha (Unreleased)
+## 0.4.2-alpha (2026-12-02)
 
 - On PowerShell 7.4, the oldest version the module supports, `Export-PostureDiagnostics` redacts the JSON logs in
   its zip field by field again, as it does on 7.5 and later. It read them with a ConvertFrom-Json parameter that
   only 7.5 has, so on 7.4 each log was redacted as plain text: the account, the client, the evidence folder and the
   tenant's name stayed in the zip unless their shape or the run's evidence gave them away, and the module's own
   values (an evidence file's name) could be redacted. The module now reads JSON with dates kept as written in the
-  same way on every version, and a test fails on any use of a cmdlet or parameter PowerShell 7.4 does not have.
-  (2026-12-02)
+  same way on every version, a test fails on the cmdlets and parameters of PowerShell's own modules that 7.4 does
+  not have, and CI runs the suite on 7.4. (2026-12-02)
+- Only 0.4.1-alpha has this fault, and only on PowerShell 7.4; earlier releases have no `Export-PostureDiagnostics`.
+  A diagnostics zip made with 0.4.1-alpha on PowerShell 7.4 can hold names anywhere in its logs that the redaction
+  should have taken out: if you sent one, treat it as naming the account, the client folder, the evidence folder and
+  the tenant.
 
 ## 0.4.1-alpha (2026-12-02)
 

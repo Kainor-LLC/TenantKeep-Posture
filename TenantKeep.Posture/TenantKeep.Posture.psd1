@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 @{
     RootModule        = 'TenantKeep.Posture.psm1'
-    ModuleVersion     = '0.4.1'
+    ModuleVersion     = '0.4.2'
     GUID              = '3f1c2a7e-9b64-4e0d-a5c1-7d2e8f6b0c41'
     Author            = 'Connor Johnson'
     CompanyName       = 'Kainor LLC'
@@ -50,7 +50,7 @@
             Tags         = @('Microsoft365', 'EntraID', 'ConditionalAccess', 'Security', 'Posture', 'Audit', 'PSEdition_Core', 'MacOS', 'Linux', 'Windows')
             LicenseUri   = 'https://github.com/Kainor-LLC/TenantKeep-Posture/blob/main/LICENSE.md'
             ProjectUri   = 'https://github.com/Kainor-LLC/TenantKeep-Posture'
-            ReleaseNotes = 'Pre-release, Authenticode-signed by Kainor LLC, the first since 0.3.0-alpha. 566 checks in 16 domains (catalog 2026.12.0), a report that draws what it used to list, runs that carry on where they stopped, and checks that never pass on evidence that is missing or was read in part. The consent changed: Azure, Teams and Power Platform are read through a second app, and the TenantKeep app holds read-only permissions only, some of them new, so an admin approves again. See CHANGELOG.md.'
+            ReleaseNotes = 'Pre-release, Authenticode-signed by Kainor LLC. On PowerShell 7.4, Export-PostureDiagnostics redacts the JSON logs in its zip field by field again, as it does on 7.5 and later. A diagnostics zip made with 0.4.1-alpha on PowerShell 7.4 can hold names its redaction should have taken out: if you sent one, treat it as naming the account, the client folder, the evidence folder and the tenant. See CHANGELOG.md.'
             Prerelease   = 'alpha'
         }
     }
