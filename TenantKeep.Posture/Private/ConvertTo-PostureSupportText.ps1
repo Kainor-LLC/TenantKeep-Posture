@@ -98,7 +98,7 @@ function ConvertTo-PostureSupportLog {
     }
     $one = {
         param([string] $Json, [switch] $Compress)
-        try { $doc = ConvertFrom-Json -InputObject $Json -AsHashtable -Depth 30 -DateKind String -NoEnumerate -ErrorAction Stop } catch { return (ConvertTo-PostureSupportText -Text $Json -Name $Name -Index $Index -Folder $Folder) }
+        try { $doc = ConvertFrom-PostureJson -Json $Json -Depth 30 } catch { return (ConvertTo-PostureSupportText -Text $Json -Name $Name -Index $Index -Folder $Folder) }
         if ($doc -is [string] -or $null -eq $doc) { return (ConvertTo-PostureSupportText -Text $Json -Name $Name -Index $Index -Folder $Folder) }
         $cleaned = & $clean $doc ''
         return (ConvertTo-Json -InputObject $cleaned -Depth 30 -Compress:$Compress)

@@ -529,7 +529,7 @@ Describe 'A copy made to share' {
     It 'knows of every property the collectors and the fixtures write whether its text is a name' {
         $found = @{}
         $walk = { param($Node, [string] $Key, [string] $From) if ($Node -is [System.Collections.IDictionary]) { foreach ($e in $Node.GetEnumerator()) { & $walk $e.Value ([string]$e.Key) $From } } elseif ($Node -is [System.Collections.IList]) { foreach ($x in $Node) { & $walk $x $Key $From } } elseif ($Node -is [string] -and $Key -match '^[A-Za-z]\w*$') { $found[$Key] = $From } }
-        foreach ($f in Get-ChildItem -LiteralPath $script:Run.Evidence -File -Filter '*.json') { & $walk (ConvertFrom-Json -InputObject ([System.IO.File]::ReadAllText($f.FullName)) -AsHashtable -Depth 40 -DateKind String -NoEnumerate) '' $f.Name }
+        foreach ($f in Get-ChildItem -LiteralPath $script:Run.Evidence -File -Filter '*.json') { & $walk (Read-ShareCopyJson -Path $f.FullName) '' $f.Name }
         $private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
         $sources = @(Get-ChildItem -LiteralPath $private -File -Filter 'Invoke-Posture*Collection.ps1') + @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'collectors' 'windows') -Recurse -File -Filter '*.ps1') + @('Write-PostureSharingSummary.ps1', 'Read-PostureGroupProtection.ps1', 'Read-PostureSharePointSetting.ps1', 'Resolve-PostureCaName.ps1', 'Resolve-PostureDirectoryObject.ps1', 'Get-PostureGroupScope.ps1' | ForEach-Object { Get-Item -LiteralPath (Join-Path $private $_) }) + @('GraphFixture', 'ExchangeFixture', 'PurviewFixture', 'CollaborationFixture', 'AzureFixture', 'CollectionFixture' | ForEach-Object { Get-Item -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' "$_.ps1") })
         foreach ($f in $sources) {

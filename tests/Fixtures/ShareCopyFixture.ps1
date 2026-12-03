@@ -6,6 +6,15 @@
 
 # Which evidence files hold the tenant's own names, and under which property: the test's own list, apart from the one
 # the module makes (Get-PostureRunName). A value of Microsoft's that stands in such a place is in $ours.
+# A JSON file with its dates as written, by the module's own reader: ConvertFrom-Json can keep them only from
+# PowerShell 7.5 (-DateKind String), and the module supports 7.4.
+function Read-ShareCopyJson {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [string] $Path)
+    $doc = & (Get-Module TenantKeep.Posture) { param([string] $Json) ConvertFrom-PostureJson -Json $Json -Depth 40 } ([System.IO.File]::ReadAllText($Path))
+    return , $doc
+}
+
 function Get-ShareCopyNameSource {
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -91,7 +100,7 @@ function New-ShareCopyRun {
 
     $sources = @(Get-ShareCopyNameSource)
     $docs = [ordered]@{}
-    foreach ($f in Get-ChildItem -LiteralPath $ev -File -Filter '*.json' | Sort-Object Name) { $docs[$f.BaseName] = ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $f.FullName) -AsHashtable -Depth 40 -DateKind String -NoEnumerate }
+    foreach ($f in Get-ChildItem -LiteralPath $ev -File -Filter '*.json' | Sort-Object Name) { $docs[$f.BaseName] = Read-ShareCopyJson -Path $f.FullName }
     $old = [ordered]@{}
     $find = {
         param($Node, [string] $Kind, [regex] $Key, [string] $At)
@@ -147,7 +156,7 @@ function New-ShareCopyRun {
     foreach ($name in @($docs.get_Keys())) { [System.IO.File]::WriteAllText((Join-Path $ev "$name.json"), (ConvertTo-Json -InputObject (& $swap $docs[$name]) -Depth 40), $utf8) }
     # The customer's own files: the profile's accounts and domains, and an exception with people in it.
     foreach ($f in Get-ChildItem -LiteralPath $made.Client -File -Filter '*.json') {
-        $doc = ConvertFrom-Json -InputObject (Get-Content -Raw -LiteralPath $f.FullName) -AsHashtable -Depth 40 -DateKind String -NoEnumerate
+        $doc = Read-ShareCopyJson -Path $f.FullName
         [System.IO.File]::WriteAllText($f.FullName, (ConvertTo-Json -InputObject (& $swap $doc) -Depth 40), $utf8)
     }
     # A failed step whose message names a group, a policy and a person, as a service's answer can.
