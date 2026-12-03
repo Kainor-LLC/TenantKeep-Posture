@@ -23,6 +23,12 @@
 # 1,333 sites, takes several megabytes when it is kept as parsed rows. The ceiling is for what the two sizes share:
 # a list kept whole at both, or code that costs far more than any provider does today.
 #
+# What a provider leaves is the live objects after a compacting full collection (Fixtures/Measure-PostureReport.ps1),
+# since 2026-12-03. The heap size it used before counted free space as well, which older .NET does not compact away:
+# on .NET 8 one provider's result swung by 45 MB between identical runs and this test failed on .NET 10 while it
+# passed on .NET 11. Counted as live objects, .NET 8 and .NET 11 agree within about 1 MB, and the numbers above
+# still hold.
+#
 # Which test guards which regression:
 #   a large list loaded whole while the report is made      'peaks within the budget of the demo's peak'
 #   a list with a row per user, device, group, mailbox or   'leaves no large list in memory after a provider returns'

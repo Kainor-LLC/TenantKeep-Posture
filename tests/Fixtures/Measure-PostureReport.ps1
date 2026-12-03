@@ -7,7 +7,8 @@
 #
 # -Mode Providers runs each fact provider in turn instead, as one evaluation does (the evidence cache is not cleared
 # between them), and records what each left in memory after a full collection: a provider that loads a large list
-# whole and leaves it in the cache shows up under its own name.
+# whole and leaves it in the cache shows up under its own name. What it left is counted as live objects (below), not as
+# heap size, so the answer is the same on every .NET the module runs on.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Repo,
@@ -23,21 +24,36 @@ $module = Get-Module TenantKeep.Posture
 if (-not (Test-Path -LiteralPath $Out)) { New-Item -ItemType Directory -Path $Out | Out-Null }
 
 if ($Mode -eq 'Providers') {
+    # What is live on the managed heap after a compacting full collection, in bytes. [GC]::GetTotalMemory($true)
+    # counts free space left between objects as well, and how much of that a collection gives back depends on the
+    # .NET version: measured 2026-12-03, the same provider run three times in one process read 41.5, 9.1 and
+    # -45.2 MB on .NET 8 (PowerShell 7.4), and the CI job on .NET 10 failed where .NET 11 passed. Compacting the
+    # large object heap too and taking away the fragmented bytes leaves the objects still reachable, which is
+    # what a kept list is: .NET 8 and .NET 11 then agree within about 1 MB.
+    $live = {
+        [System.Runtime.GCSettings]::LargeObjectHeapCompactionMode = [System.Runtime.GCLargeObjectHeapCompactionMode]::CompactOnce
+        [System.GC]::Collect(2, [System.GCCollectionMode]::Forced, $true, $true)
+        [System.GC]::WaitForPendingFinalizers()
+        [System.Runtime.GCSettings]::LargeObjectHeapCompactionMode = [System.Runtime.GCLargeObjectHeapCompactionMode]::CompactOnce
+        [System.GC]::Collect(2, [System.GCCollectionMode]::Forced, $true, $true)
+        $info = [System.GC]::GetGCMemoryInfo([System.GCKind]::FullBlocking)
+        $info.HeapSizeBytes - $info.FragmentedBytes
+    }
     $ev = Join-Path $Run 'evidence'
     $rows = & $module {
-        param($ev, $profilePath)
+        param($ev, $profilePath, $live)
         $catalog = Import-PostureCheckCatalog
         $orgProfile = Import-PostureProfile -Path $profilePath
         foreach ($domain in $catalog.domains.get_Keys()) {
             $fn = "Get-Posture$($domain.Substring(0, 1).ToUpperInvariant() + $domain.Substring(1))Fact"
             if (-not (Get-Command -Name $fn -ErrorAction SilentlyContinue)) { continue }
-            $before = [System.GC]::GetTotalMemory($true)
+            $before = & $live
             $clock = [System.Diagnostics.Stopwatch]::StartNew(); $failure = $null
             try { $null = & $fn -Evidence $ev -OrgProfile $orgProfile -Thresholds @{} } catch { $failure = $_.Exception.Message }
             $clock.Stop()
-            [ordered]@{ domain = $domain; seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1); retainedMB = [Math]::Round(([System.GC]::GetTotalMemory($true) - $before) / 1MB, 1); error = $failure }
+            [ordered]@{ domain = $domain; seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1); retainedMB = [Math]::Round(((& $live) - $before) / 1MB, 1); error = $failure }
         }
-    } $ev (Join-Path $Run 'client' 'profile.json')
+    } $ev (Join-Path $Run 'client' 'profile.json') $live
     [System.IO.File]::WriteAllText((Join-Path $Out 'providers.json'), (ConvertTo-Json -InputObject @($rows) -Depth 4))
     return
 }

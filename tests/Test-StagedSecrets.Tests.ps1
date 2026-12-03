@@ -8,6 +8,16 @@ BeforeAll {
     # The tests never read this machine's notes or client folders: no deny list unless a test builds one.
     $script:PostureDenyRegex = $null
     $script:PostureDenyLoaded = $true
+    # What a hook printed, as text a failure message can carry. A hook run in a child pwsh prints its errors with ANSI
+    # colour, and Pester's NUnit export on Windows stopped at the escape character (0x1B) in a failure message and
+    # left test-results.xml cut short (2026-12-03). So escape sequences come out, then any other control character
+    # but tab and line breaks, which XML cannot hold either.
+    function ConvertTo-PlainHookText {
+        param([AllowNull()] [AllowEmptyString()] [string] $Text)
+        if (-not $Text) { return [string]$Text }
+        $noEscapes = [regex]::Replace($Text, '\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[@-Z\\-_])', '')
+        [regex]::Replace($noEscapes, '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', '')
+    }
 }
 
 Describe 'Pre-commit secret scanner' {
@@ -320,7 +330,7 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
             $codes = @($all | Where-Object { $_ -is [int] })
             [pscustomobject]@{
                 Code = $(if ($codes.Count) { $codes[-1] } else { $null })
-                Printed = (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
+                Printed = ConvertTo-PlainHookText (@($all | Where-Object { $_ -isnot [int] } | ForEach-Object { "$_" }) -join "`n")
             }
         }
         function Get-OutgoingFinding {
@@ -925,7 +935,7 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
                 $results = foreach ($tag in 'v1.0.0', 'v1.0.1') {
                     $object = (& git rev-parse "refs/tags/$tag").Trim()
                     [System.IO.File]::WriteAllText($stdin, "refs/tags/$tag $object refs/tags/$tag $zero`n")
-                    $printed = (& sh -c $inChild sh $emptyHome $stdin 2>&1) -join "`n"
+                    $printed = ConvertTo-PlainHookText ((& sh -c $inChild sh $emptyHome $stdin 2>&1) -join "`n")
                     [pscustomobject]@{ Tag = $tag; Code = $LASTEXITCODE; Printed = $printed }
                 }
             }
@@ -972,12 +982,20 @@ Describe 'What the guard says to do about a finding' {
         @{ Why = 'not for a tag name'; Finding = @{ Path = 'abc1234 tag name'; Line = 1; Rule = 'tenant name not on the allow list'; Text = 'x' }; Offered = $false }
         @{ Why = 'not for the deny list'; Finding = @{ Path = 'docs/x.md'; Line = 2; Rule = 'company information (local deny list)'; Text = '(text withheld)' }; Offered = $false }
     ) {
-        $printed = (@(Write-PostureScanFinding -Hook 'pre-commit' -What 'test' -Finding @([pscustomobject]$Finding) 6>&1) | ForEach-Object { "$_" }) -join "`n"
+        $printed = ConvertTo-PlainHookText ((@(Write-PostureScanFinding -Hook 'pre-commit' -What 'test' -Finding @([pscustomobject]$Finding) 6>&1) | ForEach-Object { "$_" }) -join "`n")
         if ($Offered) { $printed | Should -Match 'posture:allow-secret' } else { $printed | Should -Not -Match 'posture:allow-secret' }
     }
 
     It 'says where a tagger comes from' {
-        $printed = (@(Write-PostureScanFinding -Hook 'pre-push' -What 'test' -Finding @([pscustomobject]@{ Path = 'abc1234 tagger'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }) 6>&1) | ForEach-Object { "$_" }) -join "`n"
+        $printed = ConvertTo-PlainHookText ((@(Write-PostureScanFinding -Hook 'pre-push' -What 'test' -Finding @([pscustomobject]@{ Path = 'abc1234 tagger'; Line = 1; Rule = 'mail domain not on the allow list'; Text = 'x' }) 6>&1) | ForEach-Object { "$_" }) -join "`n")
         $printed | Should -Match 'tagger comes from'
+    }
+
+    It 'is read without colour or control characters, so a failure message can be written to the results file' {
+        $e = [char]0x1B
+        $coloured = "${e}[31;1mWrite-Error: ${e}[0mtag message:1 [GitHub token]${e}]8;;https://example.invalid${e}\link${e}]8;;${e}\`a`r`nnext`tline"
+        $plain = ConvertTo-PlainHookText $coloured
+        $plain | Should -BeExactly "Write-Error: tag message:1 [GitHub token]link`r`nnext`tline"
+        ConvertTo-PlainHookText '' | Should -BeExactly ''
     }
 }
