@@ -88,9 +88,19 @@ function Write-PostureJournal {
     if ($layout.evidence -ne (Get-PostureRunLayout -Folder $script:PostureJournalFolder).evidence) { return }
     $line = [ordered]@{ timeUtc = [datetime]::UtcNow.ToString('o'); process = $PID }
     foreach ($k in $Entry.get_Keys()) { $line[[string]$k] = $Entry[$k] }
-    $text = ConvertTo-Json -InputObject $line -Compress -Depth 6
-    # A journal that cannot be written must never stop the collection it describes.
-    try { Invoke-PostureFolderLock -Folder $Folder -Script { Add-Content -LiteralPath (Join-Path $layout.logs 'journal.jsonl') -Value $text } }
+    $text = (ConvertTo-Json -InputObject $line -Compress -Depth 6) + "`n"
+    # A journal that cannot be written must never stop the collection it describes, and a line it drops is a step or
+    # a file Resume-PostureRun and the evidence readers never hear of. The other process reads the journal outside
+    # the lock (every evidence read asks Get-PostureStaleEvidence), and Windows refuses an open that a handle already
+    # on the file does not share. So the line is written through a handle that shares reading and writing, and
+    # Read-PostureJournal opens the file the same way.
+    try {
+        Invoke-PostureFolderLock -Folder $Folder -Script {
+            $stream = [System.IO.FileStream]::new((Join-Path $layout.logs 'journal.jsonl'), [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try { $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($text); $stream.Write($bytes, 0, $bytes.Length) }
+            finally { $stream.Dispose() }
+        }
+    }
     catch { Write-Verbose "Journal entry not written: $($_.Exception.Message)" }
 }
 
@@ -107,10 +117,17 @@ function Read-PostureJournal {
     $path = Join-Path (Get-PostureRunLayout -Folder $Folder).logs 'journal.jsonl'
     if (-not (Test-Path -LiteralPath $path)) { return @() }
     $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($line in [System.IO.File]::ReadLines($path)) {
-        if (-not $line.Trim()) { continue }
-        try { $entries.Add((ConvertFrom-Json -InputObject $line -AsHashtable -Depth 6)) } catch { Write-Verbose 'A journal line did not parse and is left out.' }
+    # Shared for reading and writing: another process may be appending a line now (see Write-PostureJournal). On
+    # Windows an open that does not share writing fails while that process holds the file, and while it is open
+    # that process cannot write.
+    $reader = [System.IO.StreamReader]::new([System.IO.FileStream]::new($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite), [System.Text.UTF8Encoding]::new($false))
+    try {
+        while ($null -ne ($line = $reader.ReadLine())) {
+            if (-not $line.Trim()) { continue }
+            try { $entries.Add((ConvertFrom-Json -InputObject $line -AsHashtable -Depth 6)) } catch { Write-Verbose 'A journal line did not parse and is left out.' }
+        }
     }
+    finally { $reader.Dispose() }
     return $entries.ToArray()
 }
 

@@ -915,12 +915,17 @@ Describe 'Ways past the guard that are closed: other encodings, renames, identit
             Invoke-ThrowawayGit $repo @('tag', '-a', 'v1.0.0', '-m', "token $script:FakeToken")
             Invoke-ThrowawayGit $repo @('tag', 'v1.0.1')
             $zero = '0' * 40
-            $inChild = 'HOME="$1" USERPROFILE="$1" TENANTKEEP_SKIP_PREPUSH=1 exec sh ./.githooks/pre-push origin https://example.invalid/repo.git'
+            # The hook is handed its line as git hands it, ending in a line feed alone, from a file. A string piped
+            # from PowerShell to sh ends in the system's line break, CR LF on Windows, and the hook read the remote
+            # object as forty zeros and a carriage return, which git never sends (windows-latest, 2026-12-03).
+            $inChild = 'HOME="$1" USERPROFILE="$1" TENANTKEEP_SKIP_PREPUSH=1 exec sh ./.githooks/pre-push origin https://example.invalid/repo.git < "$2"'
+            $stdin = Join-Path $TestDrive 'tag-hook-stdin'
             Push-Location -LiteralPath $repo
             try {
                 $results = foreach ($tag in 'v1.0.0', 'v1.0.1') {
                     $object = (& git rev-parse "refs/tags/$tag").Trim()
-                    $printed = ("refs/tags/$tag $object refs/tags/$tag $zero" | & sh -c $inChild sh $emptyHome 2>&1) -join "`n"
+                    [System.IO.File]::WriteAllText($stdin, "refs/tags/$tag $object refs/tags/$tag $zero`n")
+                    $printed = (& sh -c $inChild sh $emptyHome $stdin 2>&1) -join "`n"
                     [pscustomobject]@{ Tag = $tag; Code = $LASTEXITCODE; Printed = $printed }
                 }
             }

@@ -338,6 +338,10 @@ Describe 'Text that only looks like a stored command' {
 
 Describe 'The README of a run folder' {
     It 'says how to collect again only what failed, with the run''s folder quoted' {
+        # The report and the README write the home folder as ~ (ConvertTo-PostureTildePath). The temporary folder is
+        # under the home folder on Windows (C:\Users\<name>\AppData\Local\Temp), so the home folder here is one the
+        # run is not in, and the folder is written out in full on every system.
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { Join-Path $script:Root 'home' }
         $run = Join-Path $script:Root "it's"
         foreach ($p in 'evidence', 'logs') { New-Item -ItemType Directory -Path (Join-Path $run $p) -Force | Out-Null }
         InModuleScope TenantKeep.Posture -Parameters @{ R = $run } { param($R) Write-PostureRunReadme -Layout (Get-PostureRunLayout -Folder $R) -Confirm:$false }

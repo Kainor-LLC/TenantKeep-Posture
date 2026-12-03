@@ -187,7 +187,8 @@ BeforeAll {
         @($j.collectors.get_Keys() | Sort-Object) | Should -Be @($jr.collectors.get_Keys() | Sort-Object)
         @($j.steps.get_Values() | Where-Object { $_.state -ne 'done' } | ForEach-Object { "$($_.collector)|$($_.step) $($_.state)" }) | Should -BeNullOrEmpty
         @($j.steps.get_Keys() | Sort-Object) | Should -Be @($jr.steps.get_Keys() | Sort-Object)
-        @($j.files.get_Keys() | Sort-Object) | Should -Be @($jr.files.get_Keys() | Sort-Object)
+        # By name, so a failure says which file one journal has and the other does not.
+        @(Compare-Object @($jr.files.get_Keys() | Sort-Object) @($j.files.get_Keys() | Sort-Object) | ForEach-Object { "$($_.InputObject) is only in the $(if ($_.SideIndicator -eq '<=') { 'unkilled' } else { 'resumed' }) run's journal" }) | Should -BeNullOrEmpty
         foreach ($f in @($jr.files.get_Keys())) { $j.files[$f].rows | Should -Be $jr.files[$f].rows -Because "$f has the rows the unkilled run wrote" }
     }
     $script:Healthy = {

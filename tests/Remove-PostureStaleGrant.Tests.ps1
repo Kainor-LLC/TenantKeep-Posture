@@ -187,8 +187,13 @@ Describe 'Remove-PostureStaleGrant.ps1' {
         $lines = & $script:RunAnswering 'N'
         @(& $script:Writes).Count | Should -Be 0 -Because 'nothing is deleted or updated until the question is answered Yes'
         @((& $script:ReadState)['grants']).Count | Should -Be 8
-        $asked = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -match 'Are you sure you want to perform this action' })
+        # Where the question was answered: the line the typed N is echoed on. On macOS and Linux the question comes
+        # first in the captured output, its choices ending in (default is "Y"): with the N after them. On Windows the
+        # console host writes the question to the console and not to the redirected output, and the N comes on a line
+        # of its own (CI, windows-latest, 2026-12-03; why the host does so is (verify)).
+        $asked = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l -cmatch '^(.*\(default is "Y"\):)?N$' })
         $asked | Should -BeGreaterThan 0 -Because "the script asks; it printed:`n$($lines -join "`n")"
+        if (-not $IsWindows) { @($lines[0..$asked]) -join "`n" | Should -Match 'Are you sure you want to perform this action\?' }
         $before = @($lines[0..($asked - 1)]) -join "`n"
         $before | Should -Match 'Microsoft Graph, granted for the organisation: remove Group\.Read\.All, Organization\.Read\.All; the grant keeps its other \d+ permission\(s\)'
         $before | Should -Match 'Windows Azure Service Management API, granted for one account \(object id user-1\): remove user_impersonation; the grant is then empty and is deleted'

@@ -73,6 +73,42 @@ Describe 'The journal of a collection' {
     }
 }
 
+# Two processes collect into one run folder, and each reads the journal while the other writes it: the writer holds
+# the folder's lock, the reader does not. Windows refuses to open a file in a way a handle already on it does not
+# share. The reader opened the file sharing reading only, so it failed while the other process wrote, and while it
+# read, the other process's line could not be written and was dropped. That is the likely reason the resumed runs of
+# tests/ResumeAfterKill.Tests.ps1 ended with one file more in the journal than the unkilled run, on windows-latest
+# only (CI, 2026-12-03; which line was dropped is (verify)). A handle in this process is refused the same way as one
+# in another. macOS and Linux do not enforce these sharing modes, so there these tests pass either way; Windows is
+# where they hold the module to it.
+Describe 'A journal shared by two processes' {
+    It '<Why>' -ForEach @(
+        @{ Why = 'is read while another process holds it open to add a line'; Access = 'Write' }
+        @{ Why = 'takes a line while another process holds it open to read it'; Access = 'Read' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Access = $Access } {
+            param($Root, $Access)
+            $f = Join-Path $Root "shared-$Access"; New-Item -ItemType Directory -Path $f | Out-Null
+            $script:PostureJournalFolder = $f; $script:PostureCurrentCollector = 'Exchange'
+            try {
+                Write-PostureJournal -Folder $f -Entry ([ordered]@{ kind = 'step'; state = 'started'; collector = 'Exchange'; step = 'Mailboxes' })
+                $path = Join-Path $f 'journal.jsonl'
+                # The other process's handle, opened as the module opens the journal for that use.
+                $other = $(if ($Access -eq 'Write') { [System.IO.FileStream]::new($path, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite) }
+                    else { [System.IO.FileStream]::new($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite) })
+                try {
+                    if ($Access -eq 'Write') { @(Read-PostureJournal -Folder $f).Count | Should -Be 1 }
+                    else { Write-PostureJournal -Folder $f -Entry ([ordered]@{ kind = 'file'; name = 'exo-09-mailboxes'; collector = 'Exchange'; step = 'Mailboxes'; rows = 3 }) }
+                }
+                finally { $other.Dispose() }
+            }
+            finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+            $expected = $(if ($Access -eq 'Write') { @('step/started') } else { @('step/started', 'file/exo-09-mailboxes') })
+            @(Read-PostureJournal -Folder $f | ForEach-Object { "$($_['kind'])/$($_['state'])$($_['name'])" }) | Should -Be $expected
+        }
+    }
+}
+
 Describe 'A file left from an earlier attempt' {
     BeforeAll {
         # First attempt: both steps write their file. Second attempt: one step fails before writing, the other

@@ -90,6 +90,10 @@ Describe 'The completion block of the catalog' {
 
 Describe 'What a run still lacks' {
     It 'lists Active Directory for a hybrid tenant with no AD read, with the checks that wait and both commands for this run' {
+        # The report and the README write the home folder as ~ (ConvertTo-PostureTildePath). The temporary folder is
+        # under the home folder on Windows (C:\Users\<name>\AppData\Local\Temp), so the home folder here is one the
+        # run is not in, and the folder is written out in full on every system.
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { Join-Path $script:Root 'home' }
         $run = & $script:NewRun "o'brien run"
         # The tenant syncs from a domain, and the Windows collector has not been run.
         ConvertTo-Json -InputObject @(@{ id = 't'; features = @{ passwordSyncEnabled = $true } }) -Depth 5 | Set-Content (Join-Path $run 'evidence' '01-onprem-sync-features.json')

@@ -91,6 +91,10 @@ Describe 'Why a step failed' {
     }
 
     It 'shows the failures in the report: a banner on the overview, and Run Health with the role to grant and the resume command' {
+        # The report and the README write the home folder as ~ (ConvertTo-PostureTildePath). The temporary folder is
+        # under the home folder on Windows (C:\Users\<name>\AppData\Local\Temp), so the home folder here is one the
+        # run is not in, and the folder is written out in full on every system.
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { Join-Path $script:Root 'home' }
         InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
         . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
         $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'report-run')

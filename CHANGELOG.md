@@ -7,6 +7,14 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
+## 0.4.3-alpha (Unreleased)
+
+- On Windows, the run's journal no longer drops a line while the second collection process reads it. The two
+  processes that collect into one run folder read the journal without the folder's lock, and the reader opened the
+  file in a way Windows does not let another process write through, so a step or a file written at that moment
+  could go unrecorded and a resume or the evidence readers would not know of it. Both sides now open the journal
+  sharing reading and writing. macOS and Linux were not affected. (2026-12-03)
+
 ## 0.4.2-alpha (2026-12-02)
 
 - On PowerShell 7.4, the oldest version the module supports, `Export-PostureDiagnostics` redacts the JSON logs in
