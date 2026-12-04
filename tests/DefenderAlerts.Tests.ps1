@@ -160,8 +160,9 @@ Describe 'Defender for Identity sensors (HY-036)' {
             $s
         }
         $script:Hybrid = {
-            param([object[]] $Sensors, [switch] $NoFile)
-            $dir = Join-Path $script:Root "hy-$([guid]::NewGuid().ToString('n'))"; New-Item -ItemType Directory -Path $dir | Out-Null
+            param([object[]] $Sensors, [switch] $NoFile, [string] $Folder = "hy-$([guid]::NewGuid().ToString('n'))")
+            $dir = Join-Path $script:Root $Folder; New-Item -ItemType Directory -Path $dir | Out-Null
+            $script:HybridDir = $dir
             '[{ "id": "t", "features": { "passwordSyncEnabled": true } }]' | Set-Content -LiteralPath (Join-Path $dir '01-onprem-sync-features.json')
             if (-not $NoFile) { ConvertTo-Json -InputObject @($Sensors) -Depth 5 | Set-Content -LiteralPath (Join-Path $dir '13-mdi-sensors.json') }
             $run = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } {
@@ -206,10 +207,13 @@ Describe 'Defender for Identity sensors (HY-036)' {
     }
 
     It 'counts the sensors it has no answer for, and names none' {
-        $r = & $script:Hybrid @((& $script:Sensor @{ ServiceStatus = 'starting' }), (& $script:Sensor @{ DisplayName = 'DC02' } @('HealthStatus')))
+        # The reason ends in the command that collects again, which quotes the run folder. A random folder name can
+        # hold "dc02" in its hex, so the folder here holds every name on purpose, and the test takes out exactly the
+        # folder it made: a name anywhere else in the reason still fails it.
+        $r = & $script:Hybrid @((& $script:Sensor @{ ServiceStatus = 'starting' }), (& $script:Sensor @{ DisplayName = 'DC02' } @('HealthStatus'))) -Folder 'hy-dc01-dc02-corp.contoso'
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match '^2 sensor\(s\) are updating, starting or do not say how they are\. '
-        $r.reason | Should -Not -Match 'DC01|DC02|corp\.contoso' -Because 'a share copy keeps the reason as it is'
+        $r.reason.Replace("-Path '$script:HybridDir'", '-Path {run}') | Should -Not -Match 'DC01|DC02|corp\.contoso' -Because 'a share copy keeps the reason as it is'
     }
 
     It 'fails a tenant whose sensors are on no domain controller, and says so' {
