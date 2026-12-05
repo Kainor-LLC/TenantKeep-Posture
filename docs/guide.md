@@ -217,6 +217,13 @@ it rests on, as "455 of 566 checks judged (80%)". The score is a weighted pass r
 that could not be judged leaves it, and losing evidence can raise it. Coverage counts the checks with a pass, a fail
 or an accepted risk against those plus the checks not evaluated; not applicable and covered checks count in neither,
 and nor do checks outside the licensed tier, which were left out by the tier and not for want of evidence. Below 90% the score is labelled partial, and the label names the critical and high checks that could not be judged.
+The Microsoft licences the tenant holds decide which checks apply: the profile's `licenses`, or else the
+subscriptions in `01-subscribed-skus.json` when it was read whole. When neither says (no licences in the profile, and
+the subscription list missing or read in part), every check that needs a licence is not evaluated, and Run Health says
+so once under "Licences not known", with the fix: name the licences with `New-PostureProfile -Licenses`, or collect
+again. A check that needs no licence is judged either way. A Conditional Access snapshot reads the subscription list
+too, so New-PostureCaDocument and a report on a snapshot alone know the licences without a profile; a snapshot taken
+before 2026-12-05 has no subscription list, and is taken again to judge those checks.
 report.md, ai-brief.md, findings.json (`summary.scoreCoverage` and each domain's `coverage`) and the scheduled run's
 summary carry the same figures.
 

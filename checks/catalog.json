@@ -812,6 +812,9 @@
         "13-",
         "spo-tenant-settings-graph"
       ],
+      "shared": [
+        "01-subscribed-skus"
+      ],
       "who": "The admin who ran the assessment, with Global Reader",
       "where": "Here, on the machine that has the run",
       "get": "Resume-PostureRun -Path {run} -Collector Entra",

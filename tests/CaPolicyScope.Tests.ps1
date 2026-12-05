@@ -48,6 +48,8 @@ BeforeAll {
         param([object[]] $Policies, [object[]] $GroupScope = @(), [hashtable] $Names = @{}, [object[]] $NamedLocations = @())
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+        # The licences are the profile's alone here (the judge names them): the sample's subscription list goes.
+        Remove-Item -LiteralPath (Join-Path $dir '01-subscribed-skus.json')
         ConvertTo-Json -InputObject @($Policies) -Depth 20 | Set-Content -LiteralPath (Join-Path $dir 'policies.json')
         $resolved = Get-Content -Raw -LiteralPath (Join-Path $dir 'resolved-names.json') | ConvertFrom-Json -AsHashtable
         foreach ($id in $script:FourteenRoles.Keys) { $resolved[$id] = @{ displayName = $script:FourteenRoles[$id]; type = 'role'; deleted = $false } }
@@ -69,7 +71,9 @@ BeforeAll {
             param($Dir, $Bg, $Dom, $Base, $Lic)
             $org = Import-PostureProfile
             if ($Bg.Count) { $org.breakGlass = @($Bg) }
-            $org.licenses = @($Lic)
+            # The engine reads the licences only from a profile that is there (present); without them, and with no
+            # subscription list in the folder, a check that needs a licence has no answer (decided 2026-12-04).
+            $org.present = $true; $org.licenses = @($Lic)
             if (-not $script:ScopeBaselines.ContainsKey($Base)) { $script:ScopeBaselines[$Base] = Import-PostureBaseline -Baseline $Base }
             $run = Invoke-PostureCheckEvaluation -Catalog $script:ScopeCatalog -Baseline $script:ScopeBaselines[$Base] -OrgProfile $org -Exception @() -Evidence $Dir -Domain $Dom -Entitlement (Get-PostureEntitlement -Evidence $Dir)
             $by = @{}; foreach ($r in $run.results) { $by[[string]$r.id] = $r }
@@ -270,8 +274,9 @@ Describe 'CA-003, CA-009, CA-004, CA-005, CA-001' {
         foreach ($place in 'AllTrusted', '55555555-5555-5555-5555-555555555501') {
             & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.conditions.locations = @{ includeLocations = @('All'); excludeLocations = @($place) } }) | Should -Be 'fail' -Because $place
         }
-        # A day is the limit whatever the tenant holds (decided 2026-11-30).
-        foreach ($licenses in @('P1', 'P2'), @('P1'), @()) {
+        # A day is the limit whatever the tenant holds (decided 2026-11-30). No licences at all is not a case here: the
+        # profile was not read for them before 2026-12-04, and since then a check that needs P1 has no answer without.
+        foreach ($licenses in @('P1', 'P2'), @('P1')) {
             (& $script:Judge (& $script:NewSnapshot @(& $admin { param($p) $p.sessionControls.signInFrequency.value = 24 })) @() 'ca' 'standard' $licenses)['CA-009'].status | Should -Be 'pass'
         }
         & $script:StatusOf 'CA-009' @(& $admin { param($p) $p.sessionControls.signInFrequency.value = 25 }) | Should -Be 'fail'
@@ -368,8 +373,15 @@ Describe 'CA-016 to CA-029' {
         (& $of (& $mcas 'blockDownloads' { param($p) $p.sessionControls.cloudAppSecurity.isEnabled = $false })).status | Should -Be 'fail'
         (& $of (& $mcas 'blockDownloads' { param($p) $p.conditions.applications.includeApplications = @('None') })).status | Should -Be 'fail'
         (& $of (& $script:NewPolicy 'plain')).status | Should -Be 'fail'
-        (& $of (& $script:NewPolicy 'plain') @('P1', 'P2')).status | Should -Be 'notEvaluated' -Because 'the tenant does not hold Defender for Cloud Apps'
-        (& $of (& $script:NewPolicy 'plain') @()).status | Should -Be 'notEvaluated' -Because 'the profile does not say'
+        # The profile is read for the licences now that the judge marks it present: a tenant known not to hold
+        # Defender for Cloud Apps is not applicable for the licence (the engine's gate, decided 2026-12-01), and one
+        # whose licences are not known has no answer (2026-12-04).
+        $held = & $of (& $script:NewPolicy 'plain') @('P1', 'P2')
+        $held.status | Should -Be 'notApplicable' -Because 'the tenant does not hold Defender for Cloud Apps'
+        $held.reason | Should -Be 'Requires MDCA.'
+        $unknown = & $of (& $script:NewPolicy 'plain') @()
+        $unknown.status | Should -Be 'notEvaluated' -Because 'the profile does not say'
+        $unknown.reason | Should -BeLike 'Licences not known: *'
         (& $of (& $script:NewPolicy 'plain') @('MDCA')).status | Should -Be 'notApplicable' -Because 'a session policy needs Conditional Access'
     }
 

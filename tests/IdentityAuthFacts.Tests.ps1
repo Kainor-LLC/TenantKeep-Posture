@@ -7,6 +7,10 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-idauth-$([guid]::NewGuid().ToString('n'))"
     $script:Ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'evidence')
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:AsOf = [datetime]::new(2026, 10, 14, 0, 0, 0, [System.DateTimeKind]::Utc)
     InModuleScope TenantKeep.Posture -Parameters @{ E = $script:Ev; AsOf = $script:AsOf } {
         $script:Id = Get-PostureIdentityFact -Evidence $E -OrgProfile (Import-PostureProfile) -Thresholds @{} -AsOf $AsOf
@@ -140,7 +144,7 @@ Describe 'Get-PostureAuthFact' {
 
 Describe 'Invoke-PostureChecks for identity and auth on the fixture' {
     BeforeAll {
-        $script:Run = Invoke-PostureChecks -Evidence $script:Ev -Domain identity, auth -OutputPath $script:Root -PassThru
+        $script:Run = Invoke-PostureChecks -Evidence $script:Ev -Domain identity, auth -ProfilePath $script:Licensed -OutputPath $script:Root -PassThru
         $script:By = @{}; foreach ($r in $script:Run.results) { $script:By[$r.id] = $r }
     }
 

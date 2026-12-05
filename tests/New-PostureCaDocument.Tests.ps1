@@ -245,6 +245,29 @@ Describe 'New-PostureCaDocument' {
         }
     }
 
+    Context 'the licences, read from the snapshot' {
+        # Export-PostureCaSnapshot writes the subscription list beside the policies (since 2026-12-05). With no
+        # profile, the licences come from it; a snapshot taken before has none, so a check that needs a licence has
+        # no answer, and the reason says how to get one.
+        It 'judges the checks on a snapshot with its subscription list, and has no answer on one taken before it was added' {
+            $with = @((New-PostureCaDocument -Snapshot $script:Sample -OutputPath (Join-Path $script:Out 'licences-with') -Format Markdown -PassThru).Document.coverage.run.results)
+            @($with | Where-Object { [string]$_.reason -like 'Licences not known: *' }).Count | Should -Be 0
+            @($with | Where-Object { $_.id -eq 'CA-002' })[0].status | Should -Be 'fail'
+            @($with | Where-Object { $_.id -eq 'CA-004' })[0].status | Should -Be 'fail' -Because 'the subscriptions carry Entra ID P2'
+
+            $old = Join-Path $script:Out "before-skus-$([guid]::NewGuid().ToString('n'))"
+            Copy-Item -LiteralPath $script:Sample -Destination $old -Recurse
+            Remove-Item -LiteralPath (Join-Path $old '01-subscribed-skus.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $without = @((New-PostureCaDocument -Snapshot $old -OutputPath (Join-Path $old 'out') -Format Markdown -PassThru).Document.coverage.run.results)
+            $without.Count | Should -Be $with.Count
+            foreach ($r in $without) {
+                $r.status | Should -Be 'notEvaluated' -Because "$($r.id) needs a licence, and the licences are not known"
+                $r.reason | Should -BeLike "Licences not known: this check needs *, and 01-subscribed-skus.json was not collected, and there is no profile to name them. Name the tenant's licences in the profile (New-PostureProfile -Licenses), or take the snapshot again (Export-PostureCaSnapshot), which reads the subscription list too." -Because $r.id
+            }
+        }
+    }
+
     Context 'a check whose file a collection writes' {
         # A snapshot alone is not a run: Resume-PostureRun refuses its folder, so it is not what the document advises.
         It 'says that <_> needs a collection run when the folder is a snapshot alone, and how to collect again in a run' -ForEach 'CA-036', 'CA-039' {

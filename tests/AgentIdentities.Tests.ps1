@@ -92,7 +92,9 @@ BeforeAll {
         param([string] $Domain, [System.Collections.IDictionary] $Files, [switch] $WithPolicies, [string] $Baseline = 'standard')
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         if ($WithPolicies) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $dir -Recurse } else { New-Item -ItemType Directory -Path $dir | Out-Null }
-        foreach ($name in $Files.Keys) { ConvertTo-Json -InputObject $Files[$name] -Depth 8 | Set-Content (Join-Path $dir "$name.json") }
+        # A file given as null is taken away: the sample snapshot carries a subscription list, which a snapshot taken
+        # before 2026-12-05 does not.
+        foreach ($name in $Files.Keys) { if ($null -eq $Files[$name]) { Remove-Item -LiteralPath (Join-Path $dir "$name.json") -ErrorAction SilentlyContinue } else { ConvertTo-Json -InputObject $Files[$name] -Depth 8 | Set-Content (Join-Path $dir "$name.json") } }
         '{ "version": 1, "licenses": ["E5", "P1", "P2"] }' | Set-Content (Join-Path $dir 'profile.json')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
         $run = Invoke-PostureChecks -Evidence $dir -Domain $Domain -Baseline $Baseline -ProfilePath (Join-Path $dir 'profile.json') -PassThru
@@ -513,7 +515,7 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         $files = {
             param($Skus, $Agents = 0, [object[]] $Policies = @())
             $f = [ordered]@{ '10-agent-ca-policies' = @($Policies); '10-agent-summary' = [ordered]@{ AgentIdentities = $Agents; Blueprints = 0; BlueprintPrincipals = 0; AgentUsers = 0; PoliciesForAgents = @($Policies).Count; NotRead = @() } }
-            if ($null -ne $Skus) { $f['01-subscribed-skus'] = @($Skus) }
+            if ($null -ne $Skus) { $f['01-subscribed-skus'] = @($Skus) } else { $f['01-subscribed-skus'] = $null }
             $f
         }
         $scuba = { param($Files) (& $script:Judge 'ca' $Files -WithPolicies -Baseline 'cisa-scuba')['CA-031'] }

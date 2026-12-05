@@ -5,11 +5,21 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-gaps-$([guid]::NewGuid().ToString('n'))"
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Write = { param([string] $Dir, [string] $Name, $Data) New-Item -ItemType Directory -Path $Dir -Force | Out-Null; ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
     $script:Checks = {
         param([string] $Dir, [string[]] $Domain, [string] $ProfileJson)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
-        $p = @{}; if ($ProfileJson) { $pf = Join-Path $Dir 'profile.json'; $ProfileJson | Set-Content $pf; $p.ProfilePath = $pf }
+        $p = @{ ProfilePath = $script:Licensed }
+        if ($ProfileJson) {
+            # A profile that names no licences is given every licence, as the default above.
+            $doc = $ProfileJson | ConvertFrom-Json -AsHashtable
+            if (-not $doc.Contains('licenses')) { $doc['licenses'] = @(Get-TestLicenceToken) }
+            $pf = Join-Path $Dir 'profile.json'; $doc | ConvertTo-Json -Depth 10 | Set-Content $pf; $p.ProfilePath = $pf
+        }
         $r = Invoke-PostureChecks -Evidence $Dir -Domain $Domain -PassThru @p; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
     }
 }

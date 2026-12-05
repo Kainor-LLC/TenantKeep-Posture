@@ -12,6 +12,10 @@ BeforeAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-provisioning-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Roles = @{
         'Global Administrator' = '62e90394-69f5-4237-9190-012177145e10'; 'Exchange Administrator' = '29232cdf-9323-42fd-ade2-1d097af3e4de'
         'User Administrator' = 'fe930be7-5e62-47db-91af-98c3a49a38b1'; 'Helpdesk Administrator' = '729827e3-9c14-49f7-bb1b-9608f156bbb8'
@@ -61,7 +65,7 @@ BeforeAll {
     $script:Judge = {
         param([string] $Dir, [string] $Baseline = 'standard')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $run = Invoke-PostureChecks -Evidence $Dir -Domain identity -Baseline $Baseline -OutputPath (Join-Path $Dir 'out') -PassThru
+        $run = Invoke-PostureChecks -Evidence $Dir -Domain identity -Baseline $Baseline -ProfilePath $script:Licensed -OutputPath (Join-Path $Dir 'out') -PassThru
         $by = @{}; foreach ($x in $run.results) { $by[[string]$x.id] = $x }
         $by
     }

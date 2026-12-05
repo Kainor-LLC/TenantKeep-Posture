@@ -8,7 +8,10 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     $script:Write = { param([string] $Dir, [string] $Name, $Data) New-Item -ItemType Directory -Path $Dir -Force | Out-Null; ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
     $script:Facts = { param([string] $Dir) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir } { param($D) Clear-PostureEvidenceCache; Get-PostureExperienceFact -Evidence $D } }
-    $script:Checks = { param([string] $Dir) $r = Invoke-PostureChecks -Evidence $Dir -Domain experience -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by }
+    # A tenant that holds every licence: these folders have no subscription list, and the checks are judged on their facts.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
+    $script:Checks = { param([string] $Dir) $r = Invoke-PostureChecks -Evidence $Dir -Domain experience -ProfilePath $script:Licensed -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by }
 }
 
 AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force } }

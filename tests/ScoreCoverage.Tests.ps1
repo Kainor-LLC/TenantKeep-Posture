@@ -282,3 +282,48 @@ Describe 'The demo report with no licence' {
         $script:FreeFindings.about | Should -Match 'checks outside the licensed tier'
     }
 }
+
+Describe 'The demo report with the tenant''s licences not known' {
+    # Decided 2026-12-04: when the profile names no licences and 01-subscribed-skus is not there, every check that
+    # names a licence is not evaluated (Invoke-PostureCheckEvaluation). Those checks were not judged for want of
+    # evidence, so they count against the coverage, and Run Health says the one cause once rather than on each check.
+    BeforeAll {
+        $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'unknown-licences')
+        $profilePath = Join-Path $made.Client 'profile.json'
+        $doc = Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json -AsHashtable
+        $doc['licenses'] = @()
+        [System.IO.File]::WriteAllText($profilePath, (ConvertTo-Json -InputObject $doc -Depth 10))
+        foreach ($x in '.json', '.csv') { $f = Join-Path $made.Evidence "01-subscribed-skus$x"; if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
+        $out = Join-Path $TestDrive 'unknown-licences-out'
+        $script:Unknown = (New-PostureReport -Evidence $made.Evidence -Client $made.Client -Format Html, Markdown -OutputPath $out -PassThru 6>$null 3>$null).Report
+        $script:UnknownHtml = [System.IO.File]::ReadAllText((Join-Path $out 'report.html'))
+        $script:UnknownMd = [System.IO.File]::ReadAllText((Join-Path $out 'report.md'))
+        $script:UnknownChecks = @($script:Unknown.results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -like 'Licences not known: *' })
+    }
+
+    It 'leaves the checks that name a licence not evaluated, and the score partial' {
+        $script:UnknownChecks.Count | Should -BeGreaterThan 100
+        $script:Unknown.score.coverage.notEvaluated | Should -BeGreaterOrEqual $script:UnknownChecks.Count
+        $script:Unknown.score.coverage.partial | Should -BeTrue
+    }
+
+    It 'says the cause once in Run Health, with the number of checks, in the model, the page and report.md' {
+        $rh = $script:Unknown.runHealth.licencesUnknown
+        $rh.count | Should -Be $script:UnknownChecks.Count
+        $rh.say | Should -BeLike "The tenant's licences are not known, so $($script:UnknownChecks.Count) checks that need a licence were not evaluated: 01-subscribed-skus.json was not collected, and the profile names none. Name the tenant's licences in the profile (New-PostureProfile -Licenses), or collect again: *"
+        [regex]::Matches($script:UnknownHtml, '<h3>Licences Not Known</h3>').Count | Should -Be 1
+        [regex]::Matches($script:UnknownMd, '(?m)^### Licences not known$').Count | Should -Be 1
+    }
+
+    It 'does not say there is nothing to collect again beside the banner that says to collect again' {
+        $script:UnknownHtml | Should -Not -Match 'nothing to collect again'
+        $script:UnknownHtml | Should -Match 'Every collection step ran\.</strong> Nothing to grant\. The licences above are what is left to settle\.'
+        $script:UnknownMd | Should -Not -Match 'nothing to collect again'
+        $script:Html | Should -Match 'Nothing to grant and nothing to collect again' -Because 'with the licences known, every step ran and the sentence holds'
+    }
+
+    It 'says nothing of it when the licences are known' {
+        $script:Model.runHealth.licencesUnknown | Should -BeNullOrEmpty
+        $script:Html | Should -Not -Match 'Licences Not Known'
+    }
+}

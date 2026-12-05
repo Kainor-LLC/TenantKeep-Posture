@@ -6,6 +6,7 @@
 # memberOf rules (MT.1197, GV-014): the checks one change at a time, and the reads they rest on.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
     Set-StrictMode -Version Latest
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-mta-$([guid]::NewGuid().ToString('n'))"
@@ -47,7 +48,9 @@ BeforeAll {
         New-Item -ItemType Directory -Path $dir | Out-Null
         foreach ($k in $Files.Keys) { & $script:Write $dir $k $Files[$k] }
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -OutputPath (Join-Path $dir 'out') -PassThru).results) { $by[[string]$x.id] = $x }
+        # A tenant that holds every licence: the folder has no subscription list, and the checks are judged on their facts.
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed')
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results) { $by[[string]$x.id] = $x }
         $by
     }
 }

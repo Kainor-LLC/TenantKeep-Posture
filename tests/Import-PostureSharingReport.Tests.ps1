@@ -7,6 +7,10 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Fixtures' 'ClientRunFixture.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-sharing-$([guid]::NewGuid().ToString('n'))"
     $script:F = Initialize-ClientRunFixture -Root $script:Root
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     # The collaboration domain needs its tenant settings to evaluate at all.
     @{ SharingCapability = 'ExternalUserSharingOnly' } | ConvertTo-Json | Set-Content (Join-Path $script:F.Run 'spo-tenant-settings.json')
     Mock Write-Host {} -ModuleName TenantKeep.Posture
@@ -37,7 +41,7 @@ Describe 'Import-PostureSharingReport' {
     }
 
     It 'feeds CL-015: failing with the exposed sites listed, each with what exposes it' {
-        $null = Invoke-PostureChecks -Evidence $script:F.Run -Domain collaboration -OutputPath $script:F.Run
+        $null = Invoke-PostureChecks -Evidence $script:F.Run -Domain collaboration -ProfilePath $script:Licensed -OutputPath $script:F.Run
         $res = @((Get-Content -Raw (Join-Path $script:F.Run 'checks.json') | ConvertFrom-Json -AsHashtable -Depth 20).results | Where-Object { $_.id -eq 'CL-015' })[0]
         $res.status | Should -Be 'fail'
         $res.affectedCount | Should -Be 2
@@ -47,7 +51,7 @@ Describe 'Import-PostureSharingReport' {
     It 'reads CL-015 as not provided, never zero, when no report is there' {
         $bare = Join-Path $script:Root 'bare'; New-Item -ItemType Directory -Path $bare | Out-Null
         @{ SharingCapability = 'ExternalUserSharingOnly' } | ConvertTo-Json | Set-Content (Join-Path $bare 'spo-tenant-settings.json')
-        $null = Invoke-PostureChecks -Evidence $bare -Domain collaboration -OutputPath $bare
+        $null = Invoke-PostureChecks -Evidence $bare -Domain collaboration -ProfilePath $script:Licensed -OutputPath $bare
         $res = @((Get-Content -Raw (Join-Path $bare 'checks.json') | ConvertFrom-Json -AsHashtable -Depth 20).results | Where-Object { $_.id -eq 'CL-015' })[0]
         $res.status | Should -BeIn @('notEvaluated', 'notApplicable')
         if ($res.status -eq 'notEvaluated') { $res.reason | Should -Match 'Import-PostureSharingReport' }

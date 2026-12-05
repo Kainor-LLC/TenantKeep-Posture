@@ -615,6 +615,17 @@ function ConvertTo-PostureReportModel {
             }
         }
     }
+    # The licences not known (Invoke-PostureCheckEvaluation): every check that needs one has no answer, for the same
+    # cause. Said here once, with the count, so the reader sees the one fix rather than the same sentence on each check.
+    $runHealth.licencesUnknown = $null
+    $unknownLicence = @($results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -like 'Licences not known: *' })
+    if ($unknownLicence.Count -gt 0) {
+        $cause = ([string]$unknownLicence[0].reason) -replace '^Licences not known: this check needs .+?, and ', ''
+        $runHealth.licencesUnknown = [ordered]@{
+            count = $unknownLicence.Count
+            say = "The tenant's licences are not known, so $($unknownLicence.Count) check$(if ($unknownLicence.Count -ne 1) { 's' }) that need a licence $(if ($unknownLicence.Count -ne 1) { 'were' } else { 'was' }) not evaluated: $cause"
+        }
+    }
     # Where a collection stopped. From the journal (logs/journal.jsonl; a run made before it has none): the steps
     # the collection started and never finished, and the files left from an earlier attempt, which are not read.
     # From the plan and the manifest: the collectors the run set out to collect that did not finish (the same

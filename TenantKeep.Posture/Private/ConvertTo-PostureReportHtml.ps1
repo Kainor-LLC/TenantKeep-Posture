@@ -806,6 +806,8 @@ function ConvertTo-PostureReportHtml {
     }
     # A profile whose licences the subscriptions contradict: the licence gate reads the profile.
     if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $w "<h3>Profile to Update</h3><p class=`"banner warn`">$(& $h $rh.profileLicences.say)</p>" }
+    # Licences not known: the checks that need one have no answer, for one cause, said once.
+    if ($rh -and $rh.Contains('licencesUnknown') -and $rh.licencesUnknown) { & $w "<h3>Licences Not Known</h3><p class=`"banner warn`">$(& $h $rh.licencesUnknown.say)</p>" }
     # Where the collection stopped, from the run's journal: the steps it was in, the domains that did not finish,
     # files left from an earlier attempt and writes that were cut short. None of these is read as evidence.
     $stopped = @($(if ($rh -and $rh.Contains('stoppedIn')) { $rh.stoppedIn })); $unfinished = @($(if ($rh -and $rh.Contains('notFinished')) { $rh.notFinished }))
@@ -832,7 +834,10 @@ function ConvertTo-PostureReportHtml {
         }
         if ($cutShort.Count) { & $w "<p>$($cutShort.Count) file(s) were not finished and are never read: $(@($cutShort | ForEach-Object { '<code>' + (& $h $_) + '</code>' }) -join ', '). Collecting the domain again within a day carries on a long list from where it stopped; otherwise the list is read again.</p>" }
     }
-    if (-not $rh -or @($rh.failures).Count -eq 0) { if (-not $interrupted) { & $w '<p class="banner ready"><strong>Every collection step ran.</strong> Nothing to grant and nothing to collect again.</p>' } }
+    # With the licences not known the banner above says what to do about them, which can be to collect again, so the
+    # sentence does not say there is nothing to collect.
+    $licencesOpen = $rh -and $rh.Contains('licencesUnknown') -and $rh.licencesUnknown
+    if (-not $rh -or @($rh.failures).Count -eq 0) { if (-not $interrupted) { & $w $(if ($licencesOpen) { '<p class="banner ready"><strong>Every collection step ran.</strong> Nothing to grant. The licences above are what is left to settle.</p>' } else { '<p class="banner ready"><strong>Every collection step ran.</strong> Nothing to grant and nothing to collect again.</p>' }) } }
     else {
         # The command to collect again is offered only when collecting again can change something: a licence the
         # tenant does not have, or a read Microsoft does not give the sign-in, says the same the second time.

@@ -169,6 +169,21 @@ Describe 'Compare-PostureCaSnapshot' {
             $LASTEXITCODE | Should -Be 1
         }
 
+        It 'finds no difference when only the subscription list differs, or one snapshot has none' {
+            # 01-subscribed-skus.json says which licences the tenant holds; it is not Conditional Access
+            # configuration, so a licence bought or a snapshot taken before the file was added is no policy change.
+            $before = Join-Path $script:Root 'skus-before'; $after = Join-Path $script:Root 'skus-after'
+            Copy-Item -LiteralPath $script:Sample -Destination $before -Recurse
+            Copy-Item -LiteralPath $script:Sample -Destination $after -Recurse
+            Remove-Item -LiteralPath (Join-Path $before '01-subscribed-skus.json')
+            '[{ "skuId": "id-other", "skuPartNumber": "SPE_E3", "capabilityStatus": "Enabled", "servicePlans": [] }]' | Set-Content -LiteralPath (Join-Path $after '01-subscribed-skus.json')
+            $dir = Join-Path $script:Root 'skus-out'
+            $r = Compare-PostureCaSnapshot -Before $before -After $after -OutputPath $dir -FailOnRiskRelevantChange -PassThru
+            $r.RiskRelevantCount | Should -Be 0
+            foreach ($k in 'added', 'removed', 'renamed', 'stateChanged', 'modified', 'scope') { $r.Counts[$k] | Should -Be 0 -Because $k }
+            Get-Content -Raw -LiteralPath (Join-Path $dir 'ca-changes.md') | Should -Match 'No differences between the two snapshots\.'
+        }
+
         It 'does not throw when nothing is risk-relevant' {
             $dir = Join-Path $script:Root 'same'
             $r = Compare-PostureCaSnapshot -Before $script:Fx.Before -After $script:Fx.Before -OutputPath $dir -FailOnRiskRelevantChange -PassThru

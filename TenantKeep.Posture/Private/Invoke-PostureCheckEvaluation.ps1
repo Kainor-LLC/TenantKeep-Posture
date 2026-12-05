@@ -13,10 +13,15 @@ function Invoke-PostureCheckEvaluation {
         The licence gate: a check whose license list names nothing the tenant holds is notApplicable, with the reason
         "Requires <tokens>.", and counts in no score. The tenant's licences are known when the profile lists them, or
         else when 01-subscribed-skus was read whole (every row says its state and its service plans), read through
-        Get-PostureLicenseToken. Unknown licences gate nothing. A provider that sees in the evidence that a check's
+        Get-PostureLicenseToken. When they are not known (the profile names none, and 01-subscribed-skus is not there,
+        was read in part, or does not say every subscription's state and plans), a check whose license list names
+        any licence is notEvaluated, with a reason that names the cause and the fix (decided 2026-12-04): its facts
+        could fail or read empty only because the tenant does not hold the licence. A check with an empty license
+        list needs none and is judged. A provider that sees in the evidence that a check's
         feature is not held (no enabled subscription carries its service plan) names it in notLicensed[<check id>]
         with the reason, and the check is notApplicable whatever the profile lists and whichever of its files is
-        missing.
+        missing. That holds when the licences are not known too, as does a provider that could not run, whose own
+        reason is kept.
 
         The evidence contract: a check's evidence list is what it needs. A file in it that is not in the folder makes
         the check notEvaluated and names the file, before the pass expression runs, unless the check lists the file
@@ -155,13 +160,29 @@ function Invoke-PostureCheckEvaluation {
 
     # The licences the tenant holds, for the licence gate: the profile's list when it states one; else what the
     # subscriptions carry, when 01-subscribed-skus was read whole (Get-PostureSubscriptionLicence). Otherwise not known
-    # ($null), and the gate is not applied. From the subscriptions, a check that names a licence they cannot show (SAM,
-    # or a suite token beside a suite the report does not know) is not gated: the facts decide.
+    # ($null), and a check that needs a licence is not evaluated. From the subscriptions, a check that names a licence
+    # they cannot show (SAM, or a suite token beside a suite the report does not know) is not gated: the facts decide.
     $heldLicences = $null; $unshowable = @()
     if ($OrgProfile.present -and @($OrgProfile.licenses | Where-Object { $_ }).Count -gt 0) { $heldLicences = @($OrgProfile.licenses | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
     else {
         $fromSubscriptions = Get-PostureSubscriptionLicence -Evidence $Evidence
         if ($fromSubscriptions) { $heldLicences = @($fromSubscriptions.held); $unshowable = @($fromSubscriptions.cannotShow) }
+    }
+    # Why the licences are not known, said once for every check that needs one: what became of the subscription
+    # list (in the words the evidence contract uses for a missing file), and what the profile says.
+    $licencesUnknown = $null
+    if ($null -eq $heldLicences) {
+        $skuName = '01-subscribed-skus'
+        $skuEmpty = $false
+        $skuSays = $(if ($skuName -in $unfinished) { "$skuName was still being written when the run stopped" }
+            elseif ($skuName -in $stale) { "$skuName is left from an earlier attempt and the step that writes it did not write it again" }
+            elseif (-not $present.Contains($skuName)) { "$skuName.json was not collected" }
+            elseif ($partialFiles.ContainsKey($skuName)) { $null }
+            # Read whole and empty: Graph listed no subscription. Collecting again reads the same list, so only the
+            # profile can say which licences the tenant holds.
+            elseif (@(@($(Read-PostureEvidenceFile -Folder $Evidence -Name $skuName)) | Where-Object { $null -ne $_ }).Count -eq 0) { $skuEmpty = $true; "$skuName.json was read and lists no subscription" }
+            else { "$skuName.json does not say the state and service plans of every subscription" })
+        $licencesUnknown = @{ subscriptions = $skuSays; retry = -not $skuEmpty; profile = $(if ($OrgProfile.present) { 'the profile names none' } else { 'there is no profile to name them' }) }
     }
     # The sentences for the files a check needs and does not have, and the names of every file it reads that is absent.
     $evidenceGap = {
@@ -248,15 +269,25 @@ function Invoke-PostureCheckEvaluation {
         }
         if ($covered) { $result.status = 'coveredBy'; $result.coveredBy = $covered; $result.reason = "Covered by $($covered.Split(':')[1]) per the profile; verify there."; $result; continue }
 
-        # License gate: not applicable when the tenant's licences are known and none the check names is held. Unknown
-        # licences gate nothing; the facts decide.
-        $needs = @($c['license'])
+        # License gate: not applicable when the tenant's licences are known and none the check names is held.
+        $needs = @($c['license'] | Where-Object { $_ })
         if ($null -ne $heldLicences -and $needs.Count -gt 0 -and @($needs | Where-Object { $_ -in $heldLicences -or $_ -in $unshowable }).Count -eq 0) {
             $result.status = 'notApplicable'; $result.reason = "Requires $($needs -join ' or ')."; $result; continue
         }
+        $df = $domainFacts[$d]
+        # Licences not known and the check needs one: no answer, since its facts could fail or read empty only for want
+        # of the licence. A provider that could not run keeps its own reason, and one that sees the feature is not held
+        # (notLicensed, below) keeps its answer.
+        if ($null -ne $licencesUnknown -and $needs.Count -gt 0 -and $df -and $df['available'] -and -not ($df.Contains('notLicensed') -and $df['notLicensed'] -and $df['notLicensed'].Contains($id))) {
+            $skuSays = $(if ($null -ne $licencesUnknown.subscriptions) { $licencesUnknown.subscriptions } else { & $partialSay @('01-subscribed-skus') })
+            $result.status = 'notEvaluated'
+            # A snapshot on its own is taken again, not resumed: Export-PostureCaSnapshot reads the subscription list too.
+            $again = $(if (-not $licencesUnknown.retry) { '' } elseif ($snapshotAlone) { ', or take the snapshot again (Export-PostureCaSnapshot), which reads the subscription list too' } else { ", or collect again: $resumeAll" })
+            $result.reason = "Licences not known: this check needs $($needs -join ' or '), and $skuSays, and $($licencesUnknown.profile). Name the tenant's licences in the profile (New-PostureProfile -Licenses)$again."
+            $result; continue
+        }
 
         # Facts.
-        $df = $domainFacts[$d]
         if (-not $df -or -not $df['available']) { $result.status = 'notEvaluated'; $result.reason = $(if ($df) { [string]$df['reason'] } else { 'No facts for this domain.' }); $result; continue }
         $result.evidence = @(@($c['evidence']) + @($df['evidence']) | Select-Object -Unique)
         # A provider that sees the tenant does not hold what the check needs, whatever the profile lists.
@@ -440,7 +471,7 @@ function Invoke-PostureCheckEvaluation {
     return [ordered]@{
         catalogVersion = $Catalog.version
         baseline       = $Baseline.name
-        profile        = $(if ($OrgProfile.present) { $OrgProfile.path } else { 'none (license gating off)' })
+        profile        = $(if ($OrgProfile.present) { $OrgProfile.path } else { 'none (licences from the subscription list, or not known)' })
         evidence       = $Evidence
         evaluatedUtc   = $AsOf.ToString('o')
         counts         = $counts

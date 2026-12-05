@@ -9,6 +9,28 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- When the tenant's licences are not known, a check that needs a licence is not evaluated instead of being judged
+  on its facts. The licences are not known when the profile names none and `01-subscribed-skus.json` was not
+  collected, was read in part, or does not say every subscription's state and service plans. Until now every check
+  was then judged, so a feature the tenant may not hold could read as a finding or a pass. The reason names the cause
+  and the fix (name the licences in the profile with `New-PostureProfile -Licenses`, or collect again), Run Health
+  says it once with the number of checks under "Licences not known", and the score counts these checks as not
+  evaluated, so its coverage falls and it is labelled partial below 90%. A check that names no licence is judged as
+  before, and a check a fact provider finds the tenant does not hold the feature for stays not applicable. 274 of the
+  566 shipped checks name a licence. Decided 2026-12-04. A subscription list that was read and lists no subscription
+  also leaves the licences unknown; the reason says so and sends the admin to the profile only, since collecting
+  again reads the same empty list. With the licences unknown and every step read, Run Health no longer says there is
+  nothing to collect again. (2026-12-04)
+- `Export-PostureCaSnapshot` also reads the tenant's subscription list (Graph v1.0 `subscribedSkus`, covered by the
+  Directory.Read.All it already needs) and writes `01-subscribed-skus.json` and `.csv` beside the Conditional Access
+  files, as the Entra collector does. So `New-PostureCaDocument` without a profile, and a report on a snapshot alone,
+  know the licences and judge the Conditional Access checks as before. A failed read leaves the file out, is named in
+  errors.txt and sets `subscriptionsRead` to false in `metadata.json`; the snapshot is still complete, and
+  `Compare-PostureCaSnapshot` does not read the file. A snapshot taken before this change says the licences are not
+  known, and to take the snapshot again. An empty list is written as `[]` with a CSV of the header line alone. A
+  snapshot on its own still lists the Entra collection under "To Complete This Assessment" and as not collected in
+  Run Health: a file two collectors write (the catalog's completion entry names it under `shared`) does not show the
+  Entra collector ran. (2026-12-05)
 - The Global Secure Access collection reads its directory objects from Graph v1.0 instead of beta: the service
   principals of the forwarding profiles and of the Private Access applications, who is assigned to them, which of the
   groups assigned hold another group, and an application's object id. Microsoft's published v1.0 schema has each of

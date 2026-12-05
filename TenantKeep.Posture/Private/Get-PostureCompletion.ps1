@@ -11,7 +11,8 @@ function Get-PostureCompletion {
           - a piece collected elsewhere (Active Directory, the SharePoint admin read, the site permissions
             report), whenever a check waits for its files;
           - one of the module's own collectors, only when it did not run at all (skipped when the run started, not
-            finished, or none of its files are there). A step that failed inside a collector that ran is Run
+            finished, or none of its files are there; a file the entry's shared list names, which another step also
+            writes, is not one of its files on its own). A step that failed inside a collector that ran is Run
             Health's to explain, and gets one row here that points to it.
         A check that needs a licence the tenant does not hold is not applicable (Invoke-PostureCheckEvaluation)
         and waits for nothing; one an older run left not evaluated for that reason is not counted either.
@@ -35,6 +36,16 @@ function Get-PostureCompletion {
     foreach ($f in @(Get-ChildItem -LiteralPath $layout.evidence -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.json', '.csv' })) { $null = $present.Add($f.BaseName) }
     foreach ($n in @(Get-PostureStaleEvidence -Folder $Evidence)) { $null = $present.Remove($n) }
     $provides = { param([System.Collections.IDictionary] $Entry, [string] $Name) foreach ($pattern in @($Entry['evidence'])) { $p = [string]$pattern; if (($p.EndsWith('-') -and $Name.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)) -or $Name -eq $p) { return $true } }; return $false }
+    # The files of an entry in the folder. A file another step also writes (the entry's shared list: Export-PostureCaSnapshot
+    # writes 01-subscribed-skus as the Entra collector does) does not show the entry's collector ran, so it counts only
+    # beside one that does.
+    $filesOf = {
+        param([System.Collections.IDictionary] $Entry)
+        $shared = @($(if ($Entry.Contains('shared')) { $Entry['shared'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        $mine = @($present | Where-Object { & $provides $Entry $_ })
+        if (@($mine | Where-Object { $_ -notin $shared }).Count -eq 0) { return @() }
+        $mine
+    }
     $entryFor = { param([string] $Name) foreach ($e in $entries) { if (& $provides $e $Name) { return $e } } }
 
     # The checks that wait for each piece: not evaluated, not for a licence, and naming a file that is not there.
@@ -75,7 +86,7 @@ function Get-PostureCompletion {
         if ($collector) {
             # One of the module's own collectors: a row only when it did not run at all.
             $wasSkipped = $skipped.Contains($collector)
-            $anyFile = @($present | Where-Object { & $provides $e $_ }).Count -gt 0
+            $anyFile = @(& $filesOf $e).Count -gt 0
             if (-not $wasSkipped -and ($collector -in $finished -or $anyFile)) { continue }
             # Azure left out because the profile says the tenant has none: the checks wait on that answer, which only
             # the admin can change, so the row says how rather than calling the domain not applicable.
@@ -117,7 +128,7 @@ function Get-PostureSourceStatus {
         entry of the completion block of checks/catalog.json, so the rows are data like the rest:
           - not collected, when the completion rows name it (with what they say);
           - collected, when the run holds evidence it provides (how many files, and how many of its steps could not
-            be read);
+            be read), other than a file of its shared list alone;
           - not needed here, when neither: no check in this run waits for it. neededBy in the catalog says which
             tenants would need it.
     #>
@@ -137,6 +148,16 @@ function Get-PostureSourceStatus {
     foreach ($f in @(Get-ChildItem -LiteralPath $layout.evidence -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.json', '.csv' })) { $null = $present.Add($f.BaseName) }
     foreach ($n in @(Get-PostureStaleEvidence -Folder $Evidence)) { $null = $present.Remove($n) }
     $provides = { param([System.Collections.IDictionary] $Entry, [string] $Name) foreach ($pattern in @($Entry['evidence'])) { $p = [string]$pattern; if (($p.EndsWith('-') -and $Name.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)) -or $Name -eq $p) { return $true } }; return $false }
+    # The files of an entry in the folder. A file another step also writes (the entry's shared list: Export-PostureCaSnapshot
+    # writes 01-subscribed-skus as the Entra collector does) does not show the entry's collector ran, so it counts only
+    # beside one that does.
+    $filesOf = {
+        param([System.Collections.IDictionary] $Entry)
+        $shared = @($(if ($Entry.Contains('shared')) { $Entry['shared'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        $mine = @($present | Where-Object { & $provides $Entry $_ })
+        if (@($mine | Where-Object { $_ -notin $shared }).Count -eq 0) { return @() }
+        $mine
+    }
     $lacking = @{}; foreach ($row in @($Completion | Where-Object { $_ })) { $lacking[[string]$row['id']] = $row }
     $rank = @{ collected = 0; notCollected = 1; notNeeded = 2 }
 
@@ -149,7 +170,7 @@ function Get-PostureSourceStatus {
         $order++
         $id = [string]$e['id']
         $collector = [string]$(if ($e.Contains('collector')) { $e['collector'] })
-        $files = @($present | Where-Object { & $provides $e $_ }).Count
+        $files = @(& $filesOf $e).Count
         $failed = $(if ($collector) { @($Failure | Where-Object { $_ -and [string]$_['collector'] -eq $collector }).Count } else { 0 })
         if ($lacking.ContainsKey($id)) {
             $row = $lacking[$id]

@@ -28,7 +28,7 @@ To run them again:
 - A check's answer in the demo tenant itself. No test pins it check by check, so a pass or fail there is not proof of anything and is not shown.
 - The tests of each domain's facts (for example `tests/EmailFacts.Tests.ps1`), which judge many checks on made-up evidence written for the case. Which checks they prove cannot be worked out from data, so they are left out rather than guessed at. A check marked no here may still be tested there.
 - An any-of group (`evidenceAnyOf`) with two or more of its files in the tenant: taking one away leaves the check another to judge on, and the test never takes them all away at once. Such a check is marked partly. The Read in part column holds for files a check needs outright: a whole any-of group is never marked read in part.
-- A profile that names no licences. The tenant these tests use states its licences, so the engine never takes them from the subscription list. With no licences in the profile it does, and taking `01-subscribed-skus` away then lifts the licence gate: a check that was not applicable for the licence can come back with a verdict (CA-026 and CA-027 fail, GV-005 and ID-087 pass, on that tenant). EvidenceDegradation.Tests.ps1 holds only that no fail turns into a pass and no pass into a fail there.
+- A profile that names no licences. The tenant these tests use states its licences, so the engine never takes them from the subscription list. With no licences in the profile it does, and taking `01-subscribed-skus` away then leaves the licences not known: every check that names a licence is not evaluated, and says the licences are not known. EvidenceDegradation.Tests.ps1 holds that case on its own, apart from the rules above.
 
 ## Reading the score
 

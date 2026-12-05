@@ -60,6 +60,7 @@ BeforeAll {
             '^identity/conditionalAccess/namedLocations$' { return @{ value = @(@{ id = $script:Ids.HqLocation; displayName = 'HQ egress'; isTrusted = $true }) } }
             '^policies/authenticationStrengthPolicies$' { return @{ value = @(@{ id = $script:Ids.PhishStrength; displayName = 'Phishing-resistant MFA' }) } }
             '^identity/conditionalAccess/authenticationContextClassReferences$' { return @{ value = @() } }
+            '^subscribedSkus$' { return @{ value = @(@{ skuId = '078d2b04-f1bd-4111-bbd4-b4b1b354cef4'; skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; consumedUnits = 3; prepaidUnits = @{ enabled = 5; suspended = 0; warning = 0 }; servicePlans = @(@{ servicePlanId = '41781fb2-bc02-4b7c-bd55-b576c07bb09d'; servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) } }
             '^directoryObjects/getByIds$' {
                 $requested = ($Body | ConvertFrom-Json -AsHashtable).ids
                 $out = @()
@@ -106,6 +107,21 @@ Describe 'Export-PostureCaSnapshot' {
 
         It 'writes all seven spec 5.1 files' -ForEach @('policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') {
             Join-Path $script:Folder "$_.json" | Should -Exist
+        }
+
+        It 'writes the subscription list as the Entra collector does, so the licences are known from the snapshot alone' {
+            $skus = @(& $script:Read '01-subscribed-skus')
+            $skus.Count | Should -Be 1
+            $skus[0].skuPartNumber | Should -Be 'AAD_PREMIUM'
+            $skus[0].capabilityStatus | Should -Be 'Enabled'
+            $skus[0].servicePlans[0].servicePlanName | Should -Be 'AAD_PREMIUM'
+            Join-Path $script:Folder '01-subscribed-skus.csv' | Should -Exist
+            (& $script:Read 'metadata').subscriptionsRead | Should -BeTrue
+            InModuleScope TenantKeep.Posture -Parameters @{ Folder = $script:Folder } {
+                param($Folder)
+                (Get-PostureSubscriptionLicence -Evidence $Folder).held | Should -Contain 'P1'
+            }
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 1 -Exactly -Scope Context -ParameterFilter { $Uri -eq 'https://graph.microsoft.com/v1.0/subscribedSkus' }
         }
 
         It 'writes policies untouched as a JSON array' {
@@ -209,8 +225,9 @@ Describe 'Export-PostureCaSnapshot' {
             $r = Export-PostureCaSnapshot -OutRoot $script:OutRoot -ApiVersion beta -PassThru
             $r.Folder | Should -Exist
             $r.PolicyCount | Should -Be 2
-            $r.Files.Count | Should -Be 7
+            $r.Files.Count | Should -Be 8
             $r.Complete | Should -BeTrue
+            $r.SubscriptionsRead | Should -BeTrue
             @($r.NotRead).Count | Should -Be 0
             @($r.ReadInPart).Count | Should -Be 0
             $r.Metadata.graphApiVersions | Should -Be @('beta', 'v1.0')
@@ -279,7 +296,7 @@ Describe 'Export-PostureCaSnapshot' {
             $null -eq $m.groupCount | Should -BeTrue
             $m.errorCount | Should -Be 1
             $null -eq $r.PolicyCount | Should -BeTrue
-            @($r.Files | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('named-locations.json', 'auth-strengths.json', 'auth-context.json', 'metadata.json')
+            @($r.Files | ForEach-Object { Split-Path $_ -Leaf }) | Should -Be @('named-locations.json', 'auth-strengths.json', 'auth-context.json', '01-subscribed-skus.json', 'metadata.json')
         }
 
         It 'writes no resolved-names.json when Graph refuses the name lookup' {
@@ -299,6 +316,50 @@ Describe 'Export-PostureCaSnapshot' {
             $null = Export-PostureCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
             foreach ($name in 'policies', 'resolved-names', 'group-scope') { Join-Path $folder "$name.json" | Should -Not -Exist -Because 'the earlier file would be taken for this read' }
             $null -eq (Get-Content -Raw -LiteralPath (Join-Path $folder 'metadata.json') | ConvertFrom-Json -AsHashtable).policyCount | Should -BeTrue
+        }
+
+        It 'keeps every Conditional Access file and says the subscriptions were not read when Graph refuses the subscription list' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/subscribedSkus' }
+            # A root of its own, for the error count, as above.
+            $r = Export-PostureCaSnapshot -OutRoot (Join-Path $script:OutRoot 'skus-refused') -PassThru -WarningAction SilentlyContinue
+            foreach ($name in 'policies', 'named-locations', 'auth-strengths', 'auth-context', 'resolved-names', 'group-scope', 'metadata') { Join-Path $r.Folder "$name.json" | Should -Exist }
+            Join-Path $r.Folder '01-subscribed-skus.json' | Should -Not -Exist -Because 'an empty list would say the tenant has no subscription'
+            Join-Path $r.Folder '01-subscribed-skus.csv' | Should -Not -Exist
+            @(Get-ChildItem -LiteralPath $r.Folder -Filter '*.part').Count | Should -Be 0
+            (Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'errors.txt')) | Should -Match '(?m)^Subscribed SKUs :: Response status code does not indicate success: Forbidden'
+            $m = Get-Content -Raw -LiteralPath (Join-Path $r.Folder 'metadata.json') | ConvertFrom-Json -AsHashtable
+            $m.subscriptionsRead | Should -BeFalse
+            $m.errorCount | Should -Be 1
+            $m.policyCount | Should -Be 2
+            $r.SubscriptionsRead | Should -BeFalse
+            $r.Complete | Should -BeTrue -Because 'the Conditional Access configuration was read whole'
+            @($r.NotRead).Count | Should -Be 0
+            @($r.Files | ForEach-Object { Split-Path $_ -Leaf }) | Should -Not -Contain '01-subscribed-skus.json'
+        }
+
+        It 'writes a whole, empty subscription list and a CSV of headers when the tenant has no subscription' {
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest { @{ value = @() } } -ParameterFilter { $Uri -like '*/subscribedSkus' }
+            $r = Export-PostureCaSnapshot -OutRoot (Join-Path $script:OutRoot 'skus-empty') -PassThru -WarningAction SilentlyContinue
+            $json = Join-Path $r.Folder '01-subscribed-skus.json'
+            $json | Should -Exist
+            (Get-Content -Raw -LiteralPath $json).Trim() | Should -Be '[]'
+            $csv = Join-Path $r.Folder '01-subscribed-skus.csv'
+            $csv | Should -Exist
+            @(Get-Content -LiteralPath $csv) | Should -Be @('"SkuPartNumber","SkuId","CapabilityStatus","ConsumedUnits","Enabled","Suspended","Warning","ServicePlans"')
+            @(Get-ChildItem -LiteralPath $r.Folder -Filter '*.part').Count | Should -Be 0
+            $r.SubscriptionsRead | Should -BeTrue
+            Test-Path -LiteralPath (Join-Path $r.Folder 'errors.txt') | Should -BeFalse -Because 'an empty list is an answer, not an error'
+        }
+
+        It 'takes away an earlier subscription list when this run cannot read it' {
+            $folder = Join-Path $script:OutRoot 'taken-again-skus'
+            $null = Export-PostureCaSnapshot -OutputFolder $folder
+            Join-Path $folder '01-subscribed-skus.json' | Should -Exist
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest $script:Refuse -ParameterFilter { $Uri -like '*/subscribedSkus' }
+            $null = Export-PostureCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            Join-Path $folder '01-subscribed-skus.json' | Should -Not -Exist -Because 'the earlier list would be taken for this read'
+            Join-Path $folder '01-subscribed-skus.csv' | Should -Not -Exist
+            Join-Path $folder 'policies.json' | Should -Exist
         }
 
         It 'takes away an earlier named-locations.json and resolved-names.json when this run cannot read them' {

@@ -1821,8 +1821,8 @@
       "select": [],
       "expand": [],
       "files": [
-        "Invoke-PostureEntraCollection.ps1",
-        "New-PostureProfile.ps1"
+        "New-PostureProfile.ps1",
+        "Save-PostureSubscribedSku.ps1"
       ]
     },
     {

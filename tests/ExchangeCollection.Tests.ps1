@@ -8,6 +8,10 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-exo-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $env:TKP_EXO_FIXTURE = (Join-Path $PSScriptRoot 'Fixtures' 'ExchangeFixture.ps1')
 
     Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All') } }
@@ -217,7 +221,7 @@ Describe 'Invoke-PostureCollection -Collector Exchange' {
 
         It 'feeds the email checks from the same folder' {
             Copy-Item -Path (Join-Path (Initialize-CollectionFixture -Root (Join-Path $script:Root 'a1')) '06-users.json') -Destination $script:Folder
-            $run = Invoke-PostureChecks -Evidence $script:Folder -Domain email -OutputPath (Join-Path $script:Root 'checks.json') -PassThru
+            $run = Invoke-PostureChecks -Evidence $script:Folder -Domain email -ProfilePath $script:Licensed -OutputPath (Join-Path $script:Root 'checks.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by['EM-001'].status | Should -Be 'pass'
             $by['EM-002'].status | Should -Be 'fail' -Because 'the MDO preset rule is scoped to a group'

@@ -149,20 +149,8 @@ function Invoke-PostureEntraCollection {
         & $saveOne $doc '01-company-branding-logos'
     } | Out-Null
     Invoke-PostureStep -Label 'Subscribed SKUs' -Folder $Folder -Script {
-        $skus = & $get 'subscribedSkus'
-        $flat = @($skus | ForEach-Object {
-                [ordered]@{
-                    # A table for people to open; the JSON beside it is the list as Graph sent it, so this is read
-                    # with $v and a property Graph did not send is an empty cell.
-                    SkuPartNumber = $_.skuPartNumber; SkuId = $_.skuId; CapabilityStatus = (& $v $_ 'capabilityStatus'); ConsumedUnits = (& $v $_ 'consumedUnits')
-                    Enabled = (& $v $_ 'prepaidUnits.enabled'); Suspended = (& $v $_ 'prepaidUnits.suspended'); Warning = (& $v $_ 'prepaidUnits.warning')
-                    ServicePlans = (@(& $v $_ 'servicePlans' | Where-Object { (& $v $_ 'provisioningStatus') -eq 'Success' } | ForEach-Object { $_.servicePlanName }) -join ';')
-                }
-            })
-        $files.Add((Write-PostureEvidence -Folder $Folder -Name '01-subscribed-skus' -InputObject $skus -AsArray))
-        $skuCsv = Join-Path $Folder '01-subscribed-skus.csv'
-        @($flat | ForEach-Object { [pscustomobject]$_ }) | Export-Csv -Path "$skuCsv.part"
-        [System.IO.File]::Move("$skuCsv.part", $skuCsv, $true)
+        # The same read and files as Export-PostureCaSnapshot's (Save-PostureSubscribedSku).
+        $files.Add((Save-PostureSubscribedSku -Folder $Folder))
     } | Out-Null
     Invoke-PostureStep -Label 'Subscriptions' -Folder $Folder -Script {
         # What the tenant has bought, with what the SKU list does not say: whether it is a trial, its state

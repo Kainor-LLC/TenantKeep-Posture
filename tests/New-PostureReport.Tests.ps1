@@ -225,7 +225,12 @@ Describe 'New-PostureReport' {
             Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' }) | Should -Not -Match 'No Conditional Access snapshot in the evidence folder'
             $caResults = @($r.Report.results | Where-Object { $_.domain -eq 'ca' })
             $caResults.Count | Should -BeGreaterThan 0
-            @($caResults | Where-Object { $_.status -ne 'notEvaluated' }).Count | Should -Be 0
+            # Not one is judged on the incomplete snapshot. The sample's subscription list says which licences the
+            # tenant holds, so a check whose licence it does not hold is not applicable for that, as in any run.
+            $judged = @($caResults | Where-Object { $_.status -notin 'notEvaluated', 'notApplicable' })
+            $judged.Count | Should -Be 0
+            foreach ($na in @($caResults | Where-Object { $_.status -eq 'notApplicable' })) { $na.reason | Should -BeLike 'Requires *' -Because $na.id }
+            @($caResults | Where-Object { $_.status -eq 'notEvaluated' }).Count | Should -BeGreaterThan 30
             $caResults[0].reason | Should -Match 'named-locations\.json missing'
         }
 

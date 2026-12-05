@@ -221,6 +221,7 @@ function Invoke-PostureNetworkAccessCollection {
         # looked up, Total how many there are) says so. Quick Access is also looked for by its own tag, as Maester
         # does, should it not carry the tag of the others (verify).
         $select = "`$select=id,appId,displayName,accountEnabled,appRoleAssignmentRequired,tags"
+        # The tags/any filter on servicePrincipals is documented for v1.0; not yet seen on a tenant (verify).
         $apps = @(& $getDirectory "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&$select")
         $listed = @($apps | ForEach-Object { [string](& $v $_ 'id') })
         $apps += @(& $getDirectory "servicePrincipals?`$filter=tags/any(c:c eq 'NetworkAccessQuickAccessApplication')&$select" | Where-Object { [string](& $v $_ 'id') -notin $listed })

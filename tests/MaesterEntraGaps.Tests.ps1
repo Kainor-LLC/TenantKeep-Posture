@@ -70,10 +70,14 @@ BeforeAll {
             Get-PostureIdentityFact -Evidence $D -OrgProfile $p -Thresholds $T
         }
     }
+    # A tenant that holds every licence: most folders here have no subscription list, and the checks are judged on
+    # their facts.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Judge = {
         param([string] $Dir, [string] $Domain)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $run = Invoke-PostureChecks -Evidence $Dir -Domain $Domain -OutputPath (Join-Path $Dir 'out') -PassThru
+        $run = Invoke-PostureChecks -Evidence $Dir -Domain $Domain -ProfilePath $script:Licensed -OutputPath (Join-Path $Dir 'out') -PassThru
         $by = @{}; foreach ($x in $run.results) { $by[[string]$x.id] = $x }
         $by
     }

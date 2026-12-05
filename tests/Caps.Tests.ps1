@@ -27,6 +27,10 @@ BeforeAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-caps-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Private = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
     $readers = 'Invoke-PostureGraphRequest', 'Invoke-PostureGraphBatch', 'Invoke-PostureListRead', 'Invoke-PostureAzureCommand', 'Invoke-PostureExoCommand', 'Invoke-PosturePnpCommand', 'Invoke-PosturePowerRequest', 'Write-PostureEvidence'
     $script:ScannedPaths = @(@(Get-ChildItem -LiteralPath $script:Private -Filter 'Invoke-Posture*Collection.ps1') + @($readers | ForEach-Object { Get-Item -LiteralPath (Join-Path $script:Private "$_.ps1") }) | ForEach-Object { $_.FullName })
@@ -401,7 +405,7 @@ Describe 'ID-016 when the sign-in collector stopped counting accounts' {
             foreach ($k in $Extra.get_Keys()) { $summary[$k] = $Extra[$k] }
             $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $d '06-signins-summary.json')
             '[{ "UserPrincipalName": "user1@contoso.example", "SignIns": 40, "ClientApps": "IMAP4", "LastSignIn": "2026-11-20T10:00:00Z" }]' | Set-Content -LiteralPath (Join-Path $d '06-signins-legacy-users.json')
-            @((Invoke-PostureChecks -Evidence $d -Domain identity -PassThru).results | Where-Object { $_.id -eq 'ID-016' })[0]
+            @((Invoke-PostureChecks -Evidence $d -Domain identity -ProfilePath $script:Licensed -PassThru).results | Where-Object { $_.id -eq 'ID-016' })[0]
         }
     }
 

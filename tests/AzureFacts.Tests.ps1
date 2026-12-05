@@ -20,11 +20,14 @@ BeforeAll {
         $f
     }
     $script:Azure = { param([string] $Folder) InModuleScope TenantKeep.Posture -Parameters @{ E = $Folder } { param($E) Get-PostureAzureFact -Evidence $E -OrgProfile @{} -Thresholds @{} } }
+    # Every licence the catalog names: the folders have no subscription list, and the checks are judged on their facts.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:AllLicences = @(Get-TestLicenceToken)
     $script:Judge = {
         param([string] $Folder, [hashtable] $ThirdParty)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $pf = Join-Path $Folder 'profile.json'
-        $answers = @{ version = 1; azure = 'workloads' }; if ($ThirdParty) { $answers.thirdParty = $ThirdParty }
+        $answers = @{ version = 1; azure = 'workloads'; licenses = $script:AllLicences }; if ($ThirdParty) { $answers.thirdParty = $ThirdParty }
         $answers | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $pf
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $Folder -Domain azure -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }; $by
     }

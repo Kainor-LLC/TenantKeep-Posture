@@ -6,6 +6,10 @@ BeforeAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-email-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Write = { param([string] $Dir, [string] $Name, $Data) New-Item -ItemType Directory -Path $Dir -Force | Out-Null; ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
     $script:Facts = {
         param([string] $Dir, [hashtable] $Thresholds = @{}, [hashtable] $OrgProfile = @{})
@@ -136,7 +140,7 @@ Describe 'Get-PostureEmailFact' {
     It 'does not count a preset rule with exceptions as covering everyone' {
         # Rules as the collector writes them: an unset condition is an empty list.
         $rule = { param([hashtable] $Except = @{}) $r = [ordered]@{ Name = 'Standard Preset Security Policy'; State = 'Enabled'; Priority = 0; SentTo = @(); SentToMemberOf = @(); RecipientDomainIs = @(); ExceptIfSentTo = @(); ExceptIfSentToMemberOf = @(); ExceptIfRecipientDomainIs = @() }; foreach ($k in $Except.get_Keys()) { $r[$k] = $Except[$k] }; , @($r) }
-        $judge = { param([string] $Dir) InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }; $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $Dir -Domain email -PassThru).results) { $by[$x.id] = $x }; $by }
+        $judge = { param([string] $Dir) InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }; $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $Dir -Domain email -ProfilePath $script:Licensed -PassThru).results) { $by[$x.id] = $x }; $by }
         $d = Join-Path $script:Root 'preset-except'
         & $script:Write $d 'exo-02-accepted-domains' @()
         & $script:Write $d 'exo-04-preset-rules-eop' (& $rule)

@@ -1,0 +1,22 @@
+[
+  {
+    "accountId": "00000000-aaaa-bbbb-cccc-000000000000",
+    "accountName": "Contoso",
+    "appliesTo": "User",
+    "capabilityStatus": "Enabled",
+    "consumedUnits": 412,
+    "id": "00000000-aaaa-bbbb-cccc-000000000000_b05e124f-c7cc-45a0-a6aa-8cf78c946968",
+    "prepaidUnits": { "enabled": 450, "suspended": 0, "warning": 0, "lockedOut": 0 },
+    "servicePlans": [
+      { "servicePlanId": "41781fb2-bc02-4b7c-bd55-b576c07bb09d", "servicePlanName": "AAD_PREMIUM", "provisioningStatus": "Success", "appliesTo": "User" },
+      { "servicePlanId": "eec0eb4f-6444-4f95-aba0-50c24d67f998", "servicePlanName": "AAD_PREMIUM_P2", "provisioningStatus": "Success", "appliesTo": "User" },
+      { "servicePlanId": "c1ec4a95-1f05-45b3-a911-aa3fa01094f5", "servicePlanName": "INTUNE_A", "provisioningStatus": "Success", "appliesTo": "User" },
+      { "servicePlanId": "2e2ddb96-6af9-4b1d-a3f0-d6ecfd22edb2", "servicePlanName": "ADALLOM_S_STANDALONE", "provisioningStatus": "Success", "appliesTo": "User" },
+      { "servicePlanId": "14ab5db5-e6c4-4b20-b4bc-13e36fd2227f", "servicePlanName": "ATA", "provisioningStatus": "Success", "appliesTo": "User" },
+      { "servicePlanId": "6c57d4b6-3b23-47a5-9bc9-69f17b4947b3", "servicePlanName": "RMS_S_PREMIUM", "provisioningStatus": "Success", "appliesTo": "User" }
+    ],
+    "skuId": "b05e124f-c7cc-45a0-a6aa-8cf78c946968",
+    "skuPartNumber": "EMSPREMIUM",
+    "subscriptionIds": ["00000000-0000-0000-0000-00000000e5e5"]
+  }
+]

@@ -70,13 +70,14 @@ Describe 'The completion block of the catalog' {
         }
     }
 
-    It 'is refused by the loader when an entry lacks a field, names no evidence, or repeats an id' {
+    It 'is refused by the loader when an entry lacks a field, names no evidence, repeats an id, or shares a file it does not provide' {
         $checks = InModuleScope TenantKeep.Posture { Get-PostureDataFolder -Name checks }
         $copy = Join-Path $script:Root 'bad-catalog'
         foreach ($case in @(
                 @{ Break = { param($c) $c.completion[0].Remove('who') }; Says = '*has no who*' }
                 @{ Break = { param($c) $c.completion[0].evidence = @() }; Says = '*names no evidence*' }
                 @{ Break = { param($c) $c.completion[1].id = $c.completion[0].id }; Says = '*two completion entries*' }
+                @{ Break = { param($c) @($c.completion | Where-Object { $_.id -eq 'entra' })[0].shared = @('pv-dlp-policies') }; Says = '*shares pv-dlp-policies, which is not among its evidence*' }
             )) {
             if (Test-Path $copy) { Remove-Item -LiteralPath $copy -Recurse -Force }
             Copy-Item -LiteralPath $checks -Destination $copy -Recurse
@@ -122,6 +123,38 @@ Describe 'What a run still lacks' {
         $exo[0].note | Should -Be 'Skipped when the run started: ExchangeOnlineManagement is not installed: Install-Module ExchangeOnlineManagement'
         $exo[0].get | Should -Match "^Resume-PostureRun -Path '.*' -Collector Exchange$"
         @($r.Report.completion | Where-Object { $_.id -eq 'entra' }) | Should -BeNullOrEmpty -Because 'Entra ran: a file it lacks is a failed step, which Run Health explains'
+    }
+
+    # Export-PostureCaSnapshot writes 01-subscribed-skus beside the policies, as the Entra collector does. A file that
+    # two collectors write shows neither ran, so a snapshot on its own still lacks the Entra collection.
+    It 'still lists the Entra collection for a Conditional Access snapshot on its own, which holds the subscription list' {
+        $snap = Join-Path $script:Root 'snapshot alone'
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot') -Destination $snap -Recurse
+        Join-Path $snap '01-subscribed-skus.json' | Should -Exist -Because 'the sample is a snapshot as Export-PostureCaSnapshot writes it'
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = New-PostureReport -Evidence $snap -PassThru 6>$null
+        $entra = @($r.Report.completion | Where-Object { $_.id -eq 'entra' })
+        $entra.Count | Should -Be 1
+        $entra[0].note | Should -Be 'Not collected in this run.'
+        $entra[0].checks | Should -BeGreaterThan 100
+        $source = @($r.Report.runHealth.sources | Where-Object { $_.id -eq 'entra' })[0]
+        $source.state | Should -Be 'notCollected'
+        $source.detail | Should -Match '^Not collected in this run\. \d+ checks wait for it\.'
+    }
+
+    It 'counts a file another collector also writes among the Entra files once the Entra collector ran' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog } {
+            param($Root, $Catalog)
+            $ev = Join-Path $Root 'shared-file'; New-Item -ItemType Directory -Path $ev | Out-Null
+            '[]' | Set-Content (Join-Path $ev '01-subscribed-skus.json')
+            $alone = @(Get-PostureSourceStatus -Catalog $Catalog -Evidence $ev | Where-Object { $_.id -eq 'entra' })[0]
+            $alone.state | Should -Be 'notNeeded' -Because 'the subscription list alone does not show the Entra collector ran'
+            $alone.files | Should -Be 0
+            '[]' | Set-Content (Join-Path $ev '06-users-summary.json')
+            $ran = @(Get-PostureSourceStatus -Catalog $Catalog -Evidence $ev | Where-Object { $_.id -eq 'entra' })[0]
+            $ran.state | Should -Be 'collected'
+            $ran.files | Should -Be 2
+        }
     }
 
     # A live run of 0.4.1 said "Azure: 4 checks waiting (Skipped when the run started: Profile says azure: none; the Azure

@@ -5,10 +5,14 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-idpw-$([guid]::NewGuid().ToString('n'))"
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Write = { param([string] $Dir, [string] $Name, $Data) New-Item -ItemType Directory -Path $Dir -Force | Out-Null; ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
     # One part of a cross-tenant access setting: users and groups, and applications, each allowed or blocked for everyone.
     $script:Part = { param([string] $Access, [string] $AppAccess = $Access) @{ usersAndGroups = @{ accessType = $Access; targets = @(@{ target = 'AllUsers'; targetType = 'user' }) }; applications = @{ accessType = $AppAccess; targets = @(@{ target = 'AllApplications'; targetType = 'application' }) } } }
-    $script:Checks = { param([string] $Dir) InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }; $r = Invoke-PostureChecks -Evidence $Dir -Domain identity -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by }
+    $script:Checks = { param([string] $Dir) InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }; $r = Invoke-PostureChecks -Evidence $Dir -Domain identity -ProfilePath $script:Licensed -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by }
 }
 
 AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force } }

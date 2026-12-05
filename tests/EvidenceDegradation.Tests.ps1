@@ -51,9 +51,9 @@
 # nothing, the no-licence case and the score tests run in both.
 #
 # All of the above is shown for a profile that states its licences, as the demo's does. With no licences in the
-# profile, the engine takes them from 01-subscribed-skus, and losing that file can turn a check that was not applicable
-# for the licence into a verdict (CA-026, CA-027, GV-005 and ID-087 on this tenant). 'The subscription list taken
-# away, with a profile that names no licences' pins that case as it stands: such checks may gain a verdict, but no fail turns into a pass and no pass into a fail.
+# profile, the engine takes them from 01-subscribed-skus, and losing that file leaves the licences not known: every
+# check that names a licence is then not evaluated, and says so. 'The subscription list taken away, with a profile
+# that names no licences' holds that case.
 BeforeDiscovery {
     # Read again in BeforeAll; here only to name the run in a test's title.
     $script:FullRun = $env:TKP_EVIDENCE_FULL -eq '1'
@@ -445,10 +445,12 @@ Describe 'One evidence file read in part, each in turn' {
 }
 
 # The tenant above has a profile that names its licences, so the engine never takes them from the subscription list.
-# With a profile that names none, it does (Invoke-PostureCheckEvaluation: "Unknown licences gate nothing"), and taking
-# 01-subscribed-skus away then lifts the licence gate: a check that was not applicable for the licence can come back
-# with a verdict (CA-026 and CA-027 fail, GV-005 and ID-087 pass, on this tenant). Whether that should be so is not
-# settled here. This pins what must hold in the meantime: no fail turns into a pass and no pass into a fail.
+# With a profile that names none, it does, and taking 01-subscribed-skus away leaves the licences not known. Until
+# 2026-12-04 that lifted the licence gate, and a check that was not applicable for the licence came back with a
+# verdict (CA-026 and CA-027 failed, GV-005 and ID-087 passed, on this tenant): a feature the tenant may not hold read
+# as a finding or a pass. Connor's decision that day: "Missing licence data gives notEvaluated for licence-gated
+# checks." So no check that names a licence keeps or gains a verdict, each such check that was judged or not
+# applicable for the licence says the licences are not known, and the checks that name none keep their answer.
 Describe 'The subscription list taken away, with a profile that names no licences' {
     BeforeAll {
         $tenant = New-DegradationTenant -Path (Join-Path $script:Root 'no-licences')
@@ -460,17 +462,47 @@ Describe 'The subscription list taken away, with a profile that names no licence
         New-Item -ItemType Directory -Path $held | Out-Null
         $gone = @(foreach ($x in '.json', '.csv') { $p = Join-Path $tenant.Evidence "01-subscribed-skus$x"; if (Test-Path -LiteralPath $p) { [System.IO.File]::Move($p, (Join-Path $held "01-subscribed-skus$x")); $x } })
         $script:NoLicence.Gone = $gone
-        $script:NoLicence.Without = Get-AccuracyStatus -Evidence $tenant.Evidence -ProfilePath $tenant.ProfilePath
+        # The results whole, for the reasons, evaluated as Get-AccuracyStatus evaluates.
+        $script:NoLicence.Without = & (Get-Module TenantKeep.Posture) {
+            param([string] $Ev, [string] $ProfilePath)
+            $was = Get-Variable -Scope Script -Name PostureEntitlementOverride -ValueOnly -ErrorAction SilentlyContinue
+            $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' }
+            try {
+                Clear-PostureEvidenceCache -Confirm:$false
+                $run = Invoke-PostureCheckEvaluation -Catalog (Import-PostureCheckCatalog) -Baseline (Import-PostureBaseline -Baseline 'standard') -OrgProfile (Import-PostureProfile -Path $ProfilePath) -Exception @() -Evidence $Ev -Entitlement (Get-PostureEntitlement -Evidence $Ev)
+                $by = @{}
+                # A domain whose provider could not answer keeps its own reason (Global Secure Access, not in this
+                # tenant, is not read without its subscriptions): the licence sentence is for checks with facts.
+                foreach ($r in @($run.results)) { $r['domainAvailable'] = [bool]$run.domains[[string]$r.domain].available; $by[[string]$r.id] = $r }
+                $by
+            }
+            finally { Clear-PostureEvidenceCache -Confirm:$false; $script:PostureEntitlementOverride = $was }
+        } $tenant.Evidence $tenant.ProfilePath
+        $script:NoLicence.Needs = & (Get-Module TenantKeep.Posture) { $n = @{}; foreach ($c in @((Import-PostureCheckCatalog).checks)) { $n[[string]$c['id']] = @(@($c['license']) | Where-Object { $_ }) }; $n }
     }
 
-    It 'takes the path: the file was there, and a check not applicable for the licence comes back with a verdict' {
+    It 'takes the path: the file was there, and checks not applicable for the licence or judged lose their answer for want of the licences' {
         $script:NoLicence.Gone | Should -Contain '.json'
-        @($script:NoLicence.With.get_Keys() | Where-Object { $script:NoLicence.With[$_] -eq 'notApplicable' -and $script:NoLicence.Without[$_] -in 'pass', 'fail' }).Count | Should -BeGreaterThan 0 -Because 'otherwise this test no longer exercises the subscription list as the licence source'
+        $lost = @($script:NoLicence.With.get_Keys() | Where-Object { $script:NoLicence.With[$_] -in 'notApplicable', 'pass', 'fail' -and $script:NoLicence.Without[$_].status -eq 'notEvaluated' -and [string]$script:NoLicence.Without[$_].reason -like 'Licences not known: *' })
+        @($lost | Where-Object { $script:NoLicence.With[$_] -eq 'notApplicable' }).Count | Should -BeGreaterThan 0 -Because 'otherwise this test no longer exercises the subscription list as the licence source'
+        @($lost | Where-Object { $script:NoLicence.With[$_] -in 'pass', 'fail' }).Count | Should -BeGreaterThan 0 -Because 'a check judged on a licence the subscriptions showed has no answer without them'
+    }
+
+    It 'gives no check that names a licence a verdict, and says why for each one that had an answer or was not applicable for the licence' {
+        @($script:NoLicence.With.get_Keys() | Sort-Object | ForEach-Object {
+                $now = $script:NoLicence.Without[$_]
+                if ($script:NoLicence.Needs[$_].Count -eq 0) { return }
+                if ($now.status -in 'pass', 'fail') { "$_ needs $($script:NoLicence.Needs[$_] -join ' or ') and is $($now.status) with the licences not known" }
+                elseif ($script:NoLicence.With[$_] -in 'pass', 'fail' -or ($script:NoLicence.With[$_] -eq 'notApplicable' -and $now.status -ne 'notApplicable')) {
+                    if ($now.status -ne 'notEvaluated') { "$_ was $($script:NoLicence.With[$_]) and is $($now.status): $($now.reason)" }
+                    elseif ($now.domainAvailable -and [string]$now.reason -notlike 'Licences not known: *01-subscribed-skus.json was not collected, and the profile names none. Name the tenant''s licences in the profile (New-PostureProfile -Licenses), or collect again: *') { "$_ was $($script:NoLicence.With[$_]) and is not evaluated without saying the licences are not known: $($now.reason)" }
+                }
+            }) | Should -BeNullOrEmpty
     }
 
     It 'turns no fail into a pass and no pass into a fail' {
         @($script:NoLicence.With.get_Keys() | Sort-Object | ForEach-Object {
-                $was = $script:NoLicence.With[$_]; $now = $script:NoLicence.Without[$_]
+                $was = $script:NoLicence.With[$_]; $now = $script:NoLicence.Without[$_].status
                 if (($was -eq 'fail' -and $now -eq 'pass') -or ($was -eq 'pass' -and $now -eq 'fail')) { "$_ was $was and is $now with 01-subscribed-skus gone" }
             }) | Should -BeNullOrEmpty
     }

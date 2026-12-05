@@ -69,6 +69,9 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $script:Std = Import-PostureBaseline -Baseline (Join-Path $Fx.Baselines 'standard.json')
             $script:Strict = Import-PostureBaseline -Baseline (Join-Path $Fx.Baselines 'strict.json')
             $script:NoProfile = Import-PostureProfile
+            # A profile that names P2 alone, for the tests that judge TS-002 on what a provider says rather than on
+            # the licence: with no profile and no subscription list, the licences are not known and TS-002 has no answer.
+            $script:HoldsP2 = Import-PostureProfile; $script:HoldsP2.present = $true; $script:HoldsP2.licenses = @('P2')
             $script:Profile = Import-PostureProfile -Path $Fx.Profile
             $script:Exceptions = @(Import-PostureException -Path $Fx.Exceptions)
             $script:Provider = @{ test = $Fx.Provider }
@@ -83,7 +86,8 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $script:ById['TS-001'].affectedCount | Should -Be 3
             $script:ById['TS-001'].evidence | Should -Contain 'provider.json'
             $script:ById['TS-001'].observed['count'] | Should -Be 3 -Because 'the report says what was found, not only that it failed'
-            $script:ById['TS-002'].status | Should -Be 'pass'   # no profile, no license gate
+            # No profile and no subscription list: the licences are not known, so a check that needs one has no answer.
+            $script:ById['TS-002'].status | Should -Be 'notEvaluated'
             $script:ById['TS-006'].status | Should -Be 'fail'
             $script:ById['TS-006'].severity | Should -Be 'Critical'
         }
@@ -105,9 +109,9 @@ Describe 'Invoke-PostureCheckEvaluation' {
         @{ Case = 'P1 and Exchange, two subscriptions'; Expect = 'notApplicable'; Skus = @((@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'EXCHANGESTANDARD'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
         @{ Case = 'P2 in the second of two subscriptions'; Expect = 'pass'; Skus = @((@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) })) }
         @{ Case = 'P2 suspended'; Expect = 'notApplicable'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }) }
-        @{ Case = 'a subscription that does not list its plans'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }, @{ skuPartNumber = 'X'; capabilityStatus = 'Enabled' }) }
-        @{ Case = 'a subscription that does not say its state'; Expect = 'pass'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) }
-        @{ Case = 'no subscription list'; Expect = 'pass'; Skus = $null }
+        @{ Case = 'a subscription that does not list its plans'; Expect = 'notEvaluated'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }, @{ skuPartNumber = 'X'; capabilityStatus = 'Enabled' }) }
+        @{ Case = 'a subscription that does not say its state'; Expect = 'notEvaluated'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }) }
+        @{ Case = 'no subscription list'; Expect = 'notEvaluated'; Skus = $null }
     ) {
         $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $ev | Out-Null
@@ -121,6 +125,95 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
         $r.status | Should -Be $Expect -Because $r.reason
         if ($Expect -eq 'notApplicable') { $r.reason | Should -Be 'Requires P2.' }
+        # Since 2026-12-04 (Connor: "Missing licence data gives notEvaluated for licence-gated checks"): a list that
+        # was not read whole leaves the licences unknown, and a check that needs one has no answer.
+        if ($Expect -eq 'notEvaluated') { $r.reason | Should -BeLike 'Licences not known:*' }
+    }
+
+    # The licences not known: the profile names none, and 01-subscribed-skus is not there or was not read whole. A
+    # check that needs a licence is not judged, whatever its facts say (TS-002 would pass on them); a check that needs
+    # none (TS-001, TS-006) is judged as before.
+    It 'leaves a check that needs a licence unjudged when the licences are not known: <Case>' -ForEach @(
+        @{ Case = 'no profile, no subscription list'; Skus = $null; Partial = $false; ProfileLicences = $null; Cause = '01-subscribed-skus.json was not collected, and there is no profile to name them' }
+        @{ Case = 'a profile that names none, no subscription list'; Skus = $null; Partial = $false; ProfileLicences = @(); Cause = '01-subscribed-skus.json was not collected, and the profile names none' }
+        @{ Case = 'the subscription list read in part'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }); Partial = $true; ProfileLicences = $null; Cause = "01-subscribed-skus was written by the step 'Made-up step', which then failed: Plans of 1 of 2 subscriptions not read, and there is no profile to name them" }
+        @{ Case = 'a subscription that does not say its state'; Skus = @(@{ skuPartNumber = 'AAD_PREMIUM_P2'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2'; provisioningStatus = 'Success' }) }); Partial = $false; ProfileLicences = $null; Cause = '01-subscribed-skus.json does not say the state and service plans of every subscription, and there is no profile to name them' }
+    ) {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        Set-Content -LiteralPath (Join-Path $ev 'e.json') -Value '[]'
+        if ($null -ne $Skus) { ConvertTo-Json -InputObject @($Skus) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json') }
+        if ($Partial) {
+            # The journal says the step wrote the file and then failed (Get-PosturePartialEvidence).
+            $lines = @(
+                @{ kind = 'step'; state = 'started'; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'file'; name = '01-subscribed-skus.json'; rows = 1; bytes = 100; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'step'; state = 'failed'; collector = 'Made-up'; step = 'Made-up step'; cause = 'permission'; message = 'Plans of 1 of 2 subscriptions not read.' }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }
+            Set-Content -LiteralPath (Join-Path $ev 'journal.jsonl') -Value $lines
+        }
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Licences = $ProfileLicences } {
+            param($Ev, $Licences)
+            Clear-PostureEvidenceCache -Confirm:$false
+            foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } }
+            $p = Import-PostureProfile
+            if ($null -ne $Licences) { $p.present = $true; $p.licenses = @($Licences) }
+            $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $p -Evidence $Ev -FactProvider $script:Provider
+            $by = @{}; foreach ($x in $run.results) { $by[$x.id] = $x }
+            $by
+        }
+        $r['TS-002'].status | Should -Be 'notEvaluated' -Because 'its facts would pass it, and the tenant may not hold P2'
+        $r['TS-002'].reason | Should -BeLike "Licences not known: this check needs P2, and $Cause.*"
+        $r['TS-002'].reason | Should -BeLike '*Name the tenant''s licences in the profile (New-PostureProfile -Licenses), or collect again: Resume-PostureRun -Path*'
+        $r['TS-001'].status | Should -Be 'fail' -Because 'a check that needs no licence is judged on its facts'
+        $r['TS-006'].status | Should -Be 'fail'
+    }
+
+    # A tenant with no subscription: Graph answered and the list is empty. Still not known, since the checks could read
+    # empty for want of a licence the profile could name; collecting again would read the same empty list.
+    It 'says the subscription list was read and lists no subscription, and does not send the admin to collect again' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        Set-Content -LiteralPath (Join-Path $ev 'e.json') -Value '[]'
+        Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json') -Value '[]'
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } }
+            $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $script:Provider
+            $by = @{}; foreach ($x in $run.results) { $by[$x.id] = $x }
+            $by
+        }
+        $r['TS-002'].status | Should -Be 'notEvaluated' -Because 'an empty list does not show the tenant holds no licence the profile could name'
+        $r['TS-002'].reason | Should -Be 'Licences not known: this check needs P2, and 01-subscribed-skus.json was read and lists no subscription, and there is no profile to name them. Name the tenant''s licences in the profile (New-PostureProfile -Licenses).'
+        $r['TS-002'].reason | Should -Not -Match 'collect again|does not say the state'
+        $r['TS-001'].status | Should -Be 'fail'
+    }
+
+    It 'judges a check that needs a licence when the profile names it, with no subscription list' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $p = Import-PostureProfile; $p.present = $true; $p.licenses = @('P2')
+            @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $p -Evidence $Ev -FactProvider $script:Provider).results | Where-Object { $_.id -eq 'TS-002' })[0]
+        }
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'keeps a provider''s word that the feature is not held, when the licences are not known' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $r = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev; Fx = $script:Fx } {
+            param($Ev, $Fx)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $inner = $Fx.Provider
+            $provider = @{ test = { param($Evidence, $OrgProfile, $Thresholds) $f = & $inner -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds; $f['notLicensed'] = @{ 'TS-002' = 'Requires P2: no enabled subscription carries it.' }; $f }.GetNewClosure() }
+            @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile (Import-PostureProfile) -Evidence $Ev -FactProvider $provider).results | Where-Object { $_.id -eq 'TS-002' })[0]
+        }
+        $r.status | Should -Be 'notApplicable'
+        $r.reason | Should -Be 'Requires P2: no enabled subscription carries it.'
     }
 
     # R1-2: the subscriptions cannot show SAM (no service plan is known for it), nor a suite token while an enabled
@@ -329,7 +422,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
     It 'carries the provider''s note as the reason of a pass or a fail judged on part of the data' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $noted = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; notes = @{ 'TS-001' = 'Judged on 200 of 260 subscriptions; the other 60 were not read.'; 'TS-002' = 'Judged on part.' }; evidence = @('provider.json') } } }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $noted).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $noted).results) { $by[$r.id] = $r }
             $by['TS-001'].status | Should -Be 'fail'
             $by['TS-001'].reason | Should -Be 'Judged on 200 of 260 subscriptions; the other 60 were not read.'
             $by['TS-002'].status | Should -Be 'pass'
@@ -344,7 +437,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             # reasons[<id>] says why a result is what it is; notes[<id>] says how much of the data it was judged on.
             # TS-001 fails (count 3 over the limit of 2) and TS-002 passes.
             $said = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; reasons = @{ 'TS-001' = 'One policy says Automatic.'; 'TS-002' = 'Passed on the setting alone.' }; notes = @{ 'TS-001' = 'Judged on 2 of 3 policies.' }; evidence = @('provider.json') } } }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $said).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $said).results) { $by[$r.id] = $r }
             $by['TS-002'].status | Should -Be 'pass'
             $by['TS-002'].reason | Should -Be 'Passed on the setting alone.'
             $by['TS-002'].judgedOnPart | Should -BeNullOrEmpty -Because 'a plain reason is not an answer on part of the data'
@@ -358,7 +451,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $part = @{ note = 'Judged on one domain of three.'; noAnswer = 'Nothing wrong in one domain; the other two were not read.' }
             $both = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; reasons = @{ 'TS-001' = 'Said plainly.'; 'TS-002' = 'Said plainly.' }; partial = @{ 'TS-001' = $part; 'TS-002' = $part }; evidence = @('provider.json') } }.GetNewClosure() }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $both).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $both).results) { $by[$r.id] = $r }
             $by['TS-001'].reason | Should -Be 'Said plainly. Judged on one domain of three.'
             $by['TS-001'].judgedOnPart | Should -Be 'Judged on one domain of three.'
             $by['TS-002'].status | Should -Be 'notEvaluated'
@@ -371,7 +464,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $part = @{ note = 'Judged on one domain of three.'; noAnswer = 'Nothing wrong in one domain; the other two were not read.' }
             # TS-001 fails (count 3 over the limit of 2) and TS-002 passes; both were judged on part of the data.
             $partial = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; partial = @{ 'TS-001' = $part; 'TS-002' = $part }; evidence = @('provider.json') } }.GetNewClosure() }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $partial).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $partial).results) { $by[$r.id] = $r }
             $by['TS-001'].status | Should -Be 'fail' -Because 'a gap that was seen is a finding however much was left unread'
             $by['TS-001'].reason | Should -Be 'Judged on one domain of three.'
             $by['TS-001'].affectedCount | Should -Be 1
@@ -389,21 +482,21 @@ Describe 'Invoke-PostureCheckEvaluation' {
             # not know: with the row as one state, TS-001 still fails and TS-002 fails too.
             $why = 'Policy p-9 is in a state TenantKeep does not know (newState).'
             $odd = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 4; enabled = $true } }, @{ facts = @{ count = 5; enabled = $false } }) }; evidence = @('provider.json') } }.GetNewClosure() }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $odd).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $odd).results) { $by[$r.id] = $r }
             $by['TS-001'].status | Should -Be 'fail' -Because 'it fails whatever the row is'
             $by['TS-001'].affectedCount | Should -Be 1
             $by['TS-002'].status | Should -Be 'notEvaluated' -Because 'it passes only if the row is in one of the states'
             $by['TS-002'].reason | Should -Be $why
             # A fail that the row could turn into a pass has no answer either, and a pass the row cannot change stays.
             $other = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 1; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
-            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $other).results) { $by[$r.id] = $r }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $other).results) { $by[$r.id] = $r }
             $by['TS-001'].status | Should -Be 'notEvaluated'
             $by['TS-001'].reason | Should -Be $why
             $by['TS-002'].status | Should -Be 'pass'
             # An alternative with no answer of its own (ruled out, or a fact with no value) is not the same answer.
             foreach ($no in @(@{ facts = @{ count = 3; enabled = $true }; notEvaluated = @{ 'TS-002' = 'x' } }, @{ facts = @{ count = 3; enabled = $null } }, @{ facts = @{ count = 3; enabled = $true }; partial = @{ 'TS-002' = @{ note = 'n'; noAnswer = 'a' } } })) {
                 $unsure = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = $why; results = @($no) }; evidence = @('provider.json') } }.GetNewClosure() }
-                $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $unsure).results | Where-Object { $_.id -eq 'TS-002' })[0]
+                $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $unsure).results | Where-Object { $_.id -eq 'TS-002' })[0]
                 $r.status | Should -Be 'notEvaluated'
             }
         }
@@ -414,7 +507,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             # The only row is in a state the provider does not know, so without it there is nothing to judge.
             $why = 'Subscription s-1 is in a state TenantKeep does not know (Paused).'
             $none = @{ 'TS-002' = 'No enabled subscription.' }
-            $judge = { param($Results) $why = $why; $none = $none; @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 1; enabled = $true }; affected = @{ items = @() }; notApplicable = $none; alternatives = @{ reason = $why; results = $Results }; evidence = @('provider.json') } }.GetNewClosure() }).results | Where-Object { $_.id -eq 'TS-002' })[0] }
+            $judge = { param($Results) $why = $why; $none = $none; @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 1; enabled = $true }; affected = @{ items = @() }; notApplicable = $none; alternatives = @{ reason = $why; results = $Results }; evidence = @('provider.json') } }.GetNewClosure() }).results | Where-Object { $_.id -eq 'TS-002' })[0] }
             $r = & $judge @(@{ facts = @{ count = 1; enabled = $false } })
             $r.status | Should -Be 'notEvaluated' -Because 'with the row in use there is something to judge, and it could fail'
             $r.reason | Should -Be $why
@@ -448,8 +541,9 @@ Describe 'Invoke-PostureCheckEvaluation' {
         InModuleScope TenantKeep.Posture {
             $script:Run.catalogVersion | Should -Be 'test.1'
             $script:Run.counts.fail | Should -Be 2
-            $script:Run.counts.pass | Should -Be 3
-            $script:Run.counts.notEvaluated | Should -Be 2
+            # TS-002 needs P2, and with no profile and no subscription list the licences are not known: it has no answer.
+            $script:Run.counts.pass | Should -Be 2
+            $script:Run.counts.notEvaluated | Should -Be 3
             $script:Run.profile | Should -Match 'none'
         }
     }

@@ -9,6 +9,10 @@ BeforeAll {
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-holders-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
+    # A tenant that holds every licence: these folders have no subscription list, and the checks are judged on what
+    # the role holders are, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Write = { param([string] $Dir, [string] $Name, $Data) ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
 
     # A made-up tenant: two break-glass accounts and a group hold Global Administrator, Alice holds Exchange
@@ -69,7 +73,7 @@ BeforeAll {
     $script:Checks = {
         param([string] $Dir)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $run = Invoke-PostureChecks -Evidence $Dir -Domain auth, identity -PassThru
+        $run = Invoke-PostureChecks -Evidence $Dir -Domain auth, identity -ProfilePath $script:Licensed -PassThru
         $by = @{}; foreach ($x in $run.results) { $by[[string]$x.id] = $x }
         @{ by = $by; auth = $run.domains['auth'].facts; identity = $run.domains['identity'].facts }
     }

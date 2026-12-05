@@ -30,7 +30,9 @@ function Import-PostureBaseline {
 function Import-PostureProfile {
     <#
     .SYNOPSIS
-        Loads profile.json (spec 10.2) over defaults. Without a path, returns an "unknown" profile that gates nothing.
+        Loads profile.json (spec 10.2) over defaults. Without a path, returns an "unknown" profile. It names no
+        licences, so the licence gate reads them from the evidence or, failing that, treats them as not known
+        (Invoke-PostureCheckEvaluation).
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]

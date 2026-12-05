@@ -5,11 +5,15 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-spo-$([guid]::NewGuid().ToString('n'))"
+    # A tenant that holds every licence: this made-up evidence has no subscription list, and the checks are judged on
+    # their facts, not on the licence gate.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    $script:Licensed = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'licensed')
     $script:Write = { param([string] $Dir, [string] $Name, $Data) New-Item -ItemType Directory -Path $Dir -Force | Out-Null; ConvertTo-Json -InputObject $Data -Depth 10 | Set-Content -LiteralPath (Join-Path $Dir "$Name.json") }
     $script:Checks = {
         param([string] $Dir, [string[]] $Domain)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
-        $r = Invoke-PostureChecks -Evidence $Dir -Domain $Domain -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
+        $r = Invoke-PostureChecks -Evidence $Dir -Domain $Domain -ProfilePath $script:Licensed -PassThru; $by = @{}; foreach ($x in $r.results) { $by[$x.id] = $x }; $by
     }
     # Graph's admin/sharepoint/settings as it answers, trimmed to what the checks read.
     $script:Graph = { param([string] $Capability) [ordered]@{ sharingCapability = $Capability; sharingDomainRestrictionMode = 'allowList'; sharingAllowedDomainList = @('partner.example'); sharingBlockedDomainList = @(); isLegacyAuthProtocolsEnabled = $false; isResharingByExternalUsersEnabled = $false; isRequireAcceptingUserToMatchInvitedUserEnabled = $true } }

@@ -14,8 +14,15 @@ function Export-PostureCaSnapshot {
           group-scope.json       per included or excluded group: transitive member count and a SHA-256 of the sorted member ids
           metadata.json          tenant, timestamp, account, scopes, API versions used, module version, policy count
 
+        Beside them it writes 01-subscribed-skus.json (with 01-subscribed-skus.csv), the tenant's subscription list
+        as the Entra collector writes it (Graph v1.0 subscribedSkus). It is not part of the Conditional Access
+        configuration and Compare-PostureCaSnapshot does not read it: it says which licences the tenant holds, so
+        New-PostureCaDocument and New-PostureReport can judge the checks that need a licence on a snapshot with no
+        profile. A snapshot taken without it (before this file was added, or when the read failed) leaves those
+        checks not evaluated, with the reason and the fix.
+
         Requires an existing Microsoft Graph session (Connect-MgGraph) with Policy.Read.All and Directory.Read.All;
-        Directory.Read.All reads the groups the policies name and their members. The cmdlet never connects on its own
+        Directory.Read.All reads the groups the policies name, their members and the subscription list. The cmdlet never connects on its own
         and never writes to the tenant. A failure on one endpoint is written to errors.txt in the run folder and the
         run continues.
 
@@ -26,7 +33,9 @@ function Export-PostureCaSnapshot {
         too when the policies were not read. They are also left out when the named locations, the authentication
         strengths or the authentication contexts were not read: the names would mark each one the policies use as
         deleted, and the group scope reads the names to tell a deleted group. In metadata.json the count for a read
-        that failed is null.
+        that failed is null. A subscription list that was not read is in errors.txt, leaves no
+        01-subscribed-skus.json, and sets subscriptionsRead to false in metadata.json; the snapshot is complete
+        without it.
 
         Group member UPNs are stored only with -IncludeMembers. Without it, group-scope.json holds counts and hashes.
 
@@ -52,7 +61,8 @@ function Export-PostureCaSnapshot {
         Return a summary object instead of the folder path: Folder, PolicyCount, GroupCount, Files, Errors, Metadata,
         and what this export could not read. NotRead names the files it did not write, ReadInPart the ones it wrote
         with part of the answer missing (group-scope.json when a group's members could not be read), and Complete is
-        true only when both are empty. Errors counts every line in the folder's errors.txt, which an earlier
+        true only when both are empty; both name only the Conditional Access files. SubscriptionsRead says whether
+        01-subscribed-skus.json was written. Errors counts every line in the folder's errors.txt, which an earlier
         collection into the same folder may have written; NotRead and ReadInPart are this export's alone.
     .EXAMPLE
         Connect-MgGraph -Scopes Policy.Read.All, Directory.Read.All -NoWelcome
@@ -168,7 +178,21 @@ function Export-PostureCaSnapshot {
             $notRead.Add('resolved-names.json'); $notRead.Add('group-scope.json')
         }
 
-        # 4. Metadata.
+        # 4. The subscription list (01-subscribed-skus, as the Entra collector writes it), so that a snapshot on its
+        #    own says which licences the tenant holds and the checks that need one can be judged. Not part of the
+        #    Conditional Access configuration: a failed read is in errors.txt and SubscriptionsRead, and leaves the
+        #    snapshot complete. Without a collection's journal, a file an earlier export left goes, so it is not
+        #    taken for this read; under Invoke-PostureCollection the journal tells an earlier attempt's file
+        #    (Get-PostureStaleEvidence), and one the Entra collector wrote in the same run stays.
+        $skusPath = Invoke-PostureStep -Label 'Subscribed SKUs' -Folder $folder -Script { Save-PostureSubscribedSku -Folder $folder }
+        if ($skusPath) { $files.Add($skusPath) }
+        elseif (-not ($script:PostureJournalFolder -and (Get-PostureRunLayout -Folder $script:PostureJournalFolder).evidence -eq (Get-PostureRunLayout -Folder $folder).evidence)) {
+            & $drop '01-subscribed-skus'
+            $staleCsv = Join-Path $folder '01-subscribed-skus.csv'
+            if (Test-Path -LiteralPath $staleCsv) { Remove-Item -LiteralPath $staleCsv -Force }
+        }
+
+        # 5. Metadata.
         $errorsPath = Join-Path (Get-PostureRunLayout -Folder $folder).errors 'errors.txt'
         $errorCount = if (Test-Path $errorsPath) { @(Get-Content -Path $errorsPath).Count } else { 0 }
         $metadata = [ordered]@{
@@ -190,6 +214,7 @@ function Export-PostureCaSnapshot {
             authStrengthCount  = $(if ($strengthsRead) { $strengths.Count } else { $null })
             authContextCount   = $(if ($contextsRead) { $contexts.Count } else { $null })
             groupCount      = $(if ($null -ne $resolved) { @($groupScope).Count } else { $null })
+            subscriptionsRead = [bool]$skusPath
             includeMembers  = [bool]$IncludeMembers
             hashLargeGroups = [bool]$HashLargeGroups
             errorCount      = $errorCount
@@ -211,6 +236,7 @@ function Export-PostureCaSnapshot {
                 NotRead     = $notRead.ToArray()
                 ReadInPart  = $readInPart.ToArray()
                 Complete    = ($notRead.Count -eq 0 -and $readInPart.Count -eq 0)
+                SubscriptionsRead = [bool]$skusPath
             }
         }
         return $folder

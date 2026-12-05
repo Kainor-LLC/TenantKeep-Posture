@@ -412,6 +412,7 @@ function ConvertTo-PostureReportMarkdown {
         foreach ($c in @($(if ($rh.Contains('registrationConsent')) { $rh.registrationConsent }))) { & $line; & $line "For $(& $enc $c.registration): $(& $enc $c.step)" }
     }
     if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $line '### Profile to update'; & $line; & $line ([string]$rh.profileLicences.say); & $line }
+    if ($rh -and $rh.Contains('licencesUnknown') -and $rh.licencesUnknown) { & $line '### Licences not known'; & $line; & $line (& $enc ([string]$rh.licencesUnknown.say)); & $line }
     if ($rh -and $rh.Contains('notFinished') -and (@($rh.notFinished).Count + @($rh.stoppedIn).Count + @($rh.stale).Count + @($rh.cutShort).Count) -gt 0) {
         & $line '### Where the collection stopped'
         & $line

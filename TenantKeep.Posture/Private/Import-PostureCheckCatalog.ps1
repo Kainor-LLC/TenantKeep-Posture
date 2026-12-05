@@ -64,6 +64,11 @@ function Import-PostureCheckCatalog {
             if (-not ($entry -is [System.Collections.IDictionary])) { throw 'catalog.json: every entry of completion is an object.' }
             foreach ($field in 'id', 'title', 'who', 'where', 'get') { if (-not $entry.Contains($field) -or -not [string]$entry[$field]) { throw "catalog.json: a completion entry ($([string]$entry['id'])) has no $field." } }
             if (@($entry['evidence'] | Where-Object { $_ }).Count -eq 0) { throw "catalog.json: the completion entry $($entry['id']) names no evidence." }
+            # shared: files of this entry that another step also writes (Export-PostureCaSnapshot writes 01-subscribed-skus),
+            # so finding one does not show this entry's collector ran (Get-PostureCompletion, Get-PostureSourceStatus).
+            foreach ($name in @($(if ($entry.Contains('shared')) { $entry['shared'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })) {
+                if (@($entry['evidence'] | Where-Object { $p = [string]$_; ($p.EndsWith('-') -and $name.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)) -or $name -eq $p }).Count -eq 0) { throw "catalog.json: the completion entry $($entry['id']) shares $name, which is not among its evidence." }
+            }
             if ($completionIds.ContainsKey([string]$entry['id'])) { throw "catalog.json: two completion entries are called $($entry['id'])." }
             $completionIds[[string]$entry['id']] = $true
         }
