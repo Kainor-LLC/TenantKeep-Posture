@@ -1,16 +1,7 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 
-# Public keys the module trusts for licence signatures, by key id. The matching private keys live in Kainor's Azure Key
-# Vault and never in this repository. A second entry here is how a key rotation ships: both keys verify for one release
-# cycle, then the old one is removed. docs/licensing.md describes the file format and what is checked.
-$script:PostureLicenceKeys = @{
-    'kainor-2026-10' = @'
------BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE+axLNQOUSb3Tt3hXVANqlEAbXC4E
-BN/1sppIu50Y2ywXirjygzSVJKvyvzPq2p3h1C7+04vGIW5WuIFlXYy3yA==
------END PUBLIC KEY-----
-'@
-}
+# The public keys a licence signature is checked against, $script:PostureLicenceKeys, are in TenantKeep.Posture.psm1,
+# which also checks the release manifest with them before any file here is loaded.
 
 function ConvertTo-PostureLicenceCanonical {
     <#

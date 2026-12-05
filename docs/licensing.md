@@ -48,7 +48,7 @@ of them can change. Example shape:
 
 ## What the module checks
 
-1. The key id names a public key built into the module (`TenantKeep.Posture/Private/Test-PostureLicense.ps1`).
+1. The key id names a public key built into the module (`TenantKeep.Posture/TenantKeep.Posture.psm1`).
    The private keys live in Kainor's Azure Key Vault and never leave it.
 2. No field holds a line break. The canonical form puts one field on each line, so a line break inside a field would
    let part of it be read as the next field without changing what was signed. The issuing script refuses one too.
@@ -79,15 +79,42 @@ Published source cannot stop someone editing the files on their own machine. Wha
 more edits, make the result visibly tampered, and make the deliverable say so. Four layers:
 
 1. **Signed release manifest.** `build.ps1 -Task Integrity` writes `integrity.json`: the SHA-256 of every file in the
-   module, signed with the licence key family. At import the module hashes itself and records one of three build
-   states, printed in every report header and appendix:
-   `Signed release <version>` (manifest present, trusted signature, every file matches);
-   `Development build` (no manifest: a source checkout, including this repository as cloned);
-   `Modified build` (a file was changed, added or removed, or the manifest signature fails). A modified build also
-   shows a banner on the report cover. The label is a label, not a lock.
+   module, signed with the licence key family. At import, before any file of `Private/` or `Public/` is loaded,
+   `TenantKeep.Posture.psm1` hashes the folder and checks the manifest with code and keys of its own. Three outcomes:
+   `Signed release <version>` (manifest present, trusted signature, every file matches): the module loads, and every
+   report header and appendix says so.
+   `Development build` (no manifest: a source checkout, including this repository as cloned): the module loads, and
+   every report says Development build.
+   Refused (a manifest is present and a file was changed, added or removed, the signature fails or names a key the
+   module does not trust, the manifest is not valid JSON or not in the release format, a folder in the module is a
+   symbolic link or junction, or the check itself fails):
+   `Import-Module` stops with a message naming up to five of the files, and no command of the module is defined. The
+   way back is to reinstall from the PowerShell Gallery or the signed zip. The licence allows changing the code, so a
+   copy changed on purpose runs once `integrity.json` is deleted, and then every report it produces says Development
+   build.
+   The files an installer writes at the module root after the package was signed are left out of the hashes, by exact
+   name: `PSGetModuleInfo.xml`, which `Install-Module` and `Install-PSResource` both write, and the Gallery's package
+   signature `.signature.p7s` (verify). So are the files a file manager writes into any folder a person opens, by
+   exact name in any folder: `.DS_Store`, `Thumbs.db` and `desktop.ini`. The module never reads a file of those
+   names. Every other file is counted, hidden files and names that start with a dot included, on every platform. Two
+   names that differ only in case are two files, as they are on a case-sensitive file system. The module never loads
+   a hidden or dot-named file as code or as a catalog file, so such a file refuses a signed copy and is ignored in a
+   development copy. The check and the module's own listings use .NET's enumeration, not `Get-ChildItem`, which on a
+   case-sensitive file system can list a sibling folder whose name differs only in case.
+   As with a licence field, no entry of the manifest may hold a line break: the signed text puts one file on each
+   line, so a path with a line break in it could stand for two lines and drop a file without changing what was
+   signed. A path holding any control character, a backslash, a leading slash or a `..` segment, or a hash that is not
+   64 lowercase hexadecimal characters, makes the manifest not a release manifest, and the build refuses to sign such
+   a name.
+   What this cannot catch: an edit to `TenantKeep.Posture.psm1`, which runs the check and holds the keys, or to the
+   manifest `TenantKeep.Posture.psd1`, which PowerShell reads first and which names the file to run; and the deletion
+   of `integrity.json`, which makes a development build by design. The modules the manifest requires
+   (Microsoft.Graph.Authentication) are loaded by PowerShell before the check runs, outside the module's control. The check refuses a damaged or altered copy and makes a copy changed on purpose say what it is; it does
+   not stop someone who edits the files that run it. The enforcement that does is layer 2, the operating system's.
 2. **Authenticode and execution policy.** Releases are Authenticode-signed. Where the module runs unattended (the
    Automation runbook, an MSP's jump host) set the execution policy to `AllSigned`: Windows then refuses to run an edited
-   file at all. That enforcement is the operating system's, not ours, and it costs nothing.
+   file at all, `TenantKeep.Posture.psm1` and `TenantKeep.Posture.psd1` included. That enforcement is the operating system's, not ours, and it costs
+   nothing.
 3. **Attribution.** The licence id, customer and tier are in the report header and appendix, and every row of the
    findings list carries the licence id. A report that surfaces where it should not is attributable to one licence.
 4. **Verification where it is consumed.** The engine, the report model and the findings export each verify the licence

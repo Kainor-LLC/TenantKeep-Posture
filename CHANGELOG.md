@@ -9,6 +9,22 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- A release that differs from its signed manifest no longer loads. The module checks `integrity.json` at import
+  before any of its other files are loaded, with code and keys held in `TenantKeep.Posture.psm1`, and a changed,
+  added or removed file, a signature that fails or a manifest it cannot read stops `Import-Module` with the files
+  named and the way back: reinstall from the PowerShell Gallery or the signed zip, or, for a copy changed on purpose,
+  delete `integrity.json` so it runs as a development build. Until now a mismatch only labelled the report as a
+  modified build. A source checkout, which has no manifest, loads as a development build as before. The
+  `PSGetModuleInfo.xml` that `Install-Module` and `Install-PSResource` write at the module root is left out of the
+  check: on macOS and Linux it is not a hidden file, so every Gallery install there read as a modified build. Hidden
+  and dot-named files are now counted on every platform, apart from `.DS_Store`, `Thumbs.db` and `desktop.ini`, and
+  the module never loads one as code or as a catalog file; until now a `Public/.x.ps1` on Windows was left out of the
+  check and loaded all the same. A folder inside a signed copy that is a symbolic link or junction refuses the import,
+  and so does a manifest entry holding a line break or other control character, a backslash, a leading slash or a
+  `..` segment, or a hash that is not 64 hexadecimal characters. The check cannot see an edit to `TenantKeep.Posture.psm1` or to the manifest
+  `TenantKeep.Posture.psd1`, which PowerShell reads first and which names the file to run; docs/licensing.md says
+  what it does and does not catch.
+  (2026-12-04)
 - A run can sign in through the organisation's own app registrations: `clientId` and `servicesClientId` in the
   profile (`New-PostureProfile -ClientId -ServicesClientId`), or `-ClientId` and `-ServicesClientId` on
   `Start-PostureRun` and `Resume-PostureRun`, which win over the profile. Until now `Start-PostureRun` always signed

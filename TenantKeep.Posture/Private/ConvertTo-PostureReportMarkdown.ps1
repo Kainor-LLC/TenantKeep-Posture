@@ -44,7 +44,6 @@ function ConvertTo-PostureReportMarkdown {
     if ($b.client.name) { $prepared += " for $(& $esc $b.client.name)" }
     & $line "Prepared by $prepared. Tenant $(if ($r.tenantName) { "$(& $esc $r.tenantName) " })$(& $code $r.tenantId). Evidence collected $(& $fmtDate $r.collectedUtc). Report generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $(& $esc $r.appendix.moduleVersion), catalog $(& $esc $r.appendix.catalogVersion), baseline $(& $esc $r.appendix.baseline). $(& $esc $r.template) template.$(if ($r.licence -and $r.licence.licensed) { " Licensed to $(& $esc $r.licence.customer), $(& $esc $r.licence.tier) tier, until $(& $fmtDate $r.licence.expiresUtc)." })$(if ($r.build) { " $(& $esc $r.build.detail)" })"
     if ($r.licence -and -not ($r.licence.licensed -and $r.licence.tier -eq 'full')) { & $line ''; & $line "**Licence:** $(if ($r.licence.reason) { & $esc $r.licence.reason } else { 'not licensed' })" }
-    if ($r.build -and $r.build.state -eq 'modified') { & $line ''; & $line "**Build:** $(& $esc $r.build.detail) This report was not produced by an intact TenantKeep release." }
     if ($b.confidentiality) { & $line; & $line "*$(& $enc $b.confidentiality)*" }
     & $line
 

@@ -79,9 +79,12 @@ function Import-PostureCheckCatalog {
     $seen = @{}
     $files = @()
 
+    # Listed as the integrity check lists (Get-PostureFolderFile, TenantKeep.Posture.psm1), so a sibling folder whose
+    # name differs only in case is never read instead. Hidden and dot-named files are never read as catalog files
+    # (Test-PostureLoadableFile): the integrity check counts them, and on Windows a leading dot does not hide a file.
     $load = {
         param([string] $Folder, [bool] $Custom)
-        foreach ($file in (Get-ChildItem -LiteralPath $Folder -Filter '*.json' | Where-Object { $_.Name -notin 'attack.json', 'catalog.json', 'chains.json', 'facts.json', 'journeys.json', 'layers.json', 'outcomes.json', 'projects.json' })) {
+        foreach ($file in (Get-PostureFolderFile -Path $Folder -Filter '*.json' | Sort-Object -Property Name -Culture ([cultureinfo]::InvariantCulture) | Where-Object { (Test-PostureLoadableFile -File $_) -and $_.Name -notin 'attack.json', 'catalog.json', 'chains.json', 'facts.json', 'journeys.json', 'layers.json', 'outcomes.json', 'projects.json' })) {
             $doc = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 20
             $domain = [string](Get-PostureValue $doc 'domain')
             $list = if ($doc -is [System.Collections.IDictionary]) { @($doc['checks']) } else { @($doc) }
@@ -179,7 +182,7 @@ function Import-PostureCheckCatalog {
     $references = [ordered]@{}
     $referenceFolder = Join-Path $Path 'references'
     if (Test-Path -LiteralPath $referenceFolder -PathType Container) {
-        foreach ($file in (Get-ChildItem -LiteralPath $referenceFolder -Filter '*.json' | Sort-Object Name)) {
+        foreach ($file in (Get-PostureFolderFile -Path $referenceFolder -Filter '*.json' | Where-Object { Test-PostureLoadableFile -File $_ } | Sort-Object -Property Name -Culture ([cultureinfo]::InvariantCulture))) {
             $doc = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable
             $name = [string]$doc['name']
             if (-not $name -or -not ($doc['items'] -is [System.Collections.IDictionary]) -or -not ($doc['checkKeys'] -is [System.Collections.IDictionary])) { throw "references/$($file.Name): needs name, items and checkKeys." }

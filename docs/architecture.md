@@ -97,8 +97,11 @@ decisions; `(verify)` marks what has not been proven live yet.
   `full`. docs/licensing.md has the detail and the honest limits.
 - Issuing is automatic: a Stripe payment link with a Tenant ID field, a webhook to an Azure Function in the Kainor
   tenant, a signature through Key Vault, an email from licensing@kainor.com, a row in the register. Renewals re-issue.
-- Releases carry a signed `integrity.json` (every file's hash). At import the module checks itself and prints the
-  build state, release, development or modified, in every report header. A label, not a lock.
+- Releases carry a signed `integrity.json` (every file's hash). At import, before loading any of its other files, the
+  module checks itself: a release or a development build (no manifest) loads and says which in every report header;
+  a copy that differs from its manifest does not load. The check cannot see an edit to the .psm1 that runs it or to
+  the manifest `TenantKeep.Posture.psd1`, which PowerShell reads first and which names the file to run, and deleting
+  the manifest makes a development build; AllSigned with the Authenticode signature is the enforcement.
 
 ## Storage layout in Automation
 
