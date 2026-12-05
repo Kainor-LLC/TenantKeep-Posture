@@ -13,7 +13,8 @@
   (checks/references/zero-trust-assessment.json, the same for Microsoft's Zero Trust Assessment), Upkeep (a
   report of what has gone stale: Microsoft's licensing list, ATT&CK, module versions, Graph APIs a check waits on, Learn links; run weekly on
   GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
-  Fernquill Engineering, the made-up tenant samples/demo/New-PostureDemoRun.ps1 writes). Package and Publish need Sign or Verify in the same run, or -Unsigned said explicitly; the integrity
+  Fernquill Engineering, the made-up tenant samples/demo/New-PostureDemoRun.ps1 writes), Accuracy (docs/accuracy.md, which
+  automated test proves what for every shipped check, and every gap; tests/Accuracy.Tests.ps1 holds the page to it). Package and Publish need Sign or Verify in the same run, or -Unsigned said explicitly; the integrity
   manifest is required either way. Sign needs a local
   code-signing certificate and is the emergency path; releases are signed by the release workflow through Azure Artifact Signing,
   after which Verify checks that every staged file carries a valid Authenticode signature. Integrity needs the licence signing key (PEM
@@ -31,6 +32,9 @@
   ./build.ps1 -Task Demo
   # out/demo/fernquill (run folder and report) and out/demo/screens/*.png; screenshots need Edge or Chrome
 .EXAMPLE
+  ./build.ps1 -Task Accuracy
+  # docs/accuracy.md, from the catalog, the test fixtures and one evaluation of a made-up tenant; commit it with the change
+.EXAMPLE
   ./build.ps1 -Task Package -CertificatePath ./signing.pfx
   # password from TENANTKEEP_SIGNING_PASSWORD
 .EXAMPLE
@@ -42,7 +46,7 @@
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Build script output is for the console, not the pipeline.')]
 param(
-    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo')]
+    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy')]
     [string[]] $Task = @('Analyze', 'Test'),
 
     [string] $CertificateThumbprint = $env:TENANTKEEP_SIGNING_THUMBPRINT,
@@ -694,6 +698,27 @@ function Invoke-Demo {
     if (Test-Path -LiteralPath $png) { Write-Host '  trend.png' } else { Write-Warning 'No screenshot for trend.' }
 }
 
+function Invoke-Accuracy {
+    # docs/accuracy.md: for every shipped check, which automated test proves what, and every gap. Worked out by
+    # tests/Fixtures/AccuracyCoverage.ps1 from the catalog, the violation fixtures, PropertyContract.Tests.ps1's list
+    # and one evaluation of the made-up tenant EvidenceDegradation.Tests.ps1 uses, by the rules those tests run on.
+    # tests/Accuracy.Tests.ps1 fails when the committed page and this disagree. No tenant is read.
+    Write-Task 'Accuracy'
+    Import-Module $Manifest -Force
+    . (Join-Path $Root 'tests' 'Fixtures' 'AccuracyCoverage.ps1')
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-accuracy-$([guid]::NewGuid().ToString('n'))"
+    try {
+        $page = Get-AccuracyPage -Root $Root -Baseline (Get-AccuracyBaseline -Path $work)
+        $target = Join-Path $Root 'docs' 'accuracy.md'
+        [System.IO.File]::WriteAllText($target, $page.Markdown, [System.Text.UTF8Encoding]::new($false))
+    }
+    finally {
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+        Remove-Module $ModuleName -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Accuracy: $(@($page.Rows).Count) checks -> $target"
+}
+
 function Invoke-Catalog {
     # The public catalog page for the website (docs/conventions.md, Licensing): ids, titles, the narrative and the licence required.
     # No pass logic, no remediation, no framework mappings: those are the product.
@@ -932,7 +957,7 @@ if ($tasks -contains 'Sign'    -and $tasks -notcontains 'Build') { $tasks.Add('B
 if ($tasks -contains 'Sign') { $null = Get-SigningCertificate }
 
 $stage = $null
-foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Catalog', 'Publish')) {
+foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Catalog', 'Publish')) {
     if ($tasks -notcontains $t) { continue }
     switch ($t) {
         'Clean' { Invoke-Clean }
@@ -952,6 +977,7 @@ foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 
         'ZeroTrustData' { Invoke-ZeroTrustData }
         'Upkeep' { Invoke-Upkeep }
         'Demo' { Invoke-Demo }
+        'Accuracy' { Invoke-Accuracy }
         'Publish' { Invoke-Publish -Stage $stage }
     }
 }

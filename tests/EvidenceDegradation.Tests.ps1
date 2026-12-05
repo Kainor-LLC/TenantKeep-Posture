@@ -1,0 +1,420 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# Less evidence never makes a better answer. The evidence contract, held as a property of the whole engine rather than
+# check by check: over a full tenant, taking away any one evidence file, or marking it read in part, only ever takes
+# answers away. It never gives a check an answer it did not have, never turns a fail into a pass or a pass into a
+# fail, and never raises the number of checks judged.
+#
+# The tenant is the demo with its Active Directory half (samples/demo -Hybrid), with the Azure collector's files from
+# the made-up tenant of the Azure collection tests and a profile that runs workloads in Azure, so that the Azure
+# checks are judged too. Global Secure Access is not in the demo: its checks are not applicable for the licence and
+# stay so whatever is removed.
+#
+# 1. The baseline. The tenant is evaluated once, every check, with the recorder of PropertyContract.Tests.ps1 in the
+#    module, so it is known which domain's fact provider read which file.
+# 2. One file gone. Every evidence file in the folder (each name, its JSON and its CSV together) is taken away in
+#    turn and the domains it can move are evaluated again: the domains whose provider read it, and the domains of
+#    the checks that name it in evidence, evidenceOptional or evidenceAnyOf. Every other check keeps the baseline's
+#    answer, because nothing it rests on changed. For each check:
+#      - a pass stays a pass or loses its answer (notEvaluated);
+#      - a fail stays a fail or loses its answer; never a pass, and never not applicable, which would hide it;
+#      - not evaluated stays not evaluated: a missing file creates no verdict;
+#      - not applicable stays so or loses its answer; covered by stays covered by;
+#      - the number of checks judged (pass plus fail) does not rise.
+#    'Which domains a file can move' rests on the recorder seeing every read. A provider that only asks whether a
+#    file is there (Test-Path, a Get-ChildItem by prefix) is not recorded, so a test below takes, for each domain, every
+#    file outside that set away at once and expects the provider's whole answer unchanged.
+# 3. One file read in part. Every file is marked in a made-up journal as written by a step that then failed, and the
+#    same domains are evaluated again, with the domains whose provider names the file in its source (a provider asks
+#    Get-PosturePartialEvidence about files by name). No check that needs the file passes; one that declares
+#    evidencePartial "findingsStand" may fail, and every other one that needs it has no answer. The rules of 2 hold
+#    for every check as well. FailedReads.Tests.ps1 holds the engine's rule on a cached provider answer; here every
+#    provider that can see the journal answers again.
+# 4. The score. The report's score (ConvertTo-PostureReportModel) is a weighted pass rate over the checks judged, so
+#    a failing check that loses its answer leaves the denominator and the score goes up. That is the design: the
+#    report prints how many checks were scored beside the score. What must hold is that the points earned and the
+#    points possible never rise, and that the score, overall or for a domain, rises only when fewer checks were
+#    scored. The score is worked out here with the model's own formula, and a test holds that formula to what the
+#    model returns, on the baseline and on the file whose loss raises the score most.
+#
+# All of the above is shown for a profile that states its licences, as the demo's does. With no licences in the
+# profile, the engine takes them from 01-subscribed-skus, and losing that file can turn a check that was not applicable
+# for the licence into a verdict (CA-026, CA-027, GV-005 and ID-087 on this tenant). 'The subscription list taken
+# away, with a profile that names no licences' pins that case as it stands: such checks may gain a verdict, but no fail turns into a pass and no pass into a fail.
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    # As the gate runs it: build.ps1 sets strict mode and stops on errors, and the suite inherits both.
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-degradation-$([guid]::NewGuid().ToString('n'))"
+    New-Item -ItemType Directory -Path $script:Root | Out-Null
+
+    # The tenant: the demo with Active Directory, the Azure collector's files from the made-up tenant of the Azure
+    # collection tests, and a profile with workloads in Azure. Built by tests/Fixtures/AccuracyCoverage.ps1, which
+    # docs/accuracy.md is generated from, so the page reports on this tenant and no other.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'AccuracyCoverage.ps1')
+    $tenant = New-DegradationTenant -Path $script:Root
+    $script:Ev = $tenant.Evidence
+    $script:ProfilePath = $tenant.ProfilePath
+
+    $script:Data = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; Root = $script:Root; Private = (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'); GetNeed = ${function:Get-EvidenceNeed} } {
+        param($Ev, $ProfilePath, $Root, $Private, $GetNeed)
+        $catalog = Import-PostureCheckCatalog
+        $baseline = Import-PostureBaseline -Baseline 'standard'
+        $orgProfile = Import-PostureProfile -Path $ProfilePath
+        $entitlement = Get-PostureEntitlement -Evidence $Ev
+        Clear-PostureEvidenceCache -Confirm:$false
+        $journal = Join-Path (Get-PostureRunLayout -Folder $Ev).logs 'journal.jsonl'
+        $resetJournalCache = { foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+
+        # The providers, each answering as itself, every time it is asked. The last answer of each is kept, as
+        # canonical text, for the test that the shortcut below misses nothing.
+        $state = @{ domain = ''; answers = @{} }
+        $providers = @{}
+        $domains = @($catalog.checks | ForEach-Object { [string]$_['domain'] } | Sort-Object -Unique)
+        foreach ($d in $domains) {
+            $cmd = Get-Command -Name "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact" -ErrorAction SilentlyContinue
+            if ($cmd) {
+                $providers[$d] = {
+                    param($Evidence, $OrgProfile, $Thresholds)
+                    $state.domain = $d
+                    $r = & $cmd -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds
+                    $state.answers[$d] = ConvertTo-Json -InputObject $r -Depth 30 -Compress
+                    $r
+                }.GetNewClosure()
+            }
+        }
+        $subCatalog = {
+            param([string[]] $Domain)
+            $sub = [ordered]@{}
+            foreach ($k in @($catalog.get_Keys())) { $sub[$k] = $catalog[$k] }
+            $sub['checks'] = @($catalog.checks | Where-Object { [string]$_['domain'] -in $Domain })
+            $sub
+        }
+        $evaluate = { param($Checks) @((Invoke-PostureCheckEvaluation -Catalog $Checks -Baseline $baseline -OrgProfile $orgProfile -Exception @() -Evidence $Ev -Entitlement $entitlement -FactProvider $providers).results) }
+
+        # 1. The baseline, with the recorder: which domain read which file, whole or a row at a time.
+        $reads = @{}
+        $note = { param([string] $Name) if (-not $reads.ContainsKey($Name)) { $reads[$Name] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }; $null = $reads[$Name].Add($state.domain) }.GetNewClosure()
+        $script:PostureReadRecorder = @{
+            file = { param([string] $Name, $Parsed) & $note $Name }.GetNewClosure()
+            row = { param([string] $Name, $Row) & $note $Name }.GetNewClosure()
+            value = { param($Object, [string] $Path, [bool] $AbsentIsAnswer, [bool] $Presence) }
+        }
+        try { $baseRun = Invoke-PostureCheckEvaluation -Catalog $catalog -Baseline $baseline -OrgProfile $orgProfile -Exception @() -Evidence $Ev -Entitlement $entitlement -FactProvider $providers }
+        finally { $script:PostureReadRecorder = $null }
+        $baseAnswers = @{} + $state.answers
+        $base = @{}
+        foreach ($r in @($baseRun.results)) { $base[[string]$r.id] = @{ status = [string]$r.status; domain = [string]$r.domain; severity = [string]$r.severity } }
+
+        # Every evidence name in the folder, and what each check names and needs (the evidence contract's "needs": a
+        # file in evidence that is neither optional nor in an any-of group, or the only member of a group that is there),
+        # by the rule docs/accuracy.md uses (Get-EvidenceNeed).
+        $files = @(Get-ChildItem -LiteralPath $Ev -File | Where-Object { $_.Extension -in '.json', '.csv' } | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
+        $namedBy = @{}; $needs = @{}
+        $need = & $GetNeed -Catalog $catalog -Files $files
+        foreach ($c in $catalog.checks) {
+            $n = $need[[string]$c['id']]
+            foreach ($x in $n.Named) {
+                if (-not $namedBy.ContainsKey($x)) { $namedBy[$x] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }
+                $null = $namedBy[$x].Add([string]$c['domain'])
+            }
+            foreach ($x in $n.Needs) { if (-not $needs.ContainsKey($x)) { $needs[$x] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }; $null = $needs[$x].Add([string]$c['id']) }
+        }
+        $stands = @{}; foreach ($c in $catalog.checks) { $stands[[string]$c['id']] = ([string]$(if ($c.Contains('evidencePartial')) { $c['evidencePartial'] }) -eq 'findingsStand') }
+        # The domains a file can move: those whose provider read it, and those of the checks that name it.
+        $movedBy = {
+            param([string] $File)
+            @(@($(if ($reads.ContainsKey($File)) { $reads[$File] })) + @($(if ($namedBy.ContainsKey($File)) { $namedBy[$File] })) | Where-Object { $_ } | Select-Object -Unique)
+        }
+        # A provider asks Get-PosturePartialEvidence about files by name, so a provider whose source names the file
+        # can move on the journal alone.
+        $source = @{}
+        foreach ($d in @($providers.Keys)) { $source[$d] = [System.IO.File]::ReadAllText((Join-Path $Private "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact.ps1")) }
+
+        $held = Join-Path $Root 'held'
+        New-Item -ItemType Directory -Path $held | Out-Null
+        $takeAway = { param([string[]] $Names) foreach ($n in $Names) { foreach ($x in '.json', '.csv') { $p = Join-Path $Ev "$n$x"; if (Test-Path -LiteralPath $p) { [System.IO.File]::Move($p, (Join-Path $held "$n$x")) } } } }
+        $putBack = { foreach ($f in @(Get-ChildItem -LiteralPath $held -File)) { [System.IO.File]::Move($f.FullName, (Join-Path $Ev $f.Name)) } }
+
+        # 2. One file gone, each in turn.
+        $removed = [System.Collections.Generic.List[object]]::new()
+        foreach ($file in $files) {
+            $moved = @(& $movedBy $file)
+            if ($moved.Count -eq 0) { $removed.Add([pscustomobject]@{ File = $file; Domains = @(); Results = @() }); continue }
+            & $takeAway $file
+            try { $now = & $evaluate (& $subCatalog $moved) }
+            finally { & $putBack }
+            $removed.Add([pscustomobject]@{ File = $file; Domains = $moved; Results = @($now | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; Status = [string]$_.status; Reason = [string]$_.reason } }) })
+        }
+
+        # 3. One file read in part, each in turn.
+        $partial = [System.Collections.Generic.List[object]]::new()
+        foreach ($file in $files) {
+            $moved = @(@(& $movedBy $file) + @($providers.Keys | Where-Object { $source[$_].Contains("'$file'") }) | Select-Object -Unique)
+            if ($moved.Count -eq 0) { $partial.Add([pscustomobject]@{ File = $file; Domains = @(); Results = @() }); continue }
+            $lines = @(
+                @{ kind = 'step'; state = 'started'; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'file'; name = $file; rows = 3; bytes = 100; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'step'; state = 'failed'; collector = 'Made-up'; step = 'Made-up step'; cause = 'permission'; message = 'The settings of 1 of 3 policies could not be read: 403 Forbidden.' }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }
+            Set-Content -LiteralPath $journal -Value $lines
+            & $resetJournalCache
+            try { $now = & $evaluate (& $subCatalog $moved) }
+            finally { Remove-Item -LiteralPath $journal -Force; & $resetJournalCache }
+            $partial.Add([pscustomobject]@{ File = $file; Domains = $moved; Results = @($now | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; Status = [string]$_.status; Reason = [string]$_.reason; OnPart = [string]$_.judgedOnPart } }) })
+        }
+
+        # The shortcut misses nothing: for each domain, every file outside what it read and what its checks name is
+        # taken away at once, and the provider's whole answer is what it was.
+        $unseen = [System.Collections.Generic.List[object]]::new()
+        foreach ($d in @($providers.Keys | Sort-Object)) {
+            $keep = @($files | Where-Object { $d -in @(& $movedBy $_) })
+            $away = @($files | Where-Object { $_ -notin $keep })
+            & $takeAway $away
+            # A provider that throws records nothing: drop the answer an earlier evaluation left, so it reads as changed.
+            $null = $state.answers.Remove($d)
+            try { $null = & $evaluate (& $subCatalog @($d)) }
+            finally { & $putBack }
+            $unseen.Add([pscustomobject]@{ Domain = $d; Away = $away.Count; Same = ($state.answers[$d] -eq $baseAnswers[$d]) })
+        }
+
+        Clear-PostureEvidenceCache -Confirm:$false
+
+        [pscustomobject]@{
+            Base = $base; BaseResults = @($baseRun.results); Files = $files; Needs = $needs; Stands = $stands
+            Removed = $removed.ToArray(); Partial = $partial.ToArray(); Unseen = $unseen.ToArray(); BaseRun = $baseRun
+            CatalogNames = @($namedBy.Keys)
+        }
+    }
+
+    # The report model's score, on a copy of the baseline run whose results are given.
+    $script:ModelScore = {
+        param($Results)
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; BaseRun = $script:Data.BaseRun; Results = @($Results) } {
+            param($Ev, $ProfilePath, $BaseRun, $Results)
+            $entitlement = Get-PostureEntitlement -Evidence $Ev
+            $run = [ordered]@{} + $BaseRun
+            $run.results = @($Results)
+            $run.entitlement = ConvertTo-PostureEntitlementRecord -Entitlement $entitlement
+            $model = ConvertTo-PostureReportModel -Run $run -Catalog (Import-PostureCheckCatalog) -Evidence $Ev -OrgProfile (Import-PostureProfile -Path $ProfilePath) -Brand (Import-PostureBrand) -Exception @() -Entitlement $entitlement
+            Clear-PostureEvidenceCache -Confirm:$false
+            [pscustomobject]@{ Score = $model.score; Domains = @($model.domains | ForEach-Object { [pscustomobject]@{ Key = [string]$_.key; Score = $_.score } }) }
+        }
+    }
+    # The answers a check may move to when evidence is taken away, from the answer it had.
+    $script:Allowed = @{
+        pass = @('pass', 'notEvaluated'); fail = @('fail', 'notEvaluated'); notEvaluated = @('notEvaluated')
+        notApplicable = @('notApplicable', 'notEvaluated'); coveredBy = @('coveredBy'); acceptedRisk = @('acceptedRisk', 'notEvaluated')
+    }
+    $script:Moves = {
+        param($Runs, [string] $How)
+        @(foreach ($run in $Runs) {
+                foreach ($r in $run.Results) {
+                    $was = $script:Data.Base[$r.Id].status
+                    if ($r.Status -notin $script:Allowed[$was]) { "$($r.Id) with $($run.File) $($How): $was became $($r.Status) ($($r.Reason))" }
+                }
+            })
+    }
+    # The whole set of statuses with one file gone: the baseline's, with the domains evaluated again laid over it.
+    $script:StatusesWithout = {
+        param($Run)
+        $s = @{}; foreach ($k in $script:Data.Base.get_Keys()) { $s[$k] = $script:Data.Base[$k].status }
+        foreach ($r in $Run.Results) { $s[$r.Id] = $r.Status }
+        $s
+    }
+    # The report model's score: weighted pass rate over pass, fail and accepted risk (ConvertTo-PostureReportModel),
+    # overall ('') and for each domain, in one pass.
+    $script:Weight = @{ Critical = 4; High = 3; Medium = 2; Low = 1 }
+    $script:Score = {
+        param([hashtable] $Statuses)
+        $sum = @{}
+        foreach ($id in $Statuses.get_Keys()) {
+            if ($Statuses[$id] -notin 'pass', 'fail', 'acceptedRisk') { continue }
+            $b = $script:Data.Base[$id]
+            $w = $script:Weight[$b.severity]; if (-not $w) { $w = 1 }
+            foreach ($k in '', $b.domain) {
+                if (-not $sum.ContainsKey($k)) { $sum[$k] = @{ Earned = 0; Possible = 0; Scored = 0 } }
+                $sum[$k].Scored++; $sum[$k].Possible += $w; if ($Statuses[$id] -ne 'fail') { $sum[$k].Earned += $w }
+            }
+        }
+        $out = @{}
+        foreach ($k in $sum.get_Keys()) { $x = $sum[$k]; $out[$k] = [pscustomobject]@{ Earned = $x.Earned; Possible = $x.Possible; Scored = $x.Scored; Value = $(if ($x.Possible -gt 0) { [Math]::Round(100.0 * $x.Earned / $x.Possible) } else { $null }) } }
+        $out
+    }
+}
+
+AfterAll {
+    if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
+}
+
+Describe 'The tenant the test degrades' {
+    It 'has answers to take away: judged checks in every domain the demo collects, and Azure among them' {
+        $judged = @($script:Data.Base.get_Values() | Where-Object { $_.status -in 'pass', 'fail' })
+        $judged.Count | Should -BeGreaterThan 450
+        @($judged | Where-Object { $_.status -eq 'fail' }).Count | Should -BeGreaterThan 100
+        @($judged | Where-Object { $_.domain -eq 'azure' }).Count | Should -BeGreaterThan 20
+        @($judged | Where-Object { $_.domain -eq 'hybrid' }).Count | Should -BeGreaterThan 20
+    }
+
+    It 'is the tenant docs/accuracy.md reports on: the page''s one evaluation gives every check the answer it has here' {
+        # build.ps1 -Task Accuracy evaluates this tenant once (Get-AccuracyStatus) and marks a check covered here only
+        # when it is judged here. The two must agree, or the page could claim what this test does not show.
+        $status = Get-AccuracyStatus -Evidence $script:Ev -ProfilePath $script:ProfilePath
+        $status.get_Count() | Should -Be $script:Data.Base.get_Count()
+        @($script:Data.Base.get_Keys() | Where-Object { $status[$_] -ne $script:Data.Base[$_].status } | Sort-Object | ForEach-Object { "$_ is $($script:Data.Base[$_].status) here and $($status[$_]) for the page" }) | Should -BeNullOrEmpty
+    }
+
+    It 'takes away every evidence file the catalog names that the tenant has' {
+        $missing = @($script:Data.CatalogNames | Where-Object { $_ -notin $script:Data.Files })
+        # Names the catalog uses that are not evidence files in this tenant are absent already: nothing to take away.
+        @($script:Data.CatalogNames | Where-Object { $_ -in $script:Data.Files }).Count | Should -BeGreaterThan 200
+        @($script:Data.Removed | ForEach-Object { $_.File }) | Should -Be $script:Data.Files
+        $missing.Count | Should -BeLessThan @($script:Data.CatalogNames).Count
+    }
+
+    It 'misses no domain a file can move: every file a provider neither read nor shares a check with, taken away at once, leaves its answer as it was' {
+        @($script:Data.Unseen | Where-Object { -not $_.Same } | ForEach-Object { "$($_.Domain) answered differently with $($_.Away) files it did not read taken away" }) | Should -BeNullOrEmpty
+        @($script:Data.Unseen | Where-Object { $_.Away -gt 0 }).Count | Should -BeGreaterThan 10
+    }
+}
+
+Describe 'One evidence file taken away, each in turn' {
+    It 'evaluates again the checks each file can move' {
+        @($script:Data.Removed | Where-Object { $_.Results.Count -gt 0 }).Count | Should -BeGreaterThan 200
+    }
+
+    It 'never gives a check an answer it did not have, never turns a fail into a pass or a pass into a fail, and hides no fail as not applicable' {
+        & $script:Moves $script:Data.Removed 'gone' | Should -BeNullOrEmpty
+    }
+
+    It 'takes answers away: a check that needs the file and was judged has no answer without it' {
+        $kept = @(foreach ($run in $script:Data.Removed) {
+                if (-not $script:Data.Needs.ContainsKey($run.File)) { continue }
+                foreach ($r in $run.Results) {
+                    if ($script:Data.Needs[$run.File].Contains($r.Id) -and $script:Data.Base[$r.Id].status -in 'pass', 'fail' -and $r.Status -in 'pass', 'fail') { "$($r.Id) kept $($r.Status) with $($run.File) gone" }
+                }
+            })
+        $kept | Should -BeNullOrEmpty
+    }
+
+    It 'never raises the number of checks judged' {
+        $before = @($script:Data.Base.get_Values() | Where-Object { $_.status -in 'pass', 'fail' }).Count
+        @(foreach ($run in $script:Data.Removed) {
+                $s = & $script:StatusesWithout $run
+                $after = @($s.get_Values() | Where-Object { $_ -in 'pass', 'fail' }).Count
+                if ($after -gt $before) { "$($run.File) gone: $after judged, $before before" }
+            }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'One evidence file read in part, each in turn' {
+    It 'passes no check that needs a file read in part, and leaves every one that does not say its findings stand with no answer' {
+        @(foreach ($run in $script:Data.Partial) {
+                if (-not $script:Data.Needs.ContainsKey($run.File)) { continue }
+                foreach ($r in $run.Results) {
+                    if (-not $script:Data.Needs[$run.File].Contains($r.Id)) { continue }
+                    if ($r.Status -eq 'pass') { "$($r.Id) passed with $($run.File) read in part" }
+                    elseif ($r.Status -eq 'fail' -and -not $script:Data.Stands[$r.Id]) { "$($r.Id) failed with $($run.File) read in part, and does not say its findings stand" }
+                    elseif ($r.Status -eq 'fail' -and $r.OnPart -notlike "*Judged on part of the data: $($run.File) was written by the step 'Made-up step'*") { "$($r.Id) failed with $($run.File) read in part and does not say so" }
+                }
+            }) | Should -BeNullOrEmpty
+    }
+
+    It 'had checks of both kinds to judge' {
+        $rows = @(foreach ($run in $script:Data.Partial) { if ($script:Data.Needs.ContainsKey($run.File)) { foreach ($r in $run.Results) { if ($script:Data.Needs[$run.File].Contains($r.Id)) { [pscustomobject]@{ Id = $r.Id; Was = $script:Data.Base[$r.Id].status; Now = $r.Status } } } } })
+        @($rows | Where-Object { $_.Was -eq 'pass' }).Count | Should -BeGreaterThan 200
+        @($rows | Where-Object { $script:Data.Stands[$_.Id] -and $_.Was -eq 'fail' -and $_.Now -eq 'fail' }).Count | Should -BeGreaterThan 0 -Because 'the demo has checks whose findings stand on part of the data'
+    }
+
+    It 'holds every other check to the same rules as a file taken away' {
+        & $script:Moves $script:Data.Partial 'read in part' | Should -BeNullOrEmpty
+    }
+}
+
+# The tenant above has a profile that names its licences, so the engine never takes them from the subscription list.
+# With a profile that names none, it does (Invoke-PostureCheckEvaluation: "Unknown licences gate nothing"), and taking
+# 01-subscribed-skus away then lifts the licence gate: a check that was not applicable for the licence can come back
+# with a verdict (CA-026 and CA-027 fail, GV-005 and ID-087 pass, on this tenant). Whether that should be so is not
+# settled here. This pins what must hold in the meantime: no fail turns into a pass and no pass into a fail.
+Describe 'The subscription list taken away, with a profile that names no licences' {
+    BeforeAll {
+        $tenant = New-DegradationTenant -Path (Join-Path $script:Root 'no-licences')
+        $doc = Get-Content -Raw -LiteralPath $tenant.ProfilePath | ConvertFrom-Json -AsHashtable
+        $doc['licenses'] = @()
+        [System.IO.File]::WriteAllText($tenant.ProfilePath, (ConvertTo-Json -InputObject $doc -Depth 10))
+        $script:NoLicence = @{ With = (Get-AccuracyStatus -Evidence $tenant.Evidence -ProfilePath $tenant.ProfilePath) }
+        $held = Join-Path $script:Root 'no-licences-held'
+        New-Item -ItemType Directory -Path $held | Out-Null
+        $gone = @(foreach ($x in '.json', '.csv') { $p = Join-Path $tenant.Evidence "01-subscribed-skus$x"; if (Test-Path -LiteralPath $p) { [System.IO.File]::Move($p, (Join-Path $held "01-subscribed-skus$x")); $x } })
+        $script:NoLicence.Gone = $gone
+        $script:NoLicence.Without = Get-AccuracyStatus -Evidence $tenant.Evidence -ProfilePath $tenant.ProfilePath
+    }
+
+    It 'takes the path: the file was there, and a check not applicable for the licence comes back with a verdict' {
+        $script:NoLicence.Gone | Should -Contain '.json'
+        @($script:NoLicence.With.get_Keys() | Where-Object { $script:NoLicence.With[$_] -eq 'notApplicable' -and $script:NoLicence.Without[$_] -in 'pass', 'fail' }).Count | Should -BeGreaterThan 0 -Because 'otherwise this test no longer exercises the subscription list as the licence source'
+    }
+
+    It 'turns no fail into a pass and no pass into a fail' {
+        @($script:NoLicence.With.get_Keys() | Sort-Object | ForEach-Object {
+                $was = $script:NoLicence.With[$_]; $now = $script:NoLicence.Without[$_]
+                if (($was -eq 'fail' -and $now -eq 'pass') -or ($was -eq 'pass' -and $now -eq 'fail')) { "$_ was $was and is $now with 01-subscribed-skus gone" }
+            }) | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'The score when evidence is taken away' {
+    BeforeAll {
+        $script:BaseScores = & $script:Score (& $script:StatusesWithout ([pscustomobject]@{ Results = @() }))
+        $script:BaseScore = $script:BaseScores['']
+        $script:Scores = @(foreach ($run in $script:Data.Removed) {
+                $s = & $script:StatusesWithout $run
+                $all = & $script:Score $s
+                [pscustomobject]@{ File = $run.File; Run = $run; Overall = $all['']; ByDomain = $all }
+            })
+    }
+
+    It 'is worked out here as the report model works it out, on the baseline and on the file whose loss raises it most' {
+        $model = & $script:ModelScore $script:Data.BaseResults
+        $model.Score.value | Should -Be $script:BaseScore.Value
+        $model.Score.evaluated | Should -Be $script:BaseScore.Scored
+        $model.Score.earned | Should -Be $script:BaseScore.Earned
+        $model.Score.possible | Should -Be $script:BaseScore.Possible
+        foreach ($d in $model.Domains) { $d.Score | Should -Be $script:BaseScores[$d.Key].Value -Because "the $($d.Key) scorecard" }
+
+        $worst = @($script:Scores | Sort-Object { $_.Overall.Value } -Descending)[0]
+        $worst.Overall.Value | Should -BeGreaterThan $script:BaseScore.Value -Because 'losing a file whose checks fail leaves them out of the score'
+        $byId = @{}; foreach ($r in $worst.Run.Results) { $byId[$r.Id] = $r.Status }
+        $degraded = @(foreach ($r in $script:Data.BaseResults) { $x = [ordered]@{} + $r; if ($byId.ContainsKey([string]$r.id)) { $x.status = $byId[[string]$r.id] }; $x })
+        $model = & $script:ModelScore $degraded
+        $model.Score.value | Should -Be $worst.Overall.Value
+        $model.Score.evaluated | Should -Be $worst.Overall.Scored
+        foreach ($d in $model.Domains) { $d.Score | Should -Be $(if ($worst.ByDomain.ContainsKey($d.Key)) { $worst.ByDomain[$d.Key].Value }) -Because "the $($d.Key) scorecard" }
+    }
+
+    It 'never raises the points earned or the points possible, overall or for a domain' {
+        @(foreach ($x in $script:Scores) {
+                foreach ($k in $x.ByDomain.get_Keys()) {
+                    $was = $script:BaseScores[$k]; $now = $x.ByDomain[$k]; $where = $(if ($k) { "the $k scorecard" } else { 'overall' })
+                    if ($null -eq $was) { "$($x.File) gone: $where has a score it did not have"; continue }
+                    if ($now.Earned -gt $was.Earned) { "$($x.File) gone: $where earned $($now.Earned) points, $($was.Earned) before" }
+                    if ($now.Possible -gt $was.Possible) { "$($x.File) gone: $where had $($now.Possible) points possible, $($was.Possible) before" }
+                }
+            }) | Should -BeNullOrEmpty
+    }
+
+    # The score is over the checks judged, so it goes up when a failing check loses its answer. The report prints the
+    # number of checks scored beside it ("N checks scored"). What must hold is that a higher score always comes with
+    # fewer checks scored, overall and on every domain's scorecard.
+    It 'rises, overall or for a domain, only when fewer checks were scored' {
+        @(foreach ($x in $script:Scores) {
+                foreach ($k in $x.ByDomain.get_Keys()) {
+                    $was = $script:BaseScores[$k]; $now = $x.ByDomain[$k]; $where = $(if ($k) { "the $k score" } else { 'the score' })
+                    if ($null -ne $was -and $null -ne $now.Value -and $null -ne $was.Value -and $now.Value -gt $was.Value -and $now.Scored -ge $was.Scored) { "$($x.File) gone: $where rose from $($was.Value) to $($now.Value) with $($now.Scored) checks scored" }
+                }
+            }) | Should -BeNullOrEmpty
+    }
+}

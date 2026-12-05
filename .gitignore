@@ -42,3 +42,4 @@ docs/*
 !docs/profile.md
 !docs/security-review.md
 !docs/conventions.md
+!docs/accuracy.md

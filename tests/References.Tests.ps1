@@ -18,18 +18,10 @@ BeforeDiscovery {
     $script:ZeroTrustPendingCases = foreach ($id in $zeroTrustPending) {
         @{ Id = $id; Covered = [bool]@($zeroTrust.items | Where-Object { $_.id -eq $id -and $_.checks.Count -gt 0 }); File = (Join-Path $fixtures 'zero-trust-assessment' "$id.json") }
     }
-    $script:ViolationCases = foreach ($reference in @($coverage | Where-Object { $_.name -in 'cisa-scuba', 'maester', 'zero-trust-assessment' })) {
-        foreach ($item in @($reference.items | Where-Object { $_.checks.Count -gt 0 })) {
-            $file = Join-Path $fixtures $reference.name "$($item.id).json"
-            $owed = $reference.name -eq 'cisa-scuba' -or ($reference.name -eq 'zero-trust-assessment' -and $item.id -notin $zeroTrustPending)
-            if ($owed -or (Test-Path -LiteralPath $file)) { @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $file; CheckList = ($item.checks -join ', '); Case = '' } }
-            # A second way to break the same item, where one fixture cannot show every reading: <item id>__<case>.json
-            # (no item id holds two underscores; Maester's hold hyphens).
-            foreach ($more in @(Get-ChildItem -LiteralPath (Join-Path $fixtures $reference.name) -Filter "$($item.id)__*.json" -ErrorAction SilentlyContinue | Sort-Object Name)) {
-                @{ Reference = $reference.name; Id = $item.id; Checks = @($item.checks); File = $more.FullName; CheckList = ($item.checks -join ', '); Case = " ($($more.BaseName.Substring($item.id.Length + 2)))" }
-            }
-        }
-    }
+    # The cases, by the rule docs/accuracy.md counts fixtures with (tests/Fixtures/AccuracyCoverage.ps1).
+    . (Join-Path $PSScriptRoot 'Fixtures' 'AccuracyCoverage.ps1')
+    $owed = { param([string] $Reference, [string] $Id) $Reference -eq 'cisa-scuba' -or ($Reference -eq 'zero-trust-assessment' -and $Id -notin $zeroTrustPending) }.GetNewClosure()
+    $script:ViolationCases = @(Get-ViolationFixtureCase -Coverage @($coverage) -FixtureRoot $fixtures -Owed $owed)
 }
 
 BeforeAll {

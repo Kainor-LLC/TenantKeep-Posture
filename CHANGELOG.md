@@ -59,6 +59,13 @@ landed on main.
   file in a way Windows does not let another process write through, so a step or a file written at that moment
   could go unrecorded and a resume or the evidence readers would not know of it. Both sides now open the journal
   sharing reading and writing. macOS and Linux were not affected. (2026-12-03)
+- `docs/accuracy.md` says, for each of the 566 checks, which automated test proves what: that it fails on a
+  violation fixture and passes on the compliant base, that it has no answer when a file it needs is missing, that it
+  never passes when a property it reads is missing, and what it answers when a file was read in part. It lists every check missing a kind of proof,
+  and says that the score counts judged checks only and is read with the number scored. `build.ps1 -Task Accuracy`
+  writes it from the catalog, the fixtures, PropertyContract's list and one evaluation of the made-up tenant
+  EvidenceDegradation uses, by the rules those tests run on (`tests/Fixtures/AccuracyCoverage.ps1`, which the tests
+  now share), and a test fails when the committed page is out of step. (2026-12-04)
 
 ## 0.4.2-alpha (2026-12-02)
 
