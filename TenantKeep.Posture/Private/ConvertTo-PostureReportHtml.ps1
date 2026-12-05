@@ -794,6 +794,16 @@ function ConvertTo-PostureReportHtml {
         }
         & $w '</tbody></table>'
     }
+    # The organisation's own registration, missing a permission the manifest names: what needs it, and the fix.
+    $gaps = @($(if ($rh -and $rh.Contains('registrationGaps')) { $rh.registrationGaps }))
+    if ($gaps.Count -gt 0) {
+        & $w '<h3>Permissions Your Registration Lacks</h3>'
+        & $w "<p class=`"banner warn`">This run signed in through your own app registration, and its sign-in did not carry $(if ($gaps.Count -eq 1) { 'a permission' } else { "$($gaps.Count) permissions" }) this release of TenantKeep Posture asks for. What reads with $(if ($gaps.Count -eq 1) { 'it' } else { 'them' }) comes back refused or incomplete. Add each to your registration and grant admin consent, or run deploy/setup/New-PostureOwnApp.ps1 again, which does both.</p>"
+        & $w '<table><thead><tr><th>Registration</th><th>API</th><th>Permission</th><th>Needed By</th></tr></thead><tbody>'
+        foreach ($g in $gaps) { & $w "<tr><td>$(& $h $g.registration)</td><td>$(& $h $g.label)</td><td><code>$(& $h $g.scope)</code></td><td>$(& $h $(if ($g.neededBy) { $g.neededBy } else { 'No collection step names it yet' }))</td></tr>" }
+        & $w '</tbody></table>'
+        foreach ($c in @($(if ($rh.Contains('registrationConsent')) { $rh.registrationConsent }))) { & $w "<p>For $(& $h $c.registration): $(& $h $c.step)</p>" }
+    }
     # A profile whose licences the subscriptions contradict: the licence gate reads the profile.
     if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $w "<h3>Profile to Update</h3><p class=`"banner warn`">$(& $h $rh.profileLicences.say)</p>" }
     # Where the collection stopped, from the run's journal: the steps it was in, the domains that did not finish,

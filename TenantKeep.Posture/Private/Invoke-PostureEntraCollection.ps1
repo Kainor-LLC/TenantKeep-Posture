@@ -907,7 +907,12 @@ function Invoke-PostureEntraCollection {
     Invoke-PostureStep -Label 'SharePoint tenant settings (Graph)' -Folder $Folder -Script {
         $context = Get-MgContext
         if ($context -and 'SharePointTenantSettings.Read.All' -notin @($context.Scopes)) {
-            if (-not (Test-PostureAppOnlySignIn -AuthType ([string]$context.AuthType))) { throw 'missing scope SharePointTenantSettings.Read.All: the tenant consented to the TenantKeep app before this permission was added; an admin consents again to add it.' }
+            if (-not (Test-PostureAppOnlySignIn -AuthType ([string]$context.AuthType))) {
+                # Named as the registration the run signed in through: the organisation's own adds the permission to it.
+                $clientId = Get-PostureSessionClientId -App main
+                if (Test-PostureOwnRegistration -App main -ClientId $clientId) { throw "missing scope SharePointTenantSettings.Read.All: your own registration $clientId was granted consent before this permission was added; an admin adds it to the registration and grants admin consent again." }
+                throw 'missing scope SharePointTenantSettings.Read.All: the tenant consented to the TenantKeep app before this permission was added; an admin consents again to add it.'
+            }
             throw 'missing scope SharePointTenantSettings.Read.All: the identity that runs this was granted its roles before this one was added. Run deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture again; a role reaches a running identity within a day.'
         }
         & $saveOne (Invoke-PostureGraphRequest -Uri 'admin/sharepoint/settings' -ApiVersion 'v1.0' -Single) 'spo-tenant-settings-graph'

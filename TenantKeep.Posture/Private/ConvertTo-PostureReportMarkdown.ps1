@@ -403,6 +403,14 @@ function ConvertTo-PostureReportMarkdown {
             & $table @('Domain', 'Step not attempted', 'Why') @(foreach ($x in $rh.notAttemptedAfterFailure) { , @($x.collector, $x.step, $x.reason) })
         }
     }
+    if ($rh -and $rh.Contains('registrationGaps') -and @($rh.registrationGaps).Count -gt 0) {
+        & $line '### Permissions your registration lacks'
+        & $line
+        & $line 'This run signed in through your own app registration, and its sign-in did not carry what this release asks for. Add each permission to your registration and grant admin consent, or run deploy/setup/New-PostureOwnApp.ps1 again, which does both.'
+        & $line
+        & $table @('Registration', 'API', 'Permission', 'Needed by') @($rh.registrationGaps | ForEach-Object { , @($_.registration, $_.label, $_.scope, $(if ($_.neededBy) { $_.neededBy } else { 'No collection step names it yet' })) })
+        foreach ($c in @($(if ($rh.Contains('registrationConsent')) { $rh.registrationConsent }))) { & $line; & $line "For $(& $enc $c.registration): $(& $enc $c.step)" }
+    }
     if ($rh -and $rh.Contains('profileLicences') -and $rh.profileLicences) { & $line '### Profile to update'; & $line; & $line ([string]$rh.profileLicences.say); & $line }
     if ($rh -and $rh.Contains('notFinished') -and (@($rh.notFinished).Count + @($rh.stoppedIn).Count + @($rh.stale).Count + @($rh.cutShort).Count) -gt 0) {
         & $line '### Where the collection stopped'

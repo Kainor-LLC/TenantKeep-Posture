@@ -109,17 +109,25 @@ function Get-PostureToken {
         try { $null = Assert-PostureTokenPermission -AccessToken ([string]$response['access_token']) -App $holderName -ClientId ([string]$holder['clientId']) -ResponseScope ([string]$(if ($response.ContainsKey('scope')) { $response['scope'] })) -Resource $Resource -AllowPermission $allow }
         catch {
             if ($holderName -eq 'main') {
+                $refusal = $_
+                # The session ends first: nothing below may leave it standing.
+                $script:PostureSession = $null
                 # In the thread that renews for the second process, the session is a copy the main window shares
                 # (Start-PostureTokenServer). The copy keeps no refresh token, and says why, so that the main window
                 # ends its own main sign-in too (Sync-PostureTokenServiceRefusal).
                 if ($session.ContainsKey('serviceThread') -and $session['serviceThread']) {
                     Clear-PostureSignInHolder -Session $session -Holder main
-                    $session['refused'] = @{ utc = [datetime]::UtcNow; reason = "a renewed $Resource token was refused. $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
+                    $session['refused'] = @{ utc = [datetime]::UtcNow; reason = "a renewed $Resource token was refused. $((([string]$refusal.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
                 }
                 # In the main window, the thread's copy goes too: the thread lives until the second process ends and
-                # would otherwise redeem the same refresh token again.
-                elseif ($script:PostureTokenServer -and $script:PostureTokenServer['session']) { Clear-PostureSignInHolder -Session $script:PostureTokenServer['session'] -Holder main }
-                $script:PostureSession = $null
+                # would otherwise redeem the same refresh token again. The thread may store a renewed token in the
+                # copy at the same instant, and listing the copy's tokens then throws; that must not replace the
+                # refusal, which is what the caller needs to hear.
+                elseif ($script:PostureTokenServer -and $script:PostureTokenServer['session']) {
+                    try { Clear-PostureSignInHolder -Session $script:PostureTokenServer['session'] -Holder main }
+                    catch { Write-Verbose "The token service's copy of the sign-in was not cleared: $($_.Exception.Message)" }
+                }
+                throw $refusal
             }
             # The other sign-ins stay; this one's refresh token and the tokens it gave go.
             else { Clear-PostureSignInHolder -Session $session -Holder $holderName }

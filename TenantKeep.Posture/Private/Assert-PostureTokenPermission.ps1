@@ -50,9 +50,9 @@ function Get-PostureTokenScope {
         What a token carries, as @{ audience; scopes; roles; jwt; read }: the aud, scp and roles claims of the
         access token, or, only when the token cannot be read as a JWT at all, the scope list the token endpoint
         returned beside it (each entry's last path segment, so
-        https://management.core.windows.net//user_impersonation reads as user_impersonation). jwt says the token was readable. read is false when the token is a readable
-        JWT with no scp claim, or when neither the token nor the list says anything: the list beside a readable
-        token is not what the token carries.
+        https://management.core.windows.net//user_impersonation reads as user_impersonation). jwt says the token
+        was readable. read is false when the token is a readable JWT with no scp claim, or when neither the token
+        nor the list says anything: the list beside a readable token is not what the token carries.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]

@@ -353,10 +353,12 @@ Describe 'TenantKeep.Posture/app-services.json' {
     It 'gives customers links that each name what signing in needs and the APIs chosen, and no Graph read' {
         Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
         InModuleScope TenantKeep.Posture {
-            $id = 'cccccccc-0000-0000-0000-000000000003'
+            # The shipped second app's id: a consent link is made for the app the manifest names and no other (an
+            # organisation's own registration is approved in its own admin center, Get-PostureOwnConsentStep).
+            $id = [string](Get-PostureAppManifest -Name services)['clientId']
             $scopeOf = { param($link) [uri]::UnescapeDataString(([regex]::Match($link, 'scope=([^&]+)')).Groups[1].Value) -split ' ' }
             $link = Get-PostureConsentLink -App services -ClientId $id -TenantId '33333333-3333-3333-3333-333333333333'
-            $link | Should -Match '^https://login\.microsoftonline\.com/33333333-3333-3333-3333-333333333333/v2\.0/adminconsent\?client_id=cccccccc-0000-0000-0000-000000000003&scope='
+            $link | Should -Match ('^https://login\.microsoftonline\.com/33333333-3333-3333-3333-333333333333/v2\.0/adminconsent\?client_id=' + [regex]::Escape($id) + '&scope=')
             $link | Should -Match 'redirect_uri=https%3A%2F%2Ftenantkeep\.app%2Fconsent%2F&state=posture$'
             & $scopeOf $link | Should -Be @('openid', 'profile', 'offline_access', 'https://graph.microsoft.com/User.Read', '48ac35b8-9aa8-4d74-927d-1f4a14a0b239/user_impersonation', 'https://management.core.windows.net//user_impersonation') -Because 'Azure writes its address with the slash, and Power Platform is approved separately'
             & $scopeOf (Get-PostureConsentLink -App services -ClientId $id -Optional) | Should -Be @('openid', 'profile', 'offline_access', 'https://graph.microsoft.com/User.Read', 'https://service.powerapps.com//User') -Because 'the link is enough alone for a customer who wants Power Platform and neither of the others'

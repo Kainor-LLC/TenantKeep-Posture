@@ -511,6 +511,25 @@ function ConvertTo-PostureReportModel {
             }
         }
         else { $null })
+    # The newest attempt's record of each sign-in. Through the organisation's own registration, the run compared its
+    # tokens with what the manifest names (Start-PostureRun, Get-PostureRegistrationGap): each permission missing is
+    # listed in Run Health with what needs it. The shipped apps are not compared and list nothing.
+    $latestSignIn = {
+        param([string] $Key)
+        $entries = @($signInRecords | ForEach-Object { Get-PostureValue $_ $Key } | Where-Object { $_ -is [System.Collections.IDictionary] -and (Get-PostureValue $_ 'clientId') })
+        if ($entries.Count -gt 0) { $entries[-1] }
+    }
+    $ownMainClientId = ''
+    $registrationGaps = [System.Collections.Generic.List[object]]::new()
+    foreach ($signInApp in 'main', 'services') {
+        $entry = & $latestSignIn $signInApp
+        if (-not $entry -or [string](Get-PostureValue $entry 'registration') -ne 'own') { continue }
+        $ownId = [string](Get-PostureValue $entry 'clientId')
+        if ($signInApp -eq 'main') { $ownMainClientId = $ownId }
+        foreach ($gap in @(Get-PostureValue $entry 'missing' | Where-Object { $_ -is [System.Collections.IDictionary] })) {
+            $registrationGaps.Add([ordered]@{ app = $signInApp; registration = "your own registration $ownId"; clientId = $ownId; label = [string](Get-PostureValue $gap 'label'); scope = [string](Get-PostureValue $gap 'scope'); neededBy = [string](Get-PostureValue $gap 'neededBy') })
+        }
+    }
 
     # Run health: every failed step with its cause and what to grant, worst cause first (errors.jsonl, or errors.txt
     # for runs made before it existed).
@@ -522,17 +541,26 @@ function ConvertTo-PostureReportModel {
     # Global Administrator approves the app again: the same one the run printed when collecting started.
     $lacksPermission = { param($f) [string]$f['cause'] -eq 'permission' -and $f.Contains('scopesMissing') -and @($f['scopesMissing'] | Where-Object { $_ }).Count -gt 0 }
     $approveAt = { param($f) (& $lacksPermission $f) -and [string]$f['signIn'] -eq 'app' }
-    $approveLink = [string]$(if ($tenantId -and @($failures | Where-Object { & $approveAt $_ }).Count -gt 0) { try { Get-PostureConsentLink -TenantId ([string]$tenantId) } catch { '' } })
+    # Only the shipped app has a link. Through the organisation's own registration, the advice says how to grant
+    # consent in its own admin center, and no address of TenantKeep's is in the report.
+    $approveLink = [string]$(if ($tenantId -and -not $ownMainClientId -and @($failures | Where-Object { & $approveAt $_ }).Count -gt 0) { try { Get-PostureConsentLink -TenantId ([string]$tenantId) } catch { '' } })
     # The block made to be sent holds none of the names the run knows (the first time a run has a failure to show).
     $supportIndex = $(if ($failures.Count) { try { Get-PostureSupportNameIndex -Evidence $runLayout.evidence -Text @($failures | ForEach-Object { "$($_['message']) $($_['request']) $($_['step'])" }) } catch { Write-Verbose "The run's names were not read for the support blocks: $($_.Exception.Message)"; $null } })
     $fullTierForHealth = ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*')
     $runHealth = [ordered]@{
         failures = @($failures | Sort-Object { $causeOrder[[string]$_['cause']] }, { [string]$_['collector'] }, { [string]$_['step'] } | ForEach-Object {
-                [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
+                [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence -OwnClientId $ownMainClientId -TenantId ([string]$tenantId)); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
                     support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex)
                 }
             })
         byCause  = [ordered]@{}
+        # Each permission the organisation's own registration lacks of what the manifest names, and how to grant
+        # consent on it in the organisation's own admin center (one step per registration).
+        registrationGaps = @($registrationGaps)
+        registrationConsent = @(@($registrationGaps | ForEach-Object { "$($_.app)|$($_.clientId)" } | Select-Object -Unique) | ForEach-Object {
+                $parts = $_ -split '\|', 2
+                [ordered]@{ registration = "your own registration $($parts[1])"; step = (Get-PostureOwnConsentStep -App $parts[0] -ClientId $parts[1] -TenantId ([string]$tenantId)).text }
+            })
         resume   = (Get-PostureResumeCommand -Folder $Evidence)
         diagnostics = "Export-PostureDiagnostics -Run $(ConvertTo-PostureQuotedText -Text ([string](Get-PostureRunLayout -Folder $Evidence).root))"
         # Every request the run sent, counted (logs/calls.json), and anything that was not a read.

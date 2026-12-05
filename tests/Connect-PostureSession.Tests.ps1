@@ -83,7 +83,14 @@ Describe 'Connect-PostureSession in the browser flow' {
                 # A tenant where people may sign in to an app by themselves: both steps answer, with the basics only.
                 return @{ access_token = $script:TestFirstJwt; refresh_token = 'refresh-0'; expires_in = 3600; scope = 'User.Read' }
             }
-            { Connect-PostureSession -ClientId 'aaaaaaaa-0000-0000-0000-000000000001' 6>$null } | Should -Throw '*has not approved what TenantKeep Posture reads yet*v2.0/adminconsent?client_id=aaaaaaaa-0000-0000-0000-000000000001*'
+            # The shipped app, by the id its manifest names: the consent link.
+            $shipped = [string](Get-PostureAppManifest)['clientId']
+            { Connect-PostureSession -ClientId $shipped 6>$null } | Should -Throw "*has not approved what TenantKeep Posture reads yet*v2.0/adminconsent?client_id=$shipped*"
+            # Any other id is the organisation's own registration: the admin center step, and no consent address.
+            $own = $(try { Connect-PostureSession -ClientId 'aaaaaaaa-0000-0000-0000-000000000001' 6>$null; '' } catch { $_.Exception.Message })
+            $own | Should -Match 'has not granted admin consent on your own registration aaaaaaaa-0000-0000-0000-000000000001 yet'
+            $own | Should -Match 'Microsoft Entra admin center'
+            $own | Should -Not -Match 'v2\.0/adminconsent|tenantkeep\.app'
         }
     }
 
@@ -113,7 +120,12 @@ Describe 'Connect-PostureSession in the browser flow' {
     It 'tells an unconsented tenant where the admin consents, with the app id' {
         InModuleScope TenantKeep.Posture {
             Mock Invoke-PostureTokenRequest { throw 'Sign-in failed (invalid_grant): AADSTS65001: The user or administrator has not consented to use the application' }
-            { Connect-PostureSession -ClientId 'aaaaaaaa-0000-0000-0000-000000000001' 6>$null } | Should -Throw '*v2.0/adminconsent?client_id=aaaaaaaa-0000-0000-0000-000000000001&scope=*'
+            $shipped = [string](Get-PostureAppManifest)['clientId']
+            { Connect-PostureSession -ClientId $shipped 6>$null } | Should -Throw "*v2.0/adminconsent?client_id=$shipped&scope=*"
+            $own = $(try { Connect-PostureSession -ClientId 'aaaaaaaa-0000-0000-0000-000000000001' 6>$null; '' } catch { $_.Exception.Message })
+            $own | Should -Match 'has not granted admin consent on your own registration aaaaaaaa-0000-0000-0000-000000000001 yet'
+            $own | Should -Match 'AADSTS65001' -Because 'the service''s own words follow the step'
+            $own | Should -Not -Match 'v2\.0/adminconsent|tenantkeep\.app'
         }
     }
 

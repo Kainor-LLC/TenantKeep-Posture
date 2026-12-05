@@ -285,9 +285,12 @@ function Start-PostureRun {
             $null = $localPlan.Remove('Teams')
         }
     }
+    # The registration each sign-in went through, so every consent link and instruction names the one in use.
+    $mainUsed = [string]$session.clientId
+    $servicesUsed = [string]$(if ($signInRecord['services']) { $signInRecord['services']['clientId'] })
     if ($azureReady) {
         try { Connect-PostureService -Name azure; $main += 'Azure' }
-        catch { $skipped['Azure'] = Get-PostureServicesSkipReason -Collector Azure -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) }
+        catch { $skipped['Azure'] = Get-PostureServicesSkipReason -Collector Azure -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) -ClientId $servicesUsed }
     }
     # Power BI (the main sign-in) and Power Platform (the second) are each optional and approved from a link of
     # their own. The token is asked for now: a tenant that has not approved one is told before the run starts, with
@@ -295,7 +298,16 @@ function Start-PostureRun {
     foreach ($svc in 'PowerBI', 'PowerPlatform') {
         if ($svc -notin $Collector -or $skipped.Contains($svc)) { continue }
         try { $null = Get-PostureToken -Resource $svc.ToLowerInvariant(); $main += $svc }
-        catch { $skipped[$svc] = Get-PosturePowerSkipReason -Collector $svc -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) }
+        catch { $skipped[$svc] = Get-PosturePowerSkipReason -Collector $svc -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) -ClientId $(if ($svc -eq 'PowerPlatform') { $servicesUsed } else { $mainUsed }) }
+    }
+    # Through the organisation's own registration, what its tokens lack of what the manifest names, for Run Health:
+    # a newer release may need a permission the registration was never given. Compared for each API whose token the
+    # run holds now (Graph, and Power BI, Azure and Power Platform when they are read); Teams' token is asked for
+    # later, and a Teams permission missing shows as the Teams read's own reason.
+    foreach ($signInApp in 'main', 'services') {
+        $entry = $signInRecord[$signInApp]
+        if (-not ($entry -and $entry['registration'] -eq 'own')) { continue }
+        $entry['missing'] = @($(try { Get-PostureRegistrationGap -App $signInApp -Token $script:PostureSession['tokens'] } catch { Write-Verbose "The $signInApp registration's permissions were not compared: $($_.Exception.Message)" }) | Where-Object { $_ })
     }
     if ($main.Count -eq 0 -and -not $into) { $main = @('Entra') }
     # Into an existing run, the Conditional Access snapshot is kept when it is whole. One with a file missing (a read
@@ -405,7 +417,7 @@ function Start-PostureRun {
         $local = [System.Collections.Generic.List[string]]::new()
         foreach ($svc in $localPlan) {
             try { Connect-PostureService -Name $svc.ToLowerInvariant(); $local.Add($svc) }
-            catch { $skipped[$svc] = $(if ($svc -eq 'Teams') { Get-PostureServicesSkipReason -Collector Teams -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) } else { "$svc sign-in failed: $($_.Exception.Message)" }) }
+            catch { $skipped[$svc] = $(if ($svc -eq 'Teams') { Get-PostureServicesSkipReason -Collector Teams -Message ([string]$_.Exception.Message) -TenantId ([string]$session.tenantId) -ClientId $servicesUsed } else { "$svc sign-in failed: $($_.Exception.Message)" }) }
         }
         if ($local.Count -gt 0) {
             try { Invoke-PostureCollection -Collector @($local) -SkipCaSnapshot -OutputFolder $folder @profileParam | Out-Null }
@@ -512,7 +524,9 @@ function Start-PostureRun {
         foreach ($group in @($failures | Group-Object { [string]$_['cause'] } | Sort-Object Count -Descending)) {
             $steps = @($group.Group | ForEach-Object { "$($_['collector']) $($_['step'])".Trim() } | Select-Object -Unique)
             Write-Host "  $($steps -join '; ')" -ForegroundColor Yellow
-            foreach ($advice in @($group.Group | ForEach-Object { Get-PostureFailureAdvice -Failure $_ -Folder $runLayout.root } | Select-Object -Unique)) { Write-Host "    $advice" }
+            # Through the organisation's own registration, the advice names it and says how to grant consent there.
+            $ownMain = $(if (Test-PostureOwnRegistration -App main -ClientId $mainUsed) { $mainUsed } else { '' })
+            foreach ($advice in @($group.Group | ForEach-Object { Get-PostureFailureAdvice -Failure $_ -Folder $runLayout.root -OwnClientId $ownMain -TenantId ([string]$session.tenantId) } | Select-Object -Unique)) { Write-Host "    $advice" }
         }
         # Only when collecting again can change something: a licence the tenant does not have, or a read Microsoft
         # does not give this sign-in, says the same the second time.

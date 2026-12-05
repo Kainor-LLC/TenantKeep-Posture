@@ -205,10 +205,11 @@ function Invoke-PostureCollection {
         $notGranted.Add($scope)
     }
     # A person signed in through the TenantKeep app, in a tenant that approved an earlier list of permissions: the
-    # fix is to approve the app again, and this is the one place the run can hand over the link for it.
+    # fix is to approve the app again, and this is the one place the run can hand over the link for it. Through the
+    # organisation's own registration, the link and the words name that registration.
     if ($notGranted.Count -gt 0 -and $script:PostureSession -and -not (Test-PostureAppOnlySignIn -AuthType ([string]$context.AuthType))) {
-        $again = $(try { Get-PostureConsentLink -TenantId ([string]$context.TenantId) } catch { '' })
-        if ($again) { Write-Warning "This tenant approved the TenantKeep app before $(if ($notGranted.Count -eq 1) { 'that permission was' } else { "those $($notGranted.Count) permissions were" }) added. A Global Administrator approves the app again here, and the next run reads the rest: $again" }
+        $again = Get-PostureMissingConsentWarning -TenantId ([string]$context.TenantId) -Count $notGranted.Count
+        if ($again) { Write-Warning $again }
     }
     # Session-bound collectors: skipped with a warning by default, refused when named. The module never connects. Exchange,
     # Purview and Azure must be in the Graph session's tenant: a session left open for another tenant is not used.

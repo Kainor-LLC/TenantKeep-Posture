@@ -646,8 +646,37 @@ tenants, then continue at section 6.
 ### Or one sign-in, through a registration of your own
 
 Register an app in your own tenant with the delegated permissions `app.json` lists, and, for Azure, Teams and Power
-Platform, a second one with those `app-services.json` lists. Record their application (client) ids in the client's
-profile, and every run signs in through them:
+Platform, a second one with those `app-services.json` lists. `deploy/setup/New-PostureOwnApp.ps1` does it: a
+single-tenant public client with those permissions, the loopback redirect and no secret or certificate, admin consent
+granted through Graph when your session can, and the client id recorded in the profile. No TenantKeep website is
+involved: the registration has no web redirect, consent is granted in your own tenant, and nothing the script or a run
+tells you about it points at tenantkeep.app:
+
+```powershell
+Connect-MgGraph -TenantId <tenant id> -Scopes Application.ReadWrite.All, DelegatedPermissionGrant.ReadWrite.All -NoWelcome
+./deploy/setup/New-PostureOwnApp.ps1 -TenantId <tenant id> -ProfilePath ~/tenantkeep/clients/contoso/profile.json
+./deploy/setup/New-PostureOwnApp.ps1 -TenantId <tenant id> -Services -ProfilePath ~/tenantkeep/clients/contoso/profile.json
+Start-PostureRun -Client contoso
+```
+
+When the session cannot grant consent (it lacks DelegatedPermissionGrant.ReadWrite.All), the script prints the two
+ways to finish: run it again after `Connect-MgGraph` with that scope, which it prints, or, as a Global Administrator
+or Privileged Role Administrator, open the Microsoft Entra admin center at Entra ID > App registrations > All
+applications > the registration > API permissions and select Grant admin consent for your organisation (verify the
+menu names).
+
+`-WhatIf` shows the registration it would make and writes nothing. It refuses, before it touches the tenant, a
+permission the module would refuse on a token. Run it again after an upgrade: it finds the registration by its name,
+adds what the new release names, and takes off what it no longer names. Consent already granted for a permission it
+takes off stays in the tenant until it is removed: for one app.json lists as retired, by
+`deploy/setup/Remove-PostureStaleGrant.ps1 -TenantId <tenant id> -ClientId <id>` or on the enterprise application's
+Permissions page; for any other (one added by hand), on that Permissions page only. A permission it could not register
+(the API has no service principal in the tenant, or no permission of that name) is named at the end instead of
+"nothing to do", and a later run adds it. A registration the first version of the script made
+(2026-12-04) carries a web redirect to TenantKeep's consent page; running the script again takes it off and says so.
+
+Registered by hand, record the application (client) ids in the client's profile, and every run signs in through
+them:
 
 ```powershell
 New-PostureProfile -Path ~/tenantkeep/clients/contoso/profile.json -NonInteractive -ClientId <your app id> -ServicesClientId <your second app id>
@@ -661,6 +690,17 @@ in the profile or on the command. The profile is read before the sign-in when `-
 client folder; a run that finds the folder only from the sign-in, and whose profile names another registration, stops
 before it collects anything and says to pass `-Client`. Run Health's appendix (Who Ran It) shows which registration
 each sign-in went through.
+
+A newer release can ask for a permission your registration was never given. A run through your own registration
+compares the token it holds for each API (Graph, and Power BI, Azure and Power Platform when they are read) with what
+the manifest names, and Run Health lists each permission missing under "Permissions Your Registration Lacks", with the
+collection steps that read with it. The fix is to add it to your registration and grant admin consent, or to run
+`New-PostureOwnApp.ps1` again. Teams' token is asked for later in the run, so a Teams permission missing shows as the
+Teams read's own reason instead. Every consent instruction the run gives (the sign-in refused for want of consent, an
+optional Power BI or Power Platform read not approved, Azure or Teams not approved, a read refused for a permission,
+the report's Run Health) names your registration's client id and gives no link: it says where in your Entra admin
+center to grant admin consent, and the command to run `New-PostureOwnApp.ps1` again. Through the shipped apps nothing
+is compared and the links are TenantKeep's, as before.
 
 Every sign-in, through TenantKeep's apps or your own, refuses a token that carries a permission that can write. A
 permission passes when it is a sign-in basic (openid, profile, offline_access, email), when the manifest names it for

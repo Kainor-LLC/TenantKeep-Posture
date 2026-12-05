@@ -139,6 +139,31 @@ landed on main.
   `TenantKeep.Posture.psd1`, which PowerShell reads first and which names the file to run; docs/licensing.md says
   what it does and does not catch.
   (2026-12-04)
+- `deploy/setup/New-PostureOwnApp.ps1` registers the organisation's own app in its own tenant, for a policy that
+  allows no third-party multi-tenant app: a single-tenant public client with the delegated permissions app.json lists
+  (or app-services.json with `-Services`), the loopback redirect and no secret or certificate. It refuses, before it
+  touches the tenant, a permission the module would refuse on a token, using the module's own rule. It grants admin
+  consent through Graph when the session holds DelegatedPermissionGrant.ReadWrite.All, records `clientId` or
+  `servicesClientId` in the profile with `-ProfilePath`, and shows what it would do under `-WhatIf`. Run again, it
+  finds the registration by name, changes nothing when it already matches, adds what a newer manifest names and
+  takes off what it no longer names, saying that consent already granted stays until `Remove-PostureStaleGrant.ps1`
+  is run (for a permission app.json retired) or it is removed on the enterprise application's Permissions page (for
+  any other). It names what it could not register rather than calling consent complete, says under `-WhatIf` that it
+  would record the id rather than that the run signs in through it, and keeps a date-like text in the profile as it
+  was. A run through the organisation's own registration compares its tokens with
+  what the manifest names, and Run Health lists each permission missing with the collection steps that read with it
+  and the fix. Every consent message and skip reason the run gives (Power BI and Power Platform not approved, Azure or
+  Teams not approved, a read refused for a permission, the collection's warning about permissions an earlier
+  approval lacks, the SharePoint tenant settings step refused for a permission added later) names the registration the run signed in through; until now they named the shipped app even when
+  the run used the organisation's own. A token refused in the main window while the token service holds a copy of
+  the session now ends the main sign-in and reports the refusal even when clearing the copy fails. The organisation's
+  own registration involves no TenantKeep website: the script adds no web redirect (a rerun takes off the one to
+  tenantkeep.app/consent/ its first version added, and says so), and where the session cannot grant consent it prints
+  the Microsoft Entra admin center steps and the commands to run it again with DelegatedPermissionGrant.ReadWrite.All.
+  Every message and report section about consent for an organisation's own registration (the sign-in refused for
+  want of consent, the skip reasons, the advice for a refused read, the collection's warning, Run Health) gives those
+  steps instead of a link, and the module makes no consent link for a client id its manifest does not name. The
+  shipped apps' links are unchanged. (2026-12-04)
 - A run can sign in through the organisation's own app registrations: `clientId` and `servicesClientId` in the
   profile (`New-PostureProfile -ClientId -ServicesClientId`), or `-ClientId` and `-ServicesClientId` on
   `Start-PostureRun` and `Resume-PostureRun`, which win over the profile. Until now `Start-PostureRun` always signed

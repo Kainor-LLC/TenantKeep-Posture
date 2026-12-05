@@ -31,11 +31,13 @@ function Test-PostureServicesAccess {
     $name = [string]$manifest['displayName']
     if (-not $ClientId) { $ClientId = [string]$manifest['clientId'] }
     if (-not $ClientId) { return @{ status = 'absent'; reason = "This build carries no app id for $name yet, so the run's sign-in cannot read them." } }
-    $link = Get-PostureConsentLink -App services -ClientId $ClientId -TenantId $TenantId
+    # The organisation's own registration is approved in its own admin center; the shipped app from its link.
+    $approve = $(if (Test-PostureOwnRegistration -App services -ClientId $ClientId) { "This organisation has not granted admin consent on your own registration $ClientId, the app they are read through. $((Get-PostureOwnConsentStep -App services -ClientId $ClientId -TenantId $TenantId).text)" }
+        else { "This organisation has not approved $name, the app they are read through. An administrator approves it once, here: $(Get-PostureConsentLink -App services -ClientId $ClientId -TenantId $TenantId)" })
     try {
         $answer = Invoke-PostureGraphRequest -ApiVersion v1.0 -Uri "servicePrincipals?`$filter=appId eq '$ClientId'&`$select=id,accountEnabled" -Single
         $sp = @($(if ($answer -is [System.Collections.IDictionary] -and $answer.Contains('value')) { $answer['value'] } else { $answer }) | Where-Object { $_ })
-        if ($sp.Count -eq 0) { return @{ status = 'absent'; reason = "This organisation has not approved $name, the app they are read through. An administrator approves it once, here: $link" } }
+        if ($sp.Count -eq 0) { return @{ status = 'absent'; reason = $approve } }
         if ($sp[0]['accountEnabled'] -eq $false) { return @{ status = 'disabled'; reason = "$name is turned off in this organisation (sign-in is disabled on its enterprise application). Turn it on to read them." } }
         return @{ status = 'present'; reason = '' }
     }
@@ -47,13 +49,18 @@ function Get-PostureServicesSkipReason {
     .SYNOPSIS
         Why a run is not collecting Azure or Teams, in words, from what the sign-in service answered when the token
         was asked for. An organisation that approved the second app without that API gets the link for it alone.
+    .PARAMETER ClientId
+        The registration the run's second sign-in went through, so the words name it. Empty, or the shipped app's
+        id: the shipped app, and its link. An organisation's own registration is told how to grant consent in its
+        own admin center, with no link.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [ValidateSet('Azure', 'Teams')] [string] $Collector,
         [Parameter(Mandatory)] [AllowEmptyString()] [string] $Message,
-        [string] $TenantId
+        [string] $TenantId,
+        [AllowEmptyString()] [string] $ClientId
     )
 
     $ErrorActionPreference = 'Stop'
@@ -61,7 +68,11 @@ function Get-PostureServicesSkipReason {
     # AADSTS65001: no consent. AADSTS650057 and AADSTS70011: the permission is not one this app holds in the tenant
     # (verify the last two on a live run; the wording is from Microsoft's error list).
     if ($said -match 'AADSTS65001|AADSTS650057|AADSTS70011|consent') {
-        $link = $(try { Get-PostureConsentLink -App services -TenantId $TenantId -Resource $Collector.ToLowerInvariant() } catch { '' })
+        if (Test-PostureOwnRegistration -App services -ClientId $ClientId) {
+            $resource = (Get-PostureAppManifest -Name services)['byName'][$Collector.ToLowerInvariant()]
+            return "$Collector not read: this organisation has not approved the $Collector read on your own registration $ClientId. The registration needs $($resource['label']) $(@($resource['scopes']) -join ', '), with admin consent. $((Get-PostureOwnConsentStep -App services -ClientId $ClientId -TenantId $TenantId).text) The script adds the permission too."
+        }
+        $link = $(try { Get-PostureConsentLink -App services -TenantId $TenantId -Resource $Collector.ToLowerInvariant() -ClientId $ClientId } catch { '' })
         if ($link) { return "$Collector not read: this organisation has not approved the $Collector read. An administrator approves it once, here: $link" }
     }
     return "$Collector sign-in failed: $said"
@@ -100,11 +111,12 @@ function Connect-PostureServicesSession {
     if (-not $clientId) { throw "This build carries no app id for $name yet. Pass -ClientId for a registration of your own with the permissions app-services.json lists." }
     $account = [string]$session['account']
     $tenantId = [string]$session['tenantId']
-    $link = Get-PostureConsentLink -App services -ClientId $clientId -TenantId $tenantId
+    $approve = $(if (Test-PostureOwnRegistration -App services -ClientId $clientId) { "This organisation has not granted admin consent on your own registration $clientId yet. $((Get-PostureOwnConsentStep -App services -ClientId $clientId -TenantId $tenantId).text)" }
+        else { "This organisation has not approved $name yet. An administrator approves it once, here: $(Get-PostureConsentLink -App services -ClientId $clientId -TenantId $tenantId)" })
     try { $tokens = Invoke-PostureSignIn -ClientId $clientId -Scope 'openid profile offline_access https://graph.microsoft.com/User.Read' -TenantId $tenantId -AppName $name -LoginHint $account -DeviceCode:$DeviceCode -NoBrowser:$NoBrowser -TimeoutSeconds $TimeoutSeconds }
     catch {
         $text = $_.Exception.Message
-        if ($text -match 'AADSTS65001|AADSTS90094|AADSTS90008|consent_required|AADSTS650\d\d|AADSTS700016') { throw "This organisation has not approved $name yet. An administrator approves it once, here: $link ($text)" }
+        if ($text -match 'AADSTS65001|AADSTS90094|AADSTS90008|consent_required|AADSTS650\d\d|AADSTS700016') { throw "$approve ($text)" }
         if ($text -match 'AADSTS50105') { throw "$account is not assigned to $name in this organisation. An administrator assigns the account on its enterprise application. ($text)" }
         if ($text -match 'AADSTS7000112') { throw "$name is turned off in this organisation (sign-in is disabled on its enterprise application). ($text)" }
         if ($text -match 'AADSTS5300\d|AADSTS530032') { throw "A Conditional Access policy blocked the sign-in to $name (app id $clientId). The policy says what it wants; nothing was read. ($text)" }

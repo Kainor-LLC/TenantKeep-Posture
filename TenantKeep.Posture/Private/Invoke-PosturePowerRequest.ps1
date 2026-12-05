@@ -57,21 +57,32 @@ function Get-PosturePowerSkipReason {
         The usual reason is that the tenant has not approved the permission yet. Each is optional and approved
         from a link of its own, which the reason carries: Power BI on the main app, Power Platform on the second
         app (the one Azure and Teams are read through). Anything else is passed on as the service said it.
+    .PARAMETER ClientId
+        The registration the run signed in through for that API (the main sign-in's for Power BI, the second's for
+        Power Platform), so the words name it. Empty, or the shipped app's id: the shipped app, and its link. An
+        organisation's own registration is told how to grant consent in its own admin center, with no link.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [ValidateSet('PowerBI', 'PowerPlatform')] [string] $Collector,
         [Parameter(Mandatory)] [AllowEmptyString()] [string] $Message,
-        [string] $TenantId
+        [string] $TenantId,
+        [AllowEmptyString()] [string] $ClientId
     )
 
     $ErrorActionPreference = 'Stop'
     $label = @{ PowerBI = 'Power BI'; PowerPlatform = 'Power Platform' }[$Collector]
+    $app = $(if ($Collector -eq 'PowerPlatform') { 'services' } else { 'main' })
+    $own = Test-PostureOwnRegistration -App $app -ClientId $ClientId
     # AADSTS65001: no consent. AADSTS650057 and AADSTS70011: the permission is not one this app holds in the tenant
     # (verify the last two on a live run; the wording is from Microsoft's error list).
     if ($Message -match 'AADSTS65001|AADSTS650057|AADSTS70011|consent') {
-        $link = $(try { Get-PostureConsentLink -TenantId $TenantId -Optional -App $(if ($Collector -eq 'PowerPlatform') { 'services' } else { 'main' }) } catch { '' })
+        if ($own) {
+            $names = @((Get-PostureAppManifest -Name $app)['resources'] | Where-Object { $_.Contains('optional') -and $_['optional'] } | ForEach-Object { "$($_['label']) $(@($_['scopes']) -join ', ')" }) -join '; '
+            return "This tenant has not approved the $label read on your own registration $ClientId. It is optional: the registration needs $names, with admin consent. $((Get-PostureOwnConsentStep -App $app -ClientId $ClientId -TenantId $TenantId).text) The script adds the permission too."
+        }
+        $link = $(try { Get-PostureConsentLink -TenantId $TenantId -Optional -App $app -ClientId $ClientId } catch { '' })
         if (-not $link) { return "This tenant has not approved the $label read, and this build carries no app id to approve it with yet." }
         return "This tenant has not approved the $label read. It is optional: an administrator approves it once, here: $link"
     }

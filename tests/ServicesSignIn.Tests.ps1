@@ -110,7 +110,14 @@ Describe 'The second sign-in, for Azure, Teams and Power Platform' {
             Mock Invoke-PostureSignIn { @{ access_token = (& $script:SvcJwt 'admin@contoso.example' '44444444-4444-4444-4444-444444444444'); refresh_token = 'x'; expires_in = 3600 } }
             { Connect-PostureSession -Services -ClientId $script:TestApp } | Should -Throw '*not the run''s tenant*'
             Mock Invoke-PostureSignIn { throw 'Sign-in failed (invalid_grant): AADSTS65001: The user or administrator has not consented to use the application.' }
+            # The shipped second app, by the id its manifest names: the consent link. Any other id is the organisation's own
+            # registration: the admin center step, and no consent address.
+            . $script:UseTestManifests
             { Connect-PostureSession -Services -ClientId $script:TestApp } | Should -Throw '*has not approved TenantKeep Posture for Azure, Teams and Power Platform yet. An administrator approves it once, here: https://login.microsoftonline.com/33333333-3333-3333-3333-333333333333/v2.0/adminconsent?client_id=cccccccc-0000-0000-0000-000000000003*'
+            $own = $(try { Connect-PostureSession -Services -ClientId 'dddddddd-0000-0000-0000-000000000004'; '' } catch { $_.Exception.Message })
+            $own | Should -Match 'has not granted admin consent on your own registration dddddddd-0000-0000-0000-000000000004 yet'
+            $own | Should -Match 'Microsoft Entra admin center'
+            $own | Should -Not -Match 'v2\.0/adminconsent|tenantkeep\.app'
             Mock Invoke-PostureSignIn { throw 'Sign-in failed (access_denied): AADSTS53003: Access has been blocked by Conditional Access policies.' }
             { Connect-PostureSession -Services -ClientId $script:TestApp } | Should -Throw '*Conditional Access policy blocked the sign-in to TenantKeep Posture for Azure, Teams and Power Platform (app id cccccccc-0000-0000-0000-000000000003)*'
             Mock Invoke-PostureSignIn { throw 'Sign-in failed (invalid_client): AADSTS7000112: Application is disabled.' }

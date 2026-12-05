@@ -30,7 +30,8 @@ Describe 'Start-PostureRun' {
             $script:TestManifests.services['clientId'] = 'cccccccc-0000-0000-0000-000000000003'
             Mock Get-PostureAppManifest { $script:TestManifests[$(if ($Name) { $Name } else { 'main' })] }
             Mock Test-PostureServicesAccess { @{ status = 'present'; reason = '' } }
-            Mock Connect-PostureSession { if ($SharePoint) { $script:Calls.Add('signin:sharepoint'); return @{} }; if ($Services) { $script:Calls.Add('signin:services'); return @{} }; $script:Calls.Add('signin'); @{ tenantId = $script:TestTid; tenantName = 'contoso'; tenantDisplayName = 'Contoso Ltd'; account = 'admin@contoso.example'; clientId = 'aaaaaaaa-0000-0000-0000-000000000001'; scopes = @('Policy.Read.All'); expiresUtc = [datetime]::UtcNow.AddHours(1) } }
+            # The sign-in answers as the shipped app does: consent links and skip reasons name the registration in use.
+            Mock Connect-PostureSession { if ($SharePoint) { $script:Calls.Add('signin:sharepoint'); return @{} }; if ($Services) { $script:Calls.Add('signin:services'); return @{} }; $script:Calls.Add('signin'); @{ tenantId = $script:TestTid; tenantName = 'contoso'; tenantDisplayName = 'Contoso Ltd'; account = 'admin@contoso.example'; clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; scopes = @('Policy.Read.All'); expiresUtc = [datetime]::UtcNow.AddHours(1) } }
             Mock Assert-PostureGraphScope { @{ TenantId = $script:TestTid; Account = 'admin@contoso.example'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'Group.Read.All', 'ThreatHunting.Read.All') } }
             Mock Connect-PostureService { $script:Calls.Add("connect:$Name") }
             # The size of the tenant, asked before collecting: a large one, so the preview has something to say.
@@ -483,6 +484,58 @@ Describe 'Start-PostureRun' {
                 $plan['runAs']['signIn']['main']['clientId'] | Should -Be '22222222-aaaa-bbbb-cccc-000000000001'
                 @($plan['runAs']['signIn']['namedPermissions']) | Should -Be @('Mail.Send') -Because 'a run that named a permission that can write says so'
                 $plan['runAs']['signIn'].Contains('allowedPermissions') | Should -BeFalse -Because 'what was named is not recorded as what a token carried'
+            }
+        }
+
+        It 'records each permission the manifest names that its own registration''s token lacks, and nothing for the shipped app' {
+            InModuleScope TenantKeep.Posture {
+                $b64 = { param($o) [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Compress))).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+                $jwt = { param($claims) "$(& $b64 @{ alg = 'none' }).$(& $b64 $claims).sig" }
+                $graph = @((Get-PostureAppManifest)['byName']['graph']['scopes'] | Where-Object { $_ -notin 'openid', 'profile', 'offline_access' -and $_ -ne 'AuditLog.Read.All' })
+                $saved = $script:PostureSession
+                $script:PostureSession = @{ tokens = @{ graph = @{ accessToken = (& $jwt @{ aud = 'https://graph.microsoft.com'; scp = ($graph -join ' ') }); expiresUtc = [datetime]::UtcNow.AddHours(1) } } }
+                try {
+                    $script:Calls.Clear()
+                    Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = $script:TestTid; clientId = '11111111-aaaa-bbbb-cccc-000000000001' } | ConvertTo-Json)
+                    $script:NextStamp = '20261204-0915'
+                    $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                    $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+                    $missing = @($plan['runAs']['signIn']['main']['missing'])
+                    $missing.Count | Should -Be 1
+                    $missing[0]['scope'] | Should -Be 'AuditLog.Read.All'
+                    $missing[0]['label'] | Should -Be 'Microsoft Graph'
+                    $missing[0]['neededBy'] | Should -Match 'Entra: '
+
+                    # The shipped app, with the same token: no comparison.
+                    Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = $script:TestTid } | ConvertTo-Json)
+                    $script:NextStamp = '20261204-0916'
+                    $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                    $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+                    $plan['runAs']['signIn']['main'].Contains('missing') | Should -BeFalse
+                }
+                finally { $script:PostureSession = $saved }
+            }
+        }
+
+        It 'gives Power BI, Power Platform and Azure the Entra admin center step for its own registrations, with no TenantKeep website' {
+            InModuleScope TenantKeep.Posture {
+                $script:Calls.Clear()
+                Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = $script:TestTid; clientId = '11111111-aaaa-bbbb-cccc-000000000001'; servicesClientId = '11111111-aaaa-bbbb-cccc-000000000002' } | ConvertTo-Json)
+                Mock Get-PostureToken { throw 'invalid_grant: AADSTS65001: The user or administrator has not consented to use the application.' } -ParameterFilter { $Resource -in 'powerbi', 'powerplatform' }
+                Mock Connect-PostureService { throw 'AADSTS65001: The user or administrator has not consented to use the application.' } -ParameterFilter { $Name -eq 'azure' }
+                try {
+                    $script:NextStamp = '20261204-0917'
+                    $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra, Azure, PowerBI, PowerPlatform -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                    $result.Skipped['PowerBI'] | Should -Match 'All applications > 11111111-aaaa-bbbb-cccc-000000000001 > API permissions'
+                    $result.Skipped['PowerPlatform'] | Should -Match 'All applications > 11111111-aaaa-bbbb-cccc-000000000002 > API permissions'
+                    $result.Skipped['Azure'] | Should -Match 'All applications > 11111111-aaaa-bbbb-cccc-000000000002 > API permissions'
+                    foreach ($name in 'PowerBI', 'PowerPlatform', 'Azure') {
+                        $result.Skipped[$name] | Should -Not -Match 'e5b148e7-9689-40b2-9b09-9d0bef133049|cccccccc-0000-0000-0000-000000000003' -Because "$name was signed in through the organisation's own registration"
+                        $result.Skipped[$name] | Should -Not -Match 'tenantkeep\.app|v2\.0/adminconsent' -Because 'an organisation''s own registration involves no TenantKeep website'
+                        $result.Skipped[$name] | Should -Match "New-PostureOwnApp\.ps1 -TenantId $([regex]::Escape($script:TestTid))"
+                    }
+                }
+                finally { Mock Get-PostureToken { 'tok' }; Mock Connect-PostureService { $script:Calls.Add("connect:$Name") } }
             }
         }
 

@@ -103,7 +103,10 @@ function Connect-PostureSession {
     # fetched with the refresh token, a request that cannot show a prompt.
     $scope = 'openid profile offline_access https://graph.microsoft.com/User.Read'
     $appName = [string]$manifest['displayName']
-    $consentLink = Get-PostureConsentLink -ClientId $clientId -TenantId $TenantId -Manifest $manifest
+    # What to do when the tenant has not approved the reads: the shipped app's link, or, for the organisation's own
+    # registration, consent in its own admin center (no TenantKeep website in its path).
+    $approve = $(if (Test-PostureOwnRegistration -App main -ClientId $clientId) { "This tenant has not granted admin consent on your own registration $clientId yet. $((Get-PostureOwnConsentStep -App main -ClientId $clientId -TenantId $TenantId).text) Then run the command again." }
+        else { "This tenant has not approved what TenantKeep Posture reads yet. An admin approves it once, here: $(Get-PostureConsentLink -ClientId $clientId -TenantId $TenantId -Manifest $manifest)  Then run the command again." })
 
     $signIn = @{ ClientId = $clientId; Scope = $scope; TenantId = $TenantId; AppName = $appName; DeviceCode = $DeviceCode; NoBrowser = $NoBrowser; TimeoutSeconds = $TimeoutSeconds }
     try {
@@ -117,7 +120,7 @@ function Connect-PostureSession {
     catch {
         $text = $_.Exception.Message
         if ($text -match 'AADSTS65001|consent_required|AADSTS650') {
-            throw "This tenant has not approved what TenantKeep Posture reads yet. An admin approves it once, here: $consentLink  Then run the command again. ($text)"
+            throw "$approve ($text)"
         }
         if ($text -match 'AADSTS5300\d|AADSTS530032') {
             throw "A Conditional Access policy in this tenant blocked this sign-in to $appName (app id $clientId). The policy says what it wants: a compliant device, an approved app, or an exclusion for the admin running the report. Nothing was read. ($text)"
@@ -132,7 +135,7 @@ function Connect-PostureSession {
     # A tenant where a person could sign in but no administrator has approved the reads: the token then carries the
     # sign-in basics and nothing a report can be built from.
     $granted = @(([string]$(if ($claims.ContainsKey('scp')) { $claims['scp'] })) -split ' ' | Where-Object { $_ })
-    if ('Directory.Read.All' -notin $granted) { throw "This tenant has not approved what TenantKeep Posture reads yet. An admin approves it once, here: $consentLink  Then run the command again." }
+    if ('Directory.Read.All' -notin $granted) { throw $approve }
     # A token that can write is refused before anything is read with it, and no session from this process is kept:
     # an earlier one would otherwise still hold a refresh token.
     try {

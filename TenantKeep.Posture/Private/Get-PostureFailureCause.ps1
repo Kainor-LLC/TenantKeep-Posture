@@ -50,6 +50,42 @@ function Resolve-PostureStepRequirement {
     }
 }
 
+function Get-PostureScopeConsumer {
+    <#
+    .SYNOPSIS
+        What reads with a permission, in words, from requirements.json: the steps that name it, by collector
+        ("Entra: Risky users, Risk detections"), then any collector that names it for all its steps. For an API whose
+        permission no step names (Power BI, Azure, Teams, Power Platform), the collector that reads that API. Empty
+        when nothing names it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $Scope,
+        [string] $Resource
+    )
+
+    $map = Get-PostureRequirementMap
+    $byCollector = [ordered]@{}
+    foreach ($step in @($map['steps'])) {
+        if (-not ($step.Contains('scopes') -and @($step['scopes']) -contains $Scope)) { continue }
+        # The step's label pattern as words: ^(Risky users|Risk detections)$ reads "Risky users, Risk detections".
+        $label = ([string]$step['match']) -replace '^\^', '' -replace '\$$', '' -replace '\([^()|]*\)\?', '' -replace '^\((.*)\)$', '$1' -replace '\|', ', ' -replace '\\(.)', '$1'
+        $label = $label.Trim()
+        $collector = [string]$step['collector']
+        if (-not $byCollector.Contains($collector)) { $byCollector[$collector] = [System.Collections.Generic.List[string]]::new() }
+        if (-not $byCollector[$collector].Contains($label)) { $byCollector[$collector].Add($label) }
+    }
+    $parts = @(foreach ($c in @($byCollector.Keys)) { "${c}: $($byCollector[$c] -join ', ')" })
+    $whole = @(foreach ($c in @($map['collectors'].Keys)) { $entry = $map['collectors'][$c]; if ($entry.Contains('scopes') -and @($entry['scopes']) -contains $Scope) { "the $c collector" } })
+    $all = @($parts) + @($whole)
+    if ($all.Count -eq 0 -and $Resource) {
+        $collector = @{ powerbi = 'PowerBI'; azure = 'Azure'; teams = 'Teams'; powerplatform = 'PowerPlatform' }[$Resource]
+        if ($collector) { $all = @("the $collector collector") }
+    }
+    return ($all -join '; ')
+}
+
 function Get-PostureFailureCause {
     <#
     .SYNOPSIS
@@ -236,12 +272,21 @@ function Get-PostureFailureAdvice {
     .DESCRIPTION
         Where it says to collect again, the command names the run: -Folder is the run's folder, or its evidence
         folder. Without it the command says {run}, for Resolve-PostureResumeCommand to fill in.
+    .PARAMETER OwnClientId
+        The organisation's own registration the run's main sign-in went through, when it did: the advice for a
+        permission the sign-in lacks then names that registration and says how to add the permission to it and
+        grant consent in the organisation's own Entra admin center (Get-PostureOwnConsentStep), in place of
+        approving the TenantKeep app again. No TenantKeep website is named.
+    .PARAMETER TenantId
+        The run's tenant, for the command in that advice.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [System.Collections.IDictionary] $Failure,
-        [AllowEmptyString()] [AllowNull()] [string] $Folder
+        [AllowEmptyString()] [AllowNull()] [string] $Folder,
+        [AllowEmptyString()] [string] $OwnClientId,
+        [AllowEmptyString()] [string] $TenantId
     )
 
     $roles = @($Failure['roles'] | Where-Object { $_ })
@@ -308,11 +353,14 @@ function Get-PostureFailureAdvice {
                 switch ($kind) {
                     'application' { return "The identity the run signs in as has not been granted $what, $refused Grant $it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and $next.$after" }
                     'graph' { return "The Graph session does not carry $what, $refused Connect again with $it in -Scopes, then collect this step again.$after" }
-                    default { return "The tenant's approval of the TenantKeep app does not include $what, $refused A Global Administrator approves the app again, from the link the run prints when collecting starts, then $again collects this step.$after" }
+                    default {
+                        if ($OwnClientId) { return "Your own registration $OwnClientId does not include $what, $refused Add $it to the registration with admin consent, then $again collects this step. $((Get-PostureOwnConsentStep -App main -ClientId $OwnClientId -TenantId $TenantId).text) The script adds the permission too.$after" }
+                        return "The tenant's approval of the TenantKeep app does not include $what, $refused A Global Administrator approves the app again, from the link the run prints when collecting starts, then $again collects this step.$after"
+                    }
                 }
             }
             $t = $role
-            if ($scopes.Count) { $t += " The TenantKeep app needs the delegated permission $($scopes -join ', ') too, which the tenant's consent grants." }
+            if ($scopes.Count) { $t += $(if ($OwnClientId) { " Your own registration $OwnClientId needs the delegated permission $($scopes -join ', ') too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center." } else { " The TenantKeep app needs the delegated permission $($scopes -join ', ') too, which the tenant's consent grants." }) }
             if ($licence) { $t += " It also needs $licence." }
             return $t
         }

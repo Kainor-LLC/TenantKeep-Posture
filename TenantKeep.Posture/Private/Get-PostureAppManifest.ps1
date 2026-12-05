@@ -73,3 +73,83 @@ function Get-PostureRegistrationRecord {
     $shipped = [string]$manifest['clientId'] -and [string]::Equals([string]$manifest['clientId'], $ClientId, [System.StringComparison]::OrdinalIgnoreCase)
     return [ordered]@{ clientId = $ClientId; registration = $(if ($shipped) { 'shipped' } else { 'own' }); name = $(if ($shipped) { [string]$manifest['displayName'] } else { $null }) }
 }
+
+function Get-PostureRegistrationGap {
+    <#
+    .SYNOPSIS
+        What a sign-in through the organisation's own registration lacks: each permission the governing manifest
+        names for an API that the token the run holds for that API does not carry, with the steps that read with it.
+    .DESCRIPTION
+        For a run that signs in through a registration of the organisation's own (profile clientId or
+        servicesClientId, or -ClientId and -ServicesClientId), which a newer release can outgrow: a permission the
+        manifest names that the registration was never given comes back as a refused read, and this says which
+        permission it is before then. The shipped apps are approved from the manifest itself and are not compared.
+        Only the APIs whose token is in -Token are compared, and only a token whose permissions can be read
+        (Get-PostureTokenScope): a token the run did not get, or cannot read, is not known to lack anything, so it
+        names nothing. What signing in needs (the basics, and on the second app the resource marked signIn) is left
+        out: the sign-in already worked.
+    .PARAMETER App
+        main (app.json) or services (app-services.json).
+    .PARAMETER Token
+        The run's tokens by resource name, as the session holds them: @{ graph = @{ accessToken; scope } }.
+    .OUTPUTS
+        One entry per missing permission: @{ app; resource; label; scope; neededBy }.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)] [ValidateSet('main', 'services')] [string] $App,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [System.Collections.IDictionary] $Token
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $basics = 'openid', 'profile', 'offline_access', 'email'
+    $manifest = Get-PostureAppManifest -Name $App
+    foreach ($resource in @($manifest['resources'])) {
+        $name = [string]$resource['name']
+        if ($resource.Contains('signIn') -and $resource['signIn']) { continue }
+        if (-not $Token.Contains($name) -or -not ($Token[$name] -is [System.Collections.IDictionary])) { continue }
+        $held = $Token[$name]
+        $seen = Get-PostureTokenScope -AccessToken ([string]$(if ($held.Contains('accessToken')) { $held['accessToken'] })) -ResponseScope ([string]$(if ($held.Contains('scope')) { $held['scope'] }))
+        if (-not $seen.read) { continue }
+        foreach ($scope in @($resource['scopes'] | ForEach-Object { [string]$_ } | Where-Object { $_ -and $_ -notin $basics })) {
+            # -contains compares without regard to case, as Microsoft treats permission names.
+            if ($seen.scopes -contains $scope) { continue }
+            [ordered]@{ app = $App; resource = $name; label = [string]$resource['label']; scope = $scope; neededBy = (Get-PostureScopeConsumer -Scope $scope -Resource $name) }
+        }
+    }
+}
+
+function Test-PostureOwnRegistration {
+    <#
+    .SYNOPSIS
+        Whether a client id is a registration of the organisation's own rather than the shipped app the manifest
+        names. False for an empty id: a caller that does not know the registration speaks of the shipped one.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)] [ValidateSet('main', 'services')] [string] $App,
+        [AllowEmptyString()] [string] $ClientId
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $record = Get-PostureRegistrationRecord -App $App -ClientId $ClientId
+    return [bool]($record -and $record['registration'] -eq 'own')
+}
+
+function Get-PostureSessionClientId {
+    <#
+    .SYNOPSIS
+        The client id the open session signed in through: the main sign-in's, or the second sign-in's with -App
+        services. Empty when there is no such sign-in, which callers read as the shipped app.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([ValidateSet('main', 'services')] [string] $App = 'main')
+
+    $session = $script:PostureSession
+    if (-not ($session -is [System.Collections.IDictionary])) { return '' }
+    $holder = $(if ($App -eq 'main') { $session } elseif ($session.Contains('services') -and $session['services'] -is [System.Collections.IDictionary]) { $session['services'] } else { $null })
+    return [string]$(if ($holder -and $holder.Contains('clientId')) { $holder['clientId'] })
+}

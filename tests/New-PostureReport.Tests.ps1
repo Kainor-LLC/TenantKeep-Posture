@@ -461,6 +461,70 @@ Describe 'Which app registration the run signed in through, in the report' {
         $html | Should -Not -Match 'allowed with -AllowPermission' -Because 'a name given is not a permission a token was found to carry'
     }
 
+    It 'lists in Run Health each permission its own registration lacks, with what needs it and the fix' {
+        $own = '11111111-aaaa-bbbb-cccc-000000000001'
+        $missing = @(@{ app = 'main'; resource = 'graph'; label = 'Microsoft Graph'; scope = 'IdentityRiskyUser.Read.All'; neededBy = 'Entra: Risky users, Risk detections' })
+        $signIn = @{ main = @{ clientId = $own; registration = 'own'; missing = $missing }; services = $null; namedPermissions = @() }
+        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = $signIn }
+        $r = New-PostureReport -Evidence (Join-Path $script:SignInRun 'evidence') -OutputPath (Join-Path $script:Root "signin-out-$([guid]::NewGuid().ToString('n'))") -PassThru
+        $html = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' })
+        $md = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.md' })
+        $html | Should -Match '<h3>Permissions Your Registration Lacks</h3>'
+        $html | Should -Match "<tr><td>your own registration $own</td><td>Microsoft Graph</td><td><code>IdentityRiskyUser\.Read\.All</code></td><td>Entra: Risky users, Risk detections</td></tr>"
+        $html | Should -Match 'grant admin consent, or run deploy/setup/New-PostureOwnApp\.ps1 again'
+        $html | Should -Match 'Microsoft Entra admin center'
+        $html | Should -Not -Match 'v2\.0/adminconsent'
+        $md | Should -Match 'Microsoft Entra admin center'
+        $md | Should -Match '### Permissions your registration lacks'
+        $md | Should -Match 'IdentityRiskyUser\.Read\.All'
+    }
+
+    It 'shows no such list for the shipped app' {
+        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @(); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = $null; namedPermissions = @() } }
+        $html = & $script:SignInHtml
+        $html | Should -Not -Match 'Permissions Your Registration Lacks'
+    }
+
+    It 'gives a refused read the Entra admin center step for its own registration, and nothing in the report points at a TenantKeep website for consent' {
+        $own = '11111111-aaaa-bbbb-cccc-000000000001'
+        $missing = @(@{ app = 'main'; resource = 'graph'; label = 'Microsoft Graph'; scope = 'IdentityRiskyUser.Read.All'; neededBy = 'Entra: Risky users, Risk detections' })
+        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @(); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = @{ main = @{ clientId = $own; registration = 'own'; missing = $missing }; services = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000002'; registration = 'own'; missing = @() }; namedPermissions = @() } }
+        $errors = Join-Path $script:SignInRun 'errors' 'errors.jsonl'
+        @(
+            (@{ collector = 'Entra'; step = 'Risky users'; message = 'Forbidden'; roles = @('Security Reader'); scopes = @('IdentityRiskyUser.Read.All'); signIn = 'app'; scopesMissing = @('IdentityRiskyUser.Read.All') } | ConvertTo-Json -Compress)
+            (@{ collector = 'Entra'; step = 'Users'; message = 'Forbidden'; roles = @('Global Reader'); scopes = @('User.Read.All'); signIn = 'app' } | ConvertTo-Json -Compress)
+        ) | Set-Content -LiteralPath $errors
+        try {
+            $r = New-PostureReport -Evidence (Join-Path $script:SignInRun 'evidence') -OutputPath (Join-Path $script:Root "signin-out-$([guid]::NewGuid().ToString('n'))") -PassThru
+            $html = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' })
+            $md = Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.md' })
+            $html | Should -Match "Your own registration $own does not include the permission IdentityRiskyUser\.Read\.All"
+            $html | Should -Match ([regex]::Escape("App registrations &gt; All applications &gt; $own &gt; API permissions &gt; Grant admin consent for"))
+            $html | Should -Match 'New-PostureOwnApp\.ps1 -TenantId &lt;tenant id&gt;' -Because 'the fixture''s tenant is not an id, and the script takes nothing else'
+            $html | Should -Not -Match 'v2\.0/adminconsent' -Because 'an organisation''s own registration is granted in its own admin center, never through a consent address'
+            $html | Should -Not -Match 'Approve the (app|registration) again'
+            $md | Should -Not -Match 'v2\.0/adminconsent'
+            $md | Should -Not -Match 'approves (the TenantKeep app|your own registration) again here'
+            # The whole report, both forms: the only TenantKeep addresses it may hold are the licence's (trial and
+            # pricing), which have nothing to do with consent.
+            ($html -replace 'https://tenantkeep\.app/(trial/\?tenant=[^"]*|#pricing)', '') | Should -Not -Match 'tenantkeep\.app'
+            ($md -replace 'https://tenantkeep\.app/(trial/\?tenant=\S*|#pricing)', '') | Should -Not -Match 'tenantkeep\.app'
+        }
+        finally { Remove-Item -LiteralPath $errors -Force }
+    }
+
+    It 'keeps the shipped app''s link to approve it again' {
+        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @(); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = $null; namedPermissions = @() } }
+        $errors = Join-Path $script:SignInRun 'errors' 'errors.jsonl'
+        (@{ collector = 'Entra'; step = 'Risky users'; message = 'Forbidden'; roles = @('Security Reader'); scopes = @('IdentityRiskyUser.Read.All'); signIn = 'app'; scopesMissing = @('IdentityRiskyUser.Read.All') } | ConvertTo-Json -Compress) | Set-Content -LiteralPath $errors
+        try {
+            $html = & $script:SignInHtml
+            $html | Should -Match 'adminconsent\?client_id=e5b148e7-9689-40b2-9b09-9d0bef133049&amp;'
+            $html | Should -Match 'redirect_uri=https%3A%2F%2Ftenantkeep\.app%2Fconsent%2F&amp;state=posture" target="_blank" rel="noopener">Approve the app again</a>'
+        }
+        finally { Remove-Item -LiteralPath $errors -Force }
+    }
+
     It 'says nothing of a sign-in a run from before this record did not write down' {
         & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @(); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @() }
         $html = & $script:SignInHtml
