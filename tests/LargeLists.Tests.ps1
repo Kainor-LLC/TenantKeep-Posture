@@ -137,13 +137,16 @@ BeforeAll {
     }
 
     # The variables an expression takes its value from, through the file's assignments: how a name given to a
-    # function or a script block as a parameter is followed to the file it reads.
+    # function or a script block as a parameter is followed to the file it reads. PowerShell's own $null, $true,
+    # $false and $_ ($PSItem) are no variables of the file: '$null = ...' discards a value and is read nowhere, so
+    # following $null would tie a read to every such statement in the file.
+    $script:AutomaticVariables = @('null', 'true', 'false', '_', 'PSItem')
     function Get-NameSource {
         param($Node, [hashtable] $Assigned, [System.Collections.Generic.HashSet[string]] $Seen)
         if ($null -eq $Node) { return }
         foreach ($var in @($Node.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true))) {
             $k = Get-VariableKey $var
-            if (-not $Seen.Add($k)) { continue }
+            if ($k -in $script:AutomaticVariables -or -not $Seen.Add($k)) { continue }
             $k
             if ($Assigned.ContainsKey($k)) { foreach ($r in $Assigned[$k]) { Get-NameSource $r $Assigned $Seen } }
         }
@@ -304,6 +307,33 @@ Describe 'Large lists are never loaded whole' {
         & $scan 'Read-PostureEvidenceJsonRow -Folder $Evidence -Name ''10-service-principals'' -OnRow { }' | Should -BeNullOrEmpty
         & $scan 'Import-Csv -LiteralPath (Join-Path $Folder ''06-users.csv'') | & { process { $_ } }' | Should -BeNullOrEmpty
         & $scan 'Get-Content -LiteralPath (Join-Path $Folder ''06-users.csv'') | ForEach-Object { $_ }' | Should -BeNullOrEmpty
+    }
+
+    It 'follows a name through the file''s assignments, and never through $null, $true, $false or $_' {
+        # $null = ... is no assignment of a value anyone reads again, so a $null in the path of a read does not tie
+        # the read to every $null = ... statement in the file, and $true, $false and $_ are no variables of the file.
+        $text = @'
+function Get-NotAReader {
+    param([string] $Name, [string] $Folder)
+    $null = Get-PostureAppManifest -Name $Name
+    $true = $Name; $false = $Name; $_ = $Name; $PSItem = $Name
+    $text = Get-Content -Raw -LiteralPath $(if ($Folder) { Join-Path $Folder 'small.json' } elseif ($true -or $false) { $_ } else { $null })
+}
+function Get-AReader {
+    param([string] $Name, [string] $Folder)
+    $null = Get-PostureAppManifest -Name 'app'
+    $path = Join-Path $Folder "$Name.json"
+    $text = Get-Content -Raw -LiteralPath $(if ($Folder) { $path } else { $null })
+}
+'@
+        $parsed = Get-ParsedFile -Path '' -Text $text
+        $parsed.Errors | Should -BeNullOrEmpty
+        @(Find-NamedReader @($parsed) $script:BaseLoaders) | Should -Be @('Get-AReader') -Because 'the first reads no file its -Name names; the second does, with a $null beside it'
+        $read = @(Find-WholeRead $parsed $script:BaseLoaders | Where-Object { $_.Function.Name -eq 'Get-NotAReader' })[0]
+        $from = @(Get-NameSource $read.Argument $parsed.Assigned ([System.Collections.Generic.HashSet[string]]::new()))
+        $from | Should -Contain 'Folder'
+        $from | Should -Not -Contain 'Name'
+        @($from | Where-Object { $_ -in 'null', 'true', 'false', '_', 'PSItem' }) | Should -BeNullOrEmpty
     }
 
     It '<Name> loads no large list whole' -ForEach $script:Files {

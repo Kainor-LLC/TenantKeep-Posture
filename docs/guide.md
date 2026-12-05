@@ -33,17 +33,17 @@ into the folder, seeds the profile with the tenant and prints the Start-PostureR
 
 What you need:
 
-- PowerShell 7.4 or later on macOS, Windows or Linux, and Microsoft.Graph.Authentication. For the other domains,
-  the modules you already use: ExchangeOnlineManagement (Exchange and Purview), PnP.PowerShell (SharePoint),
+- PowerShell 7.4 or later on macOS, Windows or Linux, and Microsoft.Graph.Authentication. For the other domains, the
+  modules you already use: ExchangeOnlineManagement (Exchange and Purview), PnP.PowerShell (SharePoint),
   MicrosoftTeams, Az.Accounts with Az.ResourceGraph (Azure). A missing module is skipped with the install line.
-  `Get-PostureRequirement` lists what is installed against the versions the collectors were tested with
-  (Graph 2.39, Exchange 3.10, PnP 3.2, Teams 7.9, Az.Accounts 5.5, Az.ResourceGraph 1.3 as of October 2026); an
-  older version runs with a warning, and every run records the versions it used in collection.json.
-  `Install-PostureRequirement` installs the missing and older ones from the PowerShell Gallery for the current user,
-  at least the tested version and below its next major version, with the modules each depends on at whatever version
-  it asks for. It asks before each one; add `-WhatIf` to see what it would install first, or `-Confirm:$false` in a
-  script. Start a new PowerShell session after an update. A run never installs anything itself. PnP.PowerShell 2.12.0 is known to work except for the restricted search read
-  behind the Copilot gate C9.
+  `Get-PostureRequirement` lists what is installed against the versions the collectors were tested with (Graph 2.39,
+  Exchange 3.10, PnP 3.2, Teams 7.9, Az.Accounts 5.5, Az.ResourceGraph 1.3 as of October 2026); an older version runs
+  with a warning, and every run records the versions it used in collection.json. `Install-PostureRequirement`
+  installs the missing and older ones from the PowerShell Gallery for the current user, at least the tested version
+  and below its next major version, with the modules each depends on at whatever version it asks for. It asks before
+  each one; add `-WhatIf` to see what it would install first, or `-Confirm:$false` in a script. Start a new
+  PowerShell session after an update. A run never installs anything itself. PnP.PowerShell 2.12.0 is known to work
+  except for the restricted search read behind the Copilot gate C9.
 - An account that can read: Global Reader covers Entra, Intune, Defender, Exchange, Teams and most of Purview;
   SharePoint needs SharePoint Administrator; Azure needs Reader and Security Reader on the subscriptions. A few reads
   need a role of their own and show as not evaluated without it: Insider Risk, Communication Compliance, audit
@@ -655,4 +655,5 @@ that API (`user_impersonation` for Azure and Teams, `User` for Power Platform, o
 when it is read-only by its name (`Directory.Read.All`, `User.ReadBasic.All`). Anything else (`Directory.ReadWrite.All`,
 `Mail.Send`) stops the sign-in before anything is read, naming the permission and the app id: remove it from the
 registration and revoke the consent the tenant granted for it, then sign in again. A registration that must keep one
-can name it with `-AllowPermission Mail.Send`, each permission spelled out; the run records it and the report shows it.
+can name it with `-AllowPermission Mail.Send`, each permission spelled out; the run records the name and the report
+lists it under "Permissions named with -AllowPermission".

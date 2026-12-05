@@ -450,14 +450,15 @@ Describe 'Which app registration the run signed in through, in the report' {
         $script:SignInHtml = { $r = New-PostureReport -Evidence (Join-Path $script:SignInRun 'evidence') -OutputPath (Join-Path $script:Root "signin-out-$([guid]::NewGuid().ToString('n'))") -PassThru; Get-Content -Raw -LiteralPath ($r.Files | Where-Object { $_ -like '*report.html' }) }
     }
 
-    It 'names the shipped app, the organisation''s own registration, and every permission -AllowPermission let through' {
-        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000002'; registration = 'own' }; allowedPermissions = @() } } @(
-            @{ startedUtc = '2026-12-04T10:00:00Z'; collectors = @('Azure'); runAs = @{ account = 'reader@contoso.example'; signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = $null; allowedPermissions = @('Mail.Send') } } }
+    It 'names the shipped app, the organisation''s own registration, and every permission named with -AllowPermission' {
+        & $script:WritePlan @{ account = 'reader@contoso.example'; roles = @('Global Reader'); checkedUtc = '2026-12-04T09:00:00Z'; coverage = @(); signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000002'; registration = 'own' }; namedPermissions = @() } } @(
+            @{ startedUtc = '2026-12-04T10:00:00Z'; collectors = @('Azure'); runAs = @{ account = 'reader@contoso.example'; signIn = @{ main = @{ clientId = 'e5b148e7-9689-40b2-9b09-9d0bef133049'; registration = 'shipped'; name = 'TenantKeep' }; services = $null; namedPermissions = @('Mail.Send') } } }
         )
         $html = & $script:SignInHtml
         $html | Should -Match '<tr><th>Signed in through</th><td>TenantKeep \(shipped\)</td></tr>'
         $html | Should -Match '<tr><th>Azure, Teams and Power Platform signed in through</th><td>your own registration 11111111-aaaa-bbbb-cccc-000000000002</td></tr>'
-        $html | Should -Match '<tr><th>Permissions that can write, allowed with -AllowPermission</th><td>Mail\.Send</td></tr>' -Because 'a resume that let one through is part of the same run'
+        $html | Should -Match '<tr><th>Permissions named with -AllowPermission</th><td>Mail\.Send</td></tr>' -Because 'a resume that named one is part of the same run'
+        $html | Should -Not -Match 'allowed with -AllowPermission' -Because 'a name given is not a permission a token was found to carry'
     }
 
     It 'says nothing of a sign-in a run from before this record did not write down' {
@@ -465,6 +466,6 @@ Describe 'Which app registration the run signed in through, in the report' {
         $html = & $script:SignInHtml
         $html | Should -Match '<h3>Who Ran It</h3>'
         $html | Should -Not -Match 'Signed in through' -Because 'a registration the run did not record is not guessed'
-        $html | Should -Not -Match 'allowed with -AllowPermission'
+        $html | Should -Not -Match 'with -AllowPermission'
     }
 }

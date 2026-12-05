@@ -101,8 +101,8 @@ function Start-PostureRun {
         permissions app-services.json lists. Default: servicesClientId in profile.json, else the shipped app.
     .PARAMETER AllowPermission
         Permissions to accept on the sign-ins' tokens although they can write, each named exactly
-        (Connect-PostureSession -AllowPermission). Every sign-in refuses one otherwise. The run records them, and
-        the report shows them.
+        (Connect-PostureSession -AllowPermission). Every sign-in refuses one otherwise. The run records the names
+        given, and the report shows them as named, whether or not a token carried them.
     .PARAMETER PassThru
         Return a summary object: Folder, Client, Report, Skipped, Errors, Duration.
     .EXAMPLE
@@ -190,8 +190,10 @@ function Start-PostureRun {
     if ($AllowPermission.Count -gt 0) { $connect.AllowPermission = $AllowPermission }
     $session = Connect-PostureSession @connect
     $context = Assert-PostureGraphScope -RequiredScope @('Policy.Read.All', 'Directory.Read.All')
-    # Which registrations this run signed in through, for run.json and the report (Get-PostureRegistrationRecord).
-    $signInRecord = [ordered]@{ main = (Get-PostureRegistrationRecord -App main -ClientId ([string]$session.clientId)); services = $null; allowedPermissions = @($AllowPermission) }
+    # Which registrations this run signed in through, for run.json and the report (Get-PostureRegistrationRecord),
+    # and the permissions named with -AllowPermission. Those are the names given, not what a token was found to carry:
+    # run.json is written before the tokens of Power BI, Azure, Teams and SharePoint are asked for.
+    $signInRecord = [ordered]@{ main = (Get-PostureRegistrationRecord -App main -ClientId ([string]$session.clientId)); services = $null; namedPermissions = @($AllowPermission) }
 
     # 2. The client folder and where runs go.
     if (-not $Client) {

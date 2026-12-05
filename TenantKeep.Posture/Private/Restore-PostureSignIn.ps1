@@ -60,6 +60,7 @@ function Get-PostureEndedSignIn {
     [OutputType([hashtable])]
     param([string] $Collector = $script:PostureCurrentCollector)
 
+    Sync-PostureTokenServiceRefusal
     if ($script:PostureSessionEnded.get_Count() -eq 0 -or -not $Collector -or $Collector -in 'Exchange', 'Purview') { return $null }
     # Teams is connected with two tokens of the second app (the Teams module refuses a pair from two apps), so it
     # waits on that sign-in alone.
@@ -76,6 +77,31 @@ function Get-PostureEndedSignIn {
         return @{ holder = $holder; utc = $record.utc; reason = $record.reason }
     }
     return $null
+}
+
+function Clear-PostureSignInHolder {
+    <#
+    .SYNOPSIS
+        Forgets one sign-in of a session after a token it gave was refused: its refresh token, and every access token
+        it gave that is still cached, so none is served until it expires. The other sign-ins stay.
+    .DESCRIPTION
+        main keeps its place in the session with an empty refresh token (the session is the main sign-in's); the
+        services and sharepoint sign-ins are taken out. The cached tokens that go are the ones kept under the
+        sign-in's name (graph@services) and the resources that sign-in serves (Get-PostureResourceApp).
+    #>
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $Session,
+        [Parameter(Mandatory)] [ValidateSet('main', 'services', 'sharepoint')] [string] $Holder
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if ($Holder -eq 'main') { $Session['refreshToken'] = '' } else { $null = $Session.Remove($Holder) }
+    if (-not ($Session.Contains('tokens') -and $Session['tokens'] -is [System.Collections.IDictionary])) { return }
+    $tokens = $Session['tokens']
+    $mine = @($tokens.get_Keys() | Where-Object { $_ -like "*@$Holder" -or ($_ -notlike '*@*' -and (Get-PostureResourceApp -Resource $_) -eq $Holder) })
+    foreach ($k in $mine) { $null = $tokens.Remove($k) }
 }
 
 function Restore-PostureSignIn {
@@ -146,12 +172,15 @@ function Restore-PostureSignIn {
     }
     catch { & $stop "the new sign-in did not complete ($((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()))." }
     # The new sign-in is held to the same rule as the first (Assert-PostureTokenPermission). A permission that can
-    # write, granted since the run began, ends this sign-in: its refresh token, old and new, is not kept.
+    # write, granted since the run began, ends this sign-in: its refresh token, old and new, is not kept, nor are the
+    # access tokens it gave earlier in the run.
     $allow = @($(if ($Holder -ne 'main' -and $target.Contains('allowPermission')) { $target['allowPermission'] } elseif ($Session.Contains('allowPermission')) { $Session['allowPermission'] }) | Where-Object { $_ })
     try { $null = Assert-PostureTokenPermission -AccessToken ([string]$tokens['access_token']) -App $Holder -ClientId ([string]$target['clientId']) -ResponseScope ([string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] })) -Resource $(if ($Holder -eq 'sharepoint') { 'sharepoint' } else { 'graph' }) -AllowPermission $allow }
     catch {
         $why = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
-        if ($Holder -eq 'main') { $Session['refreshToken'] = '' } else { $null = $Session.Remove($Holder) }
+        Clear-PostureSignInHolder -Session $Session -Holder $Holder
+        # The token service's copy of the main sign-in too, which would otherwise keep the old refresh token.
+        if ($Holder -eq 'main' -and $script:PostureTokenServer -and $script:PostureTokenServer['session']) { Clear-PostureSignInHolder -Session $script:PostureTokenServer['session'] -Holder main }
         & $stop "the new sign-in was refused. $why"
     }
 

@@ -121,8 +121,105 @@ Describe 'A renewal the identity platform refuses' {
             { Get-PostureToken -Resource graph } | Should -Throw '*the new sign-in was refused*can write: Directory.ReadWrite.All.*'
             Should -Invoke Invoke-PostureSignIn -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq 'aaaaaaaa-0000-0000-0000-000000000001' } -Because 'the renewal signs in to the app the run signed in to'
             $script:PostureSession['refreshToken'] | Should -BeNullOrEmpty -Because 'neither the old refresh token nor the new one is kept'
-            $script:PostureSession['tokens']['graph']['accessToken'] | Should -Be 'old' -Because 'the refused token is never put in the session'
+            $script:PostureSession['tokens'].ContainsKey('graph') | Should -BeFalse -Because 'the refused token is never put in the session, and the one the ended sign-in gave before is not kept either'
             $script:PostureSessionEnded.ContainsKey('main') | Should -BeTrue
+        }
+    }
+
+    It 'drops the cached tokens of the <Holder> sign-in, and the sign-in, when its new sign-in carries a permission that can write' -ForEach @(
+        @{ Holder = 'services'; Resource = 'azure'; Keys = @('azure', 'teams', 'powerplatform', 'graph@services'); Aud = 'https://graph.microsoft.com'; Scp = 'User.Read Directory.ReadWrite.All' }
+        @{ Holder = 'sharepoint'; Resource = 'sharepoint'; Keys = @('sharepoint'); Aud = 'https://contoso-admin.sharepoint.com'; Scp = 'AllSites.FullControl Sites.Manage.All' }
+    ) {
+        & $script:NewSession $true
+        $jwt = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = $Aud; scp = $Scp }
+        InModuleScope TenantKeep.Posture -Parameters @{ Refused = $script:Refused; Jwt = $jwt; Holder = $Holder; Resource = $Resource; Keys = $Keys } {
+            param($Refused, $Jwt, $Holder, $Resource, $Keys)
+            $script:PostureSession[$Holder] = @{ clientId = 'bbbbbbbb-0000-0000-0000-000000000002'; refreshToken = "$Holder-refresh-1"; account = 'admin@contoso.example' }
+            $live = [datetime]::UtcNow.AddMinutes(50)
+            foreach ($k in $Keys) { $script:PostureSession['tokens'][$k] = @{ accessToken = "cached-$k"; expiresUtc = $live; scope = '' } }
+            # The one asked for has run out, so it is renewed; the others still have most of an hour to run.
+            $script:PostureSession['tokens'][$Resource]['expiresUtc'] = [datetime]::UtcNow.AddMinutes(-1)
+            $script:PostureSession['tokens']['powerbi'] = @{ accessToken = 'cached-powerbi'; expiresUtc = $live; scope = '' }
+            Mock Test-PostureInteractive { $true }
+            Mock Invoke-PostureSignIn { @{ access_token = $Jwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
+            Mock Invoke-PostureTokenRequest { throw $Refused }
+            { Get-PostureToken -Resource $Resource } | Should -Throw '*the new sign-in was refused*can write*'
+            $script:PostureSession.ContainsKey($Holder) | Should -BeFalse -Because 'neither refresh token of the refused sign-in is kept'
+            foreach ($k in $Keys) { $script:PostureSession['tokens'].ContainsKey($k) | Should -BeFalse -Because "the cached $k token came from the sign-in that was refused, and is not served until it expires" }
+            $script:PostureSession['tokens']['powerbi']['accessToken'] | Should -Be 'cached-powerbi' -Because 'the main sign-in was not refused'
+            $script:PostureSession['refreshToken'] | Should -Be 'refresh-1'
+        }
+    }
+
+    It 'ends the main sign-in in the main window when the thread that renews for the second process refuses a token that can write' {
+        & $script:NewSession $false
+        $writes = New-FakeJwt @{ tid = $script:Tid; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Directory.ReadWrite.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Writes = $writes } {
+            param($Writes)
+            $script:TestWrites = $Writes
+            Mock Invoke-PostureTokenRequest { @{ access_token = $script:TestWrites; refresh_token = 'refresh-thread'; expires_in = 3600 } }
+            $main = $script:PostureSession
+            $main['tokens']['powerbi'] = @{ accessToken = 'cached-powerbi'; expiresUtc = [datetime]::UtcNow.AddMinutes(50); scope = '' }
+            # The thread's copy of the session, as Start-PostureTokenServer makes it: the same values in a table of its own.
+            $copy = [hashtable]::Synchronized(@{}); foreach ($k in $main.get_Keys()) { $copy[$k] = $main[$k] }
+            $copy['tokens'] = @{}; $copy['serviceThread'] = $true; $copy['interactive'] = $false
+            $script:PostureTokenServer = @{ pipe = 'p'; secret = 's'; job = $null; session = $copy }
+
+            # In the thread: its instance of the module works on the copy.
+            $script:PostureSession = $copy
+            { Get-PostureToken -Resource graph } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+            $copy['refreshToken'] | Should -BeNullOrEmpty -Because 'the copy the main window shares with the thread keeps no refresh token'
+
+            # Back in the main window, which still holds the refresh token in its own session.
+            $script:PostureSession = $main
+            { Get-PostureToken -Resource graph } | Should -Throw '*The sign-in ended at * UTC and could not be renewed: *can write: Directory.ReadWrite.All*'
+            $script:PostureSessionEnded.ContainsKey('main') | Should -BeTrue
+            $main['refreshToken'] | Should -BeNullOrEmpty -Because 'no later read uses the refresh token that redeemed a token that can write'
+            $main['tokens'].ContainsKey('powerbi') | Should -BeFalse -Because 'nor a token it gave earlier'
+            { Get-PostureToken -Resource powerbi } | Should -Throw '*The sign-in ended at *'
+            Should -Invoke Invoke-PostureTokenRequest -Times 1 -Exactly -Scope It -Because 'only the thread asked; the main window asks nothing with a sign-in that ended'
+            (Get-PostureEndedSignIn -Collector Entra).holder | Should -Be 'main' -Because 'the steps that read with the main sign-in are not attempted'
+        }
+    }
+
+    It 'leaves the thread that renews for the second process no refresh token when the main window refuses a <Why>' -ForEach @(
+        @{ Why = 'renewed token that can write'; Renewal = $false }
+        @{ Why = 'new sign-in that can write'; Renewal = $true }
+    ) {
+        & $script:NewSession $Renewal
+        $jwt = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example' }
+        $writes = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Directory.ReadWrite.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Refused = $script:Refused; Jwt = $jwt; Writes = $writes; Renewal = $Renewal } {
+            param($Refused, $Jwt, $Writes, $Renewal)
+            $script:TestWrites = $Writes
+            $script:TestRenewal = $Renewal
+            Mock Test-PostureInteractive { $true }
+            Mock Invoke-PostureSignIn { @{ access_token = $Jwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
+            # Without a renewal the first request is answered with the token that can write; with one, the first is
+            # refused because the sign-in ended, and the new sign-in's token can write.
+            Mock Invoke-PostureTokenRequest { if ($script:TestRenewal -and $Form['refresh_token'] -eq 'refresh-1') { throw $Refused }; @{ access_token = $script:TestWrites; refresh_token = 'refresh-3'; expires_in = 3600 } }
+            $main = $script:PostureSession
+            $copy = [hashtable]::Synchronized(@{}); foreach ($k in $main.get_Keys()) { $copy[$k] = $main[$k] }
+            $copy['tokens'] = @{ graph = @{ accessToken = 'thread-graph'; expiresUtc = [datetime]::UtcNow.AddMinutes(50); scope = '' } }; $copy['serviceThread'] = $true; $copy['interactive'] = $false
+            $script:PostureTokenServer = @{ pipe = 'p'; secret = 's'; job = $null; session = $copy }
+            { Get-PostureToken -Resource graph } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+            $copy['refreshToken'] | Should -BeNullOrEmpty -Because 'the thread lives until the second process ends, and must not redeem the refresh token again'
+            $copy['tokens'].ContainsKey('graph') | Should -BeFalse -Because 'nor serve a token the refused sign-in gave'
+        }
+    }
+
+    It 'tells the main window of the refusal even when it asks for no token before the thread is stopped' {
+        & $script:NewSession $false
+        InModuleScope TenantKeep.Posture {
+            $copy = [hashtable]::Synchronized(@{ refreshToken = ''; serviceThread = $true; refused = @{ utc = [datetime]::UtcNow; reason = 'a renewed token was refused.' } })
+            $script:PostureTokenServer = @{ pipe = "tenantkeep-test-$([guid]::NewGuid().ToString('n'))"; secret = 's'; job = $null; session = $copy }
+            (Get-PostureEndedSignIn -Collector Intune).holder | Should -Be 'main'
+            $script:PostureSessionEnded.Clear()
+            $script:PostureSession['refreshToken'] = 'refresh-1'
+            Mock Request-PosturePipeMessage { throw 'gone' }
+            Stop-PostureTokenServer -Server $script:PostureTokenServer -Confirm:$false
+            $script:PostureSessionEnded.ContainsKey('main') | Should -BeTrue
+            $script:PostureSession['refreshToken'] | Should -BeNullOrEmpty
         }
     }
 

@@ -56,6 +56,8 @@ function Get-PostureToken {
     )
 
     $ErrorActionPreference = 'Stop'
+    # A token that can write, refused in the thread that renews for the second process, ends the main sign-in here.
+    Sync-PostureTokenServiceRefusal
     $session = $script:PostureSession
     if (-not $session) { throw 'No session. Run Connect-PostureSession (or Start-PostureRun) first.' }
     $tokens = $session['tokens']
@@ -106,13 +108,21 @@ function Get-PostureToken {
         $allow = @($(if ($holder.ContainsKey('allowPermission')) { $holder['allowPermission'] } elseif ($session.ContainsKey('allowPermission')) { $session['allowPermission'] }) | Where-Object { $_ })
         try { $null = Assert-PostureTokenPermission -AccessToken ([string]$response['access_token']) -App $holderName -ClientId ([string]$holder['clientId']) -ResponseScope ([string]$(if ($response.ContainsKey('scope')) { $response['scope'] })) -Resource $Resource -AllowPermission $allow }
         catch {
-            if ($holderName -eq 'main') { $script:PostureSession = $null }
-            else {
-                # The other sign-ins stay; this one's refresh token and the tokens it gave go.
-                $null = $session.Remove($holderName)
-                $mine = @($tokens.get_Keys() | Where-Object { $_ -like "*@$holderName" -or ($_ -notlike '*@*' -and (Get-PostureResourceApp -Resource $_) -eq $holderName) })
-                foreach ($k in $mine) { $null = $tokens.Remove($k) }
+            if ($holderName -eq 'main') {
+                # In the thread that renews for the second process, the session is a copy the main window shares
+                # (Start-PostureTokenServer). The copy keeps no refresh token, and says why, so that the main window
+                # ends its own main sign-in too (Sync-PostureTokenServiceRefusal).
+                if ($session.ContainsKey('serviceThread') -and $session['serviceThread']) {
+                    Clear-PostureSignInHolder -Session $session -Holder main
+                    $session['refused'] = @{ utc = [datetime]::UtcNow; reason = "a renewed $Resource token was refused. $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
+                }
+                # In the main window, the thread's copy goes too: the thread lives until the second process ends and
+                # would otherwise redeem the same refresh token again.
+                elseif ($script:PostureTokenServer -and $script:PostureTokenServer['session']) { Clear-PostureSignInHolder -Session $script:PostureTokenServer['session'] -Holder main }
+                $script:PostureSession = $null
             }
+            # The other sign-ins stay; this one's refresh token and the tokens it gave go.
+            else { Clear-PostureSignInHolder -Session $session -Holder $holderName }
             throw
         }
         if ($response.ContainsKey('refresh_token') -and $response['refresh_token']) { $holder['refreshToken'] = [string]$response['refresh_token'] }

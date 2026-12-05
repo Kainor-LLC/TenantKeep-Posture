@@ -18,7 +18,8 @@ Describe 'Read-only by name' {
     It 'passes <Scope>' -ForEach @(
         @{ Scope = 'User.Read' }, @{ Scope = 'Directory.Read.All' }, @{ Scope = 'BitLockerKey.ReadBasic.All' }, @{ Scope = 'RoleManagement.Read.Directory' }
         @{ Scope = 'DeviceManagementConfiguration.Read.All' }, @{ Scope = 'PrivilegedEligibilitySchedule.Read.AzureADGroup' }, @{ Scope = 'BackupRestore-Configuration.Read.All' }
-        @{ Scope = 'Tenant.Read.All' }, @{ Scope = 'Read' }
+        @{ Scope = 'Tenant.Read.All' }, @{ Scope = 'Read' }, @{ Scope = 'ManagedTenants.Read.All' }, @{ Scope = 'DeviceManagementRBAC.Read.All' }
+        @{ Scope = 'WindowsUpdates.Read.All' }, @{ Scope = 'Domain-InternalFederation.Read.All' }, @{ Scope = 'DeletedItems.Read.All' }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ Scope = $Scope } { param($Scope) Test-PostureReadOnlyScope -Scope $Scope | Should -BeTrue }
     }
@@ -27,6 +28,9 @@ Describe 'Read-only by name' {
         @{ Scope = 'Directory.ReadWrite.All' }, @{ Scope = 'Mail.Send' }, @{ Scope = 'user_impersonation' }, @{ Scope = 'User' }, @{ Scope = 'Exchange.Manage' }
         @{ Scope = 'AllSites.FullControl' }, @{ Scope = 'AllSites.Manage' }, @{ Scope = 'Policy.ReadWrite.ConditionalAccess' }, @{ Scope = 'Sites.Selected' }
         @{ Scope = 'Group.Create' }, @{ Scope = 'User.Read.Update' }, @{ Scope = 'Application.Read.Delete' }, @{ Scope = 'Mail.Read.Send' }, @{ Scope = '' }
+        # A write word in the first segment too: the API name is no place to hide one.
+        @{ Scope = 'ReadWrite.Read' }, @{ Scope = 'readwrite.Read' }, @{ Scope = 'MailSend.Read' }, @{ Scope = 'Manage.Read.All' }, @{ Scope = 'SitesFullControl.Read' }
+        @{ Scope = 'UserUpdate.Read.All' }, @{ Scope = 'GroupDelete.ReadBasic.All' }, @{ Scope = 'mailsend.Read' }, @{ Scope = 'MAILSEND.Read' }, @{ Scope = 'SendMail.Read' }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ Scope = $Scope } { param($Scope) Test-PostureReadOnlyScope -Scope $Scope | Should -BeFalse }
     }
@@ -110,7 +114,32 @@ Describe 'Assert-PostureTokenPermission' {
         InModuleScope TenantKeep.Posture -Parameters @{ NoScp = (New-FakeJwt @{ aud = 'https://graph.microsoft.com' }) } {
             param($NoScp)
             { Assert-PostureTokenPermission -AccessToken 'opaque-token' -App main -ClientId 'x' } | Should -Throw '*could not be read*cannot tell*'
-            { Assert-PostureTokenPermission -AccessToken $NoScp -App main -ClientId 'x' } | Should -Throw '*could not be read*'
+            # A readable token with no scp is no delegated token: refused as a token for the app itself.
+            { Assert-PostureTokenPermission -AccessToken $NoScp -App main -ClientId 'x' } | Should -Throw '*token for the app itself*names no delegated permission.*'
+        }
+    }
+
+    It 'refuses a readable token that names no delegated permission, whatever the token endpoint listed beside it' {
+        $noScp = New-FakeJwt @{ aud = 'https://graph.microsoft.com' }
+        $appOnly = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; roles = @('Directory.Read.All') }
+        InModuleScope TenantKeep.Posture -Parameters @{ NoScp = $noScp; AppOnly = $appOnly } {
+            param($NoScp, $AppOnly)
+            # The list beside the token is read-only: it is not what the token carries, so it is not taken instead.
+            { Assert-PostureTokenPermission -AccessToken $NoScp -App main -ClientId 'x' -ResponseScope 'https://graph.microsoft.com/Directory.Read.All' -Resource graph } | Should -Throw '*app id x*token for the app itself*names no delegated permission.*Nothing was read*'
+            { Assert-PostureTokenPermission -AccessToken $AppOnly -App main -ClientId 'x' -ResponseScope 'https://graph.microsoft.com/Directory.Read.All' -Resource graph } | Should -Throw '*app id x*token for the app itself*names no delegated permission and carries permissions of the app itself (Directory.Read.All)*Nothing was read*'
+        }
+    }
+
+    It 'judges a token that has scp on scp alone: roles beside it are the signed-in user''s own app roles' {
+        $readOnly = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All'; roles = @('Directory.ReadWrite.All', 'Some.Admin') }
+        $writes = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Mail.Send'; roles = @('Some.Admin') }
+        InModuleScope TenantKeep.Posture -Parameters @{ ReadOnly = $readOnly; Writes = $writes } {
+            param($ReadOnly, $Writes)
+            Assert-PostureTokenPermission -AccessToken $ReadOnly -App main -ClientId 'x' -Resource graph | Should -BeNullOrEmpty
+            $thrown = $null
+            try { $null = Assert-PostureTokenPermission -AccessToken $Writes -App main -ClientId 'x' -Resource graph } catch { $thrown = $_.Exception.Message }
+            $thrown | Should -Match 'can write: Mail\.Send\.'
+            $thrown | Should -Not -Match 'app itself|Some\.Admin' -Because 'the roles beside scp are not what is refused'
         }
     }
 

@@ -459,8 +459,9 @@ function ConvertTo-PostureReportModel {
     $planFile = Join-Path $runLayout.logs 'run.json'
     $plan = $(if (Test-Path -LiteralPath $planFile) { try { Get-Content -Raw -LiteralPath $planFile | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $null } } else { $null })
     $runAs = $(if ($plan -and (Get-PostureValue $plan 'runAs')) { Get-PostureValue $plan 'runAs' } else { $null })
-    # Which app registrations the run, and each resume of it, signed in through, and the permissions that can write
-    # that -AllowPermission let through (runAs.signIn, from Start-PostureRun). Nothing when no attempt recorded it.
+    # Which app registrations the run, and each resume of it, signed in through, and the permissions named with
+    # -AllowPermission (runAs.signIn, from Start-PostureRun): the names given, not what a token carried. Nothing when
+    # no attempt recorded it.
     $signInRecords = @(@($runAs) + @($(if ($plan) { @(Get-PostureValue $plan 'resumes') | ForEach-Object { Get-PostureValue $_ 'runAs' } })) | ForEach-Object { Get-PostureValue $_ 'signIn' } | Where-Object { $_ -is [System.Collections.IDictionary] })
     $registrationText = {
         param($Entry)
@@ -471,7 +472,7 @@ function ConvertTo-PostureReportModel {
             [ordered]@{
                 main     = @($signInRecords | ForEach-Object { & $registrationText (Get-PostureValue $_ 'main') } | Where-Object { $_ } | Select-Object -Unique)
                 services = @($signInRecords | ForEach-Object { & $registrationText (Get-PostureValue $_ 'services') } | Where-Object { $_ } | Select-Object -Unique)
-                allowed  = @($signInRecords | ForEach-Object { @(Get-PostureValue $_ 'allowedPermissions') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Select-Object -Unique)
+                named    = @($signInRecords | ForEach-Object { @(Get-PostureValue $_ 'namedPermissions') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Select-Object -Unique)
             }
         }
         else { $null })

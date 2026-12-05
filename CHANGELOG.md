@@ -20,20 +20,24 @@ landed on main.
 - Every sign-in, through TenantKeep's apps or the organisation's own, refuses a token that carries a permission that
   can write. Each permission on each token must be a sign-in basic, one the governing manifest names for that API
   (app.json for the main sign-in, app-services.json for Azure, Teams and Power Platform, app-sharepoint.json for the
-  SharePoint admin read), or read-only by its name. Anything else stops the sign-in before anything is read, with
-  the permission, the app id and how to fix it, and the sign-in's refresh token is not kept. `-AllowPermission` on
+  SharePoint admin read), or read-only by its name. Anything else stops the sign-in before anything is read, with the
+  permission, the app id and how to fix it, and the sign-in's refresh token is not kept. `-AllowPermission` on
   `Connect-PostureSession`, `Start-PostureRun` and `Resume-PostureRun` lets named permissions through, each spelled
-  out; the run records them and the report shows them. A token whose permissions cannot be read is refused too. The
-  shipped manifests pass by construction, and one definition of "read-only by name" now serves the sign-ins and the
-  manifest tests. (2026-12-04)
+  out; the run records the names given and the report lists them as "Permissions named with -AllowPermission". A token
+  whose permissions cannot be read is refused too, and so is a token for the app itself rather than the signed-in
+  admin, one that names no delegated permission. A refused sign-in leaves nothing behind: its refresh token and the
+  access tokens it gave earlier in the run go, and a refusal in the thread that renews tokens for the second process
+  ends the main sign-in in the main window as well. A permission is read-only by name only when no segment of it, the
+  API name included, holds a word for a change (`ReadWrite.Read` is refused). The shipped manifests pass by
+  construction, and one definition of "read-only by name" now serves the sign-ins and the manifest tests. (2026-12-04)
 - `Install-PostureRequirement` installs the service modules the collectors need that are missing or older than the
   tested version, from the PowerShell Gallery for the current user only, at least the tested version and below its
-  next major version, along with the modules each depends on at the version that module asks for. It asks before
-  each install (`-Confirm:$false` for a script), reports a No as declined, `-WhatIf` lists what it would install with
-  the version range, and `-Name` limits it to some modules. A module that fails does not stop the others, and the command ends with an error naming the ones that
-  failed. Runs still never install anything: a missing module is skipped with the install line, as before.
-  `Get-PostureRequirement`'s second example, which looked as if it installed but only printed the install lines,
-  now points to the new command. (2026-12-04)
+  next major version, along with the modules each depends on at the version that module asks for. It asks before each
+  install (`-Confirm:$false` for a script), reports a No as declined, `-WhatIf` lists what it would install with the
+  version range, and `-Name` limits it to some modules. A module that fails does not stop the others, and the command
+  ends with an error naming the ones that failed. Runs still never install anything: a missing module is skipped with
+  the install line, as before. `Get-PostureRequirement`'s second example, which looked as if it installed but only
+  printed the install lines, now points to the new command. (2026-12-04)
 - On Windows, the run's journal no longer drops a line while the second collection process reads it. The two
   processes that collect into one run folder read the journal without the folder's lock, and the reader opened the
   file in a way Windows does not let another process write through, so a step or a file written at that moment

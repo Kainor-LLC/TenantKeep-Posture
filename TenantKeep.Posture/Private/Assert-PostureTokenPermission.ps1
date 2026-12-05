@@ -9,17 +9,25 @@
 # Asked for by every sign-in and granting no access to data.
 $script:PostureSignInBasics = @('openid', 'profile', 'offline_access', 'email')
 
+# The words Microsoft uses in the name of a permission that changes something.
+$script:PostureWriteWords = @('Write', 'Manage', 'FullControl', 'PrivilegedOperations', 'Send', 'Create', 'Delete', 'Remove', 'Revoke', 'EnableDisable', 'Register', 'AsApp', 'Update')
+
 function Test-PostureReadOnlyScope {
     <#
     .SYNOPSIS
         Whether a delegated permission is read-only by its name: Read, or a name with a Read or ReadBasic segment
         (User.Read, Directory.Read.All, BitLockerKey.ReadBasic.All), and none of the words Microsoft uses for a
-        permission that changes something after its first dot.
+        permission that changes something in any of its segments.
     .DESCRIPTION
         The one definition of "read-only by name" in the repository: tests/ClientAppSetup.Tests.ps1 holds the
-        shipped manifests to it and the sign-ins hold every token to it. The words are looked for after the first
-        dot so that an API named DeviceManagement or RoleManagement passes. user_impersonation, User and anything
-        else with no Read segment is not read-only by name; a manifest has to name it for its API.
+        shipped manifests to it and the sign-ins hold every token to it. After the first dot a write word anywhere
+        in a segment refuses the permission (User.Read.Update, Mail.Read.Send). The first segment names the API, and
+        there a write word, in any case, counts unless a lowercase letter follows it and runs it on into a longer
+        word: DeviceManagement, RoleManagement, ManagedTenants, WindowsUpdates and DeletedItems pass, while
+        ReadWrite.Read, MailSend.Read, mailsend.Read, SendMail.Read and UserUpdate.Read.All do not. The one case
+        this lets through is a write word run on in lowercase (devicemanagement); Microsoft writes permission names
+        in Pascal case. user_impersonation, User and anything else with no Read segment is not read-only by
+        name; a manifest has to name it for its API.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -27,16 +35,24 @@ function Test-PostureReadOnlyScope {
 
     if ($Scope -eq 'Read') { return $true }
     if ($Scope -notmatch '(^|\.)Read(Basic)?(\.|$)') { return $false }
-    return -not ($Scope -match '\..*(Write|Manage|FullControl|PrivilegedOperations|Send|Create|Delete|Remove|Revoke|EnableDisable|Register|AsApp|Update)' -or $Scope -match 'application_access|user_impersonation')
+    if ($Scope -match 'application_access|user_impersonation') { return $false }
+    $words = $script:PostureWriteWords -join '|'
+    $segments = @($Scope -split '\.')
+    # The word in any case; the letter after it compared with case, so only a lowercase one runs it on.
+    if ($segments[0] -match "($words)(?-i:(?![a-z]))") { return $false }
+    foreach ($segment in @($segments | Select-Object -Skip 1)) { if ($segment -match "($words)") { return $false } }
+    return $true
 }
 
 function Get-PostureTokenScope {
     <#
     .SYNOPSIS
-        What a token carries, as @{ audience; scopes; read }: the aud and scp claims of the access token, or, when
-        the token cannot be read as a JWT, the scope list the token endpoint returned beside it (each entry's last
-        path segment, so https://management.core.windows.net//user_impersonation reads as user_impersonation).
-        read is false when neither says anything.
+        What a token carries, as @{ audience; scopes; roles; jwt; read }: the aud, scp and roles claims of the
+        access token, or, only when the token cannot be read as a JWT at all, the scope list the token endpoint
+        returned beside it (each entry's last path segment, so
+        https://management.core.windows.net//user_impersonation reads as user_impersonation). jwt says the token was readable. read is false when the token is a readable
+        JWT with no scp claim, or when neither the token nor the list says anything: the list beside a readable
+        token is not what the token carries.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -46,12 +62,14 @@ function Get-PostureTokenScope {
     )
 
     $claims = $(try { ConvertFrom-PostureJwt -Token $AccessToken } catch { $null })
-    if ($claims -is [System.Collections.IDictionary] -and $claims.Contains('scp') -and [string]$claims['scp']) {
-        return @{ audience = [string]$(if ($claims.Contains('aud')) { $claims['aud'] }); scopes = @(([string]$claims['scp']) -split '\s+' | Where-Object { $_ }); read = $true }
+    if ($claims -is [System.Collections.IDictionary]) {
+        $audience = [string]$(if ($claims.Contains('aud')) { $claims['aud'] })
+        $roles = @($(if ($claims.Contains('roles')) { $claims['roles'] }) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+        $scopes = @($(if ($claims.Contains('scp')) { ([string]$claims['scp']) -split '\s+' }) | Where-Object { $_ })
+        return @{ audience = $audience; scopes = $scopes; roles = $roles; jwt = $true; read = ($scopes.Count -gt 0) }
     }
-    $audience = [string]$(if ($claims -is [System.Collections.IDictionary] -and $claims.Contains('aud')) { $claims['aud'] })
     $listed = @(([string]$ResponseScope) -split '\s+' | Where-Object { $_ } | ForEach-Object { @($_ -split '/')[-1] } | Where-Object { $_ })
-    return @{ audience = $audience; scopes = $listed; read = ($listed.Count -gt 0) }
+    return @{ audience = ''; scopes = $listed; roles = @(); jwt = $false; read = ($listed.Count -gt 0) }
 }
 
 function Get-PostureWritePermission {
@@ -103,8 +121,13 @@ function Assert-PostureTokenPermission {
         Reads the token's audience and scopes (Get-PostureTokenScope) and throws, naming each permission and the app
         id, when one is neither a sign-in basic, nor named for that API by the governing manifest, nor read-only by
         name, nor named exactly in -AllowPermission. A token whose permissions cannot be read at all is refused too:
-        the module cannot say it holds nothing that writes. The caller drops the sign-in's refresh token when this
-        throws.
+        the module cannot say it holds nothing that writes. A readable token with no scp claim is a token for the
+        app itself, acting with no one signed in (its permissions, if any, in a roles claim), which none of the
+        module's sign-ins asks for: every one signs in as a person, so it is refused as such. A token that has scp
+        is judged on scp alone. A roles claim beside it is the signed-in user's own app roles on the API, the
+        user's privilege as the wids claim is, which the module does not police and the registration was not
+        granted. (verify) No live token the module obtained has been seen with roles. The caller drops the
+        sign-in's refresh token when this throws.
     .PARAMETER AllowPermission
         Permission names let through as they are, compared whole and without regard to case. No wildcard.
     #>
@@ -122,6 +145,10 @@ function Assert-PostureTokenPermission {
     $ErrorActionPreference = 'Stop'
     $appName = [string](Get-PostureAppManifest -Name $App)['displayName']
     $seen = Get-PostureTokenScope -AccessToken $AccessToken -ResponseScope $ResponseScope
+    if ($seen.jwt -and -not $seen.read) {
+        $roleText = $(if ($seen.roles.Count -gt 0) { " and carries permissions of the app itself ($($seen.roles -join ', '))" } else { '' })
+        throw "The sign-in to $appName (app id $ClientId) returned a token for the app itself, not for the person who signed in: it names no delegated permission$roleText. TenantKeep Posture signs in only as a person and never asks for a token like that, so it refuses the sign-in. Nothing was read with it."
+    }
     if (-not $seen.read) {
         throw "The sign-in to $appName (app id $ClientId) returned a token whose permissions could not be read, so TenantKeep Posture cannot tell that it holds nothing that can write. Nothing was read with it."
     }

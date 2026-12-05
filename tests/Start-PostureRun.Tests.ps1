@@ -468,7 +468,7 @@ Describe 'Start-PostureRun' {
                 $plan['runAs']['signIn']['main']['registration'] | Should -Be 'own'
                 $plan['runAs']['signIn']['services']['clientId'] | Should -Be '11111111-aaaa-bbbb-cccc-000000000002'
                 $plan['runAs']['signIn']['services']['registration'] | Should -Be 'own'
-                @($plan['runAs']['signIn']['allowedPermissions']).Count | Should -Be 0
+                @($plan['runAs']['signIn']['namedPermissions']).Count | Should -Be 0
             }
         }
 
@@ -481,7 +481,8 @@ Describe 'Start-PostureRun' {
                 Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { $Services -and $ClientId -eq '22222222-aaaa-bbbb-cccc-000000000002' -and @($AllowPermission) -join ',' -eq 'Mail.Send' }
                 $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
                 $plan['runAs']['signIn']['main']['clientId'] | Should -Be '22222222-aaaa-bbbb-cccc-000000000001'
-                @($plan['runAs']['signIn']['allowedPermissions']) | Should -Be @('Mail.Send') -Because 'a run that let a permission that can write through says so'
+                @($plan['runAs']['signIn']['namedPermissions']) | Should -Be @('Mail.Send') -Because 'a run that named a permission that can write says so'
+                $plan['runAs']['signIn'].Contains('allowedPermissions') | Should -BeFalse -Because 'what was named is not recorded as what a token carried'
             }
         }
 

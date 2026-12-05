@@ -57,7 +57,7 @@ Describe 'Resume-PostureRun' {
     It 'signs in through the registrations the run recorded, the newest attempt''s first, unless the parameters name others' {
         $f = & $script:NewRun '20261101-1000'
         $plan = Get-Content -Raw (Join-Path $f 'run.json') | ConvertFrom-Json -AsHashtable
-        $plan['runAs'] = @{ account = 'admin@contoso.example'; signIn = @{ main = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000001'; registration = 'own' }; services = @{ clientId = 'a686cc9b-9c27-46ac-8138-055836506946'; registration = 'shipped' }; allowedPermissions = @('Mail.Send') } }
+        $plan['runAs'] = @{ account = 'admin@contoso.example'; signIn = @{ main = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000001'; registration = 'own' }; services = @{ clientId = 'a686cc9b-9c27-46ac-8138-055836506946'; registration = 'shipped' }; namedPermissions = @('Mail.Send') } }
         $plan | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $f 'run.json')
         $null = Resume-PostureRun -Path $f -PassThru -Confirm:$false
         # A shipped registration is not passed on: the profile, else the shipped app, decides. A permission that can

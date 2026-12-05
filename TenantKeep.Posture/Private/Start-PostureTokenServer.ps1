@@ -91,6 +91,34 @@ function Invoke-PostureTokenService {
     finally { $listening.Dispose() }
 }
 
+function Sync-PostureTokenServiceRefusal {
+    <#
+    .SYNOPSIS
+        In the main window: when the token service's thread refused a renewed token because it could write, ends
+        the main sign-in here too, with the sign-in-ended record ($script:PostureSessionEnded['main']) and without
+        its refresh token or the access tokens it gave.
+    .DESCRIPTION
+        The thread works on its own module instance and a copy of the session (Start-PostureTokenServer), so its
+        refusal (Get-PostureToken) cannot reach the main window's session. It leaves the copy, which both share,
+        with no refresh token and a refused record. Get-PostureToken, Get-PostureEndedSignIn and
+        Stop-PostureTokenServer call this first, so no later read in the main window uses the main sign-in, and
+        the steps that read with it are not attempted. Does nothing in the thread itself.
+    #>
+    [CmdletBinding()]
+    [OutputType([void])]
+    param()
+
+    $ErrorActionPreference = 'Stop'
+    $server = $script:PostureTokenServer
+    if (-not ($server -is [System.Collections.IDictionary]) -or -not $server['session']) { return }
+    $copy = $server['session']
+    if (-not ($copy.Contains('refused') -and $copy['refused'])) { return }
+    $session = $script:PostureSession
+    if ($session -and $session.Contains('serviceThread') -and $session['serviceThread']) { return }
+    if (-not $script:PostureSessionEnded.ContainsKey('main')) { $script:PostureSessionEnded['main'] = @{ utc = $copy['refused'].utc; reason = [string]$copy['refused'].reason } }
+    if ($session) { Clear-PostureSignInHolder -Session $session -Holder main }
+}
+
 function Stop-PostureTokenServer {
     <#
     .SYNOPSIS
@@ -101,6 +129,8 @@ function Stop-PostureTokenServer {
 
     if (-not $Server) { return }
     if (-not $PSCmdlet.ShouldProcess($Server.pipe, 'Stop the token service')) { return }
+    # A refusal the main window has not asked about yet is taken in before the service is forgotten.
+    Sync-PostureTokenServiceRefusal
     if ($script:PostureTokenServer -and $script:PostureTokenServer['pipe'] -eq $Server.pipe) { $script:PostureTokenServer = $null }
     try { $null = Request-PosturePipeMessage -Pipe $Server.pipe -Message "$($Server.secret) stop" -TimeoutMs 3000 } catch { Write-Verbose "Token service already stopped: $($_.Exception.Message)" }
     try { $null = Wait-Job -Job $Server.job -Timeout 5; Remove-Job -Job $Server.job -Force } catch { Write-Verbose 'Token service job already gone.' }

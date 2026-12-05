@@ -12,12 +12,15 @@ function Install-PostureRequirement {
         read, is left as it is.
 
         Install-PSResource also installs the modules each of those depends on, at whatever version that module asks
-        for, which the range above does not limit. ExchangeOnlineManagement 3.11.1, for one, declares
-        PackageManagement and PowerShellGet, and Az.ResourceGraph asks for Az.Accounts with no upper version, so it
-        can bring an Az.Accounts of a later major version than the range this command gives Az.Accounts itself.
+        for, which the range above does not limit. ExchangeOnlineManagement, for one, declares PackageManagement and
+        PowerShellGet, and Az.ResourceGraph asks for Az.Accounts with no upper version, so it can bring an
+        Az.Accounts of a later major version than the range this command gives Az.Accounts itself.
 
         It asks before each install, naming the module, the version range and PSGallery, and installs only the ones
-        you answer yes to. A script that should not stop at a question passes -Confirm:$false.
+        you answer yes to. A script that should not stop at a question passes -Confirm:$false. In a session that
+        cannot ask (pwsh -NonInteractive, or a runspace with no user interface), a call without it stops at the
+        first module it would install with PowerShell's own error that it cannot prompt, so scripts pass
+        -Confirm:$false.
 
         This is the only command in the module that installs anything. It changes this machine and nothing else: no
         sign-in, no tenant read or write, and no network call besides the gallery download. Start-PostureRun and

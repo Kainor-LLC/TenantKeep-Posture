@@ -915,7 +915,7 @@ function ConvertTo-PostureReportHtml {
         if ($r.Contains('signIn') -and $r.signIn) {
             if (@($r.signIn.main).Count) { & $w "<tr><th>Signed in through</th><td>$(& $h (@($r.signIn.main) -join '; '))</td></tr>" }
             if (@($r.signIn.services).Count) { & $w "<tr><th>Azure, Teams and Power Platform signed in through</th><td>$(& $h (@($r.signIn.services) -join '; '))</td></tr>" }
-            if (@($r.signIn.allowed).Count) { & $w "<tr><th>Permissions that can write, allowed with -AllowPermission</th><td>$(& $h (@($r.signIn.allowed) -join ', '))</td></tr>" }
+            if (@($r.signIn.named).Count) { & $w "<tr><th>Permissions named with -AllowPermission</th><td>$(& $h (@($r.signIn.named) -join ', '))</td></tr>" }
         }
         & $w '</tbody></table>'
         if (@($ra.coverage).Count) {
