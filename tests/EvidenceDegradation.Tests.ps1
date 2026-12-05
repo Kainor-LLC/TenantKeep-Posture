@@ -40,12 +40,13 @@
 #    worked out here with the model's own formulas, and a test holds them to what the model returns, on the baseline
 #    and on the file whose loss raises the score most.
 #
-# Which files. Steps 2 and 3 cost one evaluation each per file, so by default (the gate, the pre-push hook, every CI job
-# but one) they take a fixed sample, chosen by rule from the catalog and this tenant so it is the same on every run:
-# for each domain, the file the most of its checks need (the first by name on a tie); the subscription list
-# (01-subscribed-skus); the Azure subscription list (az-01-subscriptions), whose loss the score tests below rest on;
-# and the list read a row at a time (Read-PostureEvidenceRow and its siblings) that the most checks need. With TKP_EVIDENCE_FULL=1 (build.ps1 -FullEvidence, as
-# CI's property-contract job runs it) every evidence file in the folder is taken. Every test below holds on either
+# Which files. Steps 2 and 3 cost one evaluation each per file, so by default (the gate, the pre-push hook, CI's test
+# matrix) they take a fixed sample, chosen by rule from the catalog and this tenant so it is the same on every run:
+# for each domain, the file the most of its checks need (on a tie, the first by name in ordinal order); the
+# subscription list (01-subscribed-skus); the Azure subscription list (az-01-subscriptions), whose loss the score
+# tests below rest on; and the list read a row at a time (Read-PostureEvidenceRow and its siblings) that the most
+# checks need. With TKP_EVIDENCE_FULL=1 (build.ps1 -FullEvidence, as CI's property-contract job and the release
+# workflow run it) every evidence file in the folder is taken. Every test below holds on either
 # set; a count it expects is scaled to the share of the folder taken. The baseline, the check that the shortcut misses
 # nothing, the no-licence case and the score tests run in both.
 #
@@ -76,8 +77,18 @@ BeforeAll {
     $script:ProfilePath = $tenant.ProfilePath
 
     $script:Full = $env:TKP_EVIDENCE_FULL -eq '1'
-    $script:Data = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; Root = $script:Root; Private = (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'); GetNeed = ${function:Get-EvidenceNeed}; Full = $script:Full } {
-        param($Ev, $ProfilePath, $Root, $Private, $GetNeed, $Full)
+    # The sample's pick from a count by name: the name with the highest count, and on a tie the first in ordinal
+    # order, so the pick is the same whatever the culture of the machine running the test.
+    $script:MostNeeded = {
+        param([hashtable] $Count)
+        $top = $null
+        foreach ($k in @($Count.get_Keys())) {
+            if ($null -eq $top -or $Count[$k] -gt $Count[$top] -or ($Count[$k] -eq $Count[$top] -and [string]::CompareOrdinal([string]$k, [string]$top) -lt 0)) { $top = $k }
+        }
+        $top
+    }
+    $script:Data = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; Root = $script:Root; Private = (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'); GetNeed = ${function:Get-EvidenceNeed}; Full = $script:Full; MostNeeded = $script:MostNeeded } {
+        param($Ev, $ProfilePath, $Root, $Private, $GetNeed, $Full, $MostNeeded)
         $catalog = Import-PostureCheckCatalog
         $baseline = Import-PostureBaseline -Baseline 'standard'
         $orgProfile = Import-PostureProfile -Path $ProfilePath
@@ -155,10 +166,7 @@ BeforeAll {
         foreach ($d in @($providers.Keys)) { $source[$d] = [System.IO.File]::ReadAllText((Join-Path $Private "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact.ps1")) }
 
         # The files steps 2 and 3 take: every one in the full run; otherwise the fixed sample described at the top.
-        $mostNeeded = {
-            param([hashtable] $Count)
-            @($Count.get_Keys() | Sort-Object -Property @{ Expression = { $Count[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false } -CaseSensitive)[0]
-        }
+        $mostNeeded = $MostNeeded
         $pick = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
         foreach ($d in @($needByDomain.get_Keys())) { if ($needByDomain[$d].get_Count() -gt 0) { $null = $pick.Add((& $mostNeeded $needByDomain[$d])) } }
         foreach ($x in '01-subscribed-skus', 'az-01-subscriptions') { if ($x -in $files) { $null = $pick.Add($x) } }
@@ -370,6 +378,16 @@ Describe 'Which evidence files the test takes away' {
         $sample | Should -Contain 'az-01-subscriptions'
         @($script:Data.RowReads).Count | Should -BeGreaterThan 2 -Because 'the providers read lists a row at a time'
         @($sample | Where-Object { $_ -in $script:Data.RowReads }).Count | Should -BeGreaterThan 0 -Because 'a list read a row at a time is taken away too'
+    }
+
+    It 'breaks a tie by ordinal order, the same in every culture: <Why>' -ForEach @(
+        # Ordinal order compares character codes: an upper-case letter before every lower-case one, and a hyphen
+        # before a letter. A culture-aware comparison puts 'a' before 'B'.
+        @{ Why = 'an upper-case name before a lower-case one'; Count = @{ 'a' = 2; 'B' = 2; 'c' = 1 }; Expected = 'B' }
+        @{ Why = 'a hyphen before a letter'; Count = @{ 'aa' = 3; 'a-b' = 3 }; Expected = 'a-b' }
+        @{ Why = 'the highest count first, whatever its name'; Count = @{ 'a' = 1; 'z' = 4; 'B' = 4; 'm' = 5 }; Expected = 'm' }
+    ) {
+        & $script:MostNeeded $Count | Should -BeExactly $Expected
     }
 }
 

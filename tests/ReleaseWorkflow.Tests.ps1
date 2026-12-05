@@ -536,6 +536,17 @@ Describe 'The property contract' {
         $prePush | Should -Match 'build\.ps1 -Task Analyze, Test'
         $prePush | Should -Not -Match 'SkipPropertyContract'
     }
+
+    # A release tag is gated by the evidence degradation test over every file, as CI's property-contract job runs it;
+    # the pre-push hook keeps the sample, so every push stays quick, and CI runs the whole test on what was pushed.
+    It 'is followed before a release by the evidence degradation test over every file; the pre-push hook keeps the sample' {
+        $run = [string](Get-WorkflowStep -Workflow $script:Release -Job 'draft' -Name 'Analyze and test').Run
+        $run | Should -Match '^\./build\.ps1 -Task Analyze, Test\b'
+        $run | Should -Match '(^|\s)-FullEvidence(\s|$)'
+        $run | Should -Not -Match 'TestPath' -Because 'the release runs the whole suite, not one file'
+        $prePush = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' '.githooks' 'pre-push')
+        $prePush | Should -Not -Match 'FullEvidence'
+    }
 }
 
 Describe 'The build dependencies' {

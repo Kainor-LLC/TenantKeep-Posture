@@ -136,8 +136,9 @@ function Get-PostureSignInScope {
         role, and its message does not say which. The sign-in does: its permissions are listed in the token. Kind
         is app (a person signed in through the TenantKeep app), graph (a person who ran Connect-MgGraph) or
         application (a managed identity or an app's own sign-in, which lists its application permissions under the
-        same names). Returns nothing without a Graph session, or when the session lists no permission at all, so
-        that "not known" is never read as "not granted".
+        same names). Returns nothing without a Graph session. When the session lists no permission at all, the
+        kind is still returned, with scopes $null, so that "not known" is never read as "not granted": a caller
+        compares permissions only when scopes is not $null.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -153,8 +154,9 @@ function Get-PostureSignInScope {
         $claims = $(try { ConvertFrom-PostureJwt -Token ([string]$script:PostureSession['tokens']['graph']['accessToken']) } catch { @{} })
         if ($claims -and $claims.ContainsKey('scp')) { $granted = @(([string]$claims['scp']) -split ' ' | Where-Object { $_ }) }
     }
-    if ($granted.Count -eq 0) { return $null }
     $kind = $(if (Test-PostureAppOnlySignIn -AuthType ([string](& $read 'AuthType'))) { 'application' } elseif ($script:PostureSession) { 'app' } else { 'graph' })
+    # A managed identity with no Graph role yet, or a session whose context lists nothing, is still known by kind.
+    if ($granted.Count -eq 0) { return @{ kind = $kind; scopes = $null } }
     return @{ kind = $kind; scopes = $granted }
 }
 
@@ -186,7 +188,8 @@ function Write-PostureStepFailure {
     }
     # A refusal does not say what was missing, the permission or the role. The sign-in does, so which of the step's
     # permissions it did not carry is recorded beside the message, and the advice is written from that. Left out
-    # when the sign-in's own list is not known, which must not read as "nothing was missing".
+    # when the sign-in's own list is not known, which must not read as "nothing was missing"; the kind of sign-in is
+    # recorded all the same, so that the advice names the sign-in the run used.
     # An application reads some steps with a permission of its own (company branding: OrganizationalBranding.Read.All
     # where a person needs User.Read), so for an app-only sign-in those are the permissions recorded and compared.
     $needed = @($need.scopes | Where-Object { $_ })
@@ -196,7 +199,7 @@ function Write-PostureStepFailure {
         if ($signIn) {
             if ([string]$signIn.kind -eq 'application' -and $forApps.Count -gt 0) { $needed = $forApps; $entry['scopes'] = @($forApps) }
             $entry['signIn'] = [string]$signIn.kind
-            if ($needed.Count -gt 0) {
+            if ($needed.Count -gt 0 -and $null -ne $signIn.scopes) {
                 $entry['scopesMissing'] = @($needed | Where-Object { $_ -notin $signIn.scopes })
                 # The ReadWrite form of a missing permission, when the sign-in carries it: an application's own
                 # sign-in (a customer's app, or their own Graph session) can hold AttackSimulation.ReadWrite.All,
@@ -315,7 +318,9 @@ function Get-PostureFailureAdvice {
                 $personOnly = $(try { (Resolve-PostureStepRequirement -Collector ([string]$Failure['collector']) -Label ([string]$Failure['step'])).personOnly } catch { '' })
                 if ($personOnly) { return "$personOnly Nothing to grant. $again collects it when a person signs in for it." }
             }
-            $role = $(if ($roles.Count) { "Give the account that runs the assessment one of: $($roles -join ', ')." } else { 'The account was refused; the message says by what.' })
+            # For an application's own sign-in "the account" is the identity, and so it is called, here and below.
+            $who = $(if ([string]$Failure['signIn'] -eq 'application') { 'identity the run signs in as' } else { 'account that runs the assessment' })
+            $role = $(if ($roles.Count) { "Give the $who one of: $($roles -join ', ')." } elseif ([string]$Failure['signIn'] -eq 'application') { 'The identity was refused; the message says by what.' } else { 'The account was refused; the message says by what.' })
             # Microsoft says "forbidden" for a missing permission and for a missing role alike. When the run
             # recorded which of the step's permissions the sign-in did not carry, the advice says which it is. On
             # a live run (2026-11-23) a Global Administrator was told to get a reader role, in a tenant that had
@@ -360,7 +365,24 @@ function Get-PostureFailureAdvice {
                 }
             }
             $t = $role
-            if ($scopes.Count) { $t += $(if ($OwnClientId) { " Your own registration $OwnClientId needs the delegated permission $($scopes -join ', ') too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center." } else { " The TenantKeep app needs the delegated permission $($scopes -join ', ') too, which the tenant's consent grants." }) }
+            if ($scopes.Count) {
+                # Said for the sign-in the run used, as above: the TenantKeep app only for a run recorded as signed in
+                # through it, the organisation's own registration for a run that used one. A run whose sign-in was
+                # not recorded (no Graph session when it failed, or a run made before signIn was) is told what the
+                # sign-in needs without naming an app it may not have used.
+                $list = $scopes -join ', '
+                $noun = $(if ($scopes.Count -eq 1) { 'permission' } else { 'permissions' })
+                $them = $(if ($scopes.Count -eq 1) { 'it' } else { 'them' })
+                $t += switch ([string]$Failure['signIn']) {
+                    'application' { " The identity the run signs in as needs the application $noun $list too: grant $them (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again." }
+                    'graph' { " The Graph session needs the delegated $noun $list too: connect again with $them in -Scopes, then collect this step again." }
+                    default {
+                        if ($OwnClientId) { " Your own registration $OwnClientId needs the delegated $noun $list too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant $them in the Microsoft Entra admin center." }
+                        elseif ([string]$Failure['signIn'] -eq 'app') { " The TenantKeep app needs the delegated $noun $list too, which the tenant's consent grants." }
+                        else { " The sign-in needs the delegated $noun $list too." }
+                    }
+                }
+            }
             if ($licence) { $t += " It also needs $licence." }
             return $t
         }

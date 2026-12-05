@@ -230,13 +230,43 @@ Describe 'Why a step failed' {
             $unknown = & $script:Fail (Join-Path $script:Root 'unknown') $script:Refused $null $null
             $unknown.Contains('scopesMissing') | Should -BeFalse -Because 'not known must not read as nothing missing'
             $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $unknown } { param($f) Get-PostureFailureAdvice -Failure $f }
-            $advice | Should -Match '^Give the account that runs the assessment one of: Global Reader.*The TenantKeep app needs the delegated permission BitlockerKey\.ReadBasic\.All too'
+            # With no Graph session the sign-in is not known either, so no app is named: the run may not have used one.
+            $advice | Should -Match '^Give the account that runs the assessment one of: Global Reader.* The sign-in needs the delegated permission BitlockerKey\.ReadBasic\.All too\.'
+            $advice | Should -Not -Match 'TenantKeep app'
             $empty = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @(); AuthType = 'Delegated' }
-            (& $script:Fail (Join-Path $script:Root 'empty') $script:Refused $empty $null).Contains('scopesMissing') | Should -BeFalse
+            $e = & $script:Fail (Join-Path $script:Root 'empty') $script:Refused $empty $null
+            $e.Contains('scopesMissing') | Should -BeFalse
+            $e['signIn'] | Should -Be 'graph' -Because 'the kind of sign-in is known when its permission list is not'
             $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All'); AuthType = 'Delegated' }
             $licence = & $script:Fail (Join-Path $script:Root 'licence') 'Response status code does not indicate success: Forbidden (Forbidden). AadPremiumLicenseRequired' $context $null
             $licence['cause'] | Should -Be 'licence'
             $licence.Contains('scopesMissing') | Should -BeFalse
+        }
+
+        It 'names the sign-in a run used when its permission list could not be read: <Case>' -ForEach @(
+            # A managed identity with no Graph role yet lists nothing, and so can a Connect-MgGraph session. The kind is
+            # known from the session all the same, and the advice is for that sign-in, never the TenantKeep app's.
+            @{ Case = 'a managed identity listing nothing'; AuthType = 'ManagedIdentity'; NoContext = $false; SignIn = 'application'; Expect = '^Give the identity the run signs in as one of: Global Reader, .* The identity the run signs in as needs the application permission BitlockerKey\.ReadBasic\.All too: grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run tries this step again\. It also needs Intune\.$' }
+            @{ Case = 'a Connect-MgGraph session listing nothing'; AuthType = 'Delegated'; NoContext = $false; SignIn = 'graph'; Expect = '^Give the account that runs the assessment one of: Global Reader, .* The Graph session needs the delegated permission BitlockerKey\.ReadBasic\.All too: connect again with it in -Scopes, then collect this step again\. It also needs Intune\.$' }
+            @{ Case = 'no Graph session at all'; AuthType = ''; NoContext = $true; SignIn = $null; Expect = '^Give the account that runs the assessment one of: Global Reader, .* The sign-in needs the delegated permission BitlockerKey\.ReadBasic\.All too\. It also needs Intune\.$' }
+        ) {
+            $context = $(if ($NoContext) { $null } else { [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @(); AuthType = $AuthType } })
+            $f = & $script:Fail (Join-Path $script:Root "kind-$AuthType-$NoContext") $script:Refused $context $null
+            $f['cause'] | Should -Be 'permission'
+            $f.Contains('scopesMissing') | Should -BeFalse -Because 'a list that could not be read is not a list of what is missing'
+            if ($SignIn) { $f['signIn'] | Should -Be $SignIn } else { $f.Contains('signIn') | Should -BeFalse }
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match $Expect
+            $advice | Should -Not -Match 'TenantKeep app'
+        }
+
+        It 'names the TenantKeep app for a run signed in through it whose permission list could not be read' {
+            # The run's own session, with a token that carries no scp claim and a context that lists nothing.
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @(); AuthType = 'UserProvidedAccessToken' }
+            $f = & $script:Fail (Join-Path $script:Root 'app-unlisted') $script:Refused $context @{ account = 'admin@contoso.example'; tokens = @{} }
+            $f['signIn'] | Should -Be 'app'
+            $f.Contains('scopesMissing') | Should -BeFalse
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Match "The TenantKeep app needs the delegated permission BitlockerKey\.ReadBasic\.All too, which the tenant's consent grants\."
         }
 
         It 'words the fix for <Kind>' -ForEach @(
@@ -248,6 +278,27 @@ Describe 'Why a step failed' {
                 param($Kind)
                 Get-PostureFailureAdvice -Failure @{ collector = 'Exchange'; step = 'Attack simulations'; cause = 'permission'; roles = @('Security Reader'); scopes = @('AttackSimulation.Read.All'); licence = ''; message = 'Forbidden'; signIn = $Kind; scopesMissing = @('AttackSimulation.Read.All'); scopesReadWrite = @() }
             } | Should -Match $Expect
+        }
+
+        It 'names, when the run recorded no missing permission, what the sign-in it used needs: <Case>' -ForEach @(
+            # The permission sentence names the TenantKeep app only for a run that signed in through it. A run made
+            # with Connect-MgGraph or as a managed identity is told about its own sign-in.
+            @{ Case = 'the TenantKeep app'; SignIn = 'app'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = "Give the account that runs the assessment one of: Global Reader. The TenantKeep app needs the delegated permission BitlockerKey.ReadBasic.All too, which the tenant's consent grants." }
+            @{ Case = 'the organisation''s own registration'; SignIn = 'app'; Own = '99999999-8888-7777-6666-555555555555'; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. Your own registration 99999999-8888-7777-6666-555555555555 needs the delegated permission BitlockerKey.ReadBasic.All too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center.' }
+            @{ Case = 'a Graph session'; SignIn = 'graph'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The Graph session needs the delegated permission BitlockerKey.ReadBasic.All too: connect again with it in -Scopes, then collect this step again.' }
+            @{ Case = 'a Graph session, two permissions'; SignIn = 'graph'; Own = ''; Scopes = @('Policy.Read.All', 'Directory.Read.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The Graph session needs the delegated permissions Policy.Read.All, Directory.Read.All too: connect again with them in -Scopes, then collect this step again.' }
+            @{ Case = 'a managed identity'; SignIn = 'application'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permission BitlockerKey.ReadBasic.All too: grant it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again.' }
+            @{ Case = 'a managed identity, two permissions'; SignIn = 'application'; Own = ''; Scopes = @('Policy.Read.All', 'Directory.Read.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permissions Policy.Read.All, Directory.Read.All too: grant them (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again.' }
+            @{ Case = 'a sign-in not recorded'; SignIn = ''; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The sign-in needs the delegated permission BitlockerKey.ReadBasic.All too.' }
+            @{ Case = 'a sign-in not recorded, own registration'; SignIn = ''; Own = '99999999-8888-7777-6666-555555555555'; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. Your own registration 99999999-8888-7777-6666-555555555555 needs the delegated permission BitlockerKey.ReadBasic.All too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center.' }
+        ) {
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ SignIn = $SignIn; Own = $Own; Scopes = $Scopes } {
+                param($SignIn, $Own, $Scopes)
+                Get-PostureFailureAdvice -Failure @{ collector = 'Entra'; step = 'Made-up step'; cause = 'permission'; roles = @('Global Reader'); scopes = @($Scopes); licence = ''; message = 'Forbidden'; signIn = $SignIn } -OwnClientId $Own
+            }
+            $advice | Should -BeExactly $Expect
+            if ($SignIn -ne 'app') { $advice | Should -Not -Match 'TenantKeep app' }
+            if ($SignIn -ne 'app' -and -not $Own) { $advice | Should -Not -Match 'own registration' }
         }
 
         It 'is not certain when the sign-in carries the ReadWrite form of the permission it lacks' {

@@ -66,7 +66,7 @@ param(
     [switch] $SkipPropertyContract,
 
     # Test task: take every evidence file away in turn in tests/EvidenceDegradation.Tests.ps1, rather than its fixed
-    # sample (TKP_EVIDENCE_FULL=1). Off by default; CI's property-contract job runs it.
+    # sample (TKP_EVIDENCE_FULL=1). Off by default; CI's property-contract job and a release run it.
     [switch] $FullEvidence,
 
     # Test task: the test files to run instead of the whole tests folder.

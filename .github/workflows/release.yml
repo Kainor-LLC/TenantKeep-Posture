@@ -131,7 +131,7 @@ jobs:
 
       - name: Analyze and test
         shell: pwsh
-        run: ./build.ps1 -Task Analyze, Test -SkipInstall
+        run: ./build.ps1 -Task Analyze, Test -SkipInstall -FullEvidence
 
       - name: Render the catalog page
         shell: pwsh

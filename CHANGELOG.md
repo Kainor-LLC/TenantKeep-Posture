@@ -9,11 +9,23 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Run Health names the sign-in a refused step was made with when that sign-in's permission list could not be read:
+  a managed identity with no Graph role yet, or a `Connect-MgGraph` session whose context lists nothing. Until now
+  the run recorded nothing about the sign-in then, and the advice said the TenantKeep app needed the permission. A
+  managed identity is now told to be granted the application permission
+  (`deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture`) and its role sentence names the identity,
+  a Graph session to connect again with the permission in `-Scopes`, and a run whose sign-in is not known (no Graph
+  session when the step failed, or a run recorded before the sign-in was) is told what the sign-in needs without
+  naming the TenantKeep app. A run signed in through the TenantKeep app, or through the organisation's own
+  registration, is told as before. A missing permission is still recorded only when the list was read. (2026-12-04)
 - The test that takes evidence away (`tests/EvidenceDegradation.Tests.ps1`) runs on a fixed sample of the evidence
-  files by default: for each domain the file the most of its checks need, the two subscription lists and a list read
-  a row at a time, 17 of 310 files on the test tenant, the same every run. It took about two minutes and now takes
-  about forty seconds. `build.ps1 -Task Test -FullEvidence` (or `TKP_EVIDENCE_FULL=1`) takes every file, and CI's
-  property-contract job runs it that way. Nothing changes in the module. (2026-12-04)
+  files by default: for each domain the file the most of its checks need (on a tie, the first by name in ordinal
+  order), the two subscription lists and a list read a row at a time (on the demo tenant, which writes no CSV, that
+  list is read through its JSON), 17 of 310 files on the test tenant, the same every run. It took about two minutes
+  and now takes about forty seconds. `build.ps1 -Task Test -FullEvidence` takes every file; `TKP_EVIDENCE_FULL=1`
+  does the same when the test file is run directly, since `build.ps1` sets the variable from the switch. CI's
+  property-contract job and the release workflow run it over every file, so a release tag is gated by the whole
+  test; the pre-push hook keeps the sample. Nothing changes in the module. (2026-12-04)
 - Every folder the module creates for evidence, run output or client data is readable and writable by its owner
   only, from the moment it exists: `~/tenantkeep` and `clients/` when the module makes them, each client folder with
   its `imports/` and `hybrid/`, the output root, each run folder with its `evidence/`, `errors/`, `logs/`,
