@@ -272,6 +272,15 @@ landed on main.
   (`11/20/2026 10:00:00`); it now sends the time as it was recorded. The reason EP-037 and EP-038 give when the alert
   summary was not collected says SecurityAlert.Read.All is approved on the sign-in's app registration, not on the
   TenantKeep app, since a run can sign in through the organisation's own. (2026-12-04)
+- CA-031 and ID-060 say an empty subscription list as the engine does: `01-subscribed-skus.json` was read and lists
+  no subscription, with no "collect Entra again", since collecting again reads the same list. ID-060 sends the admin
+  to the profile; CA-031 says the profile has no licence name for Agent 365 and that a policy blocking every agent
+  identity at high risk passes it whatever the licences. CA-040 reads the licences where the licence gate reads them
+  (the profile when it names some, else the subscriptions read whole), so a tenant whose subscriptions carry
+  Defender for Cloud Apps is judged on its policies instead of reading "not known". The Purview steps for
+  sensitivity labels, label policies, DLP, retention, alert policies and role groups name Global Reader, as the
+  least-privilege run of 2026-11-20 recorded in the collector's note; auto-labeling names it marked (verify).
+  (2026-12-05)
 
 ## 0.4.2-alpha (2026-12-02)
 

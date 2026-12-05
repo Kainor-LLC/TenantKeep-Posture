@@ -9,7 +9,7 @@ function Get-PostureCaFact {
         maxExclusionGroupMembers, reportOnlyMaxDays, disabledMaxDays, namePattern, registrationControl,
         maxGuestSessionHours, maxAdminSessionHours, adminRoleList, riskPolicyControl,
         compliantDeviceScope, policyExclusions, agentRiskPolicyWhen. Profile read: breakGlass (UPNs or display names),
-        platforms, licenses, thresholds.namePattern. Also read: 01-subscribed-skus, for CA-031 under agentRiskPolicyWhen licensed,
+        platforms, licenses, thresholds.namePattern. Also read: 01-subscribed-skus, for CA-031 under agentRiskPolicyWhen licensed and for CA-040 when the profile names no licence,
         04-role-assignments-active, 04-role-assignments-pim-eligible and 04-role-assignments-summary, for the
         directory sync accounts, 02-authentication-methods-policy, for CA-004, and 06-users-breakglass-candidates, for
         the ids of the emergency accounts the profile names.
@@ -790,8 +790,13 @@ function Get-PostureCaFact {
     # CA-040: Defender for Cloud Apps session control (Conditional Access App Control) on some resource, as Microsoft's
     # Zero Trust Assessment reads it (41080): an enabled policy, whoever it is for, with the control on. Stricter in one
     # way: Monitor only records a session and stops nothing, so it does not count. A kind the snapshot does not name, or
-    # one Graph had no name for, is not known.
-    $tokens = @($OrgProfile['licenses'] | Where-Object { $_ })
+    # one Graph had no name for, is not known. The licences come from where the engine's licence gate reads them
+    # (Get-PostureHeldLicence): the profile when it names some, else the subscriptions read whole. A token in
+    # cannotShow (a plan carried under a suffixed name, such as AAD_PREMIUM_GOV) is neither held nor missing, as the
+    # gate reads it.
+    $heldLicence = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+    $tokens = @($(if ($heldLicence) { $heldLicence.held }) | Where-Object { $_ })
+    $cannotShow = @($(if ($heldLicence) { $heldLicence.cannotShow }) | Where-Object { $_ })
     $appControl = @($enabled | Where-Object { (Get-PostureValue $_.session.cloudAppSecurity 'isEnabled' -AbsentIsAnswer) -eq $true -and @($_.targets.includeApplications | Where-Object { $_ -and $_.id -and $_.id -ne 'None' }).Count -gt 0 })
     $appControlKind = { param($p) [string](Get-PostureValue $p.session.cloudAppSecurity 'cloudAppSecurityType' -AbsentIsAnswer) }
     $appControlKnown = @($appControl | Where-Object { (& $appControlKind $_) -in 'mcasConfigured', 'blockDownloads' })
@@ -800,9 +805,14 @@ function Get-PostureCaFact {
     if ($null -eq $facts.appControlPolicies) { $notEvaluated['CA-040'] = "$($appControlUnsaid.Count) enabled policy(ies) use Defender for Cloud Apps session control, and the snapshot does not say what it does (cloudAppSecurityType). $again" }
     $affected.appControlMonitorOnly = @(if ($facts.appControlPolicies -eq 0) { $appControl | ForEach-Object { & $label $_ 'uses session control that only watches (monitor only)' } })
     # Nobody is asked to use a product the tenant is not known to hold.
-    if ($facts.appControlPolicies -eq 0 -and $tokens -notcontains 'MDCA') { $notEvaluated['CA-040'] = $(if ($tokens.Count -eq 0) { 'No enabled policy uses session control, and the profile names no licence, so whether the tenant holds Defender for Cloud Apps is not known. Name the licences in the profile.' } else { 'Requires MDCA.' }) }
+    if ($facts.appControlPolicies -eq 0 -and $tokens -notcontains 'MDCA') {
+        $notEvaluated['CA-040'] = $(if ($null -eq $heldLicence) { 'No enabled policy uses session control, and neither the profile nor the subscription list (01-subscribed-skus.json) says whether the tenant holds Defender for Cloud Apps. Name the licences in the profile.' }
+            elseif ($cannotShow -contains 'MDCA') { 'No enabled policy uses session control, and the subscription list (01-subscribed-skus.json) cannot show whether the tenant holds Defender for Cloud Apps: a plan is carried under a name this report does not list. Name the licences in the profile.' }
+            else { 'Requires MDCA.' })
+    }
     # Defender for Cloud Apps on its own, without Entra ID P1, has no Conditional Access to route a session through.
-    if ($tokens -contains 'MDCA' -and @($tokens | Where-Object { $_ -in 'P1', 'P2', 'E3', 'E5', 'BusinessPremium', 'EntraSuite' }).Count -eq 0) { $notApplicable['CA-040'] = 'The tenant holds Defender for Cloud Apps without Entra ID P1, and a session control needs Conditional Access.' }
+    # Only when P1 is known to be missing: not held, and not a licence the subscriptions cannot show.
+    if ($tokens -contains 'MDCA' -and @(@($tokens) + @($cannotShow) | Where-Object { $_ -in 'P1', 'P2', 'E3', 'E5', 'BusinessPremium', 'EntraSuite' }).Count -eq 0) { $notApplicable['CA-040'] = 'The tenant holds Defender for Cloud Apps without Entra ID P1, and a session control needs Conditional Access.' }
 
     # CA-024: an enabled policy that names no application, no user action and no authentication context applies to
     # nothing, whatever its name promises.
@@ -1224,7 +1234,7 @@ function Get-PostureCaFact {
         $skuRows = @($skus | Where-Object { $_ })
         if ($null -eq $skus) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was not collected ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read in part (Run Health says why; $(Get-PostureResumeCommand -Collector Entra))." }
-        elseif ($skuRows.Count -eq 0) { $notEvaluated['CA-031'] = "Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($skuRows.Count -eq 0) { $notEvaluated['CA-031'] = 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read and lists no subscription, and the profile has no licence name for either. A policy that blocks every agent identity at high risk passes this check whatever the licences.' }
         elseif ('agent365' -notin @(Get-PostureOwnedFeature -Sku $skuRows)) { $notApplicable['CA-031'] = 'The tenant holds neither Agent 365 nor Microsoft 365 E7, which CISA''s baseline asks for before a risk policy for agents (MS.AAD.9.1).' }
     }
 

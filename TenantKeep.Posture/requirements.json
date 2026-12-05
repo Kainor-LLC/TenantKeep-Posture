@@ -150,6 +150,7 @@
       "match": "^Auto-labeling policies$",
       "roles": [
         "Information Protection Reader",
+        "Global Reader (verify)",
         "Compliance Administrator"
       ],
       "licence": "Microsoft 365 E5, E5 Compliance or E5 Information Protection (auto-labeling is not in Business Premium or E3)"
@@ -767,6 +768,7 @@
       "match": "^(Sensitivity labels|Label policies|Auto-labeling policies)$",
       "roles": [
         "Information Protection Reader",
+        "Global Reader",
         "Compliance Administrator"
       ],
       "licence": "Microsoft 365 E3, E5, Business Premium or Purview Information Protection"
@@ -776,6 +778,7 @@
       "match": "^DLP (policies|rules)$",
       "roles": [
         "View-Only DLP Compliance Management (role)",
+        "Global Reader",
         "Compliance Administrator"
       ]
     },
@@ -785,6 +788,7 @@
       "roles": [
         "View-Only Retention Management (role)",
         "View-Only Record Management (role)",
+        "Global Reader",
         "Compliance Administrator"
       ]
     },
@@ -828,6 +832,7 @@
       "match": "^Alert policies$",
       "roles": [
         "View-Only Manage Alerts (role)",
+        "Global Reader",
         "Security Reader"
       ]
     },
@@ -836,6 +841,7 @@
       "match": "^Purview role groups$",
       "roles": [
         "View-Only Organization Management (role)",
+        "Global Reader",
         "Compliance Administrator"
       ]
     },

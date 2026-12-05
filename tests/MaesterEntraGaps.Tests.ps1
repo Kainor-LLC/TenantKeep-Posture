@@ -357,6 +357,18 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $f.facts.securityDefaultsEnabled | Should -BeNullOrEmpty
         (& $script:Facts (& $script:Defaults 'sd-missing' $null $script:Standard)).notEvaluated['ID-060'] | Should -Match '02-security-defaults.json was not collected'
     }
+
+    It 'says a subscription list read whole and empty as the engine does: the profile can say, collecting again cannot' {
+        # Graph answered and listed no subscription: collecting again reads the same list (the engine's licence gate
+        # says the same), so the admin is sent to the profile. Not collected: collecting again is still the remedy.
+        $empty = & $script:Facts (& $script:Defaults 'sd-empty-say' @{ isEnabled = $false } @())
+        $empty.notEvaluated['ID-060'] | Should -Be 'Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus.json was read and lists no subscription, and the profile lists no licences. Without P1 security defaults are needed; with it Conditional Access takes their place. Name the tenant''s licences in the profile (New-PostureProfile -Licenses).'
+        $suite = & $script:Facts (& $script:Defaults 'sd-empty-say-e5' @{ isEnabled = $false } @()) @{} @('E5')
+        $suite.notEvaluated['ID-060'] | Should -Match '01-subscribed-skus\.json was read and lists no subscription\. .*List P1 in the profile if the tenant has it \(New-PostureProfile -Licenses\)\.$'
+        foreach ($r in $empty, $suite) { $r.notEvaluated['ID-060'] | Should -Not -Match 'Collect Entra again|every tenant has one' }
+        $missing = & $script:Facts (& $script:Defaults 'sd-missing-say' @{ isEnabled = $false })
+        $missing.notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus\.json was not collected or was read in part, .*Collect Entra again'
+    }
 }
 
 Describe 'The directory synchronization accounts in Conditional Access (CA-033, MT.1020)' {

@@ -532,12 +532,15 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         (& $scuba (& $files @((& $sku 'AGENT_365' 'Suspended'))))['status'] | Should -Be 'notApplicable' -Because 'a suspended subscription grants nothing'
         (& $scuba (& $files @((& $sku 'SPE_E5')) 0 @($risk))).status | Should -Be 'pass' -Because 'ScubaGear passes a tenant that has the policy, licence or none'
         # Licences not known: no answer, unless the policy is there.
-        foreach ($case in @(@{ Skus = $null; Why = '01-subscribed-skus.json was not collected' }, @{ Skus = @(); Why = '01-subscribed-skus.json lists no subscription' })) {
+        foreach ($case in @(@{ Skus = $null; Why = '01-subscribed-skus.json was not collected' }, @{ Skus = @(); Why = '01-subscribed-skus.json was read and lists no subscription' })) {
             $r = & $scuba (& $files $case.Skus)
             $r.status | Should -Be 'notEvaluated' -Because $case.Why
             $r.reason | Should -Match ([regex]::Escape($case.Why))
             (& $scuba (& $files $case.Skus 0 @($risk))).status | Should -Be 'pass' -Because "$($case.Why), and the policy is there"
         }
+        # A list read whole and empty: Graph answered, and collecting again reads the same list, as the engine says.
+        # The profile has no licence name for Agent 365, so it is not offered as the remedy either.
+        (& $scuba (& $files @())).reason | Should -Be 'Whether the tenant holds Agent 365 or Microsoft 365 E7 is not known: 01-subscribed-skus.json was read and lists no subscription, and the profile has no licence name for either. A policy that blocks every agent identity at high risk passes this check whatever the licences.'
         # Licences read in part: the rows not read could hold Agent 365, so a list without it is no answer, never
         # not applicable; the policy, where it is there, still passes.
         Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '01-subscribed-skus'; collector = 'Entra'; step = 'Subscribed SKUs'; why = 'Authorization_RequestDenied' }) }

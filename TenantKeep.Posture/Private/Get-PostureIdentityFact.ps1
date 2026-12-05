@@ -2090,11 +2090,17 @@ function Get-PostureIdentityFact {
     elseif (-not (Test-PostureRowValue @($defaults) 'isEnabled')) { $notEvaluated['ID-060'] = "02-security-defaults.json does not say whether security defaults are on. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     else {
         $facts.securityDefaultsEnabled = (& $v $defaults 'isEnabled') -eq $true
-        $skuRows = @((& $load '01-subscribed-skus') | Where-Object { $_ })
+        $skuFile = & $load '01-subscribed-skus'
+        $skuRows = @($skuFile | Where-Object { $_ })
+        $skuPartial = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0
+        # Read whole and empty: Graph listed no subscription, and collecting again reads the same list, so only the
+        # profile can say (the engine's licence gate says the same). Not collected or read in part: collect again.
+        $skuEmpty = $null -ne $skuFile -and -not $skuPartial -and $skuRows.Count -eq 0
+        $skuSays = $(if ($skuEmpty) { '01-subscribed-skus.json was read and lists no subscription' } else { '01-subscribed-skus.json was not collected or was read in part' })
         $lic = @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
         $p1 = $null
         $p1Reason = $null
-        if ($skuRows.Count -gt 0 -and @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -eq 0) {
+        if ($skuRows.Count -gt 0 -and -not $skuPartial) {
             $unstated = @($skuRows | Where-Object { -not [string](& $v $_ 'capabilityStatus') })
             $bringing = @($unstated | Where-Object { 'entraP1' -in @(Get-PostureOwnedFeature -Sku @($_)) })
             if ('entraP1' -in @(Get-PostureOwnedFeature -Sku @($skuRows | Where-Object { [string](& $v $_ 'capabilityStatus') }))) { $p1 = $true }
@@ -2124,12 +2130,12 @@ function Get-PostureIdentityFact {
             $unsure = @($lic | Where-Object { $_ -in $eitherTokens } | Sort-Object -Unique)
             if (@($lic | Where-Object { $_ -in $p1Tokens }).Count -gt 0) { $p1 = $true }
             elseif ($unsure.Count -gt 0) {
-                $p1Reason = "Whether the tenant has Entra ID P1 is not known: the profile lists $($unsure -join ' and '), which stands for both the Microsoft 365 suite, which includes Entra ID P1, and the Office 365 suite, which does not, and 01-subscribed-skus.json was not collected, was read in part or lists no subscription. Without P1 security defaults are needed; with it Conditional Access takes their place. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or list P1 in the profile if the tenant has it."
+                $p1Reason = "Whether the tenant has Entra ID P1 is not known: the profile lists $($unsure -join ' and '), which stands for both the Microsoft 365 suite, which includes Entra ID P1, and the Office 365 suite, which does not, and $skuSays. Without P1 security defaults are needed; with it Conditional Access takes their place. $(if ($skuEmpty) { 'List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).' } else { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or list P1 in the profile if the tenant has it." })"
             }
             else { $p1 = $false }
         }
         if ($p1 -eq $true) { $notApplicable['ID-060'] = 'The tenant holds Entra ID P1, where Conditional Access takes the place of security defaults and the Conditional Access checks judge it; Maester asks this only of a tenant without it (MT.1021).' }
-        elseif ($null -eq $p1) { $notEvaluated['ID-060'] = $(if ($p1Reason) { $p1Reason } else { "Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus.json was not collected, was read in part or lists no subscription, and the profile lists no licences. Without P1 security defaults are needed; with it Conditional Access takes their place. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }) }
+        elseif ($null -eq $p1) { $notEvaluated['ID-060'] = $(if ($p1Reason) { $p1Reason } else { "Whether the tenant has Entra ID P1 is not known: $skuSays, and the profile lists no licences. Without P1 security defaults are needed; with it Conditional Access takes their place. $(if ($skuEmpty) { 'Name the tenant''s licences in the profile (New-PostureProfile -Licenses).' } else { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or name the tenant's licences in the profile (New-PostureProfile -Licenses)." })" }) }
     }
 
     $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'ID-003' = @{ name = 'syncedAdminScope'; values = 'standing', 'all' }; 'ID-057' = @{ name = 'narrowerRoleList'; values = 'privileged', 'cisa' }; 'ID-058' = @{ name = 'pimRoleList'; values = 'privileged', 'cisa' }; 'ID-008' = @{ name = 'userConsentAllowed'; values = 'lowImpact', 'none' }; 'ID-020' = @{ name = 'guestInviters'; values = 'members', 'guestInviters' }; 'ID-021' = @{ name = 'guestAccess'; values = 'restricted', 'limited' } }

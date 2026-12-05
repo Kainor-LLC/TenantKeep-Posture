@@ -385,6 +385,88 @@ Describe 'CA-016 to CA-029' {
         (& $of (& $script:NewPolicy 'plain') @('MDCA')).status | Should -Be 'notApplicable' -Because 'a session policy needs Conditional Access'
     }
 
+    It 'CA-040 reads the licences from the subscriptions when the profile names none, as the engine''s licence gate does' {
+        # The profile is there and names no licence: the engine reads what the tenant holds from 01-subscribed-skus,
+        # and the provider has to read the same source, or it says it does not know of a licence the gate has seen.
+        $plan = { param([string[]] $Plans) @(foreach ($n in $Plans) { [ordered]@{ servicePlanId = [guid]::NewGuid().ToString(); servicePlanName = $n; provisioningStatus = 'Success'; appliesTo = 'User' } }) }
+        $sku = { param([string] $Part, [string[]] $Plans) [ordered]@{ skuPartNumber = $Part; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = [ordered]@{ enabled = 10; suspended = 0; warning = 0 }; servicePlans = @(& $plan $Plans) } }
+        $judge = {
+            param($Policy, $Skus)
+            $dir = & $script:NewSnapshot @($Policy)
+            if ($null -ne $Skus) { ConvertTo-Json -InputObject @($Skus) -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '01-subscribed-skus.json') }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            (& $script:Judge $dir @() 'ca' 'standard' @())['CA-040']
+        }
+        $ems = & $sku 'EMSPREMIUM' @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'INTUNE_A', 'ADALLOM_S_STANDALONE')
+        $session = & $script:NewPolicy 'app control' { param($p) $p.grantControls = $null; $p.conditions.applications.includeApplications = @('Office365'); $p.sessionControls = @{ cloudAppSecurity = @{ isEnabled = $true; cloudAppSecurityType = 'blockDownloads' } } }
+        $r = & $judge (& $script:NewPolicy 'plain') @($ems)
+        $r.status | Should -Be 'fail' -Because 'the subscriptions carry Defender for Cloud Apps and no enabled policy uses session control'
+        $r.reason | Should -Not -Match 'not known'
+        (& $judge $session @($ems)).status | Should -Be 'pass'
+        # Defender for Cloud Apps alone in the subscriptions, without Entra ID P1: no Conditional Access to route through.
+        # The part number is one the report knows (INTUNE_A), so no suite carrying P1 can hide behind it.
+        $alone = & $judge (& $script:NewPolicy 'plain') @(& $sku 'INTUNE_A' @('ADALLOM_S_STANDALONE'))
+        $alone.status | Should -Be 'notApplicable'
+        $alone.reason | Should -Match 'without Entra ID P1'
+        # A part number the report does not know may be a suite that carries P1 under a name of its own (the suite
+        # tokens are in cannotShow), so P1 is not known to be missing and the check is judged.
+        $unknownPart = & $judge (& $script:NewPolicy 'plain') @(& $sku 'ADALLOM_STANDALONE' @('ADALLOM_S_STANDALONE'))
+        $unknownPart.status | Should -Be 'fail'
+        # Subscriptions without it: the gate says the tenant does not hold it.
+        $none = & $judge (& $script:NewPolicy 'plain') @(& $sku 'AAD_PREMIUM' @('AAD_PREMIUM'))
+        $none.status | Should -Be 'notApplicable'
+        $none.reason | Should -Be 'Requires MDCA.'
+        # Neither the profile nor a subscription list: no answer, never a fail.
+        (& $judge (& $script:NewPolicy 'plain') $null).status | Should -Be 'notEvaluated'
+    }
+
+    It 'CA-040 takes a licence the subscriptions cannot show (a plan under a suffixed name) as not known, as the engine''s licence gate does' {
+        # A plan carried with a suffix (AAD_PREMIUM_GOV beside AAD_PREMIUM) is in Get-PostureHeldLicence's cannotShow:
+        # the tenant may hold the feature under a name the report does not list. The gate does not gate on it, and
+        # the provider must not read it as missing either. The part number (INTUNE_A) implies neither feature.
+        $plan = { param([string[]] $Plans) @(foreach ($n in $Plans) { [ordered]@{ servicePlanId = [guid]::NewGuid().ToString(); servicePlanName = $n; provisioningStatus = 'Success'; appliesTo = 'User' } }) }
+        $sku = { param([string] $Part, [string[]] $Plans) [ordered]@{ skuPartNumber = $Part; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = [ordered]@{ enabled = 10; suspended = 0; warning = 0 }; servicePlans = @(& $plan $Plans) } }
+        $judge = {
+            param($Policy, $Skus)
+            $dir = & $script:NewSnapshot @($Policy)
+            ConvertTo-Json -InputObject @($Skus) -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '01-subscribed-skus.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            (& $script:Judge $dir @() 'ca' 'standard' @())['CA-040']
+        }
+        $session = & $script:NewPolicy 'app control' { param($p) $p.grantControls = $null; $p.conditions.applications.includeApplications = @('Office365'); $p.sessionControls = @{ cloudAppSecurity = @{ isEnabled = $true; cloudAppSecurityType = 'blockDownloads' } } }
+        # Entra ID P1 under a suffixed plan, Defender for Cloud Apps held: P1 is not known to be missing, so the
+        # session policy is judged.
+        $p1Unsaid = & $sku 'INTUNE_A' @('AAD_PREMIUM_GOV', 'ADALLOM_S_STANDALONE')
+        $r = & $judge $session @($p1Unsaid)
+        $r.status | Should -Be 'pass' -Because 'an enabled policy routes sessions through Defender for Cloud Apps and blocks downloads'
+        $r = & $judge (& $script:NewPolicy 'plain') @($p1Unsaid)
+        $r.status | Should -Not -Be 'notApplicable' -Because 'the subscriptions cannot show that the tenant lacks Entra ID P1'
+        $r.status | Should -Be 'fail'
+        # Defender for Cloud Apps under a suffixed plan, no session policy: whether the tenant holds it is not known.
+        $r = & $judge (& $script:NewPolicy 'plain') @(& $sku 'INTUNE_A' @('AAD_PREMIUM', 'ADALLOM_S_STANDALONE_GOV'))
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Not -Be 'Requires MDCA.'
+        $r.reason | Should -Match 'cannot show whether the tenant holds Defender for Cloud Apps'
+    }
+
+    It 'CA-040 from the provider alone: the profile''s licences when it names some, else the subscriptions read whole, else not known' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Dir = (& $script:NewSnapshot @(& $script:NewPolicy 'plain')); Skus = (Join-Path $script:Sample '01-subscribed-skus.json') } {
+            param($Dir, $Skus)
+            $org = Import-PostureProfile; $org.present = $true
+            $f = Get-PostureCaFact -Evidence $Dir -OrgProfile $org -Thresholds @{}
+            $f.facts.appControlPolicies | Should -Be 0
+            $f.notEvaluated['CA-040'] | Should -Be 'No enabled policy uses session control, and neither the profile nor the subscription list (01-subscribed-skus.json) says whether the tenant holds Defender for Cloud Apps. Name the licences in the profile.'
+            Copy-Item -LiteralPath $Skus -Destination $Dir
+            Clear-PostureEvidenceCache -Confirm:$false
+            $f = Get-PostureCaFact -Evidence $Dir -OrgProfile $org -Thresholds @{}
+            $f.notEvaluated.Contains('CA-040') | Should -BeFalse -Because 'the sample subscriptions carry ADALLOM_S_STANDALONE and Entra ID P1'
+            $f.notApplicable.Contains('CA-040') | Should -BeFalse
+            # A profile that names licences is read before the subscriptions, as the engine reads it.
+            $org.licenses = @('P1')
+            (Get-PostureCaFact -Evidence $Dir -OrgProfile $org -Thresholds @{}).notEvaluated['CA-040'] | Should -Be 'Requires MDCA.'
+        }
+    }
+
     It 'CA-017 under CISA asks for the managed device, not the device or MFA' {
         $register = { param([string[]] $Controls, [string] $Operator = 'OR', [string[]] $Groups = @()) & $script:NewPolicy 'register' { param($p) $p.conditions.applications.includeApplications = @(); $p.conditions.applications.includeUserActions = @('urn:user:registersecurityinfo'); $p.grantControls.builtInControls = $Controls; $p.grantControls.operator = $Operator; $p.conditions.users.excludeGroups = $Groups } }
         & $script:StatusOf 'CA-017' @(& $register @('compliantDevice', 'domainJoinedDevice')) 'cisa-scuba' | Should -Be 'pass'

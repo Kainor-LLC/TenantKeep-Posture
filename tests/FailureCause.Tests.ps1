@@ -44,6 +44,50 @@ Describe 'Why a step failed' {
         }
     }
 
+    It 'names Global Reader for each Purview step the recorded least-privilege run saw it read, and for none it did not' {
+        InModuleScope TenantKeep.Posture {
+            # The Purview collector's note records a least-privilege run of 2026-11-20: Global Reader read sensitivity
+            # labels, DLP, retention, alert policies and role groups, and not Insider Risk, Communication Compliance,
+            # audit retention or eDiscovery. The step entries are what Run Health quotes, so they say the same.
+            $note = [string](Get-PostureRequirementMap).collectors['Purview'].note
+            $note | Should -Match '^Global Reader reads sensitivity labels, DLP, retention, alert policies and role groups \(seen on a least-privilege run, 2026-11-20\)'
+            foreach ($label in 'Sensitivity labels', 'Label policies', 'DLP policies', 'DLP rules', 'Retention policies', 'Retention rules', 'Retention labels', 'Alert policies', 'Purview role groups') {
+                (Resolve-PostureStepRequirement -Collector Purview -Label $label).roles | Should -Contain 'Global Reader' -Because "the run of 2026-11-20 saw Global Reader read $label"
+            }
+            foreach ($label in 'Insider Risk policies', 'Communication Compliance', 'Communication Compliance rules', 'Audit retention policies', 'eDiscovery cases') {
+                @((Resolve-PostureStepRequirement -Collector Purview -Label $label).roles | Where-Object { $_ -like 'Global Reader*' }) | Should -BeNullOrEmpty -Because "the run of 2026-11-20 saw Global Reader refused $label"
+            }
+            # Steps the note does not name keep Global Reader marked as not seen.
+            (Resolve-PostureStepRequirement -Collector Purview -Label 'Auto-labeling policies').roles | Should -Contain 'Global Reader (verify)'
+            @((Resolve-PostureStepRequirement -Collector Purview -Label 'Information barriers').roles | Where-Object { $_ -eq 'Global Reader' }) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'compares permission names without regard to case, since Microsoft''s reference and the manifest spell one differently' {
+        # Microsoft's permissions reference (the excerpt vendored for the upkeep test) spells BitlockerKey.ReadBasic.All
+        # with a small l; app.json asks for BitLockerKey.ReadBasic.All. requirements.json keeps the reference's
+        # spelling, so every comparison of a scope it names with the manifest or a token is made without regard to
+        # case, as PowerShell's -in, -contains and -notin are. (verify) which form a live token's scp claim carries.
+        $reference = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' 'upkeep' 'permissions-reference.md')
+        $listed = @([regex]::Matches($reference, '(?m)^### (\S+)\s*$') | ForEach-Object { $_.Groups[1].Value })
+        $requirements = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10
+        $named = @(foreach ($entry in @($requirements['collectors'].Values) + @($requirements['steps'])) { foreach ($k in 'scopes', 'applicationScopes') { if ($entry.Contains($k)) { @($entry[$k]) } } }) | Where-Object { $_ } | Sort-Object -Unique
+        foreach ($scope in $named) {
+            $same = @($listed | Where-Object { $_ -eq $scope })
+            if ($same.Count -gt 0) { $same[0] | Should -BeExactly $scope -Because "requirements.json spells $scope as Microsoft's permissions reference does" }
+        }
+        $named | Should -Contain 'BitlockerKey.ReadBasic.All'
+        $graph = @(@((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'app.json') | ConvertFrom-Json -AsHashtable -Depth 10)['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
+        $graph | Should -Contain 'BitlockerKey.ReadBasic.All' -Because 'the manifest carries the permission requirements.json names, whatever the case'
+        InModuleScope TenantKeep.Posture {
+            # The consent screen's list of what reads with each permission looks the manifest's spelling up in
+            # requirements.json; a step failure compares the step's list with the token's (the test below for
+            # 'records the permission the sign-in did not carry' gives a token BitLockerKey.ReadBasic.All).
+            Get-PostureScopeConsumer -Scope 'BitLockerKey.ReadBasic.All' -Resource graph | Should -Be 'Intune: BitLocker recovery keys'
+            Get-PostureScopeConsumer -Scope 'BitlockerKey.ReadBasic.All' -Resource graph | Should -Be 'Intune: BitLocker recovery keys'
+        }
+    }
+
     It 'has a requirement for every collector, and every step pattern is a valid regex for a known collector' {
         InModuleScope TenantKeep.Posture {
             $map = Get-PostureRequirementMap

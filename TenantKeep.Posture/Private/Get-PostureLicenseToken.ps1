@@ -234,6 +234,32 @@ function Get-PostureSubscriptionLicence {
     return @{ held = $held; cannotShow = @($cannot) }
 }
 
+function Get-PostureHeldLicence {
+    <#
+    .SYNOPSIS
+        The licence tokens the tenant holds, from the one source the licence gate reads: the profile's list when a
+        profile is there and names licences, else what the subscriptions carry when 01-subscribed-skus was read whole
+        (Get-PostureSubscriptionLicence). $null when neither says.
+    .DESCRIPTION
+        Returns held (the tokens), cannotShow (tokens the subscriptions cannot tell either way, empty for the profile)
+        and source ('profile' or 'subscriptions'). The engine gates checks on this answer, and a fact provider that
+        weighs a licence reads it too, so the two never disagree about what the tenant holds.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string] $Evidence,
+        [Parameter()] [AllowNull()] [System.Collections.IDictionary] $OrgProfile
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $named = @($(if ($null -ne $OrgProfile -and $OrgProfile.Contains('licenses')) { $OrgProfile['licenses'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if ($null -ne $OrgProfile -and $OrgProfile.Contains('present') -and $OrgProfile['present'] -and $named.Count -gt 0) { return @{ held = $named; cannotShow = @(); source = 'profile' } }
+    $fromSubscriptions = Get-PostureSubscriptionLicence -Evidence $Evidence
+    if ($fromSubscriptions) { return @{ held = @($fromSubscriptions.held); cannotShow = @($fromSubscriptions.cannotShow); source = 'subscriptions' } }
+    return $null
+}
+
 function Get-PostureMaesterLicence {
     <#
     .SYNOPSIS

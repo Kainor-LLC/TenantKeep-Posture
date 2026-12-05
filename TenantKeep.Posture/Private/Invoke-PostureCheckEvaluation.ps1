@@ -159,15 +159,13 @@ function Invoke-PostureCheckEvaluation {
     $evidenceName = { param($x) ([string]$x) -replace '\.(json|csv)$', '' }
 
     # The licences the tenant holds, for the licence gate: the profile's list when it states one; else what the
-    # subscriptions carry, when 01-subscribed-skus was read whole (Get-PostureSubscriptionLicence). Otherwise not known
-    # ($null), and a check that needs a licence is not evaluated. From the subscriptions, a check that names a licence
-    # they cannot show (SAM, or a suite token beside a suite the report does not know) is not gated: the facts decide.
+    # subscriptions carry, when 01-subscribed-skus was read whole (Get-PostureHeldLicence, which the providers that
+    # weigh a licence read too). Otherwise not known ($null), and a check that needs a licence is not evaluated. From
+    # the subscriptions, a check that names a licence they cannot show (SAM, or a suite token beside a suite the report
+    # does not know) is not gated: the facts decide.
     $heldLicences = $null; $unshowable = @()
-    if ($OrgProfile.present -and @($OrgProfile.licenses | Where-Object { $_ }).Count -gt 0) { $heldLicences = @($OrgProfile.licenses | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
-    else {
-        $fromSubscriptions = Get-PostureSubscriptionLicence -Evidence $Evidence
-        if ($fromSubscriptions) { $heldLicences = @($fromSubscriptions.held); $unshowable = @($fromSubscriptions.cannotShow) }
-    }
+    $held = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+    if ($held) { $heldLicences = @($held.held); $unshowable = @($held.cannotShow) }
     # Why the licences are not known, said once for every check that needs one: what became of the subscription
     # list (in the words the evidence contract uses for a missing file), and what the profile says.
     $licencesUnknown = $null
