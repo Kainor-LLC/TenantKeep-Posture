@@ -33,7 +33,7 @@
     },
     {
       "path": "applications(...)",
-      "version": "beta",
+      "version": "v1.0",
       "method": "GET",
       "select": [
         "appId",
@@ -683,7 +683,7 @@
     },
     {
       "path": "groups/{id}/members/microsoft.graph.group",
-      "version": "beta",
+      "version": "v1.0",
       "method": "GET",
       "select": [
         "id"
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "servicePrincipals/{id}/appRoleAssignedTo",
-      "version": "beta",
+      "version": "v1.0",
       "method": "GET",
       "select": [
         "id",
@@ -1706,17 +1706,8 @@
       ],
       "expand": [],
       "files": [
+        "Invoke-PostureEntraCollection.ps1",
         "Invoke-PostureNetworkAccessCollection.ps1"
-      ]
-    },
-    {
-      "path": "servicePrincipals/{id}/appRoleAssignedTo",
-      "version": "v1.0",
-      "method": "GET",
-      "select": [],
-      "expand": [],
-      "files": [
-        "Invoke-PostureEntraCollection.ps1"
       ]
     },
     {
@@ -1741,28 +1732,11 @@
     },
     {
       "path": "servicePrincipals/{id}",
-      "version": "beta",
+      "version": "v1.0",
       "method": "GET",
       "select": [
         "appRoleAssignmentRequired",
         "id"
-      ],
-      "expand": [],
-      "files": [
-        "Invoke-PostureNetworkAccessCollection.ps1"
-      ]
-    },
-    {
-      "path": "servicePrincipals",
-      "version": "beta",
-      "method": "GET",
-      "select": [
-        "accountEnabled",
-        "appId",
-        "appRoleAssignmentRequired",
-        "displayName",
-        "id",
-        "tags"
       ],
       "expand": [],
       "files": [
@@ -1796,6 +1770,7 @@
         "Connect-PostureServicesSession.ps1",
         "Connect-PostureSharePointSession.ps1",
         "Invoke-PostureEntraCollection.ps1",
+        "Invoke-PostureNetworkAccessCollection.ps1",
         "Resolve-PostureCaName.ps1"
       ]
     },

@@ -6,7 +6,8 @@ function Invoke-PostureNetworkAccessCollection {
         linked to them, the Conditional Access policies that hand them out, web filtering, cloud firewall and TLS
         inspection policies, Private Access applications with what they publish, and the tenant settings. Graph beta,
         GET only, with NetworkAccess.Read.All, Policy.Read.All for the Conditional Access policies and Application.Read.All for
-        what an application publishes.
+        what an application publishes. The directory objects around them (service principals, who is assigned to them,
+        the groups those hold, an application's object id) come from v1.0, which has everything read of them.
     .DESCRIPTION
         Called by Invoke-PostureEntraCollection only where the subscriptions carry Internet Access or Private Access:
         a tenant without either answers these addresses with errors.
@@ -38,6 +39,10 @@ function Invoke-PostureNetworkAccessCollection {
     $saveOne = { param($Data, [string] $Name) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data)) }
     $get = { param([string] $Uri) @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion beta) }
     $one = { param([string] $Uri) Invoke-PostureGraphRequest -Uri $Uri -ApiVersion beta -Single }
+    # The directory reads: v1.0 has these objects with every property selected of them (checked against Microsoft's
+    # published schema 2026-12-04). An id from a beta read is the same object's id in v1.0.
+    $getDirectory = { param([string] $Uri) @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion v1.0) }
+    $oneDirectory = { param([string] $Uri) Invoke-PostureGraphRequest -Uri $Uri -ApiVersion v1.0 -Single }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     # A row property from what Graph sent: left out of the JSON row when the object does not have it, null when it
     # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
@@ -54,7 +59,7 @@ function Invoke-PostureNetworkAccessCollection {
     $assignmentsOf = {
         param([string] $Id)
         $found = @{ any = $false; unsaid = 0; groups = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
-        $null = Invoke-PostureGraphRequest -Uri "servicePrincipals/$Id/appRoleAssignedTo?`$select=id,principalId,principalType&`$top=999" -ApiVersion beta -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "servicePrincipals/$Id/appRoleAssignedTo?`$select=id,principalId,principalType&`$top=999" -ApiVersion v1.0 -OnPage {
             param($page)
             foreach ($a in @($page | Where-Object { $_ })) {
                 $found.any = $true
@@ -75,7 +80,7 @@ function Invoke-PostureNetworkAccessCollection {
         $holds = @{}
         if (@($Ids).Count -eq 0) { return $holds }
         $failure = ''
-        $answers = @($(try { Invoke-PostureGraphBatch -Url @($Ids | ForEach-Object { "groups/$_/members/microsoft.graph.group?`$select=id&`$top=999" }) -ApiVersion 'beta' -Label 'Groups assigned in Global Secure Access' } catch { $failure = [string]$_.Exception.Message }) | Where-Object { $_ })
+        $answers = @($(try { Invoke-PostureGraphBatch -Url @($Ids | ForEach-Object { "groups/$_/members/microsoft.graph.group?`$select=id&`$top=999" }) -ApiVersion 'v1.0' -Label 'Groups assigned in Global Secure Access' } catch { $failure = [string]$_.Exception.Message }) | Where-Object { $_ })
         for ($i = 0; $i -lt @($Ids).Count; $i++) {
             $a = $(if ($i -lt $answers.Count) { $answers[$i] })
             $holds[$Ids[$i]] = $(if ($null -eq $a) { $null } elseif ($a.status -eq 404) { $false } elseif ($a.status -le 0 -or $a.status -ge 400 -or -not (Test-PostureValuePresent $a.body 'value')) { $null } else { @(@(& $v $a.body 'value') | Where-Object { $_ }).Count -gt 0 })
@@ -104,7 +109,7 @@ function Invoke-PostureNetworkAccessCollection {
                 $item = $_; $spId = [string](& $v $item 'servicePrincipal.id')
                 $required = $null; $assigned = $null; $failure = $expansion
                 if ($spId) {
-                    $required = $(try { & $v (& $one "servicePrincipals/$($spId)?`$select=id,appRoleAssignmentRequired") 'appRoleAssignmentRequired' } catch { $failure = [string]$_.Exception.Message })
+                    $required = $(try { & $v (& $oneDirectory "servicePrincipals/$($spId)?`$select=id,appRoleAssignmentRequired") 'appRoleAssignmentRequired' } catch { $failure = [string]$_.Exception.Message })
                     $assigned = $(try { & $assignmentsOf $spId } catch { $failure = [string]$_.Exception.Message })
                 }
                 $lookups.profiles++
@@ -216,9 +221,9 @@ function Invoke-PostureNetworkAccessCollection {
         # looked up, Total how many there are) says so. Quick Access is also looked for by its own tag, as Maester
         # does, should it not carry the tag of the others (verify).
         $select = "`$select=id,appId,displayName,accountEnabled,appRoleAssignmentRequired,tags"
-        $apps = @(& $get "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&$select")
+        $apps = @(& $getDirectory "servicePrincipals?`$filter=tags/any(c:c eq 'IsAccessibleViaZTNAClient')&$select")
         $listed = @($apps | ForEach-Object { [string](& $v $_ 'id') })
-        $apps += @(& $get "servicePrincipals?`$filter=tags/any(c:c eq 'NetworkAccessQuickAccessApplication')&$select" | Where-Object { [string](& $v $_ 'id') -notin $listed })
+        $apps += @(& $getDirectory "servicePrincipals?`$filter=tags/any(c:c eq 'NetworkAccessQuickAccessApplication')&$select" | Where-Object { [string](& $v $_ 'id') -notin $listed })
         # Quick Access first, so that it is among the ones looked up however many there are.
         $apps = @(@($apps | Where-Object { @(& $v $_ 'tags') -contains 'NetworkAccessQuickAccessApplication' }) + @($apps | Where-Object { @(& $v $_ 'tags') -notcontains 'NetworkAccessQuickAccessApplication' }))
         $privateApps.listed = $apps
@@ -262,7 +267,7 @@ function Invoke-PostureNetworkAccessCollection {
         $cut = Limit-PostureList -InputObject @($privateApps.listed) -Limit 500
         $looked = @($cut.Items)
         $ids = @($looked | ForEach-Object { [string](& $v $_ 'appId') })
-        $objects = @($(if ($looked.Count) { Invoke-PostureGraphBatch -Url @($ids | ForEach-Object { "applications(appId='$_')?`$select=id,appId" }) -ApiVersion 'beta' -Label 'Private Access applications' }) | Where-Object { $_ })
+        $objects = @($(if ($looked.Count) { Invoke-PostureGraphBatch -Url @($ids | ForEach-Object { "applications(appId='$_')?`$select=id,appId" }) -ApiVersion 'v1.0' -Label 'Private Access applications' }) | Where-Object { $_ })
         $hosts = @{}; foreach ($kind in 'kerberos', 'ldap', 'kerberosRun', 'ldapRun') { $hosts[$kind] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
         $whole = $cut.Coverage.Truncated -ne $true
         $refused = [System.Collections.Generic.List[string]]::new()

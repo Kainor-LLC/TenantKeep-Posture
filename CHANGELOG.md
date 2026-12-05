@@ -9,6 +9,12 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- The Global Secure Access collection reads its directory objects from Graph v1.0 instead of beta: the service
+  principals of the forwarding profiles and of the Private Access applications, who is assigned to them, which of the
+  groups assigned hold another group, and an application's object id. Microsoft's published v1.0 schema has each of
+  them with every property the collection selects (checked 2026-12-04). What Global Secure Access itself answers, the
+  session controls of a Conditional Access policy and what an application publishes stay on beta, the only version
+  that has them. The files and what the checks read from them are unchanged. (2026-12-04)
 - Run Health names the sign-in a refused step was made with when that sign-in's permission list could not be read:
   a managed identity with no Graph role yet, or a `Connect-MgGraph` session whose context lists nothing. Until now
   the run recorded nothing about the sign-in then, and the advice said the TenantKeep app needed the permission. A

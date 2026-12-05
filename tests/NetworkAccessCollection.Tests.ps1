@@ -95,9 +95,9 @@ BeforeAll {
 AfterAll { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'The Global Secure Access collection' {
-    It 'asks Graph beta for settings only, at addresses it names, and writes the ten files and the summaries of the private applications and what they publish' {
+    It 'asks Graph for settings only, at addresses it names, and writes the ten files and the summaries of the private applications and what they publish' {
         InModuleScope TenantKeep.Posture {
-            @($script:Asked | Where-Object { $_.ApiVersion -ne 'beta' }).Count | Should -Be 0 -Because 'the API version is pinned on every call'
+            @($script:Asked | Where-Object { $_.ApiVersion -notin 'v1.0', 'beta' }).Count | Should -Be 0 -Because 'the API version is pinned on every call'
             $known = '^(\$batch$|networkAccess/(forwardingProfiles|filteringProfiles|filteringPolicies|cloudFirewallPolicies|tlsInspectionPolicies|tls/externalCertificateAuthorityCertificates|connectivity/remoteNetworks|settings/conditionalAccess|settings/crossTenantAccess|privateNetworks|deployments|reports/getDeviceUsageSummary\()|servicePrincipals(\?|/[a-z0-9-]+(\?|/appRoleAssignedTo\?))|applications/[a-z-]+/onPremisesPublishing/segmentsConfiguration/microsoft\.graph\.ipSegmentConfiguration/applicationSegments$|identity/conditionalAccess/(namedLocations|policies)\?)'
             foreach ($call in $script:Asked) { $call.Uri | Should -Match $known }
             @($script:Asked | Where-Object { $_.Uri -match 'onPremisesPublishingProfiles' }).Count | Should -Be 0 -Because 'connectors are listed only with a write permission, which this sign-in does not hold'
@@ -107,6 +107,20 @@ Describe 'The Global Secure Access collection' {
             foreach ($url in @($script:Batched | Where-Object { $_ -notlike '/applications*' })) { $url | Should -Match '^/groups/grp-[a-z]+/members/microsoft\.graph\.group\?\$select=id&\$top=999$' -Because 'of a group only the groups in it are read, never the people' }
             @($script:Result['files'] | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @('gsa-01-forwarding-profiles.json', 'gsa-02-filtering-profiles.json', 'gsa-03-settings.json', 'gsa-04-security-profiles.json', 'gsa-05-filtering-policies.json', 'gsa-06-tls-inspection.json', 'gsa-07-private-apps-summary.json', 'gsa-07-private-apps.json', 'gsa-08-conditional-access.json', 'gsa-09-cloud-firewall.json', 'gsa-10-private-app-segments-summary.json', 'gsa-10-private-app-segments.json')
             Join-Path $script:Folder 'gsa-07-private-apps.csv' | Should -Exist -Because 'the application list is also written as a table'
+        }
+    }
+
+    It 'reads the directory objects from Graph v1.0, which has every property they select, and the rest from beta' {
+        InModuleScope TenantKeep.Posture {
+            # The service principals, who is assigned to them, the groups those hold and an application's object id, in
+            # the $batch requests too; v1.0 has each with what is selected. What Global Secure Access itself answers, the
+            # session controls of a Conditional Access policy and what an application publishes are on beta only.
+            $directory = '^(\$batch$|servicePrincipals(\?|/))'
+            $v1 = @($script:Asked | Where-Object { $_.Uri -match $directory })
+            $v1.Count | Should -BeGreaterThan 0
+            foreach ($call in $v1) { $call.ApiVersion | Should -Be 'v1.0' -Because "$($call.Uri) is in Graph v1.0" }
+            foreach ($call in @($script:Asked | Where-Object { $_.Uri -notmatch $directory })) { $call.ApiVersion | Should -Be 'beta' -Because "$($call.Uri) is on Graph beta only" }
+            @($script:Asked | Where-Object { $_.Uri -match '^applications/' -and $_.ApiVersion -eq 'beta' }).Count | Should -BeGreaterThan 0 -Because 'what an application publishes is read from beta'
         }
     }
 
