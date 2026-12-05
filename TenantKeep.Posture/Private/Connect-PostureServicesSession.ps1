@@ -76,7 +76,9 @@ function Connect-PostureServicesSession {
     .DESCRIPTION
         The browser step asks only to sign the administrator in, as the main sign-in does. A token for each of the
         three APIs is asked for when a collector needs it, so an API the organisation did not approve fails alone,
-        with its reason, and the others are read.
+        with its reason, and the others are read. The browser's token, and each of those later, is refused when it
+        carries a permission that can write and that app-services.json does not name for its API
+        (Assert-PostureTokenPermission); -AllowPermission names exceptions exactly.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -85,7 +87,8 @@ function Connect-PostureServicesSession {
         [string] $ClientId,
         [switch] $DeviceCode,
         [switch] $NoBrowser,
-        [int] $TimeoutSeconds = 300
+        [int] $TimeoutSeconds = 300,
+        [AllowEmptyCollection()] [string[]] $AllowPermission = @()
     )
 
     $ErrorActionPreference = 'Stop'
@@ -112,11 +115,14 @@ function Connect-PostureServicesSession {
     if ([string]$claims['tid'] -ne $tenantId) { throw "The second sign-in went to tenant $($claims['tid']), not the run's tenant $tenantId. Nothing was read." }
     if ($who -and -not [string]::Equals($who, $account, [System.StringComparison]::OrdinalIgnoreCase)) { throw "The second sign-in was as $who, but the run is signed in as $account. Sign in as $account." }
     if (-not $tokens['refresh_token']) { throw "The sign-in to $name returned no refresh token (offline_access missing from the grant?)." }
-    $session['services'] = @{ clientId = $clientId; refreshToken = [string]$tokens['refresh_token']; account = $who }
+    # Refused before its refresh token is kept; an earlier second sign-in of this process goes with it.
+    try { $allowed = @(Assert-PostureTokenPermission -AccessToken ([string]$tokens['access_token']) -App services -ClientId $clientId -ResponseScope ([string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] })) -Resource graph -AllowPermission $AllowPermission) }
+    catch { $null = $session.Remove('services'); throw }
+    $session['services'] = @{ clientId = $clientId; refreshToken = [string]$tokens['refresh_token']; account = $who; allowPermission = @($AllowPermission) }
     $null = $script:PostureSessionEnded.Remove('services')
     # The browser's token is a Graph token of this app, which nothing reads with. A token cached for one of the three
     # APIs belongs to an earlier sign-in and is asked for again.
     foreach ($resource in @($manifest['byName'].get_Keys())) { $null = $session['tokens'].Remove($(if ($resource -eq 'graph') { 'graph@services' } else { $resource })) }
     Write-Host "Azure, Teams and Power Platform: signed in as $account through $name." -ForegroundColor Green
-    return @{ account = $account; clientId = $clientId }
+    return @{ account = $account; clientId = $clientId; allowedPermissions = @($allowed) }
 }

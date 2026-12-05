@@ -76,7 +76,7 @@ Describe 'A renewal the identity platform refuses' {
             Mock Invoke-PostureSignIn { @{ access_token = $Jwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
             Mock Invoke-PostureTokenRequest {
                 if ($Form['refresh_token'] -eq 'refresh-1') { throw $Refused }
-                @{ access_token = "token-for-$($Form['scope'])-with-$($Form['refresh_token'])"; expires_in = 3600 }
+                @{ access_token = "token-for-$($Form['scope'])-with-$($Form['refresh_token'])"; expires_in = 3600; scope = 'User.Read' }
             }
             # The token service of the second process holds a copy of the session; it gets the new refresh token too.
             $script:PostureTokenServer = @{ pipe = 'p'; session = [hashtable]::Synchronized(@{ refreshToken = 'refresh-1' }) }
@@ -103,6 +103,25 @@ Describe 'A renewal the identity platform refuses' {
             Mock Invoke-PostureTokenRequest { throw $Refused }
             { Get-PostureToken -Resource graph } | Should -Throw $Says
             $script:PostureSession['refreshToken'] | Should -Be 'refresh-1' -Because 'everything read so far was read as the first account'
+            $script:PostureSessionEnded.ContainsKey('main') | Should -BeTrue
+        }
+    }
+
+    It 'stops the run, and keeps no refresh token, when the new sign-in carries a permission that can write' {
+        & $script:NewSession $true
+        $jwt = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example' }
+        $writes = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Directory.ReadWrite.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Refused = $script:Refused; Jwt = $jwt; Writes = $writes } {
+            param($Refused, $Jwt, $Writes)
+            $script:TestWrites = $Writes
+            Mock Test-PostureInteractive { $true }
+            Mock Invoke-PostureSignIn { @{ access_token = $Jwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
+            # A permission that can write was granted to the app since the run began: the new sign-in's Graph token has it.
+            Mock Invoke-PostureTokenRequest { if ($Form['refresh_token'] -eq 'refresh-1') { throw $Refused }; @{ access_token = $script:TestWrites; refresh_token = 'refresh-3'; expires_in = 3600 } }
+            { Get-PostureToken -Resource graph } | Should -Throw '*the new sign-in was refused*can write: Directory.ReadWrite.All.*'
+            Should -Invoke Invoke-PostureSignIn -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq 'aaaaaaaa-0000-0000-0000-000000000001' } -Because 'the renewal signs in to the app the run signed in to'
+            $script:PostureSession['refreshToken'] | Should -BeNullOrEmpty -Because 'neither the old refresh token nor the new one is kept'
+            $script:PostureSession['tokens']['graph']['accessToken'] | Should -Be 'old' -Because 'the refused token is never put in the session'
             $script:PostureSessionEnded.ContainsKey('main') | Should -BeTrue
         }
     }
@@ -150,7 +169,7 @@ Describe 'A Graph page that meets an ended sign-in' {
             Mock Connect-PostureService { }
             Mock Add-PostureCallRecord { }
             Mock Invoke-PostureSignIn { @{ access_token = $Jwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
-            Mock Invoke-PostureTokenRequest { if ($Form['refresh_token'] -eq 'refresh-1') { throw $Refused }; @{ access_token = 'fresh'; expires_in = 3600 } }
+            Mock Invoke-PostureTokenRequest { if ($Form['refresh_token'] -eq 'refresh-1') { throw $Refused }; @{ access_token = 'fresh'; expires_in = 3600; scope = 'User.Read' } }
             # Page 2 answers 401 until there is a new sign-in.
             $script:TestAsked = [System.Collections.Generic.List[string]]::new()
             Mock Invoke-MgGraphRequest {

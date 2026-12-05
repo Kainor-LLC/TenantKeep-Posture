@@ -9,6 +9,23 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- A run can sign in through the organisation's own app registrations: `clientId` and `servicesClientId` in the
+  profile (`New-PostureProfile -ClientId -ServicesClientId`), or `-ClientId` and `-ServicesClientId` on
+  `Start-PostureRun` and `Resume-PostureRun`, which win over the profile. Until now `Start-PostureRun` always signed
+  in again through the shipped TenantKeep app, so the guide's advice to run `Connect-PostureSession -ClientId` first
+  did not take effect. The profile is read before the sign-in when `-Client` or `-TenantId` names the folder, the
+  services sign-in and its consent check use the chosen id, a renewal mid-run signs in to the same app, and
+  `Resume-PostureRun` uses the registrations the run recorded. run.json records which registration each sign-in went
+  through, shipped or the organisation's own, and the report's Who Ran It table shows it. (2026-12-04)
+- Every sign-in, through TenantKeep's apps or the organisation's own, refuses a token that carries a permission that
+  can write. Each permission on each token must be a sign-in basic, one the governing manifest names for that API
+  (app.json for the main sign-in, app-services.json for Azure, Teams and Power Platform, app-sharepoint.json for the
+  SharePoint admin read), or read-only by its name. Anything else stops the sign-in before anything is read, with
+  the permission, the app id and how to fix it, and the sign-in's refresh token is not kept. `-AllowPermission` on
+  `Connect-PostureSession`, `Start-PostureRun` and `Resume-PostureRun` lets named permissions through, each spelled
+  out; the run records them and the report shows them. A token whose permissions cannot be read is refused too. The
+  shipped manifests pass by construction, and one definition of "read-only by name" now serves the sign-ins and the
+  manifest tests. (2026-12-04)
 - `Install-PostureRequirement` installs the service modules the collectors need that are missing or older than the
   tested version, from the PowerShell Gallery for the current user only, at least the tested version and below its
   next major version, along with the modules each depends on at the version that module asks for. It asks before

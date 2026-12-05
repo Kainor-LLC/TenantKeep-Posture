@@ -54,6 +54,33 @@ Describe 'Resume-PostureRun' {
         $r.Recollected | Should -Be @('Defender') -Because 'four collectors finished, which the journal says; hours of collection are not done again for the one that did not'
     }
 
+    It 'signs in through the registrations the run recorded, the newest attempt''s first, unless the parameters name others' {
+        $f = & $script:NewRun '20261101-1000'
+        $plan = Get-Content -Raw (Join-Path $f 'run.json') | ConvertFrom-Json -AsHashtable
+        $plan['runAs'] = @{ account = 'admin@contoso.example'; signIn = @{ main = @{ clientId = '11111111-aaaa-bbbb-cccc-000000000001'; registration = 'own' }; services = @{ clientId = 'a686cc9b-9c27-46ac-8138-055836506946'; registration = 'shipped' }; allowedPermissions = @('Mail.Send') } }
+        $plan | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $f 'run.json')
+        $null = Resume-PostureRun -Path $f -PassThru -Confirm:$false
+        # A shipped registration is not passed on: the profile, else the shipped app, decides. A permission that can
+        # write is allowed again only by naming it again.
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq '11111111-aaaa-bbbb-cccc-000000000001' -and -not $PesterBoundParameters.ContainsKey('ServicesClientId') -and -not $PesterBoundParameters.ContainsKey('AllowPermission') }
+
+        # A resume that signed in through other registrations: the newest attempt is the one that worked last.
+        $plan['resumes'] = @(@{ startedUtc = '2026-12-04T11:00:00Z'; collectors = @('Exchange'); runAs = @{ signIn = @{ main = @{ clientId = '22222222-aaaa-bbbb-cccc-000000000001'; registration = 'own' }; services = @{ clientId = '22222222-aaaa-bbbb-cccc-000000000002'; registration = 'own' } } } })
+        $plan | ConvertTo-Json -Depth 10 | Set-Content (Join-Path $f 'run.json')
+        $null = Resume-PostureRun -Path $f -PassThru -Confirm:$false
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq '22222222-aaaa-bbbb-cccc-000000000001' -and $ServicesClientId -eq '22222222-aaaa-bbbb-cccc-000000000002' }
+
+        $null = Resume-PostureRun -Path $f -ClientId '33333333-aaaa-bbbb-cccc-000000000001' -ServicesClientId '33333333-aaaa-bbbb-cccc-000000000002' -AllowPermission 'Mail.Send' -PassThru -Confirm:$false
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq '33333333-aaaa-bbbb-cccc-000000000001' -and $ServicesClientId -eq '33333333-aaaa-bbbb-cccc-000000000002' -and (@($AllowPermission) -join ',') -eq 'Mail.Send' }
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 3 -Exactly -Scope It
+    }
+
+    It 'passes no registration on for a run that recorded none' {
+        $f = & $script:NewRun '20261101-1100'
+        $null = Resume-PostureRun -Path $f -PassThru -Confirm:$false
+        Should -Invoke Start-PostureRun -ModuleName TenantKeep.Posture -Times 1 -Exactly -Scope It -ParameterFilter { -not $PesterBoundParameters.ContainsKey('ClientId') -and -not $PesterBoundParameters.ContainsKey('ServicesClientId') }
+    }
+
     Context 'the Conditional Access snapshot' {
         BeforeAll {
             # A run whose one planned collector finished, with the snapshot as -Snapshot says: 'readInPart' (it ran to

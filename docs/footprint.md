@@ -51,6 +51,10 @@ optional and granted to named administrators only. The two Teams app settings ar
 with `-TeamsAppSignIn`, through the Microsoft Teams module's own sign-in as the same administrator (a browser window
 on Windows, a device code elsewhere). The scheduled run signs in to none of them: it reads as its managed identity.
 
+An organisation that consents to no third-party app can sign in through app registrations of its own instead, with
+the same permissions (docs/guide.md, section 11); nothing of Kainor's is then in the tenant. Every sign-in, through
+Kainor's apps or your own, is refused before anything is read when its token carries a permission that can write.
+
 ## What Kainor holds
 
 <div class="flow" role="img" aria-label="Kainor signs a licence file for your tenant id and emails it. The module checks it on your machine and contacts nobody.">

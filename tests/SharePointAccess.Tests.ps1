@@ -88,7 +88,7 @@ Describe 'The SharePoint sign-in' {
         InModuleScope TenantKeep.Posture {
             & $script:NewSession
             Mock Invoke-PostureSignIn { @{ access_token = (& $script:SpJwt 'Admin@Contoso.example'); refresh_token = 'sp-refresh-1'; expires_in = 3600 } }
-            Mock Invoke-PostureTokenRequest { @{ access_token = 'sp-token-2'; refresh_token = 'sp-refresh-2'; expires_in = 3600 } }
+            Mock Invoke-PostureTokenRequest { @{ access_token = 'sp-token-2'; refresh_token = 'sp-refresh-2'; expires_in = 3600; scope = 'https://contoso-admin.sharepoint.com/AllSites.FullControl' } }
             $r = Connect-PostureSession -SharePoint -ClientId 'bbbbbbbb-0000-0000-0000-000000000002' 6>$null
             $r.account | Should -Be 'admin@contoso.example'
             Should -Invoke Invoke-PostureSignIn -Times 1 -Exactly -ParameterFilter { $LoginHint -eq 'admin@contoso.example' -and $TenantId -eq '33333333-3333-3333-3333-333333333333' -and $Scope -eq 'openid profile offline_access https://contoso-admin.sharepoint.com/.default' }

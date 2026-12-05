@@ -145,6 +145,15 @@ function Restore-PostureSignIn {
         }
     }
     catch { & $stop "the new sign-in did not complete ($((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()))." }
+    # The new sign-in is held to the same rule as the first (Assert-PostureTokenPermission). A permission that can
+    # write, granted since the run began, ends this sign-in: its refresh token, old and new, is not kept.
+    $allow = @($(if ($Holder -ne 'main' -and $target.Contains('allowPermission')) { $target['allowPermission'] } elseif ($Session.Contains('allowPermission')) { $Session['allowPermission'] }) | Where-Object { $_ })
+    try { $null = Assert-PostureTokenPermission -AccessToken ([string]$tokens['access_token']) -App $Holder -ClientId ([string]$target['clientId']) -ResponseScope ([string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] })) -Resource $(if ($Holder -eq 'sharepoint') { 'sharepoint' } else { 'graph' }) -AllowPermission $allow }
+    catch {
+        $why = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim()
+        if ($Holder -eq 'main') { $Session['refreshToken'] = '' } else { $null = $Session.Remove($Holder) }
+        & $stop "the new sign-in was refused. $why"
+    }
 
     $now = [datetime]::UtcNow
     $target['refreshToken'] = [string]$tokens['refresh_token']

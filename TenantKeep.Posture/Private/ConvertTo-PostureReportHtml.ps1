@@ -912,6 +912,11 @@ function ConvertTo-PostureReportHtml {
         & $w "<tr><th>Account</th><td>$(& $h $ra.account)</td></tr>"
         & $w "<tr><th>Directory roles at the time</th><td>$(& $h $(if (@($ra.roles).Count) { @($ra.roles) -join ', ' } else { 'none active (PIM roles count once activated)' }))</td></tr>"
         & $w "<tr><th>Checked</th><td>$(& $fmtDate $ra.checkedUtc)</td></tr>"
+        if ($r.Contains('signIn') -and $r.signIn) {
+            if (@($r.signIn.main).Count) { & $w "<tr><th>Signed in through</th><td>$(& $h (@($r.signIn.main) -join '; '))</td></tr>" }
+            if (@($r.signIn.services).Count) { & $w "<tr><th>Azure, Teams and Power Platform signed in through</th><td>$(& $h (@($r.signIn.services) -join '; '))</td></tr>" }
+            if (@($r.signIn.allowed).Count) { & $w "<tr><th>Permissions that can write, allowed with -AllowPermission</th><td>$(& $h (@($r.signIn.allowed) -join ', '))</td></tr>" }
+        }
         & $w '</tbody></table>'
         if (@($ra.coverage).Count) {
             & $w '<table><thead><tr><th>Domain</th><th>Role Check</th><th>Detail</th></tr></thead><tbody>'

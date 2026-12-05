@@ -59,6 +59,8 @@ function Import-PostureProfile {
         cadence               = $null
         tenantId              = $null
         sharePointClientId    = $null
+        clientId              = $null
+        servicesClientId      = $null
         operations            = @{}
         attestations          = @{}
         path                  = $null

@@ -90,6 +90,19 @@ function Start-PostureRun {
         With -Folder: collect into the run even when another process holds its run lock and looks alive. Without it
         the run refuses before it writes anything while another collection is writing into the folder, naming the
         process, its machine and when it started. A lock whose process has ended is taken over with a warning.
+    .PARAMETER ClientId
+        The organisation's own app registration for the main sign-in, in place of the shipped TenantKeep app. It
+        needs the delegated permissions app.json lists and nothing that can write. Default: clientId in the client
+        folder's profile.json, else the shipped app. The profile is read before the sign-in when -Client or
+        -TenantId names the folder; a folder found only from the sign-in that names another registration is refused
+        before anything is collected.
+    .PARAMETER ServicesClientId
+        The organisation's own app registration for the Azure, Teams and Power Platform sign-in, with the
+        permissions app-services.json lists. Default: servicesClientId in profile.json, else the shipped app.
+    .PARAMETER AllowPermission
+        Permissions to accept on the sign-ins' tokens although they can write, each named exactly
+        (Connect-PostureSession -AllowPermission). Every sign-in refuses one otherwise. The run records them, and
+        the report shows them.
     .PARAMETER PassThru
         Return a summary object: Folder, Client, Report, Skipped, Errors, Duration.
     .EXAMPLE
@@ -100,6 +113,11 @@ function Start-PostureRun {
         Start-PostureRun -OutRoot ~/Clients/Contoso/Assessments
     .EXAMPLE
         Start-PostureRun -Name "Contoso Q4 2026"
+    .EXAMPLE
+        Start-PostureRun -Client contoso -ClientId 11111111-2222-3333-4444-555555555555
+
+        Signs in through the organisation's own registration. New-PostureProfile -ClientId records it in the profile,
+        so later runs need no parameter.
     #>
     [CmdletBinding(SupportsShouldProcess)]
     [OutputType([string], [pscustomobject])]
@@ -120,6 +138,9 @@ function Start-PostureRun {
         [switch] $Redact,
         [switch] $SkipReport,
         [switch] $Force,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ClientId,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ServicesClientId,
+        [ValidatePattern('^[A-Za-z0-9._-]+$')] [string[]] $AllowPermission = @(),
         [switch] $PassThru
     )
 
@@ -150,11 +171,27 @@ function Start-PostureRun {
         if (Test-PostureTeamsBrowserSignIn) { Write-Host 'Teams will ask for a sign-in of its own near the end of the run: a browser window, as the same account.' }
         else { Write-Host 'Teams will ask for a sign-in of its own near the end of the run: a code to enter in a browser, as the same account. A tenant whose Conditional Access blocks device code sign-in refuses it, and the two reads then stay unread.' }
     }
+    # The client folder's profile names the organisation's own app registrations (clientId, servicesClientId), so it
+    # is read before the sign-in whenever the folder is known without it: from -Client, or from -TenantId through the
+    # one client folder whose profile names that tenant. The tenant check below still runs once the tenant is known.
+    $profileValue = { param($OrgProfile, [string] $Key) [string]$(if ($OrgProfile -is [System.Collections.IDictionary] -and $OrgProfile.Contains($Key)) { $OrgProfile[$Key] }) }
+    if ($Client) { $Client = Resolve-PostureClientPath -Client $Client }
+    elseif ($TenantId -match '^[0-9a-fA-F-]{36}$') {
+        # None, or more than one, for the tenant: the folder is named after the tenant once signed in, as before.
+        try { $Client = Resolve-PostureClientFolder -TenantId $TenantId } catch { Write-Verbose "No single client folder for tenant ${TenantId} before the sign-in: $($_.Exception.Message)" }
+    }
+    # Through the module's profile reader (Import-PostureProfile), whose model carries clientId and servicesClientId.
+    $earlyProfile = $(if ($Client -and (Test-Path -LiteralPath (Join-Path $Client 'profile.json') -PathType Leaf)) { Import-PostureProfile -Path (Join-Path $Client 'profile.json') } else { $null })
+    $mainClientId = $(if ($ClientId) { $ClientId } else { & $profileValue $earlyProfile 'clientId' })
     $connect = @{}
     if ($TenantId) { $connect.TenantId = $TenantId }
     if ($DeviceCode) { $connect.DeviceCode = $true } elseif ($NoBrowser) { $connect.NoBrowser = $true }
+    if ($mainClientId) { $connect.ClientId = $mainClientId }
+    if ($AllowPermission.Count -gt 0) { $connect.AllowPermission = $AllowPermission }
     $session = Connect-PostureSession @connect
     $context = Assert-PostureGraphScope -RequiredScope @('Policy.Read.All', 'Directory.Read.All')
+    # Which registrations this run signed in through, for run.json and the report (Get-PostureRegistrationRecord).
+    $signInRecord = [ordered]@{ main = (Get-PostureRegistrationRecord -App main -ClientId ([string]$session.clientId)); services = $null; allowedPermissions = @($AllowPermission) }
 
     # 2. The client folder and where runs go.
     if (-not $Client) {
@@ -167,10 +204,17 @@ function Start-PostureRun {
     $null = Set-PostureFolderPrivate -Path $Client -Confirm:$false
     $profilePath = Join-Path $Client 'profile.json'
     $profileParam = @{}
+    $existing = $null
     if (Test-Path -LiteralPath $profilePath) {
         $existing = Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json -AsHashtable -Depth 10
         $expected = [string]$(if ($existing.Contains('tenantId')) { $existing['tenantId'] })
         if ($expected -and $expected -ne [string]$session.tenantId) { throw "$profilePath belongs to tenant $expected, but the sign-in is to $($session.tenantId). Pass -Client for this tenant's folder." }
+        # A folder found only from the sign-in (no -Client, no -TenantId) whose profile names a registration of the
+        # organisation's own: the run signed in through another app, which this client asked not to use for it.
+        $ownMain = & $profileValue $existing 'clientId'
+        if (-not $ClientId -and $ownMain -and -not [string]::Equals($ownMain, [string]$session.clientId, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "$profilePath names the organisation's own app registration $ownMain for the sign-in, but this run signed in through $($session.clientId). Nothing was collected. Run again with -Client $Client (or -TenantId), so the sign-in uses it."
+        }
         $profileParam.ProfilePath = $profilePath
         if ($existing.Contains('azure') -and [string]$existing['azure'] -eq 'none' -and 'Azure' -in $Collector) {
             $Collector = @($Collector | Where-Object { $_ -ne 'Azure' })
@@ -216,11 +260,20 @@ function Start-PostureRun {
     $viaServices = @(@($(if ($azureReady) { 'Azure' }), $(if ($localPlan.Contains('Teams')) { 'Teams' }), $(if ('PowerPlatform' -in $Collector) { 'PowerPlatform' })) | Where-Object { $_ })
     if ($viaServices.Count -gt 0) {
         $servicesReason = ''
-        $access = Test-PostureServicesAccess -TenantId ([string]$session.tenantId)
+        # The organisation's own registration for these three when the parameter or the profile names one. ($svcAppId,
+        # never $servicesClientId: PowerShell variables ignore case, and that one is the validated parameter.)
+        $svcAppId = $(if ($ServicesClientId) { $ServicesClientId } else { & $profileValue $existing 'servicesClientId' })
+        $access = Test-PostureServicesAccess -TenantId ([string]$session.tenantId) -ClientId $svcAppId
         if ($access.status -in 'present', 'unknown') {
             $second = @{ Services = $true }
             if ($DeviceCode) { $second.DeviceCode = $true } elseif ($NoBrowser) { $second.NoBrowser = $true }
-            try { $null = Connect-PostureSession @second }
+            if ($svcAppId) { $second.ClientId = $svcAppId }
+            if ($AllowPermission.Count -gt 0) { $second.AllowPermission = $AllowPermission }
+            try {
+                $secondResult = Connect-PostureSession @second
+                $usedId = [string]$(if ($secondResult -is [System.Collections.IDictionary] -and $secondResult.Contains('clientId') -and $secondResult['clientId']) { $secondResult['clientId'] } elseif ($svcAppId) { $svcAppId } else { (Get-PostureAppManifest -Name services)['clientId'] })
+                $signInRecord['services'] = Get-PostureRegistrationRecord -App services -ClientId $usedId
+            }
             catch { $servicesReason = (([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim() }
         }
         else { $servicesReason = [string]$access.reason }
@@ -251,7 +304,7 @@ function Start-PostureRun {
     # holds it, so a tenant that never set it up sees no second browser window; the SharePoint checks then use what
     # Graph returns (the Entra collector reads it).
     if ($localPlan.Contains('SharePoint')) {
-        $spClient = Get-PostureSharePointClientId -OrgProfile $(if ($profileParam.ContainsKey('ProfilePath')) { $existing } else { $null })
+        $spClient = Get-PostureSharePointClientId -OrgProfile $existing
         $access = $(if ($spClient) { Test-PostureSharePointAccess -ClientId $spClient } else { @{ status = 'absent'; reason = 'This build carries no app id for TenantKeep Posture for SharePoint.' } })
         if ($access.status -in 'granted', 'unknown') {
             $spConnect = @{ SharePoint = $true; ClientId = $spClient }
@@ -302,7 +355,7 @@ function Start-PostureRun {
             $previewArgs = @{ Size = (Get-PostureTenantSize); Collector = @(@($main) + @($localPlan) + @($child)); FullPerUserMfa = [bool]$FullPerUserMfa; Folder = $runLayout.root }
             foreach ($line in @(Get-PostureRunPreview @previewArgs)) { Write-Host $line }
         }
-        $runAs = [ordered]@{ account = [string]$session.account; roles = @($heldRoles); checkedUtc = [datetime]::UtcNow.ToString('o'); coverage = @($coverage | ForEach-Object { [ordered]@{ collector = $_.Collector; status = $_.Status; detail = $_.Detail } }) }
+        $runAs = [ordered]@{ account = [string]$session.account; roles = @($heldRoles); checkedUtc = [datetime]::UtcNow.ToString('o'); coverage = @($coverage | ForEach-Object { [ordered]@{ collector = $_.Collector; status = $_.Status; detail = $_.Detail } }); signIn = $signInRecord }
         Write-PostureRunPlan -Folder $runLayout.root -TenantId ([string]$session.tenantId) -Client $Client -Collector (@($main) + @($localPlan) + @($child)) -Skipped $skipped -RunAs $runAs -Resume:([bool]$into) -Confirm:$false
         $estimates = Get-PostureRunEstimate -OutRoot $OutRoot -TenantId ([string]$session.tenantId)
         $phases = @(@($(if (-not $caDone) { 'ConditionalAccess' })) + $main + @($localPlan) + @($(if ($child.Count -gt 0) { 'Second' })) + @($(if (-not $SkipReport) { 'Report' })) | Where-Object { $_ })

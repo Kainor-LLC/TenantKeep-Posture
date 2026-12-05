@@ -101,6 +101,20 @@ function Get-PostureToken {
             Restore-PostureSignIn -Session $session -Holder $holderName -Reason ([string]$_.Exception.Message)
             $response = & $grant
         }
+        # Every token is held to the sign-in rule before it is used (Assert-PostureTokenPermission): one that can
+        # write ends the sign-in it came from, so the refresh token that redeemed it is not kept.
+        $allow = @($(if ($holder.ContainsKey('allowPermission')) { $holder['allowPermission'] } elseif ($session.ContainsKey('allowPermission')) { $session['allowPermission'] }) | Where-Object { $_ })
+        try { $null = Assert-PostureTokenPermission -AccessToken ([string]$response['access_token']) -App $holderName -ClientId ([string]$holder['clientId']) -ResponseScope ([string]$(if ($response.ContainsKey('scope')) { $response['scope'] })) -Resource $Resource -AllowPermission $allow }
+        catch {
+            if ($holderName -eq 'main') { $script:PostureSession = $null }
+            else {
+                # The other sign-ins stay; this one's refresh token and the tokens it gave go.
+                $null = $session.Remove($holderName)
+                $mine = @($tokens.get_Keys() | Where-Object { $_ -like "*@$holderName" -or ($_ -notlike '*@*' -and (Get-PostureResourceApp -Resource $_) -eq $holderName) })
+                foreach ($k in $mine) { $null = $tokens.Remove($k) }
+            }
+            throw
+        }
         if ($response.ContainsKey('refresh_token') -and $response['refresh_token']) { $holder['refreshToken'] = [string]$response['refresh_token'] }
         $token = [string]$response['access_token']
         $tokens[$key] = @{ accessToken = $token; expiresUtc = $now.AddSeconds([int]$response['expires_in']); scope = [string]$(if ($response.ContainsKey('scope')) { $response['scope'] }) }

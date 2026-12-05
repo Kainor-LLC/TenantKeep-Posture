@@ -67,8 +67,13 @@ decisions; `(verify)` marks what has not been proven live yet.
   Reader covers most reads, Exchange included (View-Only Organization Management also works there); SharePoint needs
   the SharePoint Administrator role, a few Purview reads a Purview role group, Azure Reader and Security Reader. The app itself has no credentials, so there is nothing in it to steal; what Kainor controls is
   its redirect addresses and scope list, published in `app.json` and shown on the consent screen, and the app is
-  publisher verified. A customer who wants no third-party app registers their own with the same manifest and passes
-  its id to `Connect-PostureSession -ClientId`, or opens each session by hand.
+  publisher verified. A customer who wants no third-party app registers their own with the same manifest (and a
+  second with app-services.json's) and records the ids in the profile (`clientId`, `servicesClientId`), or passes
+  them to `Start-PostureRun -ClientId -ServicesClientId`, or opens each session by hand. The run records which
+  registration each sign-in went through, in run.json, and the report's appendix shows it. Every sign-in, through
+  Kainor's apps or the customer's own, refuses a token that carries a permission that can write before anything is
+  read with it (`Assert-PostureTokenPermission`): each permission must be a sign-in basic, one the governing manifest
+  names for that API, or read-only by its name, unless the admin names it with `-AllowPermission`.
 - **Automation** uses the account's system-assigned managed identity. `Grant-ManagedIdentityGraphRole.ps1
   -IncludePosture` gives it the Graph application roles every collector needs, Exchange.ManageAsApp, the
   Teams tenant admin API role and the Global Reader directory role. It reads the SharePoint tenant settings through

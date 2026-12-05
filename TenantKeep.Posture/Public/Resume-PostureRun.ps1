@@ -44,6 +44,15 @@ function Resume-PostureRun {
         before it signs in or changes anything while another collection is writing into the run (a run started in
         another window that only looks stuck), naming the process, its machine and when it started. A lock whose
         process has ended (the window was closed, the machine restarted) is taken over with a warning.
+    .PARAMETER ClientId
+        The organisation's own app registration for the main sign-in. Default: the one the run recorded signing in
+        through, when it was the organisation's own; otherwise Start-PostureRun's default (the profile, else the
+        shipped app).
+    .PARAMETER ServicesClientId
+        The same for the Azure, Teams and Power Platform sign-in.
+    .PARAMETER AllowPermission
+        Permissions to accept on the sign-ins' tokens although they can write, each named exactly
+        (Start-PostureRun -AllowPermission). Not carried over from the run: name them again to allow them again.
     .PARAMETER PassThru
         Return the Start-PostureRun summary, with the collectors that were collected again.
     .EXAMPLE
@@ -69,6 +78,9 @@ function Resume-PostureRun {
         # Passed on to Start-PostureRun: with -Collector Teams it collects the two app settings the one sign-in cannot.
         [switch] $TeamsAppSignIn,
         [switch] $Force,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ClientId,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ServicesClientId,
+        [ValidatePattern('^[A-Za-z0-9._-]+$')] [string[]] $AllowPermission,
         [switch] $PassThru
     )
 
@@ -154,7 +166,16 @@ function Resume-PostureRun {
         # The snapshot is no collector of Start-PostureRun's: it takes it again by itself, with no collector named
         # when the snapshot is all that is left.
         $runArgs = @{ TenantId = $runTenant; Client = $clientFolder; Folder = $folder; Collector = @($again | Where-Object { $_ -ne 'ConditionalAccess' }); PassThru = $true; Confirm = $false }
-        foreach ($s in 'DeviceCode', 'NoBrowser', 'AllowSleep', 'TeamsAppSignIn') { if ($PSBoundParameters.ContainsKey($s)) { $runArgs[$s] = $PSBoundParameters[$s] } }
+        foreach ($s in 'DeviceCode', 'NoBrowser', 'AllowSleep', 'TeamsAppSignIn', 'AllowPermission') { if ($PSBoundParameters.ContainsKey($s)) { $runArgs[$s] = $PSBoundParameters[$s] } }
+        # The registrations the run signed in through (run.json, runAs.signIn; the newest attempt that recorded one),
+        # when they were the organisation's own. A shipped one is left to Start-PostureRun's own default.
+        $recorded = @(@($(if ($plan) { $plan['runAs'] })) + @($(if ($plan -and $plan['resumes']) { @($plan['resumes']) | ForEach-Object { Get-PostureValue $_ 'runAs' } })) | ForEach-Object { Get-PostureValue $_ 'signIn' } | Where-Object { $_ -is [System.Collections.IDictionary] })
+        $last = $(if ($recorded.Count -gt 0) { $recorded[-1] } else { $null })
+        foreach ($pair in @(@('ClientId', 'main'), @('ServicesClientId', 'services'))) {
+            if ($PSBoundParameters.ContainsKey($pair[0])) { $runArgs[$pair[0]] = $PSBoundParameters[$pair[0]]; continue }
+            $entry = $(if ($last) { Get-PostureValue $last $pair[1] } else { $null })
+            if ($entry -and [string](Get-PostureValue $entry 'registration') -eq 'own' -and [string](Get-PostureValue $entry 'clientId')) { $runArgs[$pair[0]] = [string](Get-PostureValue $entry 'clientId') }
+        }
         $result = Start-PostureRun @runArgs
     }
     finally { Exit-PostureRunLock -Path $runLock }

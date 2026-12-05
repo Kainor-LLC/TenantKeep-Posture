@@ -43,7 +43,7 @@ Describe 'Connect-PostureSession in the browser flow' {
                 param($Endpoint, $TenantId, $Form)
                 if ($Form['grant_type'] -eq 'authorization_code') { return @{ access_token = $script:TestFirstJwt; refresh_token = 'refresh-0'; expires_in = 3600; scope = 'User.Read' } }
                 if ($Form['grant_type'] -eq 'refresh_token' -and $Form['scope'] -eq 'https://graph.microsoft.com/.default' -and $Form['refresh_token'] -eq 'refresh-0') { return @{ access_token = $script:TestJwt; refresh_token = 'refresh-1'; expires_in = 3600; scope = 'Directory.Read.All' } }
-                if ($Form['grant_type'] -eq 'refresh_token') { return @{ access_token = "token-for-$($Form['scope'])"; refresh_token = 'refresh-2'; expires_in = 3600 } }
+                if ($Form['grant_type'] -eq 'refresh_token') { return @{ access_token = "token-for-$($Form['scope'])"; refresh_token = 'refresh-2'; expires_in = 3600; scope = 'Tenant.Read.All' } }
                 throw "unexpected grant $($Form['grant_type'])"
             }
         }
@@ -132,6 +132,90 @@ Describe 'Connect-PostureSession in the browser flow' {
             Disconnect-PostureSession
             $script:PostureSession | Should -BeNullOrEmpty
             { Get-PostureToken -Resource graph } | Should -Throw '*No session*'
+        }
+    }
+}
+
+Describe 'Connect-PostureSession refuses a sign-in that can write' {
+    BeforeAll {
+        InModuleScope TenantKeep.Posture -Parameters @{ first = $script:FirstJwt; tid = $script:Tid } {
+            $script:TestFirstJwt = $first
+            $script:TestTid = $tid
+            Mock Start-Process { }
+            Mock New-PostureLoopbackListener { @{ listener = $null; port = 43210; redirectUri = 'http://localhost:43210' } }
+            Mock Wait-PostureAuthCode { 'the-code' }
+            Mock Connect-PostureService { }
+            Mock Assert-PostureGraphScope { @{ TenantId = $script:TestTid; Account = 'admin@contoso.example'; Scopes = @('Directory.Read.All') } }
+            Mock Invoke-PostureGraphRequest { @{ id = $script:TestTid; displayName = 'Contoso'; verifiedDomains = @(@{ name = 'contoso.onmicrosoft.com'; isInitial = $true }) } }
+        }
+    }
+    AfterAll { InModuleScope TenantKeep.Posture { $script:PostureSession = $null } }
+
+    It 'throws on <Permission>, naming it and the app id, keeps no session and reads nothing' -ForEach @(
+        @{ Permission = 'Directory.ReadWrite.All' }
+        @{ Permission = 'Mail.Send' }
+        @{ Permission = 'user_impersonation' }
+    ) {
+        $jwt = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = "Directory.Read.All Policy.Read.All $Permission" }
+        InModuleScope TenantKeep.Posture -Parameters @{ Jwt = $jwt; Permission = $Permission } {
+            param($Jwt, $Permission)
+            $script:TestWriteJwt = $Jwt
+            Mock Invoke-PostureTokenRequest {
+                param($Endpoint, $TenantId, $Form)
+                if ($Form['grant_type'] -eq 'authorization_code') { return @{ access_token = $script:TestFirstJwt; refresh_token = 'refresh-0'; expires_in = 3600 } }
+                return @{ access_token = $script:TestWriteJwt; refresh_token = 'refresh-1'; expires_in = 3600 }
+            }
+            # An earlier sign-in of this process: a refused one must not leave it, or its refresh token, behind.
+            $script:PostureSession = @{ refreshToken = 'earlier'; tokens = @{} }
+            $thrown = $null
+            try { $null = Connect-PostureSession -ClientId 'dddddddd-0000-0000-0000-000000000004' 6>$null } catch { $thrown = $_.Exception.Message }
+            $thrown | Should -Match "can write: $([regex]::Escape($Permission))\."
+            $thrown | Should -Match 'app id dddddddd-0000-0000-0000-000000000004'
+            $script:PostureSession | Should -BeNullOrEmpty -Because 'no refresh token is kept from a refused sign-in'
+            Should -Invoke Invoke-PostureGraphRequest -Times 0 -Exactly -Scope It -Because 'nothing is read before the check'
+            Should -Invoke Connect-PostureService -Times 0 -Exactly -Scope It
+        }
+    }
+
+    It 'lets the one permission named with -AllowPermission through, records it, and still refuses any other' {
+        $mail = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Mail.Send' }
+        $both = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All Mail.Send Directory.ReadWrite.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Mail = $mail; Both = $both } {
+            param($Mail, $Both)
+            $script:TestWriteJwt = $Mail
+            Mock Invoke-PostureTokenRequest {
+                param($Endpoint, $TenantId, $Form)
+                if ($Form['grant_type'] -eq 'authorization_code') { return @{ access_token = $script:TestFirstJwt; refresh_token = 'refresh-0'; expires_in = 3600 } }
+                return @{ access_token = $script:TestWriteJwt; refresh_token = 'refresh-1'; expires_in = 3600 }
+            }
+            $result = Connect-PostureSession -ClientId 'dddddddd-0000-0000-0000-000000000004' -AllowPermission 'Mail.Send' 6>$null
+            $result.tenantId | Should -Be $script:TestTid
+            @($result.allowedPermissions) | Should -Be @('Mail.Send')
+            @($script:PostureSession['allowPermission']) | Should -Be @('Mail.Send') -Because 'tokens fetched later in the run are held to the same allowance'
+            $script:PostureSession['refreshToken'] | Should -Be 'refresh-1'
+
+            $script:TestWriteJwt = $Both
+            { Connect-PostureSession -ClientId 'dddddddd-0000-0000-0000-000000000004' -AllowPermission 'Mail.Send' 6>$null } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+            $script:PostureSession | Should -BeNullOrEmpty
+            { Connect-PostureSession -ClientId 'dddddddd-0000-0000-0000-000000000004' -AllowPermission 'Mail.*' 6>$null } | Should -Throw '*AllowPermission*' -Because 'a permission is named exactly, never by a pattern'
+        }
+    }
+
+    It 'refuses a later token of the same sign-in that can write, and forgets the sign-in' {
+        $graph = New-FakeJwt @{ tid = $script:Tid; upn = 'admin@contoso.example'; aud = 'https://graph.microsoft.com'; scp = 'Directory.Read.All' }
+        $powerBi = New-FakeJwt @{ tid = $script:Tid; aud = 'https://analysis.windows.net/powerbi/api'; scp = 'Tenant.Read.All Tenant.ReadWrite.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Graph = $graph; PowerBi = $powerBi } {
+            param($Graph, $PowerBi)
+            $script:TestGraphJwt = $Graph; $script:TestPowerBiJwt = $PowerBi
+            Mock Invoke-PostureTokenRequest {
+                param($Endpoint, $TenantId, $Form)
+                if ($Form['grant_type'] -eq 'authorization_code') { return @{ access_token = $script:TestFirstJwt; refresh_token = 'refresh-0'; expires_in = 3600 } }
+                if ($Form['scope'] -match 'powerbi') { return @{ access_token = $script:TestPowerBiJwt; refresh_token = 'refresh-2'; expires_in = 3600 } }
+                return @{ access_token = $script:TestGraphJwt; refresh_token = 'refresh-1'; expires_in = 3600 }
+            }
+            $null = Connect-PostureSession -ClientId 'dddddddd-0000-0000-0000-000000000004' 6>$null
+            { Get-PostureToken -Resource powerbi } | Should -Throw '*can write: Tenant.ReadWrite.All.*'
+            $script:PostureSession | Should -BeNullOrEmpty -Because 'the refresh token that could redeem it is not kept'
         }
     }
 }

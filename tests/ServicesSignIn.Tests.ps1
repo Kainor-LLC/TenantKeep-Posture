@@ -37,7 +37,7 @@ Describe 'The second sign-in, for Azure, Teams and Power Platform' {
             & $script:NewSession
             $script:PostureSession['tokens']['azure'] = @{ accessToken = 'earlier'; expiresUtc = [datetime]::UtcNow.AddHours(1); scope = '' }
             Mock Invoke-PostureSignIn { @{ access_token = (& $script:SvcJwt 'Admin@Contoso.example'); refresh_token = 'svc-refresh-1'; expires_in = 3600 } }
-            Mock Invoke-PostureTokenRequest { @{ access_token = "token-for-$($Form['scope'])-as-$($Form['client_id'])"; refresh_token = "$($Form['refresh_token'])+"; expires_in = 3600 } }
+            Mock Invoke-PostureTokenRequest { @{ access_token = "token-for-$($Form['scope'])-as-$($Form['client_id'])"; refresh_token = "$($Form['refresh_token'])+"; expires_in = 3600; scope = 'User.Read' } }
             $r = Connect-PostureSession -Services -ClientId $script:TestApp
             $r.account | Should -Be 'admin@contoso.example'
             Should -Invoke Invoke-PostureSignIn -Times 1 -Exactly -ParameterFilter {
@@ -69,7 +69,7 @@ Describe 'The second sign-in, for Azure, Teams and Power Platform' {
             & $script:NewSession
             . $script:UseTestManifests
             $script:PostureSession['services'] = @{ clientId = $script:TestApp; refreshToken = 'svc-refresh-1'; account = 'admin@contoso.example' }
-            Mock Invoke-PostureTokenRequest { @{ access_token = "token-for-$($Form['scope'])-as-$($Form['client_id'])"; expires_in = 3600 } }
+            Mock Invoke-PostureTokenRequest { @{ access_token = "token-for-$($Form['scope'])-as-$($Form['client_id'])"; expires_in = 3600; scope = 'User.Read' } }
             $script:TeamsGot = $null
             Set-Item -Path Function:\Connect-MicrosoftTeams -Value { param($AccessTokens) $script:TeamsGot = @($AccessTokens) }
             try {
@@ -119,6 +119,40 @@ Describe 'The second sign-in, for Azure, Teams and Power Platform' {
             { Connect-PostureSession -Services -SharePoint } | Should -Throw '*One at a time*'
             $script:PostureSession = $null
             { Connect-PostureSession -Services -ClientId $script:TestApp } | Should -Throw '*Sign in first*'
+        }
+    }
+
+    It 'refuses a second sign-in, or a token of it, that carries a permission app-services.json does not name for that API' {
+        InModuleScope TenantKeep.Posture {
+            $jwt = {
+                param([hashtable] $Claims)
+                $b64 = { param($o) [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes(($o | ConvertTo-Json -Compress))).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+                "$(& $b64 @{ alg = 'none' }).$(& $b64 $Claims).sig"
+            }
+            & $script:NewSession
+            . $script:UseTestManifests
+            # The browser's token: a Graph token of the second app, which may hold only what signing in needs or reads.
+            $script:Browser = & $jwt @{ tid = $script:TestTid; upn = 'admin@contoso.example'; aud = '00000003-0000-0000-c000-000000000000'; scp = 'User.Read Directory.ReadWrite.All' }
+            Mock Invoke-PostureSignIn { @{ access_token = $script:Browser; refresh_token = 'svc-refresh-1'; expires_in = 3600 } }
+            { Connect-PostureSession -Services -ClientId 'eeeeeeee-0000-0000-0000-000000000005' } | Should -Throw '*app id eeeeeeee-0000-0000-0000-000000000005*can write: Directory.ReadWrite.All.*'
+            $script:PostureSession.ContainsKey('services') | Should -BeFalse -Because 'its refresh token is not kept'
+            $script:PostureSession['refreshToken'] | Should -Be 'main-refresh' -Because 'the main sign-in is its own'
+
+            # Allowed by name, it signs in; its Azure token carries user_impersonation, which the manifest names for Azure.
+            $r = Connect-PostureSession -Services -ClientId 'eeeeeeee-0000-0000-0000-000000000005' -AllowPermission 'Directory.ReadWrite.All'
+            @($r.allowedPermissions) | Should -Be @('Directory.ReadWrite.All')
+            $script:Tokens = @{
+                azure = (& $jwt @{ aud = 'https://management.core.windows.net/'; scp = 'user_impersonation' })
+                teams = (& $jwt @{ aud = '48ac35b8-9aa8-4d74-927d-1f4a14a0b239'; scp = 'user_impersonation' })
+                powerplatform = (& $jwt @{ aud = 'https://service.powerapps.com/'; scp = 'User Environment.Write' })
+            }
+            Mock Invoke-PostureTokenRequest { $k = @($script:Tokens.Keys | Where-Object { $Form['scope'] -match @{ azure = 'management'; teams = '48ac35b8'; powerplatform = 'powerapps' }[$_] })[0]; @{ access_token = $script:Tokens[$k]; expires_in = 3600 } }
+            Get-PostureToken -Resource azure | Should -Be $script:Tokens.azure
+            Get-PostureToken -Resource teams | Should -Be $script:Tokens.teams
+            { Get-PostureToken -Resource powerplatform } | Should -Throw '*can write: Environment.Write.*'
+            $script:PostureSession.ContainsKey('services') | Should -BeFalse -Because 'a token that can write ends the sign-in it came from'
+            $script:PostureSession['tokens'].ContainsKey('azure') | Should -BeFalse -Because 'and the tokens it gave go with it'
+            $script:PostureSession['tokens']['graph']['accessToken'] | Should -Be 'main-graph' -Because 'the main sign-in stays'
         }
     }
 
@@ -180,7 +214,7 @@ Describe 'The second sign-in when it ends during a run' {
             Mock Invoke-PostureSignIn { @{ access_token = (& $script:SvcJwt 'admin@contoso.example'); refresh_token = 'svc-refresh-2'; expires_in = 3600 } }
             Mock Invoke-PostureTokenRequest {
                 if ($Form['refresh_token'] -eq 'svc-refresh-1') { throw 'Sign-in failed (invalid_grant): AADSTS70043: The refresh token has expired or is invalid due to sign-in frequency checks by conditional access.' }
-                @{ access_token = "token-for-$($Form['scope'])-with-$($Form['refresh_token'])"; expires_in = 3600 }
+                @{ access_token = "token-for-$($Form['scope'])-with-$($Form['refresh_token'])"; expires_in = 3600; scope = 'User.Read' }
             }
             Get-PostureToken -Resource azure | Should -Be 'token-for-https://management.core.windows.net//.default-with-svc-refresh-2'
             Should -Invoke Invoke-PostureSignIn -Times 1 -Exactly -ParameterFilter { $ClientId -eq 'cccccccc-0000-0000-0000-000000000003' -and $LoginHint -eq 'admin@contoso.example' -and $Scope -eq 'openid profile offline_access https://graph.microsoft.com/User.Read' -and $AppName -eq 'TenantKeep Posture for Azure, Teams and Power Platform' }
@@ -202,7 +236,7 @@ Describe 'The second sign-in when it ends during a run' {
             Mock Invoke-PostureSignIn { throw 'no one should be asked' }
             Mock Invoke-PostureTokenRequest {
                 if ($Form['client_id'] -eq 'cccccccc-0000-0000-0000-000000000003') { throw 'Sign-in failed (invalid_grant): AADSTS70043: sign-in frequency.' }
-                @{ access_token = 'main-token'; expires_in = 3600 }
+                @{ access_token = 'main-token'; expires_in = 3600; scope = 'Tenant.Read.All' }
             }
             { Get-PostureToken -Resource azure } | Should -Throw '*The sign-in ended at * UTC and could not be renewed*'
             $script:PostureSessionEnded.ContainsKey('services') | Should -BeTrue

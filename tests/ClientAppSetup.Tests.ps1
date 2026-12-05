@@ -241,10 +241,12 @@ Describe 'TenantKeep.Posture/app.json' {
         # The three APIs that offer no read-only scope (Azure Service Management, the Teams admin API, the PowerApps
         # Service) are on the second app, app-services.json, and must never come back here (decided 2026-11-23).
         $basics = 'openid', 'profile', 'offline_access', 'User.Read'
+        # The shape a scope on the shared app must have, stricter than the rule: an API, a read, and All, Directory or AzureADGroup.
         $reads = '^[A-Za-z-]+\.(Read|ReadBasic)\.(All|Directory|AzureADGroup)$'
-        # The pattern above is what makes a scope a read. This second list is the words Microsoft uses for the rest,
-        # looked for after the first dot so that a resource named RoleManagement or PrivilegedEligibilitySchedule passes.
-        $writes = '\.(.*)(Write|Manage|FullControl|PrivilegedOperations|Send|Create|Delete|Remove|Revoke|EnableDisable|Register|AsApp)|application_access|user_impersonation'
+        # And read-only by its name, by the module's one definition, the same one every sign-in holds its tokens to
+        # (Test-PostureReadOnlyScope: no word Microsoft uses for a permission that changes something, after the first dot).
+        $module = Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force -PassThru
+        $readOnly = { param([string] $Scope) & $module { param($s) Test-PostureReadOnlyScope -Scope $s } $Scope }
         $shared = @($script:Manifest['sharedWith'])
         $shared.Count | Should -Be 1
         $shared[0]['product'] | Should -Be 'TenantKeep On-Call'
@@ -256,7 +258,7 @@ Describe 'TenantKeep.Posture/app.json' {
             foreach ($scope in @($resource['scopes'])) {
                 if ($scope -in $basics) { $resource['name'] | Should -Be 'graph'; continue }
                 $scope | Should -Match $reads -Because "$scope on $($resource['label']) is on the read app"
-                $scope | Should -Not -Match $writes
+                & $readOnly $scope | Should -BeTrue -Because "$scope on $($resource['label']) must be read-only by its name"
             }
         }
         @(@($script:Manifest['resources'] | Where-Object { $_['name'] -eq 'powerbi' })[0]['scopes']) | Should -Be @('Tenant.Read.All')
@@ -266,7 +268,7 @@ Describe 'TenantKeep.Posture/app.json' {
                 foreach ($scope in @($resource['scopes'])) {
                     if ($scope -in $basics) { continue }
                     $scope | Should -Match $reads -Because "$scope is on the read app for $($product['product'])"
-                    $scope | Should -Not -Match $writes
+                    & $readOnly $scope | Should -BeTrue -Because "$scope is on the read app for $($product['product'])"
                 }
             }
             foreach ($uri in @($product['redirectUris'])) { $uri | Should -Match '^msauth\.com\.kainor\.[a-z.]+://auth$' }

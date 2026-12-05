@@ -91,6 +91,10 @@ function Connect-PostureSharePointSession {
     if ([string]$claims['tid'] -ne [string]$session['tenantId']) { throw "The SharePoint sign-in went to tenant $($claims['tid']), not the run's tenant $($session['tenantId']). Nothing was read." }
     if ($who -and -not [string]::Equals($who, $account, [System.StringComparison]::OrdinalIgnoreCase)) { throw "The SharePoint sign-in was as $who, but the run is signed in as $account. Sign in as $account." }
     if (-not $tokens['refresh_token']) { throw 'The SharePoint sign-in returned no refresh token (offline_access missing from the grant?).' }
+    # The module holds this token and renews it (Get-PostureToken), so it is held to the same rule as the others:
+    # app-sharepoint.json names SharePoint full control for SharePoint, and nothing else that writes passes.
+    try { $null = Assert-PostureTokenPermission -AccessToken ([string]$tokens['access_token']) -App sharepoint -ClientId $clientId -ResponseScope ([string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] })) -Resource sharepoint -AllowPermission @($(if ($session.ContainsKey('allowPermission')) { $session['allowPermission'] }) | Where-Object { $_ }) }
+    catch { $null = $session.Remove('sharepoint'); $null = $session['tokens'].Remove('sharepoint'); throw }
     $now = [datetime]::UtcNow
     $session['sharepoint'] = @{ clientId = $clientId; refreshToken = [string]$tokens['refresh_token']; account = $who }
     $null = $script:PostureSessionEnded.Remove('sharepoint')

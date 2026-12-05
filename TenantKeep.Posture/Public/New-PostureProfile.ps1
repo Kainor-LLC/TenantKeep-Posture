@@ -36,6 +36,14 @@ function New-PostureProfile {
         Who reads the Microsoft 365 Message Center and turns changes into tickets (operations answer; OP-004).
     .PARAMETER SharePointClientId
         Application (client) id of the Entra app the SharePoint and Teams collector signs in with; deploy/setup/New-PostureSharePointApp.ps1 writes it.
+    .PARAMETER ClientId
+        Application (client) id of the organisation's own app registration for the run's main sign-in, in place of
+        the shipped TenantKeep app. It needs the delegated permissions app.json lists and nothing that can write.
+        Start-PostureRun and Resume-PostureRun sign in with it; their -ClientId wins over it.
+    .PARAMETER ServicesClientId
+        Application (client) id of the organisation's own app registration for the Azure, Teams and Power Platform
+        sign-in, in place of TenantKeep Posture for Azure, Teams and Power Platform. It needs the permissions
+        app-services.json lists. Their -ServicesClientId wins over it.
     .PARAMETER PartnerDomains
         Domains of the suppliers and partners whose mail people act on (a supplier that sends invoices). EM-048 is judged
         on them, and has no answer while none is named.
@@ -89,6 +97,8 @@ function New-PostureProfile {
         [datetime] $BreakGlassTestedUtc,
         [string] $MessageCenterOwner,
         [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $SharePointClientId,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ClientId,
+        [ValidatePattern('^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')] [string] $ServicesClientId,
         [string] $OutputRoot,
         [ValidatePattern('^\s*@?[^@\s]+\.[^@\s.]+\s*$')] [string[]] $PartnerDomains,
         [switch] $Force,
@@ -119,6 +129,8 @@ function New-PostureProfile {
         partnerDomains        = @()
         operations            = [ordered]@{ breakGlassTestedUtc = $null; messageCenterOwner = $null }
         sharePointClientId    = $null
+        clientId              = $null
+        servicesClientId      = $null
         outputRoot            = $null
     }
 
@@ -162,6 +174,8 @@ function New-PostureProfile {
     if ($PSBoundParameters.ContainsKey('BreakGlassTestedUtc')) { $defaults.operations.breakGlassTestedUtc = $BreakGlassTestedUtc.ToUniversalTime().ToString('o') }
     if ($PSBoundParameters.ContainsKey('MessageCenterOwner')) { $defaults.operations.messageCenterOwner = $MessageCenterOwner }
     if ($SharePointClientId) { $defaults.sharePointClientId = $SharePointClientId }
+    if ($ClientId) { $defaults.clientId = $ClientId }
+    if ($ServicesClientId) { $defaults.servicesClientId = $ServicesClientId }
     if ($Audience) { $defaults.audience = $Audience }
     if ($Cadence) { $defaults.cadence = $Cadence }
     if ($OutputRoot) { $defaults.outputRoot = $OutputRoot }

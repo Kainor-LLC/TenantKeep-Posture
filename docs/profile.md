@@ -83,6 +83,9 @@ measured and what was answered.
 | `audience`, `cadence` | see above | Template depth; trend window |
 | `attestations` | `siteAccessReviewsStartedUtc`, `restrictedDiscoveryReviewedUtc`, `dspmReviewedUtc`, `copilotSettingsReviewedUtc` (dates) | The Copilot gates no API can answer pass for 90 days from the date you reviewed the portal page; recorded with `Set-PostureAttestation` (the check's panel copies the command), or by hand as an ISO date, for example `"dspmReviewedUtc": "2026-11-20T00:00:00Z"` |
 | `outputRoot` | a folder, `~` allowed | Where this client's run folders go: Start-PostureRun and the exception cmdlets use it unless `-OutRoot` is given; unset means ~/tenantkeep/evidence. The wizard asks for it. A rewrite by New-PostureProfile keeps every key it does not own, attestations included |
+| `clientId` | an application (client) id | The organisation's own app registration for the run's main sign-in, in place of the shipped TenantKeep app. It needs the delegated permissions `app.json` lists and nothing that can write. Start-PostureRun and Resume-PostureRun sign in with it; their `-ClientId` wins over it. Set with `New-PostureProfile -ClientId` |
+| `servicesClientId` | an application (client) id | The same for the Azure, Teams and Power Platform sign-in, in place of TenantKeep Posture for Azure, Teams and Power Platform, with the permissions `app-services.json` lists. `-ServicesClientId` wins over it |
+| `sharePointClientId` | an application (client) id | The organisation's own registration for the SharePoint admin read, written by `deploy/setup/New-PostureSharePointApp.ps1` |
 
 ## Reports you provide
 

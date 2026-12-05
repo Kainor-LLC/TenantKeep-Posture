@@ -437,6 +437,113 @@ Describe 'Start-PostureRun' {
             finally { $script:NextStamp = $stamp }
         }
     }
+
+    Context 'the organisation''s own app registration' {
+        BeforeAll {
+            InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+                $script:OwnClient = Join-Path $root 'clients' 'own-app'
+                New-Item -ItemType Directory -Path $script:OwnClient -Force | Out-Null
+                $script:OwnProfile = Join-Path $script:OwnClient 'profile.json'
+                # The sign-in answers with the app it was asked for, as the real one does.
+                Mock Connect-PostureSession {
+                    if ($SharePoint) { $script:Calls.Add('signin:sharepoint'); return @{} }
+                    if ($Services) { $script:Calls.Add('signin:services'); return @{ account = 'admin@contoso.example'; clientId = $(if ($ClientId) { $ClientId } else { 'cccccccc-0000-0000-0000-000000000003' }); allowedPermissions = @($AllowPermission) } }
+                    $script:Calls.Add('signin')
+                    @{ tenantId = $script:TestTid; tenantName = 'contoso'; tenantDisplayName = 'Contoso Ltd'; account = 'admin@contoso.example'; clientId = $(if ($ClientId) { $ClientId } else { 'e5b148e7-9689-40b2-9b09-9d0bef133049' }); allowedPermissions = @($AllowPermission); scopes = @('Policy.Read.All'); expiresUtc = [datetime]::UtcNow.AddHours(1) }
+                }
+            }
+        }
+
+        It 'signs in with the profile''s clientId and servicesClientId, and records which registration each sign-in used' {
+            InModuleScope TenantKeep.Posture {
+                $script:Calls.Clear()
+                Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = $script:TestTid; clientId = '11111111-aaaa-bbbb-cccc-000000000001'; servicesClientId = '11111111-aaaa-bbbb-cccc-000000000002' } | ConvertTo-Json)
+                $script:NextStamp = '20261204-0900'
+                $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra, Azure -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { -not $Services -and -not $SharePoint -and $ClientId -eq '11111111-aaaa-bbbb-cccc-000000000001' }
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { $Services -and $ClientId -eq '11111111-aaaa-bbbb-cccc-000000000002' }
+                Should -Invoke Test-PostureServicesAccess -Times 1 -Exactly -Scope It -ParameterFilter { $ClientId -eq '11111111-aaaa-bbbb-cccc-000000000002' } -Because 'whether the organisation has the app is asked of the app the run will sign in to'
+                $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+                $plan['runAs']['signIn']['main']['clientId'] | Should -Be '11111111-aaaa-bbbb-cccc-000000000001'
+                $plan['runAs']['signIn']['main']['registration'] | Should -Be 'own'
+                $plan['runAs']['signIn']['services']['clientId'] | Should -Be '11111111-aaaa-bbbb-cccc-000000000002'
+                $plan['runAs']['signIn']['services']['registration'] | Should -Be 'own'
+                @($plan['runAs']['signIn']['allowedPermissions']).Count | Should -Be 0
+            }
+        }
+
+        It 'lets -ClientId and -ServicesClientId win over the profile, and passes -AllowPermission to both sign-ins' {
+            InModuleScope TenantKeep.Posture {
+                $script:Calls.Clear()
+                $script:NextStamp = '20261204-0910'
+                $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra, Azure -ClientId '22222222-aaaa-bbbb-cccc-000000000001' -ServicesClientId '22222222-aaaa-bbbb-cccc-000000000002' -AllowPermission 'Mail.Send' -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { -not $Services -and -not $SharePoint -and $ClientId -eq '22222222-aaaa-bbbb-cccc-000000000001' -and @($AllowPermission) -join ',' -eq 'Mail.Send' }
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { $Services -and $ClientId -eq '22222222-aaaa-bbbb-cccc-000000000002' -and @($AllowPermission) -join ',' -eq 'Mail.Send' }
+                $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+                $plan['runAs']['signIn']['main']['clientId'] | Should -Be '22222222-aaaa-bbbb-cccc-000000000001'
+                @($plan['runAs']['signIn']['allowedPermissions']) | Should -Be @('Mail.Send') -Because 'a run that let a permission that can write through says so'
+            }
+        }
+
+        It 'signs in through the shipped apps when neither the parameters nor the profile name one, and records them as shipped' {
+            InModuleScope TenantKeep.Posture {
+                $script:Calls.Clear()
+                Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = $script:TestTid } | ConvertTo-Json)
+                $script:NextStamp = '20261204-0920'
+                $result = Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra, Azure -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { -not $Services -and -not $SharePoint -and -not $ClientId }
+                Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { $Services -and -not $ClientId }
+                $plan = Get-Content -Raw (Join-Path $result.Folder 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+                $plan['runAs']['signIn']['main']['registration'] | Should -Be 'shipped'
+                $plan['runAs']['signIn']['main']['clientId'] | Should -Be 'e5b148e7-9689-40b2-9b09-9d0bef133049'
+                $plan['runAs']['signIn']['services']['registration'] | Should -Be 'shipped'
+            }
+        }
+
+        It 'finds the profile by -TenantId before the sign-in when no -Client is given' {
+            InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+                param($root)
+                $script:Calls.Clear()
+                # A home folder of its own: other tests leave client folders for the same tenant in the shared one.
+                $script:OwnHome = Join-Path $root 'home-by-tenant'
+                Mock Get-PostureHomeRoot { $script:OwnHome }
+                $named = Join-Path $script:OwnHome 'tenantkeep' 'clients' 'contoso-own'
+                New-Item -ItemType Directory -Path $named -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $named 'profile.json') -Value (@{ tenantId = $script:TestTid; clientId = '33333333-aaaa-bbbb-cccc-000000000001' } | ConvertTo-Json)
+                $script:NextStamp = '20261204-0930'
+                try {
+                    $result = Start-PostureRun -TenantId $script:TestTid -OutRoot $script:TestOutRoot -Collector Entra -SkipReport -NoBrowser -AllowSleep -PassThru 6>$null
+                    Should -Invoke Connect-PostureSession -Times 1 -Exactly -Scope It -ParameterFilter { -not $Services -and $ClientId -eq '33333333-aaaa-bbbb-cccc-000000000001' }
+                    $result.Client | Should -Be $named
+                }
+                finally { Remove-Item -LiteralPath $named -Recurse -Force }
+            }
+        }
+
+        It 'refuses, before collecting, a client folder found only after the sign-in whose profile names another registration' {
+            InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+                param($root)
+                $script:Calls.Clear()
+                # No -Client and no -TenantId: the folder is named after the tenant, so its profile is read after the sign-in.
+                $default = Join-Path $root 'home' 'tenantkeep' 'clients' 'contoso-ltd'
+                New-Item -ItemType Directory -Path $default -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $default 'profile.json') -Value (@{ tenantId = $script:TestTid; clientId = '44444444-aaaa-bbbb-cccc-000000000001' } | ConvertTo-Json)
+                try {
+                    { Start-PostureRun -OutRoot $script:TestOutRoot -Collector Entra -SkipReport -NoBrowser -AllowSleep 6>$null } | Should -Throw '*44444444-aaaa-bbbb-cccc-000000000001*-Client*'
+                    Should -Invoke Invoke-PostureCollection -Times 0 -Exactly -Scope It
+                }
+                finally { Remove-Item -LiteralPath (Join-Path $default 'profile.json') -Force }
+            }
+        }
+
+        It 'keeps refusing a client folder that belongs to another tenant, whatever registration its profile names' {
+            InModuleScope TenantKeep.Posture {
+                Set-Content -LiteralPath $script:OwnProfile -Value (@{ tenantId = '44444444-4444-4444-4444-444444444444'; clientId = '11111111-aaaa-bbbb-cccc-000000000001' } | ConvertTo-Json)
+                { Start-PostureRun -Client $script:OwnClient -OutRoot $script:TestOutRoot -Collector Entra -NoBrowser -AllowSleep 6>$null } | Should -Throw '*belongs to tenant 44444444*'
+                Should -Invoke Invoke-PostureCollection -Times 0 -Exactly -Scope It
+            }
+        }
+    }
 }
 
 Describe 'Start-PostureRun and the trial' {

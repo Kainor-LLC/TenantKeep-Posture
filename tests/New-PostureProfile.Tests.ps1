@@ -83,6 +83,19 @@ Describe 'New-PostureProfile' {
             $j.createdUtc | Should -Be $before
         }
 
+        It 'records the organisation''s own registrations for the two sign-ins, as GUIDs, and keeps them on a rewrite' {
+            $path = Join-Path $script:Root 'own-apps' 'profile.json'
+            New-Item -ItemType Directory -Path (Split-Path $path -Parent) -Force | Out-Null
+            $null = New-PostureProfile -Path $path -NonInteractive -ClientName 'Own' -ClientId '11111111-aaaa-bbbb-cccc-000000000001' -ServicesClientId '11111111-aaaa-bbbb-cccc-000000000002'
+            $j = Get-Content -Raw $path | ConvertFrom-Json
+            $j.clientId | Should -Be '11111111-aaaa-bbbb-cccc-000000000001'
+            $j.servicesClientId | Should -Be '11111111-aaaa-bbbb-cccc-000000000002'
+            $null = New-PostureProfile -Path $path -NonInteractive -Copilot pilot
+            (Get-Content -Raw $path | ConvertFrom-Json).clientId | Should -Be '11111111-aaaa-bbbb-cccc-000000000001' -Because 'a rewrite keeps the answer'
+            { New-PostureProfile -Path $path -NonInteractive -ClientId 'not-a-guid' } | Should -Throw
+            { New-PostureProfile -Path $path -NonInteractive -ServicesClientId '11111111-aaaa-bbbb-cccc-00000000000' } | Should -Throw
+        }
+
         It 'expands a tilde in -Path to the home root, because the file writer does not' {
             # The home root is a temporary folder: the test writes nothing under the real home folder.
             $script:FakeHome = Join-Path $script:Root 'home'

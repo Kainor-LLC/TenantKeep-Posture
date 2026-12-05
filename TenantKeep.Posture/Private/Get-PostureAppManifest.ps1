@@ -52,3 +52,24 @@ function Get-PostureResourceApp {
     if ((Get-PostureAppManifest -Name services)['byName'].ContainsKey($Resource)) { return 'services' }
     return 'main'
 }
+
+function Get-PostureRegistrationRecord {
+    <#
+    .SYNOPSIS
+        Which app registration a sign-in went through, for the run record: @{ clientId; registration; name }, where
+        registration is 'shipped' for the one the manifest names (TenantKeep, or TenantKeep Posture for Azure, Teams
+        and Power Platform) and 'own' for the organisation's own registration. $null without a client id.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)] [ValidateSet('main', 'services')] [string] $App,
+        [AllowEmptyString()] [string] $ClientId
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if (-not $ClientId) { return $null }
+    $manifest = Get-PostureAppManifest -Name $App
+    $shipped = [string]$manifest['clientId'] -and [string]::Equals([string]$manifest['clientId'], $ClientId, [System.StringComparison]::OrdinalIgnoreCase)
+    return [ordered]@{ clientId = $ClientId; registration = $(if ($shipped) { 'shipped' } else { 'own' }); name = $(if ($shipped) { [string]$manifest['displayName'] } else { $null }) }
+}

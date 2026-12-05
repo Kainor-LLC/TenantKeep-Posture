@@ -30,6 +30,9 @@ function Connect-PostureSession {
         organisation; deploy/setup/Grant-PostureSharePointAccess.ps1 grants it to named admins and requires
         assignment, so anyone else is refused. It signs in as the account already signed in, to the same tenant.
         Start-PostureRun does this on its own when the app is granted to that account.
+
+        Every sign-in, to the shipped apps or to a registration of the customer's own (-ClientId), refuses a token
+        that carries a permission that can write: see -AllowPermission.
     .PARAMETER TenantId
         Tenant id or a verified domain. Default: organizations, which lets the admin pick the tenant in the browser.
         With a tenant id, the sign-in is refused if the account that signs in belongs to another tenant.
@@ -45,6 +48,13 @@ function Connect-PostureSession {
         Sign in to TenantKeep Posture for Azure, Teams and Power Platform as well, after the main sign-in.
     .PARAMETER SharePoint
         Sign in to TenantKeep Posture for SharePoint as well, after the main sign-in, for the SharePoint admin read.
+    .PARAMETER AllowPermission
+        Permissions to accept on the sign-in's tokens although they can write, each named exactly (Mail.Send). Every
+        token the session obtains is checked before anything is read with it: each permission on it must be a
+        sign-in basic, one the app's manifest names for that API (app.json, app-services.json with -Services), or
+        read-only by its name. A token with anything else is refused, the refresh token is dropped, and the message
+        names the permission and the app id. Use this only for a registration that holds such a permission for a
+        reason of its own; the better fix is to remove the permission and revoke its grant. No wildcard.
     .PARAMETER TimeoutSeconds
         How long to wait for the sign-in to come back. Default 300.
     .EXAMPLE
@@ -58,6 +68,10 @@ function Connect-PostureSession {
     .EXAMPLE
         Connect-PostureSession -TenantId contoso.onmicrosoft.com
         Connect-PostureSession -SharePoint
+    .EXAMPLE
+        Connect-PostureSession -TenantId contoso.onmicrosoft.com -ClientId 11111111-2222-3333-4444-555555555555
+
+        Signs in through the organisation's own app registration, which holds the permissions app.json lists.
     #>
     [CmdletBinding(DefaultParameterSetName = 'Browser')]
     [OutputType([hashtable])]
@@ -68,6 +82,8 @@ function Connect-PostureSession {
         [Parameter(ParameterSetName = 'Browser')] [switch] $NoBrowser,
         [ValidatePattern('^[0-9a-fA-F-]{36}$')] [string] $ClientId,
         [ValidateRange(30, 1800)] [int] $TimeoutSeconds = 300,
+        # A permission name, whole: letters, digits, dots, dashes and underscores, so a pattern cannot pass for one.
+        [ValidatePattern('^[A-Za-z0-9._-]+$')] [string[]] $AllowPermission = @(),
         [switch] $SharePoint,
         [switch] $Services
     )
@@ -76,7 +92,7 @@ function Connect-PostureSession {
     Set-StrictMode -Version Latest
     if ($SharePoint -and $Services) { throw 'One at a time: -Services, then -SharePoint.' }
     if ($SharePoint) { return (Connect-PostureSharePointSession -ClientId $ClientId -DeviceCode:$DeviceCode -NoBrowser:$NoBrowser -TimeoutSeconds $TimeoutSeconds) }
-    if ($Services) { return (Connect-PostureServicesSession -ClientId $ClientId -DeviceCode:$DeviceCode -NoBrowser:$NoBrowser -TimeoutSeconds $TimeoutSeconds) }
+    if ($Services) { return (Connect-PostureServicesSession -ClientId $ClientId -DeviceCode:$DeviceCode -NoBrowser:$NoBrowser -TimeoutSeconds $TimeoutSeconds -AllowPermission $AllowPermission) }
 
     $manifest = Get-PostureAppManifest
     $clientId = $(if ($ClientId) { $ClientId } else { [string]$manifest['clientId'] })
@@ -117,6 +133,12 @@ function Connect-PostureSession {
     # sign-in basics and nothing a report can be built from.
     $granted = @(([string]$(if ($claims.ContainsKey('scp')) { $claims['scp'] })) -split ' ' | Where-Object { $_ })
     if ('Directory.Read.All' -notin $granted) { throw "This tenant has not approved what TenantKeep Posture reads yet. An admin approves it once, here: $consentLink  Then run the command again." }
+    # A token that can write is refused before anything is read with it, and no session from this process is kept:
+    # an earlier one would otherwise still hold a refresh token.
+    try {
+        $allowed = @(Assert-PostureTokenPermission -AccessToken ([string]$tokens['access_token']) -App main -ClientId $clientId -ResponseScope ([string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] })) -Resource graph -AllowPermission $AllowPermission)
+    }
+    catch { $script:PostureSession = $null; throw }
     $now = [datetime]::UtcNow
     $script:PostureSession = @{
         clientId     = $clientId
@@ -135,6 +157,8 @@ function Connect-PostureSession {
         objectId     = [string]$(if ($claims.ContainsKey('oid')) { $claims['oid'] })
         roleTemplateIds = @($(if ($claims.ContainsKey('wids')) { $claims['wids'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
         tokens       = @{ graph = @{ accessToken = [string]$tokens['access_token']; expiresUtc = $now.AddSeconds([int]$tokens['expires_in']); scope = [string]$(if ($tokens.ContainsKey('scope')) { $tokens['scope'] }) } }
+        # What -AllowPermission let through; Get-PostureToken holds every later token of this sign-in to the same.
+        allowPermission = @($AllowPermission)
     }
     if (-not $script:PostureSession['refreshToken']) { throw 'The sign-in returned no refresh token (offline_access missing from consent?). Other services cannot be reached from it.' }
     # A new sign-in: whatever was recorded about an earlier one having ended no longer holds.
@@ -155,6 +179,7 @@ function Connect-PostureSession {
         tenantDisplayName = $script:PostureSession['tenantDisplayName']
         account           = $account
         clientId          = $clientId
+        allowedPermissions = @($allowed)
         scopes            = @(([string]$(if ($claims.ContainsKey('scp')) { $claims['scp'] })) -split ' ' | Where-Object { $_ } | Sort-Object)
         expiresUtc        = $script:PostureSession['tokens']['graph']['expiresUtc']
     }

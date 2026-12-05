@@ -628,6 +628,31 @@ Invoke-PostureCollection -Collector Purview -SkipCaSnapshot -OutputFolder $folde
 ```
 
 The macOS sign-in workarounds are in docs/collection.md. Copy the AD collector's files into `$folder` for hybrid
-tenants, then continue at section 6. Or sign in once with a registration of your own that carries the same delegated
-permissions as app.json: `Connect-PostureSession -ClientId <your app id>` and `Start-PostureRun` from there
-(`Connect-PostureSession -Services -ClientId <id>` for one of your own with the permissions app-services.json lists).
+tenants, then continue at section 6.
+
+### Or one sign-in, through a registration of your own
+
+Register an app in your own tenant with the delegated permissions `app.json` lists, and, for Azure, Teams and Power
+Platform, a second one with those `app-services.json` lists. Record their application (client) ids in the client's
+profile, and every run signs in through them:
+
+```powershell
+New-PostureProfile -Path ~/tenantkeep/clients/contoso/profile.json -NonInteractive -ClientId <your app id> -ServicesClientId <your second app id>
+Start-PostureRun -Client contoso
+```
+
+`Start-PostureRun -ClientId <id> -ServicesClientId <id>` does the same for one run, and wins over the profile.
+`Resume-PostureRun` signs in through the registrations the run recorded. Start-PostureRun always makes its own
+sign-in: a session opened beforehand with `Connect-PostureSession -ClientId` is not reused, so name the registration
+in the profile or on the command. The profile is read before the sign-in when `-Client` or `-TenantId` names the
+client folder; a run that finds the folder only from the sign-in, and whose profile names another registration, stops
+before it collects anything and says to pass `-Client`. Run Health's appendix (Who Ran It) shows which registration
+each sign-in went through.
+
+Every sign-in, through TenantKeep's apps or your own, refuses a token that carries a permission that can write. A
+permission passes when it is a sign-in basic (openid, profile, offline_access, email), when the manifest names it for
+that API (`user_impersonation` for Azure and Teams, `User` for Power Platform, on the second registration only), or
+when it is read-only by its name (`Directory.Read.All`, `User.ReadBasic.All`). Anything else (`Directory.ReadWrite.All`,
+`Mail.Send`) stops the sign-in before anything is read, naming the permission and the app id: remove it from the
+registration and revoke the consent the tenant granted for it, then sign in again. A registration that must keep one
+can name it with `-AllowPermission Mail.Send`, each permission spelled out; the run records it and the report shows it.

@@ -459,6 +459,22 @@ function ConvertTo-PostureReportModel {
     $planFile = Join-Path $runLayout.logs 'run.json'
     $plan = $(if (Test-Path -LiteralPath $planFile) { try { Get-Content -Raw -LiteralPath $planFile | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $null } } else { $null })
     $runAs = $(if ($plan -and (Get-PostureValue $plan 'runAs')) { Get-PostureValue $plan 'runAs' } else { $null })
+    # Which app registrations the run, and each resume of it, signed in through, and the permissions that can write
+    # that -AllowPermission let through (runAs.signIn, from Start-PostureRun). Nothing when no attempt recorded it.
+    $signInRecords = @(@($runAs) + @($(if ($plan) { @(Get-PostureValue $plan 'resumes') | ForEach-Object { Get-PostureValue $_ 'runAs' } })) | ForEach-Object { Get-PostureValue $_ 'signIn' } | Where-Object { $_ -is [System.Collections.IDictionary] })
+    $registrationText = {
+        param($Entry)
+        if (-not ($Entry -is [System.Collections.IDictionary]) -or -not (Get-PostureValue $Entry 'clientId')) { return }
+        if ([string](Get-PostureValue $Entry 'registration') -eq 'shipped') { "$([string](Get-PostureValue $Entry 'name')) (shipped)" } else { "your own registration $([string](Get-PostureValue $Entry 'clientId'))" }
+    }
+    $signIn = $(if ($signInRecords.Count -gt 0) {
+            [ordered]@{
+                main     = @($signInRecords | ForEach-Object { & $registrationText (Get-PostureValue $_ 'main') } | Where-Object { $_ } | Select-Object -Unique)
+                services = @($signInRecords | ForEach-Object { & $registrationText (Get-PostureValue $_ 'services') } | Where-Object { $_ } | Select-Object -Unique)
+                allowed  = @($signInRecords | ForEach-Object { @(Get-PostureValue $_ 'allowedPermissions') } | Where-Object { $_ } | ForEach-Object { [string]$_ } | Select-Object -Unique)
+            }
+        }
+        else { $null })
 
     # Run health: every failed step with its cause and what to grant, worst cause first (errors.jsonl, or errors.txt
     # for runs made before it existed).
@@ -664,6 +680,7 @@ function ConvertTo-PostureReportModel {
         licensing    = $(if ($fullTier) { $licensing } else { $null })
         licenseAdvice = $(if ($fullTier) { $licenseAdvice } else { $null })
         runAs        = $runAs
+        signIn       = $signIn
         appendix     = [ordered]@{
             catalogVersion = $Run.catalogVersion; baseline = $Run.baseline; profile = $Run.profile; profilePresent = [bool]$OrgProfile.present
             profileAnswers = $(if ($OrgProfile.present) { [ordered]@{ licenses = @($OrgProfile.licenses); platforms = @($OrgProfile.platforms); identityModel = $OrgProfile.identityModel; byod = $OrgProfile.byod; externalCollaboration = $OrgProfile.externalCollaboration; copilot = $OrgProfile.copilot; azure = $OrgProfile.azure; thirdParty = $OrgProfile.thirdParty; frameworks = @($OrgProfile.frameworks); thresholds = $OrgProfile.thresholds; breakGlass = @($OrgProfile.breakGlass); partnerDomains = @($OrgProfile.partnerDomains | Where-Object { $_ } | ForEach-Object { ([string]$_).Trim().TrimStart('@').ToLowerInvariant() } | Where-Object { $_ } | Select-Object -Unique) } } else { $null })
