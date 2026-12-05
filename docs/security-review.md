@@ -13,7 +13,7 @@ run afterwards in your own logs. Everything here can be confirmed in the source,
 | Does it store credentials? | No. It signs in as the administrator running it, with delegated permissions, and keeps the tokens in memory for the run. The apps it signs in to have no secrets or certificates. |
 | Can it act on its own? | No. Every token belongs to the signed-in administrator and is bounded by that person's own roles. The optional Azure Automation deployment runs as a managed identity in your subscription. |
 | Can we read the code? | Yes. The repository is public under PolyForm Shield 1.0.0: read it, run it, change it. |
-| Is the release what Kainor published? | Every release carries an integrity manifest signed with Kainor's key, listing every file with its hash; the module checks it when it loads, and the report header says whether the running copy is a release, a development copy or a modified one. Since v0.3.0-alpha (2026-10-27) the module's PowerShell files in a release are also Authenticode-signed through Azure Artifact Signing, where Microsoft issues and holds the certificate; a zip built without that signing says unsigned in its name. |
+| Is the release what Kainor published? | Every release carries an integrity manifest signed with Kainor's key, listing every file with its hash; the module checks it before any of its code loads, and a copy with a changed, added or removed file refuses to load. A source checkout has no manifest and loads as a development copy, which every report says. Since v0.3.0-alpha (2026-10-27) the module's PowerShell files in a release are also Authenticode-signed through Azure Artifact Signing, where Microsoft issues and holds the certificate; a zip built without that signing says unsigned in its name. |
 
 ## How a run works
 
@@ -99,8 +99,20 @@ run) and what the record shows afterwards (below).
   without `-WhatIf` it lists them, asks once and removes them. It removes nothing else: not a permission the copy of
   the manifest you run it from does not know, which a newer release or TenantKeep On-Call may have added, and not
   one the manifest still asks for.
-- **Releases are checked when they load.** The integrity manifest lists every file with its hash, signed with Kainor's
-  key; the module checks it when it loads and the report says what it found. The module's PowerShell files also
+- **A token that could write is refused.** Every token the module's own sign-in obtains (the TenantKeep apps, or an
+  app registration of your own named with `-ClientId`) is checked before it is used: if it carries any permission
+  that can write, by its name, the sign-in is refused, the message names the permission and the API, and nothing is
+  read with it. This holds for your own registration as well, so adding a write permission to it stops the run
+  rather than widening it. A Graph session you open yourself with `Connect-MgGraph` is not checked this way: the
+  entry points above still keep the run to reads, but the token could carry what other scripts were granted, so
+  check its scopes (`(Get-MgContext).Scopes`) before a run.
+- **Your own app registration, if your policy allows no third-party app.** `deploy/setup/New-PostureOwnApp.ps1`
+  registers a single-tenant app in your tenant with the same read permissions as the TenantKeep app, no secret, no
+  certificate and no web redirect, and refuses any permission the module would refuse on a token. Runs then sign
+  in through it (`clientId` in the profile) and never through a Kainor app.
+- **Releases are checked before they load.** The integrity manifest lists every file with its hash, signed with
+  Kainor's key; the module checks it before any of its code runs, and a copy with a file changed, added or removed,
+  or a manifest whose signature fails, refuses to load (`docs/licensing.md`, Hardening). The module's PowerShell files also
   carry an Authenticode signature through Azure Artifact Signing, live since v0.3.0-alpha (2026-10-27); a zip built
   without it is named unsigned.
 - **The only tenant writes in the repository** are the customer-side setup scripts under `deploy/setup/` (adding the
@@ -120,6 +132,9 @@ run) and what the record shows afterwards (below).
 
 The audit log names the account, not the tool. Run the report with an account that does nothing else in that window,
 or anything else it did shows up too.
+
+**Seen on a live tenant.** (verify: to be filled in from the first run of `Test-PostureReadOnly.ps1` after a full
+run on a test tenant, with counts only.)
 
 ## Recommended setup for the account that runs it
 

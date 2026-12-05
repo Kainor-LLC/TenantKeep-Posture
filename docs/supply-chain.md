@@ -221,8 +221,8 @@ No output means every file is signed and unchanged. With the execution policy se
 run a file that was edited.
 
 **The integrity manifest**, on any platform, every time the module loads. The report header and appendix say
-`Signed release <version>` when every file matches the signed manifest, `Modified build` when one was changed, added
-or removed, and `Development build` for a source checkout (`docs/licensing.md`, Hardening).
+`Signed release <version>` when every file matches the signed manifest and `Development build` for a source checkout.
+A copy with a file changed, added or removed refuses to load (`docs/licensing.md`, Hardening).
 
 ## The bill of materials
 
