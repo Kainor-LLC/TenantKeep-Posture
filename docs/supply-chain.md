@@ -101,8 +101,8 @@ same way, at the same commits.
     collectors the build packages into it) against the commands the newest version of its module exports, as the
     Gallery's feed entry for that version lists them. A cmdlet that version no longer exports is a finding. The
     SharePoint collector's cmdlets (`Get-SPOTenant`, `Get-SPOTenantRestrictedSearchMode` and the rest) are checked
-    against `Microsoft.Online.SharePoint.PowerShell` (verify that its Gallery entry lists its commands; if it lists
-    none, the source fails rather than reporting them gone). The Exchange and Purview cmdlets other than the module's
+    against `Microsoft.Online.SharePoint.PowerShell`, whose Gallery entry lists its commands (checked 2026-12-05;
+    if a later entry lists none, the source fails rather than reporting them gone). The Exchange and Purview cmdlets other than the module's
     own (`Connect-ExchangeOnline`, `Get-EXOMailbox` and the rest) come from the service when a session opens and are
     not on the Gallery's list; the inventory marks them live and the report names them as checked on a tenant only.
     The Active Directory and Group Policy cmdlets of the jump-box collector come with Windows (RSAT or a server role)
