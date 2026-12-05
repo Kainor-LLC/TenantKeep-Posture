@@ -152,15 +152,20 @@ function Invoke-PostureFabricRequest {
 
     $ErrorActionPreference = 'Stop'
     $items = [System.Collections.Generic.List[object]]::new()
-    $next = "$($script:PosturePowerHost.powerbi)$Path"
+    $first = "$($script:PosturePowerHost.powerbi)$Path"
+    $next = $first
+    $guard = Initialize-PosturePageGuard -First $first
     while ($next) {
         Add-PostureCallRecord -Service powerbi -Method GET -Target $next
         $body = Invoke-PosturePowerRest -Service powerbi -Method GET -Uri $next
-        foreach ($v in @($body['value'])) { if ($null -ne $v) { $items.Add($v) } }
+        # The list is in 'value' (Microsoft's page on List Tenant Settings); an answer without it is no list (Get-PosturePageItem).
+        $rows = @(Get-PosturePageItem -Page $body -Service 'Power BI' -Address "GET $next")
+        foreach ($v in $rows) { if ($null -ne $v) { $items.Add($v) } }
         # The next page comes as a whole address; it is followed only when it is the same address on the same host.
-        $next = [string]$body['continuationUri']
+        $next = $(if ($body.Contains('continuationUri')) { [string]$body['continuationUri'] } else { '' })
         if ($next -and -not $next.StartsWith("$($script:PosturePowerHost.powerbi)$Path", [System.StringComparison]::OrdinalIgnoreCase)) { throw "Power BI gave a next page at an address this run does not read: $(ConvertTo-PostureCallTarget -Target $next)" }
         if ($items.Count -gt 100000) { throw 'Power BI returned more than a hundred thousand tenant settings; stopping.' }
+        Assert-PosturePageGuard -Guard $guard -Next $next -Rows $rows.Count -Service 'Power BI' -Address "GET $first"
     }
     return $items.ToArray()
 }
@@ -184,15 +189,21 @@ function Invoke-PosturePowerPlatformRequest {
 
     $ErrorActionPreference = 'Stop'
     $items = [System.Collections.Generic.List[object]]::new()
-    $next = "$($script:PosturePowerHost.powerplatform)$Path"
+    $first = "$($script:PosturePowerHost.powerplatform)$Path"
+    $next = $first
+    $guard = Initialize-PosturePageGuard -First $first
     while ($next) {
         Add-PostureCallRecord -Service powerplatform -Method GET -Target $next
         $body = Invoke-PosturePowerRest -Service powerplatform -Method GET -Uri $next
-        if ($Single -or -not ($body -is [System.Collections.IDictionary] -and $body.Contains('value'))) { return $body }
-        foreach ($v in @($body['value'])) { if ($null -ne $v) { $items.Add($v) } }
+        if ($Single) { return $body }
+        # A list read takes a list: an answer without 'value', or with one that is not a list, is thrown with the
+        # address, never read as no rows (Get-PosturePageItem). A read of one object says -Single.
+        $rows = @(Get-PosturePageItem -Page $body -Service 'Power Platform' -Address "GET $next")
+        foreach ($v in $rows) { if ($null -ne $v) { $items.Add($v) } }
         $next = [string]$(if ($body.Contains('nextLink')) { $body['nextLink'] } else { '' })
         if ($next -and -not $next.StartsWith("$($script:PosturePowerHost.powerplatform)/providers/", [System.StringComparison]::OrdinalIgnoreCase)) { throw "Power Platform gave a next page at an address this run does not read: $(ConvertTo-PostureCallTarget -Target $next)" }
         if ($items.Count -gt 1000000) { throw 'Power Platform returned more than a million rows for one list; stopping.' }
+        Assert-PosturePageGuard -Guard $guard -Next $next -Rows $rows.Count -Service 'Power Platform' -Address "GET $first"
     }
     return $items.ToArray()
 }

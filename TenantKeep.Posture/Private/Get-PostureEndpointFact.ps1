@@ -632,6 +632,9 @@ function Get-PostureEndpointFact {
         if (-not (Test-PostureRowValue $x 'OnboardingStatus') -or -not (Test-PostureRowPresent $x 'AadDeviceId', 'SensorHealthState')) { $mde.vague++; return }
         if ([string](& $v $x 'OnboardingStatus') -ne 'Onboarded') { return }
         if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
+        # A sensor state Defender does not document (Active, Inactive, ImpairedCommunication, NoSensorData,
+        # NoSensorDataImpairedCommunication, Unknown; verify the list on the DeviceInfo table's page) cannot say the sensor is healthy.
+        if ([string](& $v $x 'SensorHealthState') -notin 'Active', 'Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication', 'Unknown') { $mde.vague++; return }
         $mde.onboarded++
         $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
         if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {

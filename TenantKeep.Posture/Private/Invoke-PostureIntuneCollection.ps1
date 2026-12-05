@@ -52,7 +52,12 @@ function Invoke-PostureIntuneCollection {
     # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
     # the column stays and the cell is empty, which the readers take for no value. Read a row back through $v.
     $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
-    $asFlag = { param($x) [bool]$x }
+    # The device flags (autopilotEnrolled, isEncrypted, isSupervised), the enrollment restriction flags
+    # (platformBlocked, personalDeviceEnrollmentBlocked) and the Enrollment Status Page flags: Microsoft's pages give
+    # each as a Boolean and say nothing of what a null means (verify), so a null is not known, never false. Strict: a
+    # boolean, or the text true or false (ConvertTo-PostureBool), never the [bool] of it, which reads the text "false"
+    # or any object as true.
+    $asFlag = { param($x) ConvertTo-PostureBool $x }
     $group = { param($rows, [string[]] $keys) @(@($rows | ForEach-Object { [pscustomobject]$_ }) | Group-Object -Property $keys | ForEach-Object { [ordered]@{ Name = $_.Name; Count = $_.Count } } | Sort-Object { -$_.Count }) }
     $odataType = { param($o) ([string]$o['@odata.type']) -replace '^#microsoft\.graph\.', '' }
     # The same, for a row that must tell "Graph did not say" from a kind: an absent or empty @odata.type is not returned.

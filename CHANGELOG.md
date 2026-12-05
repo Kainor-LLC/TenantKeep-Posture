@@ -9,6 +9,66 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- A list read that does not get a list stops with an error instead of reading as an empty list. Every pager (Graph,
+  a next link inside a Graph batch, Azure Resource Manager, Fabric and Power Platform) now throws, naming the
+  address, when a page has no `value` (an error body sent with 200, an endpoint that now answers with one object, an
+  answer that is not JSON) or a `value` that is null or not a list. Until now such an answer was handed on as no
+  rows: a streamed list was closed as complete and empty, and a check that passes on "none found" (risky users,
+  risky workload identities, Intune lists) could pass. The step now fails with its cause and its checks have no
+  answer. Reads of one object say so (`-Single`): the advanced hunting query, a directory object looked up by id, and
+  four Azure reads (the root management group's settings, Sentinel's onboarding state and UEBA settings, a Log
+  Analytics workspace). (2026-12-04)
+- A list that would never end stops. Each pager throws, naming the address, at a next link it already followed or
+  after 100 empty pages in a row that each carry a next link; Resource Graph does the same with a skip token it
+  already followed. Until now a service that repeated its next link, or sent empty pages with fresh links, kept the
+  read going until the process was stopped, writing the same rows again. (2026-12-04)
+- A setting value TenantKeep does not know no longer passes. CL-014 and CL-029 passed on any org-wide app setting
+  other than `All`; they now pass on `None` only, fail on `All`, and name any other value with no answer. The same
+  holds for the SharePoint sharing level behind CL-001, CL-002, CL-021, CL-022 and CP-005 (any level other than
+  Anyone passed the Anyone link checks, and with Graph's settings a level that was not returned at all passed CP-005),
+  and for who may invite guests behind ID-020 and ID-072 (any value other than `everyone` passed ID-020). Rows of
+  the org-wide app settings that are null no longer send CL-014 and CL-029 to the older permission policy. Five more
+  counted only the values they knew to be bad and so passed on any other: a subscription state (OP-010), a
+  cross-tenant access type or target (ID-013, ID-042), an Entra Domain Services security setting (AZ-028), a Defender
+  sensor state (EP-020) and an Intune role's scope type (DEV-026). Each now has no answer for a value Microsoft does
+  not document. The property contract test now changes each setting a check reads to a value Microsoft does not use
+  and fails when a check that did not pass passes; the cases it still finds are listed in the test as owed a fix
+  (most are rows left out of the set a check judges because their state or kind is not one the filter names, such
+  as a Conditional Access policy whose state is unknown). (2026-12-04)
+- A row whose kind or state TenantKeep does not know is no longer left out of what a check judges, where it could be
+  the row that fails. A Conditional Access policy in a state other than enabled, disabled or report-only, and a
+  subscription in a state other than Enabled, Warned, PastDue, Disabled or Deleted, are now judged in every state
+  they could be in: an answer that holds whichever it is stands (a policy left disabled too long fails CA-014 whatever
+  the odd policy is), and one that turns on it has no answer, naming the policy or subscription and its state. Until
+  now such a row was skipped as if it were not in force, and CA-006, CA-008, CA-012, CA-014, CA-034, CA-039 and
+  AZ-001 to AZ-011 could pass on it. The same rule for an Azure role assignment at a scope level or held by a kind
+  of principal TenantKeep does not know, one at a subscription the subscription list does not name, or one whose
+  role name was not found (AZ-011, AZ-012, AZ-014, AZ-015, AZ-018); for SMS, voice call or email codes in a state
+  TenantKeep does not know, targeting something that is neither all users nor a group, or not listed beside a method
+  it does not know (AU-001, AU-015); for a directory role held in a way, or by a kind of principal, it does not know
+  (ID-002, ID-004, ID-071); and for Teams allowed domains that are neither AllowAllKnownDomains nor a list of domain
+  names, or that are the name of a .NET type the collector could not flatten (CL-010). A check that fails on the
+  other rows still fails, saying which rows were not judged, and an exception for the rows it lists does not accept
+  it. A check with nothing to judge once the odd row is left out (AZ-051 with only a subscription in an unknown
+  state) is not applicable only when it would have nothing to judge in every state as well. An insider
+  risk policy now counts as on only when it says true (PV-007), and a Sentinel workspace whose answer does not say
+  its retention is written with none, never 0 days (AZ-045). The property contract test lists no case still owed a
+  fix. (2026-12-04)
+- A flag that is neither true nor false is not known, never true. `[bool]` read the text "false", and any object,
+  as true; the Entra collector's flags (the users' and groups' sync and role flags, the registration report's admin,
+  MFA, passwordless and self-service flags behind the MFA tallies, and whether an account is enabled), the Exchange
+  mailbox and protocol flags, AU-012, AU-014 and the cross-tenant inbound MFA trust now read them strictly
+  (`ConvertTo-PostureBool`): a boolean, or the words true and false in any case, and anything else as unknown. AU-012
+  and AU-014 name a value that is neither. A null Graph sends for the sync flag (users and groups) and for whether a
+  group can hold a role is still false, which is what Microsoft says it means, so an ordinary group does not leave
+  GV-006 without an answer. The Intune device, enrollment restriction and Enrollment Status Page flags are read the
+  same strict way, and a null there, which no Microsoft page gives a meaning, is unknown instead of false; UX-003 has
+  no answer when no page is known to show progress and one does not say. (2026-12-04)
+- NET-022 and NET-023 say why they have no answer when Graph does not answer their reads. `networkAccess/privateNetworks`
+  is not in Microsoft's published Graph beta schema and `networkAccess/deployments` is marked deprecated there, with
+  no other read documented for either (checked 2026-12-04, verify on a tenant with Global Secure Access). The
+  collector keeps Graph's reason in `gsa-03-settings.json` (`NotRead`), and the two checks name the address and
+  point to the admin center. (2026-12-04)
 - A release that differs from its signed manifest no longer loads. The module checks `integrity.json` at import
   before any of its other files are loaded, with code and keys held in `TenantKeep.Posture.psm1`, and a changed,
   added or removed file, a signature that fails or a manifest it cannot read stops `Import-Module` with the files

@@ -168,7 +168,8 @@ function Invoke-PostureExchangeCollection {
                     # every column, as a CSV needs.
                     $get = { param([string] $Name) $p = $m.PSObject.Properties[$Name]; if ($p) { $p.Value } else { $null } }
                     $text = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [string]$x } }
-                    $flag = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [bool]$x } }
+                    # Strict: a value that is neither a boolean nor the text true or false is written empty, as unknown.
+                    $flag = { param([string] $Name) ConvertTo-PostureBool (& $get $Name) }
                     $holds = & $get 'InPlaceHolds'
                     $row = [ordered]@{
                         UserPrincipalName = (& $text 'UserPrincipalName'); DisplayName = (& $text 'DisplayName'); PrimarySmtpAddress = (& $text 'PrimarySmtpAddress'); RecipientTypeDetails = (& $text 'RecipientTypeDetails'); LitigationHoldEnabled = (& $flag 'LitigationHoldEnabled')
@@ -204,7 +205,7 @@ function Invoke-PostureExchangeCollection {
                     param($c)
                     # As for the mailboxes: a protocol the mailbox does not say is written empty, never as off.
                     $get = { param([string] $Name) $p = $c.PSObject.Properties[$Name]; if ($p) { $p.Value } else { $null } }
-                    $flag = { param([string] $Name) $x = & $get $Name; if ($null -eq $x) { $null } else { [bool]$x } }
+                    $flag = { param([string] $Name) ConvertTo-PostureBool (& $get $Name) }
                     $row = [ordered]@{ PrimarySmtpAddress = [string](& $get 'PrimarySmtpAddress'); ActiveSyncEnabled = (& $flag 'ActiveSyncEnabled'); ImapEnabled = (& $flag 'ImapEnabled'); PopEnabled = (& $flag 'PopEnabled'); SmtpClientAuthenticationDisabled = (& $get 'SmtpClientAuthenticationDisabled'); OWAEnabled = (& $flag 'OWAEnabled'); MAPIEnabled = (& $flag 'MAPIEnabled'); EwsEnabled = (& $get 'EwsEnabled') }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
                     $sum.Total++

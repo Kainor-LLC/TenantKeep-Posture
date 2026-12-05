@@ -112,6 +112,7 @@ BeforeAll {
         @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$count.members -le 5000'; Why = "chooses between reading every member's per-user MFA state and a sample; the summary says which (Mode, SampleSize)" }
         @{ File = 'Invoke-PostureListRead.ps1'; Kind = 'ceiling'; Text = '([datetime]::UtcNow - $listRun.lastSave).TotalSeconds -ge 60'; Why = 'how often the cursor is saved, in seconds' }
         @{ File = 'Invoke-PosturePowerRequest.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of an error message is quoted' }
+        @{ File = 'Invoke-PostureNetworkAccessCollection.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of the error message is kept for NET-022 and NET-023 to quote when a Global Secure Access read is unavailable' }
         @{ File = 'Invoke-PostureIntuneCollection.ps1'; Kind = 'ceiling'; Text = '$Text.Length -le $maxPlainSettingLength'; Why = 'the longest profile setting value written as plain text: a secret filter on one value, not a cap on a list' }
         @{ File = 'Invoke-PostureExoCommand.ps1'; Kind = 'break'; Text = "if ([string]`$l -match 'status:\s*([A-Z]+)') { `$status = `$Matches[1]; break }"; Why = "a DNS answer's status is on its first status line" }
     )

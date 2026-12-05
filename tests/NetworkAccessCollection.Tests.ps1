@@ -337,6 +337,9 @@ Describe 'The Global Secure Access collection' {
         $settings.RemoteNetworks | Should -Be 1
         $settings.TenantRestrictionsTagging | Should -Be 'enabled'
         $settings.PrivateNetworks | Should -BeNullOrEmpty -Because 'Graph answered 404 for it'
+        # Why it is empty is kept, for NET-022 to say: the read is missing from Microsoft's published schema.
+        $settings.NotRead.PrivateNetworks | Should -Match '404'
+        $settings.NotRead.PSObject.Properties.Name | Should -Be @('PrivateNetworks') -Because 'only the setting that failed has a reason'
         $settings.DeploymentsRecent | Should -Be 2 -Because 'one deployment is older than 30 days'
         $settings.DeploymentsFailed | Should -Be 1
         $settings.DevicesSeen | Should -Be 12

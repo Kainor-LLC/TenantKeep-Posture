@@ -19,7 +19,9 @@ function Get-PostureCaFact {
     param(
         [Parameter(Mandatory)] [string] $Evidence,
         [Parameter()] [System.Collections.IDictionary] $OrgProfile = @{},
-        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{}
+        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{},
+        # For the provider's own use (below): read every policy in a state it does not know as in this state.
+        [Parameter(DontShow)] [ValidateSet('enabled', 'disabled', 'enabledForReportingButNotEnforced')] [string] $UnknownStateAs
     )
 
     $ErrorActionPreference = 'Stop'
@@ -52,6 +54,19 @@ function Get-PostureCaFact {
     $scopeVague = @($snap.GroupScope.get_Values() | Where-Object { -not (Test-PostureRowValue $_ 'groupId') })
     if ($vague.Count -gt 0 -or $locationsVague.Count -gt 0 -or $scopeVague.Count -gt 0 -or -not (Test-PostureRowValue $snap.Metadata 'timestampUtc')) {
         return @{ available = $false; reason = "A policy, named location or group in the Conditional Access snapshot does not say its id, name or state, so the snapshot cannot be read whole. Take it again ($(Get-PostureResumeCommand -Collector Entra), or Export-PostureCaSnapshot)." }
+    }
+    # The states Graph gives a policy (conditionalAccessPolicy, state: enabled, disabled,
+    # enabledForReportingButNotEnforced; Microsoft's v1.0 resource page, verify). A policy in any other state may be
+    # in force or may not, so it is never left out quietly: the facts below leave it out, and are worked out again
+    # with it in each of the three states (alternatives, at the end). An answer stands only where all agree
+    # (Invoke-PostureCheckEvaluation). In those runs the policy is a copy with the state given; the file is not touched.
+    $knownStates = 'enabled', 'disabled', 'enabledForReportingButNotEnforced'
+    $oddState = @($listed | Where-Object { [string](Get-PostureValue $_ 'state') -notin $knownStates })
+    if ($UnknownStateAs -and $oddState.Count -gt 0) {
+        $listed = @(foreach ($p in $listed) {
+                if ($p -notin $oddState) { $p } else { Copy-PostureRow -Row $p -Set @{ state = $UnknownStateAs } }
+            })
+        $snap['Policies'] = $listed
     }
     $t = @{ maxExclusionGroupMembers = 25; reportOnlyMaxDays = 90; disabledMaxDays = 90; namePattern = $null; registrationControl = 'any'; maxGuestSessionHours = 24; adminRoleList = 'microsoft'; riskPolicyControl = 'any'; compliantDeviceScope = 'office365Desktop'; agentRiskPolicyWhen = 'agents'; policyExclusions = 'microsoft'; maxAdminSessionHours = 24 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
@@ -685,8 +700,9 @@ function Get-PostureCaFact {
 
     # CA-016: device code sign-in blocked for everyone. Read from the snapshot as Graph sent it: the policy model leaves
     # authentication flows out. A snapshot whose API version does not return them at all cannot say (verify v1.0).
-    $raw = Read-PostureEvidenceFile -Folder $Evidence -Name 'policies'
-    $rawItems = @($(if ($raw -is [System.Collections.IDictionary] -and $raw.Contains('value')) { $raw['value'] } else { $raw }) | Where-Object { $_ })
+    # The policies as listed above: the same rows as policies.json holds, with a policy in a state this version does
+    # not know read in the state it is given while the alternatives are worked out.
+    $rawItems = $listed
     $carriesFlows = @($rawItems | Where-Object { $c = Get-PostureValue $_ 'conditions' -AbsentIsAnswer; $c -is [System.Collections.IDictionary] -and $c.Contains('authenticationFlows') }).Count -gt 0
     if ($rawItems.Count -gt 0 -and -not $carriesFlows) { $notEvaluated['CA-016'] = 'The Conditional Access snapshot carries no authentication flows, so a device code block cannot be read from it. Take the snapshot again (Export-PostureCaSnapshot -ApiVersion beta) and check the policy in the portal.' }
     else {
@@ -1219,7 +1235,22 @@ function Get-PostureCaFact {
         if ($outside.Contains($id) -and -not $problems.Contains($id)) { $problems[$id] = $outside[$id] }
     }
     foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
+    # A policy in a state this version does not know: the facts once more for each state it could be in. The
+    # policy is named by its id and name, and the state as Graph gave it.
+    $alternatives = $null
+    # Every policy in an unknown state is given the same state in each alternative (three runs, not every mix of
+    # states). That assumes no check's answer turns on a mix of states; none that does was found (2026-12-04).
+    if (-not $UnknownStateAs -and $oddState.Count -gt 0) {
+        $named = @($oddState | Select-Object -First 5 | ForEach-Object { "$([string](Get-PostureValue $_ 'displayName')) ($([string](Get-PostureValue $_ 'id'))): '$([string](Get-PostureValue $_ 'state'))'" })
+        $more = $(if ($oddState.Count -gt 5) { " and $($oddState.Count - 5) more" } else { '' })
+        $alternatives = @{
+            reason    = "$($oddState.Count) Conditional Access $(if ($oddState.Count -eq 1) { 'policy is' } else { 'policies are' }) in a state TenantKeep does not know, so whether $(if ($oddState.Count -eq 1) { 'it is' } else { 'they are' }) in force is not known, and the answer turns on it: $($named -join '; ')$more. Check the policy in the Entra admin center; a later version of TenantKeep may know the state."
+            notJudged = "Not judged: $($oddState.Count) Conditional Access $(if ($oddState.Count -eq 1) { 'policy' } else { 'policies' }) in a state TenantKeep does not know ($($named -join '; ')$more). The check fails whichever state $(if ($oddState.Count -eq 1) { 'it is' } else { 'they are' }) in."
+            results   = @(foreach ($as in $knownStates) { Get-PostureCaFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -UnknownStateAs $as })
+        }
+    }
     return @{
+        alternatives  = $alternatives
         available     = $true
         facts         = $facts
         affected      = $affected

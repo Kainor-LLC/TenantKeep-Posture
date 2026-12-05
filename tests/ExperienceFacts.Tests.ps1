@@ -42,6 +42,21 @@ Describe 'Get-PostureExperienceFact' {
         $by['UX-006'].status | Should -Be 'pass'
     }
 
+    It 'judges the Enrollment Status Page with <What> as <Expected>' -ForEach @(
+        @{ What = 'one page, not known'; Values = @($null); Expected = 'notEvaluated' }
+        @{ What = 'one not known beside one that is off'; Values = @($null, $false); Expected = 'notEvaluated' }
+        @{ What = 'one not known beside one that is on'; Values = @($null, $true); Expected = 'pass' }
+        @{ What = 'one page, off'; Values = @($false); Expected = 'fail' }
+    ) {
+        # The collector writes a value that is neither true nor false as null, and the page whose value is not known
+        # could be the one that shows progress. The policy settings file is there so the folder is an Intune one.
+        $d = Join-Path $script:Root "esp-$([guid]::NewGuid().ToString('n'))"
+        & $script:Write $d '09-intune-policy-settings' @()
+        & $script:Write $d '09-intune-enrollment-restrictions' @($Values | ForEach-Object { @{ Type = 'windows10EnrollmentCompletionPageConfiguration'; Assignments = 1; ShowInstallationProgress = $_ } })
+        $r = (& $script:Checks $d)['UX-003']
+        $r.status | Should -Be $Expected -Because "$What ($($r.reason))"
+    }
+
     It 'flags short sign-in frequency for everyone but not for admin roles or risk, and judges self-service reset' {
         $d = Join-Path $script:Root 'access'
         & $script:Write $d 'policies' @(

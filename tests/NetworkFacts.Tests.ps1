@@ -108,6 +108,34 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         $by['NET-017'].reason | Should -Match 'could not be read'
     }
 
+    It 'says that Graph did not answer the private networks and deployment reads, which Microsoft''s schema no longer lists' {
+        $files = & $script:Good
+        $files['gsa-03-settings'] = @{ RemoteNetworks = 1; SignalingStatus = 'enabled'; TenantRestrictionsTagging = 'enabled'; DevicesSeen = 40; CompliantNetworkLocations = @('loc-compliant'); NotRead = @{ PrivateNetworks = 'Graph answered 400 Bad Request: Resource not found for the segment privateNetworks.'; DeploymentsRecent = 'Graph answered 400 Bad Request: Resource not found for the segment deployments.' } }
+        $by = & $script:Judge $files
+        $by['NET-022'].status | Should -Be 'notEvaluated'
+        $by['NET-022'].reason | Should -Match 'networkAccess/privateNetworks'
+        $by['NET-022'].reason | Should -Match 'published'
+        $by['NET-022'].reason | Should -Match 'segment privateNetworks'
+        $by['NET-023'].status | Should -Be 'notEvaluated'
+        $by['NET-023'].reason | Should -Match 'networkAccess/deployments'
+        $by['NET-023'].reason | Should -Match 'deprecated'
+        # Graph's message without a full stop of its own (and one cut at 300 characters has none) still ends its sentence.
+        $files['gsa-03-settings'].NotRead = @{ PrivateNetworks = 'Graph answered 400 Bad Request'; DeploymentsRecent = 'Resource not found for the segment deployments' }
+        $by = & $script:Judge $files
+        $by['NET-022'].reason | Should -Match 'Bad Request\. That address'
+        $by['NET-023'].reason | Should -Match 'segment deployments\. Microsoft'
+        $by['NET-022'].reason | Should -Not -Match '\.\.' -Because 'a message that ends with a full stop gets no second one'
+        foreach ($id in 'NET-022', 'NET-023') { $by[$id].reason | Should -Not -Match '\(verify' -Because 'the tag is for our notes, not the report' }
+        # A message that is empty or only spaces is not quoted: the read is reported as not collected.
+        $files['gsa-03-settings'].NotRead = @{ PrivateNetworks = ''; DeploymentsRecent = '   ' }
+        $by = & $script:Judge $files
+        foreach ($id in 'NET-022', 'NET-023') {
+            $by[$id].status | Should -Be 'notEvaluated'
+            $by[$id].reason | Should -Not -Match 'did not answer' -Because "$id has nothing of Graph's to quote"
+            $by[$id].reason | Should -Not -Match ':\s{2,}|\s{2,}'
+        }
+    }
+
     It 'NET-002 counts web filtering links that are on, on a profile that applies, and no other kind of link' {
         $files = & $script:Good
         (& $script:Judge $files)['NET-002'].status | Should -Be 'pass'

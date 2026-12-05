@@ -56,7 +56,16 @@ function Invoke-PostureEntraCollection {
     # the column stays and the cell is empty, which the readers take for no value. A row still held here is read
     # back through $v, which answers a property that was not returned as not there.
     $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
-    $asFlag = { param($x) [bool]$x }
+    # For the two flags it is used for, onPremisesSyncEnabled (users and groups) and isAssignableToRole (groups), where
+    # Graph sends null on an ordinary cloud object and Microsoft gives the null a meaning. The user page says
+    # onPremisesSyncEnabled is "true if this user object is currently being synced from an on-premises Active
+    # Directory (AD); otherwise the user isn't being synced", and the group and organization pages say null is "never
+    # synced (default)" (read 2026-11-29). For isAssignableToRole a null is taken as not role-assignable: the List
+    # groups example shows null on an ordinary group, and the property can only be set to true when a group is made
+    # (verify the group page's wording for null; not reread here). So a null Graph sent is false. A value that is there is read strictly: a boolean, or the text
+    # true or false; anything else is not known (ConvertTo-PostureBool), never the [bool] of it, which reads the text
+    # "false" or any object as true. A property Graph did not send at all stays out of the row ($given).
+    $asFlag = { param($x) if ($null -eq $x) { $false } else { ConvertTo-PostureBool $x } }
     $asText = { param($x) [string]$x }
     $cutoff = $AsOf.AddDays(-$StaleDays)
     $date = { param($s) ConvertTo-PostureUtcDateTime $s }
@@ -344,7 +353,8 @@ function Invoke-PostureEntraCollection {
                     $membership = $(if ([string](& $v $s 'accessId') -eq 'owner') { 'EligibleOwner' } else { 'EligibleMember' })
                     $principalId = [string](& $v $s 'principalId')
                     if (-not $principalId) { continue }
-                    $p = @(& $get "directoryObjects/$principalId")[0]
+                    # One object, not a list: read with -Single.
+                    $p = & $one "directoryObjects/$principalId"
                     # Read by its key: the name has a dot in it, which Get-PostureValue would take for a path.
                     $type = [string]$(if ($p -is [System.Collections.IDictionary]) { $p['@odata.type'] })
                     if ($type -match 'group$') { foreach ($u in (& $get "groups/$principalId/transitiveMembers/microsoft.graph.user?$userSelect")) { $g.people.Add(@{ user = $u; membership = $membership }) } }
@@ -564,14 +574,15 @@ function Invoke-PostureEntraCollection {
                 # Counted from what Graph sent, as before: a flag it did not return counts as not set. The admin rows
                 # are the role holders' only: Graph's flag misses an administrator who is eligible or holds the role
                 # through a group, so a list built on it would claim to know who the administrators are.
-                $upn = [string](& $v $row 'UserPrincipalName'); $isAdminFlag = [bool](& $v $row 'IsAdmin')
+                # A flag that is neither true nor false (ConvertTo-PostureBool gives null) counts as not set, as one not returned does.
+                $upn = [string](& $v $row 'UserPrincipalName'); $isAdminFlag = (ConvertTo-PostureBool (& $v $row 'IsAdmin')) -eq $true
                 if ($adminUpns.Contains($upn)) { $adminRows.Add($row) }
                 if ((& $v $row 'UserType') -ne 'member') { continue }
                 $c.members++
-                $mfa = [bool](& $v $row 'IsMfaRegistered'); $passwordless = [bool](& $v $row 'IsPasswordlessCapable')
+                $mfa = (ConvertTo-PostureBool (& $v $row 'IsMfaRegistered')) -eq $true; $passwordless = (ConvertTo-PostureBool (& $v $row 'IsPasswordlessCapable')) -eq $true
                 if ($mfa) { $c.mfa++ }
                 if ($passwordless) { $c.passwordless++ }
-                if ((& $v $row 'IsSsprRegistered')) { $c.sspr++ }
+                if ((ConvertTo-PostureBool (& $v $row 'IsSsprRegistered')) -eq $true) { $c.sspr++ }
                 if ($isAdminFlag) { $c.admins++; if (-not $passwordless) { $c.adminsNotPasswordless++ }; if (-not $mfa) { $c.adminsNoMfa++ } }
                 if ($methods -contains 'mobilePhone') { $c.sms++ }
                 $joined = $row.MethodsRegistered
@@ -657,7 +668,7 @@ function Invoke-PostureEntraCollection {
                     }
                     Add-PostureEvidenceRow -Stream $stream -Row $row
                     # Read back through $v: what Graph did not return is not there, and counts as it did before.
-                    $upn = [string](& $v $row 'UserPrincipalName'); $userType = & $v $row 'UserType'; $enabled = [bool](& $v $row 'AccountEnabled')
+                    $upn = [string](& $v $row 'UserPrincipalName'); $userType = & $v $row 'UserType'; $enabled = (ConvertTo-PostureBool (& $v $row 'AccountEnabled')) -eq $true
                     if ($licences -gt 0 -and $enabled) {
                         $licensing.enabled++
                         $userPlans = [System.Collections.Generic.HashSet[string]]::new()

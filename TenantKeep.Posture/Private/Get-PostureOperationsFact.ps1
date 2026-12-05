@@ -153,8 +153,11 @@ function Get-PostureOperationsFact {
     else {
         $allSubs = @(& $rows $subs | Where-Object { [string](& $v $_ 'Status') -ne 'Deleted' })
         $pastTerm = @($allSubs | Where-Object { [string](& $v $_ 'Status') -in 'Warning', 'Suspended', 'LockedOut' })
-        # A subscription that does not say its state could be past its term.
-        $stated = Test-PostureRowValue @(& $rows $subs) 'Status'
+        # A subscription that does not say its state could be past its term, and so could one in a state Microsoft does
+        # not document for a subscription (Enabled, Warning, Suspended, Deleted, LockedOut).
+        $oddStates = @(& $rows $subs | Where-Object { (Test-PostureRowValue @($_) 'Status') -and [string](& $v $_ 'Status') -notin 'Enabled', 'Warning', 'Suspended', 'Deleted', 'LockedOut' } | ForEach-Object { [string](& $v $_ 'Status') } | Sort-Object -Unique)
+        $stated = (Test-PostureRowValue @(& $rows $subs) 'Status') -and $oddStates.Count -eq 0
+        if ($oddStates.Count) { $notEvaluated['OP-010'] = "A subscription is in a state TenantKeep does not know ($($oddStates -join ', ')), which could be past its term." }
         $facts.subscriptions = $(if ($stated) { $allSubs.Count } else { $null })
         $facts.trialSubscriptions = $(if ($stated -and (Test-PostureRowValue $allSubs 'IsTrial')) { @($allSubs | Where-Object { (& $v $_ 'IsTrial') -eq $true -and [string](& $v $_ 'Status') -eq 'Enabled' }).Count } else { $null })
         $facts.subscriptionsPastTerm = $(if ($stated) { $pastTerm.Count } else { $null })

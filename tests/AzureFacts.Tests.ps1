@@ -979,3 +979,67 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         (& $script:JudgeDiag 'no-addresses-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses $null)['AZ-055'].status | Should -Be 'fail'
     }
 }
+
+Describe 'A subscription or a role assignment of a kind the code does not know' {
+    # Such a row is never left out of what a check judges: it could be the row that fails. A check that fails on
+    # the other rows still fails; one that would pass has no answer, naming the row and its value.
+    BeforeAll {
+        $script:Subs = { param([string] $Folder, [object[]] $Rows) & $script:Write $Folder 'az-01-subscriptions' @($Rows); & $script:Write $Folder 'az-01-management-groups' @(@{ Name = 'root' }) }
+        $script:Sub = { param([string] $Id, [string] $State, [bool] $AtRoot) @{ SubscriptionId = $Id; Name = "Name of $Id"; State = $State; AtTenantRoot = $AtRoot; DetailRead = ($State -eq 'Enabled'); DetailError = $null } }
+        $script:Assigned = { param([string] $Id, [string] $Role, [string] $Level, [string] $Type = 'User', [string] $Sub = $null) @{ Id = $Id; PrincipalId = "p-$Id"; PrincipalType = $Type; RoleName = $Role; RoleDefinitionId = 'r'; Scope = "/scope/$Id"; ScopeLevel = $Level; SubscriptionId = $Sub; CreatedOn = '2026-01-01' } }
+    }
+
+    It 'gives AZ-001 no answer for a subscription in a state it does not know, unless the answer holds whatever the state' {
+        $f = & $script:Folder 'odd-state'
+        & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $false), (& $script:Sub 'sub-9' 'Suspended' $true))
+        $r = (& $script:Judge $f)['AZ-001']
+        $r.status | Should -Be 'notEvaluated' -Because 'sub-9 may be in use, and it sits at the root'
+        $r.reason | Should -Match "Name of sub-9 \(sub-9\): 'Suspended'"
+        & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $false), (& $script:Sub 'sub-9' 'Suspended' $false))
+        (& $script:Judge $f)['AZ-001'].status | Should -Be 'pass' -Because 'sub-9 is not at the root, whatever its state'
+        & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $true), (& $script:Sub 'sub-9' 'Suspended' $true))
+        (& $script:Judge $f)['AZ-001'].status | Should -Be 'fail' -Because 'sub-1 sits at the root, whatever sub-9 is'
+        & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $false), (& $script:Sub 'sub-9' 'Disabled' $true))
+        (& $script:Judge $f)['AZ-001'].status | Should -Be 'pass' -Because 'a disabled subscription is not judged'
+    }
+
+    It 'gives AZ-012 no answer for an assignment at a scope level it does not know, and keeps a fail beside one it knows' {
+        $f = & $script:Folder 'odd-level'
+        & $script:Write $f 'az-05-role-assignments-inherited' @()
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'ra-odd' 'Owner' 'tenantRootV2'))
+        $r = (& $script:Judge $f)['AZ-012']
+        $r.status | Should -Be 'notEvaluated' -Because 'an Owner at a level the code does not know may be at the root'
+        $r.reason | Should -Match "ra-odd: scope level 'tenantRootV2'"
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'ra-odd' 'Owner' 'tenantRootV2'), (& $script:Assigned 'ra-root' 'Owner' 'root'))
+        $r = (& $script:Judge $f)['AZ-012']
+        $r.status | Should -Be 'fail'
+        $r.reason | Should -Match "ra-odd: scope level 'tenantRootV2'"
+    }
+
+    It 'gives AZ-014 no answer for an assignment held by a kind of principal it does not know, and keeps a fail beside one it knows' {
+        $f = & $script:Folder 'odd-type'
+        & $script:Write $f 'az-05-role-assignments-inherited' @()
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'ra-odd' 'Contributor' 'subscription' 'AgentIdentity' 'sub-1'))
+        $r = (& $script:Judge $f)['AZ-014']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match "ra-odd: principal type 'AgentIdentity'"
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'ra-odd' 'Contributor' 'subscription' 'AgentIdentity' 'sub-1'), (& $script:Assigned 'ra-app' 'Contributor' 'subscription' 'ServicePrincipal' 'sub-1'))
+        (& $script:Judge $f)['AZ-014'].status | Should -Be 'fail'
+    }
+
+    It 'gives AZ-011 no answer for an owner at a subscription the list does not name, or of a role whose name was not found' {
+        $f = & $script:Folder 'odd-owner'
+        & $script:Write $f 'az-05-role-assignments-inherited' @()
+        & $script:Write $f '06-users' @(@{ Id = 'p-a'; UserPrincipalName = 'a@contoso.example'; UserType = 'Member'; OnPremisesSyncEnabled = $false })
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'a' 'Owner' 'subscription' 'User' 'sub-1'), (& $script:Assigned 'b' 'Owner' 'subscription' 'User' 'sub-elsewhere'))
+        $r = (& $script:Judge $f)['AZ-011']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'sub-elsewhere, which az-01-subscriptions.json does not list'
+        $unresolved = & $script:Assigned 'c' '8e3af657-a8ff-443c-a75c-2fe8c4bcb635' 'subscription' 'User' 'sub-1'
+        $unresolved.RoleDefinitionId = '/providers/Microsoft.Authorization/roleDefinitions/8e3af657-a8ff-443c-a75c-2fe8c4bcb635'
+        & $script:Write $f 'az-05-role-assignments' @((& $script:Assigned 'a' 'Owner' 'subscription' 'User' 'sub-1'), $unresolved)
+        $r = (& $script:Judge $f)['AZ-011']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'a role whose name was not found'
+    }
+}

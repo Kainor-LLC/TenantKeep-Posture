@@ -725,7 +725,10 @@ function Get-PostureDevicesFact {
         $orgWide = @($roleList | Where-Object { [string](Get-PostureValue $_ 'ScopeType') -in 'allDevices', 'allLicensedUsers', 'allDevicesAndLicensedUsers' -and [string](Get-PostureValue $_ 'RoleName') -notmatch '(?i)read.?only' })
         $facts.intuneRoleAssignments = $roleList.Count
         # An assignment that does not say its scope or its role could be one over everything.
-        $facts.intuneRolesOrgWide = $(if (Test-PostureRowValue $roleList 'ScopeType', 'RoleName') { $orgWide.Count } else { $null })
+        # A scope type Intune does not document (resourceScope, allDevices, allLicensedUsers, allDevicesAndLicensedUsers)
+        # could be one over everything.
+        $scopeOdd = @($roleList | Where-Object { (Test-PostureRowValue @($_) 'ScopeType') -and [string](Get-PostureValue $_ 'ScopeType') -notin 'resourceScope', 'allDevices', 'allLicensedUsers', 'allDevicesAndLicensedUsers' })
+        $facts.intuneRolesOrgWide = $(if ($scopeOdd.Count -eq 0 -and (Test-PostureRowValue $roleList 'ScopeType', 'RoleName')) { $orgWide.Count } else { $null })
         $tags = & $load '09-intune-scope-tags'
         $facts.intuneScopeTags = $(if ($null -ne $tags) { @($tags | Where-Object { $_ -and (Get-PostureValue $_ 'IsBuiltIn') -ne $true }).Count } else { $null })
         $scopeWords = @{ allDevices = 'every device'; allLicensedUsers = 'every user'; allDevicesAndLicensedUsers = 'every device and every user' }

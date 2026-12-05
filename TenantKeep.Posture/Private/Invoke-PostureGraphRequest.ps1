@@ -149,7 +149,9 @@ function Invoke-PostureGraphRequest {
     .PARAMETER ApiVersion
         v1.0 or beta. Mandatory: every call pins its version (docs/conventions.md) and the set used is recorded in metadata.json.
     .PARAMETER Single
-        Return the single object as-is instead of unwrapping 'value'.
+        Return the single object as-is instead of unwrapping 'value'. Without it the answer must be a list: a page
+        without 'value', or with a 'value' that is not a list, is thrown with the address (Get-PosturePageItem), and
+        so is a next link already followed or a long run of empty pages (Assert-PosturePageGuard).
     .PARAMETER OnPage
         Called with each page's items and @{ number; count; nextLink } instead of collecting them; the function then
         returns the number of items read. A page is handed over only once it arrived whole.
@@ -186,13 +188,18 @@ function Invoke-PostureGraphRequest {
     if (-not $OnPage) { $graphItems = [System.Collections.Generic.List[object]]::new() }
     $graphNext = $(if ($StartAt) { $StartAt } else { $graphUrl })
     $graphPage = 0; [long]$graphTotal = 0
+    # The links followed and the empty pages in a row, so that a list that would never end stops (Assert-PosturePageGuard).
+    $graphGuard = Initialize-PosturePageGuard -First $graphNext
     while ($graphNext) {
         $graphResponse = Invoke-PostureGraphPage -Url $graphNext -Method $Method -Body $Body -Headers $Headers
-        if ($Single -or -not $graphResponse.ContainsKey('value')) { return $graphResponse }
+        if ($Single) { return $graphResponse }
+        # A list read takes a list: an answer without 'value', or with one that is not a list, is thrown here and
+        # never handed on as no rows (Get-PosturePageItem). A read of one object says -Single.
+        $graphValues = @(Get-PosturePageItem -Page $graphResponse -Service 'Microsoft Graph' -Address "$Method $graphNext")
         $graphPage++
-        $graphValues = @($graphResponse.value)
         $graphTotal += $graphValues.Count
-        $graphFollowing = if ($graphResponse.ContainsKey('@odata.nextLink')) { [string]$graphResponse.'@odata.nextLink' } else { $null }
+        $graphFollowing = if ($graphResponse.Contains('@odata.nextLink')) { [string]$graphResponse['@odata.nextLink'] } else { $null }
+        Assert-PosturePageGuard -Guard $graphGuard -Next ([string]$graphFollowing) -Rows $graphValues.Count -Service 'Microsoft Graph' -Address "$Method $graphUrl"
         if ($OnPage) { & $OnPage $graphValues @{ number = $graphPage; count = $graphTotal; nextLink = $graphFollowing } }
         else { foreach ($graphValue in $graphValues) { $graphItems.Add($graphValue) } }
         if ($graphFollowing -and $graphPage -ge 2 -and $script:PostureProgress) {

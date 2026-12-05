@@ -869,6 +869,21 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'a list read answered with an error body and status 200' {
+        It 'fails its step with the address and writes no list for ID-015 to read' {
+            # Graph sent an object without 'value' where the list of risky users belongs. Read as no rows, it closed
+            # 11-risky-users as a complete, empty list, and ID-015 passed on "no risky user".
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/identityProtection/riskyUsers' } { @{ error = @{ code = 'InternalServerError'; message = 'Something went wrong.' } } }
+            $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'risky-error-body') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue 6>$null
+            @(Get-Content -LiteralPath (Join-Path $r.Folder 'errors.txt') | Where-Object { $_ -match "^Risky users :: .*identityProtection/riskyUsers.*no 'value'" }).Count | Should -Be 1
+            Join-Path $r.Folder '11-risky-users.csv' | Should -Not -Exist
+            Join-Path $r.Folder '11-risky-users.json' | Should -Not -Exist
+            # With the file not written, the engine leaves ID-015 not evaluated, naming it, in a tenant it applies to
+            # (this made-up tenant holds no Entra ID P2, so here it does not apply). Never a pass on an empty list.
+            @((Invoke-PostureChecks -Evidence $r.Folder -Domain identity -PassThru).results | Where-Object id -eq 'ID-015')[0].status | Should -Not -Be 'pass'
+        }
+    }
+
     Context 'a user list with the last successful sign-in' {
         BeforeAll {
             $script:GuestRun = {
@@ -1479,6 +1494,67 @@ Describe 'Invoke-PostureCollection' {
             $steps = @(Get-Content (Join-Path $script:Part 'journal.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'list' })
             @($steps | Where-Object { $_.state -eq 'resumed' -and $_.list -eq '06-users' }).Count | Should -Be 1
             InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Part } { param($F) (Get-PostureJournalState -Folder $F).steps['Entra|Users'].state | Should -Be 'done' }
+        }
+    }
+
+    Context 'Intune flags that are null or not a boolean' {
+        BeforeAll {
+            # No page Microsoft publishes for these flags says what a null means, so a null is not known, and so is a
+            # value that is neither true nor false. The text "false" is false, never the [bool] of it.
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/beta/deviceManagement/managedDevices\?' } {
+                $script:GraphAsked.Add([string]$Uri)
+                @{ value = @(@{ id = 'm9'; deviceName = 'ODD-1'; operatingSystem = 'Windows'; complianceState = 'compliant'; managementAgent = 'mdm'; autopilotEnrolled = $null; isEncrypted = 'false'; isSupervised = 'yes' }) }
+            }
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/beta/deviceManagement/deviceEnrollmentConfigurations' } {
+                $script:GraphAsked.Add([string]$Uri)
+                @{ value = @(
+                        @{ id = 'er9'; displayName = 'All users and all devices'; '@odata.type' = '#microsoft.graph.deviceEnrollmentPlatformRestrictionsConfiguration'; priority = 0; windowsRestriction = @{ platformBlocked = $null; personalDeviceEnrollmentBlocked = 'False' }; assignments = @() }
+                        @{ id = 'esp'; displayName = 'Default ESP'; '@odata.type' = '#microsoft.graph.windows10EnrollmentCompletionPageConfiguration'; priority = 0; showInstallationProgress = @{ on = $true }; allowDeviceUseOnInstallFailure = $null; assignments = @() }
+                    )
+                }
+            }
+            $script:OddIntune = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'odd-intune-flags') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+            $script:OddRead = { param($n) @(Get-Content -Raw -LiteralPath (Join-Path $script:OddIntune.Folder "$n.json") | ConvertFrom-Json -AsHashtable -NoEnumerate | ForEach-Object { $_ }) }
+        }
+
+        It 'writes a null as unknown, the text false as false, and anything else as unknown' {
+            $d = @(& $script:OddRead '09-intune-managed-devices')[0]
+            $d.ContainsKey('AutopilotEnrolled') | Should -BeTrue
+            $d['AutopilotEnrolled'] | Should -BeNullOrEmpty -Because 'Graph sent null, which no page gives a meaning'
+            $d['IsEncrypted'] | Should -BeExactly $false
+            $d['IsSupervised'] | Should -BeNullOrEmpty -Because '"yes" is neither true nor false'
+            $by = @{}; foreach ($r in (& $script:OddRead '09-intune-enrollment-restrictions')) { $by[$r['Id']] = $r }
+            $by['er9'].ContainsKey('windowsPlatformBlocked') | Should -BeTrue
+            $by['er9']['windowsPlatformBlocked'] | Should -BeNullOrEmpty
+            $by['er9']['windowsPersonalBlocked'] | Should -BeExactly $false
+            $by['esp']['ShowInstallationProgress'] | Should -BeNullOrEmpty -Because 'an object is not a boolean'
+            $by['esp']['AllowDeviceUseOnInstallFailure'] | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'groups Graph sends with the two flags null' {
+        BeforeAll {
+            # Graph sends isAssignableToRole and onPremisesSyncEnabled as null on an ordinary cloud group (Microsoft's
+            # List groups example shows it). One group here can be given a role; the others are sent with nulls.
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/v1\.0/groups\?\$select' } {
+                $script:GraphAsked.Add([string]$Uri)
+                @{ value = @(
+                        @{ id = 'grp1'; displayName = 'All Staff'; groupTypes = @('Unified'); mailEnabled = $true; securityEnabled = $false; isAssignableToRole = $null; onPremisesSyncEnabled = $null }
+                        @{ id = 'grp3'; displayName = 'Sec'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true; isAssignableToRole = $true; onPremisesSyncEnabled = $null }
+                        @{ id = 'grp7'; displayName = 'Plain'; groupTypes = @(); mailEnabled = $false; securityEnabled = $true; isAssignableToRole = $null; onPremisesSyncEnabled = $null }
+                    )
+                }
+            }
+            $script:NullFlags = Invoke-PostureCollection -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -OutputFolder (Join-Path $script:Root 'null-flags') -PassThru -WarningAction SilentlyContinue 6>$null
+        }
+
+        It 'writes a null from Graph as false for both, and GV-006 has an answer' {
+            $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:NullFlags.Folder '07-groups.json') | ConvertFrom-Json)
+            @($rows | ForEach-Object { "$($_.Id) $($_.IsAssignableToRole) $($_.OnPremisesSyncEnabled)" }) | Should -Be @('grp1 False False', 'grp3 True False', 'grp7 False False')
+            $pf = Join-Path $TestDrive 'null-flags-profile.json'
+            '{ "version": 1, "licenses": ["E5", "P1", "P2", "Governance"] }' | Set-Content -LiteralPath $pf
+            $r = @((Invoke-PostureChecks -Evidence $script:NullFlags.Folder -Domain governance -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'GV-006' })[0]
+            $r.status | Should -BeIn @('pass', 'fail', 'notApplicable') -Because "a group Graph sends with a null flag is not role-assignable, and the rest of the tenant was read ($($r.reason))"
         }
     }
 

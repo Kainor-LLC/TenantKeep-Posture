@@ -81,14 +81,6 @@ function Get-PostureAuthFact {
     else {
         $configs = @(& $v $policy 'authenticationMethodConfigurations' | Where-Object { $_ })
         $cfg = { param([string] $Id) @($configs | Where-Object { [string](& $v $_ 'id') -eq $Id }) | Select-Object -First 1 }
-        # On for everyone: on, and one of its targets is all users. A method that is on and does not say whom it
-        # targets has no answer.
-        $enabledForAll = {
-            param($c)
-            if (-not $c -or (& $v $c 'state') -ne 'enabled') { return $false }
-            if (-not (Test-PostureRowValue $c 'includeTargets') -or -not (Test-PostureRowValue @(& $v $c 'includeTargets') 'id')) { return $null }
-            return [bool](@(& $v $c 'includeTargets') | Where-Object { (& $v $_ 'id') -eq 'all_users' })
-        }
         $enabled = { param($c) [bool]($c -and (& $v $c 'state') -eq 'enabled') }
         # On for someone: on, and naming at least one target. Microsoft's Zero Trust Assessment (21839, 21889) fails a
         # method that is on with no target. One that does not say whom it targets has no answer, and neither has one whose
@@ -104,26 +96,69 @@ function Get-PostureAuthFact {
             return $false
         }
 
+        # SMS, voice and email one-time passcodes (AU-001, AU-015), read so that a method row the code does not know
+        # is never taken for one that is off. Graph's states for a method are enabled and disabled
+        # (authenticationMethodState, read 2026-12-04); a target names a group by its object id, or all_users
+        # (authenticationMethodTarget). The method ids are those Graph lists for the policy (v1.0 and beta, verify),
+        # and an external authentication method, whose id is a GUID (verify). A method that is not listed is off,
+        # unless the policy lists one whose id is none of these: that one could be it under another name.
+        $methodIds = 'Sms', 'Voice', 'Email', 'Fido2', 'MicrosoftAuthenticator', 'TemporaryAccessPass', 'SoftwareOath', 'X509Certificate', 'HardwareOath', 'QRCodePin'
+        $guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+        $oddIds = @($configs | ForEach-Object { [string](& $v $_ 'id') } | Where-Object { $_ -notin $methodIds -and $_ -notmatch $guid } | Select-Object -Unique)
+        # Why a method has no answer, by its name.
+        $oddWhy = [ordered]@{}
+        # $true on, $false off, $null not known.
+        $weakOn = {
+            param($c, [string] $Name)
+            if (-not $c) { if ($oddIds.Count -gt 0) { $oddWhy[$Name] = "$Name is not listed, and the policy lists $(@($oddIds | ForEach-Object { "'$_'" }) -join ', '), which TenantKeep does not know"; return $null }; return $false }
+            $state = [string](& $v $c 'state')
+            if ($state -eq 'enabled') { return $true }
+            if ($state -eq 'disabled') { return $false }
+            $oddWhy[$Name] = "$Name is in the state '$state', which TenantKeep does not know"; return $null
+        }
+        # On for everyone: on, and one of its targets is all users. A method that is on and does not say whom it
+        # targets has no answer, and a target that is neither all users nor a group's id is not known to leave anyone out.
+        $weakOnForAll = {
+            param($c, [string] $Name)
+            $on = & $weakOn $c $Name
+            if ($on -ne $true) { return $on }
+            if (-not (Test-PostureRowValue $c 'includeTargets') -or -not (Test-PostureRowValue @(& $v $c 'includeTargets') 'id')) { return $null }
+            $ids = @(@(& $v $c 'includeTargets') | ForEach-Object { [string](& $v $_ 'id') })
+            if ($ids -contains 'all_users') { return $true }
+            $odd = @($ids | Where-Object { $_ -notmatch $guid })
+            if ($odd.Count -gt 0) { $oddWhy[$Name] = "$Name targets $(@($odd | ForEach-Object { "'$_'" }) -join ', '), which is neither all users nor a group's id"; return $null }
+            return $false
+        }
         $sms = & $cfg 'Sms'; $voice = & $cfg 'Voice'
-        $facts.smsEnabled = & $enabled $sms
-        $facts.smsEnabledForAllUsers = & $enabledForAll $sms
-        $facts.voiceEnabled = & $enabled $voice
-        $facts.voiceEnabledForAllUsers = & $enabledForAll $voice
+        $facts.smsEnabled = & $weakOn $sms 'SMS'
+        $facts.smsEnabledForAllUsers = & $weakOnForAll $sms 'SMS'
+        $facts.voiceEnabled = & $weakOn $voice 'Voice call'
+        $facts.voiceEnabledForAllUsers = & $weakOnForAll $voice 'Voice call'
         # AU-001: the methods a phishing kit or a SIM swap gets past. thresholds.weakMethodsScope 'allUsers' (the
         # default) asks that SMS and voice are not on for everyone, so a group kept on them while it moves passes.
         # 'any' (CISA's baseline, MS.AAD.3.5) asks that SMS, voice and email one-time passcodes are off for everyone
         # and every group. There the policy has to list all three: one it leaves out is not known to be off.
         $email = & $cfg 'Email'
-        $facts.emailOtpEnabled = & $enabled $email
+        $facts.emailOtpEnabled = & $weakOn $email 'Email one-time passcode'
         $facts.weakMethodsOff = $(if ([string]$t.weakMethodsScope -eq 'any') {
-                if ($facts.smsEnabled -or $facts.voiceEnabled -or $facts.emailOtpEnabled) { $false } elseif ($null -eq $sms -or $null -eq $voice -or $null -eq $email) { $null } else { $true }
+                if ($facts.smsEnabled -eq $true -or $facts.voiceEnabled -eq $true -or $facts.emailOtpEnabled -eq $true) { $false } elseif ($null -eq $sms -or $null -eq $voice -or $null -eq $email -or $null -eq $facts.smsEnabled -or $null -eq $facts.voiceEnabled -or $null -eq $facts.emailOtpEnabled) { $null } else { $true }
             }
             elseif ($facts.smsEnabledForAllUsers -eq $true -or $facts.voiceEnabledForAllUsers -eq $true) { $false }
             elseif ($null -eq $facts.smsEnabledForAllUsers -or $null -eq $facts.voiceEnabledForAllUsers) { $null }
             else { $true })
         # AU-015: the end of the move AU-001 allows, SMS and voice call off for everyone and every group, as
-        # Microsoft's Zero Trust Assessment (21804) asks. A method the policy does not list is not on.
-        $facts.smsVoiceOffForEveryone = -not ($facts.smsEnabled -or $facts.voiceEnabled)
+        # Microsoft's Zero Trust Assessment (21804) asks. A method the policy does not list is not on. One that is on
+        # fails it whatever the other is.
+        $facts.smsVoiceOffForEveryone = $(if ($facts.smsEnabled -eq $true -or $facts.voiceEnabled -eq $true) { $false } elseif ($null -eq $facts.smsEnabled -or $null -eq $facts.voiceEnabled) { $null } else { $true })
+        # The reason, where a value the code does not know is what leaves either without an answer.
+        $oddSaid = {
+            param([string[]] $Names)
+            $said = @($Names | Where-Object { $oddWhy.Contains($_) } | ForEach-Object { $oddWhy[$_] })
+            if ($said.Count -gt 0) { "$($said -join '; '). Check the method in the Entra admin center, under Authentication methods, Policies; a later version of TenantKeep may know it." }
+        }
+        $weakNames = @('SMS', 'Voice call') + @($(if ([string]$t.weakMethodsScope -eq 'any') { 'Email one-time passcode' }))
+        if ($null -eq $facts.weakMethodsOff -and (& $oddSaid $weakNames)) { $notEvaluated['AU-001'] = & $oddSaid $weakNames }
+        if ($null -eq $facts.smsVoiceOffForEveryone -and (& $oddSaid 'SMS', 'Voice call')) { $notEvaluated['AU-015'] = & $oddSaid 'SMS', 'Voice call' }
 
         $auth = & $cfg 'MicrosoftAuthenticator'
         $facts.authenticatorEnabled = & $enabled $auth
@@ -182,14 +217,17 @@ function Get-PostureAuthFact {
         elseif ($null -eq (& $v $fido 'isAttestationEnforced')) { $notEvaluated['AU-011'] = 'The authentication methods policy did not say whether passkey attestation is enforced.' }
         # AU-012 and AU-013: people can add a passkey themselves, and only the keys the organisation chose. A list of
         # keys is the AAGUIDs under key restrictions; how many are named is kept, never which.
-        $facts.fido2SelfService = $(if ($null -eq (& $v $fido 'isSelfServiceRegistrationAllowed')) { $null } else { [bool](& $v $fido 'isSelfServiceRegistrationAllowed') })
+        # Strict: the text "false", or an object, is not read as allowed (ConvertTo-PostureBool); neither true nor false is no answer.
+        $facts.fido2SelfService = ConvertTo-PostureBool (& $v $fido 'isSelfServiceRegistrationAllowed')
         $facts.fido2RestrictedKeys = @(& $v $fido 'keyRestrictions.aaGuids' | Where-Object { $_ }).Count
         # Whether the list names the keys allowed or the keys refused (enforcementType allow or block). A list of keys
         # refused lets every other key in, so AU-013 asks for allow. Not said is unknown, never block.
         $facts.fido2KeyRestrictionType = $(if ($fido) { Get-PostureText $fido 'keyRestrictions.enforcementType' })
         if (-not $facts.fido2Enabled) { foreach ($id in 'AU-012', 'AU-013') { $notEvaluated[$id] = 'Passkeys are not enabled, so there is nothing to set here yet. AU-003 comes first.' } }
         else {
-            if ($null -eq $facts.fido2SelfService) { $notEvaluated['AU-012'] = 'The authentication methods policy did not say whether people may add a passkey themselves.' }
+            $selfSaid = & $v $fido 'isSelfServiceRegistrationAllowed'
+            if ($null -eq $selfSaid) { $notEvaluated['AU-012'] = 'The authentication methods policy did not say whether people may add a passkey themselves.' }
+            elseif ($null -eq $facts.fido2SelfService) { $notEvaluated['AU-012'] = "The authentication methods policy gave '$selfSaid' for whether people may add a passkey themselves, which is neither true nor false." }
             if ($null -eq (& $v $fido 'keyRestrictions')) { $notEvaluated['AU-013'] = 'The authentication methods policy did not carry the passkey key restrictions.' }
             elseif ($facts.fido2KeyRestrictionsEnforced -eq $true -and $null -eq $facts.fido2KeyRestrictionType) { $notEvaluated['AU-013'] = "The passkey key restrictions are enforced, but the policy does not say whether the keys named are allowed or refused. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or check Restrict specific keys in Passkey (FIDO2), Configure." }
         }
@@ -197,7 +235,8 @@ function Get-PostureAuthFact {
         $otp = & $v $auth 'isSoftwareOathEnabled'
         if (-not $facts.authenticatorEnabled) { $notEvaluated['AU-014'] = 'Microsoft Authenticator is not enabled, so its one-time codes are not in use.' }
         elseif ($null -eq $otp) { $notEvaluated['AU-014'] = 'The authentication methods policy did not say whether Microsoft Authenticator one-time codes are allowed.' }
-        else { $facts.authenticatorOtpAllowed = [bool]$otp }
+        elseif ($null -eq (ConvertTo-PostureBool $otp)) { $notEvaluated['AU-014'] = "The authentication methods policy gave '$otp' for whether Microsoft Authenticator one-time codes are allowed, which is neither true nor false." }
+        else { $facts.authenticatorOtpAllowed = ConvertTo-PostureBool $otp }
 
         # AU-004. Microsoft documents three states (premigration, migrationInProgress, migrationComplete) and no
         # meaning for an empty one, before or after the legacy policies stopped managing methods on 30 September 2025

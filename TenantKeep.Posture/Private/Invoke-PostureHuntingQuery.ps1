@@ -18,7 +18,8 @@ function Invoke-PostureHuntingQuery {
 
     $ErrorActionPreference = 'Stop'
     try {
-        return (Invoke-PostureGraphRequest -Uri 'security/runHuntingQuery' -Method 'POST' -Body @{ Query = $Query } -ApiVersion 'v1.0')   # posture:read-only-post
+        # -Single: the answer is one object, its rows in 'results' beside the 'schema', not a list in 'value'.
+        return (Invoke-PostureGraphRequest -Uri 'security/runHuntingQuery' -Method 'POST' -Body @{ Query = $Query } -ApiVersion 'v1.0' -Single)   # posture:read-only-post
     }
     catch {
         if ((Get-PostureHttpStatus -ErrorRecord $_) -ne 400) { throw }

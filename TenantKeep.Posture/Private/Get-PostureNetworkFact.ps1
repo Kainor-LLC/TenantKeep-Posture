@@ -121,8 +121,23 @@ function Get-PostureNetworkFact {
         }
         $facts.tenantRestrictionsBlockByDefault = & $all (& $blocks 'usersAndGroups' 'AllUsers') (& $blocks 'applications' 'AllApplications')
     }
-    if ($null -eq (& $setting 'PrivateNetworks')) { & $unread @('NET-022') 'The private networks' } else { $facts.privateNetworks = [int](& $setting 'PrivateNetworks') }
-    if ($null -eq (& $setting 'DeploymentsRecent')) { & $unread @('NET-023') 'The deployment log' }
+    # A read the collector tried and Graph did not answer says so (NotRead): both addresses are missing from Microsoft's
+    # published beta schema (checked 2026-12-04), so collecting again may well give the same answer.
+    # Graph's message is quoted as a sentence of its own, so it ends with a full stop (one cut at 300 characters has none).
+    $whyNot = { param([string] $Name) $t = $(if ($null -eq $st) { $null } else { ([string](Get-PostureText $st "NotRead.$Name")).TrimEnd() }); $(if (-not $t) { $null } elseif ($t -match '[.!?]$') { $t } else { "$t." }) }
+    # $whyNot gives $null for a message that is missing, empty or only spaces, and then the read is reported as not
+    # collected ($unread) instead of quoted, so a reason never holds an empty quote. Whether each address is retired is
+    # (verify) on a tenant with Global Secure Access; the reasons say "may be retired" in plain words.
+    $privateWhy = & $whyNot 'PrivateNetworks'; $deployWhy = & $whyNot 'DeploymentsRecent'
+    if ($null -eq (& $setting 'PrivateNetworks')) {
+        if ($privateWhy) { $notEvaluated['NET-022'] = "Microsoft Graph did not answer the read of private networks (beta networkAccess/privateNetworks): $privateWhy That address is not in Microsoft's published Graph beta schema, and Microsoft documents no other way to read private networks, so it may be retired or not yet public. Check the private networks in the Global Secure Access admin center." }
+        else { & $unread @('NET-022') 'The private networks' }
+    }
+    else { $facts.privateNetworks = [int](& $setting 'PrivateNetworks') }
+    if ($null -eq (& $setting 'DeploymentsRecent')) {
+        if ($deployWhy) { $notEvaluated['NET-023'] = "Microsoft Graph did not answer the read of the deployment log (beta networkAccess/deployments): $deployWhy Microsoft's published Graph beta schema marks this read deprecated, with a removal date of 2024-10-10, though its documentation still lists it, so it may be retired. Check recent deployments in the Global Secure Access admin center." }
+        else { & $unread @('NET-023') 'The deployment log' }
+    }
     else {
         $facts.deploymentsRecent = [int](& $setting 'DeploymentsRecent'); $facts.deploymentsFailed = [int](& $setting 'DeploymentsFailed')
         if ($facts.deploymentsRecent -eq 0) { $notEvaluated['NET-023'] = 'No change to Global Secure Access was deployed in the last 30 days.' }

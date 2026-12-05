@@ -300,8 +300,27 @@ function Invoke-PostureNetworkAccessCollection {
         $rn = @(& $get 'networkAccess/connectivity/remoteNetworks')
         $sig = & $try 'signaling setting' { & $one 'networkAccess/settings/conditionalAccess' }
         $since = $AsOf.AddDays(-30)
+        # Two reads Microsoft's published beta schema no longer resolves (checked 2026-12-04): networkAccess/privateNetworks
+        # is in it nowhere, and the deployment type is marked deprecated with a removal date of 2024-10-10, though the
+        # List deployment logs page still documents GET /networkAccess/deployments. No other read of either is
+        # documented. Both are still asked for (verify on a tenant with Global Secure Access); when one fails, why is kept
+        # in NotRead, so that NET-022 and NET-023 say the read is unavailable rather than only that it failed.
+        $notRead = [ordered]@{}
+        $tryKept = {
+            param([string] $Key, [string] $What, [scriptblock] $Read)
+            try { & $Read }
+            catch {
+                $said = ([string]$_.Exception.Message -split "`r?`n")[0]
+                # The first 300 characters of Graph's message: how much of it is quoted, not a cap on a list (as
+                # Invoke-PosturePowerRequest quotes an error; tests/Caps.Tests.ps1 names it).
+                if ($said.Length -gt 300) { $said = $said.Substring(0, 300) }
+                $notRead[$Key] = $said
+                Write-Verbose "Global Secure Access $What not read: $said"
+                $null
+            }
+        }
         # Deployments of the last 30 days: how many, and how many failed.
-        $deployments = & $try 'deployments' { , @(& $get 'networkAccess/deployments' | Where-Object { $when = $(if (& $v $_ 'deploymentEndDateTime') { & $v $_ 'deploymentEndDateTime' } else { & $v $_ 'lastModifiedDateTime' }); $when -and (ConvertTo-PostureUtcDateTime $when) -ge $since }) }
+        $deployments = & $tryKept 'DeploymentsRecent' 'deployments' { , @(& $get 'networkAccess/deployments' | Where-Object { $when = $(if (& $v $_ 'deploymentEndDateTime') { & $v $_ 'deploymentEndDateTime' } else { & $v $_ 'lastModifiedDateTime' }); $when -and (ConvertTo-PostureUtcDateTime $when) -ge $since }) }
         # Devices the service has seen in the last week (verify the function and its field on a live run).
         $stamp = { param([datetime] $d) $d.ToString('yyyy-MM-ddTHH:mm:ssZ') }
         $devices = & $try 'device usage' { & $v (& $one "networkAccess/reports/getDeviceUsageSummary(startDateTime=$(& $stamp $AsOf.AddDays(-7)),endDateTime=$(& $stamp $AsOf),activityPivotDateTime=$(& $stamp $AsOf.AddDays(-1)))") 'totalDeviceCount' }
@@ -311,12 +330,14 @@ function Invoke-PostureNetworkAccessCollection {
                 Licensed                  = @($Licensed)
                 # Universal tenant restrictions: whether traffic is tagged with the tenant's restrictions policy.
                 TenantRestrictionsTagging = (& $try 'tenant restrictions setting' { & $v (& $one 'networkAccess/settings/crossTenantAccess') 'networkPacketTaggingStatus' })
-                PrivateNetworks           = (& $try 'private networks' { @(& $get 'networkAccess/privateNetworks').Count })
+                PrivateNetworks           = (& $tryKept 'PrivateNetworks' 'private networks' { @(& $get 'networkAccess/privateNetworks').Count })
                 DeploymentsRecent         = $(if ($null -ne $deployments) { @($deployments).Count })
                 DeploymentsFailed         = $(if ($null -ne $deployments) { @($deployments | Where-Object { [string](& $v $_ 'status.deploymentStage') -eq 'failed' }).Count })
                 DevicesSeen               = $devices
                 # The built-in "All Compliant Network locations" location Conditional Access can name, when it exists.
                 CompliantNetworkLocations = (& $try 'compliant network location' { , @(Invoke-PostureGraphRequest -Uri "identity/conditionalAccess/namedLocations?`$filter=isof('microsoft.graph.compliantNetworkNamedLocation')" -ApiVersion beta | ForEach-Object { [string](& $v $_ 'id') } | Where-Object { $_ }) })
+                # Why PrivateNetworks or DeploymentsRecent is empty, for each that is: Graph's own words.
+                NotRead                   = $notRead
             }) 'gsa-03-settings'
     } | Out-Null
     return @{ files = $files.ToArray() }

@@ -25,9 +25,9 @@ function Get-PostureRoleHolder {
         people (ordered, by user principal name in lower case: upn, id, name, synced, enabled, roles = list of role,
         roleId (the role definition's id, empty when the row does not say), held, assignmentType, groupId, groupName,
         membership), upns (a case-insensitive set of the names), incomplete
-        (how many rows of 04-role-holders lack the holder, the role or how it is held; Get-PostureRoleHolderGap
-        names them), incompleteRoles (roleId, held and assignmentType of each of those rows, empty where it does not
-        say), unread (one entry per group whose people are not all known: name, missing = 'members' or 'eligible',
+        (how many rows of 04-role-holders lack the holder, the role or how it is held, or say how in a word other
+        than the four above; Get-PostureRoleHolderGap names them), incompleteRoles (roleId, role, held, heldUnknown
+        (it says how in another word) and assignmentType of each of those rows, empty where it does not say), unread (one entry per group whose people are not all known: name, missing = 'members' or 'eligible',
         roles = list of role, roleId and assignmentType), servicePrincipals and groups (the assignment rows of those
         principal types).
     #>
@@ -52,7 +52,8 @@ function Get-PostureRoleHolder {
     # The same page says the property "requires $select to retrieve", and the role assignments expand their principal
     # without one, so a person's role rows may not carry it (a cloud-only tenant's had none, 2026-11-29). The users
     # read asks for it by name and writes each role holder's row to 06-users-admins, whose OnPremisesSyncEnabled is
-    # what Graph returned there (null written as false). That row answers for a person the role rows leave unknown.
+    # what Graph returned there (a null Graph sent is written as false, which the page above says it means; a value
+    # that is neither true nor false is written as null). That row answers for a person the role rows leave unknown.
     # A run from before 06-users-admins keeps them unknown: the full user list is not read for this.
     $fromUsers = {
         $unknown = @($out.people.get_Values() | Where-Object { $null -eq $_.synced })
@@ -104,7 +105,10 @@ function Get-PostureRoleHolder {
     if ($null -ne $holders) {
         $out.source = 'holders'
         foreach ($h in @(& $rows $holders)) {
-            if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType')) { $out.incomplete++; $out.incompleteRoles.Add(@{ roleId = [string](& $v $h 'RoleDefinitionId'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType') }); continue }
+            # Held is one of the four words the collector writes (above). A row with any other says how the role is
+            # held in a way this version does not know, so who holds it how is not known: it is incomplete too.
+            $heldKnown = [string](& $v $h 'Held') -in 'Direct', 'Eligible', 'Group', 'EligibleGroup'
+            if (-not (Test-PostureRowValue $h 'UserPrincipalName', 'Role', 'Held', 'AssignmentType') -or -not $heldKnown) { $out.incomplete++; $out.incompleteRoles.Add(@{ roleId = [string](& $v $h 'RoleDefinitionId'); role = [string](& $v $h 'Role'); held = [string](& $v $h 'Held'); heldUnknown = (Test-PostureRowValue $h 'Held') -and -not $heldKnown; assignmentType = [string](& $v $h 'AssignmentType') }); continue }
             & $add ([string](& $v $h 'UserPrincipalName')) ([string](& $v $h 'UserId')) ([string](& $v $h 'DisplayName')) (& $roleSynced $h 'Synced') (& $v $h 'AccountEnabled') @{
                 role = [string](& $v $h 'Role'); roleId = [string](& $v $h 'RoleDefinitionId'); held = [string](& $v $h 'Held'); assignmentType = [string](& $v $h 'AssignmentType')
                 groupId = [string](& $v $h 'GroupId'); groupName = [string](& $v $h 'GroupName'); membership = [string](& $v $h 'Membership')
@@ -172,11 +176,17 @@ function Get-PostureRoleHolderGap {
     $what = $(if ($Role.Count -eq 1) { $Role[0] } else { 'a role' })
     $names = { param($list) $n = @($list | ForEach-Object { [string]$_.name }); "$(@($n | Select-Object -First 5) -join ', ')$(if ($n.Count -gt 5) { " and $($n.Count - 5) more" })" }
     $members = @($relevant | Where-Object { $_.missing -eq 'members' }); $eligible = @($relevant | Where-Object { $_.missing -eq 'eligible' })
+    # Rows that say how the role is held in a word this version does not know: the words and the roles.
+    $heldSaid = {
+        $odd = @($(if ($Holder.Contains('incompleteRoles')) { $Holder['incompleteRoles'] }) | Where-Object { $_ -and $_.heldUnknown -and (-not $_.roleId -or $_.roleId -notin $ExceptRoleId) })
+        if ($odd.Count -eq 0) { return '' }
+        "; $($odd.Count) of them say how in a word TenantKeep does not know ($(@($odd | ForEach-Object { "'$($_.held)' for $($_.role)" } | Select-Object -Unique -First 5) -join ', '))"
+    }
     $parts = @(
         $(if ($members.Count -gt 0 -and $Holder.source -eq 'assignments') { "$($members.Count) group(s) hold $what and this evidence is from before their members were read ($(& $names $members))" })
         $(if ($members.Count -gt 0 -and $Holder.source -ne 'assignments') { "the members of $($members.Count) group(s) that hold $what were not read ($(& $names $members))" })
         $(if ($eligible.Count -gt 0) { "who can join $($eligible.Count) group(s) that hold $what through PIM for Groups was not read ($(& $names $eligible))" })
-        $(if ($incomplete -gt 0) { "$incomplete row(s) of 04-role-holders.json do not say who holds which role, or how" })
+        $(if ($incomplete -gt 0) { "$incomplete row(s) of 04-role-holders.json do not say who holds which role, or how$(& $heldSaid)" })
     ) | Where-Object { $_ }
     return (@($parts) -join '; ')
 }

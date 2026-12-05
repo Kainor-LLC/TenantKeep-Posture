@@ -154,6 +154,19 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @($r.affected).name | Should -Be @('sub-sql sql-passwords')
         }
 
+        It 'writes no retention for a Sentinel workspace whose answer does not say it, never 0, and AZ-045 has no answer' {
+            $folder = Join-Path $script:Root 'no-retention'
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest -ParameterFilter { $Path -match '/workspaces/law-sec\?api-version' } { @{ properties = @{} } }
+            $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -WarningAction SilentlyContinue
+            $sentinel = @(Get-Content -Raw (Join-Path $folder 'az-22-sentinel-settings.json') | ConvertFrom-Json -AsHashtable | Where-Object { $_.Workspace -eq 'law-sec' })[0]
+            $sentinel.Contains('RetentionDays') | Should -BeTrue
+            $null -eq $sentinel['RetentionDays'] | Should -BeTrue -Because 'a retention Azure did not give is not known, and was written as 0 days'
+            $pf = Join-Path $folder 'profile.json'; '{ "version": 1, "azure": "workloads" }' | Set-Content -LiteralPath $pf
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $r = @((Invoke-PostureChecks -Evidence $folder -Domain azure -ProfilePath $pf -PassThru).results | Where-Object { $_.id -eq 'AZ-045' })[0]
+            $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        }
+
         It 'leaves out of a row what Azure did not return, and writes a destination that is not set as none' {
             # The Free plans came without a sub-plan: the row leaves it out rather than say it is null.
             $plans = @(& $script:Read 'az-02-defender-pricings')

@@ -58,6 +58,9 @@ function Get-PostureCollaborationFact {
     # SharePoint does not use, or a limit not named here, has no answer.
     $levelRank = @{ Disabled = 0; ExistingExternalUserSharingOnly = 1; ExternalUserSharingOnly = 2; ExternalUserAndGuestSharing = 3 }
     $limitRank = @{ organization = 0; existingGuests = 1; newGuests = 2; anyone = 3 }
+    # A sharing level tested against a set: no answer for a level SharePoint does not use, as for one not there, so
+    # that a new or odd level never reads as "not Anyone" (which would pass the Anyone link checks).
+    $levelIn = { param($Level, [string[]] $Set) if ($null -eq $Level -or -not $levelRank.ContainsKey([string]$Level)) { $null } else { [string]$Level -in $Set } }
     $withinLimit = { param($Level, [string] $Limit) if ($null -eq $Level -or -not $levelRank.ContainsKey([string]$Level) -or -not $limitRank.ContainsKey($Limit)) { $null } else { $levelRank[[string]$Level] -le $limitRank[$Limit] } }
 
     # SharePoint tenant settings (CL-001 to CL-006, CL-008, CL-016)
@@ -65,7 +68,10 @@ function Get-PostureCollaborationFact {
     else {
         $cap = & $text $spo 'SharingCapability'
         $facts.sharingCapability = $cap
-        $facts.anyoneLinksAllowed = & $isIn $cap 'ExternalUserAndGuestSharing'
+        $facts.anyoneLinksAllowed = & $levelIn $cap 'ExternalUserAndGuestSharing'
+        # CL-021 and CL-022 can still pass on their other half (Anyone links view only, reauthentication set), as they
+        # do when the level is not there at all; the two that turn on the level alone say which level it was.
+        if ($null -ne $cap -and $null -eq $facts.anyoneLinksAllowed) { foreach ($id in 'CL-001', 'CL-002') { $notEvaluated[$id] = "SharePoint's sharing level is '$cap', a level TenantKeep does not know, so how far files can be shared is not known." } }
         $facts.tenantSharingLevelOk = & $withinLimit $cap ([string]$t.maxSharingLevel)
         $facts.sharingDomainRestrictionMode = & $text $spo 'SharingDomainRestrictionMode'
         # CL-004: thresholds.sharingDomainRestriction 'allowOrBlockList' (the default) passes either list; 'allowList'
@@ -84,8 +90,8 @@ function Get-PostureCollaborationFact {
         # CL-004, CL-006 and CL-026: with sharing off there is nothing a domain list, a guest expiry or a limit on sharing on
         # would hold back. Kept apart from
         # guestExpirationOk, which CL-012 reads for the guests of Teams.
-        $facts.externalSharingOff = & $isIn $cap 'Disabled'
-        $facts.externalSharingToNewPeople = & $isIn $cap 'ExternalUserSharingOnly', 'ExternalUserAndGuestSharing'
+        $facts.externalSharingOff = & $levelIn $cap 'Disabled'
+        $facts.externalSharingToNewPeople = & $levelIn $cap 'ExternalUserSharingOnly', 'ExternalUserAndGuestSharing'
     }
     # CL-017 to CL-019: three settings Graph carries whichever way the rest was read. A departed user's OneDrive
     # (the admin read has that one too), sync limited to the organisation's own domain-joined computers, and
@@ -135,7 +141,7 @@ function Get-PostureCollaborationFact {
     elseif ($null -ne $spo) {
         # CL-016: OneDrive holds personal working files; Anyone links there are rarely deliberate.
         $oneDriveLevel = & $text $spo 'OneDriveSharingCapability'
-        $facts.oneDriveAnyoneLinks = & $isIn $oneDriveLevel 'ExternalUserAndGuestSharing'
+        $facts.oneDriveAnyoneLinks = & $levelIn $oneDriveLevel 'ExternalUserAndGuestSharing'
         $oneDriveOk = & $withinLimit $oneDriveLevel ([string]$t.maxOneDriveSharingLevel)
         $facts.oneDriveSharingTooOpen = $(if ($null -eq $oneDriveOk) { $null } else { -not $oneDriveOk })
         # 0 is no expiry, which SharePoint writes; a setting that is not there is no answer.
@@ -213,12 +219,28 @@ function Get-PostureCollaborationFact {
     # Teams (CL-010 to CL-014)
     if ($null -eq $teamsFed) { & $missing @('CL-010', 'CL-011') 'teams-federation' 'Teams' }
     else {
-        $allowed = [string](& $v $teamsFed 'AllowedDomains')
         $facts.teamsFederationEnabled = & $flag $teamsFed 'AllowFederatedUsers'
-        # The allowed domains are empty when none is named; not there at all is no answer.
+        # The allowed domains are empty when none is named; not there at all is no answer. Get-CsTenantFederationConfiguration
+        # gives either AllowAllKnownDomains or an allow list of domains (Microsoft's cmdlet page, verify how the list
+        # is written: as the domain names, each perhaps as Domain=<name>, in braces or not). The collector keeps the
+        # text of the object (ConvertTo-PostureFlatObject), or its items as a list. Text of any other shape is not read
+        # as either, since it could be the one that lets every domain in: no answer, naming it.
+        $domainsRaw = & $v $teamsFed 'AllowedDomains'
+        $allowed = $(if ($domainsRaw -is [System.Collections.IList]) { (@($domainsRaw) | ForEach-Object { [string]$_ }) -join ',' } else { [string]$domainsRaw }).Trim()
         $listKnown = Test-PostureValuePresent $teamsFed 'AllowedDomains'
-        $facts.teamsFederationAllowList = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationEnabled -or -not $listKnown) { $null } else { $allowed -notmatch 'AllowAllKnownDomains' -and $allowed -ne '' })
+        $tokens = @($allowed.Trim('{', '}', ' ') -split '[,;\s]+' | Where-Object { $_ } | ForEach-Object { $_ -replace '^(?i)Domain=', '' })
+        $domainShape = '^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,62}$'
+        # An object the collector could not flatten is written as its .NET type name (System.Collections.Hashtable,
+        # Microsoft.Rtc.Management...), which has the shape of a domain: a lone token that starts with System. or
+        # Microsoft. is not read as one. The parsing as a whole stays (verify) until a live allow list is seen.
+        $typeName = ($tokens.Count -eq 1 -and $tokens[0] -match '^(?i)(System|Microsoft)\.' -and $tokens[0] -notmatch '^(?:[\w.]+\.)?AllowAllKnownDomains$')
+        $listShape = $(if ($allowed -eq '') { 'empty' } elseif ($tokens.Count -eq 1 -and $tokens[0] -match '^(?:[\w.]+\.)?AllowAllKnownDomains$') { 'all' } elseif (-not $typeName -and $tokens.Count -gt 0 -and @($tokens | Where-Object { $_ -notmatch $domainShape }).Count -eq 0) { 'list' } else { $null })
+        $facts.teamsFederationAllowList = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationEnabled -or -not $listKnown -or $null -eq $listShape) { $null } else { $listShape -eq 'list' })
         $facts.teamsFederationOpen = $(if ($facts.teamsFederationEnabled -eq $false) { $false } elseif ($null -eq $facts.teamsFederationAllowList) { $null } else { -not $facts.teamsFederationAllowList })
+        if ($facts.teamsFederationEnabled -eq $true -and $listKnown -and $null -eq $listShape) {
+            $shown = $(if ($allowed.Length -gt 120) { "$($allowed.Substring(0, 120))..." } else { $allowed })
+            $notEvaluated['CL-010'] = "teams-federation.json gives the allowed domains as '$shown', which is neither AllowAllKnownDomains nor a list of domain names, so whether every domain is let in is not known. Check External access in the Teams admin center."
+        }
         # CL-010: an external access policy may name domains of its own, which take precedence over the organisation's
         # list for whoever holds it, while external access is on (Microsoft's page on trusted organisations, 2025-11-19,
         # updated 2026-08-07). Who holds a policy is not read, so one that lets every domain in leaves an allow list with
@@ -310,6 +332,10 @@ function Get-PostureCollaborationFact {
     # permission policies (verify: Microsoft's cmdlet page lists DefaultApp, GlobalApp and PrivateApp without saying which
     # is which). A tenant not moved yet, or evidence from before this read, falls back to the global permission policy.
     $appSettings = & $load 'teams-app-settings'
+    # The values Microsoft documents for DefaultApp, GlobalApp and PrivateApp (Get-M365UnifiedTenantSettings, read
+    # 2026-12-04): All, open to everyone, and None. Some is documented for EnableCopilotExtensibility only. Any other
+    # value has no answer: restricted only on None, never on "anything but All".
+    $appValueKnown = { param($x) [string]$x -in 'All', 'None' }
     # The fallback is for a tenant not moved yet and for evidence from before this read. A run that tried the read and
     # could not make it is neither: the old permission policy is not what a moved tenant goes by, so judging on it
     # would answer for the wrong setting.
@@ -319,12 +345,14 @@ function Get-PostureCollaborationFact {
     $apps = & $load 'teams-app-permission-policies'
     # A setting row that does not say which setting it is could be the one asked for; the setting found and not
     # saying its value is no answer either. Neither falls back to the old permission policy.
-    $settingsNamed = $null -eq $appSettings -or (Test-PostureRowValue @(& $rows $appSettings) 'SettingName')
+    # A null in place of a row is a row that says nothing either: read unfiltered, so that it is not dropped.
+    $settingsNamed = $null -eq $appSettings -or (Test-PostureRowValue @($appSettings) 'SettingName')
     if (-not $settingsNamed) { foreach ($id in 'CL-014', 'CL-029') { $notEvaluated[$id] = 'A row of teams-app-settings.json does not say which org-wide app setting it is.' } }
     elseif ($thirdParty.Count -and -not [string](& $v $thirdParty[0] 'SettingValue')) { $notEvaluated['CL-014'] = 'The org-wide app setting for third-party apps did not say its value.' }
-    elseif ($thirdParty.Count -and [string](& $v $thirdParty[0] 'SettingValue')) {
+    elseif ($thirdParty.Count -and -not (& $appValueKnown (& $v $thirdParty[0] 'SettingValue'))) { $notEvaluated['CL-014'] = "The org-wide app setting for third-party apps is '$([string](& $v $thirdParty[0] 'SettingValue'))', a value TenantKeep does not know (Microsoft documents All and None), so whether third-party apps are open to everyone is not known." }
+    elseif ($thirdParty.Count) {
         $default = [string](& $v $thirdParty[0] 'SettingValue')
-        $facts.thirdPartyAppsRestricted = $default -ne 'All'
+        $facts.thirdPartyAppsRestricted = $default -eq 'None'
         $facts.thirdPartyAppsSource = 'app centric management'
         # Every app's availability, all kinds together: the per-app list carries no publisher, so it is context, not the verdict.
         $catalog = & $load 'teams-app-availability'
@@ -351,8 +379,9 @@ function Get-PostureCollaborationFact {
     $customApps = @($(if ($null -ne $appSettings) { & $rows $appSettings | Where-Object { [string](& $v $_ 'SettingName') -eq 'PrivateApp' } }) | Select-Object -First 1)
     if (-not $settingsNamed) { Write-Verbose 'CL-029 has no answer: a row of the org-wide app settings is not named.' }
     elseif ($customApps.Count -and -not [string](& $v $customApps[0] 'SettingValue')) { $notEvaluated['CL-029'] = 'The org-wide app setting for custom apps did not say its value.' }
-    elseif ($customApps.Count -and [string](& $v $customApps[0] 'SettingValue')) {
-        $facts.customAppsRestricted = [string](& $v $customApps[0] 'SettingValue') -ne 'All'
+    elseif ($customApps.Count -and -not (& $appValueKnown (& $v $customApps[0] 'SettingValue'))) { $notEvaluated['CL-029'] = "The org-wide app setting for custom apps is '$([string](& $v $customApps[0] 'SettingValue'))', a value TenantKeep does not know (Microsoft documents All and None), so whether custom apps are open to everyone is not known." }
+    elseif ($customApps.Count) {
+        $facts.customAppsRestricted = [string](& $v $customApps[0] 'SettingValue') -eq 'None'
         $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = 'every custom app is available to everyone unless it is limited one by one' } }))
     }
     elseif ($appSettingsFailed) { $notEvaluated['CL-029'] = 'The org-wide app settings could not be read in this run (Run Health says why), and the older app permission policy is not what a tenant on app centric management goes by.' }

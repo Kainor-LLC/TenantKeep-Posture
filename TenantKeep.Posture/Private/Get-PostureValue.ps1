@@ -226,11 +226,51 @@ function Get-PostureFlag {
         [Parameter(Mandatory)] [string] $Path
     )
 
-    $x = Get-PostureValue $Object $Path
-    if ($x -is [bool]) { return $x }
-    if ([string]$x -match '^(?i)true$') { return $true }
-    if ([string]$x -match '^(?i)false$') { return $false }
+    return (ConvertTo-PostureBool (Get-PostureValue $Object $Path))
+}
+
+function ConvertTo-PostureBool {
+    <#
+    .SYNOPSIS
+        A value from the tenant as $true or $false: a real boolean, or the text true or false in any case (as a CSV
+        or some APIs carry it). Anything else, null included, is $null: not known, never false.
+    .DESCRIPTION
+        In place of a [bool] cast on what a service sent. [bool] turns the text "false" into $true, and any object,
+        any other text and any number but 0 into $true as well, so a property Microsoft changed from a boolean to
+        text or to an object would read as on. Text is taken only when it is the whole word, with no space around it.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Position = 0)] [AllowNull()] [object] $Value)
+
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [string]) {
+        if ([string]::Equals($Value, 'true', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+        if ([string]::Equals($Value, 'false', [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    }
     return $null
+}
+
+function Copy-PostureRow {
+    <#
+    .SYNOPSIS
+        A copy of an evidence row with some properties set to other values, for a provider that works out what a row
+        it does not know the state of would mean in each state it could have (alternatives, Invoke-PostureCheckEvaluation).
+    .DESCRIPTION
+        A shallow copy: the row itself, which the evidence cache shares with every provider, is not touched.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)] [object] $Row,
+        [Parameter(Mandatory)] [hashtable] $Set
+    )
+
+    $copy = [ordered]@{}
+    if ($Row -is [System.Collections.IDictionary]) { foreach ($k in @($Row.get_Keys())) { $copy[$k] = $Row[$k] } }
+    else { foreach ($p in @($Row.PSObject.Properties)) { $copy[$p.Name] = $p.Value } }
+    foreach ($k in @($Set.get_Keys())) { $copy[$k] = $Set[$k] }
+    $copy
 }
 
 function Get-PostureText {

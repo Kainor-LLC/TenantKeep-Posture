@@ -67,7 +67,11 @@ function Get-PostureExperienceFact {
     else {
         $esp = @(& $rows $enroll | Where-Object { [string](& $v $_ 'Type') -eq 'windows10EnrollmentCompletionPageConfiguration' -and [int](& $v $_ 'Assignments') -gt 0 })
         if ($esp.Count -and -not (& $has $esp[0] 'ShowInstallationProgress')) { & $before @('UX-003') '09-intune-enrollment-restrictions' 'Intune' }
-        else { $facts.espShowsProgress = @($esp | Where-Object { (& $v $_ 'ShowInstallationProgress') -eq $true }).Count -gt 0 }
+        # One page that shows progress is enough. Without one, a page whose value is not known (the collector writes a
+        # value that is neither true nor false as null) could be it, so the answer is not known either.
+        elseif (@($esp | Where-Object { (& $v $_ 'ShowInstallationProgress') -eq $true }).Count -gt 0) { $facts.espShowsProgress = $true }
+        elseif (@($esp | Where-Object { (& $v $_ 'ShowInstallationProgress') -isnot [bool] }).Count -gt 0) { $facts.espShowsProgress = $null }
+        else { $facts.espShowsProgress = $false }
         $restore = @(& $rows $enroll | Where-Object { [string](& $v $_ 'Type') -eq 'windowsRestoreDeviceEnrollmentConfiguration' })
         if ($restore.Count -and -not (& $has $restore[0] 'State')) { & $before @('UX-004') '09-intune-enrollment-restrictions' 'Intune' }
         else { $facts.windowsRestoreOn = @($restore | Where-Object { [string](& $v $_ 'State') -eq 'enabled' }).Count -gt 0 }

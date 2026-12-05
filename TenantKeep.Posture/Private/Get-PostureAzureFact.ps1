@@ -17,7 +17,9 @@ function Get-PostureAzureFact {
     param(
         [Parameter(Mandatory)] [string] $Evidence,
         [Parameter()] [System.Collections.IDictionary] $OrgProfile = @{},
-        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{}
+        [Parameter()] [System.Collections.IDictionary] $Thresholds = @{},
+        # For the provider's own use (below): read every subscription in a state it does not know as in this state.
+        [Parameter(DontShow)] [ValidateSet('Enabled')] [string] $UnknownStateAs
     )
 
     $ErrorActionPreference = 'Stop'
@@ -44,6 +46,18 @@ function Get-PostureAzureFact {
     # or where it sits could be any of them, so nothing is judged.
     if (-not (Test-PostureRowValue @(& $rows $subs) 'SubscriptionId', 'State')) {
         return @{ available = $false; reason = "A subscription in az-01-subscriptions.json does not say its id or state. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." }
+    }
+    # The states Azure Resource Manager gives a subscription (SubscriptionState: Enabled, Warned, PastDue, Disabled,
+    # Deleted; the Subscriptions REST reference, verify). Only Enabled ones are judged and read in detail. One in any
+    # other state may be in use or may not, so it is never left out quietly: the facts below leave it out, and are
+    # worked out again with it Enabled (alternatives, at the end), where the collector did not read it in detail. An
+    # answer stands only where the two agree (Invoke-PostureCheckEvaluation). That run reads a copy of the row.
+    $knownStates = 'Enabled', 'Warned', 'PastDue', 'Disabled', 'Deleted'
+    $oddSubs = @(& $rows $subs | Where-Object { [string](Get-PostureValue $_ 'State') -notin $knownStates })
+    if ($UnknownStateAs -and $oddSubs.Count -gt 0) {
+        $subs = @(foreach ($x in @(& $rows $subs)) {
+                if ($x -notin $oddSubs) { $x } else { Copy-PostureRow -Row $x -Set @{ State = $UnknownStateAs } }
+            })
     }
     $s = @(& $rows $subs | Where-Object { [string](Get-PostureValue $_ 'State') -eq 'Enabled' })
     $facts.subscriptions = $s.Count
@@ -401,6 +415,38 @@ function Get-PostureAzureFact {
         $affected.orphanedRoleAssignments = @($orphan | ForEach-Object { [ordered]@{ name = "$((Get-PostureValue $_ 'PrincipalType')) $((Get-PostureValue $_ 'PrincipalId'))"; detail = "$((Get-PostureValue $_ 'RoleName')) at $((Get-PostureValue $_ 'Scope')); principal not found$(if (-not $known) { ' (type Unknown)' })" } })
         # An assignment on one resource is never above a subscription, so the list above cannot change this count (AZ-018).
         $facts.userAssignmentsAtResourceScope = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -eq 'User' -and [string](Get-PostureValue $_ 'ScopeLevel') -eq 'resource' }).Count
+
+        # An assignment of a kind the checks above do not know is not left out of what they judge. The scope levels
+        # are the collector's own words; the principal types are Azure's (principalType on a role assignment: User,
+        # Group, ServicePrincipal, ForeignGroup, Device; the Role Assignments REST reference, verify), with Unknown,
+        # which AZ-015 reads above, and AgentServicePrincipal, which AZ-015 takes for an agent (verify the spelling). A role whose name the collector could not find is written as its definition's id
+        # and could be any role. One at a subscription the subscription list does not name cannot be placed. Each
+        # could be the one that fails: a check that fails without them still fails, saying so, and one that would
+        # pass has no answer. Named by the assignment's id and the value.
+        if ($raKnown) {
+            $scopeLevels = 'root', 'managementGroup', 'subscription', 'resourceGroup', 'resource'
+            $principalTypes = 'User', 'Group', 'ServicePrincipal', 'ForeignGroup', 'Device', 'Unknown', 'AgentServicePrincipal'
+            $listedSubs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($x in @(& $rows $subs)) { $null = $listedSubs.Add([string](Get-PostureValue $x 'SubscriptionId')) }
+            $assignmentId = { param($x) ([string](Get-PostureValue $x 'Id') -split '/')[-1] }
+            $oddLevel = @($a | Where-Object { [string](Get-PostureValue $_ 'ScopeLevel') -notin $scopeLevels } | ForEach-Object { "$(& $assignmentId $_): scope level '$([string](Get-PostureValue $_ 'ScopeLevel'))'" })
+            $oddType = @($a | Where-Object { [string](Get-PostureValue $_ 'PrincipalType') -notin $principalTypes } | ForEach-Object { "$(& $assignmentId $_): principal type '$([string](Get-PostureValue $_ 'PrincipalType'))'" })
+            $oddRole = @($a | Where-Object { $definition = ([string](Get-PostureValue $_ 'RoleDefinitionId') -split '/')[-1]; $definition -and [string](Get-PostureValue $_ 'RoleName') -eq $definition } | ForEach-Object { "$(& $assignmentId $_): a role whose name was not found ($([string](Get-PostureValue $_ 'RoleName')))" })
+            $oddSub = @($a | Where-Object { [string](Get-PostureValue $_ 'ScopeLevel') -eq 'subscription' -and -not $listedSubs.Contains([string](Get-PostureValue $_ 'SubscriptionId')) } | ForEach-Object { "$(& $assignmentId $_): subscription $([string](Get-PostureValue $_ 'SubscriptionId')), which az-01-subscriptions.json does not list" })
+            $judgedWithoutOdd = {
+                param([string] $Id, [bool] $Failing, [string[]] $Odd)
+                $Odd = @($Odd | Where-Object { $_ } | Select-Object -Unique)
+                if ($Odd.Count -eq 0 -or $notEvaluated.ContainsKey($Id)) { return }
+                $which = "$($Odd.Count) role assignment(s) are of a kind TenantKeep does not know, and could be the one that fails: $(@($Odd | Select-Object -First 5) -join '; ')$(if ($Odd.Count -gt 5) { " and $($Odd.Count - 5) more" })"
+                if ($Failing) { $notes[$Id] = (@($notes[$Id], "Judged on the other assignments; $which.") | Where-Object { $_ }) -join ' ' }
+                else { $notEvaluated[$Id] = "Nothing wrong was found among the other assignments, but $which. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure)), or check the assignments in the Azure portal." }
+            }
+            & $judgedWithoutOdd 'AZ-011' ($facts.subscriptionsOverOwnerLimit -gt 0 -or $facts.syncedOwners -gt 0) @($oddLevel + $oddRole + $oddSub)
+            & $judgedWithoutOdd 'AZ-012' ($facts.standingRootOrMgAdmins -gt 0) @($oddLevel + $oddRole)
+            & $judgedWithoutOdd 'AZ-014' ($facts.servicePrincipalOwnersOrContributors -gt [int]$t.maxServicePrincipalOwners) @($oddType + $oddRole)
+            & $judgedWithoutOdd 'AZ-015' ($facts.orphanedRoleAssignments -gt 0) $oddType
+            & $judgedWithoutOdd 'AZ-018' ($facts.userAssignmentsAtResourceScope -gt [int]$t.maxUserResourceScopeAssignments) @($oddLevel + $oddType)
+        }
     }
 
     # AZ-016 custom roles with wildcards
@@ -994,7 +1040,9 @@ function Get-PostureAzureFact {
                 $x = $_; $why = @(@(@('NTLMv1', 'NtlmV1'), @('TLS 1.0', 'TlsV1'), @('Kerberos RC4', 'KerberosRc4Encryption'), @('NTLM password sync', 'SyncNtlmPasswords')) | Where-Object { [string](& $v $x $_[1]) -eq 'Enabled' } | ForEach-Object { $_[0] })
                 if ($why.Count) { [ordered]@{ name = [string](Get-PostureValue $x 'Name'); detail = "$($why -join ', ') on" } }
             })
-        $facts.entraDomainServicesWeak = $(if (Test-PostureRowValue @(& $rows $ds) 'NtlmV1', 'TlsV1', 'KerberosRc4Encryption', 'SyncNtlmPasswords') { $weakDs.Count } else { $null })
+        # Each of the four is Enabled or Disabled; any other value could be on, and leaves the count unknown.
+        $dsOdd = @(& $rows $ds | Where-Object { $x = $_; @('NtlmV1', 'TlsV1', 'KerberosRc4Encryption', 'SyncNtlmPasswords' | Where-Object { $null -ne (& $v $x $_) -and [string](& $v $x $_) -notin 'Enabled', 'Disabled' }).Count -gt 0 })
+        $facts.entraDomainServicesWeak = $(if ($dsOdd.Count -eq 0 -and (Test-PostureRowValue @(& $rows $ds) 'NtlmV1', 'TlsV1', 'KerberosRc4Encryption', 'SyncNtlmPasswords')) { $weakDs.Count } else { $null })
         if (@(& $rows $ds).Count -eq 0) { $notEvaluated['AZ-028'] = 'No Entra Domain Services in the subscriptions.' }
         $affected.entraDomainServicesWeak = @($weakDs)
     }
@@ -1068,5 +1116,17 @@ function Get-PostureAzureFact {
         }
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
+    # A subscription in a state this version does not know: the facts once more with it Enabled, named by its name and
+    # id, with the state as Azure gave it.
+    $alternatives = $null
+    if (-not $UnknownStateAs -and $oddSubs.Count -gt 0) {
+        $named = @($oddSubs | Select-Object -First 5 | ForEach-Object { "$([string](Get-PostureValue $_ 'Name')) ($([string](Get-PostureValue $_ 'SubscriptionId'))): '$([string](Get-PostureValue $_ 'State'))'" })
+        $more = $(if ($oddSubs.Count -gt 5) { " and $($oddSubs.Count - 5) more" } else { '' })
+        $alternatives = @{
+            reason    = "$($oddSubs.Count) subscription$(if ($oddSubs.Count -eq 1) { ' is' } else { 's are' }) in a state TenantKeep does not know, so whether $(if ($oddSubs.Count -eq 1) { 'it is' } else { 'they are' }) in use is not known, and the answer turns on it: $($named -join '; ')$more. Check the subscription in the Azure portal; a later version of TenantKeep may know the state."
+            notJudged = "Not judged: $($oddSubs.Count) subscription$(if ($oddSubs.Count -eq 1) { '' } else { 's' }) in a state TenantKeep does not know ($($named -join '; ')$more). The check fails whether or not $(if ($oddSubs.Count -eq 1) { 'it is' } else { 'they are' }) in use."
+            results   = @(Get-PostureAzureFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -UnknownStateAs 'Enabled')
+        }
+    }
+    return @{ alternatives = $alternatives; available = $true; facts = $facts; affected = $affected; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('az-01-subscriptions.json', 'az-05-role-assignments.json', 'az-12-open-management-ports.json', 'az-13-budgets.json', 'az-14-backup-vaults.json', 'az-15-sentinel.json', 'az-16-entra-domain-services.json') }
 }

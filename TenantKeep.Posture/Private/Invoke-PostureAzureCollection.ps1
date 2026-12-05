@@ -24,6 +24,8 @@ function Invoke-PostureAzureCollection {
     $saveOne = { param($Data, [string] $Name) $files.Add((Write-PostureEvidence -Folder $Folder -Name $Name -InputObject $Data)) }
     $q = { param([string] $Kql) @(Invoke-PostureAzureQuery -Query $Kql) }
     $rest = { param([string] $Path) @(Invoke-PostureAzureRequest -Path $Path) }
+    # One resource, not a list: a settings object, a workspace. A list read throws on an answer without 'value'.
+    $restOne = { param([string] $Path) Invoke-PostureAzureRequest -Path $Path -Single }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $str = { param($x) [string]$x }
     # A row property from what Azure sent: left out of the JSON row when the object does not have it, null when it
@@ -88,7 +90,7 @@ function Invoke-PostureAzureCollection {
         $doc = [ordered]@{ RootGroup = $(if ($root.Count -gt 0) { & $str $root[0].name }); SettingsFound = $false }
         if ($root.Count -gt 0) {
             # A 404 is an answer, with no setting in it: recorded, not logged as a failed read. Anything else is a failure.
-            $settings = @(try { & $rest "/providers/Microsoft.Management/managementGroups/$($doc.RootGroup)/settings/default?api-version=2020-05-01" } catch { if ($_.Exception.Data['StatusCode'] -eq 404) { $null } else { throw } })
+            $settings = @(try { & $restOne "/providers/Microsoft.Management/managementGroups/$($doc.RootGroup)/settings/default?api-version=2020-05-01" } catch { if ($_.Exception.Data['StatusCode'] -eq 404) { $null } else { throw } })
             $found = @($settings | Where-Object { $_ } | Select-Object -First 1)
             if ($found.Count -gt 0) { $doc.SettingsFound = $true; $doc.RequireAuthorizationForGroupCreation = (& $given $found[0] 'properties.requireAuthorizationForGroupCreation') }
         }
@@ -389,7 +391,7 @@ function Invoke-PostureAzureCollection {
                 $on = 0; $unread = 0
                 $asked = Limit-PostureList -InputObject $logWorkspaces -Limit 200
                 foreach ($id in $asked.Items) {
-                    try { $state = @(& $rest "$id/providers/Microsoft.SecurityInsights/onboardingStates/default?api-version=2024-09-01" | Where-Object { $_ }); if ($state.Count -gt 0) { $on++ } else { $unread++ } }
+                    try { $state = @(& $restOne "$id/providers/Microsoft.SecurityInsights/onboardingStates/default?api-version=2024-09-01" | Where-Object { $_ }); if ($state.Count -gt 0) { $on++ } else { $unread++ } }
                     catch { if ($_.Exception.Data['StatusCode'] -ne 404) { $unread++; Write-Verbose "Sentinel onboarding state not read for $(Split-Path $id -Leaf): $($_.Exception.Message)" } }
                 }
                 $summary.OnboardedWorkspaces = $on
@@ -449,7 +451,7 @@ function Invoke-PostureAzureCollection {
                     $row.ActiveWatchlists = @($watchlists | Where-Object { (& $v $_ 'properties.isDeleted') -ne $true }).Count
                 }
                 & $part 'UEBA' {
-                    try { $ueba = @(& $rest "$si/settings/Ueba?api-version=2024-10-01-preview")[0]; $sources = @(@(& $v $ueba 'properties.dataSources') | Where-Object { $_ }); $row.Ueba = 'on'; $row.UebaSources = ($sources -join ', ') }
+                    try { $ueba = & $restOne "$si/settings/Ueba?api-version=2024-10-01-preview"; $sources = @(@(& $v $ueba 'properties.dataSources') | Where-Object { $_ }); $row.Ueba = 'on'; $row.UebaSources = ($sources -join ', ') }
                     catch { if ([string]$_.Exception.Message -match 'returned 404') { $row.Ueba = 'off'; $row.UebaSources = '' } else { throw } }
                 }
                 & $part 'threat intelligence' {
@@ -476,7 +478,9 @@ function Invoke-PostureAzureCollection {
                     $row.HealthLogs = $(if (@($settings | Where-Object { & $sends $_ }).Count -gt 0) { 'on' } else { 'off' })
                 }
                 & $part 'retention' {
-                    $row.RetentionDays = [int](& $v (@(& $rest "$($id)?api-version=2023-09-01")[0]) 'properties.retentionInDays')
+                    # Not given, or not a number, stays empty (not read), never 0: AZ-045 then has no answer for this workspace.
+                    $days = & $v (& $restOne "$($id)?api-version=2023-09-01") 'properties.retentionInDays'
+                    $row.RetentionDays = $(if ($null -ne $days) { $days -as [int] })
                     $tables = @(& $rest "$id/tables?api-version=2022-10-01")
                     # The days each security table the workspace has is kept in total, and the plan each detection table is on.
                     $row.TableRetention = (@($tables | Where-Object { [string](& $v $_ 'name') -in $securityTables -and $null -ne (& $v $_ 'properties.totalRetentionInDays') } | ForEach-Object { "$(& $v $_ 'name')=$([int](& $v $_ 'properties.totalRetentionInDays'))" }) -join '; ')

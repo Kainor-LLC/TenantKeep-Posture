@@ -1159,6 +1159,13 @@ function Get-PostureIdentityFact {
         # A policy that does not say has no answer: neither setting is taken to be the safe one.
         $invites = & $v $authz 'allowInvitesFrom'
         $facts.guestInviteSetting = $(if ($null -eq $invites) { $null } else { [string]$invites })
+        # The values Microsoft documents for allowInvitesFrom (authorizationPolicy, v1.0): none, adminsAndGuestInviters,
+        # adminsGuestInvitersAndAllMembers and everyone. Any other (unknownFutureValue, or one added later) has no
+        # answer, so that a value the code does not know can never read as "only administrators invite".
+        if ($null -ne $invites -and [string]$invites -notin 'none', 'adminsAndGuestInviters', 'adminsGuestInvitersAndAllMembers', 'everyone') {
+            foreach ($id in 'ID-020', 'ID-072') { $notEvaluated[$id] = "The authorization policy says '$invites' for who may invite guests, a value TenantKeep does not know." }
+            $invites = $null
+        }
         $facts.guestsCanInviteGuests = $(if ($null -eq $invites) { $null } else { [string]$invites -eq 'everyone' })
         # ID-020: thresholds.guestInviters 'members' (the default) fails only guests inviting guests; 'guestInviters'
         # (CISA's baseline, MS.AAD.8.2) fails every member inviting as well, so that only administrators and the Guest
@@ -1522,8 +1529,13 @@ function Get-PostureIdentityFact {
             # The eligible list is optional (no PIM, no file), but one written by a step that then failed may leave out
             # an application that is eligible for a role.
             $eligiblePart = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '04-role-assignments-pim-eligible' }).Count -gt 0
+            # A role held by a kind of principal this version does not know could be held by an application under
+            # another name. The kinds are the collector's, from the principal's @odata.type on Graph's
+            # unifiedRoleAssignment: user, group, servicePrincipal (verify that no other directory object holds a role).
+            $oddPrincipal = @(@($active) + @($eligible) | Where-Object { $_ -and [string](Get-PostureValue $_ 'PrincipalType') -notin 'user', 'group', 'servicePrincipal' } | ForEach-Object { "'$([string](Get-PostureValue $_ 'PrincipalType'))' holding $([string](Get-PostureValue $_ 'Role')) ($([string](Get-PostureValue $_ 'PrincipalId')))" } | Select-Object -Unique)
             $why = @($(if ($unknown.Count -gt 0) { "$($unknown.Count) of the $($spIds.Count) applications that hold a directory role cannot be judged: $(@($unknown | Sort-Object -Unique) -join '; ') (collect Entra again)" }),
-                $(if ($eligiblePart) { '04-role-assignments-pim-eligible.json was read in part (Run Health says why), so an application eligible for a role may be missing' })) | Where-Object { $_ }
+                $(if ($eligiblePart) { '04-role-assignments-pim-eligible.json was read in part (Run Health says why), so an application eligible for a role may be missing' }),
+                $(if ($oddPrincipal.Count -gt 0) { "$($oddPrincipal.Count) role assignment(s) are held by a kind of principal TenantKeep does not know, which could be an application: $(@($oddPrincipal | Select-Object -First 5) -join '; ')" })) | Where-Object { $_ }
             if (@($why).Count -gt 0) {
                 $text = "$(@($why) -join '. ')."
                 if ($owned.Count -eq 0) { $notEvaluated['ID-071'] = $text; $facts.appsOwnedBelowTheirRole = $null } else { $notes['ID-071'] = $text }
@@ -1905,6 +1917,10 @@ function Get-PostureIdentityFact {
         $covers = {
             param($Part, [string] $Access, [string] $Target)
             if (-not (Test-PostureRowValue $Part 'accessType', 'targets') -or -not (Test-PostureRowValue @(& $v $Part 'targets') 'target')) { return $null }
+            # An access type other than allowed or blocked, or a target that is neither one of Microsoft's keywords nor an
+            # object id, says nothing about who is covered: no answer, never "not covered".
+            if ([string](& $v $Part 'accessType') -notin 'allowed', 'blocked') { return $null }
+            if (@(@(& $v $Part 'targets') | Where-Object { [string](& $v $_ 'target') -notin 'AllUsers', 'AllApplications', 'Office365' -and [string](& $v $_ 'target') -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$' }).Count) { return $null }
             ((& $v $Part 'accessType') -eq $Access) -and [bool](@(& $v $Part 'targets') | Where-Object { (& $v $_ 'target') -eq $Target })
         }
         $both = { param($a, $b) if ($a -eq $false -or $b -eq $false) { $false } elseif ($null -eq $a -or $null -eq $b) { $null } else { $true } }
@@ -1914,7 +1930,8 @@ function Get-PostureIdentityFact {
             $facts.tenantRestrictionsDefaultBlocks = & $both (& $covers (& $v $restrictions 'usersAndGroups') 'blocked' 'AllUsers') (& $covers (& $v $restrictions 'applications') 'blocked' 'AllApplications')
         }
         $facts.crossTenantInboundDefaultOpen = & $both (& $covers (& $v $xtap 'b2bCollaborationInbound.usersAndGroups') 'allowed' 'AllUsers') (& $covers (& $v $xtap 'b2bCollaborationInbound.applications') 'allowed' 'AllApplications')
-        $facts.crossTenantInboundTrustMfa = [bool](& $v $xtap 'inboundTrust.isMfaAccepted')
+        # Not said, or neither true nor false, is not known (ConvertTo-PostureBool), never false.
+        $facts.crossTenantInboundTrustMfa = ConvertTo-PostureBool (& $v $xtap 'inboundTrust.isMfaAccepted')
         # ID-022, outbound: the default blocks B2B collaboration and B2B direct connect for all users and all applications,
         # so people reach another tenant only where an organizational setting allows that partner. Microsoft's Zero
         # Trust Assessment (21790) asks the same of the default policy. A default open to a group, or to some

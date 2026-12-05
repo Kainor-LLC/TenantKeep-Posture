@@ -143,6 +143,8 @@ function Invoke-PostureAzureQuery {
     if (-not (Get-Command -Name Search-AzGraph -ErrorAction SilentlyContinue)) { throw 'Search-AzGraph is not available; install Az.ResourceGraph and connect first.' }
     $items = [System.Collections.Generic.List[object]]::new()
     $token = $null; $skip = 0
+    $what = "Resource Graph query $((($Query -split '\|')[0]).Trim())"
+    $guard = Initialize-PosturePageGuard -First ''
     do {
         $params = @{ Query = $Query; First = $PageSize; UseTenantScope = $true; ErrorAction = 'Stop' }
         if ($token) { $params.SkipToken = $token } elseif ($skip -gt 0) { $params.Skip = $skip }
@@ -156,6 +158,9 @@ function Invoke-PostureAzureQuery {
             throw "Resource Graph cut the answer short after $($items.Count) rows and gave no way to page it: $((($Query -split '\|')[0]).Trim())"
         }
         if ($items.Count -gt 5000000) { throw 'Resource Graph returned more than five million rows for one query; stopping.' }
+        # A skip token already followed, or page upon empty page each with a token, would never end. Paging by position
+        # needs no guard: a short page ends it.
+        Assert-PosturePageGuard -Guard $guard -Next ([string]$token) -Rows $got -Service 'Azure Resource Graph' -Address $what
     } while ($token -or $skip -gt 0)
     return $items.ToArray()
 }
@@ -207,15 +212,20 @@ function Invoke-PostureAzureRequest {
     if (-not (Get-Command -Name Invoke-AzRestMethod -ErrorAction SilentlyContinue)) { throw 'Invoke-AzRestMethod is not available; install Az.Accounts and connect first.' }
     $items = [System.Collections.Generic.List[object]]::new()
     $next = $Path
+    $guard = Initialize-PosturePageGuard -First $Path
     while ($next) {
         $params = $(if ($next -match '^https?://') { @{ Uri = $next } } else { @{ Path = $next } })
         $params.Method = 'GET'
         $response = Invoke-PostureAzureRest -Parameter $params
         if ($response.StatusCode -ge 400) { throw (ConvertTo-PostureAzureRequestError -Path $next -StatusCode ([int]$response.StatusCode) -Content ([string]$response.Content)) }
         $body = $(if ($response.Content) { ConvertFrom-Json -InputObject $response.Content -AsHashtable -Depth 30 } else { @{} })
-        if ($Single -or -not ($body -is [System.Collections.IDictionary] -and $body.ContainsKey('value'))) { return $body }
-        foreach ($v in $body.value) { $items.Add($v) }
-        $next = $(if ($body.ContainsKey('nextLink')) { $body.nextLink } else { $null })
+        if ($Single) { return $body }
+        # A list read takes a list: an answer without 'value' (an empty body included), or with one that is not a
+        # list, is thrown with the path, never read as no rows (Get-PosturePageItem). A read of one object says -Single.
+        $rows = @(Get-PosturePageItem -Page $body -Service 'Azure Resource Manager' -Address "GET $next")
+        foreach ($v in $rows) { $items.Add($v) }
+        $next = $(if ($body.Contains('nextLink')) { [string]$body['nextLink'] } else { $null })
+        Assert-PosturePageGuard -Guard $guard -Next ([string]$next) -Rows $rows.Count -Service 'Azure Resource Manager' -Address "GET $Path"
     }
     return $items.ToArray()
 }

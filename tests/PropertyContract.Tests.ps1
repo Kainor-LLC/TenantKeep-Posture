@@ -514,6 +514,13 @@ Describe 'A property that is not there' -Skip:($env:TKP_PROPERTY_CONTRACT -ne '1
                     # A value of the property's own kind that Microsoft does not use is no reason for a provider to fail: one
                     # odd row would blank the domain.
                     if ($typed -and -not $crashed) { foreach ($id in @($now.get_Keys() | Where-Object { $now[$_].reason -like $providerFailed } | Select-Object -First 1)) { $crashed = $true; $out.Add((& $say 'crashed' $job $id $now)) } }
+                    # A setting (a word, never a name) changed to a value Microsoft does not use is no reason to pass: a
+                    # check that did not pass must not pass now. A provider that passes on "anything but the bad value"
+                    # (CL-014 once passed on any value but All) shows here.
+                    $wordsOnly = @($changes | Where-Object { $_.slot[2] -is [string] -and (& $settingLike $_.slot[2]) -and [string]$_.new -eq 'tkp-not-a-microsoft-value' }).Count
+                    if ($try.Contains('generic') -and $typed -and $wordsOnly -gt 0 -and $wordsOnly -eq $changes.Count) {
+                        foreach ($id in @($now.get_Keys() | Where-Object { $now[$_].status -eq 'pass' -and $Base[$_].status -ne 'pass' })) { $out.Add((& $say 'unknownPassed' $job $id $now)) }
+                    }
                     foreach ($id in $now.get_Keys()) { if ($now[$id].status -ne $Base[$id].status -and $now[$id].reason -notlike $providerFailed) { $null = $depends.Add($id) } }
                 }
                 if ($depends.Count -eq 0) { continue }
@@ -604,6 +611,32 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
 
     It 'keeps every domain answering when a value is one Microsoft does not use' {
         & $script:Say (& $script:Of 'crashed') | Should -BeNullOrEmpty
+    }
+
+    It 'passes no check on a setting value Microsoft does not use' {
+        # Cases still owed a fix: none since step M63-R2 (2026-12-04), which emptied the list M63-R1 left. The list
+        # stays, so a case found later can be named here, with the reason, until its own step: the test fails on a
+        # case listed here that it no longer finds, as on one it finds that is not listed.
+        $owed = @()
+        # Properties that hold a name or an identifier, not a setting. The test takes a value for a setting when it
+        # looks like a word, which an id ('sub-1', or a GUID that starts with a letter) or a name can. Changing one
+        # to a value no row has makes a different tenant, not a value Microsoft does not use, and the answer for
+        # that tenant can rightly be a pass: every owner one principal, every role assignment a custom role, an
+        # application whose registration is not in the list, an account that is not krbtgt_AzureAD by that name.
+        # Only these, by file and property; a property that holds a kind or a state never goes here.
+        $names = @(
+            'az-05-role-assignments PrincipalId', # the object id of the user, group or application that holds the role
+            'az-05-role-assignments-inherited PrincipalId',
+            'az-05-role-assignments RoleName', # a role's display name: a custom role can be called anything
+            'az-05-role-assignments-inherited RoleName',
+            '10-app-registration-owners AppId', # an application's id, the key the registration is looked up by
+            '01-krbtgt-azuread-synced MailNickname' # a mail alias, any text
+        )
+        @($names | Where-Object { $n = $_; -not @($script:Jobs | Where-Object { $_.kind -eq 'path' -and "$($_.file) $($_.path)" -eq $n }).Count }) | Should -BeNullOrEmpty -Because 'each name or identifier listed is a property a provider reads'
+        $found = @(& $script:Of 'unknownPassed' | Where-Object { "$($_.File) $($_.Path)" -notin $names } | ForEach-Object { "$($_.Check) on $($_.File) $($_.Path)" } | Sort-Object -Unique)
+        # One line each, joined, so that every case is in the message and none is cut off.
+        (@($found | Where-Object { $_ -notin $owed }) -join [Environment]::NewLine) | Should -BeNullOrEmpty -Because 'a check passed on a value Microsoft does not use'
+        (@($owed | Where-Object { $_ -notin $found }) -join [Environment]::NewLine) | Should -BeNullOrEmpty -Because 'a case on the list of those owed a fix no longer passes: take it off the list'
     }
 
     It 'changes nothing when every property no provider read through Get-PostureValue is gone' {

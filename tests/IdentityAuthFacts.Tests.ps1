@@ -230,7 +230,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
     }
 
     It 'AU-001 passes SMS for one group by default, and fails it, or email codes for anyone, under weakMethodsScope any' {
-        $group = @(@{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = 'g-1'; targetType = 'group' }) }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'disabled'; includeTargets = @() })
+        $group = @(@{ id = 'Sms'; state = 'enabled'; includeTargets = @(@{ id = '6f1c3a52-0000-4000-8000-0000000000a1'; targetType = 'group' }) }, @{ id = 'Voice'; state = 'disabled'; includeTargets = @() }, @{ id = 'Email'; state = 'disabled'; includeTargets = @() })
         $dir = & $script:Folder 'au-group' (& $script:Methods $group)
         (& $script:AuFacts $dir @{}).facts.weakMethodsOff | Should -BeTrue
         (& $script:AuFacts $dir @{ weakMethodsScope = 'any' }).facts.weakMethodsOff | Should -BeFalse

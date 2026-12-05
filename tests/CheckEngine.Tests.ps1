@@ -383,6 +383,67 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
     }
 
+    It 'keeps an answer that holds whatever a row it does not know is, and gives none where it turns on the row' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            # TS-001 fails (count 3 over the limit of 2) and TS-002 passes. The provider met a row whose state it does
+            # not know: with the row as one state, TS-001 still fails and TS-002 fails too.
+            $why = 'Policy p-9 is in a state TenantKeep does not know (newState).'
+            $odd = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 4; enabled = $true } }, @{ facts = @{ count = 5; enabled = $false } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $odd).results) { $by[$r.id] = $r }
+            $by['TS-001'].status | Should -Be 'fail' -Because 'it fails whatever the row is'
+            $by['TS-001'].affectedCount | Should -Be 1
+            $by['TS-002'].status | Should -Be 'notEvaluated' -Because 'it passes only if the row is in one of the states'
+            $by['TS-002'].reason | Should -Be $why
+            # A fail that the row could turn into a pass has no answer either, and a pass the row cannot change stays.
+            $other = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 1; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $other).results) { $by[$r.id] = $r }
+            $by['TS-001'].status | Should -Be 'notEvaluated'
+            $by['TS-001'].reason | Should -Be $why
+            $by['TS-002'].status | Should -Be 'pass'
+            # An alternative with no answer of its own (ruled out, or a fact with no value) is not the same answer.
+            foreach ($no in @(@{ facts = @{ count = 3; enabled = $true }; notEvaluated = @{ 'TS-002' = 'x' } }, @{ facts = @{ count = 3; enabled = $null } }, @{ facts = @{ count = 3; enabled = $true }; partial = @{ 'TS-002' = @{ note = 'n'; noAnswer = 'a' } } })) {
+                $unsure = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = $why; results = @($no) }; evidence = @('provider.json') } }.GetNewClosure() }
+                $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $unsure).results | Where-Object { $_.id -eq 'TS-002' })[0]
+                $r.status | Should -Be 'notEvaluated'
+            }
+        }
+    }
+
+    It 'gives no answer for "none found" when a row it does not know is the one left out' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            # The only row is in a state the provider does not know, so without it there is nothing to judge.
+            $why = 'Subscription s-1 is in a state TenantKeep does not know (Paused).'
+            $none = @{ 'TS-002' = 'No enabled subscription.' }
+            $judge = { param($Results) $why = $why; $none = $none; @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 1; enabled = $true }; affected = @{ items = @() }; notApplicable = $none; alternatives = @{ reason = $why; results = $Results }; evidence = @('provider.json') } }.GetNewClosure() }).results | Where-Object { $_.id -eq 'TS-002' })[0] }
+            $r = & $judge @(@{ facts = @{ count = 1; enabled = $false } })
+            $r.status | Should -Be 'notEvaluated' -Because 'with the row in use there is something to judge, and it could fail'
+            $r.reason | Should -Be $why
+            $r = & $judge @(@{ facts = @{ count = 1; enabled = $true }; notApplicable = $none })
+            $r.status | Should -Be 'notApplicable' -Because 'every state the row could be in leaves nothing to judge'
+            $r.reason | Should -Be 'No enabled subscription.'
+        }
+    }
+
+    It 'says which rows were not judged on a fail that stands, and an exception for the rows it judged does not accept it' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            $why = 'Policy p-9 is in a state TenantKeep does not know (newState), and the answer turns on it.'
+            $left = 'Not judged: policy p-9, in a state TenantKeep does not know (newState).'
+            $odd = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = $why; notJudged = $left; results = @(@{ facts = @{ count = 4; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $odd).results | Where-Object { $_.id -eq 'TS-001' })[0]
+            $r.status | Should -Be 'fail'
+            $r.reason | Should -Match ([regex]::Escape($left))
+            # The exception covers every row the provider listed, and not the row it could not judge.
+            $alpha = @([ordered]@{ check = 'TS-001'; object = 'alpha'; justification = 'ok'; owner = 'o'; approver = 'a'; expires = [datetime]'2099-01-01'; expired = $false })
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Exception $alpha -Evidence $Ev -FactProvider $odd).results | Where-Object { $_.id -eq 'TS-001' })[0]
+            $r.status | Should -Be 'fail' -Because 'the row that was not judged could be affected, and no exception names it'
+            $r.reason | Should -Match ([regex]::Escape($left))
+            # A provider that gives no sentence of its own still gets one.
+            $plain = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 4; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $plain).results | Where-Object { $_.id -eq 'TS-001' })[0]
+            $r.reason | Should -Match 'not judged'
+        }
+    }
+
     It 'counts statuses and records the catalog version' {
         InModuleScope TenantKeep.Posture {
             $script:Run.catalogVersion | Should -Be 'test.1'

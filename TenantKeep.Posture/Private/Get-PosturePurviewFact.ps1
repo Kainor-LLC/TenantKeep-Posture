@@ -394,7 +394,17 @@ function Get-PosturePurviewFact {
     # Insider risk (PV-007)
     $irm = & $load 'pv-04-insider-risk-policies'
     if ($null -eq $irm) { & $missing @('PV-007') 'pv-04-insider-risk-policies' }
-    else { $facts.insiderRiskPoliciesEnabled = $(if (Test-PostureRowValue @(& $rows $irm) 'Enabled') { @(& $rows $irm | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }).Count } else { $null }) }
+    else {
+        # On is true, off is false (ConvertTo-PostureBool); anything else is not known to be either. One policy known to
+        # be on is enough for PV-007; with none, a policy not known to be on or off leaves it with no answer.
+        $irmOnCount = @(& $rows $irm | Where-Object { (ConvertTo-PostureBool (Get-PostureValue $_ 'Enabled')) -eq $true }).Count
+        $irmUnknown = @(& $rows $irm | Where-Object { $null -eq (ConvertTo-PostureBool (Get-PostureValue $_ 'Enabled')) })
+        $irmSaid = Test-PostureRowValue @(& $rows $irm) 'Enabled'
+        $facts.insiderRiskPoliciesEnabled = $(if (-not $irmSaid) { $null } elseif ($irmOnCount -gt 0 -or $irmUnknown.Count -eq 0) { $irmOnCount } else { $null })
+        if ($irmSaid -and $irmOnCount -eq 0 -and $irmUnknown.Count -gt 0) {
+            $notEvaluated['PV-007'] = "No insider risk policy is known to be on: $(@($irmUnknown | Select-Object -First 5 | ForEach-Object { "$([string](Get-PostureValue $_ 'Name')) says Enabled is '$([string](Get-PostureValue $_ 'Enabled'))'" }) -join '; '), which is neither true nor false."
+        }
+    }
 
     # PV-025 (Zero Trust 35038): a policy that is on and opted in to Adaptive Protection (OptInDrpForDlp, as the test
     # names it; verify on a live tenant). There and empty is not opted in, as the test reads it; not there is not known.

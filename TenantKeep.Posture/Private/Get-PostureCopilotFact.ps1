@@ -89,10 +89,17 @@ function Get-PostureCopilotFact {
 
     # C4, C5, C9 from SharePoint
     $adminRead = 'It needs the SharePoint admin read: the TenantKeep SharePoint app for named admins (deploy/setup/Grant-PostureSharePointAccess.ps1), or the Windows collector, Get-SpoBaseline.ps1 (Export-PostureCollector -Kind SharePoint writes it with its instructions), brought in with Import-PostureEvidence.'
+    # The sharing levels SharePoint uses. Anyone links are ruled out by every level but ExternalUserAndGuestSharing;
+    # a level not on this list, or none, rules nothing out.
+    $sharingLevels = 'Disabled', 'ExistingExternalUserSharingOnly', 'ExternalUserSharingOnly', 'ExternalUserAndGuestSharing'
+    $unknownLevel = { param($cap) "SharePoint's sharing level is '$cap', a level TenantKeep does not know, so whether Anyone links can be made is not known." }
     if ($null -eq $spo) { foreach ($id in 'CP-004', 'CP-005', 'CP-009') { $notEvaluated[$id] = 'No SharePoint settings were collected: the Entra collector reads them through Graph (SharePointTenantSettings.Read.All); check errors.txt.' } }
     elseif ($spoRead.source -eq 'graph') {
         # Graph has the tenant sharing level, so Anyone links answer when the tenant rules them out; the rest does not.
-        if ([string](& $v $spo 'SharingCapability') -ne 'ExternalUserAndGuestSharing') { $facts.anonymousLinksControlled = $true }
+        $graphCap = Get-PostureText $spo 'SharingCapability'
+        if ($null -eq $graphCap) { $notEvaluated['CP-005'] = 'The SharePoint settings Graph returned did not say the sharing level.' }
+        elseif ($graphCap -notin $sharingLevels) { $notEvaluated['CP-005'] = & $unknownLevel $graphCap }
+        elseif ($graphCap -ne 'ExternalUserAndGuestSharing') { $facts.anonymousLinksControlled = $true }
         else { $notEvaluated['CP-005'] = "Graph's SharePoint settings do not include the Anyone link expiry. $adminRead" }
         $notEvaluated['CP-004'] = "Graph's SharePoint settings do not include the default sharing link. $adminRead"
         $notEvaluated['CP-009'] = "Graph does not report Restricted SharePoint Search. $adminRead"
@@ -102,7 +109,8 @@ function Get-PostureCopilotFact {
         $linkType = Get-PostureText $spo 'DefaultSharingLinkType'
         $facts.defaultLinkSpecificPeople = $(if ($null -eq $linkType) { $null } else { $linkType -eq 'Direct' })
         $cap = Get-PostureText $spo 'SharingCapability'; $days = Get-PostureNumber $spo 'RequireAnonymousLinksExpireInDays'
-        $facts.anonymousLinksControlled = $(if ($null -eq $cap) { $null } elseif ($cap -ne 'ExternalUserAndGuestSharing') { $true } elseif ($null -eq $days) { $null } else { $days -ge 1 -and $days -le [int]$t.anonymousLinkMaxDays })
+        if ($null -ne $cap -and $cap -notin $sharingLevels) { $notEvaluated['CP-005'] = & $unknownLevel $cap }
+        $facts.anonymousLinksControlled = $(if ($null -eq $cap -or $cap -notin $sharingLevels) { $null } elseif ($cap -ne 'ExternalUserAndGuestSharing') { $true } elseif ($null -eq $days) { $null } else { $days -ge 1 -and $days -le [int]$t.anonymousLinkMaxDays })
         $search = & $load 'spo-restricted-search'
         if ($null -eq $search) { $notEvaluated['CP-009'] = 'spo-restricted-search.json was not collected: run the SharePoint collector again, which now reads the restricted search mode.' }
         else {
