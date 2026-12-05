@@ -54,7 +54,7 @@ landed on main.
   The upkeep also checks every Graph read the module makes against Microsoft's published schema (msgraph-metadata,
   v1.0 and beta): a path or property the schema lacks, anything it marks deprecated, with the dates, and a beta read
   that is now in v1.0. The reads come from `upkeep/graph-inventory.json`, generated from the module's code by
-  `build.ps1 -Task GraphInventory` (150 reads today) and held to the code by a test; a call the parser cannot follow
+  `build.ps1 -Task GraphInventory` and held to the code by a test; a call the parser cannot follow
   must be listed with its reason in `upkeep/graph-inventory-rules.json`. Its first run finds three reads missing from
   the published beta schema: `networkAccess/deployments` (NET-023), `networkAccess/privateNetworks` (NET-022) and the
   `dynamicMembershipPriority` property of a group (all (verify) on a live tenant), and five beta reads of the Global
