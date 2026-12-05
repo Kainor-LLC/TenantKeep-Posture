@@ -101,6 +101,7 @@ function ConvertTo-PostureReportMarkdown {
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
         & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))); checks judged: $(& $esc $tr.coverageBefore.text) before, $(& $esc $tr.coverageAfter.text) now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
         & $line
+        if ($tr.Contains('tierNote') -and $tr.tierNote) { & $line (& $esc $tr.tierNote); & $line }
         if ($tr.catalogChanged) { & $line "The check catalog changed between these runs ($(& $esc $tr.catalogBefore) to $(& $esc $tr.catalogAfter)), so the two scores are not measured the same way. $(& $esc (@($tr.catalogNotes) -join ' '))"; & $line }
         if (@($tr.logicChanged).Count -gt 0) { & $line ('**Changed with the catalog, not in the tenant:** ' + (@($tr.logicChanged | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) ($(& $esc $_.before) to $(& $esc $_.after): $(& $esc $_.detail))" }) -join '; ')); & $line }
         if (@($tr.lostAnswer).Count -gt 0) { & $line ('**No answer in this run (neither a fix nor a failure):** ' + (@($tr.lostAnswer | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) (was $(& $esc $_.was))" }) -join '; ')); & $line }

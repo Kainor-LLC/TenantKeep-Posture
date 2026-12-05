@@ -558,7 +558,11 @@ that moved. Beside the scores it says how many checks were judged in each run, s
 lost their answers shows as fewer checks judged. Two things it keeps apart from those. A check that had an answer before and could not be judged this
 time is listed under "No answer in this run": it is neither a fix nor a failure. And when the module was updated
 between the two runs and the check catalog changed with it, the view says so, and lists the results that moved
-because a check changed under "Changed with the catalog", each with what changed. The Conditional Access snapshot in each folder also feeds Compare-PostureCaSnapshot for a policy-level
+because a check changed under "Changed with the catalog", each with what changed. Below the full tier, after a
+licence lapses or the tier drops, the earlier runs are scored over the domains the current tier assesses, in the
+trend, the score history and the outcome lines, so a score moves because the tenant did and not because fewer
+domains are counted; checks outside those domains are not listed as fixes, failures or lost answers, and the view
+says that the tier changed, or that the earlier score was recounted. The Conditional Access snapshot in each folder also feeds Compare-PostureCaSnapshot for a policy-level
 diff, and the scheduled cycle in deploy/schedules runs that nightly with a Teams or email alert.
 
 <div class="shots">

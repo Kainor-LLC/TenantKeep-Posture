@@ -153,7 +153,10 @@ function Get-PostureOutcomeResult {
         checks/outcomes.json judged against a run: each outcome's weighted pass rate over its evaluated checks, the
         failing ones, and the same score for each earlier run in -History (Get-PostureScoreHistory) for a sparkline.
         Every check named must be in the catalog. An outcome with nothing evaluated is left out. Each carries its
-        coverage (Get-PostureScoreCoverage), as every score does, over -Domain only when it is given.
+        coverage (Get-PostureScoreCoverage), as every score does, over -Domain only when it is given. With -Domain an
+        earlier run's score counts the checks of those domains only (the catalog's domain for each check): the
+        current run is already scoped by the licence (Limit-PostureResultsToEntitlement), so the two compare like
+        with like after the tier drops.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -161,7 +164,7 @@ function Get-PostureOutcomeResult {
         [Parameter(Mandatory)] [System.Collections.IDictionary] $Catalog,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Result,
         [object[]] $History = @(),
-        # The licensed domains when the tier is not full; the coverage counts their checks only (Get-PostureScoreCoverage).
+        # The licensed domains when the tier is not full; the coverage and the earlier runs count their checks only.
         [AllowNull()] [string[]] $Domain
     )
 
@@ -170,7 +173,7 @@ function Get-PostureOutcomeResult {
     $path = Join-Path ([string]$Catalog['path']) 'outcomes.json'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return @() }
     $doc = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 10
-    $known = @{}; foreach ($c in $Catalog.checks) { $known[[string]$c['id']] = $true }
+    $known = @{}; $domainOf = @{}; foreach ($c in $Catalog.checks) { $known[[string]$c['id']] = $true; $domainOf[[string]$c['id']] = [string]$c['domain'] }
     $weight = @{ Critical = 4; High = 3; Medium = 2; Low = 1 }
     $scoreOf = {
         param([string[]] $Ids, $Lookup)
@@ -184,7 +187,8 @@ function Get-PostureOutcomeResult {
         $ids = @($o['checks'] | ForEach-Object { [string]$_ })
         $score = & $scoreOf $ids $now
         if ($null -eq $score) { continue }
-        $trend = @(@($History | ForEach-Object { if ($_.Contains('results')) { & $scoreOf $ids $_.results } }) | Where-Object { $null -ne $_ }) + @($score)
+        $pastIds = $(if ($null -eq $Domain) { $ids } else { @($ids | Where-Object { $domainOf[$_] -in $Domain }) })
+        $trend = @(@($History | ForEach-Object { if ($_.Contains('results')) { & $scoreOf $pastIds $_.results } }) | Where-Object { $null -ne $_ }) + @($score)
         [ordered]@{
             id = [string]$o['id']; name = [string]$o['name']; what = [string]$o['what']; score = $score; trend = @($trend)
             coverage = (Get-PostureScoreCoverage -Result @($ids | Where-Object { $now.ContainsKey($_) } | ForEach-Object { [ordered]@{ id = $_; domain = $now[$_].domain; title = $now[$_].title; status = $now[$_].status; severity = $now[$_].severity } }) -Domain $Domain)

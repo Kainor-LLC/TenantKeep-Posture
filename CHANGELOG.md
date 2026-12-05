@@ -9,6 +9,13 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- After a licence lapses or the tier drops, earlier runs are scored over the domains the current tier assesses. A
+  run below the full tier counts only its licensed domains, and an earlier full-tier run counted every domain, so the
+  trend's score and domain deltas, the score history and the outcome lines moved because the scope changed. Below
+  the full tier they now count the same domains in both runs, the checks outside them are no longer listed as fixes,
+  failures or lost answers, and the Trend view in report.html and report.md says that the tier changed ("from Full to
+  unlicensed"), or, when the earlier run's record does not say its tier, that its score was recounted. The full tier is
+  unchanged. (2026-12-04)
 - Each release now carries a software bill of materials and a build provenance attestation. The SBOM
   (`TenantKeep.Posture-<version>.cdx.json`, CycloneDX 1.6, written by `build.ps1 -Task Sbom`) is attached beside the
   zip and names the module with the zip's SHA-256 and its licence, the required and optional modules with the tested

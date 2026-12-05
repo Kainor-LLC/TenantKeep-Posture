@@ -220,11 +220,13 @@ function Get-PostureScoreHistory {
     .SYNOPSIS
         The posture score of each earlier run of the same tenant in the same output folder, oldest first, up to
         -Last of them, scored from their checks.json with the report's weights (Critical 4, High 3, Medium 2, Low 1;
-        accepted risk counts as a pass). For the trend line; the current run is the caller's to add.
+        accepted risk counts as a pass). For the trend line; the current run is the caller's to add. With -Domain
+        (the licensed domains below the full tier) each value counts the checks of those domains only, as the
+        current run's score does, and a run with nothing judged in them is left out. Without it, every domain.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter(Mandatory)] [string] $Run, [int] $Last = 11)
+    param([Parameter(Mandatory)] [string] $Run, [int] $Last = 11, [AllowNull()] [string[]] $Domain)
 
     $ErrorActionPreference = 'Stop'
     $root = (Get-PostureRunLayout -Folder $Run).root
@@ -238,7 +240,7 @@ function Get-PostureScoreHistory {
         $doc = $(try { Get-Content -Raw -LiteralPath $r.checks | ConvertFrom-Json -AsHashtable -Depth 20 } catch { $null })
         if (-not $doc -or -not $doc.Contains('results')) { continue }
         $e = 0; $p = 0
-        foreach ($x in @($doc['results'] | Where-Object { $_ -and [string]$_['status'] -in 'pass', 'fail', 'acceptedRisk' })) { $w = $weight[[string]$x['severity']]; if (-not $w) { $w = 1 }; $p += $w; if ([string]$x['status'] -ne 'fail') { $e += $w } }
+        foreach ($x in @($doc['results'] | Where-Object { $_ -and [string]$_['status'] -in 'pass', 'fail', 'acceptedRisk' -and ($null -eq $Domain -or [string]$_['domain'] -in $Domain) })) { $w = $weight[[string]$x['severity']]; if (-not $w) { $w = 1 }; $p += $w; if ([string]$x['status'] -ne 'fail') { $e += $w } }
         # The results ride along (id, status, severity, domain) so outcome scores can be worked out per run too, and
         # the coverage below the full tier can count the licensed domains only.
         $slim = @{}; foreach ($x in @($doc['results'] | Where-Object { $_ })) { $slim[[string]$x['id']] = @{ status = [string]$x['status']; severity = [string]$x['severity']; domain = [string]$x['domain'] } }

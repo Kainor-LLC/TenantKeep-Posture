@@ -421,6 +421,7 @@ function ConvertTo-PostureReportHtml {
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
         & $w "<section class=`"view`" id=`"trend`"><h2>Trend since $(& $h (& $fmtDate $tr.previousCheckedUtc))</h2>"
         & $w "<p><strong>Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter)</strong> ($(& $signed $tr.scoreDelta)); checks judged: $(& $h $tr.coverageBefore.text) before, <span class=`"coverage`" data-coverage-for=`"trend`">$(& $h $tr.coverageAfter.text)</span> now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved.</p>$(& $partialOf $tr.coverageAfter 'trend')"
+        if ($tr.Contains('tierNote') -and $tr.tierNote) { & $w "<p class=`"hint`">$(& $h $tr.tierNote)</p>" }
         if ($tr.catalogChanged) { & $w "<p class=`"hint`">The check catalog changed between these runs ($(& $h $tr.catalogBefore) to $(& $h $tr.catalogAfter)), so the two scores are not measured the same way. $(& $h (@($tr.catalogNotes) -join ' '))</p>" }
         foreach ($pair in @(@('Started failing', $tr.newFailures), @('Resolved', $tr.resolved))) {
             if (@($pair[1]).Count -eq 0) { continue }

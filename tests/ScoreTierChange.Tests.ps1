@@ -1,0 +1,169 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# A licence that lapses, or a tier that drops, narrows the domains a run is scored over: below the full tier the
+# checks outside the licensed domains come back not evaluated (Limit-PostureResultsToEntitlement) and leave the score.
+# An earlier run scored on the full tier counted every domain. Decided 2026-12-04: below the full tier the earlier
+# runs are scored over the current licence's domains too, in the trend, the score history and the outcome
+# sparklines, so a score moves because the tenant did and not because the scope did. The trend says when the tier
+# changed, or that the earlier score was recounted when its record does not say its tier. The full tier is as before.
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+    $script:Made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'fernquill')
+    # The visible text of a page: comments, scripts and tags gone, entities decoded, white space as one space.
+    $script:Text = { param([string] $Html) [System.Net.WebUtility]::HtmlDecode(([regex]::Replace(([regex]::Replace(([regex]::Replace($Html, '(?s)<!--.*?-->', ' ')), '(?s)<(script|style)\b.*?</\1>', ' ')), '<[^>]+>', ' '))) -replace '\s+', ' ' }
+
+    # The same demo run on the full tier, for its results, and without a licence, which assesses Conditional Access only.
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+    $script:Full = (New-PostureReport -Evidence $script:Made.Evidence -Client $script:Made.Client -Format Markdown -OutputPath (Join-Path $TestDrive 'full') -PassThru 6>$null 3>$null).Report
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+
+    # An earlier record: the current results, with every check outside Conditional Access judged as given.
+    $script:Previous = {
+        param([string] $Name, [string] $OutsideStatus, [AllowNull()] [string] $Tier, [object[]] $From)
+        $results = @(foreach ($x in $From) {
+                $y = [ordered]@{}; foreach ($k in $x.Keys) { $y[$k] = $x[$k] }
+                if ([string]$y.domain -ne 'ca' -and $OutsideStatus) { $y.status = $OutsideStatus; $y.reason = $null; $y.affected = @(); $y.affectedCount = 0 }
+                $y
+            })
+        $doc = [ordered]@{ checkedUtc = '2026-11-01T00:00:00Z'; results = $results }
+        if ($Tier) { $doc.entitlement = [ordered]@{ licensed = ($Tier -ne 'none'); tier = $Tier } }
+        $path = Join-Path $TestDrive "$Name-checks.json"
+        ConvertTo-Json -InputObject $doc -Depth 30 | Set-Content -LiteralPath $path
+        $path
+    }
+    $script:Report = {
+        param([string] $Name, [string] $PreviousPath)
+        $out = Join-Path $TestDrive $Name
+        $r = New-PostureReport -Evidence $script:Made.Evidence -Client $script:Made.Client -Previous $PreviousPath -Format Html, Markdown -OutputPath $out -PassThru 6>$null 3>$null
+        [pscustomobject]@{ Model = $r.Report; Html = [System.IO.File]::ReadAllText((Join-Path $out 'report.html')); Md = [System.IO.File]::ReadAllText((Join-Path $out 'report.md')) }
+    }
+}
+
+AfterAll {
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+}
+
+Describe 'The trend after the tier drops' {
+    BeforeAll {
+        $script:SavedLicence = $env:TENANTKEEP_LICENSE
+        $env:TENANTKEEP_LICENSE = $null
+        $noHome = Join-Path $TestDrive 'no-licence-home'
+        New-Item -ItemType Directory -Path $noHome -Force | Out-Null
+        Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $noHome }.GetNewClosure()
+        Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { @() }
+    }
+
+    AfterAll { $env:TENANTKEEP_LICENSE = $script:SavedLicence }
+
+    It 'scores the earlier full-tier run over Conditional Access only, so identical Conditional Access results give no change' {
+        # Every check outside Conditional Access failed in the earlier run: on the full tier that pulled its score down.
+        $prev = & $script:Previous 'lapsed' 'fail' 'full' @($script:Full.results)
+        $r = & $script:Report 'lapsed' $prev
+        $tr = $r.Model.trend
+        $r.Model.licence.licensed | Should -BeFalse
+        $tr.scoreAfter | Should -Not -BeNullOrEmpty
+        $tr.scoreBefore | Should -Be $tr.scoreAfter -Because 'the Conditional Access results are the same in both runs'
+        $tr.scoreDelta | Should -Be 0
+        @($tr.domains | ForEach-Object { $_.key }) | Should -Be @('ca')
+        @($tr.domains)[0].delta | Should -Be 0
+        @($tr.newFailures) | Should -BeNullOrEmpty
+        @($tr.resolved) | Should -BeNullOrEmpty -Because 'a check the tier leaves out now is not a fix'
+        @($tr.lostAnswer) | Should -BeNullOrEmpty -Because 'nor an answer lost: the tier note says why it is not compared'
+        @($tr.affectedMoved) | Should -BeNullOrEmpty
+        $tr.tierNote | Should -Be 'The licence tier changed since the earlier run, from Full to unlicensed; both scores count only the domains the current tier assesses: Conditional Access.'
+        $tr.tierNote | Should -Not -Match ([string][char]0x2014)
+        (& $script:Text $r.Html) | Should -Match ([regex]::Escape($tr.tierNote))
+        $r.Md | Should -Match ([regex]::Escape($tr.tierNote))
+    }
+
+    It 'says the earlier score was recounted when the earlier record does not say its tier' {
+        $prev = & $script:Previous 'no-tier' 'fail' $null @($script:Full.results)
+        $tr = (& $script:Report 'no-tier' $prev).Model.trend
+        $tr.scoreDelta | Should -Be 0
+        $tr.tierNote | Should -Be 'The earlier score was recounted over the domains the current tier assesses (Conditional Access), because the earlier run judged checks outside them.'
+    }
+
+    It 'says nothing of the tier when it did not change and the earlier run judged nothing outside it' {
+        $prev = & $script:Previous 'same-tier' 'notEvaluated' 'none' @($script:Full.results)
+        $tr = (& $script:Report 'same-tier' $prev).Model.trend
+        $tr.scoreDelta | Should -Be 0
+        $tr.tierNote | Should -BeNullOrEmpty
+    }
+
+    It 'passes the licensed domains to the score history' {
+        $prev = & $script:Previous 'history' 'fail' 'full' @($script:Full.results)
+        $null = & $script:Report 'history' $prev
+        Should -Invoke Get-PostureScoreHistory -ModuleName TenantKeep.Posture -ParameterFilter { @($Domain) -contains 'ca' -and @($Domain).Count -eq 1 }
+    }
+}
+
+Describe 'The trend on the full tier' {
+    BeforeAll {
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+        Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { @() }
+    }
+    AfterAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+
+    It 'still scores the earlier run over every domain, and says nothing of the tier' {
+        $prev = & $script:Previous 'full-same' $null 'full' @($script:Full.results)
+        $same = & $script:Report 'full-same' $prev
+        $same.Model.trend.scoreDelta | Should -Be 0
+        $same.Model.trend.tierNote | Should -BeNullOrEmpty
+        $same.Md | Should -Not -Match 'licence tier changed|recounted'
+
+        $prev = & $script:Previous 'full-worse' 'fail' 'full' @($script:Full.results)
+        $worse = (& $script:Report 'full-worse' $prev).Model.trend
+        $worse.scoreBefore | Should -BeLessThan $worse.scoreAfter -Because 'on the full tier the failures outside Conditional Access count'
+        $worse.tierNote | Should -BeNullOrEmpty
+        Should -Invoke Get-PostureScoreHistory -ModuleName TenantKeep.Posture -ParameterFilter { $null -eq $Domain }
+    }
+}
+
+Describe 'The score history' {
+    It 'scores each earlier run over the given domains only, leaves out a run with nothing judged in them, and over every domain without them' {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-tier-history-$([guid]::NewGuid().ToString('n'))"
+        try {
+            InModuleScope TenantKeep.Posture -Parameters @{ Root = $root } {
+                param($Root)
+                $mk = {
+                    param([string] $Name, [string] $Started, [object[]] $Result)
+                    $l = New-PostureRunFolder -OutRoot $Root -Name $Name -Confirm:$false
+                    @{ tenantId = 't1'; startedUtc = $Started } | ConvertTo-Json | Set-Content (Join-Path $l.logs 'run.json')
+                    @{ results = @($Result) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $l.logs 'checks.json')
+                    $l
+                }
+                $null = & $mk 'a' '2026-09-01T00:00:00Z' @(@{ id = 'CA-001'; domain = 'ca'; status = 'pass'; severity = 'High' }, @{ id = 'ID-001'; domain = 'identity'; status = 'fail'; severity = 'High' })
+                $null = & $mk 'b' '2026-10-01T00:00:00Z' @(@{ id = 'ID-001'; domain = 'identity'; status = 'fail'; severity = 'High' })
+                $now = & $mk 'c' '2026-11-20T00:00:00Z' @(@{ id = 'CA-001'; domain = 'ca'; status = 'pass'; severity = 'High' })
+                $all = @(Get-PostureScoreHistory -Run $now.root)
+                @($all.value) | Should -Be @(50, 0) -Because 'without -Domain every domain counts, as before'
+                $all = @(Get-PostureScoreHistory -Run $now.root -Domain $null)
+                @($all.value) | Should -Be @(50, 0) -Because 'a null domain list is the full tier'
+                $ca = @(Get-PostureScoreHistory -Run $now.root -Domain 'ca')
+                @($ca.label) | Should -Be @('2026-09-01') -Because 'the October run judged nothing in Conditional Access'
+                @($ca.value) | Should -Be @(100)
+                $ca[0].results.get_Keys() | Should -Contain 'ID-001' -Because 'the results ride along whole; the coverage applies the domains itself'
+            }
+        }
+        finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+    }
+}
+
+Describe 'Outcome sparklines' {
+    It 'leaves an earlier run''s checks outside -Domain out of its outcome score' {
+        InModuleScope TenantKeep.Posture {
+            $cat = Import-PostureCheckCatalog
+            # EP-005 (endpoint) is outside the tier now and comes back not evaluated; CA-002 passes in both runs.
+            $res = @(@{ id = 'EP-005'; domain = 'endpoint'; status = 'notEvaluated'; severity = 'High'; title = 'AV' }, @{ id = 'CA-002'; domain = 'ca'; status = 'pass'; severity = 'Critical'; title = 'MFA' })
+            $hist = @(@{ label = '2026-10-01'; value = 40; results = @{ 'EP-005' = @{ status = 'fail'; severity = 'High'; domain = 'endpoint' }; 'CA-002' = @{ status = 'pass'; severity = 'Critical'; domain = 'ca' } } })
+            $whole = @(Get-PostureOutcomeResult -Catalog $cat -Result $res -History $hist) | Where-Object id -EQ 'OC-001'
+            @($whole.trend) | Should -Be @(57, 100) -Because 'without -Domain the earlier run counts every check, as before'
+            $scoped = @(Get-PostureOutcomeResult -Catalog $cat -Result $res -History $hist -Domain 'ca') | Where-Object id -EQ 'OC-001'
+            @($scoped.trend) | Should -Be @(100, 100)
+            $scoped.score | Should -Be $whole.score -Because 'the current run is already scoped by the licence'
+        }
+    }
+}
