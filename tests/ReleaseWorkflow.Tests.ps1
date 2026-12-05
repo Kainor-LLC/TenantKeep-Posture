@@ -3,8 +3,9 @@
 
 # The release workflow holds an OpenID Connect token and the path to the licence key, and it can publish to the
 # PowerShell Gallery. A tag name, and the name typed into a manual run, are text whoever can push a tag chooses. These
-# tests hold the three workflow files to what keeps that text out of the scripts, the token in the one job that
-# signs in, and the actions and modules at versions someone chose. The runners have no YAML module, so the files are
+# tests hold the workflow files to what keeps that text out of the scripts, the token in the jobs that need it (the
+# package job, which signs in to Azure and attests the build, and the Scorecard job, which proves where its published
+# results came from), and the actions and modules at versions someone chose. The runners have no YAML module, so the files are
 # read as lines in the layout every workflow here keeps, and the first test checks that the reading found the jobs
 # and steps there are. The steps that decide something (the tag's form, the length of the notes, the versions
 # installed) are run here as GitHub runs them, from the text of the workflow.
@@ -159,10 +160,11 @@ BeforeAll {
         finally { foreach ($key in $saved.get_Keys()) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) } }
     }
 
-    $script:Names = @('release.yml', 'ci.yml', 'upkeep.yml')
+    $script:Names = @('release.yml', 'ci.yml', 'upkeep.yml', 'scorecard.yml')
     $script:Release = Read-Workflow 'release.yml'
     $script:Ci = Read-Workflow 'ci.yml'
     $script:Upkeep = Read-Workflow 'upkeep.yml'
+    $script:Scorecard = Read-Workflow 'scorecard.yml'
     $script:Scripts = @($script:Names | ForEach-Object { Get-WorkflowScript -Name $_ })
     $script:Actions = @($script:Names | ForEach-Object { Get-WorkflowAction -Name $_ })
 }
@@ -172,16 +174,21 @@ Describe 'Reading the workflow files' {
         @($script:Release.Jobs.Keys) | Should -Be @('draft', 'package')
         @($script:Ci.Jobs.Keys) | Should -Be @('test', 'test-oldest-pwsh', 'property-contract', 'build')
         @($script:Upkeep.Jobs.Keys) | Should -Be @('upkeep')
+        @($script:Scorecard.Jobs.Keys) | Should -Be @('analysis')
+        # Every workflow file there is gets read here, so a new one cannot escape the rules below. -Force lists a file
+        # the file system marks hidden too: GitHub runs it all the same.
+        @(Get-ChildItem -LiteralPath $script:Folder -File -Force | ForEach-Object Name | Sort-Object) | Should -Be @($script:Names | Sort-Object)
 
         $draft = @($script:Release.Jobs['draft'].Steps.Name)
         foreach ($name in 'The tag is a release tag', 'Install build dependencies', 'Tag matches the manifest', 'Changelog has a section for this version, and the notes fit on a release', 'Analyze and test', 'Open the draft release, or refresh its notes and catalog') { $draft | Should -Contain $name }
         $package = @($script:Release.Jobs['package'].Steps.Name)
-        foreach ($name in "Use the release tooling from this workflow's commit", 'Install build dependencies', 'Azure sign-in through OpenID Connect', 'Sign every staged script, module and manifest', 'Verify, write the integrity manifest, package', 'Attach the package to the release', 'Publish to the PowerShell Gallery') { $package | Should -Contain $name }
+        foreach ($name in "Use the release tooling from this workflow's commit", 'Install build dependencies', 'Azure sign-in through OpenID Connect', 'Sign every staged script, module and manifest', 'Verify, write the integrity manifest, package', 'Write the software bill of materials', 'Attest the build provenance of the package and its bill of materials', 'Attach the package to the release', 'Publish to the PowerShell Gallery') { $package | Should -Contain $name }
         foreach ($job in 'test', 'test-oldest-pwsh', 'build') { @($script:Ci.Jobs[$job].Steps.Name) | Should -Contain 'Install build dependencies' }
         @($script:Upkeep.Jobs['upkeep'].Steps.Name) | Should -Contain 'File it as the upkeep issue'
+        foreach ($name in 'Run the analysis', 'Keep the results') { @($script:Scorecard.Jobs['analysis'].Steps.Name) | Should -Contain $name }
 
         # The line scan below reads every run: and uses: whatever its place; the step reading must have seen each.
-        foreach ($wf in $script:Release, $script:Ci, $script:Upkeep) {
+        foreach ($wf in $script:Release, $script:Ci, $script:Upkeep, $script:Scorecard) {
             $steps = @($wf.Jobs.Values | ForEach-Object { $_.Steps })
             @($steps | Where-Object Run).Count | Should -Be @($script:Scripts | Where-Object File -EQ $wf.Name).Count -Because "every script in $($wf.Name) belongs to a step that was read"
             @($steps | Where-Object Uses).Count | Should -Be @($script:Actions | Where-Object File -EQ $wf.Name).Count -Because "every action in $($wf.Name) belongs to a step that was read"
@@ -236,14 +243,148 @@ Describe 'The tag and the manual run''s input' {
 }
 
 Describe 'The OpenID Connect token' {
-    It 'is granted to the package job and nowhere else; the workflow itself only reads' {
+    It 'is granted to the release''s package job and the Scorecard job and nowhere else; each workflow itself only reads' {
         @($script:Release.Permissions.Keys) | Should -Be @('contents')
         $script:Release.Permissions['contents'] | Should -Be 'read'
-        # The draft job writes the draft release and its catalog files; the package job attaches the zip and signs in.
+        # The draft job writes the draft release and its catalog files; the package job attaches the zip, signs in to
+        # Azure and attests the zip's build provenance.
         ($script:Release.Jobs['draft'].Permissions | ConvertTo-Json -Compress) | Should -Be '{"contents":"write"}'
-        ($script:Release.Jobs['package'].Permissions | ConvertTo-Json -Compress) | Should -Be '{"contents":"write","id-token":"write"}'
-        $grants = @(foreach ($wf in $script:Release, $script:Ci, $script:Upkeep) { $wf.Lines | Where-Object { $_ -match '^\s*id-token:' } | ForEach-Object { "$($wf.Name): $($_.Trim())" } })
-        $grants | Should -Be @('release.yml: id-token: write') -Because 'the line under the package job is the only one'
+        ($script:Release.Jobs['package'].Permissions | ConvertTo-Json -Compress) | Should -Be '{"contents":"write","id-token":"write","attestations":"write"}'
+        # Scorecard reads, and proves to the Scorecard API which repository and workflow its published results are from.
+        ($script:Scorecard.Permissions | ConvertTo-Json -Compress) | Should -Be '{"contents":"read"}'
+        ($script:Scorecard.Jobs['analysis'].Permissions | ConvertTo-Json -Compress) | Should -Be '{"contents":"read","id-token":"write"}'
+        $grants = @(foreach ($wf in $script:Release, $script:Ci, $script:Upkeep, $script:Scorecard) { $wf.Lines | Where-Object { $_ -match '^\s*id-token:' } | ForEach-Object { "$($wf.Name): $($_.Trim())" } })
+        $grants | Should -Be @('release.yml: id-token: write', 'scorecard.yml: id-token: write') -Because 'the lines under the package job and the Scorecard job are the only ones'
+    }
+
+    It 'and every other write grant are the ones listed here, and every workflow sets its permissions at the top' {
+        # Least privilege across every workflow: a new write grant anywhere fails here until it is added on purpose.
+        # YAML has many spellings of one grant (a quoted key, a space before the colon, an anchor, a tag, a flow
+        # mapping, a value on the next line), so rather than list the bad ones, one form is allowed and anything else
+        # fails: after comments and blank lines are taken off, a line that mentions permissions is exactly
+        # 'permissions:' at the top or under a job, and each line of its block is 'name: read', 'name: write' or
+        # 'name: none'. Every workflow has one such block at the top, with at least one line in it: without it, or with
+        # it empty, the workflow gets the repository's default token permissions, which this file cannot see.
+        $bad = [System.Collections.Generic.List[string]]::new()
+        $writes = @(foreach ($wf in $script:Release, $script:Ci, $script:Upkeep, $script:Scorecard) {
+                $rows = @(for ($i = 0; $i -lt $wf.Lines.Count; $i++) {
+                        $text = $wf.Lines[$i] -replace '(^|\s)#.*$', ''
+                        if ($text.Trim()) { [pscustomobject]@{ Number = $i + 1; Text = $text.TrimEnd() } }
+                    })
+                if (@($rows | Where-Object { $_.Text -ceq 'permissions:' }).Count -ne 1) { $bad.Add("$($wf.Name): no single permissions: at the top") }
+                for ($r = 0; $r -lt $rows.Count; $r++) {
+                    # A double-quoted key with an escape in it could spell 'permissions' without the word appearing.
+                    if ($rows[$r].Text -match '^\s*(-\s+)?"[^"]*\\[^"]*"\s*:') { $bad.Add("$($wf.Name) line $($rows[$r].Number): a quoted key with an escape: $($rows[$r].Text.Trim())"); continue }
+                    if ($rows[$r].Text -notmatch 'permissions') { continue }
+                    if ($rows[$r].Text -cnotmatch '^( {4})?permissions:$') { $bad.Add("$($wf.Name) line $($rows[$r].Number): $($rows[$r].Text.Trim())"); continue }
+                    $indent = $rows[$r].Text.IndexOf('p')
+                    $held = 0
+                    for ($k = $r + 1; $k -lt $rows.Count; $k++) {
+                        $line = $rows[$k].Text
+                        if (($line.Length - $line.TrimStart(' ').Length) -le $indent) { break }
+                        $held++
+                        if ($line -cnotmatch '^ +[a-z-]+: (read|write|none)$') { $bad.Add("$($wf.Name) line $($rows[$k].Number): $($line.Trim())"); continue }
+                        if ($line.EndsWith(': write')) { "$($wf.Name): $($line.Trim())" }
+                    }
+                    if ($held -eq 0) { $bad.Add("$($wf.Name) line $($rows[$r].Number): permissions: with nothing under it") }
+                }
+            })
+        @($bad) | Should -BeNullOrEmpty -Because 'each workflow sets its permissions at the top, each written as name: read, write or none on a line of its own under permissions:'
+        $writes | Should -Be @(
+            'release.yml: contents: write'
+            'release.yml: contents: write'
+            'release.yml: id-token: write'
+            'release.yml: attestations: write'
+            'upkeep.yml: issues: write'
+            'scorecard.yml: id-token: write'
+        )
+    }
+}
+
+Describe 'The build provenance attestation' {
+    BeforeAll {
+        $script:Package = $script:Release.Jobs['package']
+        $script:PackageSteps = @($script:Package.Steps.Name)
+        $script:Attest = Get-WorkflowStep -Workflow $script:Release -Job 'package' -Name 'Attest the build provenance of the package and its bill of materials'
+    }
+
+    It 'runs GitHub''s attest-build-provenance action, in the package job only, behind the release environment''s approval' {
+        $script:Attest.Uses | Should -Match '^actions/attest-build-provenance@[0-9a-f]{40}$'
+        $all = @($script:Actions | Where-Object { $_.Action -like 'actions/attest-build-provenance@*' })
+        $all.Count | Should -Be 1 -Because 'the package job attests once, for the zip and the bill of materials together'
+        $all[0].File | Should -Be 'release.yml'
+        # The job's own lines: the environment a maintainer approves before any step of the job runs.
+        $jobStart = [array]::IndexOf($script:Release.Lines, '  package:')
+        $jobStart | Should -BeGreaterOrEqual 0
+        $own = @(for ($i = $jobStart + 1; $i -lt $script:Release.Lines.Count -and $script:Release.Lines[$i] -ne '    steps:'; $i++) { $script:Release.Lines[$i] })
+        $own | Should -Contain '    environment: release'
+    }
+
+    It 'covers the zip and the bill of materials, and nothing the job did not build' {
+        # A block value: the step reading keeps its first line (|), and the paths are the lines under it.
+        $script:Attest.With['subject-path'] | Should -Be '|'
+        @($script:Attest.With.Keys) | Should -Be @('subject-path') -Because 'nothing else changes what the action attests or where it sends it'
+        $at = @(for ($i = 0; $i -lt $script:Release.Lines.Count; $i++) { if ($script:Release.Lines[$i] -match '^\s+subject-path:\s*\|\s*$') { $i } })
+        $at.Count | Should -Be 1
+        $subjects = @(for ($i = $at[0] + 1; $i -lt $script:Release.Lines.Count -and $script:Release.Lines[$i] -match '^\s{12}\S'; $i++) { $script:Release.Lines[$i].Trim() })
+        $subjects | Should -Be @('out/TenantKeep.Posture-*.zip', 'out/TenantKeep.Posture-*.cdx.json')
+    }
+
+    It 'comes after the package and its bill of materials are written, and before they are attached or published' {
+        $attest = $script:PackageSteps.IndexOf($script:Attest.Name)
+        $attest | Should -BeGreaterThan $script:PackageSteps.IndexOf('Verify, write the integrity manifest, package')
+        $attest | Should -BeGreaterThan $script:PackageSteps.IndexOf('Write the software bill of materials')
+        $attest | Should -BeLessThan $script:PackageSteps.IndexOf('Attach the package to the release')
+        $attest | Should -BeLessThan $script:PackageSteps.IndexOf('Publish to the PowerShell Gallery')
+        $script:PackageSteps.IndexOf('Write the software bill of materials') | Should -BeGreaterThan $script:PackageSteps.IndexOf('Verify, write the integrity manifest, package')
+        [string](Get-WorkflowStep -Workflow $script:Release -Job 'package' -Name 'Write the software bill of materials').Run | Should -Be './build.ps1 -Task Sbom -SkipInstall'
+    }
+
+    It 'is attached with the zip: the bill of materials goes on the release beside it' {
+        $attach = [string](Get-WorkflowStep -Workflow $script:Release -Job 'package' -Name 'Attach the package to the release').Run
+        $attach | Should -Match "ChangeExtension\(\`$zip\.FullName, '\.cdx\.json'\)"
+        $attach | Should -Match 'gh release upload \$env:TAG \$zip\.FullName "\$\(\$zip\.FullName\)\.sha256" \$sbom --clobber'
+    }
+
+    It 'describes the workflow that is running: the release tooling step brings this file with build.ps1' {
+        $tooling = [string](Get-WorkflowStep -Workflow $script:Release -Job 'package' -Name "Use the release tooling from this workflow's commit").Run
+        $tooling | Should -Match 'Copy-Item -LiteralPath \./tooling/build\.ps1 -Destination \./build\.ps1 -Force'
+        $tooling | Should -Match 'Copy-Item -LiteralPath \./tooling/\.github/workflows/release\.yml -Destination \./\.github/workflows/release\.yml -Force'
+        $tooling.IndexOf('release.yml') | Should -BeLessThan $tooling.IndexOf('Remove-Item') -Because 'the copy is taken before the tooling folder is removed'
+    }
+}
+
+Describe 'The Scorecard workflow' {
+    BeforeAll {
+        $script:ScorecardLines = $script:Scorecard.Lines
+        $script:Analysis = $script:Scorecard.Jobs['analysis']
+    }
+
+    It 'runs each week and on every push to main, never on a pull request or by hand' {
+        $text = $script:ScorecardLines -join "`n"
+        $text | Should -Match "(?m)^  schedule:\n(?:\s+#.*\n)*    - cron: '[0-9]+ [0-9]+ \* \* [0-6]'$"
+        $text | Should -Match '(?m)^  push:\n    branches: \[main\]$'
+        $text | Should -Not -Match '(?m)^  pull_request(_target)?:'
+        # Weekly and on push to main is the design; Scorecard's README calls the manual trigger experimental (verify).
+        $text | Should -Not -Match '(?m)^  workflow_dispatch:'
+    }
+
+    It 'keeps to what publishing requires: no script, no environment or defaults at the top, only the three actions' {
+        @($script:Scripts | Where-Object File -EQ 'scorecard.yml') | Should -BeNullOrEmpty -Because 'the job that holds the OpenID Connect token runs no script of its own'
+        $script:Scorecard.Env.Count | Should -Be 0
+        $script:ScorecardLines | Should -Not -Match '^(env|defaults):'
+        @($script:Analysis.Steps | ForEach-Object { ($_.Uses -split '@')[0] }) | Should -Be @('actions/checkout', 'ossf/scorecard-action', 'actions/upload-artifact')
+        $script:Analysis.Steps[0].With['persist-credentials'] | Should -Be 'false'
+    }
+
+    It 'publishes its results, as JSON, and keeps them as an artifact; it uploads nothing to code scanning' {
+        $run = Get-WorkflowStep -Workflow $script:Scorecard -Job 'analysis' -Name 'Run the analysis'
+        $run.Uses | Should -Match '^ossf/scorecard-action@[0-9a-f]{40}$'
+        $run.With['publish_results'] | Should -Be 'true'
+        $run.With['results_format'] | Should -Be 'json'
+        $keep = Get-WorkflowStep -Workflow $script:Scorecard -Job 'analysis' -Name 'Keep the results'
+        $keep.With['path'] | Should -Be $run.With['results_file']
+        $script:ScorecardLines | Should -Not -Match 'upload-sarif|security-events'
     }
 }
 

@@ -1,0 +1,51 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+name: Scorecard
+
+# OpenSSF Scorecard: an outside measure of this repository's supply-chain practice (pinned actions, token
+# permissions, branch protection, signed releases, dangerous workflow patterns and more), each week and on every push
+# to main. The results are published to the OpenSSF Scorecard API, where anyone can read them and the badge comes
+# from: the repository is public, and publishing is what makes the result checkable by someone other than us. They
+# are also kept as a workflow artifact. They are not uploaded to code scanning: the repository uploads no SARIF
+# anywhere else and has code scanning turned off, so there is no list for them to join.
+#
+# Publishing has rules the action enforces, and this file keeps them: the job runs only the checkout, the analysis
+# and the artifact upload, no script of its own, and no environment or defaults at the top. The job alone gets the
+# OpenID Connect token, which the action uses to prove to the API which repository and workflow sent the results;
+# nothing else in this file can use it. tests/ReleaseWorkflow.Tests.ps1 holds the file to all of that and to the
+# pinning every workflow here keeps.
+on:
+  schedule:
+    # Mondays 06:30 UTC, between CI's fresh-install run and the upkeep report.
+    - cron: '30 6 * * 1'
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    # Reads the repository; the token proves the results' origin to the Scorecard API when they are published.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.json
+          results_format: json
+          publish_results: true
+
+      - name: Keep the results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scorecard-results
+          path: results.json
+          retention-days: 30

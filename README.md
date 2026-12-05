@@ -55,7 +55,8 @@ identity in the customer's own subscription ([docs/scheduling.md](docs/schedulin
 [docs/footprint.md](docs/footprint.md)). Three things reach outside it, each when you act, and the footprint names
 them: the confirmation page an app approval lands on, the trial link, and the public DNS lookups of the mail checks.
 How the parts fit: [docs/architecture.md](docs/architecture.md). For a security team deciding whether
-to allow it: [docs/security-review.md](docs/security-review.md).
+to allow it: [docs/security-review.md](docs/security-review.md). Dependencies, the bill of materials each release
+carries, build provenance and how to verify a release: [docs/supply-chain.md](docs/supply-chain.md).
 
 ## Develop
 

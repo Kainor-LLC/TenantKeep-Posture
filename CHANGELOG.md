@@ -9,6 +9,16 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Each release now carries a software bill of materials and a build provenance attestation. The SBOM
+  (`TenantKeep.Posture-<version>.cdx.json`, CycloneDX 1.6, written by `build.ps1 -Task Sbom`) is attached beside the
+  zip and names the module with the zip's SHA-256 and its licence, the required and optional modules with the tested
+  versions and the ranges accepted, the build modules at the versions the workflows pin, and the actions the release
+  workflow runs at their commits. GitHub's build provenance attestation covers the zip and the SBOM, so
+  `gh attestation verify <file> --repo Kainor-LLC/TenantKeep-Posture` says which workflow run built them. OpenSSF
+  Scorecard now rates the repository each week and on every push to main, with its results published. The new
+  `docs/supply-chain.md` lists every dependency and action with its pin, how updates are watched, how a release is
+  built, signed, attested and approved, how to verify one, and the known limits; tests hold its tables to the real
+  lists. (2026-12-04)
 - Every score now shows its coverage beside it: the overall score and each domain's scorecard, in report.html,
   report.md, the AI brief, findings.json and the scheduled run's summary, as "455 of 566 checks judged (80%)". The
   score is a weighted pass rate over the checks judged, so losing evidence could raise it with nothing beside it to

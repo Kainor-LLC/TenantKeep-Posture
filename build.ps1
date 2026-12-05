@@ -4,7 +4,8 @@
 .SYNOPSIS
   Build script for TenantKeep.Posture.
 .DESCRIPTION
-  Tasks: Analyze, Test, Build, Sign, Verify, Integrity, Package, Catalog (the public catalog page for the website), Publish (the
+  Tasks: Analyze, Test, Build, Sign, Verify, Integrity, Package, Sbom (the CycloneDX software bill of materials of the zip Package
+  wrote, written beside it as <zip name>.cdx.json; docs/supply-chain.md), Catalog (the public catalog page for the website), Publish (the
   PowerShell Gallery), LicensingData (licensing/bundles.json from licensing/bundle-list.json and Microsoft's service plan CSV), AttackData
   (checks/attack.json, the MITRE ATT&CK techniques the checks name, checked against MITRE's release), ScubaData
   (checks/references/cisa-scuba.json, every policy of CISA's SCuBA baselines from a ScubaGear release), SecureScoreData
@@ -46,7 +47,7 @@
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Build script output is for the console, not the pipeline.')]
 param(
-    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy')]
+    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy')]
     [string[]] $Task = @('Analyze', 'Test'),
 
     [string] $CertificateThumbprint = $env:TENANTKEEP_SIGNING_THUMBPRINT,
@@ -946,18 +947,212 @@ function Invoke-Package {
     $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash
     # Lower case and a bare newline, so shasum -c and sha256sum -c read it on every platform (a Windows runner wrote CRLF, 2026-10-27).
     [System.IO.File]::WriteAllText("$zip.sha256", "$($hash.ToLowerInvariant())  $(Split-Path $zip -Leaf)`n", [System.Text.UTF8Encoding]::new($false))
+    $script:PackagedZip = $zip
     Write-Host "Packaged $zip`nSHA256 $hash"
+}
+
+function Get-ReleaseWorkflowPin {
+    <#
+      What a workflow file pins: BUILD_DEPENDENCIES ("Name@1.2.3 Name@4.5.6", the modules installed at those versions and no
+      other) and every action, "uses: owner/repo@<commit> # v1.2.3", each action once in the order first used. An action not
+      pinned that way stops it: the bill of materials names nothing it cannot name exactly (tests/ReleaseWorkflow.Tests.ps1
+      holds the workflows to the same rule).
+    #>
+    param([Parameter(Mandatory)] [string] $Path)
+    $dependencies = [ordered]@{}
+    $actions = [ordered]@{}
+    $listed = 0
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        if ($line -match '^\s*BUILD_DEPENDENCIES:\s*(?<list>.+?)\s*$') {
+            $listed++
+            foreach ($entry in -split $Matches['list']) {
+                $module, $exact = $entry -split '@', 2
+                if ($exact -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') { throw "BUILD_DEPENDENCIES in $(Split-Path -Leaf $Path) gives $module no exact version: '$entry'." }
+                $dependencies[$module] = $exact
+            }
+            continue
+        }
+        if ($line -notmatch '^\s*(?:-\s+)?uses:\s*(?<value>.*?)\s*$') { continue }
+        $value = $Matches['value']
+        if ($value -notmatch '^(?<name>[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+)@(?<commit>[0-9a-f]{40})\s+#\s*(?<version>v[0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw "$(Split-Path -Leaf $Path) runs '$value', which is not pinned to a full commit with its version in a comment."
+        }
+        $key = "$($Matches['name'])@$($Matches['commit'])"
+        if (-not $actions.Contains($key)) { $actions[$key] = [pscustomobject]@{ Name = $Matches['name']; Commit = $Matches['commit']; Version = $Matches['version'] } }
+    }
+    if ($listed -ne 1) { throw "$(Split-Path -Leaf $Path) names BUILD_DEPENDENCIES $listed times; the bill of materials needs it once." }
+    [pscustomobject]@{ BuildDependencies = $dependencies; Actions = @($actions.Values) }
+}
+
+function Get-SbomDocument {
+    <#
+      The CycloneDX 1.6 bill of materials of a release zip, as an ordered table for ConvertTo-Json. It names the module as the
+      zip (its file name and SHA-256, never a path), the modules the manifest requires (scope required), the other service
+      modules the collectors use (scope optional, with the range Install-PostureRequirement installs), the build modules at the
+      versions the workflows pin, and the actions the release workflow runs at their commits. The build modules and the
+      actions are scope excluded: they make the release and are not in it. Each component says which of the four it is in
+      the property tenantkeep:dependency. The serial number is worked out from the zip's hash, so the same zip gets the same
+      one.
+    #>
+    param(
+        [Parameter(Mandatory)] [string] $ZipPath,
+        [Parameter(Mandatory)] [hashtable] $Manifest,
+        [Parameter(Mandatory)] [object[]] $ModuleRequirement,
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $BuildDependency,
+        [Parameter(Mandatory)] [object[]] $Action,
+        [datetime] $Timestamp = [datetime]::UtcNow
+    )
+    $pre = [string]$Manifest.PrivateData.PSData.Prerelease
+    $full = "$($Manifest.ModuleVersion)$(if ($pre) { "-$pre" })"
+    $hash = (Get-FileHash -LiteralPath $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $supplier = [string]$Manifest.CompanyName
+    $gallery = 'https://www.powershellgallery.com/api/v2'
+    # A version 4 UUID shape from the first 16 bytes of the zip's hash.
+    $bytes = [Convert]::FromHexString($hash.Substring(0, 32))
+    $bytes[6] = ($bytes[6] -band 0x0f) -bor 0x40
+    $bytes[8] = ($bytes[8] -band 0x3f) -bor 0x80
+    $hex = [Convert]::ToHexString($bytes).ToLowerInvariant()
+    $serial = "urn:uuid:$($hex.Substring(0, 8))-$($hex.Substring(8, 4))-$($hex.Substring(12, 4))-$($hex.Substring(16, 4))-$($hex.Substring(20, 12))"
+
+    function Get-SbomPropertyEntry([string] $Name, [string] $Value) { [ordered]@{ name = $Name; value = $Value } }
+    function Get-SbomModuleEntry([string] $Name, [string] $Version, [string] $Scope, [string] $Kind, [string] $Range, [string] $Note) {
+        $component = [ordered]@{
+            type       = 'library'
+            'bom-ref'  = "${Kind}:$Name"
+            name       = $Name
+            version    = $Version
+            scope      = $Scope
+            purl       = "pkg:nuget/$Name@${Version}?repository_url=$([uri]::EscapeDataString($gallery))"
+            properties = @((Get-SbomPropertyEntry 'tenantkeep:dependency' $Kind), (Get-SbomPropertyEntry 'tenantkeep:versionRange' $Range))
+        }
+        if ($Note) { $component['description'] = $Note }
+        $component
+    }
+
+    $required = [ordered]@{}
+    foreach ($r in @($Manifest.RequiredModules)) {
+        if ($r -is [string]) { throw "RequiredModules names $r without a version; the bill of materials needs the range it accepts." }
+        $required[[string]$r.ModuleName] = [string]$r.ModuleVersion
+    }
+    $components = [System.Collections.Generic.List[object]]::new()
+    foreach ($name in $required.get_Keys()) {
+        $row = @($ModuleRequirement | Where-Object { $_.name -eq $name })
+        if ($row.Count -ne 1) { throw "$name is required by the manifest but has no row in Get-PostureModuleRequirement, so its tested version is unknown." }
+        $components.Add((Get-SbomModuleEntry -Name $name -Version $row[0].tested -Scope 'required' -Kind 'runtime' -Range "[$($required[$name]),)" -Note 'Required by the module manifest. The version is the one the collectors were tested with; the range is what the manifest accepts.'))
+    }
+    foreach ($row in $ModuleRequirement) {
+        if ($required.Contains($row.name)) { continue }
+        $tested = [version]$row.tested
+        $components.Add((Get-SbomModuleEntry -Name $row.name -Version $row.tested -Scope 'optional' -Kind 'runtime-optional' -Range "[$tested, $($tested.Major + 1).0.0)" -Note "Used by the $($row.collectors -join ', ') collector$(if (@($row.collectors).Count -gt 1) { 's' }) when installed. The version is the one they were tested with; the range is what Install-PostureRequirement installs."))
+    }
+    foreach ($name in $BuildDependency.get_Keys()) {
+        $components.Add((Get-SbomModuleEntry -Name $name -Version $BuildDependency[$name] -Scope 'excluded' -Kind 'build' -Range "[$($BuildDependency[$name])]" -Note 'Installed by the CI and release workflows at exactly this version to analyze, test, build or publish. Not in the release.'))
+    }
+    foreach ($a in $Action) {
+        $parts = $a.Name -split '/'
+        $repository = "$($parts[0])/$($parts[1])"
+        $purl = "pkg:github/$repository@$($a.Commit)$(if ($parts.Count -gt 2) { '#' + (($parts | Select-Object -Skip 2) -join '/') })"
+        $components.Add([ordered]@{
+                type               = 'application'
+                'bom-ref'          = "ci-action:$($a.Name)@$($a.Commit)"
+                name               = $a.Name
+                version            = $a.Version
+                scope              = 'excluded'
+                description        = 'A GitHub Action the release workflow runs, pinned to this commit. Not in the release.'
+                purl               = $purl
+                externalReferences = @([ordered]@{ type = 'vcs'; url = "https://github.com/$repository" })
+                properties         = @((Get-SbomPropertyEntry 'tenantkeep:dependency' 'ci-action'), (Get-SbomPropertyEntry 'tenantkeep:commit' $a.Commit))
+            })
+    }
+
+    # The main component's hash is the release zip's, so its package URL names the GitHub release that zip is attached
+    # to (tag v<version>). The Gallery package is a different file; it stays as a distribution reference below. The
+    # package URL spec's github type is case-insensitive, and its canonical form has the owner and repository in
+    # lowercase; the version stays as the tag writes it. A trailing slash or .git on the address is dropped.
+    $project = [string]$Manifest.PrivateData.PSData.ProjectUri
+    if ($project -notmatch '^https://github\.com/(?<repo>[^/]+/[^/]+?)(\.git)?/?$') { throw "The manifest's ProjectUri ('$project') is not a GitHub repository address, and the SBOM names the release by it." }
+    $moduleRef = "pkg:github/$($Matches['repo'].ToLowerInvariant())@v$full"
+    $references = @(
+        $(if ($Manifest.PrivateData.PSData.ProjectUri) { [ordered]@{ type = 'vcs'; url = [string]$Manifest.PrivateData.PSData.ProjectUri } })
+        $(if ($Manifest.PrivateData.PSData.LicenseUri) { [ordered]@{ type = 'license'; url = [string]$Manifest.PrivateData.PSData.LicenseUri } })
+        [ordered]@{ type = 'distribution'; url = 'https://www.powershellgallery.com/packages/TenantKeep.Posture' }
+    )
+    [ordered]@{
+        '$schema'    = 'http://cyclonedx.org/schema/bom-1.6.schema.json'
+        bomFormat    = 'CycloneDX'
+        specVersion  = '1.6'
+        serialNumber = $serial
+        version      = 1
+        metadata     = [ordered]@{
+            timestamp  = $Timestamp.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+            lifecycles = @([ordered]@{ phase = 'build' })
+            tools      = [ordered]@{ components = @([ordered]@{ type = 'application'; name = 'build.ps1 -Task Sbom'; version = $full; supplier = [ordered]@{ name = $supplier } }) }
+            supplier   = [ordered]@{ name = $supplier; url = @('https://tenantkeep.com') }
+            component  = [ordered]@{
+                type               = 'library'
+                'bom-ref'          = $moduleRef
+                supplier           = [ordered]@{ name = $supplier; url = @('https://tenantkeep.com') }
+                publisher          = $supplier
+                name               = 'TenantKeep.Posture'
+                version            = $full
+                description        = [string]$Manifest.Description
+                hashes             = @([ordered]@{ alg = 'SHA-256'; content = $hash })
+                # PolyForm Shield is not on the SPDX licence list, so it is named, with its address, rather than given an SPDX id.
+                licenses           = @([ordered]@{ license = [ordered]@{ name = 'PolyForm-Shield-1.0.0'; url = 'https://polyformproject.org/licenses/shield/1.0.0' } })
+                purl               = $moduleRef
+                externalReferences = $references
+                properties         = @(Get-SbomPropertyEntry 'tenantkeep:package' (Split-Path -Leaf $ZipPath))
+            }
+        }
+        components   = @($components)
+        dependencies = @([ordered]@{ ref = $moduleRef; dependsOn = @($components | Where-Object { $_.scope -ne 'excluded' } | ForEach-Object { $_['bom-ref'] }) })
+    }
+}
+
+function Invoke-Sbom {
+    <#
+      Writes <zip name>.cdx.json beside the zip Package wrote, from the staged manifest, the module's own table of service
+      modules (Get-PostureModuleRequirement, read from the stage without importing the module) and what
+      .github/workflows/release.yml pins. The release workflow attaches it to the release and attests it with the zip.
+    #>
+    Write-Task 'Sbom'
+    $version = Get-ModuleVersion
+    $stage = Join-Path $OutRoot $ModuleName $version
+    $manifestPath = Join-Path $stage "$ModuleName.psd1"
+    if (-not (Test-Path -LiteralPath $manifestPath)) { throw "No staged module at $stage; run Build and Package first." }
+    $data = Import-PowerShellDataFile -Path $manifestPath
+    $data['ModuleName'] = $ModuleName
+    $pre = [string]$data.PrivateData.PSData.Prerelease
+    $zip = $script:PackagedZip
+    if (-not $zip) {
+        $zips = @('', '-unsigned' | ForEach-Object { Join-Path $OutRoot "$ModuleName-$version$(if ($pre) { "-$pre" })$_.zip" } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+        if ($zips.Count -eq 0) { throw "No package of $ModuleName $version in $OutRoot; run Package first." }
+        if ($zips.Count -gt 1) { throw "Both a signed and an unsigned package of $ModuleName $version are in $OutRoot, so which one ships is unclear. Run Clean, then package again with Sbom in the same run." }
+        $zip = $zips[0]
+    }
+    $source = Join-Path $stage 'Private' 'Get-PostureModuleRequirement.ps1'
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($source, [ref]$null, [ref]$null)
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-PostureModuleRequirement' }, $true)
+    if (-not $fn) { throw "The staged module has no Get-PostureModuleRequirement in $source." }
+    . ([scriptblock]::Create($fn.Extent.Text))
+    $pins = Get-ReleaseWorkflowPin -Path (Join-Path $Root '.github' 'workflows' 'release.yml')
+    $bom = Get-SbomDocument -ZipPath $zip -Manifest $data -ModuleRequirement @(Get-PostureModuleRequirement) -BuildDependency $pins.BuildDependencies -Action $pins.Actions
+    $path = [System.IO.Path]::ChangeExtension($zip, '.cdx.json')
+    $json = ($bom | ConvertTo-Json -Depth 20) -replace "`r`n", "`n"
+    [System.IO.File]::WriteAllText($path, "$json`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Bill of materials: $path ($(@($bom.components).Count) components)"
 }
 
 # Package implies Build and Sign. Sign implies Build. The cert check runs first so a missing cert fails fast.
 $script:Verified = $false
+$script:PackagedZip = $null
 $tasks = [System.Collections.Generic.List[string]]::new($Task)
 if ($tasks -contains 'Package' -and $tasks -notcontains 'Sign' -and $tasks -notcontains 'Verify' -and -not $Unsigned) { $tasks.Add('Sign') }
 if ($tasks -contains 'Sign'    -and $tasks -notcontains 'Build') { $tasks.Add('Build') }
 if ($tasks -contains 'Sign') { $null = Get-SigningCertificate }
 
 $stage = $null
-foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Catalog', 'Publish')) {
+foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Catalog', 'Publish')) {
     if ($tasks -notcontains $t) { continue }
     switch ($t) {
         'Clean' { Invoke-Clean }
@@ -968,6 +1163,7 @@ foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 
         'Verify' { Invoke-Verify -Stage $stage }
         'Integrity' { Invoke-Integrity -Stage $stage }
         'Package' { Invoke-Package -Stage $stage }
+        'Sbom' { Invoke-Sbom }
         'Catalog' { Invoke-Catalog }
         'LicensingData' { Invoke-LicensingData }
         'AttackData' { Invoke-AttackData }

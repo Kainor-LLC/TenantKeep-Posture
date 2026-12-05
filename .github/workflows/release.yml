@@ -14,6 +14,10 @@
 # only through an environment variable, after the first step has checked it is a release tag, and never as ${{ }}
 # inside a run block, which is pasted into the script's text before the shell starts. Every action is pinned to a
 # commit (Dependabot proposes the updates), and the OpenID Connect token goes to the package job alone.
+#
+# The package job also writes the release's software bill of materials (build.ps1 -Task Sbom, CycloneDX, beside the
+# zip) and has GitHub attest the build provenance of both, so anyone can check with gh attestation verify that a zip
+# was built by this workflow from this repository. docs/supply-chain.md says how.
 # tests/ReleaseWorkflow.Tests.ps1 holds the file to all of that.
 name: Release
 
@@ -115,6 +119,7 @@ jobs:
           $body = @($lines[($start + 1)..($end - 1)]) -join "`n"
           $signed = $env:RELEASE_SIGNING -eq 'on'
           $body += "`n`n" + $(if ($signed) { 'The attached package is Authenticode-signed through Azure Artifact Signing and carries a signed integrity manifest. Check its SHA-256 against the .sha256 file.' } else { 'The attached package carries a signed integrity manifest (every report says whether the build is a release) but no Authenticode signature yet; the zip name says unsigned. Check its SHA-256 against the .sha256 file.' }) + "`n"
+          $body += "`nThe .cdx.json file is the package's software bill of materials (CycloneDX). Both carry a build provenance attestation: ``gh attestation verify <file> --repo $env:GITHUB_REPOSITORY`` says which workflow run built them. See docs/supply-chain.md.`n"
           Set-Content -Path ./out-notes.md -Value $body
           # GitHub refuses a release body over 125,000 characters (verify how GitHub counts them; this counts UTF-16
           # code units, never fewer than the characters). Said here, before the suite runs and the draft is made.
@@ -153,10 +158,12 @@ jobs:
     needs: draft
     runs-on: ${{ vars.RELEASE_SIGNING == 'on' && 'windows-latest' || 'ubuntu-latest' }}
     environment: release
-    # Attaches the package to the draft, and signs in to Azure through OpenID Connect: the one job given the token.
+    # Attaches the package to the draft, signs in to Azure through OpenID Connect (the one job given the token), and
+    # attests the package's build provenance, which needs that token and the attestations grant.
     permissions:
       contents: write
       id-token: write
+      attestations: write
     env:
       TAG: ${{ needs.draft.outputs.tag }}
     steps:
@@ -165,7 +172,8 @@ jobs:
           ref: ${{ env.TAG }}
 
       # The tag decides what ships; this workflow's commit decides how it is built. A tag cut before a build.ps1 change
-      # (v0.1.0-alpha predates -Unsigned) is still packaged by the current tooling.
+      # (v0.1.0-alpha predates -Unsigned) is still packaged by the current tooling. This file comes along too, so the
+      # bill of materials names the build modules and actions of the workflow that is running, not the tag's copy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tooling
@@ -173,6 +181,7 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item -LiteralPath ./tooling/build.ps1 -Destination ./build.ps1 -Force
+          Copy-Item -LiteralPath ./tooling/.github/workflows/release.yml -Destination ./.github/workflows/release.yml -Force
           Remove-Item -LiteralPath ./tooling -Recurse -Force
           Write-Host "Building $env:TAG with build.ps1 from $env:GITHUB_SHA"
 
@@ -237,6 +246,19 @@ jobs:
           if ($env:RELEASE_SIGNING -eq 'on') { ./build.ps1 -Task Verify, Integrity, Package -SkipInstall -VaultName $env:LICENCE_VAULT -KeyName $env:LICENCE_KEY }
           else { ./build.ps1 -Task Integrity, Package -Unsigned -SkipInstall -VaultName $env:LICENCE_VAULT -KeyName $env:LICENCE_KEY }
 
+      - name: Write the software bill of materials
+        shell: pwsh
+        run: ./build.ps1 -Task Sbom -SkipInstall
+
+      # Signs a statement of which workflow, commit and run built the zip and the bill of materials with a short-lived
+      # certificate GitHub issues for this job, and stores it with the repository's attestations.
+      - name: Attest the build provenance of the package and its bill of materials
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/TenantKeep.Posture-*.zip
+            out/TenantKeep.Posture-*.cdx.json
+
       - name: Attach the package to the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -244,8 +266,10 @@ jobs:
         shell: pwsh
         run: |
           $zip = @(Get-ChildItem ./out -Filter "TenantKeep.Posture-$($env:MODULE_VERSION)*.zip" | Where-Object Name -notlike '*.sha256')[0]
-          gh release upload $env:TAG $zip.FullName "$($zip.FullName).sha256" --clobber
-          Write-Host "Attached $($zip.Name) and its SHA-256 to $env:TAG."
+          $sbom = [System.IO.Path]::ChangeExtension($zip.FullName, '.cdx.json')
+          if (-not (Test-Path -LiteralPath $sbom)) { throw "No bill of materials beside $($zip.Name)." }
+          gh release upload $env:TAG $zip.FullName "$($zip.FullName).sha256" $sbom --clobber
+          Write-Host "Attached $($zip.Name), its SHA-256 and its bill of materials to $env:TAG."
 
       - name: Publish to the PowerShell Gallery
         if: ${{ vars.GALLERY_PUBLISH == 'on' }}
