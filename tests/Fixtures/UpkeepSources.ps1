@@ -2,7 +2,8 @@
 # Two of the weekly upkeep's checks, kept apart from build.ps1 so that the tests can drive them with made-up inputs:
 #
 #   - Test-PermissionScope: every delegated permission the sign-in manifests (app.json, app-services.json,
-#     app-sharepoint.json) ask for, against Microsoft's Graph permissions reference
+#     app-sharepoint.json) ask for, and every application permission requirements.json says a step is read with
+#     (the scheduled run's identity), against Microsoft's Graph permissions reference
 #     (microsoft-graph-docs-contrib/concepts/permissions-reference.md). The other APIs publish no such list.
 #   - Test-ReferenceRelease: the release each reference in checks/references pins, against the newest release of the
 #     GitHub repository it came from.
@@ -20,7 +21,7 @@ function Read-GraphPermissionReference {
     .DESCRIPTION
         Each permission is a level-three heading under "All permissions", followed by a table whose Identifier row
         gives the application and the delegated id, or "-" for a form that does not exist. Returns a case-insensitive
-        dictionary of name to @{ Delegated }. Throws on a file with fewer than 50 headings there (the page has over a thousand), so that a
+        dictionary of name to @{ Application; Delegated }, each $true, $false, or $null when no Identifier row was read. Throws on a file with fewer than 50 headings there (the page has over a thousand), so that a
         page of something else never reads as every permission gone.
     #>
     [CmdletBinding()]
@@ -32,8 +33,9 @@ function Read-GraphPermissionReference {
     foreach ($line in [System.IO.File]::ReadLines($Path)) {
         if ($line -match '^##\s+(.+?)\s*$' -and $line -notmatch '^###') { $inAll = ($Matches[1] -eq 'All permissions'); $current = $null; continue }
         if (-not $inAll) { continue }
-        if ($line -match '^###\s+(\S+)\s*$') { $current = $Matches[1]; $out[$current] = @{ Delegated = $null }; continue }
+        if ($line -match '^###\s+(\S+)\s*$') { $current = $Matches[1]; $out[$current] = @{ Application = $null; Delegated = $null }; continue }
         if ($current -and $line -match '^\|\s*Identifier\s*\|\s*([^|]*?)\s*\|\s*([^|]*?)\s*\|') {
+            $out[$current].Application = ($Matches[1] -and $Matches[1] -ne '-')
             $out[$current].Delegated = ($Matches[2] -and $Matches[2] -ne '-')
         }
     }
@@ -68,13 +70,42 @@ function Get-ManifestScope {
     @($rows.Values)
 }
 
+function Get-RequirementApplicationScope {
+    <#
+    .SYNOPSIS
+        Every application permission requirements.json names: @{ Scope; Service; Files }, one per service and scope.
+    .DESCRIPTION
+        A step's applicationScopes are what an application (the scheduled run's managed identity) reads it with when
+        that differs from a person's scopes; the service is its collector's. Delegated scopes are left out: the
+        sign-in manifests carry them, and Get-ManifestScope reads them there.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    $doc = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable
+    $collectors = $(if ($doc['collectors'] -is [System.Collections.IDictionary]) { $doc['collectors'] } else { @{} })
+    $rows = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($step in @($doc['steps'] | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('applicationScopes') })) {
+        $collector = [string]$step['collector']
+        $service = $(if ($collector -and $collectors.Contains($collector) -and $collectors[$collector].Contains('service')) { [string]$collectors[$collector]['service'] } else { '' })
+        foreach ($s in @($step['applicationScopes'] | Where-Object { $_ })) {
+            $key = "$service|$s"
+            if (-not $rows.Contains($key)) { $rows[$key] = @{ Scope = [string]$s; Service = $service; Files = @(Split-Path $Path -Leaf) } }
+        }
+    }
+    @($rows.Values)
+}
+
 function Test-PermissionScope {
     <#
     .SYNOPSIS
         Each scope of the manifests against the Graph permissions reference.
     .DESCRIPTION
         A Graph scope the reference does not list, or lists without a delegated form, is a finding: every sign-in of
-        the module is delegated. Scopes of other APIs (Power BI, the Teams admin API, Azure Service Management, Power
+        the module is delegated. -ApplicationScopes are the rows of Get-RequirementApplicationScope: one of a service
+        whose name starts "Microsoft Graph" that the reference does not list, or lists without an application form,
+        is a finding; one of another service is noted as not checked. Scopes of other APIs (Power BI, the Teams admin API, Azure Service Management, Power
         Platform, SharePoint) are listed in one note per API as not checked, because Microsoft publishes no
         machine-readable list of them; deploy/setup/New-PostureClientApp.ps1 reads each API's own list when a customer
         sets the apps up. Returns @{ Findings; Notes }.
@@ -83,7 +114,8 @@ function Test-PermissionScope {
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)] [object[]] $Scopes,
-        [Parameter(Mandatory)] [System.Collections.IDictionary] $Reference
+        [Parameter(Mandatory)] [System.Collections.IDictionary] $Reference,
+        [object[]] $ApplicationScopes = @()
     )
 
     $findings = [System.Collections.Generic.List[string]]::new()
@@ -92,6 +124,12 @@ function Test-PermissionScope {
         $files = @($s.Files) -join ', '
         if (-not $Reference.ContainsKey($s.Scope)) { $findings.Add("Microsoft Graph permission $($s.Scope) ($files) is not in Microsoft's permissions reference any more. Find what replaced it before a tenant's consent breaks.") }
         elseif ($Reference[$s.Scope].Delegated -eq $false) { $findings.Add("Microsoft Graph permission $($s.Scope) ($files) is listed by Microsoft as an application permission only; every sign-in of the module is delegated.") }
+    }
+    foreach ($s in @($ApplicationScopes | Where-Object { $_ })) {
+        $files = @($s.Files) -join ', '
+        if (-not ([string]$s.Service).StartsWith('Microsoft Graph', [System.StringComparison]::Ordinal)) { $notes.Add("Not checked: $($s.Service) application permission $($s.Scope) ($files). Microsoft publishes no machine-readable list of this API's permissions."); continue }
+        if (-not $Reference.ContainsKey($s.Scope)) { $findings.Add("Microsoft Graph application permission $($s.Scope) ($files) is not in Microsoft's permissions reference any more. Find what replaced it before the scheduled run's identity loses the read.") }
+        elseif ($Reference[$s.Scope].Application -eq $false) { $findings.Add("Microsoft Graph permission $($s.Scope) ($files) is listed by Microsoft as a delegated permission only, and requirements.json says an application reads with it. Find the application permission that makes the read.") }
     }
     foreach ($api in @($Scopes | Where-Object { $_.AppId -ne $script:GraphAppId } | Group-Object AppId | Sort-Object { $_.Group[0].Label })) {
         $files = @($api.Group | ForEach-Object { @($_.Files) } | Sort-Object -Unique -CaseSensitive) -join ', '

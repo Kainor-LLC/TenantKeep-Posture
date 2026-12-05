@@ -2,7 +2,8 @@
 # The cmdlets of the service modules the module calls, worked out from its code, and the check of those cmdlets
 # against what the PowerShell Gallery says the newest version of each module exports.
 #
-#   - Get-CmdletInventory reads every .ps1 under the module with PowerShell's parser and takes each name written as a
+#   - Get-CmdletInventory reads every .ps1 under the module, and under collectors/windows (the two collectors the
+#     build packages into it), with PowerShell's parser and takes each name written as a
 #     command (Get-PnPTenant) or as a string (the Exchange and Teams collectors name the cmdlet they run in a list),
 #     with an approved verb. A name the module defines itself, or one of PowerShell's own, is not a service cmdlet.
 #     Every other name must be given to a module by upkeep/cmdlet-inventory-rules.json, or listed there as ignored
@@ -15,7 +16,10 @@
 #
 # The Exchange and Purview cmdlets other than the module's own (Connect-ExchangeOnline, Get-EXOMailbox and the rest)
 # come from the service when a session opens, and the Gallery does not list them. The rules mark them live: they are
-# in the inventory, and the weekly report says they can only be checked on a tenant.
+# in the inventory, and the weekly report says they can only be checked on a tenant. The Active Directory and Group
+# Policy cmdlets the jump-box collector calls come from modules that ship with Windows (RSAT or a server role), not
+# from the Gallery. The rules mark them windows: they are in the inventory, and the report says nothing here can
+# check them.
 
 Set-StrictMode -Version Latest
 
@@ -23,11 +27,15 @@ Set-StrictMode -Version Latest
 # off Windows, say) is skipped; a name only it would have answered then needs a rule, which the test shows.
 $script:CmdletCoreModule = @('Microsoft.PowerShell.Core', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.Host', 'Microsoft.PowerShell.Diagnostics', 'Microsoft.PowerShell.Archive', 'Microsoft.PowerShell.PSResourceGet', 'PowerShellGet', 'PackageManagement', 'CimCmdlets', 'Microsoft.WSMan.Management', 'PSReadLine', 'ThreadJob', 'Microsoft.PowerShell.ThreadJob')
 
+# CimCmdlets ships with PowerShell on Windows only. Its commands are named here as well, so that a collector calling
+# Get-CimInstance gives the same inventory on every platform.
+$script:CmdletCoreWindowsName = @('Export-BinaryMiLog', 'Get-CimAssociatedInstance', 'Get-CimClass', 'Get-CimInstance', 'Get-CimSession', 'Import-BinaryMiLog', 'Invoke-CimMethod', 'New-CimInstance', 'New-CimSession', 'New-CimSessionOption', 'Register-CimIndicationEvent', 'Remove-CimInstance', 'Remove-CimSession', 'Set-CimInstance')
+
 function Get-CmdletCoreName {
-    # The names of PowerShell's own commands on this machine, case-insensitive.
+    # The names of PowerShell's own commands on this machine, and CimCmdlets' on any, case-insensitive.
     [OutputType([System.Collections.Generic.HashSet[string]])]
     param()
-    $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $set = [System.Collections.Generic.HashSet[string]]::new([string[]]$script:CmdletCoreWindowsName, [System.StringComparer]::OrdinalIgnoreCase)
     foreach ($c in @(Get-Command -Module $script:CmdletCoreModule -ErrorAction SilentlyContinue)) { [void]$set.Add($c.Name) }
     , $set
 }
@@ -37,17 +45,19 @@ function Get-CmdletInventory {
     .SYNOPSIS
         Every service cmdlet the module's code names, as the document upkeep/cmdlet-inventory.json holds, and what stops it.
     .DESCRIPTION
+        -ModuleRoot takes one folder or several (build.ps1 passes the module and collectors/windows); a cmdlet's files
+        are the file names, from whichever folder.
         Returns @{ Document; Problems }. Problems lists each name no rule gives to a module and no rule ignores, and
         each rule that no longer matches a name; build.ps1 -Task CmdletInventory fails on any.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
-    param([Parameter(Mandatory)] [string] $ModuleRoot, [Parameter(Mandatory)] [string] $RulesPath)
+    param([Parameter(Mandatory)] [string[]] $ModuleRoot, [Parameter(Mandatory)] [string] $RulesPath)
 
     $rules = Get-Content -Raw -LiteralPath $RulesPath | ConvertFrom-Json -AsHashtable
     $verbs = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-Verb | ForEach-Object { $_.Verb }), [System.StringComparer]::Ordinal)
     $core = Get-CmdletCoreName
-    $files = @(Get-ChildItem -LiteralPath $ModuleRoot -Recurse -File -Include '*.ps1', '*.psm1' | Sort-Object { $_.FullName.Substring($ModuleRoot.Length) })
+    $files = @(foreach ($folder in $ModuleRoot) { Get-ChildItem -LiteralPath $folder -Recurse -File -Include '*.ps1', '*.psm1' | Sort-Object { $_.FullName.Substring($folder.Length) } })
     $parsed = foreach ($f in $files) {
         $tokens = $null; $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
@@ -79,6 +89,7 @@ function Get-CmdletInventory {
     for ($i = 0; $i -lt $moduleRules.Count; $i++) {
         if (-not [string]$moduleRules[$i]['module']) { $problems.Add("upkeep/cmdlet-inventory-rules.json: module rule $($i + 1) names no module.") }
         if ($moduleRules[$i]['live'] -and -not [string]$moduleRules[$i]['reason']) { $problems.Add("upkeep/cmdlet-inventory-rules.json: the live rule for $($moduleRules[$i]['module']) gives no reason.") }
+        if ($moduleRules[$i]['windows'] -and -not [string]$moduleRules[$i]['reason']) { $problems.Add("upkeep/cmdlet-inventory-rules.json: the Windows rule for $($moduleRules[$i]['module']) gives no reason.") }
     }
     foreach ($ig in $ignored) { if (-not [string]$ig['reason']) { $problems.Add("upkeep/cmdlet-inventory-rules.json: the ignored name $($ig['name']) gives no reason.") } }
     $rows = [System.Collections.Generic.List[object]]::new()
@@ -95,10 +106,10 @@ function Get-CmdletInventory {
             if ($byName -or $byFile) { $rule = $r; $ruleUsed[$i] = $true }
         }
         if (-not $rule) { $problems.Add("$(@($item.Files)[0]): $($item.Name) is not a command of the module or of PowerShell, and no rule in upkeep/cmdlet-inventory-rules.json says which module it comes from. Add a rule, or list it as ignored with the reason."); continue }
-        $rows.Add([ordered]@{ name = $item.Name; module = [string]$rule['module']; live = [bool]$rule['live']; files = @($item.Files) })
+        $rows.Add([ordered]@{ name = $item.Name; module = [string]$rule['module']; live = [bool]$rule['live']; windows = [bool]$rule['windows']; files = @($item.Files) })
     }
     for ($i = 0; $i -lt $moduleRules.Count; $i++) {
-        if (-not $ruleUsed.ContainsKey($i)) { $problems.Add("upkeep/cmdlet-inventory-rules.json: the rule for $($moduleRules[$i]['module']) ($(@(@($moduleRules[$i]['patterns']) + @($moduleRules[$i]['files']) | Where-Object { $_ }) -join ', ')) matches nothing in the module any more. Take it out.") }
+        if (-not $ruleUsed.ContainsKey($i)) { $problems.Add("upkeep/cmdlet-inventory-rules.json: the rule for $($moduleRules[$i]['module']) ($(@(@($moduleRules[$i]['patterns']) + @($moduleRules[$i]['files']) | Where-Object { $_ }) -join ', ')) matches nothing in the module or collectors/windows any more. Take it out.") }
     }
     foreach ($ig in $ignored) { if (-not $ignoreUsed.ContainsKey([string]$ig['name'])) { $problems.Add("upkeep/cmdlet-inventory-rules.json ignores $($ig['name']), which the module no longer names. Take it out.") } }
 
@@ -107,7 +118,7 @@ function Get-CmdletInventory {
     $byKey = @{}; foreach ($r in $rows) { $byKey["$($r.module)|$($r.name)"] = $r }
     [System.Array]::Sort($keys, $ordinal)
     $doc = [ordered]@{
-        description = 'Generated by build.ps1 -Task CmdletInventory from the module''s code: every cmdlet of a service module it names, the module it comes from, and whether the Gallery can say anything about it (live: an Exchange or Purview cmdlet the service hands over when a session opens, which can only be checked on a tenant). Do not edit by hand; the rules are in cmdlet-inventory-rules.json.'
+        description = 'Generated by build.ps1 -Task CmdletInventory from the code of the module and of collectors/windows: every cmdlet of a service module they name, the module it comes from, and whether the Gallery can say anything about it (live: an Exchange or Purview cmdlet the service hands over when a session opens, which can only be checked on a tenant; windows: a cmdlet of a module that ships with Windows, such as ActiveDirectory, which is not on the Gallery and is not checked). Do not edit by hand; the rules are in cmdlet-inventory-rules.json.'
         cmdlets     = @($keys | ForEach-Object { $byKey[$_] })
     }
     @{ Document = $doc; Problems = @($problems) }
@@ -157,8 +168,8 @@ function Test-CmdletInventoryGallery {
     .DESCRIPTION
         -Gallery maps a module name to what Read-GalleryCommand returned for its newest version. -Tested maps a module
         to the version the collectors were tested with, for the wording. Returns @{ Findings; Notes }: a finding for
-        each cmdlet the newest version no longer exports, and one note naming the live cmdlets, which the Gallery
-        cannot speak for. Throws when a module of the inventory has no entry, or an entry with no commands at all:
+        each cmdlet the newest version no longer exports, a note per module naming the live cmdlets, which the Gallery
+        cannot speak for, and a note per module naming the cmdlets that ship with Windows, which nothing here checks. Throws when a module of the inventory has no entry, or an entry with no commands at all:
         that is the source failing, not every cmdlet gone.
     #>
     [CmdletBinding()]
@@ -173,7 +184,8 @@ function Test-CmdletInventoryGallery {
     $notes = [System.Collections.Generic.List[string]]::new()
     $cmdlets = @($Inventory['cmdlets'] | Where-Object { $_ })
     $live = @($cmdlets | Where-Object { $_['live'] })
-    $checked = @($cmdlets | Where-Object { -not $_['live'] })
+    $windows = @($cmdlets | Where-Object { -not $_['live'] -and $_.Contains('windows') -and $_['windows'] })
+    $checked = @($cmdlets | Where-Object { -not $_['live'] -and -not ($_.Contains('windows') -and $_['windows']) })
     foreach ($module in @($checked | ForEach-Object { [string]$_['module'] } | Sort-Object -Unique -CaseSensitive)) {
         if (-not $Gallery.Contains($module)) { throw "no Gallery entry was read for $module" }
         if (-not $Gallery[$module].Commands.Count) { throw "the Gallery lists no commands for $module $($Gallery[$module].Version)" }
@@ -189,6 +201,9 @@ function Test-CmdletInventoryGallery {
         foreach ($m in $byModule) {
             $notes.Add("$($m.Count) $($m.Name) cmdlet(s) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
         }
+    }
+    foreach ($m in @($windows | Group-Object { [string]$_['module'] } | Sort-Object Name)) {
+        $notes.Add("$($m.Count) $($m.Name) cmdlet(s) ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them: $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
     }
     @{ Findings = @($findings); Notes = @($notes) }
 }

@@ -32,8 +32,15 @@ BeforeAll {
                 [ordered]@{ name = 'Get-AntiPhishPolicy'; module = 'ExchangeOnlineManagement'; live = $true; files = @('Invoke-PostureExchangeCollection.ps1') }
                 [ordered]@{ name = 'Get-PnPTenant'; module = 'PnP.PowerShell'; live = $false; files = @('Invoke-PostureSharePointCollection.ps1') }
                 [ordered]@{ name = 'Get-PnPTenantSite'; module = 'PnP.PowerShell'; live = $false; files = @('Invoke-PostureSharePointCollection.ps1') }
+                [ordered]@{ name = 'Get-ADUser'; module = 'ActiveDirectory'; live = $false; windows = $true; files = @('Get-ADBaseline.ps1') }
             )
         } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'upkeep' 'cmdlet-inventory.json')
+        # One step an application reads with a Graph permission of its own, which the vendored reference lists with
+        # an application form.
+        [ordered]@{ collectors = [ordered]@{ Entra = [ordered]@{ service = 'Microsoft Graph'; scopes = @('Directory.Read.All') } }; steps = @(
+                [ordered]@{ collector = 'Entra'; match = 'Sign-in log'; scopes = @('AuditLog.Read.All'); applicationScopes = @('AuditLog.Read.All') }
+            )
+        } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'TenantKeep.Posture' 'requirements.json')
         [ordered]@{ description = 'made up'; versions = @(
                 [ordered]@{ namespace = 'Microsoft.Authorization'; version = '2022-04-01'; arm = $true; paths = @('/subscriptions/{id}/providers/Microsoft.Authorization/roleAssignments'); files = @('Invoke-PostureAzureCollection.ps1') }
                 [ordered]@{ namespace = 'Microsoft.BusinessAppPlatform'; version = '2023-06-01'; arm = $false; paths = @('/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments'); files = @('Invoke-PosturePowerCollection.ps1') }
@@ -209,6 +216,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $md | Should -Match 'Nothing has gone stale: every source was checked\.'
         # What cannot be checked from here is said, as information, and does not keep the issue open.
         $md | Should -Match '(?m)^- 1 ExchangeOnlineManagement cmdlet\(s\) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: Get-AntiPhishPolicy\.$'
+        $md | Should -Match '(?m)^- 1 ActiveDirectory cmdlet\(s\) ship with Windows \(RSAT or a server role\), not the PowerShell Gallery, so nothing here can check them: Get-ADUser\.$'
+        Should -Invoke Find-Module -ParameterFilter { $Name -eq 'ActiveDirectory' } -Times 0 -Exactly -Scope It -Because 'a module that ships with Windows is not looked up on the Gallery'
         $md | Should -Match '(?m)^- Not checked: Microsoft\.BusinessAppPlatform 2023-06-01 is not a Resource Manager API \(the Power Platform admin API\)\.$'
         $md | Should -Match '(?m)^- Not checked: Office 365 SharePoint Online AllSites\.FullControl \(app-sharepoint\.json\)\. Microsoft publishes no machine-readable list'
         foreach ($api in 'Azure Service Management', 'Skype and Teams Tenant Admin API', 'Power BI Service', 'Power Platform \(PowerApps Service\)') { $md | Should -Match "(?m)^- Not checked: $api " }
@@ -347,6 +356,18 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).findings) | Should -Be @("Microsoft Graph permission NetworkAccess.Read.All (app.json) is not in Microsoft's permissions reference any more. Find what replaced it before a tenant's consent breaks.")
     }
 
+    It 'reports an application permission of requirements.json the permissions reference no longer lists' {
+        $root = Copy-UpkeepTree
+        $file = Join-Path $root 'TenantKeep.Posture' 'requirements.json'
+        $doc = Get-Content -Raw $file | ConvertFrom-Json -AsHashtable
+        $doc['steps'] += [ordered]@{ collector = 'Entra'; match = 'Company branding'; scopes = @('User.Read'); applicationScopes = @('OrganizationalBranding.Read.All') }
+        $doc | ConvertTo-Json -Depth 6 | Set-Content $file
+        $out = Invoke-UpkeepTask -Root $root
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.findings) | Should -Be @("Microsoft Graph application permission OrganizationalBranding.Read.All (requirements.json) is not in Microsoft's permissions reference any more. Find what replaced it before the scheduled run's identity loses the read.")
+        @($status.sources | Where-Object name -EQ 'Permission scopes')[0].state | Should -Be 'checked'
+    }
+
     It 'reports an api-version azure-rest-api-specs no longer publishes, and fails when the clone fails' {
         $root = Copy-UpkeepTree
         $file = Join-Path $root 'upkeep' 'azure-inventory.json'
@@ -423,6 +444,20 @@ Describe 'The Learn links under a rate limit' {
         $r.Findings | Should -Be @('Learn link gone (404) for ID-005: https://learn.microsoft.com/page-5')
     }
 
+    It 'counts a link that answers 503 and then 404 as unreached, not gone, and one that answers 404 and then 410 as gone' {
+        # The first look asks HEAD and then GET, so a link's first answer is its first HEAD and GET, and its second
+        # the next HEAD.
+        (Get-TkpLearnStandIn).Answer = {
+            param($Uri, $n)
+            if ($Uri -like '*page-3') { if ($n -eq 1) { 503, 0 } else { 404, 0 } }
+            elseif ($Uri -like '*page-6') { if ($n -eq 1) { 404, 0 } else { 410, 0 } }
+            else { 200, 0 }
+        }
+        $r = Invoke-LinkCheck
+        $r.Findings | Should -Be @('Learn link gone (410) for ID-006: https://learn.microsoft.com/page-6')
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-3 (503, then 404)'
+    }
+
     It 'fails the source as rate limited, with no dead links reported, when the links stay refused for the rate' {
         (Get-TkpLearnStandIn).Answer = { param($Uri, $n) 429, 0 }
         $r = Invoke-LinkCheck
@@ -436,6 +471,60 @@ Describe 'The Learn links under a rate limit' {
         $r = Invoke-LinkCheck
         $r.Findings | Should -BeNullOrEmpty
         "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-4 (503)'
+    }
+}
+
+Describe 'The permission scope check' {
+    BeforeAll {
+        # The vendored excerpt of Microsoft's permissions reference, with one change the test makes to it.
+        function Read-ChangedReference {
+            param([string] $Pattern, [string] $Replacement)
+            $text = Get-Content -Raw -LiteralPath (Join-Path $script:UpkeepFixtures 'permissions-reference.md')
+            $changed = [regex]::Replace($text, $Pattern, $Replacement)
+            if ($Pattern -and $changed -eq $text) { throw "The pattern $Pattern changes nothing in the vendored reference." }
+            $path = Join-Path $TestDrive "reference-$([guid]::NewGuid().ToString('n')).md"
+            [System.IO.File]::WriteAllText($path, $changed)
+            Read-GraphPermissionReference -Path $path
+        }
+        $script:Graph = '00000003-0000-0000-c000-000000000000'
+        function Get-GraphScopeRow([string] $Scope) { @{ AppId = $script:Graph; Label = 'Microsoft Graph'; Scope = $Scope; Files = @('app.json') } }
+    }
+
+    It 'finds nothing for permissions the reference lists in the form they are asked for' {
+        $r = Test-PermissionScope -Scopes @(Get-GraphScopeRow 'AuditLog.Read.All') -ApplicationScopes @(@{ Scope = 'AuditLog.Read.All'; Service = 'Microsoft Graph'; Files = @('requirements.json') }) -Reference (Read-ChangedReference)
+        $r.Findings | Should -BeNullOrEmpty
+        $r.Notes | Should -BeNullOrEmpty
+    }
+
+    It 'reports a delegated permission the reference lists as an application permission only' {
+        # AuditLog.Read.All's delegated identifier, as Microsoft writes a form that does not exist.
+        $reference = Read-ChangedReference -Pattern '(?m)^(\| Identifier \| b0afded3-3588-46d8-8b3d-9842eff778da \| )e4c9e354-4dc5-45b8-9e7c-e1393b0b1a20( \|)' -Replacement '$1-$2'
+        $r = Test-PermissionScope -Scopes @(Get-GraphScopeRow 'AuditLog.Read.All') -Reference $reference
+        $r.Findings | Should -Be @('Microsoft Graph permission AuditLog.Read.All (app.json) is listed by Microsoft as an application permission only; every sign-in of the module is delegated.')
+    }
+
+    It 'reports an application permission of requirements.json the reference does not list, or lists with no application form' {
+        $apps = @(
+            @{ Scope = 'OrganizationalBranding.Read.All'; Service = 'Microsoft Graph'; Files = @('requirements.json') }
+            @{ Scope = 'User.Read'; Service = 'Microsoft Graph'; Files = @('requirements.json') }
+        )
+        $r = Test-PermissionScope -Scopes @(Get-GraphScopeRow 'User.Read') -ApplicationScopes $apps -Reference (Read-ChangedReference)
+        $r.Findings | Should -Be @(
+            "Microsoft Graph application permission OrganizationalBranding.Read.All (requirements.json) is not in Microsoft's permissions reference any more. Find what replaced it before the scheduled run's identity loses the read."
+            'Microsoft Graph permission User.Read (requirements.json) is listed by Microsoft as a delegated permission only, and requirements.json says an application reads with it. Find the application permission that makes the read.'
+        )
+    }
+
+    It 'names an application permission of another API as not checked' {
+        $r = Test-PermissionScope -Scopes @(Get-GraphScopeRow 'AuditLog.Read.All') -ApplicationScopes @(@{ Scope = 'Exchange.ManageAsApp'; Service = 'Exchange Online PowerShell'; Files = @('requirements.json') }) -Reference (Read-ChangedReference)
+        $r.Findings | Should -BeNullOrEmpty
+        $r.Notes | Should -Be @('Not checked: Exchange Online PowerShell application permission Exchange.ManageAsApp (requirements.json). Microsoft publishes no machine-readable list of this API''s permissions.')
+    }
+
+    It 'reads the application permissions of each step of requirements.json, with the service of its collector' {
+        $rows = @(Get-RequirementApplicationScope -Path (Join-Path $script:Repo 'TenantKeep.Posture' 'requirements.json'))
+        @($rows | ForEach-Object { "$($_.Service): $($_.Scope)" } | Sort-Object) | Should -Be @('Microsoft Graph: OrganizationalBranding.Read.All', 'Microsoft Graph: Policy.Read.DeviceConfiguration')
+        @($rows[0].Files) | Should -Be @('requirements.json')
     }
 }
 

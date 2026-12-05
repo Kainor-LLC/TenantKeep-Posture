@@ -1,5 +1,5 @@
 {
-  "description": "Written by hand, read by build.ps1 -Task CmdletInventory. modules: which service module a cmdlet the module's code names comes from, the first rule that matches winning; a rule matches a name by a pattern (case-sensitive regular expression) or, for a live rule, by the file the name is written in. live: the cmdlet comes from the service when a session opens, is not listed on the PowerShell Gallery, and can only be checked on a tenant. ignored: a name that is neither the module's own nor PowerShell's and is no service module's either, with the reason. A rule or an ignored name that matches nothing fails the task.",
+  "description": "Written by hand, read by build.ps1 -Task CmdletInventory. modules: which service module a cmdlet the code of the module or of collectors/windows names comes from, the first rule that matches winning; a rule matches a name by a pattern (case-sensitive regular expression) or, for a live rule, by the file the name is written in. live: the cmdlet comes from the service when a session opens, is not listed on the PowerShell Gallery, and can only be checked on a tenant. windows: the cmdlet comes from a module that ships with Windows (RSAT or a server role), is not on the PowerShell Gallery, and is not checked; a live or windows rule gives the reason. ignored: a name that is neither the module's own nor PowerShell's and is no service module's either, with the reason. A rule or an ignored name that matches nothing fails the task.",
   "modules": [
     {
       "module": "Microsoft.Graph.Authentication",
@@ -24,6 +24,22 @@
     {
       "module": "ExchangeOnlineManagement",
       "patterns": [ "^[A-Za-z]+-EXO[A-Za-z]", "^(Connect|Disconnect)-ExchangeOnline$", "^Connect-IPPSSession$", "^Get-ConnectionInformation$" ]
+    },
+    {
+      "module": "Microsoft.Online.SharePoint.PowerShell",
+      "patterns": [ "^[A-Za-z]+-SPO[A-Z]" ]
+    },
+    {
+      "module": "ActiveDirectory",
+      "windows": true,
+      "patterns": [ "^[A-Za-z]+-AD[A-Z]" ],
+      "reason": "collectors/windows/Get-ADBaseline.ps1 runs on a domain-joined jump box with the ActiveDirectory module, which comes with RSAT or the AD DS role and is not published on the PowerShell Gallery."
+    },
+    {
+      "module": "GroupPolicy",
+      "windows": true,
+      "patterns": [ "^Get-GPO$" ],
+      "reason": "collectors/windows/Get-ADBaseline.ps1 reads the GPO inventory with the GroupPolicy module when it is present, which comes with RSAT or the Group Policy Management feature and is not published on the PowerShell Gallery."
     },
     {
       "module": "ExchangeOnlineManagement",

@@ -513,21 +513,22 @@ function Invoke-GraphInventory {
 }
 
 function Invoke-CmdletInventory {
-    # upkeep/cmdlet-inventory.json: every cmdlet of a service module the module's code names, with the module it comes
-    # from, worked out by tests/Fixtures/CmdletInventory.ps1 with PowerShell's parser. A name that is neither the
+    # upkeep/cmdlet-inventory.json: every cmdlet of a service module the code of the module and of collectors/windows
+    # (the two collectors the build packages into it) names, with the module it comes from, worked out by
+    # tests/Fixtures/CmdletInventory.ps1 with PowerShell's parser. A name that is neither the
     # module's own nor PowerShell's must be placed by upkeep/cmdlet-inventory-rules.json, and the task fails on one that
     # is not. tests/CmdletInventory.Tests.ps1 fails when the committed file and this disagree; the Upkeep task checks the
     # file against the PowerShell Gallery each week.
     Write-Task 'CmdletInventory'
     . (Join-Path $Root 'tests' 'Fixtures' 'CmdletInventory.ps1')
-    $result = Get-CmdletInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'cmdlet-inventory-rules.json')
+    $result = Get-CmdletInventory -ModuleRoot $SrcPath, (Join-Path $Root 'collectors' 'windows') -RulesPath (Join-Path $Root 'upkeep' 'cmdlet-inventory-rules.json')
     if ($result.Problems.Count) {
         foreach ($p in $result.Problems) { Write-Host "Cmdlet inventory: $p" }
         throw "The cmdlet inventory was not written: $($result.Problems.Count) name(s) or rule(s) to settle first."
     }
     $path = Join-Path $Root 'upkeep' 'cmdlet-inventory.json'
     [System.IO.File]::WriteAllText($path, (ConvertTo-CmdletInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
-    Write-Host "Wrote $path ($(@($result.Document.cmdlets).Count) cmdlets, $(@($result.Document.cmdlets | Where-Object { $_.live }).Count) of them live only)"
+    Write-Host "Wrote $path ($(@($result.Document.cmdlets).Count) cmdlets, $(@($result.Document.cmdlets | Where-Object { $_.live }).Count) of them live only, $(@($result.Document.cmdlets | Where-Object { $_.windows }).Count) shipping with Windows)"
 }
 
 function Invoke-AzureInventory {
@@ -551,10 +552,11 @@ function Invoke-AzureInventory {
 function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
-    # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json the newest version of its
-    # module no longer exports, every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
+    # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json (the module's and
+    # collectors/windows') the newest version of its module no longer exports, every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
     # (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching v1.0, a Graph
-    # permission of the sign-in manifests Microsoft's permissions reference no longer lists, a newer release of a
+    # permission of the sign-in manifests or an application permission of requirements.json Microsoft's permissions
+    # reference no longer lists, a newer release of a
     # reference checks/references pins, an api-version of upkeep/azure-inventory.json azure-rest-api-specs no longer
     # publishes, Learn links that no longer answer, and data files past their review date. Runs on GitHub
     # (.github/workflows/upkeep.yml), which files the report as an issue; the module never calls out.
@@ -651,14 +653,15 @@ function Invoke-Upkeep {
 
         # Cmdlets: each one upkeep/cmdlet-inventory.json lists against the commands the newest version of its module
         # exports, from the Gallery's feed entry for that version (its PSCommand_ tags; no sign-in). The Exchange and
-        # Purview session cmdlets are not listed there and are noted as live only.
+        # Purview session cmdlets are not listed there and are noted as live only; the Active Directory and Group
+        # Policy cmdlets of collectors/windows ship with Windows, are not on the Gallery, and are noted as not checked.
         & $check 'Cmdlets' {
             . (Join-Path $Root 'tests' 'Fixtures' 'CmdletInventory.ps1')
             $inventory = Get-Content -Raw (Join-Path $Root 'upkeep' 'cmdlet-inventory.json') | ConvertFrom-Json -AsHashtable
             $tested = @{}
             foreach ($m in [regex]::Matches((Get-Content -Raw (Join-Path $SrcPath 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '([^']+)'; tested = '([^']+)'")) { $tested[$m.Groups[1].Value] = $m.Groups[2].Value }
             $gallery = @{}
-            foreach ($name in @($inventory['cmdlets'] | Where-Object { -not $_['live'] } | ForEach-Object { [string]$_['module'] } | Sort-Object -Unique -CaseSensitive)) {
+            foreach ($name in @($inventory['cmdlets'] | Where-Object { -not $_['live'] -and -not ($_.Contains('windows') -and $_['windows']) } | ForEach-Object { [string]$_['module'] } | Sort-Object -Unique -CaseSensitive)) {
                 $newest = [string](Find-Module -Name $name -Repository PSGallery -ErrorAction Stop).Version
                 $entry = Join-Path $temp "gallery-$name.xml"
                 Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/Packages(Id='$name',Version='$newest')" -OutFile $entry -UseBasicParsing
@@ -699,7 +702,8 @@ function Invoke-Upkeep {
             }
         }
 
-        # Permission scopes: every delegated permission the sign-in manifests ask for, against Microsoft's Graph
+        # Permission scopes: every delegated permission the sign-in manifests ask for, and every application permission
+        # requirements.json says a step is read with (the scheduled run's identity), against Microsoft's Graph
         # permissions reference (github.com/microsoftgraph/microsoft-graph-docs-contrib, regenerated weekly by
         # Microsoft). The other APIs publish no such list and are noted as not checked.
         & $check 'Permission scopes' {
@@ -708,7 +712,8 @@ function Invoke-Upkeep {
             Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/concepts/permissions-reference.md' -OutFile $file -UseBasicParsing
             $reference = Read-GraphPermissionReference -Path $file
             $scopes = Get-ManifestScope -Path @(Get-ChildItem -LiteralPath $SrcPath -Filter 'app*.json' | Sort-Object Name | ForEach-Object FullName)
-            $result = Test-PermissionScope -Scopes $scopes -Reference $reference
+            $applicationScopes = Get-RequirementApplicationScope -Path (Join-Path $SrcPath 'requirements.json')
+            $result = Test-PermissionScope -Scopes $scopes -Reference $reference -ApplicationScopes $applicationScopes
             foreach ($f in $result.Findings) { $findings.Add($f) }
             foreach ($n in $result.Notes) { $notes.Add($n) }
         }
@@ -748,7 +753,8 @@ function Invoke-Upkeep {
         # Learn links in the catalog that no longer answer. learn.microsoft.com is asked about some five hundred links in
         # a row and may answer 429 for a while, which says nothing about the links. So there is a short pause between
         # links; any answer that is not a success is asked again once, after the wait Retry-After gives (two minutes
-        # at most) or a few seconds; a link is gone only when it answers 404 or 410 twice. A link that still gives no
+        # at most) or a few seconds; a link is gone only when both answers are 404 or 410, and a link whose first answer
+        # was anything else and whose second is 404 or 410 counts as unreached. A link that still gives no
         # usable answer fails the source, and so does a link still refused for the rate: five of those in a row stop
         # the source as "rate limited" rather than turning into hundreds of dead links.
         & $check 'Learn links' {
@@ -782,6 +788,7 @@ function Invoke-Upkeep {
                 if ($asked -gt 0) { Start-Sleep -Milliseconds 200 }
                 $asked++
                 $a = & $ask $l.Name
+                $first = $a.Code
                 if (-not ($a.Code -ge 200 -and $a.Code -lt 400)) {
                     $pause = $(if ($a.Wait -gt 0) { [Math]::Min($a.Wait, 120) } elseif ($a.Code -eq 429) { 30 } else { 3 })
                     Start-Sleep -Seconds $pause
@@ -793,7 +800,8 @@ function Invoke-Upkeep {
                     continue
                 }
                 $inARow = 0
-                if ($a.Code -eq 404 -or $a.Code -eq 410) { $findings.Add("Learn link gone ($($a.Code)) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
+                if ($a.Code -in 404, 410 -and $first -notin 404, 410) { $unreached.Add("$($l.Name) ($(if ($first -lt 0) { 'no answer' } else { $first }), then $($a.Code))") }
+                elseif ($a.Code -in 404, 410) { $findings.Add("Learn link gone ($($a.Code)) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
                 elseif ($a.Code -lt 200 -or $a.Code -ge 400) { $unreached.Add("$($l.Name) ($(if ($a.Code -lt 0) { 'no answer' } else { $a.Code }))") }
             }
             if ($limited.Count) { throw "rate limited by learn.microsoft.com: $($limited.Count) link(s) still answered 429 after a wait$(if ($asked -lt $links.Count) { ", and $($links.Count - $asked) of $($links.Count) were not asked once $inARow in a row had" }). Run it again later." }
