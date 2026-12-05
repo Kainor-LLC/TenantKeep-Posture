@@ -11,9 +11,10 @@
   (checks/references/cisa-scuba.json, every policy of CISA's SCuBA baselines from a ScubaGear release), SecureScoreData
   (checks/references/secure-score.json, Microsoft's Secure Score actions by id from a run's control list), MaesterData
   (checks/references/maester.json, the ids and titles of Maester's tests from a Maester release), ZeroTrustData
-  (checks/references/zero-trust-assessment.json, the same for Microsoft's Zero Trust Assessment), Upkeep (a
-  report of what has gone stale: Microsoft's licensing list, ATT&CK, module versions, Graph APIs a check waits on, Learn links; run weekly on
-  GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
+  (checks/references/zero-trust-assessment.json, the same for Microsoft's Zero Trust Assessment), GraphInventory
+  (upkeep/graph-inventory.json, every Microsoft Graph read in the module's code with its version, path and $select), Upkeep (a
+  report of what has gone stale: Microsoft's licensing list, ATT&CK, module versions, the Graph reads against Microsoft's published
+  schema, Learn links, each source marked checked, failed or skipped; run weekly on GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
   Fernquill Engineering, the made-up tenant samples/demo/New-PostureDemoRun.ps1 writes), Accuracy (docs/accuracy.md, which
   automated test proves what for every shipped check, and every gap; tests/Accuracy.Tests.ps1 holds the page to it). Package and Publish need Sign or Verify in the same run, or -Unsigned said explicitly; the integrity
   manifest is required either way. Sign needs a local
@@ -47,7 +48,7 @@
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Build script output is for the console, not the pipeline.')]
 param(
-    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy')]
+    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'Upkeep', 'Demo', 'Accuracy')]
     [string[]] $Task = @('Analyze', 'Test'),
 
     [string] $CertificateThumbprint = $env:TENANTKEEP_SIGNING_THUMBPRINT,
@@ -85,7 +86,8 @@ param(
     # ZeroTrustData task: src/powershell/tests of a Zero Trust Assessment release (github.com/microsoft/zerotrustassessment).
     [string] $ZeroTrustTests,
 
-    # Upkeep task: where the report goes (default out/upkeep.md), and -Offline to skip every check that needs the network.
+    # Upkeep task: where the report goes (default out/upkeep.md; the sources' states go beside it as upkeep.json), and
+    # -Offline to skip every check that needs the network.
     [string] $UpkeepReport,
     [switch] $Offline,
 
@@ -489,111 +491,190 @@ function Invoke-AttackData {
     Write-Host "Wrote $path (ATT&CK $release, $(@($out).Count) techniques)"
 }
 
+function Invoke-GraphInventory {
+    # upkeep/graph-inventory.json: every Microsoft Graph read in the module's code, with its version, method, path and
+    # $select, worked out by tests/Fixtures/GraphInventory.ps1 with PowerShell's parser. A call whose address the parser
+    # cannot follow must be in upkeep/graph-inventory-rules.json with the reason, and the task fails on one that is not.
+    # tests/GraphInventory.Tests.ps1 fails when the committed file and this disagree; the Upkeep task checks the file
+    # against Microsoft's published schema each week.
+    Write-Task 'GraphInventory'
+    . (Join-Path $Root 'tests' 'Fixtures' 'GraphInventory.ps1')
+    $result = Get-GraphInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'graph-inventory-rules.json')
+    if ($result.Problems.Count) {
+        foreach ($p in $result.Problems) { Write-Host "Graph inventory: $p" }
+        throw "The Graph inventory was not written: $($result.Problems.Count) call(s) to settle first."
+    }
+    $path = Join-Path $Root 'upkeep' 'graph-inventory.json'
+    [System.IO.File]::WriteAllText($path, (ConvertTo-GraphInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Wrote $path ($(@($result.Document.reads).Count) reads, $(@($result.Document.unparsed).Count) listed by hand)"
+}
+
 function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
-    # modules the collectors were tested with, a beta Graph API a check waits on reaching v1.0, Learn links that no
-    # longer answer, and data files past their review date. Runs on GitHub (.github/workflows/upkeep.yml), which files the report as an issue; the module never calls out.
+    # modules the collectors were tested with, every Graph read of upkeep/graph-inventory.json against Microsoft's
+    # published schema (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching
+    # v1.0, Learn links that no longer answer, and data files past their review date. Runs on GitHub
+    # (.github/workflows/upkeep.yml), which files the report as an issue; the module never calls out.
+    # Each source ends checked, failed (with the reason) or skipped (-Offline). The report lists them, and a JSON file
+    # beside it (<report>.json) carries the same for the workflow, which closes the issue only when every source was
+    # checked and nothing was found, and fails the run when a source failed.
     Write-Task 'Upkeep'
     $target = $(if ($UpkeepReport) { $UpkeepReport } else { Join-Path $OutRoot 'upkeep.md' })
     New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force | Out-Null
     $findings = [System.Collections.Generic.List[string]]::new()
     $notes = [System.Collections.Generic.List[string]]::new()
+    $sources = [System.Collections.Generic.List[object]]::new()
+    $record = { param([string] $Name, [string] $State, [string] $Detail = '') $sources.Add([ordered]@{ name = $Name; state = $State; detail = $Detail }) }
+    # A source's own steps: a failure anywhere in it makes it failed, with the first line of what went wrong.
+    $check = {
+        param([string] $Name, [scriptblock] $Body)
+        if ($Offline) { & $record $Name 'skipped' 'run with -Offline'; return }
+        try { & $Body; & $record $Name 'checked' }
+        catch { & $record $Name 'failed' ((([string]$_.Exception.Message) -split "`r?`n")[0]) }
+    }
     $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-upkeep-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $temp -Force | Out-Null
     try {
         # Review dates in the licensing data (180 days, like the test that skips past them).
-        foreach ($f in Get-ChildItem (Join-Path $Root 'licensing') -Filter '*.json') {
-            $j = Get-Content -Raw $f.FullName | ConvertFrom-Json
-            if ($j.PSObject.Properties['reviewed'] -and ([datetime]::UtcNow - [datetime]$j.reviewed).TotalDays -gt 180) { $findings.Add("licensing/$($f.Name) was last reviewed on $($j.reviewed): check it against Microsoft's service plan list and bump 'reviewed'.") }
+        try {
+            foreach ($f in Get-ChildItem (Join-Path $Root 'licensing') -Filter '*.json') {
+                $j = Get-Content -Raw $f.FullName | ConvertFrom-Json
+                if ($j.PSObject.Properties['reviewed'] -and ([datetime]::UtcNow - [datetime]$j.reviewed).TotalDays -gt 180) { $findings.Add("licensing/$($f.Name) was last reviewed on $($j.reviewed): check it against Microsoft's service plan list and bump 'reviewed'.") }
+            }
+            & $record 'Licensing review dates' 'checked'
         }
-        if ($Offline) { $notes.Add('Offline: the licensing list, ATT&CK, module versions, Graph APIs and Learn links were not checked.') }
-        else {
-            # Microsoft's licensing list: rebuild bundles.json from it into a copy and compare (verify the download URL stays put).
-            try {
-                $csv = Join-Path $temp 'plans.csv'
-                Invoke-WebRequest -Uri 'https://download.microsoft.com/download/e/3/e/e3e9faf2-f28b-490a-9ada-c6089a1fc5b0/Product%20names%20and%20service%20plan%20identifiers%20for%20licensing.csv' -OutFile $csv -UseBasicParsing
-                $copy = Join-Path $temp 'repo'
+        catch { & $record 'Licensing review dates' 'failed' ((([string]$_.Exception.Message) -split "`r?`n")[0]) }
+
+        # Microsoft's licensing list: rebuild bundles.json from it into a copy and compare (verify the download URL stays put).
+        & $check 'Licensing list' {
+            $csv = Join-Path $temp 'plans.csv'
+            Invoke-WebRequest -Uri 'https://download.microsoft.com/download/e/3/e/e3e9faf2-f28b-490a-9ada-c6089a1fc5b0/Product%20names%20and%20service%20plan%20identifiers%20for%20licensing.csv' -OutFile $csv -UseBasicParsing
+            $copy = Join-Path $temp 'repo'
+            New-Item -ItemType Directory -Path $copy -Force | Out-Null
+            Copy-Item -Path (Join-Path $Root 'licensing') -Destination $copy -Recurse
+            Copy-Item -Path (Join-Path $Root 'build.ps1') -Destination $copy
+            $out = & pwsh -NoProfile -File (Join-Path $copy 'build.ps1') -Task LicensingData -LicensingCsv $csv 2>&1 | Out-String
+            # A rebuild that failed leaves the old bundles.json in the copy, which would compare as no change.
+            if ($LASTEXITCODE -ne 0) { throw "build.ps1 -Task LicensingData failed on the new list: $(@($out -split "`r?`n" | Where-Object { $_.Trim() })[-1])" }
+            $old = Get-Content -Raw (Join-Path $Root 'licensing' 'bundles.json') | ConvertFrom-Json
+            $new = Get-Content -Raw (Join-Path $copy 'licensing' 'bundles.json') | ConvertFrom-Json
+            foreach ($b in $new.bundles) {
+                $was = @($old.bundles | Where-Object sku -eq $b.sku)
+                if ($was.Count -eq 0) { continue }
+                $added = @($b.features | Where-Object { $_ -notin @($was[0].features) }); $gone = @($was[0].features | Where-Object { $_ -notin @($b.features) })
+                if ($added.Count -or $gone.Count) { $findings.Add("Microsoft's licensing list changes $($b.sku): $(if ($added.Count) { "adds $($added -join ', ')" })$(if ($added.Count -and $gone.Count) { '; ' })$(if ($gone.Count) { "drops $($gone -join ', ')" }). Run build.ps1 -Task LicensingData with the new CSV.") }
+            }
+        }
+
+        # ATT&CK: a newer release than the pin, and any mapped id it revoked or deprecated.
+        & $check 'ATT&CK' {
+            $index = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/index.json'
+            $latest = @(@($index.collections | Where-Object { $_.name -match 'Enterprise' })[0].versions | Sort-Object { [version]$_.version } -Descending)[0]
+            $pin = (Get-Content -Raw (Join-Path $Root 'checks' 'catalog.json') | ConvertFrom-Json).attack.version
+            if ([version]$latest.version -gt [version]$pin) {
+                $stix = Join-Path $temp 'enterprise-attack.json'
+                Invoke-WebRequest -Uri $latest.url -OutFile $stix -UseBasicParsing
+                $copy = Join-Path $temp 'attack'
                 New-Item -ItemType Directory -Path $copy -Force | Out-Null
-                Copy-Item -Path (Join-Path $Root 'licensing') -Destination $copy -Recurse
+                Copy-Item -Path (Join-Path $Root 'checks') -Destination $copy -Recurse
                 Copy-Item -Path (Join-Path $Root 'build.ps1') -Destination $copy
-                & pwsh -NoProfile -File (Join-Path $copy 'build.ps1') -Task LicensingData -LicensingCsv $csv *> $null
-                $old = Get-Content -Raw (Join-Path $Root 'licensing' 'bundles.json') | ConvertFrom-Json
-                $new = Get-Content -Raw (Join-Path $copy 'licensing' 'bundles.json') | ConvertFrom-Json
-                foreach ($b in $new.bundles) {
-                    $was = @($old.bundles | Where-Object sku -eq $b.sku)
-                    if ($was.Count -eq 0) { continue }
-                    $added = @($b.features | Where-Object { $_ -notin @($was[0].features) }); $gone = @($was[0].features | Where-Object { $_ -notin @($b.features) })
-                    if ($added.Count -or $gone.Count) { $findings.Add("Microsoft's licensing list changes $($b.sku): $(if ($added.Count) { "adds $($added -join ', ')" })$(if ($added.Count -and $gone.Count) { '; ' })$(if ($gone.Count) { "drops $($gone -join ', ')" }). Run build.ps1 -Task LicensingData with the new CSV.") }
-                }
+                $cat = Join-Path $copy 'checks' 'catalog.json'
+                (Get-Content -Raw $cat) -replace ('"version": "' + [regex]::Escape($pin) + '"'), ('"version": "' + $latest.version + '"') | Set-Content $cat
+                $out = & pwsh -NoProfile -File (Join-Path $copy 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String
+                # The task's own lines, one problem each; the error text under them is wrapped and would be cut.
+                $problems = @([regex]::Matches($out, '(?m)^ATT&CK mapping: ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
+                # A failure that names no mapping is the task failing for some other reason: nothing was learnt about the mappings.
+                if ($LASTEXITCODE -ne 0 -and -not $problems.Count) { throw "build.ps1 -Task AttackData failed on ATT&CK $($latest.version): $(@($out -split "`r?`n" | Where-Object { $_.Trim() })[-1])" }
+                $findings.Add("ATT&CK $($latest.version) is out; the catalog pins $pin. $(if ($problems.Count) { 'Mappings to fix first: ' + ($problems -join '; ') + '.' } else { 'Every mapped technique is still current: move the pin and run build.ps1 -Task AttackData.' })")
             }
-            catch { $notes.Add("Licensing list not checked: $($_.Exception.Message)") }
+        }
 
-            # ATT&CK: a newer release than the pin, and any mapped id it revoked or deprecated.
-            try {
-                $index = Invoke-RestMethod -Uri 'https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/index.json'
-                $latest = @(@($index.collections | Where-Object { $_.name -match 'Enterprise' })[0].versions | Sort-Object { [version]$_.version } -Descending)[0]
-                $pin = (Get-Content -Raw (Join-Path $Root 'checks' 'catalog.json') | ConvertFrom-Json).attack.version
-                if ([version]$latest.version -gt [version]$pin) {
-                    $stix = Join-Path $temp 'enterprise-attack.json'
-                    Invoke-WebRequest -Uri $latest.url -OutFile $stix -UseBasicParsing
-                    $copy = Join-Path $temp 'attack'
-                    New-Item -ItemType Directory -Path $copy -Force | Out-Null
-                    Copy-Item -Path (Join-Path $Root 'checks') -Destination $copy -Recurse
-                    Copy-Item -Path (Join-Path $Root 'build.ps1') -Destination $copy
-                    $cat = Join-Path $copy 'checks' 'catalog.json'
-                    (Get-Content -Raw $cat) -replace ('"version": "' + [regex]::Escape($pin) + '"'), ('"version": "' + $latest.version + '"') | Set-Content $cat
-                    $out = & pwsh -NoProfile -File (Join-Path $copy 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String
-                    # The task's own lines, one problem each; the error text under them is wrapped and would be cut.
-                    $problems = @([regex]::Matches($out, '(?m)^ATT&CK mapping: ([^\r\n]+)') | ForEach-Object { $_.Groups[1].Value.Trim() })
-                    $findings.Add("ATT&CK $($latest.version) is out; the catalog pins $pin. $(if ($problems.Count) { 'Mappings to fix first: ' + ($problems -join '; ') + '.' } else { 'Every mapped technique is still current: move the pin and run build.ps1 -Task AttackData.' })")
-                }
-            }
-            catch { $notes.Add("ATT&CK not checked: $($_.Exception.Message)") }
-
-            # Modules: a newer major or minor version than the one the collectors were tested with.
+        # Modules: a newer major or minor version than the one the collectors were tested with.
+        & $check 'Module versions' {
             $tested = @{}
             foreach ($m in [regex]::Matches((Get-Content -Raw (Join-Path $SrcPath 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '([^']+)'; tested = '([^']+)'")) { $tested[$m.Groups[1].Value] = [version]$m.Groups[2].Value }
+            if (-not $tested.Count) { throw 'no module rows found in Get-PostureModuleRequirement.ps1' }
+            $missed = [System.Collections.Generic.List[string]]::new()
             foreach ($name in $tested.Keys | Sort-Object) {
                 try {
                     $g = Find-Module -Name $name -Repository PSGallery -ErrorAction Stop
                     $v = [version]$g.Version
                     if ($v.Major -gt $tested[$name].Major -or ($v.Major -eq $tested[$name].Major -and $v.Minor -gt $tested[$name].Minor)) { $findings.Add("$name $v is out; the collectors were tested with $($tested[$name]). Test a collection with it and bump 'tested' in Get-PostureModuleRequirement.") }
                 }
-                catch { $notes.Add("$name not checked: $($_.Exception.Message)") }
+                catch { $missed.Add("$name ($((([string]$_.Exception.Message) -split "`r?`n")[0]))") }
             }
+            if ($missed.Count) { throw "not looked up on the PowerShell Gallery: $($missed -join '; ')" }
+        }
 
-            # Graph APIs a check waits on: in beta only today, so the check asks for an attestation instead. When the type
-            # appears in Graph's published v1.0 schema (no sign-in needed), the check can read it.
+        # Microsoft Graph: every read of upkeep/graph-inventory.json against the schema Microsoft publishes
+        # (github.com/microsoftgraph/msgraph-metadata, no sign-in), and the beta types a check waits on. Downloaded
+        # here, on GitHub; the module itself never calls out.
+        & $check 'Graph schema' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'GraphInventory.ps1')
+            $base = 'https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master'
+            $v1File = Join-Path $temp 'graph-v1.0.xml'; $betaFile = Join-Path $temp 'graph-beta.xml'
+            Invoke-WebRequest -Uri "$base/clean_v10_metadata/cleanMetadataWithDescriptionsAndAnnotationsv1.0.xml" -OutFile $v1File -UseBasicParsing
+            Invoke-WebRequest -Uri "$base/clean_beta_metadata/cleanMetadataWithDescriptionsAndAnnotationsbeta.xml" -OutFile $betaFile -UseBasicParsing
+            $v1 = Read-GraphSchema -Path $v1File
+            $beta = Read-GraphSchema -Path $betaFile
+            # A file that parsed to nothing is not a schema: every read would be reported missing.
+            foreach ($s in @(@{ Name = 'v1.0'; Schema = $v1 }, @{ Name = 'beta'; Schema = $beta })) {
+                if (-not $s.Schema.Sets.Count -or -not $s.Schema.Types.Count) { throw "the $($s.Name) schema has no entity sets or types" }
+            }
+            $inventory = Get-Content -Raw (Join-Path $Root 'upkeep' 'graph-inventory.json') | ConvertFrom-Json -AsHashtable
+            $rules = Get-Content -Raw (Join-Path $Root 'upkeep' 'graph-inventory-rules.json') | ConvertFrom-Json -AsHashtable
+            $result = Test-GraphInventorySchema -Inventory $inventory -V1 $v1 -Beta $beta -Rules $rules
+            foreach ($f in $result.Findings) { $findings.Add($f) }
+            foreach ($n in $result.Notes) { $notes.Add($n) }
+            # Graph APIs a check waits on: in beta only today, so the check asks for an attestation instead. When the
+            # type appears in the v1.0 schema, the check can read it.
             $waiting = @(
                 @{ Type = 'copilotPolicySetting'; Check = 'CP-015'; What = 'the Copilot policy settings (web search, image generation and the rest)'; Then = 'read the settings it covers in the collector (delegated CopilotPolicySettings.Read) and keep the attestation for agents and connectors' }
             )
-            try {
-                $schema = Join-Path $temp 'graph-v1.0-metadata.xml'
-                Invoke-WebRequest -Uri 'https://graph.microsoft.com/v1.0/$metadata' -OutFile $schema -UseBasicParsing
-                $text = [System.IO.File]::ReadAllText($schema)
-                foreach ($w in $waiting) { if ($text.Contains("Name=`"$($w.Type)`"")) { $findings.Add("$($w.Check): Microsoft Graph v1.0 now has $($w.Type), $($w.What). Time to $($w.Then).") } }
+            foreach ($w in $waiting) {
+                if (@($v1.Types.get_Keys() | Where-Object { $_.EndsWith(".$($w.Type)", [System.StringComparison]::Ordinal) }).Count) { $findings.Add("$($w.Check): Microsoft Graph v1.0 now has $($w.Type), $($w.What). Time to $($w.Then).") }
             }
-            catch { $notes.Add("Graph v1.0 schema not checked: $($_.Exception.Message)") }
+        }
 
-            # Learn links in the catalog that no longer answer.
+        # Learn links in the catalog that no longer answer. A link that gives no answer at all is not checked, and
+        # neither is the source: one that was not reached cannot be called alive.
+        & $check 'Learn links' {
             $links = @(Get-ChildItem (Join-Path $Root 'checks') -Filter '*.json' | Where-Object { $_.Name -notin 'attack.json', 'catalog.json', 'chains.json', 'facts.json', 'journeys.json', 'layers.json', 'outcomes.json', 'projects.json' } | ForEach-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).checks } | Where-Object { $_.learn } | Group-Object learn)
+            $unreached = [System.Collections.Generic.List[string]]::new()
             foreach ($l in $links) {
                 $code = 0
-                try { $code = [int](Invoke-WebRequest -Uri $l.Name -Method Head -MaximumRedirection 5 -UseBasicParsing -ErrorAction Stop).StatusCode } catch { $code = $(if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 }) }
+                foreach ($method in 'Head', 'Get') {
+                    try { $code = [int](Invoke-WebRequest -Uri $l.Name -Method $method -MaximumRedirection 5 -UseBasicParsing -ErrorAction Stop).StatusCode } catch { $code = $(if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 }) }
+                    # Some servers refuse HEAD; a GET settles it.
+                    if ($code -ge 200 -and $code -lt 400 -or $code -in 404, 410) { break }
+                }
                 if ($code -eq 404 -or $code -eq 410) { $findings.Add("Learn link gone ($code) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
+                elseif ($code -lt 200 -or $code -ge 400) { $unreached.Add("$($l.Name) ($(if ($code -lt 0) { 'no answer' } else { $code }))") }
             }
+            if ($unreached.Count) { throw "$($unreached.Count) of $($links.Count) link(s) gave no usable answer, the first: $($unreached[0])" }
         }
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+
+    $failed = @($sources | Where-Object { $_.state -eq 'failed' })
+    $unchecked = @($sources | Where-Object { $_.state -ne 'checked' })
     $md = [System.Collections.Generic.List[string]]::new()
     $md.Add("# Weekly upkeep, $([datetime]::UtcNow.ToString('yyyy-MM-dd'))"); $md.Add('')
     if ($findings.Count) { $md.Add("$($findings.Count) thing(s) to look at:"); $md.Add(''); foreach ($f in $findings) { $md.Add("- [ ] $f") } }
-    else { $md.Add('Nothing has gone stale.') }
-    if ($notes.Count) { $md.Add(''); $md.Add('Not checked this time:'); $md.Add(''); foreach ($n in $notes) { $md.Add("- $n") } }
+    elseif ($unchecked.Count) { $md.Add("Nothing found in the sources that were checked, but $($unchecked.Count) of $($sources.Count) source(s) were not checked, so this is not an all clear.") }
+    else { $md.Add('Nothing has gone stale: every source was checked.') }
+    if ($failed.Count) { $md.Add(''); $md.Add("Could not be checked: $(@($failed | ForEach-Object { $_.name }) -join ', '). Look at the run, then run it again."); }
+    $md.Add(''); $md.Add('Sources:'); $md.Add('')
+    foreach ($s in $sources) { $md.Add("- $($s.name): $($s.state)$(if ($s.detail) { " ($($s.detail))" })") }
+    if ($notes.Count) { $md.Add(''); $md.Add('For information, nothing to do:'); $md.Add(''); foreach ($n in $notes) { $md.Add("- $n") } }
     $md.Add(''); $md.Add('Written by build.ps1 -Task Upkeep. The module itself never calls out; this runs on GitHub only.')
     [System.IO.File]::WriteAllText($target, ($md -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
-    Write-Host "Upkeep: $($findings.Count) finding(s) -> $target"
+    $status = [ordered]@{ date = [datetime]::UtcNow.ToString('yyyy-MM-dd'); findings = @($findings); sources = @($sources); notes = @($notes) }
+    $statusPath = [System.IO.Path]::ChangeExtension($target, '.json')
+    [System.IO.File]::WriteAllText($statusPath, ((ConvertTo-Json -InputObject $status -Depth 5) -replace "`r`n", "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Upkeep: $($findings.Count) finding(s), $($failed.Count) source(s) not checked -> $target"
+    foreach ($s in $failed) { Write-Warning "Upkeep could not check $($s.name): $($s.detail)" }
 }
 
 function Find-DemoPathLeak {
@@ -1152,7 +1233,7 @@ if ($tasks -contains 'Sign'    -and $tasks -notcontains 'Build') { $tasks.Add('B
 if ($tasks -contains 'Sign') { $null = Get-SigningCertificate }
 
 $stage = $null
-foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Catalog', 'Publish')) {
+foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Catalog', 'Publish')) {
     if ($tasks -notcontains $t) { continue }
     switch ($t) {
         'Clean' { Invoke-Clean }
@@ -1171,6 +1252,7 @@ foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 
         'SecureScoreData' { Invoke-SecureScoreData }
         'MaesterData' { Invoke-MaesterData }
         'ZeroTrustData' { Invoke-ZeroTrustData }
+        'GraphInventory' { Invoke-GraphInventory }
         'Upkeep' { Invoke-Upkeep }
         'Demo' { Invoke-Demo }
         'Accuracy' { Invoke-Accuracy }

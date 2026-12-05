@@ -1,0 +1,40 @@
+{
+  "description": "Written by hand, read by build.ps1 -Task GraphInventory and -Task Upkeep. unparsed: each Graph call whose address the parser cannot follow, matched by file and the piece of code it stopped at, with the reason and the reads it makes, written out. betaKept: a beta read the weekly check finds in v1.0 too, and why it stays on beta. accepted: a read whose schema findings are known and stand, with the reason. Every entry needs a reason; an unparsed entry that no longer matches a call fails the task.",
+  "unparsed": [
+    {
+      "file": "Invoke-PostureEntraCollection.ps1",
+      "expression": "$_.url",
+      "reason": "The provisioning step asks for each job's schema by a url it keeps beside the row the answer belongs to, so the address is a property of a list built at run time.",
+      "reads": [
+        { "version": "v1.0", "path": "servicePrincipals/{id}/synchronization/jobs/{id}/schema" }
+      ]
+    },
+    {
+      "file": "Invoke-PostureGraphRequest.ps1",
+      "expression": "Invoke-MgGraphRequest @params",
+      "reason": "Invoke-PostureGraphPage, the wrapper's own request: it sends the address Invoke-PostureGraphRequest was given, and the callers of that are what this inventory lists.",
+      "reads": []
+    }
+  ],
+  "betaKept": [
+    {
+      "path": "applications",
+      "reason": "The Application Proxy step filters on onPremisesPublishing/isOnPremPublishingEnabled, which is on beta only (Invoke-PostureEntraCollection.ps1, Application Proxy applications)."
+    },
+    {
+      "path": "roleManagement/directory/roleDefinitions",
+      "reason": "isPrivileged: v1.0 refused it in a $select on a live run on 2026-10-13. The v1.0 schema lists it now; whether v1.0 still refuses it is not known (verify), as the Role privilege step says."
+    },
+    {
+      "path": "identity/conditionalAccess/policies",
+      "reason": "The agent conditions (includeAgentIdServicePrincipals and the rest) and the Global Secure Access session controls the callers read are on beta only (verify), and Export-PostureCaSnapshot -ApiVersion beta is the caller's choice."
+    }
+  ],
+  "accepted": [
+    {
+      "version": "v1.0",
+      "path": "users/microsoft.graph.AgentUser",
+      "reason": "a fallback the Agent users step tries only when Graph refuses users/microsoft.graph.agentUser; the schema names only agentUser (verify that a tenant ever needs it)"
+    }
+  ]
+}

@@ -9,6 +9,19 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- The weekly upkeep can no longer report all clear when it checked nothing. Each source (the licensing review dates,
+  Microsoft's licensing list, ATT&CK, the module versions, the Graph schema and the Learn links) now ends checked,
+  failed with the reason, or skipped, and the report lists them. The issue closes only when every source was checked
+  and nothing was found; a source that failed keeps it open, or opens it, and turns the run red. Until now a week
+  where every download failed closed the issue, and a licensing rebuild that failed read as "no change".
+  The upkeep also checks every Graph read the module makes against Microsoft's published schema (msgraph-metadata,
+  v1.0 and beta): a path or property the schema lacks, anything it marks deprecated, with the dates, and a beta read
+  that is now in v1.0. The reads come from `upkeep/graph-inventory.json`, generated from the module's code by
+  `build.ps1 -Task GraphInventory` (150 reads today) and held to the code by a test; a call the parser cannot follow
+  must be listed with its reason in `upkeep/graph-inventory-rules.json`. Its first run finds three reads missing from
+  the published beta schema: `networkAccess/deployments` (NET-023), `networkAccess/privateNetworks` (NET-022) and the
+  `dynamicMembershipPriority` property of a group (all (verify) on a live tenant), and five beta reads of the Global
+  Secure Access collector that v1.0 now has. Nothing changes in the module. (2026-12-04)
 - After a licence lapses or the tier drops, earlier runs are scored over the domains the current tier assesses. A
   run below the full tier counts only its licensed domains, and an earlier full-tier run counted every domain, so the
   trend's score and domain deltas, the score history and the outcome lines moved because the scope changed. Below

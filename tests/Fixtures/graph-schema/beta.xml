@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md. -->
+<!-- A made-up Graph beta schema in the layout of Microsoft's msgraph-metadata CSDL, for tests/Upkeep.Tests.ps1: a
+     second namespace without an alias, a navigation Microsoft took away (networkAccess/deployments) whose type is
+     marked deprecated, a set that is in v1.0 too (widgets) and one that is beta only (gadgets). -->
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="microsoft.graph" Alias="graph" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="entity" Abstract="true">
+        <Key>
+          <PropertyRef Name="id" />
+        </Key>
+        <Property Name="id" Type="Edm.String" Nullable="false" />
+      </EntityType>
+      <EntityType Name="directoryObject" BaseType="graph.entity" OpenType="true" />
+      <EntityType Name="group" BaseType="graph.directoryObject" OpenType="true">
+        <Property Name="displayName" Type="Edm.String" />
+      </EntityType>
+      <EntityType Name="widget" BaseType="graph.entity">
+        <Property Name="name" Type="Edm.String" />
+        <Property Name="colour" Type="Edm.String" />
+      </EntityType>
+      <EntityType Name="gadget" BaseType="graph.entity">
+        <Property Name="name" Type="Edm.String" />
+      </EntityType>
+      <EntityContainer Name="GraphService">
+        <EntitySet Name="groups" EntityType="graph.group" />
+        <EntitySet Name="widgets" EntityType="graph.widget" />
+        <EntitySet Name="gadgets" EntityType="graph.gadget" />
+        <Singleton Name="networkAccess" Type="microsoft.graph.networkaccess.networkAccessRoot" />
+      </EntityContainer>
+    </Schema>
+    <Schema Namespace="microsoft.graph.networkaccess" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EntityType Name="networkAccessRoot" BaseType="graph.entity">
+        <NavigationProperty Name="forwardingProfiles" Type="Collection(microsoft.graph.networkaccess.forwardingProfile)" ContainsTarget="true" />
+      </EntityType>
+      <EntityType Name="forwardingProfile" BaseType="graph.entity">
+        <Property Name="name" Type="Edm.String" />
+      </EntityType>
+      <EntityType Name="deployment" BaseType="graph.entity">
+        <Property Name="status" Type="Edm.String" />
+      </EntityType>
+      <Annotations Target="microsoft.graph.networkaccess.deployment">
+        <Annotation Term="Org.OData.Core.V1.Revisions">
+          <Collection>
+            <Record>
+              <PropertyValue Date="2024-07-10" Property="Date" />
+              <PropertyValue Property="Kind">
+                <EnumMember>Org.OData.Core.V1.RevisionKind/Deprecated</EnumMember>
+              </PropertyValue>
+              <PropertyValue Date="2024-10-10" Property="RemovalDate" />
+            </Record>
+          </Collection>
+        </Annotation>
+      </Annotations>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

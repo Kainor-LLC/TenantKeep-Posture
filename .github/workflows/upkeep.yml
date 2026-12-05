@@ -2,8 +2,10 @@
 name: Weekly upkeep
 
 # What has gone stale in the data the module ships: Microsoft's licensing list, MITRE ATT&CK, the PowerShell modules
-# the collectors were tested with, beta Graph APIs a check waits on, and Learn links. build.ps1 -Task Upkeep writes the report; this files it as one
-# issue, updated in place each week. Nothing here touches a tenant, and the module itself never calls out.
+# the collectors were tested with, every Graph read the module makes against Microsoft's published schema, and Learn
+# links. build.ps1 -Task Upkeep writes the report and the state of each source beside it; this files the report as one
+# issue, updated in place each week. The issue closes only when every source was checked and nothing was found, and a
+# source that could not be checked turns the run red. Nothing here touches a tenant, and the module itself never calls out.
 on:
   schedule:
     - cron: '0 7 * * 1'
@@ -28,12 +30,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $body = Get-Content -Raw out/upkeep.md
+          # All clear only when every source was checked and nothing was found. A source that failed or was skipped
+          # keeps the issue open, or opens it, with the report saying which.
+          $status = Get-Content -Raw out/upkeep.json | ConvertFrom-Json
           $existing = gh issue list --state open --label upkeep --json number --jq '.[0].number'
-          if ($body -match 'Nothing has gone stale') {
-            if ($existing) { gh issue close $existing --comment 'Nothing has gone stale this week.' }
+          $unchecked = @($status.sources | Where-Object { $_.state -ne 'checked' })
+          if (@($status.findings).Count -eq 0 -and @($status.sources).Count -gt 0 -and $unchecked.Count -eq 0) {
+            if ($existing) { gh issue close $existing --comment 'Every source was checked and nothing has gone stale this week.' }
             return
           }
           gh label create upkeep --description 'Weekly upkeep report' --color c5def5 2>$null
           if ($existing) { gh issue edit $existing --body-file out/upkeep.md }
           else { gh issue create --title 'Weekly upkeep' --label upkeep --body-file out/upkeep.md }
+
+      - name: Fail the run when a source could not be checked
+        shell: pwsh
+        run: |
+          $status = Get-Content -Raw out/upkeep.json | ConvertFrom-Json
+          $failed = @($status.sources | Where-Object { $_.state -eq 'failed' })
+          if ($failed.Count) { throw "Upkeep could not check $($failed.Count) source(s): $(@($failed | ForEach-Object { "$($_.name) ($($_.detail))" }) -join '; ')" }

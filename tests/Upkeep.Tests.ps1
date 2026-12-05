@@ -1,8 +1,86 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
+# build.ps1 -Task Upkeep and .github/workflows/upkeep.yml. Every source the report reads from the network is stood in for
+# here (Invoke-WebRequest, Invoke-RestMethod, Find-Module, and the child build), so no test downloads anything, and the
+# workflow's own steps are run on what the task wrote, with gh stood in for, to see when the issue closes and when the
+# run fails.
+BeforeAll {
+    $script:Repo = Join-Path $PSScriptRoot '..'
+    $script:Schemas = Join-Path $PSScriptRoot 'Fixtures' 'graph-schema'
+    . (Join-Path $PSScriptRoot 'Fixtures' 'GraphInventory.ps1')
+
+    # A copy of what the task reads: build.ps1, the licensing data, a catalog of one check, the module requirement
+    # list, the inventory parser, and an inventory whose reads the made-up schemas answer without a finding.
+    function Copy-UpkeepTree {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'checks'), (Join-Path $root 'upkeep'), (Join-Path $root 'tests' 'Fixtures'), (Join-Path $root 'TenantKeep.Posture' 'Private') -Force | Out-Null
+        Copy-Item (Join-Path $script:Repo 'build.ps1') $root
+        Copy-Item (Join-Path $script:Repo 'licensing') $root -Recurse
+        Copy-Item (Join-Path $script:Repo 'checks' 'catalog.json') (Join-Path $root 'checks')
+        Copy-Item (Join-Path $script:Repo 'tests' 'Fixtures' 'GraphInventory.ps1') (Join-Path $root 'tests' 'Fixtures')
+        Copy-Item (Join-Path $script:Repo 'TenantKeep.Posture' 'Private' 'Get-PostureModuleRequirement.ps1') (Join-Path $root 'TenantKeep.Posture' 'Private')
+        @{ domain = 'identity'; checks = @(@{ id = 'ID-001'; learn = 'https://learn.microsoft.com/entra/fundamentals/whatis' }) } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $root 'checks' 'identity.json')
+        $inventory = [ordered]@{ description = 'made up'; reads = @(
+                [ordered]@{ path = 'users'; version = 'v1.0'; method = 'GET'; select = @('displayName', 'id'); expand = @(); files = @('Read-MadeUp.ps1') }
+                [ordered]@{ path = 'policies/authorizationPolicy'; version = 'v1.0'; method = 'GET'; select = @(); expand = @(); files = @('Read-MadeUp.ps1') }
+                [ordered]@{ path = 'gadgets'; version = 'beta'; method = 'GET'; select = @('name'); expand = @(); files = @('Read-MadeUp.ps1') }
+            ); unparsed = @()
+        }
+        $inventory | ConvertTo-Json -Depth 6 | Set-Content (Join-Path $root 'upkeep' 'graph-inventory.json')
+        @{ unparsed = @(); betaKept = @(); accepted = @() } | ConvertTo-Json | Set-Content (Join-Path $root 'upkeep' 'graph-inventory-rules.json')
+        $root
+    }
+
+    # The versions the collectors were tested with, which the Gallery stand-in answers by default.
+    $script:Tested = @{}
+    foreach ($m in [regex]::Matches((Get-Content -Raw (Join-Path $script:Repo 'TenantKeep.Posture' 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '([^']+)'; tested = '([^']+)'")) { $script:Tested[$m.Groups[1].Value] = $m.Groups[2].Value }
+    $script:AttackPin = (Get-Content -Raw (Join-Path $script:Repo 'checks' 'catalog.json') | ConvertFrom-Json).attack.version
+
+    # A run step of the upkeep workflow, as the script GitHub hands pwsh.
+    function Get-UpkeepStep([string] $Name) {
+        $lines = @(Get-Content -LiteralPath (Join-Path $script:Repo '.github' 'workflows' 'upkeep.yml'))
+        $at = [array]::IndexOf($lines, @($lines | Where-Object { $_ -match "^\s+- name: $([regex]::Escape($Name))\s*$" })[0])
+        if ($at -lt 0) { throw "No step named '$Name' in upkeep.yml." }
+        for ($i = $at + 1; $i -lt $lines.Count -and $lines[$i] -notmatch '^\s+- '; $i++) {
+            if ($lines[$i] -match '^(\s+)run: \|\s*$') {
+                $indent = $Matches[1].Length
+                $body = for ($j = $i + 1; $j -lt $lines.Count -and ($lines[$j] -eq '' -or ($lines[$j].Length - $lines[$j].TrimStart().Length) -gt $indent); $j++) { $lines[$j] }
+                $cut = (@($body | Where-Object { $_.Trim() })[0] -replace '^(\s*).*', '$1').Length
+                return (@($body | ForEach-Object { if ($_.Length -ge $cut) { $_.Substring($cut) } else { $_.Trim() } }) -join "`n")
+            }
+        }
+        throw "Step '$Name' has no run block."
+    }
+
+    # The two steps after the report, run in the folder the report was written to, with gh answering from a list.
+    # Returns the gh calls and whether the last step failed the run.
+    function Invoke-UpkeepWorkflow {
+        param([string] $Folder, [string] $Existing = '')
+        $calls = [System.Collections.Generic.List[string]]::new()
+        function gh { $calls.Add(($args -join ' ')); if ($args[0] -eq 'issue' -and $args[1] -eq 'list') { $Existing } }
+        Push-Location $Folder
+        try {
+            & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'`n" + (Get-UpkeepStep 'File it as the upkeep issue'))) *> $null
+            $failure = $null
+            try { & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'`n" + (Get-UpkeepStep 'Fail the run when a source could not be checked'))) *> $null }
+            catch { $failure = $_.Exception.Message }
+        }
+        finally { Pop-Location }
+        [pscustomobject]@{ Calls = @($calls); Failure = $failure }
+    }
+
+    # build.ps1 -Task Upkeep in this process, so the stand-ins below answer its calls. Returns the folder of the report.
+    function Invoke-UpkeepTask {
+        param([string] $Root)
+        $out = Join-Path $Root 'out'
+        & (Join-Path $Root 'build.ps1') -Task Upkeep -UpkeepReport (Join-Path $out 'upkeep.md') *> $null
+        $out
+    }
+}
+
 Describe 'Upkeep task' {
-    It 'reports a licensing file past its review date and says what -Offline skipped' {
+    It 'reports a licensing file past its review date and lists each network source as skipped with -Offline' {
         $root = Join-Path $TestDrive 'build'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         Copy-Item (Join-Path $PSScriptRoot '..' 'build.ps1') $root
@@ -18,8 +96,11 @@ Describe 'Upkeep task' {
         $md = Get-Content -Raw $report
         $md | Should -Match '^# Weekly upkeep, \d{4}-\d{2}-\d{2}'
         $md | Should -Match '- \[ \] licensing/bundle-list\.json was last reviewed on 2020-01-01'
-        $md | Should -Match 'Offline: the licensing list, ATT&CK, module versions, Graph APIs and Learn links were not checked\.'
+        foreach ($source in 'Licensing list', 'ATT&CK', 'Module versions', 'Graph schema', 'Learn links') { $md | Should -Match "(?m)^- $([regex]::Escape($source)): skipped \(run with -Offline\)$" }
+        $md | Should -Match '(?m)^- Licensing review dates: checked$'
         $md | Should -Not -Match ([char]0x2014)
+        $status = Get-Content -Raw (Join-Path $TestDrive 'upkeep.json') | ConvertFrom-Json
+        @($status.sources | Where-Object state -EQ 'skipped').Count | Should -Be 5
     }
 
     It 'files the report from a workflow that only reads the repository and writes issues' {
@@ -29,5 +110,182 @@ Describe 'Upkeep task' {
         $yml | Should -Match '(?m)^\s+issues: write\r?$'
         $yml | Should -Not -Match 'secrets\.'
         $yml | Should -Match 'build\.ps1 -Task Upkeep'
+    }
+}
+
+Describe 'Each source checked, failed or skipped, and the issue' {
+    BeforeAll {
+        # What the stand-ins answer, from a global function, because they are called from inside build.ps1, where
+        # $script: is build.ps1's own.
+        $standIn = @{ Fail = @(); ChildExit = 0; Schemas = $script:Schemas; Tested = $script:Tested; AttackPin = $script:AttackPin }
+        Set-Item -Path function:global:Get-TkpUpkeepStandIn -Value { $standIn }.GetNewClosure()
+    }
+    AfterAll { Remove-Item -Path Function:\Get-TkpUpkeepStandIn -ErrorAction SilentlyContinue }
+    BeforeEach {
+        (Get-TkpUpkeepStandIn).Fail = @()
+        (Get-TkpUpkeepStandIn).ChildExit = 0
+        Mock Invoke-WebRequest {
+            $s = Get-TkpUpkeepStandIn
+            $what = $(switch -Wildcard ($Uri) { '*licensing.csv' { 'Licensing list' } '*clean_v10_metadata*' { 'Graph v1.0' } '*clean_beta_metadata*' { 'Graph beta' } '*learn.microsoft.com*' { 'Learn links' } default { 'other' } })
+            if ($s.Fail -contains $what) { throw "The remote name could not be resolved ($what)" }
+            if ($what -eq 'Graph v1.0') { Copy-Item (Join-Path $s.Schemas 'v1.0.xml') $OutFile; return }
+            if ($what -eq 'Graph beta') { Copy-Item (Join-Path $s.Schemas 'beta.xml') $OutFile; return }
+            if ($OutFile) { Set-Content -LiteralPath $OutFile -Value 'made up'; return }
+            [pscustomobject]@{ StatusCode = 200 }
+        }
+        Mock Invoke-RestMethod {
+            $s = Get-TkpUpkeepStandIn
+            if ($s.Fail -contains 'ATT&CK') { throw 'The remote name could not be resolved (ATT&CK)' }
+            [pscustomobject]@{ collections = @([pscustomobject]@{ name = 'Enterprise ATT&CK'; versions = @([pscustomobject]@{ version = $s.AttackPin; url = 'https://example.invalid/enterprise.json' }) }) }
+        }
+        Mock Find-Module {
+            $s = Get-TkpUpkeepStandIn
+            if ($s.Fail -contains 'Module versions') { throw 'Unable to resolve package source https://www.powershellgallery.com/api/v2' }
+            [pscustomobject]@{ Version = $s.Tested[[string]$Name] }
+        }
+        # The child build that rebuilds bundles.json from the downloaded list: it leaves the copy as it was, and ends
+        # with the exit code the test asks for.
+        Mock pwsh { 'LicensingData: done'; $global:LASTEXITCODE = (Get-TkpUpkeepStandIn).ChildExit }
+    }
+
+    It 'closes the issue only when every source was checked and nothing was found' {
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.sources | ForEach-Object { "$($_.name)=$($_.state)" }) | Should -Be @('Licensing review dates=checked', 'Licensing list=checked', 'ATT&CK=checked', 'Module versions=checked', 'Graph schema=checked', 'Learn links=checked')
+        @($status.findings).Count | Should -Be 0
+        Get-Content -Raw (Join-Path $out 'upkeep.md') | Should -Match 'Nothing has gone stale: every source was checked\.'
+
+        $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4'
+        $run.Calls | Should -Contain "issue close 4 --comment Every source was checked and nothing has gone stale this week."
+        @($run.Calls | Where-Object { $_ -like 'issue edit*' -or $_ -like 'issue create*' }).Count | Should -Be 0
+        $run.Failure | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the issue open and fails the run when every network source fails' {
+        (Get-TkpUpkeepStandIn).Fail = @('Licensing list', 'ATT&CK', 'Module versions', 'Graph v1.0', 'Graph beta', 'Learn links')
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.sources | Where-Object state -EQ 'failed' | ForEach-Object name) | Should -Be @('Licensing list', 'ATT&CK', 'Module versions', 'Graph schema', 'Learn links')
+        @($status.sources | Where-Object state -EQ 'failed' | ForEach-Object detail) | Should -Not -Contain ''
+        $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
+        $md | Should -Not -Match 'Nothing has gone stale'
+        $md | Should -Match 'not an all clear'
+        $md | Should -Match '(?m)^- Graph schema: failed \(.*could not be resolved \(Graph v1\.0\)\)$'
+
+        $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4'
+        @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
+        $run.Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
+        $run.Failure | Should -BeLike 'Upkeep could not check 5 source(s): Licensing list (*'
+    }
+
+    It 'opens the issue and fails the run, naming the source, when one source fails and nothing is found' {
+        (Get-TkpUpkeepStandIn).Fail = @('Graph beta')
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.sources | Where-Object state -NE 'checked' | ForEach-Object name) | Should -Be @('Graph schema')
+        @($status.findings).Count | Should -Be 0
+
+        $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent)
+        @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
+        $run.Calls | Should -Contain 'issue create --title Weekly upkeep --label upkeep --body-file out/upkeep.md'
+        $run.Failure | Should -BeLike 'Upkeep could not check 1 source(s): Graph schema (*Graph beta*'
+    }
+
+    It 'counts a licensing rebuild that failed as the licensing list not checked, never as no change' {
+        (Get-TkpUpkeepStandIn).ChildExit = 1
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        $licensing = @($status.sources | Where-Object name -EQ 'Licensing list')[0]
+        $licensing.state | Should -Be 'failed'
+        $licensing.detail | Should -BeLike 'build.ps1 -Task LicensingData failed on the new list*'
+        (Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4').Failure | Should -BeLike '*Licensing list*'
+    }
+
+    It 'fails the Graph schema source on a file that is not a schema' {
+        Mock Invoke-WebRequest -ParameterFilter { $Uri -like '*clean_beta_metadata*' } { Set-Content -LiteralPath $OutFile -Value '<html><body>Rate limited</body></html>' }
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $graph = @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).sources | Where-Object name -EQ 'Graph schema')[0]
+        $graph.state | Should -Be 'failed'
+        $graph.detail | Should -Be 'the beta schema has no entity sets or types'
+    }
+
+    It 'puts what the schema check finds into the report' {
+        $root = Copy-UpkeepTree
+        $file = Join-Path $root 'upkeep' 'graph-inventory.json'
+        $doc = Get-Content -Raw $file | ConvertFrom-Json -AsHashtable
+        $doc['reads'] += [ordered]@{ path = 'networkAccess/deployments'; version = 'beta'; method = 'GET'; select = @(); expand = @(); files = @('Invoke-PostureNetworkAccessCollection.ps1') }
+        $doc | ConvertTo-Json -Depth 6 | Set-Content $file
+        $out = Invoke-UpkeepTask -Root $root
+        $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
+        $md | Should -Match '(?m)^1 thing\(s\) to look at:$'
+        $md | Should -Match '- \[ \] Graph beta has no networkAccess/deployments: microsoft\.graph\.networkaccess\.networkAccessRoot has no deployments\.'
+        (Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4').Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
+    }
+}
+
+Describe 'The Graph schema check' {
+    BeforeAll {
+        $script:V1 = Read-GraphSchema -Path (Join-Path $script:Schemas 'v1.0.xml')
+        $script:Beta = Read-GraphSchema -Path (Join-Path $script:Schemas 'beta.xml')
+        # Each read as 'version path [select,select]': 'v1.0 users id,displayName'.
+        function Test-Read {
+            param([string[]] $Reads, [hashtable] $Rules = @{})
+            $inventory = @{ reads = @($Reads | ForEach-Object {
+                        $version, $path, $select = $_ -split ' '
+                        @{ path = $path; version = $version; method = 'GET'; select = @(if ($select) { $select -split ',' }); expand = @(); files = @('Read-MadeUp.ps1') }
+                    })
+            }
+            Test-GraphInventorySchema -Inventory $inventory -V1 $script:V1 -Beta $script:Beta -Rules $Rules
+        }
+    }
+
+    It 'finds nothing to say about reads the schema has' {
+        $r = Test-Read 'v1.0 users id,displayName,accountEnabled', 'v1.0 users/{id}/memberOf id', 'v1.0 policies/authorizationPolicy allowInvitesFrom', 'v1.0 directoryObjects/getByIds', 'v1.0 groups/{id}/members displayName', 'beta gadgets name', 'beta networkAccess/forwardingProfiles name'
+        $r.Findings | Should -BeNullOrEmpty
+        $r.Notes | Should -BeNullOrEmpty
+    }
+
+    It 'reports a deprecated property with its dates and Microsoft''s words, written in a block or inside the property' {
+        $r = Test-Read 'v1.0 users id,legacyFlag', 'v1.0 groups oldClassification'
+        @($r.Findings).Count | Should -Be 2
+        $r.Findings[0] | Should -Be 'Graph v1.0 marks microsoft.graph.user/legacyFlag deprecated since 2026-01-15, to be removed on 2027-01-15. Read by GET v1.0/users (Read-MadeUp.ps1). Microsoft says: legacyFlag is deprecated. Use newFlag.'
+        $r.Findings[1] | Should -BeLike 'Graph v1.0 marks microsoft.graph.group/oldClassification deprecated since 2025-06-01, to be removed on 2026-06-01.*'
+    }
+
+    It 'reports a path the schema does not have, and a property it does not have' {
+        $r = Test-Read 'beta networkAccess/deployments', 'beta groups/{id} displayName,dynamicMembershipPriority', 'v1.0 users/microsoft.graph.AgentUser id', 'v1.0 printers'
+        $r.Findings | Should -Be @(
+            'Graph beta has no networkAccess/deployments: microsoft.graph.networkaccess.networkAccessRoot has no deployments. Read by GET beta/networkAccess/deployments (Read-MadeUp.ps1).'
+            'Graph beta groups/{id} has no property dynamicMembershipPriority, which the read selects or expands. Read by GET beta/groups/{id} (Read-MadeUp.ps1).'
+            'Graph v1.0 has no users/microsoft.graph.AgentUser: microsoft.graph.user has no microsoft.graph.AgentUser. Read by GET v1.0/users/microsoft.graph.AgentUser (Read-MadeUp.ps1).'
+            'Graph v1.0 has no printers: no entity set or singleton named printers. Read by GET v1.0/printers (Read-MadeUp.ps1).'
+        )
+    }
+
+    It 'reports a beta read that v1.0 now has with every property it selects, and only notes one that selects nothing' {
+        $r = Test-Read 'beta widgets name', 'beta widgets/{id}', 'beta gadgets/{id} name'
+        $r.Findings | Should -Be @('beta/widgets is in Graph v1.0 now, with every property the read selects. Move it to v1.0, or say in graph-inventory-rules.json why it stays on beta. Read by GET beta/widgets (Read-MadeUp.ps1).')
+        @($r.Notes) | Should -Be @('beta/widgets/{id} is in v1.0 too, but the read selects no properties, so whether v1.0 has everything it reads is not known. Read by GET beta/widgets/{id} (Read-MadeUp.ps1).')
+    }
+
+    It 'turns a finding into a note, with its reason, when the rules say why it stands' {
+        $rules = @{
+            betaKept = @(@{ path = 'widgets'; reason = 'it filters on colour, which is beta only' })
+            accepted = @(@{ version = 'v1.0'; path = 'users/microsoft.graph.AgentUser'; reason = 'a fallback' })
+        }
+        $r = Test-Read 'beta widgets name', 'v1.0 users/microsoft.graph.AgentUser id' -Rules $rules
+        $r.Findings | Should -BeNullOrEmpty
+        $r.Notes | Should -Be @(
+            'beta/widgets is in v1.0 too, and stays on beta: it filters on colour, which is beta only'
+            'Known, and stands (a fallback): Graph v1.0 has no users/microsoft.graph.AgentUser: microsoft.graph.user has no microsoft.graph.AgentUser. Read by GET v1.0/users/microsoft.graph.AgentUser (Read-MadeUp.ps1).'
+        )
+    }
+
+    It 'reads the deprecation notices of a namespace without an alias, and keeps only Deprecated revisions' {
+        $script:Beta.Deprecated.ContainsKey('microsoft.graph.networkaccess.deployment') | Should -BeTrue
+        $script:Beta.Deprecated['microsoft.graph.networkaccess.deployment'].RemovalDate | Should -Be '2024-10-10'
+        $script:V1.Deprecated.ContainsKey('microsoft.graph.widget') | Should -BeFalse -Because 'an Added revision is not a deprecation'
+        $script:V1.Sets['users'] | Should -Be 'microsoft.graph.user'
+        $script:Beta.Types['microsoft.graph.widget'].Base | Should -Be 'microsoft.graph.entity' -Because 'graph. is the alias of microsoft.graph'
     }
 }
