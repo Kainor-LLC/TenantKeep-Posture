@@ -40,8 +40,9 @@ What you need:
   (Graph 2.39, Exchange 3.10, PnP 3.2, Teams 7.9, Az.Accounts 5.5, Az.ResourceGraph 1.3 as of October 2026); an
   older version runs with a warning, and every run records the versions it used in collection.json.
   `Install-PostureRequirement` installs the missing and older ones from the PowerShell Gallery for the current user,
-  at least the tested version and below its next major version; add `-WhatIf` to see what it would install first. A
-  run never installs anything itself. PnP.PowerShell 2.12.0 is known to work except for the restricted search read
+  at least the tested version and below its next major version, with the modules each depends on at whatever version
+  it asks for. It asks before each one; add `-WhatIf` to see what it would install first, or `-Confirm:$false` in a
+  script. Start a new PowerShell session after an update. A run never installs anything itself. PnP.PowerShell 2.12.0 is known to work except for the restricted search read
   behind the Copilot gate C9.
 - An account that can read: Global Reader covers Entra, Intune, Defender, Exchange, Teams and most of Purview;
   SharePoint needs SharePoint Administrator; Azure needs Reader and Security Reader on the subscriptions. A few reads

@@ -11,8 +11,9 @@ landed on main.
 
 - `Install-PostureRequirement` installs the service modules the collectors need that are missing or older than the
   tested version, from the PowerShell Gallery for the current user only, at least the tested version and below its
-  next major version. `-WhatIf` lists what it would install with the version range, and `-Name` limits it to some
-  modules. A module that fails does not stop the others, and the command ends with an error naming the ones that
+  next major version, along with the modules each depends on at the version that module asks for. It asks before
+  each install (`-Confirm:$false` for a script), reports a No as declined, `-WhatIf` lists what it would install with
+  the version range, and `-Name` limits it to some modules. A module that fails does not stop the others, and the command ends with an error naming the ones that
   failed. Runs still never install anything: a missing module is skipped with the install line, as before.
   `Get-PostureRequirement`'s second example, which looked as if it installed but only printed the install lines,
   now points to the new command. (2026-12-04)
