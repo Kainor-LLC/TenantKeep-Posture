@@ -131,13 +131,17 @@ function ConvertTo-PostureReportHtml {
     # The score as a ring with its change, target and projection; its history; open findings by severity; the attack
     # path; the accepted-risk ledger.
     $st = $(if ($r.Contains('story') -and $r.story) { $r.story } else { [ordered]@{} })
+    # Every score is shown with its coverage, and labelled partial below the threshold (Get-PostureScoreCoverage).
+    $coverageOf = { param($Coverage, [string] $For) '<span class="coverage" data-coverage-for="' + (& $h $For) + '">' + (& $h $Coverage.text) + '</span>' }
+    $partialOf = { param($Coverage, [string] $For) if ($Coverage.partial) { '<p class="banner warn partial-score" data-partial-for="' + (& $h $For) + '">' + (& $h (Format-PosturePartialScore -Coverage $Coverage)) + '</p>' } else { '' } }
+    $sc = $r.score.coverage
     $delta = $(if ($r.trend) { $r.trend.scoreDelta } elseif ($st.Contains('history') -and @($st.history).Count -ge 2) { @($st.history)[-1].value - @($st.history)[-2].value } else { $null })
     $storyCards = @()
     $proj = $(if ($st.Contains('projected')) { $st.projected } else { $null })
-    $storyCards += ConvertTo-PostureChartCard -Title 'Posture Score' -Takeaway "$(if ($null -eq $r.score.value) { 'No check could be scored.' } else { "$($r.score.value) of 100, grade $($r.score.grade)." })$(if ($null -ne $proj -and $proj -gt $r.score.value) { " Fixing the top five recommendations brings it to $proj." })" -Body ((ConvertTo-PostureScoreRing -Value $r.score.value -Delta $delta -Projected $proj -Grade $r.score.grade) + '<p class="hint">' + (& $h "$($r.score.method) $($r.score.evaluated) checks scored.") + '</p>')
+    $storyCards += ConvertTo-PostureChartCard -Title 'Posture Score' -Takeaway "$(if ($null -eq $r.score.value) { "No check could be scored; $($sc.text)." } else { "$($r.score.value) of 100, grade $($r.score.grade); $($sc.text)." })$(if ($null -ne $proj -and $proj -gt $r.score.value) { " Fixing the top five recommendations brings it to $proj." })" -Body ((ConvertTo-PostureScoreRing -Value $r.score.value -Delta $delta -Projected $proj -Grade $r.score.grade) + (& $partialOf $sc 'overall') + '<p class="hint">' + (& $h $r.score.method) + ' ' + (& $coverageOf $sc 'overall') + '.</p>')
     if ($st.Contains('history') -and @($st.history).Count -ge 2) {
         $first = @($st.history)[0].value; $lastV = @($st.history)[-1].value
-        $storyCards += ConvertTo-PostureChartCard -Title 'Score Over Time' -Takeaway "From $first to $lastV over $(@($st.history).Count) runs.$(if (@($st.history | Where-Object { $_.Contains('mark') -and $_['mark'] }).Count) { ' A dashed upright line is a run whose check catalog is another, or not known: the scores before and after it are not measured the same way.' })" -Body (ConvertTo-PostureLineChart -Name 'Posture score by run' -Percent -Point @($st.history))
+        $storyCards += ConvertTo-PostureChartCard -Title 'Score Over Time' -Takeaway "From $first to $lastV over $(@($st.history).Count) runs$(if (@($st.history)[0].Contains('coverage') -and @($st.history)[0].coverage) { "; checks judged: $(@($st.history)[0].coverage.text) in the first, $($sc.text) now" }).$(if (@($st.history | Where-Object { $_.Contains('mark') -and $_['mark'] }).Count) { ' A dashed upright line is a run whose check catalog is another, or not known: the scores before and after it are not measured the same way.' })" -Body (ConvertTo-PostureLineChart -Name 'Posture score by run' -Percent -Point @($st.history))
     }
     $sevOpen = @('Critical', 'High', 'Medium', 'Low' | ForEach-Object { $sv = $_; [ordered]@{ label = $sv; value = @($r.results | Where-Object { $_.status -eq 'fail' -and $_.severity -eq $sv }).Count; tone = @{ Critical = 'err'; High = 'warn'; Medium = 'c1'; Low = 'na' }[$sv] } })
     $storyCards += ConvertTo-PostureChartCard -Title 'Open Findings by Severity' -Takeaway "$(@($sevOpen)[0].value) critical and $(@($sevOpen)[1].value) high findings are open." -Body (ConvertTo-PostureRankedBarChart -Name 'Open findings by severity' -KeepOrder -Item $sevOpen) -ViewAllLabel 'Go to Recommendations'
@@ -150,7 +154,7 @@ function ConvertTo-PostureReportHtml {
                 $tone = $(if ($_.score -ge 80) { 'ok' } elseif ($_.score -ge 60) { 'warn' } else { 'err' })
                 $prev = $(if (@($_.trend).Count -ge 2) { @($_.trend)[-2] } else { $null })
                 $chg = $(if ($null -eq $prev) { '' } elseif ($_.score -gt $prev) { "+$($_.score - $prev) since the last run" } elseif ($_.score -lt $prev) { "$($_.score - $prev) since the last run" } else { 'no change since the last run' })
-                '<div class="outcome"><div class="outcome-head"><span class="outcome-name">' + (& $h $_.name) + '</span><span class="status-dot t-' + $tone + '" aria-hidden="true">' + $(if ($tone -eq 'ok') { [string][char]0x2713 } elseif ($tone -eq 'warn') { '!' } else { [string][char]0x2715 }) + '</span></div><div class="outcome-score"><span class="n">' + $_.score + '</span><span class="muted">of 100, target 80</span>' + (ConvertTo-PostureSparkline -Name $_.name -Value @($_.trend)) + '</div><p class="hint">' + (& $h $_.what) + '</p><p class="hint">' + $(if (@($_.failing).Count) { @($_.failing).Count.ToString() + ' failing: ' + (@($_.failing | Select-Object -First 4 | ForEach-Object { '<a href="#rec-' + (& $h $_.id) + '">' + (& $h $_.id) + '</a>' }) -join ', ') } else { 'Every check passes.' }) + $(if ($chg) { ' <span class="muted">' + (& $h $chg) + '</span>' }) + '</p></div>'
+                '<div class="outcome"><div class="outcome-head"><span class="outcome-name">' + (& $h $_.name) + '</span><span class="status-dot t-' + $tone + '" aria-hidden="true">' + $(if ($tone -eq 'ok') { [string][char]0x2713 } elseif ($tone -eq 'warn') { '!' } else { [string][char]0x2715 }) + '</span></div><div class="outcome-score"><span class="n">' + $_.score + '</span><span class="muted">of 100, target 80</span>' + (ConvertTo-PostureSparkline -Name $_.name -Value @($_.trend)) + '</div><p class="hint">' + (& $coverageOf $_.coverage "outcome:$($_.id)") + '</p>' + (& $partialOf $_.coverage "outcome:$($_.id)") + '<p class="hint">' + (& $h $_.what) + '</p><p class="hint">' + $(if (@($_.failing).Count) { @($_.failing).Count.ToString() + ' failing: ' + (@($_.failing | Select-Object -First 4 | ForEach-Object { '<a href="#rec-' + (& $h $_.id) + '">' + (& $h $_.id) + '</a>' }) -join ', ') } else { 'Every check passes.' }) + $(if ($chg) { ' <span class="muted">' + (& $h $chg) + '</span>' }) + '</p></div>'
             }) -join ''
         & $w ('<h3>Outcomes</h3><div class="outcomes">' + $oc + '</div>')
     }
@@ -338,7 +342,7 @@ function ConvertTo-PostureReportHtml {
     foreach ($d in $r.domains) {
         # When a domain's evidence was read apart from the run (Active Directory), the card says when.
         $evidenceNote = $(if ($d.Contains('evidenceNote') -and $d.evidenceNote) { '<p class="hint">' + (& $h $d.evidenceNote) + '</p>' } else { '' })
-        & $w "<div class=`"card`"><h3>$(& $h $d.label)</h3><div><strong data-domain-score=`"$(& $h $d.key)`">$(& $num $d.score)</strong> <span class=`"tech`">$($d.counts.pass) pass, $($d.counts.fail) fail, $($d.counts.acceptedRisk) accepted, $($d.counts.coveredBy) covered, $($d.counts.notEvaluated) not evaluated</span></div><div class=`"bar`"><i style=`"width:$(if ($null -ne $d.score) { $d.score } else { 0 })%`"></i></div><p>$(& $h $d.narrative)</p>$evidenceNote</div>"
+        & $w "<div class=`"card`"><h3>$(& $h $d.label)</h3><div><strong data-domain-score=`"$(& $h $d.key)`">$(& $num $d.score)</strong> $(& $coverageOf $d.coverage $d.key) <span class=`"tech`">$($d.counts.pass) pass, $($d.counts.fail) fail, $($d.counts.acceptedRisk) accepted, $($d.counts.coveredBy) covered, $($d.counts.notEvaluated) not evaluated</span></div><div class=`"bar`"><i style=`"width:$(if ($null -ne $d.score) { $d.score } else { 0 })%`"></i></div>$(& $partialOf $d.coverage $d.key)<p>$(& $h $d.narrative)</p>$evidenceNote</div>"
     }
     foreach ($d in $r.domainsNotCollected) { & $w "<div class=`"card na`"><h3>$(& $h $d.label)</h3><p>Not collected yet.$(if ($d.reason) { " $(& $h $d.reason)" })</p></div>" }
     & $w '</div>'
@@ -416,7 +420,7 @@ function ConvertTo-PostureReportHtml {
         $tr = $r.trend
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
         & $w "<section class=`"view`" id=`"trend`"><h2>Trend since $(& $h (& $fmtDate $tr.previousCheckedUtc))</h2>"
-        & $w "<p><strong>Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter)</strong> ($(& $signed $tr.scoreDelta)). $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved.</p>"
+        & $w "<p><strong>Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter)</strong> ($(& $signed $tr.scoreDelta)); checks judged: $(& $h $tr.coverageBefore.text) before, <span class=`"coverage`" data-coverage-for=`"trend`">$(& $h $tr.coverageAfter.text)</span> now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved.</p>$(& $partialOf $tr.coverageAfter 'trend')"
         if ($tr.catalogChanged) { & $w "<p class=`"hint`">The check catalog changed between these runs ($(& $h $tr.catalogBefore) to $(& $h $tr.catalogAfter)), so the two scores are not measured the same way. $(& $h (@($tr.catalogNotes) -join ' '))</p>" }
         foreach ($pair in @(@('Started failing', $tr.newFailures), @('Resolved', $tr.resolved))) {
             if (@($pair[1]).Count -eq 0) { continue }
@@ -439,8 +443,8 @@ function ConvertTo-PostureReportHtml {
             foreach ($x in $tr.affectedMoved) { & $w "<tr><td>$(& $h $x.id) $(& $h $x.title)</td><td>$($x.before)</td><td>$($x.after)</td></tr>" }
             & $w '</tbody></table>'
         }
-        & $w '<h3>Domains</h3><table><thead><tr><th>Domain</th><th>Before</th><th>After</th><th>Delta</th></tr></thead><tbody>'
-        foreach ($d in $tr.domains) { & $w "<tr><td>$(& $h $d.label)</td><td>$(& $num $d.before)</td><td>$(& $num $d.after)</td><td>$(& $signed $d.delta)</td></tr>" }
+        & $w '<h3>Domains</h3><table><thead><tr><th>Domain</th><th>Before</th><th>After</th><th>Delta</th><th>Checks Judged Before</th><th>Checks Judged Now</th></tr></thead><tbody>'
+        foreach ($d in $tr.domains) { & $w "<tr><td>$(& $h $d.label)</td><td>$(& $num $d.before)</td><td>$(& $num $d.after)</td><td>$(& $signed $d.delta)</td><td>$(& $h $d.coverageBefore.text)</td><td>$(& $h $d.coverageAfter.text)$(if ($d.coverageAfter.partial) { ', partial' })</td></tr>" }
         & $w '</tbody></table></section>'
     }
 

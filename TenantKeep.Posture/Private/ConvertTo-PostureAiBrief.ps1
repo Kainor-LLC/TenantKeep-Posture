@@ -240,7 +240,9 @@ function New-PostureAiBriefText {
     & $fact 'Evidence collected' (& $dateOf $r['collectedUtc']) 'known from evidence'
     & $fact 'Baseline' $doc.baseline 'known from the run'
     & $fact 'Check catalog' (& $v $r 'appendix.catalogVersion') 'known from the run'
-    & $fact 'Score' $(if ($null -ne $r['score'].value) { "$($r['score'].value) of 100, grade $($r['score'].grade)" }) 'known from evidence'
+    # Every score with the checks it rests on (Get-PostureScoreCoverage), and below the threshold the partial label.
+    $sc = $r['score'].coverage
+    & $fact 'Score' $(if ($null -ne $r['score'].value) { "$($r['score'].value) of 100, grade $($r['score'].grade); $($sc.text)$(if ($sc.partial) { ". $(Format-PosturePartialScore -Coverage $sc)" })" }) 'known from evidence'
     & $fact 'Checks' "$(@($results | Where-Object status -EQ 'pass').Count) pass, $($findings.Count) fail, $($noAnswer.Count) with no answer, $($acceptedRows.Count) accepted risk, $($coveredRows.Count) covered by another product, $(@($results | Where-Object status -EQ 'notApplicable').Count) not applicable" 'known from evidence'
     foreach ($s in @($facts.size)) { & $fact (& $esc $s.name) $s.value "known from evidence ($(& $esc $s.evidence))" }
     $h = $(if ($r.Contains('headline') -and $r['headline']) { $r['headline'] } else { @{} })
@@ -277,9 +279,11 @@ function New-PostureAiBriefText {
     & $line
     & $line '### Score by domain'
     & $line
-    & $line '| Domain | Score | Pass | Fail | No answer |'
-    & $line '|---|---|---|---|---|'
-    foreach ($d in @($r['domains'])) { & $line "| $(& $esc $d.label) | $(& $say $d.score) | $($d.counts.pass) | $($d.counts.fail) | $($d.counts.notEvaluated) |" }
+    & $line "A score below $($sc.threshold)% coverage is partial: too few of its checks could be judged to read it alone."
+    & $line
+    & $line '| Domain | Score | Checks judged | Pass | Fail | No answer |'
+    & $line '|---|---|---|---|---|---|'
+    foreach ($d in @($r['domains'])) { & $line "| $(& $esc $d.label) | $(& $say $d.score)$(if ($d.coverage.partial) { ' (partial)' }) | $(& $esc $d.coverage.text) | $($d.counts.pass) | $($d.counts.fail) | $($d.counts.notEvaluated) |" }
     & $line
     & $line '### Not collected'
     & $line

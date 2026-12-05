@@ -94,6 +94,9 @@ section.view.active { display: block; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .card.na { opacity: 0.7; }
+/* A score's coverage, and the label of a score that rests on fewer than 90% of its checks. Both print. */
+.coverage { font-size: 13px; color: var(--muted); }
+.banner.partial-score { font-size: 13px; padding: 8px 12px; margin: 8px 0; }
 .bar { height: 6px; background: var(--soft); border-radius: 3px; margin: 10px 0; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 table { border-collapse: collapse; width: 100%; margin: 8px 0 20px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }

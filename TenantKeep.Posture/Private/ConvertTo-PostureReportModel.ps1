@@ -8,6 +8,8 @@ function ConvertTo-PostureReportModel {
         Input is an engine run (Invoke-PostureCheckEvaluation output), the catalog, the evidence folder, the
         profile, exceptions and brand. Score method: weighted pass rate over evaluated checks, Critical 4, High 3,
         Medium 2, Low 1; accepted risk counts as pass and is marked. Grades: A 90+, B 80+, C 70+, D 60+, F below.
+        Every score carries its coverage (Get-PostureScoreCoverage): the checks judged out of those plus the checks not
+        evaluated, labelled partial below 90%. Overall it is score.coverage; on a domain, coverage beside score.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -37,6 +39,9 @@ function ConvertTo-PostureReportModel {
     $Run = [ordered]@{} + $Run
     $Run.results = Limit-PostureResultsToEntitlement -Results @($Run.results) -Entitlement $Entitlement
     $Run.entitlement = ConvertTo-PostureEntitlementRecord -Entitlement $Entitlement
+    # Coverage below the full tier counts the licensed domains only: a check the tier leaves out was not missing
+    # evidence, so it counts in neither number (Get-PostureScoreCoverage -Domain). $null means every domain.
+    $coverageDomains = $(if ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*') { $null } else { [string[]]@($Entitlement['domains']) })
     $buildState = $(if (Get-Variable -Name PostureBuildState -Scope Script -ValueOnly -ErrorAction SilentlyContinue) { $script:PostureBuildState } else { @{ state = 'development'; detail = 'Development build: no signed release manifest.'; version = $script:ModuleVersion; changed = @() } })
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
@@ -58,6 +63,9 @@ function ConvertTo-PostureReportModel {
     foreach ($r in $scored) { $w = $weight[[string]$r.severity]; if (-not $w) { $w = 1 }; $possible += $w; if ($r.status -ne 'fail') { $earned += $w } }
     $score = if ($possible -gt 0) { [Math]::Round(100.0 * $earned / $possible) } else { $null }
     $grade = if ($null -eq $score) { 'n/a' } elseif ($score -ge 90) { 'A' } elseif ($score -ge 80) { 'B' } elseif ($score -ge 70) { 'C' } elseif ($score -ge 60) { 'D' } else { 'F' }
+    # What the score rests on: a check with no answer leaves the score, so the score can rise when evidence is lost.
+    # Every output shows this beside the score, and below the threshold labels the score partial.
+    $scoreCoverage = Get-PostureScoreCoverage -Result $results -Domain $coverageDomains
 
     # Domain labels in report order (spec 3), those present in the catalog first.
     # Domains in report order with their labels, from checks/catalog.json; a custom catalog without the list falls
@@ -84,6 +92,7 @@ function ConvertTo-PostureReportModel {
             key       = $d
             label     = $domainLabels[$d]
             score     = $(if ($dp -gt 0) { [Math]::Round(100.0 * $de / $dp) } else { $null })
+            coverage  = (Get-PostureScoreCoverage -Result $dr -Domain $coverageDomains)
             counts    = $counts
             available = $(if ($dinfo) { [bool]$dinfo.available } else { $false })
             reason    = $(if ($dinfo) { $dinfo.reason } else { 'No results' })
@@ -191,7 +200,7 @@ function ConvertTo-PostureReportModel {
             $de2 = 0; $dp2 = 0
             foreach ($pr in $pd) { $w = $weight[[string]$pr['severity']]; if (-not $w) { $w = 1 }; $dp2 += $w; if ([string]$pr['status'] -ne 'fail') { $de2 += $w } }
             $before = $(if ($dp2 -gt 0) { [Math]::Round(100.0 * $de2 / $dp2) } else { $null })
-            [ordered]@{ key = $d.key; label = $d.label; before = $before; after = $d.score; delta = $(if ($null -ne $before -and $null -ne $d.score) { $d.score - $before } else { $null }) }
+            [ordered]@{ key = $d.key; label = $d.label; before = $before; after = $d.score; delta = $(if ($null -ne $before -and $null -ne $d.score) { $d.score - $before } else { $null }); coverageBefore = (Get-PostureScoreCoverage -Result @($prevResults | Where-Object { [string]$_['domain'] -eq $d.key }) -Domain $coverageDomains); coverageAfter = $d.coverage }
         }
         $trend = [ordered]@{
             # Since when: the day the earlier evidence was collected. A record written before that was kept says
@@ -205,6 +214,9 @@ function ConvertTo-PostureReportModel {
             scoreBefore        = $prevScore
             scoreAfter         = $score
             scoreDelta         = $(if ($null -ne $prevScore -and $null -ne $score) { $score - $prevScore } else { $null })
+            # A score that rose because checks lost their answers shows it here: fewer judged now than before.
+            coverageBefore     = (Get-PostureScoreCoverage -Result $prevResults -Domain $coverageDomains)
+            coverageAfter      = $scoreCoverage
             newFailures        = @($newFailures | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
             resolved           = @($resolved | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
             affectedMoved      = @($moved | Sort-Object { -[Math]::Abs($_.after - $_.before) }, { $_.id })
@@ -370,8 +382,8 @@ function ConvertTo-PostureReportModel {
     $topFive = @($recommendations.Values | ForEach-Object { $_ } | Select-Object -First 5)
     $projected = $(if ($possible -gt 0) { [Math]::Round(100.0 * ($earned + [double](@($topFive | ForEach-Object { $w = $weight[[string]$_.severity]; if ($w) { $w } else { 1 } }) + 0 | Measure-Object -Sum).Sum) / $possible) } else { $null })
     $earlierRuns = @($(try { Get-PostureScoreHistory -Run $Evidence } catch { @() }))
-    $history = @(Get-PostureScoreMark -Point @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; catalog = $_.catalog } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score; catalog = $(if ($Run.Contains('catalogVersion')) { [string]$Run['catalogVersion'] }) } }))))
-    $outcomes = @(Get-PostureOutcomeResult -Catalog $Catalog -Result @($results) -History $earlierRuns)
+    $history = @(Get-PostureScoreMark -Point @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; catalog = $_.catalog; coverage = $(if ($_.Contains('results') -and $_.results) { Get-PostureScoreCoverage -Result @($_.results.get_Values()) -Domain $coverageDomains } else { $null }) } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score; coverage = $scoreCoverage; catalog = $(if ($Run.Contains('catalogVersion')) { [string]$Run['catalogVersion'] }) } }))))
+    $outcomes = @(Get-PostureOutcomeResult -Catalog $Catalog -Result @($results) -History $earlierRuns -Domain $coverageDomains)
     $impactOf = { param($x) if ($x.userImpact) { [string]$x.userImpact['level'] } else { 'unknown' } }
     $failingRecs = @($recommendations.Values | ForEach-Object { $_ })
     $quickWins = [ordered]@{}
@@ -648,7 +660,7 @@ function ConvertTo-PostureReportModel {
         attestations = $(if ($OrgProfile.attestations) { $OrgProfile.attestations } else { [ordered]@{} })
         exceptions   = @($Exception | ForEach-Object { [ordered]@{ check = $_.check; object = $_.object; justification = $_.justification; owner = $_.owner; approver = $_.approver; expires = $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd') } else { $null }) } })
         build        = [ordered]@{ state = [string]$buildState.state; detail = [string]$buildState.detail; version = [string]$buildState.version }
-        score        = [ordered]@{ value = $score; grade = $grade; method = 'Weighted pass rate over evaluated checks: Critical 4, High 3, Medium 2, Low 1. Accepted risk counts as a pass and is marked. Not evaluated and not applicable checks are excluded.'; evaluated = $scored.Count; earned = $earned; possible = $possible }
+        score        = [ordered]@{ value = $score; grade = $grade; method = "Weighted pass rate over evaluated checks: Critical 4, High 3, Medium 2, Low 1. Accepted risk counts as a pass and is marked. Not evaluated and not applicable checks are excluded. Coverage is the checks judged (pass, fail, accepted risk) out of those plus the checks not evaluated; not applicable and covered checks count in neither, and nor do checks outside the licensed tier. A check with no answer leaves the score, so read every score with its coverage: below $($scoreCoverage.threshold)% the score is labelled partial."; evaluated = $scored.Count; earned = $earned; possible = $possible; coverage = $scoreCoverage }
         headline     = $headline
         counts       = $Run.counts
         topRisks     = $topRisks

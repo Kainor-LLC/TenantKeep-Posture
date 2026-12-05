@@ -152,14 +152,17 @@ function Get-PostureOutcomeResult {
     .SYNOPSIS
         checks/outcomes.json judged against a run: each outcome's weighted pass rate over its evaluated checks, the
         failing ones, and the same score for each earlier run in -History (Get-PostureScoreHistory) for a sparkline.
-        Every check named must be in the catalog. An outcome with nothing evaluated is left out.
+        Every check named must be in the catalog. An outcome with nothing evaluated is left out. Each carries its
+        coverage (Get-PostureScoreCoverage), as every score does, over -Domain only when it is given.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)] [System.Collections.IDictionary] $Catalog,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Result,
-        [object[]] $History = @()
+        [object[]] $History = @(),
+        # The licensed domains when the tier is not full; the coverage counts their checks only (Get-PostureScoreCoverage).
+        [AllowNull()] [string[]] $Domain
     )
 
     $ErrorActionPreference = 'Stop'
@@ -175,7 +178,7 @@ function Get-PostureOutcomeResult {
         foreach ($id in $Ids) { $x = $Lookup[$id]; if (-not $x -or [string]$x.status -notin 'pass', 'fail', 'acceptedRisk') { continue }; $w = $weight[[string]$x.severity]; if (-not $w) { $w = 1 }; $p += $w; if ([string]$x.status -ne 'fail') { $e += $w } }
         if ($p -gt 0) { [Math]::Round(100.0 * $e / $p) } else { $null }
     }
-    $now = @{}; foreach ($r in $Result) { $now[[string]$r.id] = @{ status = [string]$r.status; severity = [string]$r.severity; title = [string]$r.title } }
+    $now = @{}; foreach ($r in $Result) { $now[[string]$r.id] = @{ status = [string]$r.status; severity = [string]$r.severity; title = [string]$r.title; domain = [string]$(if ($r -is [System.Collections.IDictionary]) { $r['domain'] } elseif ($r.PSObject.Properties['domain']) { $r.domain }) } }
     $out = foreach ($o in @($doc['outcomes'])) {
         foreach ($c in @($o['checks'])) { if (-not $known.ContainsKey([string]$c)) { throw "outcomes.json: $($o['id']) names '$c', which is not in the catalog" } }
         $ids = @($o['checks'] | ForEach-Object { [string]$_ })
@@ -184,6 +187,7 @@ function Get-PostureOutcomeResult {
         $trend = @(@($History | ForEach-Object { if ($_.Contains('results')) { & $scoreOf $ids $_.results } }) | Where-Object { $null -ne $_ }) + @($score)
         [ordered]@{
             id = [string]$o['id']; name = [string]$o['name']; what = [string]$o['what']; score = $score; trend = @($trend)
+            coverage = (Get-PostureScoreCoverage -Result @($ids | Where-Object { $now.ContainsKey($_) } | ForEach-Object { [ordered]@{ id = $_; domain = $now[$_].domain; title = $now[$_].title; status = $now[$_].status; severity = $now[$_].severity } }) -Domain $Domain)
             failing = @($ids | Where-Object { $now.ContainsKey($_) -and $now[$_].status -eq 'fail' } | ForEach-Object { [ordered]@{ id = $_; title = $now[$_].title } })
         }
     }

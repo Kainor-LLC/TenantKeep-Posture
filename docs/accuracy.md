@@ -32,7 +32,7 @@ To run them again:
 
 ## Reading the score
 
-The report's score is a weighted pass rate over the checks that were judged. A check with no answer leaves the score altogether, so losing evidence can raise it: take away the Azure subscription list, for example, and the failing Azure checks are no longer judged, so the score goes up. Read the score with the number of checks scored printed beside it. EvidenceDegradation.Tests.ps1 holds that the points earned and possible never rise when evidence is lost, and that the score rises only when fewer checks were scored.
+The report's score is a weighted pass rate over the checks that were judged. A check with no answer leaves the score altogether, so losing evidence can raise it: take away the Azure subscription list, for example, and the failing Azure checks are no longer judged, so the score goes up. Every score, overall and on each domain's scorecard, in the HTML report, report.md, the AI brief and findings.json, is therefore shown with its coverage: the checks judged (pass, fail, accepted risk) out of those plus the checks not evaluated, as "455 of 566 checks judged (80%)". Not applicable and covered checks count in neither. Below 90% coverage the score is labelled partial, and the label names the critical and high checks that could not be judged. EvidenceDegradation.Tests.ps1 holds that the points earned and possible never rise when evidence is lost, that a score rises only when its coverage falls, and that a score whose coverage falls below 90% is labelled partial. ScoreCoverage.Tests.ps1 fails if a score is written anywhere without its coverage.
 
 ## Totals
 

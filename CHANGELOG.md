@@ -9,6 +9,16 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Every score now shows its coverage beside it: the overall score and each domain's scorecard, in report.html,
+  report.md, the AI brief, findings.json and the scheduled run's summary, as "455 of 566 checks judged (80%)". The
+  score is a weighted pass rate over the checks judged, so losing evidence could raise it with nothing beside it to
+  say so: in the demo with Azure, taking away the subscription list moved the score from 64 to 68. Coverage is the
+  checks judged (pass, fail, accepted risk) out of those plus the checks not evaluated; not applicable and covered
+  checks count in neither, and nor do checks outside the licensed tier. Below 90% a score is labelled partial, and
+  the label names the first critical and high checks that could not be judged. The Trend view shows the coverage of
+  both runs, and the outcome cards and the score history carry theirs. The score itself is worked out as before.
+  findings.json is schemaVersion 3 (`summary.scoreCoverage` and each domain's `coverage` added; nothing in version 2
+  changed). (2026-12-04)
 - A list read that does not get a list stops with an error instead of reading as an empty list. Every pager (Graph,
   a next link inside a Graph batch, Azure Resource Manager, Fabric and Power Platform) now throws, naming the
   address, when a page has no `value` (an error body sent with 200, an endpoint that now answers with one object, an

@@ -594,7 +594,12 @@ Describe 'A hostile name in the AI brief' {
         $script:EvilText | Should -Not -Match "(?m)^- \*\*ID-999|`u{2028}|`u{202E}|`r"
         @(& $script:FindingIds $script:EvilText).Count | Should -Be @($script:Demo.Findings.findings).Count
         $rows = { param($t) @($t -split "`n" | Where-Object { $_ -match '^\|' } | ForEach-Object { ([regex]::Matches($_, '(?<!\\)\|')).Count }) }
-        $two = @(& $rows $script:EvilText)
+        # The score by domain has six columns (seven bars) since each score carries its coverage; every other table
+        # has three to five.
+        $byDomain = [regex]::Match($script:EvilText, '(?ms)^### Score by domain\n(.*?)(?=^#)').Groups[1].Value
+        @(& $rows $byDomain).Count | Should -BeGreaterThan 2
+        @(& $rows $byDomain | Where-Object { $_ -ne 7 }) | Should -BeNullOrEmpty -Because 'a name cannot add a cell'
+        $two = @(& $rows $script:EvilText.Replace($byDomain, ''))
         @($two | Where-Object { $_ -notin 4, 5, 6 }) | Should -BeNullOrEmpty -Because 'a name cannot add a cell'
         (& $script:Json $script:EvilText).projects.Count | Should -BeGreaterThan 20
     }

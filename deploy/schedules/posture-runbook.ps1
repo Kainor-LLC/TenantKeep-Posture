@@ -309,7 +309,18 @@ try {
     }
 
     # ---- 6. Tell someone, through the same opt-in channels as the CA cycle.
-    $summary = "TenantKeep Posture run $runName for ${organization}: score $($report.Report.score.value) ($($report.Report.score.grade)), $($report.Report.counts.fail) failing checks. Report: $postureContainer/$runName/report.html"
+    # The score with its coverage, and below 90% the word partial with the serious checks it could not judge (up to
+    # five, by id, from the report model's coverage).
+    $summaryOf = {
+        param($Model, [string] $RunName, [string] $Organization, [string] $Container)
+        $cov = $Model.score.coverage
+        $partial = $(if ($cov.partial) {
+                $ids = @($cov.missing | ForEach-Object { [string]$_.id })
+                ', partial score' + $(if ($ids.Count) { " (not judged, critical or high: $($ids -join ', ')$(if ([int]$cov.missingMore -gt 0) { ", and $($cov.missingMore) more" }))" })
+            })
+        "TenantKeep Posture run $RunName for ${Organization}: score $($Model.score.value) ($($Model.score.grade)), $($cov.text)$partial, $($Model.counts.fail) failing checks. Report: $Container/$RunName/report.html"
+    }
+    $summary = & $summaryOf $report.Report $runName $organization $postureContainer
     if ($skipped.Count -gt 0) { $summary += ". Not collected: $(@($skipped.Keys) -join ', ')" }
     Write-Output $summary
     if ($webhook) {
@@ -328,7 +339,7 @@ try {
         else { $mail.HtmlBody = "<p>$([System.Net.WebUtility]::HtmlEncode($summary))</p><p>The report is too large to attach. It is in the storage container: $([System.Net.WebUtility]::HtmlEncode("$postureUrl/$runName/report.html"))</p>" }
         try { $null = Send-CaChangeEmail @mail; Write-Output "emailed the $(if ($mail.ContainsKey('AttachmentPath')) { 'report' } else { 'summary with where the report is' })" } catch { Write-Output "Email failed: $($_.Exception.Message)" }
     }
-    [pscustomobject]@{ Run = $runName; Score = $report.Report.score.value; Failing = $report.Report.counts.fail; Skipped = @($skipped.Keys); Container = $postureUrl }
+    [pscustomobject]@{ Run = $runName; Score = $report.Report.score.value; Coverage = $report.Report.score.coverage.text; Failing = $report.Report.counts.fail; Skipped = @($skipped.Keys); Container = $postureUrl }
 }
 catch {
     Write-Error "Runbook failed: $($_.Exception.Message)`nat $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim())`n$($_.ScriptStackTrace)" -ErrorAction Continue

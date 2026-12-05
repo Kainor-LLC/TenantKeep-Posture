@@ -60,8 +60,10 @@ function ConvertTo-PostureReportMarkdown {
     }
     & $line '## Executive summary'
     & $line
-    & $line "**Posture score $(& $esc (& $num $r.score.value)) ($(& $esc $r.score.grade)).** $(& $esc $r.score.method) $($r.score.evaluated) checks scored."
+    # Every score with its coverage, and below the threshold the partial label (Get-PostureScoreCoverage).
+    & $line "**$(& $esc (Format-PostureScoreLine -Name 'Posture score' -Value "$(& $num $r.score.value) ($($r.score.grade))" -Coverage $r.score.coverage)).** $(& $esc $r.score.method)"
     & $line
+    if ($r.score.coverage.partial) { & $line "**$(& $esc (Format-PosturePartialScore -Coverage $r.score.coverage))**"; & $line }
     $h = $r.headline
     & $table @('MFA registered', 'Admins on phishing-resistant auth', 'Permanent Global Admins', 'Intune compliance', 'Sites allowing Anyone links', 'Copilot readiness') @(, @((& $num $h.mfaRegisteredPct '%'), (& $num $h.adminsPhishingResistantPct '%'), (& $num $h.permanentGlobalAdmins), (& $num $h.intuneCompliancePct '%'), (& $num $h.externalExposure), $(if ($h.copilotBlocked) { 'Blocked' } else { & $num $h.copilotReadinessPct '%' })))
     $c = $r.counts
@@ -97,7 +99,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line "## Trend since $(& $fmtDate $tr.previousCheckedUtc)"
         & $line
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
-        & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))). $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
+        & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))); checks judged: $(& $esc $tr.coverageBefore.text) before, $(& $esc $tr.coverageAfter.text) now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
         & $line
         if ($tr.catalogChanged) { & $line "The check catalog changed between these runs ($(& $esc $tr.catalogBefore) to $(& $esc $tr.catalogAfter)), so the two scores are not measured the same way. $(& $esc (@($tr.catalogNotes) -join ' '))"; & $line }
         if (@($tr.logicChanged).Count -gt 0) { & $line ('**Changed with the catalog, not in the tenant:** ' + (@($tr.logicChanged | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) ($(& $esc $_.before) to $(& $esc $_.after): $(& $esc $_.detail))" }) -join '; ')); & $line }
@@ -105,7 +107,7 @@ function ConvertTo-PostureReportMarkdown {
         if (@($tr.newFailures).Count -gt 0) { & $line ('**Started failing:** ' + (@($tr.newFailures | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title) ($(& $esc $_.detail))" }) -join '; ')); & $line }
         if (@($tr.resolved).Count -gt 0) { & $line ('**Resolved:** ' + (@($tr.resolved | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.title)" }) -join '; ')); & $line }
         if (@($tr.affectedMoved).Count -gt 0) { & $line ('**Affected counts moved:** ' + (@($tr.affectedMoved | ForEach-Object { "$(& $esc $_.id) $(& $esc $_.before) to $(& $esc $_.after)" }) -join '; ')); & $line }
-        & $table @('Domain', 'Before', 'After', 'Delta') @($tr.domains | ForEach-Object { , @($_.label, (& $num $_.before), (& $num $_.after), (& $signed $_.delta)) })
+        & $table @('Domain', 'Before', 'After', 'Delta', 'Checks judged before', 'Checks judged now') @($tr.domains | ForEach-Object { , @($_.label, (& $num $_.before), (& $num $_.after), (& $signed $_.delta), $_.coverageBefore.text, "$($_.coverageAfter.text)$(if ($_.coverageAfter.partial) { ', partial' })") })
     }
     if ($r.Contains('completion') -and @($r.completion).Count -gt 0) {
         & $line '## To complete this assessment'
@@ -125,7 +127,8 @@ function ConvertTo-PostureReportMarkdown {
         & $line "### $(& $esc $d.label)"
         & $line
         if ($d.Contains('evidenceNote') -and $d.evidenceNote) { & $line (& $esc $d.evidenceNote); & $line }
-        & $line "Score $(& $esc (& $num $d.score)). $(& $esc $d.narrative) Pass $($d.counts.pass), fail $($d.counts.fail), accepted risk $($d.counts.acceptedRisk), covered $($d.counts.coveredBy), not evaluated $($d.counts.notEvaluated), not applicable $($d.counts.notApplicable)."
+        if ($d.coverage.partial) { & $line "**$(& $esc (Format-PosturePartialScore -Coverage $d.coverage))**"; & $line }
+        & $line "$(& $esc (Format-PostureScoreLine -Value (& $num $d.score) -Coverage $d.coverage)). $(& $esc $d.narrative) Pass $($d.counts.pass), fail $($d.counts.fail), accepted risk $($d.counts.acceptedRisk), covered $($d.counts.coveredBy), not evaluated $($d.counts.notEvaluated), not applicable $($d.counts.notApplicable)."
         & $line
         $rows = @(foreach ($x in $d.checks) {
                 $detail = if ($x.affectedCount -gt 0) { (@($x.affected | Select-Object -First 5 | ForEach-Object { $_.name }) -join ', ') + $(if ($x.affectedCount -gt 5) { " and $($x.affectedCount - 5) more" }) } elseif ($x.reason) { $x.reason } else { '' }

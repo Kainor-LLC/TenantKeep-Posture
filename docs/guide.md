@@ -212,6 +212,14 @@ write your home folder as `~` in the paths they show, so a report you hand on do
 commands in them still run as shown. report.md writes `<`, `>` and `&` from the tenant's data as entities, so a viewer
 or converter that passes HTML through shows them as text.
 
+Every score in the report, the overall one and each domain's scorecard, is shown with its coverage: how many checks
+it rests on, as "455 of 566 checks judged (80%)". The score is a weighted pass rate over the checks judged, so a check
+that could not be judged leaves it, and losing evidence can raise it. Coverage counts the checks with a pass, a fail
+or an accepted risk against those plus the checks not evaluated; not applicable and covered checks count in neither,
+and nor do checks outside the licensed tier, which were left out by the tier and not for want of evidence. Below 90% the score is labelled partial, and the label names the critical and high checks that could not be judged.
+report.md, ai-brief.md, findings.json (`summary.scoreCoverage` and each domain's `coverage`) and the scheduled run's
+summary carry the same figures.
+
 <div class="shots">
   <figure class="shot wide"><a href="https://tenantkeep.app/posture/sample-report/#recommendations"><img src="https://tenantkeep.app/assets/posture/report-recommendations.jpg" width="1400" height="940" loading="lazy" alt="The Recommendations view: Do Today, a list of quick fixes with their severity and what users will notice."></a><figcaption>Recommendations: what to fix, most urgent first, starting with the fixes users will not notice.</figcaption></figure>
 </div>
@@ -433,7 +441,7 @@ findings.json at the top of the run is the assessment as one document: a summary
 (severity, then how many objects it affects) with what was found, why it matters, how to fix it, the portal and Learn
 links, the licence it needs and up to 25 affected objects, plus accepted risks, what could not be evaluated, and the
 passing checks that carry a reason (`passedWithReason`: id, title and reason, empty when there are none, such as
-ID-002's heads-up on permanent readers). `schemaVersion` is 2 since that list and the plan's `requires` were added; nothing in version 1 changed.
+ID-002's heads-up on permanent readers). `schemaVersion` is 3 since each score's coverage was added (`summary.scoreCoverage` and each domain's `coverage`); version 2 added that list and the plan's `requires`, and nothing earlier changed.
 Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 
@@ -546,7 +554,8 @@ New-PostureReport -Evidence $newFolder -Client ~/tenantkeep/clients/contoso -Pre
 ```
 
 The Trend view shows the score and domain deltas, the checks that started or stopped failing, and the affected counts
-that moved. Two things it keeps apart from those. A check that had an answer before and could not be judged this
+that moved. Beside the scores it says how many checks were judged in each run, so a score that rose because checks
+lost their answers shows as fewer checks judged. Two things it keeps apart from those. A check that had an answer before and could not be judged this
 time is listed under "No answer in this run": it is neither a fix nor a failure. And when the module was updated
 between the two runs and the check catalog changed with it, the view says so, and lists the results that moved
 because a check changed under "Changed with the catalog", each with what changed. The Conditional Access snapshot in each folder also feeds Compare-PostureCaSnapshot for a policy-level

@@ -55,9 +55,10 @@ Describe 'docs/accuracy.md' {
         $script:Page.Markdown | Should -Not -Match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'
     }
 
-    It 'says the score counts judged checks only and is read with the number scored' {
+    It 'says the score counts judged checks only, that every score shows its coverage, and that below 90% it is labelled partial' {
         $script:Page.Markdown | Should -Match 'weighted pass rate over the checks that were judged'
-        $script:Page.Markdown | Should -Match 'Read the score with the number of checks scored'
+        $script:Page.Markdown | Should -Match 'Every score, overall and on each domain''s scorecard, .* is therefore shown with its coverage'
+        $script:Page.Markdown | Should -Match 'Below 90% coverage the score is labelled partial'
     }
 
     It 'reports every kind of proof, and gaps of each' {

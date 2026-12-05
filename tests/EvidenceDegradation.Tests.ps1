@@ -32,11 +32,13 @@
 #    for every check as well. FailedReads.Tests.ps1 holds the engine's rule on a cached provider answer; here every
 #    provider that can see the journal answers again.
 # 4. The score. The report's score (ConvertTo-PostureReportModel) is a weighted pass rate over the checks judged, so
-#    a failing check that loses its answer leaves the denominator and the score goes up. That is the design: the
-#    report prints how many checks were scored beside the score. What must hold is that the points earned and the
-#    points possible never rise, and that the score, overall or for a domain, rises only when fewer checks were
-#    scored. The score is worked out here with the model's own formula, and a test holds that formula to what the
-#    model returns, on the baseline and on the file whose loss raises the score most.
+#    a failing check that loses its answer leaves the denominator and the score goes up. That is the design (decided
+#    2026-12-04): every score is shown with its coverage, the checks judged out of those plus the checks not
+#    evaluated, and below 90% it is labelled partial (ScoreCoverage.Tests.ps1). What must hold is that the points
+#    earned and the points possible never rise, that the score, overall or for a domain, rises only when its coverage
+#    falls, and that a score whose coverage falls below 90% is labelled partial. The score and the coverage are
+#    worked out here with the model's own formulas, and a test holds them to what the model returns, on the baseline
+#    and on the file whose loss raises the score most.
 #
 # All of the above is shown for a profile that states its licences, as the demo's does. With no licences in the
 # profile, the engine takes them from 01-subscribed-skus, and losing that file can turn a check that was not applicable
@@ -201,8 +203,18 @@ BeforeAll {
             $run.entitlement = ConvertTo-PostureEntitlementRecord -Entitlement $entitlement
             $model = ConvertTo-PostureReportModel -Run $run -Catalog (Import-PostureCheckCatalog) -Evidence $Ev -OrgProfile (Import-PostureProfile -Path $ProfilePath) -Brand (Import-PostureBrand) -Exception @() -Entitlement $entitlement
             Clear-PostureEvidenceCache -Confirm:$false
-            [pscustomobject]@{ Score = $model.score; Domains = @($model.domains | ForEach-Object { [pscustomobject]@{ Key = [string]$_.key; Score = $_.score } }) }
+            [pscustomobject]@{
+                Score = $model.score; Coverage = $model.score.coverage
+                Domains = @($model.domains | ForEach-Object { [pscustomobject]@{ Key = [string]$_.key; Score = $_.score; Coverage = $_.coverage } })
+                Html = (ConvertTo-PostureReportHtml -Report $model); Markdown = (ConvertTo-PostureReportMarkdown -Report $model)
+            }
         }
+    }
+    # A copy of the baseline's results with one file's run laid over it, for the model.
+    $script:ResultsWithout = {
+        param($Run)
+        $byId = @{}; foreach ($r in $Run.Results) { $byId[$r.Id] = $r.Status }
+        @(foreach ($r in $script:Data.BaseResults) { $x = [ordered]@{} + $r; if ($byId.ContainsKey([string]$r.id)) { $x.status = $byId[[string]$r.id] }; $x })
     }
     # The answers a check may move to when evidence is taken away, from the answer it had.
     $script:Allowed = @{
@@ -226,22 +238,33 @@ BeforeAll {
         $s
     }
     # The report model's score: weighted pass rate over pass, fail and accepted risk (ConvertTo-PostureReportModel),
-    # overall ('') and for each domain, in one pass.
+    # overall ('') and for each domain, in one pass; and its coverage (Get-PostureScoreCoverage): judged of judged plus
+    # not evaluated, partial below 90%.
     $script:Weight = @{ Critical = 4; High = 3; Medium = 2; Low = 1 }
     $script:Score = {
         param([hashtable] $Statuses)
         $sum = @{}
         foreach ($id in $Statuses.get_Keys()) {
-            if ($Statuses[$id] -notin 'pass', 'fail', 'acceptedRisk') { continue }
             $b = $script:Data.Base[$id]
+            if ($Statuses[$id] -eq 'notEvaluated') {
+                foreach ($k in '', $b.domain) { if (-not $sum.ContainsKey($k)) { $sum[$k] = @{ Earned = 0; Possible = 0; Scored = 0; Unjudged = 0 } }; $sum[$k].Unjudged++ }
+                continue
+            }
+            if ($Statuses[$id] -notin 'pass', 'fail', 'acceptedRisk') { continue }
             $w = $script:Weight[$b.severity]; if (-not $w) { $w = 1 }
             foreach ($k in '', $b.domain) {
-                if (-not $sum.ContainsKey($k)) { $sum[$k] = @{ Earned = 0; Possible = 0; Scored = 0 } }
+                if (-not $sum.ContainsKey($k)) { $sum[$k] = @{ Earned = 0; Possible = 0; Scored = 0; Unjudged = 0 } }
                 $sum[$k].Scored++; $sum[$k].Possible += $w; if ($Statuses[$id] -ne 'fail') { $sum[$k].Earned += $w }
             }
         }
         $out = @{}
-        foreach ($k in $sum.get_Keys()) { $x = $sum[$k]; $out[$k] = [pscustomobject]@{ Earned = $x.Earned; Possible = $x.Possible; Scored = $x.Scored; Value = $(if ($x.Possible -gt 0) { [Math]::Round(100.0 * $x.Earned / $x.Possible) } else { $null }) } }
+        foreach ($k in $sum.get_Keys()) {
+            $x = $sum[$k]; $total = $x.Scored + $x.Unjudged
+            $out[$k] = [pscustomobject]@{
+                Earned = $x.Earned; Possible = $x.Possible; Scored = $x.Scored; Value = $(if ($x.Possible -gt 0) { [Math]::Round(100.0 * $x.Earned / $x.Possible) } else { $null })
+                Total = $total; Partial = ($total -gt 0 -and 100 * $x.Scored -lt 90 * $total)
+            }
+        }
         $out
     }
 }
@@ -384,15 +407,22 @@ Describe 'The score when evidence is taken away' {
         $model.Score.earned | Should -Be $script:BaseScore.Earned
         $model.Score.possible | Should -Be $script:BaseScore.Possible
         foreach ($d in $model.Domains) { $d.Score | Should -Be $script:BaseScores[$d.Key].Value -Because "the $($d.Key) scorecard" }
+        $model.Coverage.judged | Should -Be $script:BaseScore.Scored
+        $model.Coverage.total | Should -Be $script:BaseScore.Total
+        foreach ($d in $model.Domains) { $d.Coverage.total | Should -Be $script:BaseScores[$d.Key].Total -Because "the $($d.Key) scorecard's coverage"; $d.Coverage.partial | Should -Be $script:BaseScores[$d.Key].Partial -Because "the $($d.Key) scorecard's coverage" }
 
         $worst = @($script:Scores | Sort-Object { $_.Overall.Value } -Descending)[0]
         $worst.Overall.Value | Should -BeGreaterThan $script:BaseScore.Value -Because 'losing a file whose checks fail leaves them out of the score'
-        $byId = @{}; foreach ($r in $worst.Run.Results) { $byId[$r.Id] = $r.Status }
-        $degraded = @(foreach ($r in $script:Data.BaseResults) { $x = [ordered]@{} + $r; if ($byId.ContainsKey([string]$r.id)) { $x.status = $byId[[string]$r.id] }; $x })
-        $model = & $script:ModelScore $degraded
+        $model = & $script:ModelScore (& $script:ResultsWithout $worst.Run)
         $model.Score.value | Should -Be $worst.Overall.Value
         $model.Score.evaluated | Should -Be $worst.Overall.Scored
-        foreach ($d in $model.Domains) { $d.Score | Should -Be $(if ($worst.ByDomain.ContainsKey($d.Key)) { $worst.ByDomain[$d.Key].Value }) -Because "the $($d.Key) scorecard" }
+        $model.Coverage.judged | Should -Be $worst.Overall.Scored
+        $model.Coverage.total | Should -Be $worst.Overall.Total
+        $model.Coverage.partial | Should -Be $worst.Overall.Partial
+        foreach ($d in $model.Domains) {
+            $d.Score | Should -Be $(if ($worst.ByDomain.ContainsKey($d.Key)) { $worst.ByDomain[$d.Key].Value }) -Because "the $($d.Key) scorecard"
+            $d.Coverage.partial | Should -Be $worst.ByDomain[$d.Key].Partial -Because "the $($d.Key) scorecard's coverage"
+        }
     }
 
     It 'never raises the points earned or the points possible, overall or for a domain' {
@@ -416,5 +446,74 @@ Describe 'The score when evidence is taken away' {
                     if ($null -ne $was -and $null -ne $now.Value -and $null -ne $was.Value -and $now.Value -gt $was.Value -and $now.Scored -ge $was.Scored) { "$($x.File) gone: $where rose from $($was.Value) to $($now.Value) with $($now.Scored) checks scored" }
                 }
             }) | Should -BeNullOrEmpty
+    }
+
+    # The coverage printed beside the score is what tells the reader the score rose on less. A check that loses its
+    # answer stays in the coverage's denominator (a judged check becomes not evaluated, and a not applicable one that
+    # loses its answer joins it), so a rise always shows as a smaller share judged.
+    It 'rises, overall or for a domain, only when its coverage falls' {
+        $rose = 0
+        @(foreach ($x in $script:Scores) {
+                foreach ($k in $x.ByDomain.get_Keys()) {
+                    $was = $script:BaseScores[$k]; $now = $x.ByDomain[$k]; $where = $(if ($k) { "the $k score" } else { 'the score' })
+                    if ($null -eq $was -or $null -eq $now.Value -or $null -eq $was.Value -or $now.Value -le $was.Value) { continue }
+                    $rose++
+                    # judged now / total now < judged before / total before, without rounding.
+                    if ($now.Scored * $was.Total -ge $was.Scored * $now.Total) { "$($x.File) gone: $where rose from $($was.Value) to $($now.Value) and its coverage did not fall ($($was.Scored) of $($was.Total) to $($now.Scored) of $($now.Total))" }
+                }
+            }) | Should -BeNullOrEmpty
+        $rose | Should -BeGreaterThan 0 -Because 'losing a file whose checks fail raises a score somewhere in this tenant'
+    }
+
+    It 'is labelled partial, overall or for a domain, wherever its coverage falls below 90%, and nowhere it does not' {
+        # Every scope (overall and each domain) with each file gone, by the module's own coverage, against the rule
+        # worked out here: partial exactly when fewer than 90% are judged, with a label that says so.
+        $sets = [System.Collections.Generic.List[object]]::new()
+        $crossed = 0
+        # The baseline, and each file that moved anything: overall and the domains it was evaluated again for (every
+        # other domain is the baseline's).
+        $runs = @([pscustomobject]@{ File = '(nothing)'; Run = [pscustomobject]@{ Results = @(); Domains = @($script:BaseScores.get_Keys() | Where-Object { $_ }) }; ByDomain = $script:BaseScores }) + @($script:Scores | Where-Object { $_.Run.Results.Count -gt 0 })
+        foreach ($x in $runs) {
+            $s = & $script:StatusesWithout $x.Run
+            foreach ($k in $x.ByDomain.get_Keys()) {
+                if ($k -and $k -notin $x.Run.Domains) { continue }
+                $was = $script:BaseScores[$k]; $now = $x.ByDomain[$k]
+                if ($null -ne $was -and -not $was.Partial -and $now.Partial) { $crossed++ }
+                $rows = @(foreach ($id in $s.get_Keys()) { if (-not $k -or $script:Data.Base[$id].domain -eq $k) { [pscustomobject]@{ id = $id; title = $id; status = $s[$id]; severity = $script:Data.Base[$id].severity } } })
+                $sets.Add([pscustomobject]@{ File = $x.File; Key = $k; Partial = $now.Partial; Rows = $rows })
+            }
+        }
+        $crossed | Should -BeGreaterThan 0 -Because 'taking away the Azure subscription list leaves Azure below 90%'
+        InModuleScope TenantKeep.Posture -Parameters @{ Sets = $sets.ToArray() } {
+            param($Sets)
+            @(foreach ($x in $Sets) {
+                    $c = Get-PostureScoreCoverage -Result $x.Rows
+                    $where = $(if ($x.Key) { $x.Key } else { 'overall' })
+                    if ([bool]$c.partial -ne [bool]$x.Partial) { "$($x.File) gone: $where at $($c.text) is $(if ($c.partial) { '' } else { 'not ' })labelled partial" }
+                    elseif ($c.partial -and (Format-PosturePartialScore -Coverage $c) -notlike "Partial score: $($c.pct)% of checks could be judged.*") { "$($x.File) gone: $where is partial with no label" }
+                }) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'labels the score partial with a serious check it could not judge when the Azure subscription list is gone' {
+        $run = @($script:Data.Removed | Where-Object { $_.File -eq 'az-01-subscriptions' })[0]
+        $results = & $script:ResultsWithout $run
+        $statusNow = @{}; foreach ($r in $results) { $statusNow[[string]$r.id] = [string]$r.status }
+        $model = & $script:ModelScore $results
+        $az = @($model.Domains | Where-Object { $_.Key -eq 'azure' })
+        # With the subscription list gone every Azure check may lose its answer, and the domain is then listed as not
+        # collected with no score; the overall score carries the label then.
+        $where, $cov = $(if ($az.Count -and $az[0].Coverage.partial) { 'azure', $az[0].Coverage } else { 'overall', $model.Coverage })
+        $cov.partial | Should -BeTrue -Because "the score shown for $where rests on $($cov.text)"
+        @($cov.missing).Count | Should -BeGreaterThan 0
+        foreach ($m in @($cov.missing)) {
+            $m.severity | Should -BeIn 'Critical', 'High'
+            $statusNow[$m.id] | Should -Be 'notEvaluated'
+        }
+        @($script:Data.Base.get_Keys() | Where-Object { $_ -like 'AZ-*' -and $script:Data.Base[$_].status -in 'pass', 'fail' -and $statusNow[$_] -eq 'notEvaluated' -and $script:Data.Base[$_].severity -in 'Critical', 'High' }).Count | Should -BeGreaterThan 0 -Because 'serious Azure checks that were judged lose their answer'
+        $first = @($cov.missing)[0]
+        $label = [System.Net.WebUtility]::HtmlDecode([regex]::Match($model.Html, "<p class=`"banner warn partial-score`" data-partial-for=`"$where`">([^<]*)</p>").Groups[1].Value)
+        $label | Should -BeLike "Partial score: $($cov.pct)% of checks could be judged. Not judged, of critical or high severity: $($first.id) (*"
+        $model.Markdown | Should -Match ([regex]::Escape("**Partial score: $($cov.pct)% of checks could be judged."))
     }
 }

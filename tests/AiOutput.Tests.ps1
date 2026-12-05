@@ -16,7 +16,7 @@ AfterAll { if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -
 Describe 'Output for tools and AI' {
     It 'writes findings.json: explained, summarised, every failing check ranked by severity then reach' {
         $script:Doc.about | Should -Match 'most important first'
-        $script:Doc.schemaVersion | Should -Be 2
+        $script:Doc.schemaVersion | Should -Be 3
         $f = @($script:Doc.findings)
         $f.Count | Should -Be @($script:R.Run.results | Where-Object { $_.status -eq 'fail' }).Count
         @($f | ForEach-Object { $_.rank }) | Should -Be @(1..$f.Count)
@@ -41,7 +41,7 @@ Describe 'Output for tools and AI' {
                     'XX-002' = @{ effort = 'S'; category = 'improve'; steps = @('Turn it on.'); remediation = 'Turn it on.'; narrative = 'n'; userImpact = @{ level = 'none'; text = 'Nothing users see.' } }
                     'XX-003' = @{ category = 'fix'; steps = @('Fix.'); remediation = 'Fix.'; narrative = 'n' }
                 }
-                domains = @(); domainsNotCollected = @(); score = @{ value = 50; grade = 'C'; method = 'm' }; appendix = @{ moduleVersion = '0'; baseline = 'standard' }; counts = @{}; runHealth = $null; tenantId = 't'; tenantName = 'T'; generatedUtc = ''; collectedUtc = ''
+                domains = @(); domainsNotCollected = @(); score = @{ value = 50; grade = 'C'; method = 'm'; coverage = (Get-PostureScoreCoverage -Result @()) }; appendix = @{ moduleVersion = '0'; baseline = 'standard' }; counts = @{}; runHealth = $null; tenantId = 't'; tenantName = 'T'; generatedUtc = ''; collectedUtc = ''
             }
             $f = @((ConvertTo-PostureFindingsDocument -Report $report).findings)
             @($f | ForEach-Object { $_.id }) | Should -Be @('XX-003', 'XX-002', 'XX-001') -Because 'severity first, then the quick fix before the project, whatever it affects'
@@ -59,7 +59,7 @@ Describe 'Output for tools and AI' {
             $row = { param($Id, $Status, $Reason) [ordered]@{ id = $Id; title = "Title $Id"; domain = 'x'; severity = 'High'; status = $Status; reason = $Reason; affected = @(); affectedCount = 0 } }
             $report = @{
                 results     = @((& $row 'XX-001' 'pass' 'Heads-up: one account.'), (& $row 'XX-002' 'pass' $null), (& $row 'XX-003' 'pass' ''), (& $row 'XX-004' 'fail' 'A fail.'), (& $row 'XX-005' 'notEvaluated' 'Not read.'), (& $row 'XX-006' 'acceptedRisk' 'Accepted.'))
-                catalogText = @{}; domains = @(); domainsNotCollected = @(); score = @{ value = 50; grade = 'C'; method = 'm' }; appendix = @{ moduleVersion = '0'; baseline = 'standard' }; counts = @{ pass = 3 }; runHealth = $null; tenantId = 't'; tenantName = 'T'; generatedUtc = ''; collectedUtc = ''
+                catalogText = @{}; domains = @(); domainsNotCollected = @(); score = @{ value = 50; grade = 'C'; method = 'm'; coverage = (Get-PostureScoreCoverage -Result @()) }; appendix = @{ moduleVersion = '0'; baseline = 'standard' }; counts = @{ pass = 3 }; runHealth = $null; tenantId = 't'; tenantName = 'T'; generatedUtc = ''; collectedUtc = ''
             }
             $doc = ConvertTo-PostureFindingsDocument -Report $report
             @($doc.passedWithReason).Count | Should -Be 1

@@ -43,7 +43,7 @@ Describe 'New-PostureReport' {
             $s.value | Should -Be ([Math]::Round(100.0 * $s.earned / $s.possible))
             $s.grade | Should -BeIn @('A', 'B', 'C', 'D', 'F')
             $s.method | Should -Match 'Critical 4, High 3, Medium 2, Low 1'
-            $script:Md | Should -Match "\*\*Posture score $($s.value) \($($s.grade)\)\.\*\*"
+            $script:Md | Should -Match "\*\*Posture score $($s.value) \($($s.grade)\) $([char]0x00B7) $([regex]::Escape($s.coverage.text))\.\*\*"
         }
 
         It 'computes headline numbers from the same run and marks the rest not collected' {

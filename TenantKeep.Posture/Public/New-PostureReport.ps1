@@ -220,7 +220,7 @@ function New-PostureReport {
         if ($PSCmdlet.ShouldProcess($pdfPath, 'Print HTML to PDF with a headless browser')) { $written.Add((Export-PostureHtmlToPdf -HtmlPath $htmlPath -PdfPath $pdfPath)) }
     }
 
-    Write-Verbose "Score $($report.score.value) ($($report.score.grade)); $($run.counts.fail) failed check(s)"
+    Write-Verbose "Score $($report.score.value) ($($report.score.grade)), $($report.score.coverage.text)$(if ($report.score.coverage.partial) { ', partial' }); $($run.counts.fail) failed check(s)"
     Clear-PostureEvidenceCache -Confirm:$false
     if ($PassThru) { return [pscustomobject]@{ Files = $written.ToArray(); Report = $report; Run = $run } }
     return $written.ToArray()

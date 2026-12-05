@@ -588,3 +588,36 @@ Describe 'Power BI in the scheduled run' {
         { & (Join-Path $script:Automation 'Grant-ManagedIdentityGraphRole.ps1') -TenantId '11111111-1111-1111-1111-111111111111' -PrincipalId '00000000-0000-0000-0000-000000000001' -IncludePowerBI } | Should -Throw '*missing Group.ReadWrite.All*'
     }
 }
+
+Describe 'posture-runbook.ps1 writes the score with its coverage in the summary it sends' {
+    BeforeAll {
+        # The runbook's own summary block, taken from its source and run on a report model whose coverage the module
+        # works out (Get-PostureScoreCoverage), so the summary is held to the figures every other output shows.
+        Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'posture-runbook.ps1'), [ref]$null, [ref]$null)
+        $found = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$summaryOf' }, $true)
+        $script:SummaryOf = [scriptblock]::Create("& { $($found.Right.Extent.Text) }").Invoke()[0]
+        $script:ModelOf = {
+            param([object[]] $Result, $Value, [string] $Grade, [int] $Fail)
+            $cov = & (Get-Module TenantKeep.Posture) { param($r) Get-PostureScoreCoverage -Result $r } $Result
+            [ordered]@{ score = [ordered]@{ value = $Value; grade = $Grade; coverage = $cov }; counts = [ordered]@{ fail = $Fail } }
+        }
+        $script:Row = { param([string] $Id, [string] $Status, [string] $Severity = 'Medium') [ordered]@{ id = $Id; domain = 'identity'; title = "Title of $Id"; status = $Status; severity = $Severity } }
+    }
+
+    It 'carries the coverage, and no partial wording, when the score rests on 90% or more' {
+        $rows = @(1..9 | ForEach-Object { & $script:Row "ID-00$_" 'fail' }) + @(& $script:Row 'ID-010' 'notEvaluated' 'Critical')
+        $text = & $script:SummaryOf (& $script:ModelOf $rows 40 'F' 9) '20261204-0300' 'Contoso' 'posture'
+        $text | Should -BeExactly 'TenantKeep Posture run 20261204-0300 for Contoso: score 40 (F), 9 of 10 checks judged (90%), 9 failing checks. Report: posture/20261204-0300/report.html'
+    }
+
+    It 'says partial score after the coverage and names up to five serious checks it could not judge' {
+        $rows = @(& $script:Row 'ID-001' 'pass') + @(1..7 | ForEach-Object { & $script:Row "AZ-00$_" 'notEvaluated' 'High' }) + @(& $script:Row 'AZ-099' 'notEvaluated' 'Low')
+        $text = & $script:SummaryOf (& $script:ModelOf $rows 100 'A' 0) '20261204-0300' 'Contoso' 'posture'
+        $text | Should -BeExactly 'TenantKeep Posture run 20261204-0300 for Contoso: score 100 (A), 1 of 9 checks judged (11%), partial score (not judged, critical or high: AZ-001, AZ-002, AZ-003, AZ-004, AZ-005, and 2 more), 0 failing checks. Report: posture/20261204-0300/report.html'
+    }
+
+    It 'is what the runbook sends' {
+        (Get-Content -Raw (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'posture-runbook.ps1')) | Should -Match ([regex]::Escape('$summary = & $summaryOf $report.Report $runName $organization $postureContainer'))
+    }
+}
