@@ -7,14 +7,21 @@ function Get-PostureRequirement {
         One row per service module: the collectors that use it, the version installed here, the version the live
         runs proved, and a status. Missing means the collectors that need it are skipped with the install line.
         Older means the module runs but the version is untested; the row says what to update. Nothing is installed
-        or changed by this cmdlet. Every run records the versions it used in collection.json, so a support question
-        can start from the facts.
+        or changed by this cmdlet; Install-PostureRequirement installs the missing and older ones for the current
+        user. Every run records the versions it used in collection.json, so a support question can start from the
+        facts.
     .PARAMETER Name
         One or more module names; default every module the collectors use.
     .EXAMPLE
         Get-PostureRequirement | Format-Table Name, Installed, Tested, Status, Collectors
     .EXAMPLE
-        Get-PostureRequirement | Where-Object Status -ne ok | ForEach-Object Install
+        Get-PostureRequirement | Where-Object Status -in missing, older
+        Install-PostureRequirement -WhatIf
+
+        Lists the modules that are missing or older than tested, then shows what Install-PostureRequirement would
+        install for them. Run it without -WhatIf to install.
+    .LINK
+        Install-PostureRequirement
     .LINK
         docs/guide.md
     #>

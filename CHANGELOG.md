@@ -9,6 +9,13 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- `Install-PostureRequirement` installs the service modules the collectors need that are missing or older than the
+  tested version, from the PowerShell Gallery for the current user only, at least the tested version and below its
+  next major version. `-WhatIf` lists what it would install with the version range, and `-Name` limits it to some
+  modules. A module that fails does not stop the others, and the command ends with an error naming the ones that
+  failed. Runs still never install anything: a missing module is skipped with the install line, as before.
+  `Get-PostureRequirement`'s second example, which looked as if it installed but only printed the install lines,
+  now points to the new command. (2026-12-04)
 - On Windows, the run's journal no longer drops a line while the second collection process reads it. The two
   processes that collect into one run folder read the journal without the folder's lock, and the reader opened the
   file in a way Windows does not let another process write through, so a step or a file written at that moment

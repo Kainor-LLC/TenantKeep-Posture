@@ -31,6 +31,7 @@
         'Import-PostureEvidence',
         'Import-PostureSharingReport',
         'Initialize-PostureClient',
+        'Install-PostureRequirement',
         'Invoke-PostureChecks',
         'Invoke-PostureCollection',
         'New-PostureCaDocument',

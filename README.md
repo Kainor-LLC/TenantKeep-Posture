@@ -46,6 +46,7 @@ Import-PostureSharingReport -TenantId <tenant id> -Path ./SitePermissions.csv   
 Resume-PostureRun -Path <stamp>                                            # collect again only what failed, same folder
 Get-PostureCheckCatalog -Domain ca | Format-Table Id, Severity, Title
 Get-PostureRequirement | Format-Table Name, Installed, Tested, Status      # service modules here against the tested versions
+Install-PostureRequirement -WhatIf                                         # what it would install of the missing or older ones, for the current user
 ```
 
 Nothing the module reads leaves the customer's environment: the licence is a signed file verified offline
