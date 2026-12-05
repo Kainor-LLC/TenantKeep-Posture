@@ -23,16 +23,16 @@ BeforeAll {
 
     # The places in one file where a child process's output is captured and does not go through the helper. Three
     # kinds of capture are found:
-    #   1. a command with 2>&1 whose result is kept: not '$null = ...' and not ending in '| Out-Null';
+    #   1. a command with 2>&1 or *>&1 whose result is kept: not '$null = ...' and not ending in '| Out-Null';
     #   2. what a redirected StandardOutput or StandardError of a started process says (ReadToEnd, or the .Result of
     #      the task ReadToEndAsync returns, by the variable or hashtable key it was put in);
     #   3. a Get-Content in an assignment (or, outside one, a scriptblock) that names a file given to Start-Process
     #      -RedirectStandardOutput or -RedirectStandardError.
     # A capture goes through the helper when the helper is a command later in the same pipeline, or the capture sits
-    # inside the helper's arguments. Limits: output captured from a child's stdout alone (no 2>&1) is not looked for;
-    # nor output that leaves the file's text before it is read (a log file named only by a variable, a job); nor
-    # whether a kept result is ever asserted on. A file the scan misses is a failure message that can still carry
-    # colour, not a wrong test result.
+    # inside the helper's arguments. Limits: output captured from a child's stdout alone (no 2>&1 or *>&1) is not
+    # looked for; nor output that leaves the file's text before it is read (a log file named only by a variable, a
+    # job); nor whether a kept result is ever asserted on. A file the scan misses is a failure message that can still
+    # carry colour, not a wrong test result.
     $script:Unwrapped = {
         param([string] $Path)
         $tokens = $null; $errors = $null
@@ -63,8 +63,8 @@ BeforeAll {
         }
         $where = { param($n) "$(Split-Path -Leaf $Path):$($n.Extent.StartLineNumber)" }
 
-        # 1. 2>&1 kept.
-        $merged = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and @($n.Redirections | Where-Object { $_ -is [System.Management.Automation.Language.MergingRedirectionAst] -and $_.FromStream -eq 'Error' }).Count -gt 0 }, $true)
+        # 1. 2>&1 or *>&1 kept.
+        $merged = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and @($n.Redirections | Where-Object { $_ -is [System.Management.Automation.Language.MergingRedirectionAst] -and $_.FromStream -in 'Error', 'All' }).Count -gt 0 }, $true)
         foreach ($c in $merged) {
             $pipe = $c.Parent
             if ($pipe -is [System.Management.Automation.Language.PipelineAst]) {
@@ -136,11 +136,20 @@ Describe 'ConvertTo-PlainText' {
     It 'gives text an XML writer accepts where the raw text is refused' {
         $e = [char]0x1B
         $others = -join @(0..31 + 127 | Where-Object { $_ -notin 9, 10, 13 } | ForEach-Object { [char]$_ })
-        $raw = "${e}[1;31mFailed${e}[0m ${e}]8;;https://example.invalid`alink${e}]8;;`a ${e}(B${e}M done$others`tend`r`n"
+        # Neither half of a surrogate pair alone, nor U+FFFE or U+FFFF, is a character XML 1.0 holds.
+        $notCharacters = "$([char]0xD800)x$([char]0xDC00)$([char]0xFFFE)$([char]0xFFFF)"
+        $raw = "${e}[1;31mFailed${e}[0m ${e}]8;;https://example.invalid`alink${e}]8;;`a ${e}(B${e}M done$others$notCharacters`tend`r`n"
         & $script:XmlTakes $raw | Should -BeFalse -Because 'the writer refuses the escape character, as the export did'
+        & $script:XmlTakes "a$notCharacters" | Should -BeFalse -Because 'the writer refuses a lone surrogate and U+FFFE and U+FFFF too'
         $plain = ConvertTo-PlainText $raw
         & $script:XmlTakes $plain | Should -BeTrue
-        $plain | Should -BeExactly "Failed link  done`tend`r`n"
+        $plain | Should -BeExactly "Failed link  donex`tend`r`n"
+    }
+
+    It 'keeps ordinary text that is not ASCII: accents, dashes and a character outside the Basic Multilingual Plane' {
+        $text = "Ren$([char]0xE9)e M$([char]0xFC)ller $([char]0x2014) caf$([char]0xE9) $([char]0xD83D)$([char]0xDE00) $([char]0x65E5)$([char]0x672C) $([char]0xFFFD)"
+        ConvertTo-PlainText $text | Should -BeExactly $text
+        & $script:XmlTakes $text | Should -BeTrue
     }
 
     It 'turns each item of a pipeline into a line of text, error records by their message' {
@@ -154,6 +163,7 @@ Describe 'Captured child output in the tests' {
     It 'is found by the scan when it does not go through the helper' {
         & $script:Scan '$out = & pwsh -NoProfile -File x.ps1 2>&1 | Out-String' | Should -Not -BeNullOrEmpty
         & $script:Scan '$out = @(& sh -c x 2>&1)' | Should -Not -BeNullOrEmpty
+        & $script:Scan '$out = & pwsh -NoProfile -File x.ps1 *>&1 | Out-String' | Should -Not -BeNullOrEmpty
         & $script:Scan '$failed = $p.StandardError.ReadToEndAsync(); throw "failed: $($failed.Result)"' | Should -Not -BeNullOrEmpty
         & $script:Scan '$r = @{ failed = $p.StandardError.ReadToEndAsync() }; throw "failed: $($r.failed.Result)"' | Should -Not -BeNullOrEmpty
         & $script:Scan '$t = $p.StandardOutput.ReadToEnd(); throw $t' | Should -Not -BeNullOrEmpty
@@ -163,6 +173,7 @@ Describe 'Captured child output in the tests' {
 
     It 'passes output that goes through the helper, or is thrown away' {
         & $script:Scan '$out = & pwsh -NoProfile -File x.ps1 2>&1 | Out-String | ConvertTo-PlainText' | Should -BeNullOrEmpty
+        & $script:Scan '$out = & pwsh -NoProfile -File x.ps1 *>&1 | Out-String | ConvertTo-PlainText' | Should -BeNullOrEmpty
         & $script:Scan '$out = ConvertTo-PlainText ((& sh -c x 2>&1) -join "`n")' | Should -BeNullOrEmpty
         & $script:Scan '$failed = $p.StandardError.ReadToEndAsync(); throw "failed: $(ConvertTo-PlainText $failed.Result)"' | Should -BeNullOrEmpty
         & $script:Scan 'Start-Process pwsh -RedirectStandardError (Join-Path $d ''err.log''); $log = { ConvertTo-PlainText (Get-Content -Raw (Join-Path $d ''err.log'')) }' | Should -BeNullOrEmpty
