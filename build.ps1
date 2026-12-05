@@ -65,6 +65,10 @@ param(
     # leaves it out and runs it in a job of its own; the pre-push hook and a release run it.
     [switch] $SkipPropertyContract,
 
+    # Test task: take every evidence file away in turn in tests/EvidenceDegradation.Tests.ps1, rather than its fixed
+    # sample (TKP_EVIDENCE_FULL=1). Off by default; CI's property-contract job runs it.
+    [switch] $FullEvidence,
+
     # Test task: the test files to run instead of the whole tests folder.
     [string[]] $TestPath,
 
@@ -1055,6 +1059,8 @@ function Invoke-Test {
     $config.Run.Path = $(if ($TestPath) { @($TestPath | ForEach-Object { Join-Path $Root $_ }) } else { Join-Path $Root 'tests' })
     # tests/PropertyContract.Tests.ps1 runs its dynamic part only when this says so.
     $env:TKP_PROPERTY_CONTRACT = $(if ($SkipPropertyContract) { '0' } else { '1' })
+    # tests/EvidenceDegradation.Tests.ps1 takes every evidence file away only when this says so, a fixed sample otherwise.
+    $env:TKP_EVIDENCE_FULL = $(if ($FullEvidence) { '1' } else { '0' })
     $config.Run.Exit = $false
     $config.Run.PassThru = $true
     $config.Output.Verbosity = 'Detailed'

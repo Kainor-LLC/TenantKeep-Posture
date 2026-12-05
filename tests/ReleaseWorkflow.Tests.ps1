@@ -518,6 +518,16 @@ Describe 'The property contract' {
         [string](Get-WorkflowStep -Workflow $script:Ci -Job 'test' -Name 'Analyze and test').Run | Should -Match '-SkipPropertyContract'
     }
 
+    # tests/EvidenceDegradation.Tests.ps1 takes a fixed sample of the evidence files everywhere else; every file is
+    # taken away in turn here, in the same job, after the property contract.
+    It 'is followed in its job by the evidence degradation test over every file, which the test matrix leaves to it' {
+        $names = @($script:Ci.Jobs['property-contract'].Steps.Name)
+        $names.IndexOf('Evidence degradation, every file') | Should -BeGreaterThan $names.IndexOf('Property contract')
+        $run = [string](Get-WorkflowStep -Workflow $script:Ci -Job 'property-contract' -Name 'Evidence degradation, every file').Run
+        $run | Should -Match '^\./build\.ps1 -Task Test -SkipInstall -FullEvidence -TestPath tests/EvidenceDegradation\.Tests\.ps1$'
+        foreach ($job in 'test', 'test-oldest-pwsh') { [string](Get-WorkflowStep -Workflow $script:Ci -Job $job -Name 'Analyze and test').Run | Should -Not -Match 'FullEvidence' }
+    }
+
     It 'runs before a release and before a push: neither leaves it out' {
         $tested = @($script:Scripts | Where-Object { $_.File -eq 'release.yml' -and $_.Text -match 'build\.ps1 -Task[^\r\n]*\bTest\b' })
         $tested.Count | Should -BeGreaterThan 0 -Because 'the release workflow runs the tests'

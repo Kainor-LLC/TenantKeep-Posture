@@ -9,6 +9,11 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- The test that takes evidence away (`tests/EvidenceDegradation.Tests.ps1`) runs on a fixed sample of the evidence
+  files by default: for each domain the file the most of its checks need, the two subscription lists and a list read
+  a row at a time, 17 of 310 files on the test tenant, the same every run. It took about two minutes and now takes
+  about forty seconds. `build.ps1 -Task Test -FullEvidence` (or `TKP_EVIDENCE_FULL=1`) takes every file, and CI's
+  property-contract job runs it that way. Nothing changes in the module. (2026-12-04)
 - Every folder the module creates for evidence, run output or client data is readable and writable by its owner
   only, from the moment it exists: `~/tenantkeep` and `clients/` when the module makes them, each client folder with
   its `imports/` and `hybrid/`, the output root, each run folder with its `evidence/`, `errors/`, `logs/`,

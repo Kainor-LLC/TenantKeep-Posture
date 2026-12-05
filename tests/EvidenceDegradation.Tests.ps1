@@ -40,10 +40,24 @@
 #    worked out here with the model's own formulas, and a test holds them to what the model returns, on the baseline
 #    and on the file whose loss raises the score most.
 #
+# Which files. Steps 2 and 3 cost one evaluation each per file, so by default (the gate, the pre-push hook, every CI job
+# but one) they take a fixed sample, chosen by rule from the catalog and this tenant so it is the same on every run:
+# for each domain, the file the most of its checks need (the first by name on a tie); the subscription list
+# (01-subscribed-skus); the Azure subscription list (az-01-subscriptions), whose loss the score tests below rest on;
+# and the list read a row at a time (Read-PostureEvidenceRow and its siblings) that the most checks need. With TKP_EVIDENCE_FULL=1 (build.ps1 -FullEvidence, as
+# CI's property-contract job runs it) every evidence file in the folder is taken. Every test below holds on either
+# set; a count it expects is scaled to the share of the folder taken. The baseline, the check that the shortcut misses
+# nothing, the no-licence case and the score tests run in both.
+#
 # All of the above is shown for a profile that states its licences, as the demo's does. With no licences in the
 # profile, the engine takes them from 01-subscribed-skus, and losing that file can turn a check that was not applicable
 # for the licence into a verdict (CA-026, CA-027, GV-005 and ID-087 on this tenant). 'The subscription list taken
 # away, with a profile that names no licences' pins that case as it stands: such checks may gain a verdict, but no fail turns into a pass and no pass into a fail.
+BeforeDiscovery {
+    # Read again in BeforeAll; here only to name the run in a test's title.
+    $script:FullRun = $env:TKP_EVIDENCE_FULL -eq '1'
+}
+
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     # As the gate runs it: build.ps1 sets strict mode and stops on errors, and the suite inherits both.
@@ -61,8 +75,9 @@ BeforeAll {
     $script:Ev = $tenant.Evidence
     $script:ProfilePath = $tenant.ProfilePath
 
-    $script:Data = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; Root = $script:Root; Private = (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'); GetNeed = ${function:Get-EvidenceNeed} } {
-        param($Ev, $ProfilePath, $Root, $Private, $GetNeed)
+    $script:Full = $env:TKP_EVIDENCE_FULL -eq '1'
+    $script:Data = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Ev; ProfilePath = $script:ProfilePath; Root = $script:Root; Private = (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'); GetNeed = ${function:Get-EvidenceNeed}; Full = $script:Full } {
+        param($Ev, $ProfilePath, $Root, $Private, $GetNeed, $Full)
         $catalog = Import-PostureCheckCatalog
         $baseline = Import-PostureBaseline -Baseline 'standard'
         $orgProfile = Import-PostureProfile -Path $ProfilePath
@@ -115,10 +130,13 @@ BeforeAll {
         # file in evidence that is neither optional nor in an any-of group, or the only member of a group that is there),
         # by the rule docs/accuracy.md uses (Get-EvidenceNeed).
         $files = @(Get-ChildItem -LiteralPath $Ev -File | Where-Object { $_.Extension -in '.json', '.csv' } | ForEach-Object { $_.BaseName } | Sort-Object -Unique)
-        $namedBy = @{}; $needs = @{}
+        $namedBy = @{}; $needs = @{}; $needByDomain = @{}
         $need = & $GetNeed -Catalog $catalog -Files $files
         foreach ($c in $catalog.checks) {
             $n = $need[[string]$c['id']]
+            $d = [string]$c['domain']
+            if (-not $needByDomain.ContainsKey($d)) { $needByDomain[$d] = @{} }
+            foreach ($x in $n.Needs) { if ($x -in $files) { $needByDomain[$d][$x] = 1 + $(if ($needByDomain[$d].ContainsKey($x)) { $needByDomain[$d][$x] } else { 0 }) } }
             foreach ($x in $n.Named) {
                 if (-not $namedBy.ContainsKey($x)) { $namedBy[$x] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal) }
                 $null = $namedBy[$x].Add([string]$c['domain'])
@@ -136,6 +154,22 @@ BeforeAll {
         $source = @{}
         foreach ($d in @($providers.Keys)) { $source[$d] = [System.IO.File]::ReadAllText((Join-Path $Private "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact.ps1")) }
 
+        # The files steps 2 and 3 take: every one in the full run; otherwise the fixed sample described at the top.
+        $mostNeeded = {
+            param([hashtable] $Count)
+            @($Count.get_Keys() | Sort-Object -Property @{ Expression = { $Count[$_] }; Descending = $true }, @{ Expression = { $_ }; Descending = $false } -CaseSensitive)[0]
+        }
+        $pick = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($d in @($needByDomain.get_Keys())) { if ($needByDomain[$d].get_Count() -gt 0) { $null = $pick.Add((& $mostNeeded $needByDomain[$d])) } }
+        foreach ($x in '01-subscribed-skus', 'az-01-subscriptions') { if ($x -in $files) { $null = $pick.Add($x) } }
+        # The lists a provider reads a row at a time, by the reader its source calls. The demo writes no CSVs, so these
+        # readers fall back to the list's JSON here; the file is still one a row reader is handed.
+        $rowReads = @(foreach ($d in @($source.Keys)) { foreach ($m in [regex]::Matches($source[$d], "(Read-PostureEvidenceRow|Find-PostureEvidenceRow|Read-PostureEvidenceJsonRow)\b[^\r\n]*?-Name '([^']+)'")) { $m.Groups[2].Value } }) | Sort-Object -Unique
+        $rowCount = @{}; foreach ($x in $rowReads) { if ($x -in $files) { $rowCount[$x] = $(if ($needs.ContainsKey($x)) { $needs[$x].Count } else { 0 }) } }
+        if ($rowCount.get_Count() -gt 0) { $null = $pick.Add((& $mostNeeded $rowCount)) }
+        $sample = @($pick)
+        $taken = $(if ($Full) { $files } else { $sample })
+
         $held = Join-Path $Root 'held'
         New-Item -ItemType Directory -Path $held | Out-Null
         $takeAway = { param([string[]] $Names) foreach ($n in $Names) { foreach ($x in '.json', '.csv') { $p = Join-Path $Ev "$n$x"; if (Test-Path -LiteralPath $p) { [System.IO.File]::Move($p, (Join-Path $held "$n$x")) } } } }
@@ -143,7 +177,7 @@ BeforeAll {
 
         # 2. One file gone, each in turn.
         $removed = [System.Collections.Generic.List[object]]::new()
-        foreach ($file in $files) {
+        foreach ($file in $taken) {
             $moved = @(& $movedBy $file)
             if ($moved.Count -eq 0) { $removed.Add([pscustomobject]@{ File = $file; Domains = @(); Results = @() }); continue }
             & $takeAway $file
@@ -154,7 +188,7 @@ BeforeAll {
 
         # 3. One file read in part, each in turn.
         $partial = [System.Collections.Generic.List[object]]::new()
-        foreach ($file in $files) {
+        foreach ($file in $taken) {
             $moved = @(@(& $movedBy $file) + @($providers.Keys | Where-Object { $source[$_].Contains("'$file'") }) | Select-Object -Unique)
             if ($moved.Count -eq 0) { $partial.Add([pscustomobject]@{ File = $file; Domains = @(); Results = @() }); continue }
             $lines = @(
@@ -188,9 +222,14 @@ BeforeAll {
         [pscustomobject]@{
             Base = $base; BaseResults = @($baseRun.results); Files = $files; Needs = $needs; Stands = $stands
             Removed = $removed.ToArray(); Partial = $partial.ToArray(); Unseen = $unseen.ToArray(); BaseRun = $baseRun
-            CatalogNames = @($namedBy.Keys)
+            CatalogNames = @($namedBy.Keys); Sample = $sample; Taken = @($taken); NeedByDomain = $needByDomain
+            RowReads = @($rowReads | Where-Object { $_ -in $files })
         }
     }
+
+    # The share of the folder steps 2 and 3 take, for the counts the tests expect: 1 in the full run.
+    $script:Share = @($script:Data.Taken).Count / @($script:Data.Files).Count
+    Write-Information -InformationAction Continue "EvidenceDegradation: $(if ($script:Full) { 'every one' } else { 'a fixed sample' }) of $(@($script:Data.Files).Count) evidence files taken away and read in part, $(@($script:Data.Taken).Count) in all$(if (-not $script:Full) { ' (TKP_EVIDENCE_FULL=1 or build.ps1 -FullEvidence for every file)' }): $(@($script:Data.Taken) -join ', ')"
 
     # The report model's score, on a copy of the baseline run whose results are given.
     $script:ModelScore = {
@@ -290,11 +329,10 @@ Describe 'The tenant the test degrades' {
         @($script:Data.Base.get_Keys() | Where-Object { $status[$_] -ne $script:Data.Base[$_].status } | Sort-Object | ForEach-Object { "$_ is $($script:Data.Base[$_].status) here and $($status[$_]) for the page" }) | Should -BeNullOrEmpty
     }
 
-    It 'takes away every evidence file the catalog names that the tenant has' {
+    It 'has most evidence files the catalog names, to take away' {
         $missing = @($script:Data.CatalogNames | Where-Object { $_ -notin $script:Data.Files })
         # Names the catalog uses that are not evidence files in this tenant are absent already: nothing to take away.
         @($script:Data.CatalogNames | Where-Object { $_ -in $script:Data.Files }).Count | Should -BeGreaterThan 200
-        @($script:Data.Removed | ForEach-Object { $_.File }) | Should -Be $script:Data.Files
         $missing.Count | Should -BeLessThan @($script:Data.CatalogNames).Count
     }
 
@@ -304,9 +342,40 @@ Describe 'The tenant the test degrades' {
     }
 }
 
+Describe 'Which evidence files the test takes away' {
+    It $(if ($script:FullRun) { 'takes away and reads in part every evidence file in the folder (TKP_EVIDENCE_FULL=1)' } else { 'takes away and reads in part a fixed sample of the evidence files, much smaller than the folder (TKP_EVIDENCE_FULL=1 for every file)' }) {
+        @($script:Data.Removed | ForEach-Object { $_.File }) | Should -Be @($script:Data.Taken)
+        @($script:Data.Partial | ForEach-Object { $_.File }) | Should -Be @($script:Data.Taken)
+        if ($script:Full) {
+            @($script:Data.Taken) | Should -Be @($script:Data.Files)
+        }
+        else {
+            @($script:Data.Taken) | Should -Be @($script:Data.Sample)
+            # Much smaller: at most a tenth of the folder.
+            (10 * @($script:Data.Taken).Count) | Should -BeLessOrEqual @($script:Data.Files).Count -Because "the sample is $(@($script:Data.Taken).Count) of $(@($script:Data.Files).Count) files"
+        }
+    }
+
+    It 'samples every domain that needs evidence, the subscription lists and a list read a row at a time, in the same order every run' {
+        $sample = @($script:Data.Sample)
+        # A set in ordinal order, so nothing about a run (the order files are listed in, a random draw) changes it.
+        @(for ($i = 1; $i -lt $sample.Count; $i++) { if ([string]::CompareOrdinal($sample[$i - 1], $sample[$i]) -ge 0) { "$($sample[$i - 1]) before $($sample[$i])" } }) | Should -BeNullOrEmpty
+        foreach ($x in $sample) { $x | Should -BeIn $script:Data.Files }
+        @(foreach ($d in @($script:Data.NeedByDomain.get_Keys() | Sort-Object)) {
+                $wanted = @($script:Data.NeedByDomain[$d].get_Keys())
+                if ($wanted.Count -and -not @($sample | Where-Object { $_ -in $wanted }).Count) { "the sample has no file a $d check needs" }
+            }) | Should -BeNullOrEmpty
+        @($script:Data.NeedByDomain.get_Keys() | Where-Object { $script:Data.NeedByDomain[$_].get_Count() -gt 0 }).Count | Should -BeGreaterThan 10
+        $sample | Should -Contain '01-subscribed-skus'
+        $sample | Should -Contain 'az-01-subscriptions'
+        @($script:Data.RowReads).Count | Should -BeGreaterThan 2 -Because 'the providers read lists a row at a time'
+        @($sample | Where-Object { $_ -in $script:Data.RowReads }).Count | Should -BeGreaterThan 0 -Because 'a list read a row at a time is taken away too'
+    }
+}
+
 Describe 'One evidence file taken away, each in turn' {
     It 'evaluates again the checks each file can move' {
-        @($script:Data.Removed | Where-Object { $_.Results.Count -gt 0 }).Count | Should -BeGreaterThan 200
+        @($script:Data.Removed | Where-Object { $_.Results.Count -gt 0 }).Count | Should -BeGreaterThan ([Math]::Floor(200 * $script:Share))
     }
 
     It 'never gives a check an answer it did not have, never turns a fail into a pass or a pass into a fail, and hides no fail as not applicable' {
@@ -348,7 +417,7 @@ Describe 'One evidence file read in part, each in turn' {
 
     It 'had checks of both kinds to judge' {
         $rows = @(foreach ($run in $script:Data.Partial) { if ($script:Data.Needs.ContainsKey($run.File)) { foreach ($r in $run.Results) { if ($script:Data.Needs[$run.File].Contains($r.Id)) { [pscustomobject]@{ Id = $r.Id; Was = $script:Data.Base[$r.Id].status; Now = $r.Status } } } } })
-        @($rows | Where-Object { $_.Was -eq 'pass' }).Count | Should -BeGreaterThan 200
+        @($rows | Where-Object { $_.Was -eq 'pass' }).Count | Should -BeGreaterThan ([Math]::Floor(200 * $script:Share))
         @($rows | Where-Object { $script:Data.Stands[$_.Id] -and $_.Was -eq 'fail' -and $_.Now -eq 'fail' }).Count | Should -BeGreaterThan 0 -Because 'the demo has checks whose findings stand on part of the data'
     }
 

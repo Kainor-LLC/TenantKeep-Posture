@@ -167,7 +167,8 @@ jobs:
     name: Property contract (ubuntu)
     # tests/PropertyContract.Tests.ps1 in full: every property the fact providers read on the demo tenant changed and
     # then taken out (about two minutes on sixteen cores, longer here). The gate and the test matrix run only its
-    # static part.
+    # static part. Then tests/EvidenceDegradation.Tests.ps1 in full: every evidence file taken away and read in part
+    # in turn, where the gate and the test matrix take a fixed sample.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -203,6 +204,10 @@ jobs:
       - name: Property contract
         shell: pwsh
         run: ./build.ps1 -Task Test -SkipInstall -TestPath tests/PropertyContract.Tests.ps1
+
+      - name: Evidence degradation, every file
+        shell: pwsh
+        run: ./build.ps1 -Task Test -SkipInstall -FullEvidence -TestPath tests/EvidenceDegradation.Tests.ps1
 
   build:
     name: Build (unsigned, no package)
