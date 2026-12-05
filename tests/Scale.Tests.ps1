@@ -16,18 +16,24 @@
 # 7.7 on macOS): the identity provider, the first to run and the longest, leaves 20 MB at 300, 20,000 and 60,000
 # users alike once its own lists are let go, 11 MB of it with no evidence at all, and no other provider more than
 # 10 MB. That part grows with the code, not with the tenant, and left little room under the 25 MB this test allowed.
-# What says a list is kept is the growth with the tenant, so that is held: at 20,000 users it was at most 1.4 MB
-# (identity: some 1 KB for each application in the service principal summary, when the collection still found it;
-# 2.8 MB at 60,000) and 0.1 MB for the others. Before
-# the summary kept only the properties its readers use, identity grew by 6.4 MB. The smallest list the fixture grows,
-# 1,333 sites, takes several megabytes when it is kept as parsed rows. The ceiling is for what the two sizes share:
-# a list kept whole at both, or code that costs far more than any provider does today.
+# What says a list is kept is the growth with the tenant, so that is held. Measured 2026-12-03 and 2026-12-04 on
+# macOS, at least eight runs each on PowerShell 7.4 (.NET 8) and 7.7 (.NET 11), from 400 users to 20,000: identity
+# grew by -0.1 to 1.5 MB (some 1 KB for each application in the service principal summary, when the collection still
+# found it; 2.8 MB at 60,000 on 2026-12-01), and no other provider by more than 0.3 MB. Before the summary kept only
+# the properties its readers use, identity grew by 6.4 MB. The narrowest list the fixture grows, as memory and not as
+# rows, is the 667 service principals: a provider other than identity that kept them grew by 2.3 MB as Import-Csv rows
+# and 2.7 MB through the evidence cache. The 2,666 BitLocker key rows grew it by 2.6 MB (3.0 MB through the cache) and
+# 1,333 sites by 4.7 MB, the same on both versions. So identity has a budget of its own, 3 MB, twice its largest
+# growth for runners that cannot be measured from here, and every other provider 1 MB: more than three times their
+# largest growth, and 1.3 MB under the narrowest list kept. A narrow list kept inside identity can pass (the service
+# principals would add about 2.3 MB, under its 3 MB when the rest of it grows little); tests/LargeLists.Tests.ps1
+# ('loads no large list whole') is what guards a whole read there, by the source. The ceiling is for what the two
+# sizes share: a list kept whole at both, or code that costs far more than any provider does today.
 #
 # What a provider leaves is the live objects after a compacting full collection (Fixtures/Measure-PostureReport.ps1),
 # since 2026-12-03. The heap size it used before counted free space as well, which older .NET does not compact away:
 # on .NET 8 one provider's result swung by 45 MB between identical runs and this test failed on .NET 10 while it
-# passed on .NET 11. Counted as live objects, .NET 8 and .NET 11 agree within about 1 MB, and the numbers above
-# still hold.
+# passed on .NET 11. Counted as live objects, .NET 8 and .NET 11 agree within about 1 MB.
 #
 # Which test guards which regression:
 #   a large list loaded whole while the report is made      'peaks within the budget of the demo's peak'
@@ -48,9 +54,10 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     $script:Users = 20000
     # Megabytes. PeakGrowth: how much higher the report's peak may be at 20,000 users than on the demo.
-    # ProviderGrows: how much more one fact provider may leave in memory at 20,000 users than at 400.
+    # ProviderGrows: how much more one fact provider may leave in memory at 20,000 users than at 400, and
+    # GrowsFor the providers held to a budget of their own (identity: the service principal summary, above).
     # ProviderKeeps: how much one fact provider may leave in memory at all.
-    $script:Budget = @{ PeakGrowth = 100; ProviderGrows = 5; ProviderKeeps = 30 }
+    $script:Budget = @{ PeakGrowth = 100; ProviderGrows = 1; GrowsFor = @{ identity = 3 }; ProviderKeeps = 30 }
 
     $script:Small = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root 'small')
     $script:Big = New-PostureScaleEvidence -Path (Join-Path $script:Root 'big') -Users $script:Users
@@ -114,8 +121,14 @@ Describe 'The report on a tenant of 20,000 users' {
         @($script:Providers | ForEach-Object { $_.domain }) | Should -Be @($script:NearProviders | ForEach-Object { $_.domain }) -Because 'each provider is compared with itself'
         @($script:Providers).Count | Should -BeGreaterThan 10
         $near = @{}; foreach ($p in $script:NearProviders) { $near[[string]$p.domain] = [double]$p.retainedMB }
-        $grew = @($script:Providers | Where-Object { [double]$_.retainedMB - $near[[string]$_.domain] -gt $script:Budget.ProviderGrows } | ForEach-Object { "$($_.domain) keeps $($_.retainedMB) MB, and $($near[[string]$_.domain]) MB at $($script:Near.Users) users" })
-        $grew | Should -BeNullOrEmpty -Because "what a provider keeps may grow by $($script:Budget.ProviderGrows) MB at most from $($script:Near.Users) users to $($script:Users)"
+        # Each side is rounded to 0.1 MB, so the difference is too: 4.9 - 1.9 is 3.0, not 3.0000000000000004.
+        $grew = @(foreach ($p in $script:Providers) {
+                $domain = [string]$p.domain
+                $allowed = $(if ($script:Budget.GrowsFor.ContainsKey($domain)) { $script:Budget.GrowsFor[$domain] } else { $script:Budget.ProviderGrows })
+                $growth = [Math]::Round([double]$p.retainedMB - $near[$domain], 1)
+                if ($growth -gt $allowed) { "$domain keeps $($p.retainedMB) MB, and $($near[$domain]) MB at $($script:Near.Users) users: $growth MB more, over its budget of $allowed MB" }
+            })
+        $grew | Should -BeNullOrEmpty -Because "what a provider keeps may grow by $($script:Budget.ProviderGrows) MB at most from $($script:Near.Users) users to $($script:Users) (identity $($script:Budget.GrowsFor.identity) MB)"
     }
 
     It 'leaves no more than a provider''s own code and small files need' {
