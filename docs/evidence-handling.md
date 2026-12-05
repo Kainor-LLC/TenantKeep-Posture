@@ -150,9 +150,10 @@ account:
   oldest runs beyond the count after each job; 0 keeps everything. Blob soft delete keeps a deleted run for 30 days.
   Change the variables, or set a lifecycle management rule on the storage account, to match your policy.
 
-The runbook makes its work folder, the evidence root and the client folder (profile, licence, the AD collector's files)
-through the module, so they and every run folder inside are owner-only for the job's account, as on an admin's
-machine: an access list in the Azure sandbox or on a Windows worker, mode 700 on a Linux Hybrid Runbook Worker (verify
+Both runbooks make their working folders through the module: the posture runbook its work folder, the evidence root
+and the client folder (profile, licence, the AD collector's files), and the Conditional Access runbook its work folder,
+which holds the previous night's snapshot it downloads and the new one. So they and every run folder inside are
+owner-only for the job's account, as on an admin's machine: an access list in the Azure sandbox or on a Windows worker, mode 700 on a Linux Hybrid Runbook Worker (verify
 on each). If the sandbox refuses the permissions, the job warns and carries on.
 
 ## Outside the module

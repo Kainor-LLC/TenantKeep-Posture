@@ -193,3 +193,19 @@ Describe 'Words about money' {
         }
     }
 }
+
+Describe 'The sign-in''s registration in a check''s words' {
+    # A run can sign in through the organisation's own registration (New-PostureOwnApp.ps1), so a reason, narrative
+    # or remediation that says a permission is approved on the shipped app is wrong for that run. The words name the
+    # sign-in's app registration instead. Run Health's advice and the consent warnings do name the shipped app, but
+    # only on the branch where the run signed in through it, so they are not held to this. Nor is catalog.json's
+    # change history: each entry says what the shipped app held on its date.
+    It 'names no TenantKeep app in a fact provider''s reasons or in the catalog' {
+        $texts = @(@($script:CatalogText | Where-Object { $_.Where -notlike 'catalog.json.changes*' }) + @($script:ReportText | Where-Object { $_.Where -like 'Get-Posture*Fact.ps1:*' }))
+        @($texts | Where-Object { $_.Text -match '(?i)\bTenantKeep(''s)?\s+(sign-in\s+)?app\b' } | ForEach-Object { "$($_.Where): $($_.Text)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'reads the fact providers'' strings' {
+        @($script:ReportText | Where-Object { $_.Where -like 'Get-PostureEndpointFact.ps1:*' -and $_.Text -match 'SecurityAlert\.Read\.All' }).Count | Should -BeGreaterThan 0
+    }
+}

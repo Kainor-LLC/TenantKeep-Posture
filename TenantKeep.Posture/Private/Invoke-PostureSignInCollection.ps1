@@ -44,7 +44,9 @@ function Invoke-PostureSignInCollection {
 
     $state = $null
     if (Test-Path -LiteralPath $checkpointPath) {
-        try { $state = Get-Content -Raw -LiteralPath $checkpointPath | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $state = $null }
+        # The module's reader: oldestUtc and each user's last sign-in stay the text Graph sent, which the filter and
+        # the comparisons below need (ConvertFrom-Json made them DateTime, and the filter took the culture's form).
+        try { $state = ConvertFrom-PostureJson -Json (Get-Content -Raw -LiteralPath $checkpointPath) -Depth 10 } catch { $state = $null }
         # A checkpoint for another window (a different -Days) starts over.
         if ($state -and [int]$state['days'] -ne $Days) { $state = $null }
     }

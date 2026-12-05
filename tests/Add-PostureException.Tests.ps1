@@ -32,6 +32,15 @@ Describe 'Add-PostureException' {
         Join-Path $script:F.Run 'findings.csv' | Should -Exist
     }
 
+    It 'keeps the dates of the entries already in the file as the text they were' {
+        # The file is read and written back whole; a date read as a DateTime would come back in another form.
+        [ordered]@{ exceptions = @([ordered]@{ check = 'ID-001'; object = $null; justification = 'Earlier'; owner = 'IT'; approver = 'CISO'; expires = '2099-01-31'; recordedUtc = '2026-11-15T02:03:22+02:00' }) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:ExPath
+        $null = Add-PostureException -Client $script:F.Client -OutRoot $script:F.OutRoot -Check $script:Failing.id -Justification 'New' -Owner 'IT' -Approver 'CISO' -Expires ([datetime]::UtcNow.AddDays(30)) -NoReport
+        $raw = Get-Content -Raw $script:ExPath
+        $raw | Should -Match ([regex]::Escape('"recordedUtc": "2026-11-15T02:03:22+02:00"'))
+        $raw | Should -Match ([regex]::Escape('"expires": "2099-01-31"'))
+    }
+
     It 'asks for the check, the object, the reason, owner, approver and expiry when only the client is given' {
         $object = [string]$script:Failing.affected[0].name
         $answers = [System.Collections.Generic.Queue[object]]::new([object[]]@($script:Failing.id, $object, 'Vendor mailbox', 'Ops', '', ([datetime]::UtcNow.AddDays(60).ToString('yyyy-MM-dd'))))

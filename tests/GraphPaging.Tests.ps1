@@ -274,6 +274,23 @@ Describe 'Sign-in log collector' {
         }
     }
 
+    It 'carries on from the oldest second it counted, as the text the checkpoint holds, when the checkpoint has no page link' {
+        # Read back as a DateTime, the oldest second went into the filter in the culture's own form, which Graph refuses.
+        InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
+            param($root)
+            $f = Join-Path $root 'signins-oldest'; New-Item -ItemType Directory -Path $f | Out-Null
+            $old = [ordered]@{
+                days = 7; windowStartUtc = '2026-11-13T12:00:00.0000000Z'; windowEndUtc = '2026-11-20T12:00:00.0000000Z'; nextLink = $null; oldestUtc = '2026-11-20T10:00:00Z'; boundaryIds = @('x1')
+                pages = 3; count = 40; byClientApp = @{ Browser = 40 }; byCaStatus = @{}; failures = 0; interactive = 40; byDay = @{}; byCountry = @{}; risky = 0; legacy = 0
+                legacyUsers = @{}; mfaRequired = 0; completed = $false; reportOnly = @{}; admins = @{}; errorCodes = @{}; ipCapReached = $false; failedByIp = @{}; salt = ('AB' * 32)
+            }
+            ConvertTo-Json -InputObject $old -Depth 10 | Set-Content -LiteralPath (Join-Path $f '.signins-checkpoint.json')
+            Mock Invoke-MgGraphRequest { @{ value = @() } }
+            $null = Invoke-PostureSignInCollection -Folder $f -Days 7 -AsOf ([datetime]'2026-11-20T12:00:00Z')
+            Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -ParameterFilter { [uri]::UnescapeDataString([string]$Uri) -match ([regex]::Escape('createdDateTime le 2026-11-20T10:00:00Z')) }
+        }
+    }
+
     It 'takes over a checkpoint written with names, replacing them by keys before it reads on' {
         InModuleScope TenantKeep.Posture -Parameters @{ root = $script:Root } {
             param($root)

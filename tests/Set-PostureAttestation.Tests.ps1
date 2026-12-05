@@ -29,6 +29,19 @@ Describe 'Set-PostureAttestation' {
         Join-Path $script:F.Run 'report.html' | Should -Exist
     }
 
+    It 'keeps the dates already in the profile as the text they were' {
+        # The whole profile is read and written back; a date read as a DateTime would come back in another form.
+        $doc = Get-Content -Raw $script:ProfilePath | ConvertFrom-Json -AsHashtable -Depth 20
+        $doc['createdUtc'] = '2026-11-15T02:03:22+02:00'
+        $doc['operations'] = [ordered]@{ breakGlassTestedUtc = '2026-11-15T02:03:22Z' }
+        $doc | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $script:ProfilePath
+        $null = Set-PostureAttestation -Client $script:F.Client -OutRoot $script:F.OutRoot -Key dspmReviewedUtc -Date '2026-11-03' -NoReport
+        $raw = Get-Content -Raw $script:ProfilePath
+        $raw | Should -Match ([regex]::Escape('"createdUtc": "2026-11-15T02:03:22+02:00"'))
+        $raw | Should -Match ([regex]::Escape('"breakGlassTestedUtc": "2026-11-15T02:03:22Z"'))
+        $raw | Should -Match '"dspmReviewedUtc": "2026-11-03T00:00:00Z"'
+    }
+
     It 'refuses a key no check asks for and a future date' {
         { Set-PostureAttestation -Client $script:F.Client -Key notAKey -NoReport } | Should -Throw '*not an attestation*'
         { Set-PostureAttestation -Client $script:F.Client -Key dspmReviewedUtc -Date ([datetime]::UtcNow.AddDays(3)) -NoReport } | Should -Throw '*in the future*'

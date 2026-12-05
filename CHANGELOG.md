@@ -13,8 +13,8 @@ landed on main.
   only, from the moment it exists: `~/tenantkeep` and `clients/` when the module makes them, each client folder with
   its `imports/` and `hybrid/`, the output root, each run folder with its `evidence/`, `errors/`, `logs/`,
   `affected/` and `share/`, a report, findings or snapshot folder named with `-OutputPath` or `-OutputFolder` that did not exist yet,
-  the temporary folders of the diagnostics zip, the PDF and an imported zip, and the scheduled run's work, evidence
-  and client folders. On macOS and Linux that is mode 700. On Windows it is an access list of the signed-in user,
+  the temporary folders of the diagnostics zip, the PDF and an imported zip, and the scheduled posture run's work, evidence
+  and client folders and the Conditional Access runbook's work folder. On macOS and Linux that is mode 700. On Windows it is an access list of the signed-in user,
   SYSTEM and Administrators with inheritance from the parent turned off, given in the call that creates the folder;
   if Windows refuses that call, the folder is created and its list set just after. Until now the module changed no
   permissions on Windows. A folder that was already there keeps its permissions, whoever made it, and nothing is ever
@@ -219,6 +219,14 @@ landed on main.
   writes it from the catalog, the fixtures, PropertyContract's list and one evaluation of the made-up tenant
   EvidenceDegradation uses, by the rules those tests run on (`tests/Fixtures/AccuracyCoverage.ps1`, which the tests
   now share), and a test fails when the committed page is out of step. (2026-12-04)
+- A date in a file the module reads and writes back keeps the text it had. `New-PostureProfile` and
+  `Set-PostureAttestation` (profile.json), `Add-PostureException` and `Remove-PostureException` (exceptions.json) and a
+  resumed run (run.json) read dates as dates and wrote them back in another form: an offset date such as
+  `2026-11-15T02:03:22+02:00` came back in local time. The sign-in log read that carried on from its checkpoint
+  without a page link asked Graph for sign-ins up to the oldest second in the culture's own date form
+  (`11/20/2026 10:00:00`); it now sends the time as it was recorded. The reason EP-037 and EP-038 give when the alert
+  summary was not collected says SecurityAlert.Read.All is approved on the sign-in's app registration, not on the
+  TenantKeep app, since a run can sign in through the organisation's own. (2026-12-04)
 
 ## 0.4.2-alpha (2026-12-02)
 

@@ -51,7 +51,8 @@ function Set-PostureAttestation {
     $folder = Resolve-PostureClientFolder -Client $Client -TenantId $TenantId
     $path = Join-Path $folder 'profile.json'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "No profile.json in $folder; run Start-PostureRun or New-PostureProfile first." }
-    $doc = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 20
+    # The module's reader: a date elsewhere in the profile stays the text it was when the file is written back.
+    $doc = ConvertFrom-PostureJson -Json (Get-Content -Raw -LiteralPath $path) -Depth 20
     if (-not ($doc.Contains('attestations') -and $doc['attestations'] -is [System.Collections.IDictionary])) { $doc['attestations'] = [ordered]@{} }
     $value = $Date.ToString('yyyy-MM-dd') + 'T00:00:00Z'
     $doc['attestations'][$Key] = $value

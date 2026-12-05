@@ -651,3 +651,36 @@ Describe 'posture-runbook.ps1 makes its working folders through the module' {
         }
     }
 }
+
+Describe 'automation-runbook.ps1 makes its work folder through the module' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+        $script:CaRunbookPath = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'automation-runbook.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:CaRunbookPath, [ref]$null, [ref]$null)
+        # The statement that makes the work folder, which the previous snapshot is downloaded into, and the module import.
+        $script:CaMakeFolder = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Right.Extent.Text -match 'New-PosturePrivateFolder' }, $true)
+        $script:CaImportLine = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-Module' -and $n.Extent.Text -match 'TenantKeep\.Posture' }, $true).Extent.StartLineNumber
+        $script:CaRunbookFolders = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-carunbook-$([guid]::NewGuid().ToString('n'))"
+    }
+
+    AfterAll { Remove-Item -LiteralPath $script:CaRunbookFolders -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'calls New-PosturePrivateFolder after the module is imported, and no raw New-Item makes the work folder' {
+        $script:CaMakeFolder | Should -Not -BeNullOrEmpty
+        $script:CaMakeFolder.Extent.StartLineNumber | Should -BeGreaterThan $script:CaImportLine
+        (Get-Content -Raw $script:CaRunbookPath) | Should -Not -Match 'New-Item -ItemType Directory -Path \$work\b'
+    }
+
+    It 'downloads the previous snapshot into a folder inside the work folder' {
+        # The previous run's folder is not made through the helper: it sits inside $work, which is owner-only.
+        (Get-Content -Raw $script:CaRunbookPath) | Should -Match '\$target = Join-Path \$work \$latest'
+    }
+
+    It 'leaves the work folder mode 700 when run' -Skip:$IsWindows {
+        # Skipped on Windows: the access list is held by tests/PrivateFolder.Tests.ps1; this checks that the
+        # runbook's own statement reaches the module's helper.
+        $work = Join-Path $script:CaRunbookFolders 'tenantkeep-ca'
+        . ([scriptblock]::Create($script:CaMakeFolder.Extent.Text))
+        [System.IO.File]::GetUnixFileMode($work) | Should -Be ([System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute') -Because "$work holds the snapshot"
+    }
+}

@@ -125,7 +125,8 @@ function Read-PostureExceptionFile {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return @() }
     $text = Get-Content -Raw -LiteralPath $Path
     if ([string]::IsNullOrWhiteSpace($text)) { return @() }
-    try { $doc = $text | ConvertFrom-Json -AsHashtable -Depth 10 }
+    # The module's reader: the callers write the file back, and a date stays the text it was.
+    try { $doc = ConvertFrom-PostureJson -Json $text -Depth 10 }
     catch { throw "$Path is not valid JSON ($($_.Exception.Message)). Fix or remove it, then run the command again." }
     $list = if ($doc -is [System.Collections.IDictionary] -and $doc.Contains('exceptions')) { @($doc['exceptions']) } else { @($doc) }
     return @($list | Where-Object { $_ -is [System.Collections.IDictionary] })

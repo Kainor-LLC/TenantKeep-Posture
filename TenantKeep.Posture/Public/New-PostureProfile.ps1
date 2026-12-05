@@ -138,10 +138,11 @@ function New-PostureProfile {
     $full = $(if ($Path -match '^~(?=$|[\\/])') { (Get-PostureHomeRoot) + $Path.Substring(1) } else { $Path })
     $full = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($full)
 
-    # Existing file: its answers become the defaults.
+    # Existing file: its answers become the defaults. Read with the module's reader, so a date stays the text it was
+    # and is written back the same (ConvertFrom-Json turns it into a DateTime and writes another form).
     $existing = $null
     if (Test-Path -LiteralPath $full -PathType Leaf) {
-        $existing = Get-Content -Raw -LiteralPath $full | ConvertFrom-Json -AsHashtable -Depth 10
+        $existing = ConvertFrom-PostureJson -Json (Get-Content -Raw -LiteralPath $full) -Depth 10
         foreach ($k in @($defaults.Keys)) {
             if (-not $existing.Contains($k)) { continue }
             if ($defaults[$k] -is [System.Collections.IDictionary]) { foreach ($sub in @($existing[$k].Keys)) { $defaults[$k][$sub] = $existing[$k][$sub] } }

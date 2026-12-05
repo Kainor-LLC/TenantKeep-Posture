@@ -127,7 +127,9 @@ try {
 
     $work = Join-Path ([System.IO.Path]::GetTempPath()) 'tenantkeep-ca'
     if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
-    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    # Made by the module's own helper, so the work folder is the job account's alone, as on an admin's machine
+    # (docs/evidence-handling.md). The previous snapshot and every snapshot the cycle writes sit inside it.
+    $null = & (Get-Module TenantKeep.Posture) { param($p) New-PosturePrivateFolder -Path $p -Confirm:$false } @($work)
 
     # Previous run: the newest '<stamp>-ca/' prefix in the container that holds a whole snapshot.
     Write-Output 'step: list previous runs'

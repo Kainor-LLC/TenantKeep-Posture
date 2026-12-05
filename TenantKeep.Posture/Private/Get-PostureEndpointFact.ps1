@@ -945,7 +945,7 @@ function Get-PostureEndpointFact {
 
     # EP-037 and EP-038: the open alerts (Zero Trust 41062 and 41121).
     $alerts = & $load 'def-08-alerts-summary'
-    if ($null -eq $alerts) { foreach ($id in 'EP-037', 'EP-038') { $notEvaluated[$id] = "def-08-alerts-summary.json was not collected: the Defender collector reads it (needs SecurityAlert.Read.All, which an administrator approves on the TenantKeep app, and Security Reader or Global Reader). Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
+    if ($null -eq $alerts) { foreach ($id in 'EP-037', 'EP-038') { $notEvaluated[$id] = "def-08-alerts-summary.json was not collected: the Defender collector reads it (needs SecurityAlert.Read.All, which an administrator approves on the sign-in's app registration, and Security Reader or Global Reader). Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
     else {
         $alertGroups = @(& $rows (& $v $alerts 'Groups'))
         $service = { param([string] $Name) switch ($Name) { 'microsoftDefenderForEndpoint' { 'Microsoft Defender for Endpoint' } 'microsoftDefenderForOffice365' { 'Microsoft Defender for Office 365' } 'microsoftDefenderForIdentity' { 'Microsoft Defender for Identity' } 'microsoftDefenderForCloudApps' { 'Microsoft Defender for Cloud Apps' } 'microsoftDefenderForCloud' { 'Microsoft Defender for Cloud' } 'azureAdIdentityProtection' { 'Microsoft Entra ID Protection' } 'microsoftDefenderXDR' { 'Microsoft Defender XDR' } 'microsoft365Defender' { 'Microsoft Defender XDR' } 'dataLossPrevention' { 'Microsoft Purview Data Loss Prevention' } 'microsoftSentinel' { 'Microsoft Sentinel' } '' { 'Service not named' } default { $Name } } }

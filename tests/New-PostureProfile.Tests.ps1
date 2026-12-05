@@ -236,6 +236,23 @@ Describe 'New-PostureProfile' {
             (Get-Content -Raw $path) | Should -Match 'dspmReviewedUtc'
         }
 
+        It 'keeps a date in an existing profile as the text it was, an offset date and a Z date alike' {
+            # Read as ConvertFrom-Json reads it, a date-like string becomes a DateTime and is written back in another
+            # form (the offset turned into local time, the Z date losing its Z on some versions).
+            $path = Join-Path $script:Root 'dates.json'
+            [ordered]@{
+                version      = 1; clientName = 'Dates'; createdUtc = '2026-11-15T02:03:22+02:00'
+                operations   = [ordered]@{ breakGlassTestedUtc = '2026-11-15T02:03:22Z'; messageCenterOwner = $null }
+                attestations = [ordered]@{ dspmReviewedUtc = '2026-11-15T02:03:22+02:00' }
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $path
+            $null = New-PostureProfile -Path $path -NonInteractive -Copilot pilot
+            $raw = Get-Content -Raw -LiteralPath $path
+            $raw | Should -Match ([regex]::Escape('"createdUtc": "2026-11-15T02:03:22+02:00"'))
+            $raw | Should -Match ([regex]::Escape('"breakGlassTestedUtc": "2026-11-15T02:03:22Z"'))
+            $raw | Should -Match ([regex]::Escape('"dspmReviewedUtc": "2026-11-15T02:03:22+02:00"'))
+            $raw | Should -Match '"copilot": "pilot"' -Because 'the update itself was written'
+        }
+
         It 'does not ask about a cloud security posture product when the Azure answer is none, and keeps the one it had' {
             $path = Join-Path $script:Root 'no-azure.json'
             @{ version = 1; azure = 'workloads'; thirdParty = @{ edr = 'none'; cspm = 'Wiz' } } | ConvertTo-Json -Depth 4 | Set-Content $path

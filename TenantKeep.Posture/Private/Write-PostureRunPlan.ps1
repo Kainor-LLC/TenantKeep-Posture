@@ -22,7 +22,8 @@ function Write-PostureRunPlan {
     $path = Join-Path (Get-PostureRunLayout -Folder $Folder).logs 'run.json'
     $now = [datetime]::UtcNow.ToString('o')
     $doc = $null
-    if ($Resume -and (Test-Path -LiteralPath $path)) { try { $doc = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $doc = $null } }
+    # The module's reader: the dates already in run.json stay the text they were when it is written back.
+    if ($Resume -and (Test-Path -LiteralPath $path)) { try { $doc = ConvertFrom-PostureJson -Json (Get-Content -Raw -LiteralPath $path) -Depth 10 } catch { $doc = $null } }
     if ($doc) {
         $doc['resumes'] = @(@($(if ($doc.Contains('resumes')) { $doc['resumes'] })) + @([ordered]@{ startedUtc = $now; collectors = @($Collector); runAs = $RunAs }) | Where-Object { $_ })
     }

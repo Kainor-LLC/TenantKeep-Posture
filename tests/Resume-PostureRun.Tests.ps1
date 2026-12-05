@@ -182,3 +182,21 @@ Describe 'Resume-PostureRun' {
         { Resume-PostureRun -Path $empty -Confirm:$false } | Should -Throw '*not a run folder*'
     }
 }
+
+Describe 'The run plan a resume adds to' {
+    It 'keeps the dates already in run.json as the text they were' {
+        # A resume reads run.json and writes it back with one more entry; a date read as a DateTime would come back
+        # in another form.
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Tid = $script:Tid; Client = $script:Client } {
+            param($Root, $Tid, $Client)
+            $run = New-PostureRunFolder -OutRoot (Join-Path $Root 'plan-dates') -Name 'r' -Confirm:$false
+            $path = Join-Path $run.logs 'run.json'
+            [ordered]@{ tenantId = $Tid; client = $Client; startedUtc = '2026-11-15T02:03:22+02:00'; planned = @('Entra'); skipped = @{}; resumes = @([ordered]@{ startedUtc = '2026-11-16T02:03:22Z'; collectors = @('Entra') }) } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $path
+            Write-PostureRunPlan -Folder $run.root -TenantId $Tid -Client $Client -Collector 'Intune' -Resume -Confirm:$false
+            $raw = Get-Content -Raw -LiteralPath $path
+            $raw | Should -Match ([regex]::Escape('"startedUtc": "2026-11-15T02:03:22+02:00"'))
+            $raw | Should -Match ([regex]::Escape('"startedUtc": "2026-11-16T02:03:22Z"'))
+            @((Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable)['resumes']).Count | Should -Be 2 -Because 'the resume was recorded'
+        }
+    }
+}
