@@ -116,7 +116,7 @@ with exactly as many rows as the cap, is taken as one that may have stopped ther
 | `gsa-08-conditional-access` | identity/conditionalAccess/policies (beta) | Read with the above; Policy.Read.All. Each Conditional Access policy by id, name and state, with whether it hands out a security profile, which one, whether that session control is on, and the mode of the continuous access evaluation control (`ContinuousAccessEvaluation`, null with no such control). Graph v1.0, which `policies.json` is read from, does not carry either control (verify). Nothing else of the policy is saved here. Feeds NET-002, NET-005, NET-006, NET-008 to NET-010, NET-013, NET-014, NET-019 |
 | `gsa-09-cloud-firewall` | networkAccess/cloudFirewallPolicies and each one's policyRules (beta) | Each cloud firewall policy: its rules and how many are on, counted. What a rule matches is not saved. Feeds NET-015 |
 | `policies`, `named-locations`, `auth-strengths`, `auth-context`, `resolved-names`, `group-scope`, `metadata` | Export-PostureCaSnapshot into the same folder | The CA checks and documents read these |
-| `collection` | run manifest: tenant, account, scopes, API versions, files, errors | `metadata.json` stays the CA snapshot's own |
+| `collection` | run manifest: tenant, account, scopes, API versions (`graphApiVersions`; `azureApiVersions`, each Resource Manager provider namespace with the api-version used, such as `Microsoft.Security 2024-01-01`), files, errors | `metadata.json` stays the CA snapshot's own |
 
 Users and groups carry `Source`: ActiveDirectory (synced), EntraFromAD (came from AD, source of authority switched to
 Entra) or Cloud. Microsoft's own flag for the switch (onPremisesSyncBehavior isCloudManaged) needs a write permission

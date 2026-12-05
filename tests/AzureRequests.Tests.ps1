@@ -62,6 +62,39 @@ Describe 'Azure requests under load' {
         $e.Data['ErrorCode'] | Should -BeNullOrEmpty
     }
 
+    It 'records the provider namespace and api-version of each request it sends, a next link and the cost query included, and none it refuses' {
+        InModuleScope TenantKeep.Posture { $script:AzureApiVersionsUsed.Clear() }
+        $script:AzCalls = 0
+        $script:AzAnswer = { param($n)
+            switch ($n) {
+                1 { [pscustomobject]@{ StatusCode = 200; Content = '{"value":[{"name":"a"}],"nextLink":"https://management.azure.com/subscriptions/s/providers/Microsoft.Security/pricings?api-version=2024-01-01&$skiptoken=x"}' } }
+                2 { [pscustomobject]@{ StatusCode = 200; Content = '{"value":[{"name":"b"}]}' } }
+                3 { [pscustomobject]@{ StatusCode = 200; Content = '{"value":[]}' } }
+                default { [pscustomobject]@{ StatusCode = 200; Content = '{"properties":{"columns":[],"rows":[]}}' } }
+            }
+        }
+        $used = InModuleScope TenantKeep.Posture {
+            $null = Invoke-PostureAzureRequest -Path '/subscriptions/s/providers/Microsoft.Security/pricings?api-version=2024-01-01'
+            $null = Invoke-PostureAzureRequest -Path "/subscriptions/s/resourceGroups/rg/providers/Microsoft.OperationalInsights/workspaces/w/providers/microsoft.insights/diagnosticSettings?api-version=2021-05-01-preview"
+            $null = Invoke-PostureCostQuery -Path '/subscriptions/s/providers/Microsoft.CostManagement/query?api-version=2023-11-01' -Query @{ type = 'ActualCost' }
+            try { $null = Invoke-PostureAzureRest -Parameter @{ Method = 'DELETE'; Path = '/subscriptions/s/providers/Microsoft.Authorization/locks/l?api-version=2016-09-01' } } catch { $null = $_ }
+            @($script:AzureApiVersionsUsed | Sort-Object)
+        }
+        $used | Should -Be @('Microsoft.CostManagement 2023-11-01', 'microsoft.insights 2021-05-01-preview', 'Microsoft.Security 2024-01-01') -Because 'the last /providers/ of an address is the provider it is sent to, and a refused DELETE was never sent'
+        $script:AzCalls | Should -Be 4
+    }
+
+    It 'records the session probe''s version, under Microsoft.Resources' {
+        function global:Get-AzContext { [pscustomobject]@{ Account = 'reader@contoso.example'; Tenant = [pscustomobject]@{ Id = 't' } } }
+        try {
+            $script:AzCalls = 0
+            $script:AzAnswer = { param($n) [pscustomobject]@{ StatusCode = 200; Content = '{"value":[]}' } }
+            $used = InModuleScope TenantKeep.Posture { $script:AzureApiVersionsUsed.Clear(); $null = Test-PostureAzureSession; @($script:AzureApiVersionsUsed) }
+            $used | Should -Be @('Microsoft.Resources 2022-12-01')
+        }
+        finally { Remove-Item Function:\Get-AzContext -ErrorAction SilentlyContinue }
+    }
+
     It 'pages Resource Graph by position when a full page comes with no token' {
         $script:GraphAsked = [System.Collections.Generic.List[object]]::new()
         $script:GraphAnswer = { param($skip) if (-not $skip) { @{ id = 1 }, @{ id = 2 } } elseif ($skip -eq 2) { @{ id = 3 }, @{ id = 4 } } else { , @(@{ id = 5 }) } }

@@ -1,0 +1,41 @@
+{
+  "description": "Written by hand, read by build.ps1 -Task CmdletInventory. modules: which service module a cmdlet the module's code names comes from, the first rule that matches winning; a rule matches a name by a pattern (case-sensitive regular expression) or, for a live rule, by the file the name is written in. live: the cmdlet comes from the service when a session opens, is not listed on the PowerShell Gallery, and can only be checked on a tenant. ignored: a name that is neither the module's own nor PowerShell's and is no service module's either, with the reason. A rule or an ignored name that matches nothing fails the task.",
+  "modules": [
+    {
+      "module": "Microsoft.Graph.Authentication",
+      "patterns": [ "^[A-Za-z]+-Mg[A-Z]" ]
+    },
+    {
+      "module": "PnP.PowerShell",
+      "patterns": [ "^[A-Za-z]+-PnP[A-Z]" ]
+    },
+    {
+      "module": "MicrosoftTeams",
+      "patterns": [ "^[A-Za-z]+-Cs[A-Z]", "^(Connect|Disconnect)-MicrosoftTeams$", "^Get-Team$", "^Get-(All)?M365[A-Z]" ]
+    },
+    {
+      "module": "Az.ResourceGraph",
+      "patterns": [ "^Search-AzGraph$" ]
+    },
+    {
+      "module": "Az.Accounts",
+      "patterns": [ "^[A-Za-z]+-Az[A-Z]" ]
+    },
+    {
+      "module": "ExchangeOnlineManagement",
+      "patterns": [ "^[A-Za-z]+-EXO[A-Za-z]", "^(Connect|Disconnect)-ExchangeOnline$", "^Connect-IPPSSession$", "^Get-ConnectionInformation$" ]
+    },
+    {
+      "module": "ExchangeOnlineManagement",
+      "live": true,
+      "files": [ "Invoke-PostureExchangeCollection.ps1", "Invoke-PosturePurviewCollection.ps1" ],
+      "reason": "The Exchange and Purview collectors name the cmdlets they run in their step lists. Apart from the module's own (the patterns above), those cmdlets come from Exchange Online or Security and Compliance when Connect-ExchangeOnline or Connect-IPPSSession opens a session, and the Gallery's entry for ExchangeOnlineManagement does not list them."
+    }
+  ],
+  "ignored": [
+    {
+      "name": "Resolve-DnsName",
+      "reason": "Windows' own DnsClient module, called on Windows only for the DNS records of the accepted domains (Invoke-PostureExoCommand.ps1); macOS and Linux use dig. It ships with Windows, not with a module from the Gallery."
+    }
+  ]
+}

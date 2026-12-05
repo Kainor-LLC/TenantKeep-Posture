@@ -249,6 +249,7 @@ function Invoke-PostureCollection {
     else { New-PostureEvidenceFolder -OutRoot $OutRoot }
     $runLock = $null
     $script:GraphApiVersionsUsed.Clear()
+    $script:AzureApiVersionsUsed.Clear()
     # The journal of this collection (logs/journal.jsonl): steps, files and finished collectors as they happen.
     $journalBefore = $script:PostureJournalFolder
     $script:PostureJournalFolder = $folder
@@ -294,6 +295,7 @@ function Invoke-PostureCollection {
                 $used = Get-PostureModuleVersionUsed
                 foreach ($k in @($used.Keys)) { if ($used[$k] -or -not $modules.Contains($k)) { $modules[$k] = $used[$k] } }
                 $versions = @(@($(if ($previous -and $previous['graphApiVersions']) { $previous['graphApiVersions'] })) + @($script:GraphApiVersionsUsed) | Where-Object { $_ } | Sort-Object -Unique)
+                $azureVersions = @(@($(if ($previous -and $previous['azureApiVersions']) { $previous['azureApiVersions'] })) + @($script:AzureApiVersionsUsed) | Where-Object { $_ } | Sort-Object -Unique)
                 $allScopes = @(@($(if ($previous -and $previous['scopes']) { $previous['scopes'] })) + @($granted) | Where-Object { $_ } | Sort-Object -Unique)
                 $allTimings = [ordered]@{}
                 if ($previous -and $previous['timings']) { foreach ($k in @($previous['timings'].Keys)) { $allTimings[$k] = $previous['timings'][$k] } }
@@ -309,6 +311,8 @@ function Invoke-PostureCollection {
                     timestampUtc     = $(if ($previous -and $previous['timestampUtc']) { (ConvertTo-PostureUtcDateTime $previous['timestampUtc']).ToString('o') } else { $startedUtc.ToString('o') })   # ConvertFrom-Json turned it into a DateTime
                     completedUtc     = [datetime]::UtcNow.ToString('o')
                     graphApiVersions = $versions
+                    # '<provider namespace> <api-version>' of each Resource Manager request (docs/conventions.md: pin every API version).
+                    azureApiVersions = $azureVersions
                     modules          = $modules
                     powerShell       = $PSVersionTable.PSVersion.ToString()
                     os               = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription

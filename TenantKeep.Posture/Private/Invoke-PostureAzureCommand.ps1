@@ -19,7 +19,30 @@ function Test-PostureAzureSession {
     # A context can outlive its tokens (the cache dies, the session stays listed); prove it with one small read, which
     # works for every context type including one built from a supplied access token.
     Add-PostureCallRecord -Service azure -Method GET -Target '/subscriptions'
+    Add-PostureAzureApiVersion -Target '/subscriptions?api-version=2022-12-01'
     try { $r = Invoke-AzRestMethod -Method GET -Path '/subscriptions?api-version=2022-12-01' -ErrorAction Stop; return ($r.StatusCode -lt 400) } catch { return $false }
+}
+
+function Add-PostureAzureApiVersion {
+    <#
+    .SYNOPSIS
+        Records the provider namespace and api-version of a Resource Manager address the run sends, for collection.json.
+    .DESCRIPTION
+        The namespace is the last /providers/<namespace> of the address (a diagnostic setting on a workspace is sent
+        to microsoft.insights, not to the workspace's provider), or Microsoft.Resources for an address with none, such
+        as /subscriptions. An address that pins no api-version records nothing. The call ledger keeps the address
+        without its query, so the version is taken here, before that.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Target)
+
+    $ErrorActionPreference = 'Stop'
+    $version = [regex]::Match($Target, '[?&]api-version=([^&#]+)')
+    if (-not $version.Success) { return }
+    $path = ($Target -split '\?', 2)[0]
+    $providers = [regex]::Matches($path, '(?i)/providers/([^/?]+)')
+    $namespace = $(if ($providers.Count) { $providers[$providers.Count - 1].Groups[1].Value } else { 'Microsoft.Resources' })
+    $null = $script:AzureApiVersionsUsed.Add("$namespace $([uri]::UnescapeDataString($version.Groups[1].Value))")
 }
 
 function Assert-PostureAzureRead {
@@ -79,6 +102,7 @@ function Invoke-PostureAzureRest {
     # Counted here, once however many attempts it takes, and only after the check: as Graph's pages are, so the
     # ledger holds what was sent and nothing that was refused.
     Add-PostureCallRecord -Service azure -Method ([string]$Parameter['Method']) -Target ([string]$(if ($Parameter.ContainsKey('Path')) { $Parameter['Path'] } else { $Parameter['Uri'] }))
+    Add-PostureAzureApiVersion -Target ([string]$(if ($Parameter.ContainsKey('Path')) { $Parameter['Path'] } else { $Parameter['Uri'] }))
     $policy = $script:PostureGraphRetry
     for ($attempt = 1; ; $attempt++) {
         $response = Invoke-AzRestMethod @Parameter -ErrorAction Stop

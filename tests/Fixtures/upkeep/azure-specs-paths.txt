@@ -1,0 +1,16 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+# Real file paths from github.com/Azure/azure-rest-api-specs (git ls-tree -r --name-only of main, 2026-12-04), a few per
+# provider, in the layouts the providers use: an older one, a TypeSpec one with examples kept apart, and a test fixture
+# outside specification/ that must not count. Used by tests/AzureInventory.Tests.ps1 and tests/Upkeep.Tests.ps1.
+.github/shared/test/fixtures/getSpecModel/specification/contosowidgetmanager/data-plane/Azure.Contoso.WidgetManager/stable/2022-12-01/widgets.json
+specification/authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2015-06-01/authorization-ClassicAdminCalls.json
+specification/authorization/resource-manager/Microsoft.Authorization/Authorization/stable/2022-04-01/authorization-DenyAssignmentCalls.json
+specification/intune/resource-manager/Microsoft.Intune/Intune/preview/2015-01-14-preview/intune.json
+specification/intune/resource-manager/Microsoft.Intune/Intune/readme.md
+specification/monitor/resource-manager/Microsoft.Insights/Insights/preview/2021-05-01-preview/autoscale_API.json
+specification/monitor/resource-manager/Microsoft.Insights/Insights/stable/2026-03-01/common-types/v2/commonMonitoringTypes.json
+specification/resources/resource-manager/Microsoft.Resources/subscriptions/examples/2022-12-01/CheckResourceName.json
+specification/resources/resource-manager/Microsoft.Resources/subscriptions/stable/2022-12-01/subscriptions.json
+specification/security/resource-manager/Microsoft.Security/Security/preview/2023-12-01-preview/examples/Automations/DeleteAutomation_example.json
+specification/security/resource-manager/Microsoft.Security/Security/stable/2024-01-01/examples/Pricings/DeleteResourcePricingByNameContainers_example.json
+specification/security/resource-manager/Microsoft.Security/Security/stable/2026-09-01/defenderForStorageSettings.json

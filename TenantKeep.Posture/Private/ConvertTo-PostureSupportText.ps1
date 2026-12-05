@@ -83,7 +83,7 @@ function ConvertTo-PostureSupportLog {
     )
 
     $whole = @{ account = '{user}'; client = '{client}'; clientFolder = '{client}'; source = '{folder}'; tenantId = '{id}'; tenantName = '{name}'; tenant = '{name}'; organization = '{name}' }
-    $stay = [System.Collections.Generic.HashSet[string]]::new([string[]]@('collector', 'collectors', 'planned', 'cause', 'kind', 'checked', 'importedUtc', 'collectedUtc', 'startedUtc', 'timestampUtc', 'timeUtc', 'updatedUtc', 'checkedUtc', 'files', 'unchanged', 'scopes', 'graphApiVersions', 'moduleVersion', 'powershell', 'method', 'service', 'status', 'schemaVersion', 'product', 'about'), [System.StringComparer]::OrdinalIgnoreCase)
+    $stay = [System.Collections.Generic.HashSet[string]]::new([string[]]@('collector', 'collectors', 'planned', 'cause', 'kind', 'checked', 'importedUtc', 'collectedUtc', 'startedUtc', 'timestampUtc', 'timeUtc', 'updatedUtc', 'checkedUtc', 'files', 'unchanged', 'scopes', 'graphApiVersions', 'azureApiVersions', 'moduleVersion', 'powershell', 'method', 'service', 'status', 'schemaVersion', 'product', 'about'), [System.StringComparer]::OrdinalIgnoreCase)
     $clean = {
         param($Node, [string] $Key)
         if ($null -eq $Node -or $Node -is [ValueType]) { return $Node }

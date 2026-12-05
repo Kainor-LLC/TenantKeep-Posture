@@ -1,0 +1,40 @@
+{
+  "description": "Written by hand, read by build.ps1 -Task AzureInventory and -Task Upkeep. unparsed: each address with a pinned api-version whose provider namespace the code does not show, matched by file and the string as written, with the namespace and the reason. notArm: a namespace of an API that is not Resource Manager, which azure-rest-api-specs does not describe; it stays in the inventory and the weekly report lists it as not checked. accepted: a namespace and version the weekly check reports missing from azure-rest-api-specs, known and standing, with the reason. Every entry needs a reason; an unparsed or notArm entry that matches nothing fails the task.",
+  "unparsed": [
+    {
+      "file": "Invoke-PostureAzureCollection.ps1",
+      "text": "$($id)?api-version=2023-09-01",
+      "namespace": "Microsoft.OperationalInsights",
+      "reason": "The Sentinel configuration step reads the workspace itself; $id is the workspace's resource id from Resource Graph (properties.workspaceResourceId of the SecurityInsights solution)."
+    },
+    {
+      "file": "Invoke-PostureAzureCollection.ps1",
+      "text": "$id/savedSearches?api-version=2020-08-01",
+      "namespace": "Microsoft.OperationalInsights",
+      "reason": "The hunting queries are the workspace's saved searches; $id is the workspace's resource id from Resource Graph."
+    },
+    {
+      "file": "Invoke-PostureAzureCollection.ps1",
+      "text": "$id/tables?api-version=2022-10-01",
+      "namespace": "Microsoft.OperationalInsights",
+      "reason": "The retention of the security tables is read from the workspace's tables; $id is the workspace's resource id from Resource Graph."
+    }
+  ],
+  "notArm": [
+    {
+      "namespace": "Microsoft.BusinessAppPlatform",
+      "reason": "the Power Platform admin API on api.bap.microsoft.com, which azure-rest-api-specs does not describe; it can only be checked on a tenant"
+    },
+    {
+      "namespace": "PowerPlatform.Governance",
+      "reason": "the Power Platform admin API on api.bap.microsoft.com, which azure-rest-api-specs does not describe; it can only be checked on a tenant"
+    }
+  ],
+  "accepted": [
+    {
+      "namespace": "microsoft.intune",
+      "version": "2017-04-01-preview",
+      "reason": "the Intune diagnostic settings read; azure-rest-api-specs has never had this version for Microsoft.Intune, only 2015-01-14-preview, and Microsoft documents sending Intune logs through diagnostic settings without an API reference (verify that the version still answers on a tenant)"
+    }
+  ]
+}

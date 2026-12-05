@@ -14,9 +14,12 @@ BeforeAll {
     Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
     Mock -ModuleName TenantKeep.Posture Test-PostureAzureSession { $env:TKP_AZ_CONNECTED -eq '1' }
     Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureQuery -Query $Query) }
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureRequest -Path $Path) }
+    # The stand-ins record each address's api-version as the real entry points do (Invoke-PostureAzureRest, tested in
+    # AzureRequests.Tests.ps1), so the run's collection.json can be held to what the collector asked for. A mock's body
+    # runs in this file's scope, so the module's own recorder is called inside the module.
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest { & (Get-Module TenantKeep.Posture) { param($p) Add-PostureAzureApiVersion -Target $p } $Path; . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureRequest -Path $Path) }
     # Microsoft 365 pay-as-you-go: sub-1 pays for Backup; Backup protects SharePoint and OneDrive but not Exchange.
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureCostQuery { if ($Path -match '/subscriptions/sub-1/') { @([ordered]@{ Cost = 12.5; ServiceName = 'Microsoft 365 Backup'; Currency = 'USD' }, [ordered]@{ Cost = 80; ServiceName = 'Virtual Machines'; Currency = 'USD' }) } else { @() } }
+    Mock -ModuleName TenantKeep.Posture Invoke-PostureCostQuery { & (Get-Module TenantKeep.Posture) { param($p) Add-PostureAzureApiVersion -Target $p } $Path; if ($Path -match '/subscriptions/sub-1/') { @([ordered]@{ Cost = 12.5; ServiceName = 'Microsoft 365 Backup'; Currency = 'USD' }, [ordered]@{ Cost = 80; ServiceName = 'Virtual Machines'; Currency = 'USD' }) } else { @() } }
     Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest -ParameterFilter { $Uri -like 'solutions/backupRestore*' } {
         switch -Regex ($Uri) {
             '/sharePointProtectionPolicies' { @(@{ status = 'active' }) }
@@ -43,6 +46,18 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $fx = Initialize-CollectionFixture -Root (Join-Path $script:Root 'a1')
             foreach ($f in '06-users', '07-groups', '10-service-principals') { if (Test-Path (Join-Path $fx "$f.json")) { Copy-Item (Join-Path $fx "$f.json") $script:Folder } }
             Copy-Item (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' 'policies.json') $script:Folder
+        }
+
+        It 'records in collection.json the provider namespace and api-version of every Azure request, each one the inventory lists' {
+            $m = & $script:Read 'collection'
+            $versions = @($m['azureApiVersions'])
+            foreach ($v in 'Microsoft.Security 2024-01-01', 'Microsoft.Authorization 2015-06-01', 'Microsoft.CostManagement 2023-11-01', 'Microsoft.SecurityInsights 2024-09-01') { $versions | Should -Contain $v }
+            $versions | Should -Be @($versions | Sort-Object -Unique) -Because 'each is listed once, in order'
+            # Every version a run records is one upkeep/azure-inventory.json lists, so the weekly check covers it.
+            $inventory = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'upkeep' 'azure-inventory.json') | ConvertFrom-Json
+            $known = @($inventory.versions | ForEach-Object { "$($_.namespace.ToLowerInvariant()) $($_.version)" })
+            foreach ($v in $versions) { $known | Should -Contain $v.ToLowerInvariant() }
+            $m['graphApiVersions'] | Should -Not -Contain 'Microsoft.Security 2024-01-01' -Because 'the Graph versions are kept apart'
         }
 
         It 'writes the az-* files and records the subscriptions' {

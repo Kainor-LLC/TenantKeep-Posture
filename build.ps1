@@ -12,9 +12,12 @@
   (checks/references/secure-score.json, Microsoft's Secure Score actions by id from a run's control list), MaesterData
   (checks/references/maester.json, the ids and titles of Maester's tests from a Maester release), ZeroTrustData
   (checks/references/zero-trust-assessment.json, the same for Microsoft's Zero Trust Assessment), GraphInventory
-  (upkeep/graph-inventory.json, every Microsoft Graph read in the module's code with its version, path and $select), Upkeep (a
-  report of what has gone stale: Microsoft's licensing list, ATT&CK, module versions, the Graph reads against Microsoft's published
-  schema, Learn links, each source marked checked, failed or skipped; run weekly on GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
+  (upkeep/graph-inventory.json, every Microsoft Graph read in the module's code with its version, path and $select), CmdletInventory
+  (upkeep/cmdlet-inventory.json, every cmdlet of a service module the code calls), AzureInventory (upkeep/azure-inventory.json, every
+  api-version the code pins, by provider namespace), Upkeep (a report of what has gone stale: Microsoft's licensing list, ATT&CK,
+  module versions, the cmdlets against the Gallery, the Graph reads against Microsoft's published schema, the permission scopes
+  against Microsoft's permissions reference, the reference releases, the Azure api-versions against azure-rest-api-specs, Learn
+  links, each source marked checked, failed or skipped; run weekly on GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
   Fernquill Engineering, the made-up tenant samples/demo/New-PostureDemoRun.ps1 writes), Accuracy (docs/accuracy.md, which
   automated test proves what for every shipped check, and every gap; tests/Accuracy.Tests.ps1 holds the page to it). Package and Publish need Sign or Verify in the same run, or -Unsigned said explicitly; the integrity
   manifest is required either way. Sign needs a local
@@ -48,7 +51,7 @@
 [CmdletBinding()]
 [System.Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Build script output is for the console, not the pipeline.')]
 param(
-    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'Upkeep', 'Demo', 'Accuracy')]
+    [ValidateSet('Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Clean', 'Catalog', 'Publish', 'LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'CmdletInventory', 'AzureInventory', 'Upkeep', 'Demo', 'Accuracy')]
     [string[]] $Task = @('Analyze', 'Test'),
 
     [string] $CertificateThumbprint = $env:TENANTKEEP_SIGNING_THUMBPRINT,
@@ -509,12 +512,51 @@ function Invoke-GraphInventory {
     Write-Host "Wrote $path ($(@($result.Document.reads).Count) reads, $(@($result.Document.unparsed).Count) listed by hand)"
 }
 
+function Invoke-CmdletInventory {
+    # upkeep/cmdlet-inventory.json: every cmdlet of a service module the module's code names, with the module it comes
+    # from, worked out by tests/Fixtures/CmdletInventory.ps1 with PowerShell's parser. A name that is neither the
+    # module's own nor PowerShell's must be placed by upkeep/cmdlet-inventory-rules.json, and the task fails on one that
+    # is not. tests/CmdletInventory.Tests.ps1 fails when the committed file and this disagree; the Upkeep task checks the
+    # file against the PowerShell Gallery each week.
+    Write-Task 'CmdletInventory'
+    . (Join-Path $Root 'tests' 'Fixtures' 'CmdletInventory.ps1')
+    $result = Get-CmdletInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'cmdlet-inventory-rules.json')
+    if ($result.Problems.Count) {
+        foreach ($p in $result.Problems) { Write-Host "Cmdlet inventory: $p" }
+        throw "The cmdlet inventory was not written: $($result.Problems.Count) name(s) or rule(s) to settle first."
+    }
+    $path = Join-Path $Root 'upkeep' 'cmdlet-inventory.json'
+    [System.IO.File]::WriteAllText($path, (ConvertTo-CmdletInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Wrote $path ($(@($result.Document.cmdlets).Count) cmdlets, $(@($result.Document.cmdlets | Where-Object { $_.live }).Count) of them live only)"
+}
+
+function Invoke-AzureInventory {
+    # upkeep/azure-inventory.json: every api-version the module's code pins, by provider namespace, worked out by
+    # tests/Fixtures/AzureInventory.ps1 with PowerShell's parser. An address whose namespace the code does not show must
+    # be in upkeep/azure-inventory-rules.json with the reason, and the task fails on one that is not.
+    # tests/AzureInventory.Tests.ps1 fails when the committed file and this disagree; the Upkeep task looks each
+    # version up in azure-rest-api-specs each week.
+    Write-Task 'AzureInventory'
+    . (Join-Path $Root 'tests' 'Fixtures' 'AzureInventory.ps1')
+    $result = Get-AzureInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'azure-inventory-rules.json')
+    if ($result.Problems.Count) {
+        foreach ($p in $result.Problems) { Write-Host "Azure inventory: $p" }
+        throw "The Azure inventory was not written: $($result.Problems.Count) address(es) or rule(s) to settle first."
+    }
+    $path = Join-Path $Root 'upkeep' 'azure-inventory.json'
+    [System.IO.File]::WriteAllText($path, (ConvertTo-AzureInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
+    Write-Host "Wrote $path ($(@($result.Document.versions).Count) namespace versions)"
+}
+
 function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
-    # modules the collectors were tested with, every Graph read of upkeep/graph-inventory.json against Microsoft's
-    # published schema (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching
-    # v1.0, Learn links that no longer answer, and data files past their review date. Runs on GitHub
+    # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json the newest version of its
+    # module no longer exports, every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
+    # (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching v1.0, a Graph
+    # permission of the sign-in manifests Microsoft's permissions reference no longer lists, a newer release of a
+    # reference checks/references pins, an api-version of upkeep/azure-inventory.json azure-rest-api-specs no longer
+    # publishes, Learn links that no longer answer, and data files past their review date. Runs on GitHub
     # (.github/workflows/upkeep.yml), which files the report as an issue; the module never calls out.
     # Each source ends checked, failed (with the reason) or skipped (-Offline). The report lists them, and a JSON file
     # beside it (<report>.json) carries the same for the workflow, which closes the issue only when every source was
@@ -607,6 +649,26 @@ function Invoke-Upkeep {
             if ($missed.Count) { throw "not looked up on the PowerShell Gallery: $($missed -join '; ')" }
         }
 
+        # Cmdlets: each one upkeep/cmdlet-inventory.json lists against the commands the newest version of its module
+        # exports, from the Gallery's feed entry for that version (its PSCommand_ tags; no sign-in). The Exchange and
+        # Purview session cmdlets are not listed there and are noted as live only.
+        & $check 'Cmdlets' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'CmdletInventory.ps1')
+            $inventory = Get-Content -Raw (Join-Path $Root 'upkeep' 'cmdlet-inventory.json') | ConvertFrom-Json -AsHashtable
+            $tested = @{}
+            foreach ($m in [regex]::Matches((Get-Content -Raw (Join-Path $SrcPath 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '([^']+)'; tested = '([^']+)'")) { $tested[$m.Groups[1].Value] = $m.Groups[2].Value }
+            $gallery = @{}
+            foreach ($name in @($inventory['cmdlets'] | Where-Object { -not $_['live'] } | ForEach-Object { [string]$_['module'] } | Sort-Object -Unique -CaseSensitive)) {
+                $newest = [string](Find-Module -Name $name -Repository PSGallery -ErrorAction Stop).Version
+                $entry = Join-Path $temp "gallery-$name.xml"
+                Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/Packages(Id='$name',Version='$newest')" -OutFile $entry -UseBasicParsing
+                $gallery[$name] = Read-GalleryCommand -Path $entry
+            }
+            $result = Test-CmdletInventoryGallery -Inventory $inventory -Gallery $gallery -Tested $tested
+            foreach ($f in $result.Findings) { $findings.Add($f) }
+            foreach ($n in $result.Notes) { $notes.Add($n) }
+        }
+
         # Microsoft Graph: every read of upkeep/graph-inventory.json against the schema Microsoft publishes
         # (github.com/microsoftgraph/msgraph-metadata, no sign-in), and the beta types a check waits on. Downloaded
         # here, on GitHub; the module itself never calls out.
@@ -637,22 +699,105 @@ function Invoke-Upkeep {
             }
         }
 
-        # Learn links in the catalog that no longer answer. A link that gives no answer at all is not checked, and
-        # neither is the source: one that was not reached cannot be called alive.
+        # Permission scopes: every delegated permission the sign-in manifests ask for, against Microsoft's Graph
+        # permissions reference (github.com/microsoftgraph/microsoft-graph-docs-contrib, regenerated weekly by
+        # Microsoft). The other APIs publish no such list and are noted as not checked.
+        & $check 'Permission scopes' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'UpkeepSources.ps1')
+            $file = Join-Path $temp 'permissions-reference.md'
+            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/concepts/permissions-reference.md' -OutFile $file -UseBasicParsing
+            $reference = Read-GraphPermissionReference -Path $file
+            $scopes = Get-ManifestScope -Path @(Get-ChildItem -LiteralPath $SrcPath -Filter 'app*.json' | Sort-Object Name | ForEach-Object FullName)
+            $result = Test-PermissionScope -Scopes $scopes -Reference $reference
+            foreach ($f in $result.Findings) { $findings.Add($f) }
+            foreach ($n in $result.Notes) { $notes.Add($n) }
+        }
+
+        # References: the release each file in checks/references pins (SCuBA, Maester, the Zero Trust Assessment)
+        # against the newest release of its GitHub repository. GitHub's API answers without a token; the workflow
+        # passes its own read-only one so that the hourly limit for anonymous calls is not shared with other jobs.
+        & $check 'References' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'UpkeepSources.ps1')
+            $pins = @(Get-ReferencePin -Folder (Join-Path $Root 'checks' 'references'))
+            if (-not $pins.Count) { throw 'no reference in checks/references names a GitHub release' }
+            $headers = @{ Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
+            if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+            $latest = @{}
+            foreach ($p in $pins) { $latest["$($p.Owner)/$($p.Repo)"] = Invoke-RestMethod -Uri "https://api.github.com/repos/$($p.Owner)/$($p.Repo)/releases/latest" -Headers $headers }
+            $result = Test-ReferenceRelease -Pins $pins -Latest $latest
+            foreach ($f in $result.Findings) { $findings.Add($f) }
+        }
+
+        # Azure api-versions: each one upkeep/azure-inventory.json lists against the file list of
+        # github.com/Azure/azure-rest-api-specs, read from a clone that fetches folders and no file contents (about
+        # 11 MB). Whether a published version is retired is not in the specifications, so that is never claimed.
+        & $check 'Azure api-versions' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'AzureInventory.ps1')
+            $specs = Join-Path $temp 'azure-rest-api-specs'
+            $out = & git clone --quiet --filter=blob:none --no-checkout --depth 1 https://github.com/Azure/azure-rest-api-specs.git $specs 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "git clone of azure-rest-api-specs failed: $(@($out -split "`r?`n" | Where-Object { $_.Trim() })[-1])" }
+            $paths = @(& git -C $specs ls-tree -r --name-only HEAD)
+            if ($LASTEXITCODE -ne 0) { throw 'git ls-tree of azure-rest-api-specs failed' }
+            $inventory = Get-Content -Raw (Join-Path $Root 'upkeep' 'azure-inventory.json') | ConvertFrom-Json -AsHashtable
+            $rules = Get-Content -Raw (Join-Path $Root 'upkeep' 'azure-inventory-rules.json') | ConvertFrom-Json -AsHashtable
+            $result = Test-AzureInventorySpec -Inventory $inventory -Paths $paths -Rules $rules
+            foreach ($f in $result.Findings) { $findings.Add($f) }
+            foreach ($n in $result.Notes) { $notes.Add($n) }
+        }
+
+        # Learn links in the catalog that no longer answer. learn.microsoft.com is asked about some five hundred links in
+        # a row and may answer 429 for a while, which says nothing about the links. So there is a short pause between
+        # links; any answer that is not a success is asked again once, after the wait Retry-After gives (two minutes
+        # at most) or a few seconds; a link is gone only when it answers 404 or 410 twice. A link that still gives no
+        # usable answer fails the source, and so does a link still refused for the rate: five of those in a row stop
+        # the source as "rate limited" rather than turning into hundreds of dead links.
         & $check 'Learn links' {
             $links = @(Get-ChildItem (Join-Path $Root 'checks') -Filter '*.json' | Where-Object { $_.Name -notin 'attack.json', 'catalog.json', 'chains.json', 'facts.json', 'journeys.json', 'layers.json', 'outcomes.json', 'projects.json' } | ForEach-Object { (Get-Content -Raw $_.FullName | ConvertFrom-Json).checks } | Where-Object { $_.learn } | Group-Object learn)
-            $unreached = [System.Collections.Generic.List[string]]::new()
-            foreach ($l in $links) {
-                $code = 0
+            # One look at a link: HEAD, then GET when HEAD gives no usable answer (some servers refuse HEAD). The status,
+            # or -1 for no answer at all, and the seconds Retry-After asks for (0 when it does not).
+            $ask = {
+                param([string] $Url)
+                $code = 0; $wait = 0
                 foreach ($method in 'Head', 'Get') {
-                    try { $code = [int](Invoke-WebRequest -Uri $l.Name -Method $method -MaximumRedirection 5 -UseBasicParsing -ErrorAction Stop).StatusCode } catch { $code = $(if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { -1 }) }
-                    # Some servers refuse HEAD; a GET settles it.
-                    if ($code -ge 200 -and $code -lt 400 -or $code -in 404, 410) { break }
+                    $wait = 0
+                    try { $code = [int](Invoke-WebRequest -Uri $Url -Method $method -MaximumRedirection 5 -UseBasicParsing -ErrorAction Stop).StatusCode }
+                    catch {
+                        $response = $(if ($_.Exception.PSObject.Properties['Response'] -and $_.Exception.Response) { $_.Exception.Response })
+                        $code = $(if ($response) { [int]$response.StatusCode } else { -1 })
+                        try {
+                            $after = $(if ($response -and $response.PSObject.Properties['Headers'] -and $response.Headers) { $response.Headers.RetryAfter })
+                            if ($after -and $after.Delta) { $wait = [int][Math]::Ceiling($after.Delta.TotalSeconds) }
+                            elseif ($after -and $after.Date) { $wait = [int][Math]::Ceiling(($after.Date - [DateTimeOffset]::UtcNow).TotalSeconds) }
+                        }
+                        catch { $wait = 0 }
+                    }
+                    if ($code -ge 200 -and $code -lt 400 -or $code -in 404, 410, 429) { break }
                 }
-                if ($code -eq 404 -or $code -eq 410) { $findings.Add("Learn link gone ($code) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
-                elseif ($code -lt 200 -or $code -ge 400) { $unreached.Add("$($l.Name) ($(if ($code -lt 0) { 'no answer' } else { $code }))") }
+                @{ Code = $code; Wait = [Math]::Max(0, $wait) }
             }
-            if ($unreached.Count) { throw "$($unreached.Count) of $($links.Count) link(s) gave no usable answer, the first: $($unreached[0])" }
+            $unreached = [System.Collections.Generic.List[string]]::new()
+            $limited = [System.Collections.Generic.List[string]]::new()
+            $inARow = 0; $asked = 0
+            foreach ($l in $links) {
+                if ($asked -gt 0) { Start-Sleep -Milliseconds 200 }
+                $asked++
+                $a = & $ask $l.Name
+                if (-not ($a.Code -ge 200 -and $a.Code -lt 400)) {
+                    $pause = $(if ($a.Wait -gt 0) { [Math]::Min($a.Wait, 120) } elseif ($a.Code -eq 429) { 30 } else { 3 })
+                    Start-Sleep -Seconds $pause
+                    $a = & $ask $l.Name
+                }
+                if ($a.Code -eq 429) {
+                    $limited.Add($l.Name); $inARow++
+                    if ($inARow -ge 5) { break }
+                    continue
+                }
+                $inARow = 0
+                if ($a.Code -eq 404 -or $a.Code -eq 410) { $findings.Add("Learn link gone ($($a.Code)) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
+                elseif ($a.Code -lt 200 -or $a.Code -ge 400) { $unreached.Add("$($l.Name) ($(if ($a.Code -lt 0) { 'no answer' } else { $a.Code }))") }
+            }
+            if ($limited.Count) { throw "rate limited by learn.microsoft.com: $($limited.Count) link(s) still answered 429 after a wait$(if ($asked -lt $links.Count) { ", and $($links.Count - $asked) of $($links.Count) were not asked once $inARow in a row had" }). Run it again later." }
+            if ($unreached.Count) { throw "$($unreached.Count) of $($links.Count) link(s) gave no usable answer after a retry, the first: $($unreached[0])" }
         }
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -1233,7 +1378,7 @@ if ($tasks -contains 'Sign'    -and $tasks -notcontains 'Build') { $tasks.Add('B
 if ($tasks -contains 'Sign') { $null = Get-SigningCertificate }
 
 $stage = $null
-foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Catalog', 'Publish')) {
+foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 'MaesterData', 'ZeroTrustData', 'GraphInventory', 'CmdletInventory', 'AzureInventory', 'Upkeep', 'Demo', 'Accuracy', 'Clean', 'Analyze', 'Test', 'Build', 'Sign', 'Verify', 'Integrity', 'Package', 'Sbom', 'Catalog', 'Publish')) {
     if ($tasks -notcontains $t) { continue }
     switch ($t) {
         'Clean' { Invoke-Clean }
@@ -1253,6 +1398,8 @@ foreach ($t in @('LicensingData', 'AttackData', 'ScubaData', 'SecureScoreData', 
         'MaesterData' { Invoke-MaesterData }
         'ZeroTrustData' { Invoke-ZeroTrustData }
         'GraphInventory' { Invoke-GraphInventory }
+        'CmdletInventory' { Invoke-CmdletInventory }
+        'AzureInventory' { Invoke-AzureInventory }
         'Upkeep' { Invoke-Upkeep }
         'Demo' { Invoke-Demo }
         'Accuracy' { Invoke-Accuracy }

@@ -37,8 +37,9 @@ decisions; `(verify)` marks what has not been proven live yet.
    finished. In Automation, the account's managed identity signs in to everything except Purview (see Identities).
 2. **Collect.** `Invoke-PostureCollection` writes one evidence folder per run: JSON and CSV files named after the audit
    plan (`04-role-assignments-active.csv`, `exo-04-antiphish.json`, ...), a `collection.json` manifest with the tenant
-   id, account, scopes, API versions and errors, and the Conditional Access snapshot. Every Graph call pins its API
-   version. Nothing collected leaves the customer's environment; the mail checks' public DNS lookups go to the
+   id, account, scopes, API versions and errors, and the Conditional Access snapshot. Every Graph and Azure call pins
+   its API version, and the manifest lists the versions used: `graphApiVersions`, and `azureApiVersions` as each
+   Resource Manager provider namespace with its api-version. Nothing collected leaves the customer's environment; the mail checks' public DNS lookups go to the
    machine's own resolver. A journal (`logs/journal.jsonl`) records each step as it
    starts, finishes or fails, each file as it is written and each domain as it finishes, and the manifest is
    rewritten after every domain. `Resume-PostureRun` reads both, so a run whose process stopped is picked up at the

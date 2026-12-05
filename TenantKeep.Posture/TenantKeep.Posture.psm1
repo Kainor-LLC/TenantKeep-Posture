@@ -6,6 +6,9 @@ $script:ModuleRoot    = $PSScriptRoot
 $script:ModuleVersion = (Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'TenantKeep.Posture.psd1')).ModuleVersion
 # Graph API versions used by the current run, recorded into metadata.json (docs/conventions.md: pin every API version).
 $script:GraphApiVersionsUsed = [System.Collections.Generic.HashSet[string]]::new()
+# Azure Resource Manager api-versions used by the current run, as '<provider namespace> <api-version>', recorded into
+# collection.json beside the Graph versions (Add-PostureAzureApiVersion). Namespaces compare without case, as Azure's do.
+$script:AzureApiVersionsUsed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 # The run's sign-in (Connect-PostureSession): refresh tokens and per-resource access tokens, in memory only.
 $script:PostureSession = $null
 

@@ -2,10 +2,12 @@
 name: Weekly upkeep
 
 # What has gone stale in the data the module ships: Microsoft's licensing list, MITRE ATT&CK, the PowerShell modules
-# the collectors were tested with, every Graph read the module makes against Microsoft's published schema, and Learn
-# links. build.ps1 -Task Upkeep writes the report and the state of each source beside it; this files the report as one
-# issue, updated in place each week. The issue closes only when every source was checked and nothing was found, and a
-# source that could not be checked turns the run red. Nothing here touches a tenant, and the module itself never calls out.
+# the collectors were tested with and the cmdlets they call from them, every Graph read the module makes against
+# Microsoft's published schema, the permissions the sign-in apps ask for, the releases of the references the catalog
+# maps to, the Azure api-versions the module pins, and Learn links. build.ps1 -Task Upkeep writes the report and the
+# state of each source beside it; this files the report as one issue, updated in place each week. The issue closes
+# only when every source was checked and nothing was found, and a source that could not be checked turns the run red.
+# Nothing here touches a tenant, and the module itself never calls out.
 on:
   schedule:
     - cron: '0 7 * * 1'
@@ -22,6 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Write the upkeep report
+        env:
+          # The job's own token, with the permissions above and no more. The report only reads public data with it:
+          # the newest release of each reference, which an anonymous caller would ask for on an hourly limit shared
+          # with every other job on the runner's address.
+          GITHUB_TOKEN: ${{ github.token }}
         shell: pwsh
         run: ./build.ps1 -Task Upkeep -UpkeepReport out/upkeep.md
 
