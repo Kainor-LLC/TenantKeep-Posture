@@ -111,7 +111,7 @@ function Add-PostureSharingReportFile {
     $target = Join-Path $imports "site-permissions-$workload-$stamp.csv"
     if (-not $Strict -and (Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash -eq (Get-FileHash -Algorithm SHA256 -LiteralPath $full).Hash) { return $null }
     if (-not $PSCmdlet.ShouldProcess($target, "File $full")) { return $null }
-    New-Item -ItemType Directory -Path $imports -Force | Out-Null
+    $null = New-PosturePrivateFolder -Path $imports -Confirm:$false
     Copy-Item -LiteralPath $full -Destination $target -Force
     return $target
 }

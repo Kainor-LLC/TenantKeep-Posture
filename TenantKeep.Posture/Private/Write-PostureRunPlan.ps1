@@ -30,5 +30,9 @@ function Write-PostureRunPlan {
         $doc = [ordered]@{ tenantId = $TenantId; client = $Client; startedUtc = $now; planned = @($Collector); skipped = [ordered]@{}; runAs = $RunAs; resumes = @() }
         foreach ($k in @($Skipped.Keys)) { $doc['skipped'][[string]$k] = [string]$Skipped[$k] }
     }
+    # Folders this session made that could not be made the owner's alone (New-PosturePrivateFolder), each with the
+    # reason: the diagnostics zip carries run.json. Absent when there were none.
+    $unprotected = @(@($(if ($doc.Contains('unprotectedFolders')) { $doc['unprotectedFolders'] })) + @(Get-PostureFolderProtectionFailure) | Where-Object { $_ } | Select-Object -Unique)
+    if ($unprotected.Count -gt 0) { $doc['unprotectedFolders'] = $unprotected }
     if ($PSCmdlet.ShouldProcess($path, 'Write the run plan')) { Save-PostureJsonFile -Path $path -InputObject $doc -Confirm:$false }
 }

@@ -621,3 +621,33 @@ Describe 'posture-runbook.ps1 writes the score with its coverage in the summary 
         (Get-Content -Raw (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'posture-runbook.ps1')) | Should -Match ([regex]::Escape('$summary = & $summaryOf $report.Report $runName $organization $postureContainer'))
     }
 }
+
+Describe 'posture-runbook.ps1 makes its working folders through the module' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'posture-runbook.ps1'), [ref]$null, [ref]$null)
+        # The statement that makes the work folder, the evidence root and the client folder, and the module import.
+        $script:MakeFolders = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Right.Extent.Text -match 'New-PosturePrivateFolder' }, $true)
+        $script:ImportLine = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Import-Module' -and $n.Extent.Text -match 'TenantKeep\.Posture' }, $true).Extent.StartLineNumber
+        $script:RunbookFolders = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-runbook-$([guid]::NewGuid().ToString('n'))"
+    }
+
+    AfterAll { Remove-Item -LiteralPath $script:RunbookFolders -Recurse -Force -ErrorAction SilentlyContinue }
+
+    It 'calls New-PosturePrivateFolder after the module is imported, and no raw New-Item makes the three folders' {
+        $script:MakeFolders | Should -Not -BeNullOrEmpty
+        $script:MakeFolders.Extent.StartLineNumber | Should -BeGreaterThan $script:ImportLine
+        (Get-Content -Raw (Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'posture-runbook.ps1')) | Should -Not -Match 'New-Item -ItemType Directory -Path \$evidenceRoot, \$client'
+    }
+
+    It 'leaves the work folder, the evidence root and the client folder mode 700 when run' -Skip:$IsWindows {
+        # Skipped on Windows: the access list is held by tests/PrivateFolder.Tests.ps1; this checks that the
+        # runbook's own statement reaches the module's helper.
+        $work = Join-Path $script:RunbookFolders 'TenantKeep-Posture'
+        $evidenceRoot = Join-Path $work 'evidence'; $client = Join-Path $work 'client'
+        . ([scriptblock]::Create($script:MakeFolders.Extent.Text))
+        foreach ($p in $work, $evidenceRoot, $client) {
+            [System.IO.File]::GetUnixFileMode($p) | Should -Be ([System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute') -Because "$p holds the client's files"
+        }
+    }
+}

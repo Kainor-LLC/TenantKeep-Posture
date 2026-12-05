@@ -53,9 +53,8 @@ function New-PostureRunFolder {
     $path = Join-Path $root $base; $n = 2
     while (Test-Path -LiteralPath $path) { $path = Join-Path $root "$base-$n"; $n++ }
     if (-not $PSCmdlet.ShouldProcess($path, 'Create the run folder')) { return $null }
-    foreach ($part in 'evidence', 'errors', 'logs') { New-Item -ItemType Directory -Path (Join-Path $path $part) -Force | Out-Null }
-    # A run holds every user, device, mailbox and site of the tenant: the folder is the owner's alone.
-    $null = Set-PostureFolderPrivate -Path $path -Confirm:$false
+    # A run holds every user, device, mailbox and site of the tenant: the folder and its parts are the owner's alone.
+    $null = New-PosturePrivateFolder -Path @('evidence', 'errors', 'logs' | ForEach-Object { Join-Path $path $_ }) -Confirm:$false
     return (Get-PostureRunLayout -Folder $path)
 }
 

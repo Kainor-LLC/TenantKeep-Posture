@@ -64,7 +64,7 @@ function Export-PostureHtmlToPdf {
     # A throwaway profile: the user's own profile is locked while their browser is open, and nothing from this run
     # should land in it. Crash reporting is off so the run writes nowhere else either.
     $scratch = Join-Path ([System.IO.Path]::GetTempPath()) "tenantkeep-pdf-$([guid]::NewGuid().ToString('n'))"
-    New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+    $null = New-PosturePrivateFolder -Path $scratch -Confirm:$false
     $stderrPath = Join-Path $scratch 'browser-stderr.txt'
     $arguments = @(
         '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions'

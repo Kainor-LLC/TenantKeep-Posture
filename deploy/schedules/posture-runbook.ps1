@@ -180,7 +180,10 @@ try {
     $work = Join-Path ([System.IO.Path]::GetTempPath()) 'TenantKeep-Posture'
     if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     $evidenceRoot = Join-Path $work 'evidence'; $client = Join-Path $work 'client'
-    New-Item -ItemType Directory -Path $evidenceRoot, $client -Force | Out-Null
+    # Made by the module's own helper, so the work folder, the evidence root and the client folder (profile, licence,
+    # AD files) are the job account's alone, as on an admin's machine (docs/evidence-handling.md). Everything the job
+    # writes later sits inside one of them.
+    $null = & (Get-Module TenantKeep.Posture) { param($p) New-PosturePrivateFolder -Path $p -Confirm:$false } @($work, $evidenceRoot, $client)
 
     # ---- 2. Client files (profile, brand, exceptions, licence, register, hybrid ad-* files).
     Write-Output 'step: download client container'

@@ -24,7 +24,7 @@ function Invoke-PostureFolderLock {
     # In the run's logs folder, so the processes collecting into evidence/ and the ones writing errors/ share it.
     $logs = (Get-PostureRunLayout -Folder $Folder).logs
     # Not Test-Path, which opens the folder: the journal takes this lock for every line it writes.
-    if (-not [System.IO.Path]::Exists($logs)) { New-Item -ItemType Directory -Path $logs -Force | Out-Null }
+    if (-not [System.IO.Path]::Exists($logs)) { $null = New-PosturePrivateFolder -Path $logs -Confirm:$false }
     $path = Join-Path $logs '.tenantkeep.lock'
     if ($script:PostureLocksHeld.Contains($path)) { return & $Script }
     $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSeconds)

@@ -41,6 +41,7 @@ docs/*
 !docs/scheduling.md
 !docs/profile.md
 !docs/security-review.md
+!docs/evidence-handling.md
 !docs/conventions.md
 !docs/accuracy.md
 !docs/supply-chain.md

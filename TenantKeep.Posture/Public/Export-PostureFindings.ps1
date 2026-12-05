@@ -88,7 +88,7 @@ function Export-PostureFindings {
     if (Test-Path -LiteralPath $out -PathType Container) { $out = Join-Path $out 'findings.csv' }
     if ($PSCmdlet.ShouldProcess($out, 'Write findings.csv')) {
         $dir = Split-Path $out -Parent
-        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        if ($dir) { $null = New-PosturePrivateFolder -Path $dir -Confirm:$false }
         # The file is for a spreadsheet or a ticketing system: no cell may start a formula. -PassThru returns the rows as they are.
         $rows | ConvertTo-PostureCsvSafeRow | Export-Csv -LiteralPath $out -Encoding utf8
     }

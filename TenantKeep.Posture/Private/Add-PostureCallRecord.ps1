@@ -69,7 +69,7 @@ function Save-PostureCallLedger {
         }
         foreach ($k in $pendingCalls.Keys) { $mergedCalls[$k] = $pendingCalls[$k] + $(if ($mergedCalls.Contains($k)) { [int]$mergedCalls[$k] } else { 0 }) }
         $callRows = @($mergedCalls.Keys | Sort-Object | ForEach-Object { $p = $_ -split "`t", 3; [ordered]@{ service = $p[0]; method = $p[1]; target = $p[2]; count = $mergedCalls[$_] } })
-        New-Item -ItemType Directory -Path (Split-Path $ledgerPath -Parent) -Force | Out-Null
+        $null = New-PosturePrivateFolder -Path (Split-Path $ledgerPath -Parent) -Confirm:$false
         $ledgerDoc = [ordered]@{ about = 'Every request this run sent to the tenant, by service, method and target, counted. Ids and accounts are replaced by placeholders. Written by TenantKeep Posture.'; updatedUtc = [datetime]::UtcNow.ToString('o'); calls = $callRows }
         [System.IO.File]::WriteAllText($ledgerPath, (ConvertTo-Json -InputObject $ledgerDoc -Depth 6), [System.Text.UTF8Encoding]::new($false))
     }

@@ -149,7 +149,7 @@ function New-PostureCaDocument {
     }
 
     $outFolder = if ($OutputPath) { $OutputPath } else { $snap.Path }
-    if (-not (Test-Path -LiteralPath $outFolder)) { New-Item -ItemType Directory -Path $outFolder -Force | Out-Null }
+    $null = New-PosturePrivateFolder -Path $outFolder -Confirm:$false
     $outFolder = (Resolve-Path -LiteralPath $outFolder).Path
 
     $formats = [System.Collections.Generic.List[string]]::new([string[]]$Format)

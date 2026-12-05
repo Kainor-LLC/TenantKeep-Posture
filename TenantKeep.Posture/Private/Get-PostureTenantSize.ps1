@@ -57,32 +57,3 @@ function Get-PostureRunPreview {
     if ($users -gt 20000) { $lines.Add("  At this size the run takes hours. It can be stopped and resumed: $(Get-PostureResumeCommand -Folder $Folder) carries on in the same run, and lists that finished are not read again.") }
     return $lines.ToArray()
 }
-
-function Set-PostureFolderPrivate {
-    <#
-    .SYNOPSIS
-        Makes a run or client folder the owner's alone, where the platform has file modes: rwx for the owner and
-        nothing for anyone else (700). Returns what it did: 'set', 'already', 'windows' or 'failed'.
-    .DESCRIPTION
-        A run folder holds every user, device, mailbox and site of a tenant. On macOS and Linux a new folder is
-        readable by everyone on the machine unless told otherwise; files inside a 700 folder cannot be reached by
-        anyone else whatever their own mode. On Windows nothing is changed: a folder under the user's profile is
-        already the user's (with SYSTEM and Administrators) by the profile's own permissions, and a folder
-        somewhere else keeps what its parent grants, which is the admin's to decide (docs/footprint.md). This
-        never stops a run: a mode that cannot be set is a verbose line.
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    [OutputType([string])]
-    param([Parameter(Mandatory)] [string] $Path)
-
-    if ($IsWindows) { return 'windows' }
-    try {
-        if (-not (Test-Path -LiteralPath $Path -PathType Container)) { return 'failed' }
-        $owner = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute
-        if ([System.IO.File]::GetUnixFileMode($Path) -eq $owner) { return 'already' }
-        if (-not $PSCmdlet.ShouldProcess($Path, 'Make the folder the owner''s alone (mode 700)')) { return 'failed' }
-        [System.IO.File]::SetUnixFileMode($Path, $owner)
-        return 'set'
-    }
-    catch { Write-Verbose "Folder permissions not set on $($Path): $($_.Exception.Message)"; return 'failed' }
-}

@@ -85,7 +85,7 @@ function Export-PostureDiagnostics {
     if (-not $PSCmdlet.ShouldProcess($zip, 'Write the diagnostics zip')) { return }
 
     $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-diag-$([guid]::NewGuid().ToString('n'))"
-    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    $null = New-PosturePrivateFolder -Path $temp -Confirm:$false
     try {
         $utf8 = [System.Text.UTF8Encoding]::new($false)
         [System.IO.File]::WriteAllText((Join-Path $temp 'summary.txt'), (ConvertTo-PostureSupportText -Text ($summary -join "`n") -Name $names -Index $index -Folder $clientLeaf), $utf8)
@@ -94,7 +94,7 @@ function Export-PostureDiagnostics {
             [System.IO.File]::WriteAllText((Join-Path $temp $n), $(if ($n -like '*.json*') { ConvertTo-PostureSupportLog -Text $read[$n] -Name $names -Index $index -Folder $clientLeaf -Lines:($n -like '*.jsonl') } else { ConvertTo-PostureSupportText -Text $read[$n] -Name $names -Index $index -Folder $clientLeaf }), $utf8)
             $included.Add($n)
         }
-        New-Item -ItemType Directory -Path (Split-Path $zip -Parent) -Force | Out-Null
+        $null = New-PosturePrivateFolder -Path (Split-Path $zip -Parent) -Confirm:$false
         if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
         [System.IO.Compression.ZipFile]::CreateFromDirectory($temp, $zip)
     }

@@ -88,7 +88,7 @@ function Export-PostureCaSnapshot {
 
     $startedUtc = [datetime]::UtcNow
     $folder = if ($OutputFolder) {
-        New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null
+        $null = New-PosturePrivateFolder -Path $OutputFolder -Confirm:$false
         (Resolve-Path -LiteralPath $OutputFolder).Path
     }
     else { New-PostureEvidenceFolder -OutRoot $OutRoot -Suffix 'ca' }

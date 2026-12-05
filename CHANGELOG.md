@@ -9,6 +9,20 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Every folder the module creates for evidence, run output or client data is readable and writable by its owner
+  only, from the moment it exists: `~/tenantkeep` and `clients/` when the module makes them, each client folder with
+  its `imports/` and `hybrid/`, the output root, each run folder with its `evidence/`, `errors/`, `logs/`,
+  `affected/` and `share/`, a report, findings or snapshot folder named with `-OutputPath` that did not exist yet,
+  the temporary folders of the diagnostics zip, the PDF and an imported zip, and the scheduled run's work, evidence
+  and client folders. On macOS and Linux that is mode 700. On Windows it is an access list of the signed-in user,
+  SYSTEM and Administrators with inheritance from the parent turned off, given in the call that creates the folder;
+  if Windows refuses that call, the folder is created and its list set just after. Until now the module changed no
+  permissions on Windows. A folder that was already there keeps its permissions, whoever made it, and nothing is ever
+  loosened; until now an existing client folder was set to 700 on every run. A permission that cannot be set is one
+  warning naming the folder, the command carries on, and a run lists the folders it could not protect when it started
+  in `logs/run.json` under `unprotectedFolders`. `docs/evidence-handling.md` is new: what a run writes and how
+  sensitive each part is, who can read it, recommended storage, retention with the commands to delete a run or a
+  client, and the scheduled run's storage. (2026-12-04)
 - The weekly upkeep can no longer report all clear when it checked nothing. Each source (the licensing review dates,
   Microsoft's licensing list, ATT&CK, the module versions, the Graph schema and the Learn links) now ends checked,
   failed with the reason, or skipped, and the report lists them. The issue closes only when every source was checked

@@ -154,7 +154,7 @@ function Export-PostureCollector {
     )
 
     if ($PSCmdlet.ShouldProcess($folder, "Write $scriptName and RUN-ME.txt")) {
-        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $null = New-PosturePrivateFolder -Path $folder -Confirm:$false
         Copy-Item -LiteralPath $source -Destination (Join-Path $folder $scriptName) -Force
         # CRLF: the file is read on Windows, in whatever opens a .txt there.
         [System.IO.File]::WriteAllText((Join-Path $folder 'RUN-ME.txt'), (($text -join "`r`n") + "`r`n"), [System.Text.UTF8Encoding]::new($false))

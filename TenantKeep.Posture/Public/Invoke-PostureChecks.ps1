@@ -76,7 +76,7 @@ function Invoke-PostureChecks {
     $run.moduleVersion = $script:ModuleVersion
 
     $outFolder = if ($OutputPath) { $OutputPath } else { (Get-PostureRunLayout -Folder $evidencePath).logs }
-    if (-not (Test-Path -LiteralPath $outFolder)) { New-Item -ItemType Directory -Path $outFolder -Force | Out-Null }
+    $null = New-PosturePrivateFolder -Path $outFolder -Confirm:$false
     $path = Join-Path (Resolve-Path -LiteralPath $outFolder).Path 'checks.json'
     Save-PostureJsonFile -Path $path -InputObject $run -Confirm:$false
 

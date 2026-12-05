@@ -141,7 +141,7 @@ function New-PostureReport {
     $written = [System.Collections.Generic.List[string]]::new()
     $checksPath = Join-Path $checksFolder 'checks.json'
     if ($PSCmdlet.ShouldProcess($checksPath, 'Write checks.json')) {
-        foreach ($d in $outFolder, $checksFolder) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force -WhatIf:$false | Out-Null } }
+        $null = New-PosturePrivateFolder -Path $outFolder, $checksFolder -WhatIf:$false -Confirm:$false
         Save-PostureJsonFile -Path $checksPath -InputObject $run -Confirm:$false
         $written.Add($checksPath)
     }
@@ -172,7 +172,7 @@ function New-PostureReport {
     # of thousands of objects does not make the report too heavy to open.
     $withAffected = @($run.results | Where-Object { $_.affectedCount -gt 0 })
     if ($withAffected.Count -gt 0 -and $PSCmdlet.ShouldProcess($affectedFolder, 'Write the affected objects per check')) {
-        New-Item -ItemType Directory -Path $affectedFolder -Force | Out-Null
+        $null = New-PosturePrivateFolder -Path $affectedFolder -Confirm:$false
         Get-ChildItem -LiteralPath $affectedFolder -Filter '*.csv' -File | Remove-Item -Force
         foreach ($r in $withAffected) {
             # People open these in a spreadsheet, and the names come from the tenant (a guest picks their own): no cell may start a formula.
@@ -208,7 +208,7 @@ function New-PostureReport {
         $redacted = ConvertTo-PostureRedactedReport -Report $report -Evidence $evidencePath -CustomCheck @($catalog.checks | Where-Object { $_.Contains('custom') -and $_['custom'] } | ForEach-Object { [string]$_['id'] }) -ClientFolder $Client
         $shareFolder = Join-Path $outFolder 'share'
         if ($PSCmdlet.ShouldProcess($shareFolder, 'Write the redacted copies')) {
-            New-Item -ItemType Directory -Path $shareFolder -Force | Out-Null
+            $null = New-PosturePrivateFolder -Path $shareFolder -Confirm:$false
             $null = & $render $redacted.report $shareFolder
             $keyPath = Join-Path $checksFolder 'redaction-key.csv'
             $redacted.key | ConvertTo-PostureCsvSafeRow | Export-Csv -LiteralPath $keyPath -Encoding utf8

@@ -104,7 +104,7 @@ function Compare-PostureCaSnapshot {
     }
 
     $outFolder = if ($OutputPath) { $OutputPath } else { $afterSnap.Path }
-    if (-not (Test-Path -LiteralPath $outFolder)) { New-Item -ItemType Directory -Path $outFolder -Force | Out-Null }
+    $null = New-PosturePrivateFolder -Path $outFolder -Confirm:$false
     $outFolder = (Resolve-Path -LiteralPath $outFolder).Path
 
     $written = [System.Collections.Generic.List[string]]::new()

@@ -143,8 +143,10 @@ site addresses, role assignments, licence counts, and sign-in tallies (counts by
 file content, not passwords or secrets. For BitLocker the collector reads which devices have a recovery key escrowed,
 never the keys themselves (`BitLockerKey.ReadBasic.All`). The banned password list is kept as a count only.
 
-The evidence and the report are files in the folder the administrator chose. You decide how long they are kept; delete
-the folder to remove them. `New-PostureReport -Redact` writes a copy of the report for sharing outside the team, with
+The evidence and the report are files in the folder the administrator chose, and every folder the module creates for
+them is readable by its owner only. You decide how long they are kept; delete the folder to remove them.
+[evidence-handling.md](evidence-handling.md) sets out the storage, access and retention to require: what each file
+holds, the owner-only folders, full-disk encryption, synced folders, and the commands to delete a run or a client. `New-PostureReport -Redact` writes a copy of the report for sharing outside the team, with
 every name the run's evidence holds replaced by a placeholder (`docs/guide.md`, For tools and AI, says what it
 cannot know).
 

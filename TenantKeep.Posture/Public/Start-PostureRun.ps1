@@ -151,6 +151,8 @@ function Start-PostureRun {
 
     if (-not $PSCmdlet.ShouldProcess($(if ($TenantId) { $TenantId } else { 'the tenant you sign in to' }), 'Sign in, collect read-only evidence, write the report')) { return }
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
+    # Folders this run makes that cannot be made the owner's alone are listed in its run.json; none from before it.
+    $script:PostureFolderProtectionFailures.Clear()
     $skipped = [ordered]@{}
     # Module versions against the tested ones (Get-PostureRequirement): missing skips the collector, older warns once.
     $warned = [System.Collections.Generic.HashSet[string]]::new()
@@ -202,8 +204,8 @@ function Start-PostureRun {
         $Client = Join-Path (Get-PostureHomeRoot) 'tenantkeep' 'clients' $slug
     }
     $Client = Resolve-PostureClientPath -Client $Client
-    New-Item -ItemType Directory -Path $Client, (Join-Path $Client 'imports'), (Join-Path $Client 'hybrid') -Force | Out-Null
-    $null = Set-PostureFolderPrivate -Path $Client -Confirm:$false
+    # The owner's alone where the module makes them; a client folder that is already there keeps its permissions.
+    $null = New-PosturePrivateFolder -Path $Client, (Join-Path $Client 'imports'), (Join-Path $Client 'hybrid') -Confirm:$false
     $profilePath = Join-Path $Client 'profile.json'
     $profileParam = @{}
     $existing = $null
@@ -230,7 +232,7 @@ function Start-PostureRun {
         $OutRoot = Split-Path $into -Parent
     }
     else { $OutRoot = Get-PostureOutputRoot -Client $Client -OutRoot $OutRoot }
-    New-Item -ItemType Directory -Path $OutRoot -Force | Out-Null
+    $null = New-PosturePrivateFolder -Path $OutRoot -Confirm:$false
     Write-Host "Client folder: $Client"
 
     # What runs where: decided before anything is collected, so the progress bar knows the whole run.

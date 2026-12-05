@@ -103,7 +103,7 @@ consent record for the one app the sign-in goes through.
 
 | Where | What | Why | Remove |
 |---|---|---|---|
-| The admin's machine | The `TenantKeep.Posture` PowerShell module, an evidence folder per run, a client folder per tenant (profile.json, brand.json, exceptions.json, tenantkeep.lic, imports/) | Everything the report needs stays here | Delete the folders |
+| The admin's machine | The `TenantKeep.Posture` PowerShell module, an evidence folder per run, a client folder per tenant (profile.json, brand.json, exceptions.json, tenantkeep.lic, imports/) | Everything the report needs stays here | Delete the folders ([evidence-handling.md](evidence-handling.md)) |
 | The admin's machine, optional | The service modules the collectors use (ExchangeOnlineManagement, PnP.PowerShell, MicrosoftTeams, Az.Accounts, Az.ResourceGraph, Microsoft.Graph.Authentication), installed for the current user from the PowerShell Gallery only when the admin runs `Install-PostureRequirement` and answers yes for each one, and only those missing or older than the tested version, together with the modules those depend on (ExchangeOnlineManagement brings PackageManagement and PowerShellGet, for example). A dependency comes at whatever version the module asks for, not the range the command gives the six: Az.ResourceGraph accepts any Az.Accounts from 5.5.0 up, so it can bring one of a later major version. A run never installs a module | The collectors that read through them | `Uninstall-PSResource -Name <module> -Scope CurrentUser` |
 | Entra ID, enterprise applications | **TenantKeep**: the consent record (service principal) for Kainor's multi-tenant public client, which this report and the TenantKeep On-Call app both sign in to for what they read. It holds what an administrator approved and nothing else. The link Posture gives names Posture's permissions only, the ones under `resources` in the module's app.json: the Graph read scopes the collectors use (SharePoint tenant settings through Graph's read-only SharePointTenantSettings.Read.All), and eight more reads added on 2026-11-29, three of which a collector step reads with (the table below this one). Every permission on this app is read-only by its name, on every API. No SharePoint, Azure, Teams or Power Platform permission: those are on the apps below. A customer who also uses On-Call approves its reads from On-Call's own link, by name (`sharedWith` in app.json lists them; two reveal a LAPS password or a BitLocker key to an administrator who already holds the role for it). In such a tenant a token for either product carries what was approved for both, because Microsoft issues one set of permissions per app. Nothing on this app can write, and a test in the repository fails if a scope that is not read-only by name is added, on any API. A permission taken off it goes on the `retired` list in app.json, with the date (Group.Read.All and Organization.Read.All on 2026-11-24; Reports.Read.All and ReportSettings.Read.All on 2026-11-30), and stays granted in an organisation that approved it until removed. No credentials exist for it anywhere | The sign-in for everything read through Microsoft Graph; the app acts as the admin, never on its own | Delete the enterprise application; the next run says consent is needed. That also signs On-Call out of this tenant. To keep it and take away only the retired permissions, run `deploy/setup/Remove-PostureStaleGrant.ps1`: it lists them, asks once and removes nothing else |
 | Entra ID, the same enterprise application, optional | One more permission on **TenantKeep**, approved from a link of its own and only by a customer who wants the Power BI checks: Tenant.Read.All on the Power BI Service, read-only by name | The Power BI checks | Revoke the permission on the enterprise application, or never open the link |
@@ -157,14 +157,15 @@ Azure is optional here. With `azure: none` in the profile, the Azure collector i
 as not applicable; no Azure role is needed.
 
 What is on the admin's machine is the tenant's whole directory in files: every user, device, group, mailbox and site,
-the report, and for a hybrid tenant the domain's accounts. The run and client folders the module creates are the
-owner's alone on macOS and Linux (mode 700, so no other account on the machine can list or read them). On Windows the
-module changes no permissions: a folder under your profile (the default, `~/tenantkeep`) is already limited to you,
-SYSTEM and Administrators by the profile's own permissions, and a folder you choose elsewhere keeps what its parent
-grants, so choose one that is yours. While a list is being read there are also `.part` files and, in `logs/`, a
+the report, and for a hybrid tenant the domain's accounts. Every folder the module creates for them is its owner's
+alone: mode 700 on macOS and Linux, and on Windows an access list of you, SYSTEM and Administrators with inheritance
+from the parent turned off. A folder that was already there keeps its permissions, so an output root you choose
+elsewhere should be yours. While a list is being read there are also `.part` files and, in `logs/`, a
 cursor for a list that stopped part way; both hold rows of that list and go when it finishes. The sign-in read's
 checkpoint holds no account names, only keyed hashes. Nothing is encrypted at rest by the module: use the disk's own
 encryption (FileVault, BitLocker), and delete a run folder when its report has been delivered.
+[evidence-handling.md](evidence-handling.md) says what each file holds, who can read it, where to keep it and how long,
+with the commands to delete a run or a client.
 
 ## Running it on a schedule (the customer's own Azure subscription)
 

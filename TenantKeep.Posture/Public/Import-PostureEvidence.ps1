@@ -92,7 +92,9 @@ function Import-PostureEvidence {
     $runLock = $null
     if ((Test-Path -LiteralPath $source -PathType Leaf) -and $source -match '\.zip$') {
         $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-import-$([guid]::NewGuid().ToString('n'))"
-        # .NET refuses entries that would land outside the folder.
+        # The owner's alone before anything is unpacked into it: it holds the domain's accounts. .NET refuses entries
+        # that would land outside the folder.
+        $null = New-PosturePrivateFolder -Path $temp -Confirm:$false
         [System.IO.Compression.ZipFile]::ExtractToDirectory($source, $temp)
         $inner = @(Get-ChildItem -LiteralPath $temp -Directory)
         $source = $(if (-not (Test-Path -LiteralPath (Join-Path $temp 'bundle.json')) -and $inner.Count -eq 1) { $inner[0].FullName } else { $temp })
@@ -190,7 +192,7 @@ function Import-PostureEvidence {
             foreach ($name in $copy) { Copy-Item -LiteralPath (Join-Path $from $name) -Destination (Join-Path $layout.evidence $name) -Force }
             $sourceErrors = @(@((Join-Path $source 'errors.txt'), (Join-Path $sourceLayout.errors 'errors.txt')) | Select-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
             if ($sourceErrors.Count) {
-                New-Item -ItemType Directory -Path $layout.errors -Force | Out-Null
+                $null = New-PosturePrivateFolder -Path $layout.errors -Confirm:$false
                 Add-Content -LiteralPath (Join-Path $layout.errors 'errors.txt') -Value @(Get-Content -LiteralPath $sourceErrors[0] | Where-Object { $_ })
             }
             $record = [ordered]@{
@@ -213,7 +215,7 @@ function Import-PostureEvidence {
                 if (-not (Test-Path -LiteralPath $clientPath -PathType Container)) { throw "Client folder not found: $clientPath" }
                 $hybrid = Join-Path $clientPath 'hybrid'
                 if ((& $resolve $from).TrimEnd([System.IO.Path]::DirectorySeparatorChar) -ne $hybrid.TrimEnd([System.IO.Path]::DirectorySeparatorChar)) {
-                    New-Item -ItemType Directory -Path $hybrid -Force | Out-Null
+                    $null = New-PosturePrivateFolder -Path $hybrid -Confirm:$false
                     Get-ChildItem -LiteralPath $hybrid -File | Where-Object { $_.Name -match $pattern.ad -or $_.Name -in 'bundle.json', 'errors.txt' } | Remove-Item -Force
                     foreach ($c in $candidates) { Copy-Item -LiteralPath $c.FullName -Destination (Join-Path $hybrid $c.Name) -Force }
                     foreach ($extra in 'bundle.json', 'errors.txt') { if (Test-Path -LiteralPath (Join-Path $from $extra) -PathType Leaf) { Copy-Item -LiteralPath (Join-Path $from $extra) -Destination (Join-Path $hybrid $extra) -Force } }

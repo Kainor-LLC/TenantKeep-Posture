@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
-# Before a run collects: the tenant's size and what it means for the run; and the folders a run and a client live
-# in, which are the owner's alone.
+# Before a run collects: the tenant's size and what it means for the run. The folders a run and a client live in,
+# which are the owner's alone, are tests/PrivateFolder.Tests.ps1.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-preview-$([guid]::NewGuid().ToString('n'))"
@@ -69,45 +69,6 @@ Describe 'What a run says before it collects' {
             @(Get-PostureRunPreview -Size $size -Collector Entra -FullPerUserMfa)[2] | Should -Be '  Per-user MFA is read for every member, a request for each twenty: about 1,500 requests.'
             @(Get-PostureRunPreview -Size $size -Collector SharePoint -IncludeOneDriveSites | Where-Object { $_ -match 'OneDrive' }) | Should -BeNullOrEmpty
             @(Get-PostureRunPreview -Size $size -Collector Azure | Where-Object { $_ -match 'user list|Per-user MFA' }) | Should -BeNullOrEmpty
-        }
-    }
-}
-
-Describe 'The folders a run and a client live in' {
-    It 'are the owner''s alone where the platform has file modes' -Skip:$IsWindows {
-        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
-            param($Root)
-            $open = Join-Path $Root 'open'; New-Item -ItemType Directory -Path $open | Out-Null
-            [System.IO.File]::SetUnixFileMode($open, [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute, GroupRead, GroupExecute, OtherRead, OtherExecute')
-            Set-PostureFolderPrivate -Path $open -Confirm:$false | Should -Be 'set'
-            [System.IO.File]::GetUnixFileMode($open) | Should -Be ([System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute')
-            Set-PostureFolderPrivate -Path $open -Confirm:$false | Should -Be 'already'
-            # A file written inside afterwards is still the owner's to read and write.
-            Set-Content -LiteralPath (Join-Path $open 'x.json') -Value '{}'
-            Get-Content -Raw -LiteralPath (Join-Path $open 'x.json') | Should -Match '\{\}'
-        }
-    }
-
-    It 'are made that way when a run folder, a collection folder or a client folder is created' -Skip:$IsWindows {
-        $mine = [System.IO.UnixFileMode]'UserRead, UserWrite, UserExecute'
-        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Mine = $mine } {
-            param($Root, $Mine)
-            $run = New-PostureRunFolder -OutRoot (Join-Path $Root 'runs') -Name 'a run' -Confirm:$false
-            [System.IO.File]::GetUnixFileMode($run.root) | Should -Be $Mine
-            $flat = New-PostureEvidenceFolder -OutRoot (Join-Path $Root 'flat') -NoTranscript -Confirm:$false
-            [System.IO.File]::GetUnixFileMode($flat) | Should -Be $Mine
-        }
-        $client = Join-Path $script:Root 'client'
-        $null = Initialize-PostureClient -Path $client -TenantId '33333333-3333-3333-3333-333333333333' 6>$null
-        [System.IO.File]::GetUnixFileMode($client) | Should -Be $mine
-    }
-
-    It 'never stops a run when the mode cannot be set, and changes nothing on Windows' {
-        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root } {
-            param($Root)
-            Set-PostureFolderPrivate -Path (Join-Path $Root 'not-there') -Confirm:$false | Should -BeIn @('failed', 'windows')
-            $kept = Join-Path $Root 'whatif'; New-Item -ItemType Directory -Path $kept | Out-Null
-            { Set-PostureFolderPrivate -Path $kept -WhatIf } | Should -Not -Throw
         }
     }
 }

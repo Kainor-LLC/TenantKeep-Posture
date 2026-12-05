@@ -221,7 +221,7 @@ function Enter-PostureRunLock {
 
     $ErrorActionPreference = 'Stop'
     $layout = Get-PostureRunLayout -Folder $Folder
-    if (-not (Test-Path -LiteralPath $layout.logs)) { New-Item -ItemType Directory -Path $layout.logs -Force | Out-Null }
+    $null = New-PosturePrivateFolder -Path $layout.logs -Confirm:$false
     $path = Join-Path $layout.logs '.tenantkeep-run.lock'
     if ($script:PostureRunLocks.ContainsKey($path)) { $script:PostureRunLocks[$path].depth++; return $path }
 
