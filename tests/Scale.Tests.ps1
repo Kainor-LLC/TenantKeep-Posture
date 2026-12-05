@@ -50,6 +50,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     . (Join-Path $PSScriptRoot 'Fixtures' 'New-PostureScaleEvidence.ps1')
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-scale-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     $script:Users = 20000
@@ -78,7 +79,7 @@ BeforeAll {
             Start-Sleep -Milliseconds 100
         }
         $file = Join-Path $out $(if ($Mode -eq 'Providers') { 'providers.json' } else { 'measure.json' })
-        if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw "The measured run of $Name did not finish (exit $($process.ExitCode)): $($failed.Result) $($said.Result)" }
+        if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw "The measured run of $Name did not finish (exit $($process.ExitCode)): $(ConvertTo-PlainText "$($failed.Result) $($said.Result)")" }
         @{ peakMB = [int]($peak / 1MB); answer = (Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable) }
     }
     $script:SmallReport = & $script:Measure $script:Small.Path 'report-small'

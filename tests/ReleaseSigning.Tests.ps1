@@ -6,6 +6,7 @@ BeforeAll {
     $script:Workflow = Get-Content -Raw (Join-Path $script:Root '.github' 'workflows' 'release.yml')
     $script:Setup = Get-Content -Raw (Join-Path $script:Root 'deploy' 'release' 'New-PostureSigningIdentity.ps1')
     $script:Build = Get-Content -Raw (Join-Path $script:Root 'build.ps1')
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
 }
 
 Describe 'The release workflow' {
@@ -66,7 +67,7 @@ Describe 'build.ps1 Verify and Package' {
     }
 
     It 'refuses Verify off Windows with a plain message' -Skip:$IsWindows {
-        $out = & pwsh -NoProfile -Command "try { & '$(Join-Path $script:Root 'build.ps1')' -Task Build, Verify -SkipInstall 2>&1 | Out-Null } catch { `$_.Exception.Message }" 2>&1
+        $out = & pwsh -NoProfile -Command "try { & '$(Join-Path $script:Root 'build.ps1')' -Task Build, Verify -SkipInstall 2>&1 | Out-Null } catch { `$_.Exception.Message }" 2>&1 | ConvertTo-PlainText
         ($out -join "`n") | Should -Match 'Windows-only'
     }
 }

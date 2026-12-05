@@ -5,6 +5,7 @@ BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     # As the gate runs it: build.ps1 sets strict mode and the suite inherits it.
     Set-StrictMode -Version Latest
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     . (Join-Path $PSScriptRoot 'Fixtures' 'CaDiffFixture.ps1')
     $script:Cycle = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'ca-snapshot-cycle.ps1'
     $script:Sample = Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot'
@@ -455,7 +456,7 @@ Describe 'github-action.yml commits the snapshots folder' {
             $null = & git init -q . 2>&1
             & git config user.name t; & git config user.email t@contoso.example; & git config commit.gpgsign false; & git config core.hooksPath /dev/null
             & git add snapshots/20261129-0215-ca; $null = & git commit -q -m earlier
-            $out = & bash -e -c ($step -join "`n") 2>&1
+            $out = & bash -e -c ($step -join "`n") 2>&1 | ConvertTo-PlainText
             $LASTEXITCODE | Should -Be 0 -Because "$out"
             @(& git ls-tree -r --name-only HEAD) | Should -Be @('snapshots/20261129-0215-ca/policies.json', 'snapshots/20261130-0215-ca/policies.json')
         }

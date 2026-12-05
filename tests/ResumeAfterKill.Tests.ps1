@@ -22,6 +22,7 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-killed-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     $script:Harness = Join-Path $PSScriptRoot 'Fixtures' 'KilledRunHarness.ps1'
@@ -60,7 +61,7 @@ BeforeAll {
         $script:Launched.Add($p)
         $p
     }
-    $script:Log = { param([string] $Control) @('out.log', 'err.log' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n" }
+    $script:Log = { param([string] $Control) ConvertTo-PlainText (@('out.log', 'err.log' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n") }
     # Waits for a condition to hold, checking ten times a second. A process that ends first, or a condition that does
     # not hold in five minutes, fails the test with what the process printed. The file takes under a minute on a quiet
     # machine and about three beside the rest of the suite; the limits leave room for a slower runner.

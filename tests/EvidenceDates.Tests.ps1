@@ -5,6 +5,7 @@
 # the reader took it for the machine's own: the same folder read six hours off in Chicago and eleven in Sydney.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-dates-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
 }
@@ -73,7 +74,7 @@ Import-Module $Module -Force
         $file = Join-Path $folder 'roundtrip.ps1'
         Set-Content -LiteralPath $file -Value $script
         $before = $env:TZ
-        try { $env:TZ = $_; $said = @(& ([Environment]::ProcessPath) -NoProfile -File $file -Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Folder $folder) }
+        try { $env:TZ = $_; $said = @(& ([Environment]::ProcessPath) -NoProfile -File $file -Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Folder $folder | ConvertTo-PlainText) }
         finally { $env:TZ = $before }
         $line = @($said | Where-Object { $_ -match '\|' })[-1]
         $line | Should -Be "$_|2026-11-15T02:03:22.0000000Z|2026-11-15T02:03:22.0000000Z" -Because 'the child ran in that zone and read both the new text and the old as the instant written'

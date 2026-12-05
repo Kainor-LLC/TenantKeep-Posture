@@ -6,6 +6,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-hardening-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
     . (Join-Path $PSScriptRoot 'Fixtures' 'SharedCatalog.ps1')
@@ -1857,7 +1858,7 @@ $run = Invoke-PostureChecks -Evidence $Dir -Domain endpoint -ProfilePath (Join-P
             ConvertTo-Json -InputObject @($p) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
             ConvertTo-Json -InputObject @(& $script:AcXml $p $cases[$name]) -Depth 5 -AsArray | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
-            $out = @(& (Join-Path $PSHOME 'pwsh') -NoProfile -NonInteractive -File $child -Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Dir $dir 2>&1)
+            $out = @(& (Join-Path $PSHOME 'pwsh') -NoProfile -NonInteractive -File $child -Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Dir $dir 2>&1 | ConvertTo-PlainText)
             $LASTEXITCODE | Should -Be 0 -Because "the run lives through XML $name"
             @($out | Where-Object { "$_" -like 'STATUS=*' })[-1] | Should -Be 'STATUS=notEvaluated' -Because "XML $name could be anything, so it is no answer"
         }

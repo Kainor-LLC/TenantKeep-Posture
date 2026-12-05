@@ -52,6 +52,7 @@ BeforeAll {
     # As the gate runs it: build.ps1 sets strict mode and stops on errors, and the suite inherits both.
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-property-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root | Out-Null
@@ -572,7 +573,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         $found = [System.Collections.Generic.List[object]]::new()
         foreach ($r in $running) {
             $r.process.WaitForExit()
-            if ($r.process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $r.out)) { throw "A worker failed: $($r.failed.Result) $($r.said.Result)" }
+            if ($r.process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $r.out)) { throw "A worker failed: $(ConvertTo-PlainText "$($r.failed.Result) $($r.said.Result)")" }
             foreach ($x in @(Get-Content -Raw -LiteralPath $r.out | ConvertFrom-Json)) { $found.Add($x) }
         }
         $script:Found = $found.ToArray()

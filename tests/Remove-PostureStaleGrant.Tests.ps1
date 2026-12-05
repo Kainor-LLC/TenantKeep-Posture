@@ -8,6 +8,7 @@ BeforeAll {
     $script:Script = Join-Path $PSScriptRoot '..' 'deploy' 'setup' 'Remove-PostureStaleGrant.ps1'
     $script:AppJson = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'app.json'
     $script:Tid = '11111111-1111-1111-1111-111111111111'
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:GraphReads = @(@((Get-Content -LiteralPath $script:AppJson -Raw | ConvertFrom-Json -AsHashtable)['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
     # A tenant that approved the app before 2026-11-23 and again before 2026-11-24. Retired since: Azure, Teams and
     # Power Platform (2026-11-23), and Group.Read.All and Organization.Read.All on Graph (2026-11-24). Beside them the
@@ -60,7 +61,7 @@ BeforeAll {
         $runner = Join-Path $script:Root 'answer.ps1'
         $stubs = foreach ($name in 'Get-MgContext', 'Invoke-MgGraphRequest') { "function $name {$((Get-Item "Function:\$name").ScriptBlock)}" }
         Set-Content -LiteralPath $runner -Value (@('param([string] $Script, [string] $TenantId, [string] $AppJson)') + @($stubs) + '& $Script -TenantId $TenantId -AppJsonPath $AppJson')
-        @($Answer | & (Get-Process -Id $PID).Path -NoProfile -File $runner -Script $script:Script -TenantId $script:Tid -AppJson $script:AppJson 2>&1 | ForEach-Object { [string]$_ })
+        @($Answer | & (Get-Process -Id $PID).Path -NoProfile -File $runner -Script $script:Script -TenantId $script:Tid -AppJson $script:AppJson 2>&1 | ForEach-Object { [string]$_ } | ConvertTo-PlainText)
     }
     function global:Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Account = 'admin@contoso.example'; Scopes = @((Get-Content -LiteralPath $env:TKP_GRANT_STATE -Raw | ConvertFrom-Json -AsHashtable -Depth 10)['scopes']) } }
     function global:Invoke-MgGraphRequest {

@@ -3,6 +3,7 @@
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
 }
 
 Describe 'MITRE ATT&CK mapping' {
@@ -158,7 +159,7 @@ Describe 'MITRE ATT&CK mapping' {
         $doc = Get-Content -Raw $file | ConvertFrom-Json -AsHashtable -Depth 20
         $doc.checks[0].attack = @('T1562.008')
         $doc | ConvertTo-Json -Depth 20 | Set-Content $file
-        $out = & pwsh -NoProfile -File (Join-Path $root 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String
+        $out = & pwsh -NoProfile -File (Join-Path $root 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String | ConvertTo-PlainText
         $LASTEXITCODE | Should -Not -Be 0
         # The task prints each problem on a line of its own. The error text under it is wrapped to the console's width
         # (80 columns here, 120 on a Windows runner), so nothing below reads a phrase out of that.
@@ -166,7 +167,7 @@ Describe 'MITRE ATT&CK mapping' {
 
         $cat = Join-Path $root 'checks' 'catalog.json'
         (Get-Content -Raw $cat) -replace '"version": "20\.1"', '"version": "19.0"' | Set-Content $cat
-        $out = & pwsh -NoProfile -File (Join-Path $root 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String
+        $out = & pwsh -NoProfile -File (Join-Path $root 'build.ps1') -Task AttackData -AttackStix $stix 2>&1 | Out-String | ConvertTo-PlainText
         $out | Should -Match '(?m)^ATT&CK release: the bundle is \S+, checks/catalog\.json pins 19\.0\r?$'
     }
 }

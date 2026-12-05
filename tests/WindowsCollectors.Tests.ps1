@@ -8,6 +8,7 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    . (Join-Path $PSScriptRoot 'Fixtures' 'PlainText.ps1')
     $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-wincollect-$([guid]::NewGuid().ToString('n'))"
     New-Item -ItemType Directory -Path $script:Root -Force | Out-Null
     $script:AdPath = Join-Path $PSScriptRoot '..' 'collectors' 'windows' 'Get-ADBaseline.ps1'
@@ -57,7 +58,7 @@ $script:Writer
         Set-Content -LiteralPath $file -Value $script -Encoding utf8BOM
         $arguments = @('-NoProfile', '-NonInteractive')
         if ($Exe -match 'powershell\.exe$') { $arguments += @('-ExecutionPolicy', 'Bypass') }
-        $output = & $Exe @arguments -File $file 2>&1
+        $output = & $Exe @arguments -File $file 2>&1 | ConvertTo-PlainText
         if ($LASTEXITCODE -ne 0) { throw "The writer failed under ${Exe}: $($output -join ' ')" }
         $dir
     }
@@ -157,7 +158,7 @@ $($call[0].Extent.Text)
             Set-Content -LiteralPath $file -Value $script -Encoding utf8BOM
             $exe = $(if ($script:WindowsPowerShell) { $script:WindowsPowerShell.Source } else { $script:Pwsh })
             $arguments = @('-NoProfile', '-NonInteractive') + $(if ($script:WindowsPowerShell) { '-ExecutionPolicy', 'Bypass' })
-            $output = & $exe @arguments -File $file 2>&1 3>&1
+            $output = & $exe @arguments -File $file 2>&1 3>&1 | ConvertTo-PlainText
             if ($LASTEXITCODE -ne 0) { throw "The step failed: $($output -join ' ')" }
             $dir
         }
@@ -263,7 +264,7 @@ function Get-SPOSite {
 "@
             $file = Join-Path $script:Root "$Label.ps1"
             Set-Content -LiteralPath $file -Value $script
-            $output = & $script:Pwsh -NoProfile -NonInteractive -File $file 2>&1
+            $output = & $script:Pwsh -NoProfile -NonInteractive -File $file 2>&1 | ConvertTo-PlainText
             if ($LASTEXITCODE -ne 0) { throw "Get-SpoBaseline.ps1 failed: $($output -join ' ')" }
             [pscustomobject]@{
                 Dir = $dir
