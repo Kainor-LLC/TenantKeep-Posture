@@ -12,7 +12,7 @@ landed on main.
 - Every folder the module creates for evidence, run output or client data is readable and writable by its owner
   only, from the moment it exists: `~/tenantkeep` and `clients/` when the module makes them, each client folder with
   its `imports/` and `hybrid/`, the output root, each run folder with its `evidence/`, `errors/`, `logs/`,
-  `affected/` and `share/`, a report, findings or snapshot folder named with `-OutputPath` that did not exist yet,
+  `affected/` and `share/`, a report, findings or snapshot folder named with `-OutputPath` or `-OutputFolder` that did not exist yet,
   the temporary folders of the diagnostics zip, the PDF and an imported zip, and the scheduled run's work, evidence
   and client folders. On macOS and Linux that is mode 700. On Windows it is an access list of the signed-in user,
   SYSTEM and Administrators with inheritance from the parent turned off, given in the call that creates the folder;
