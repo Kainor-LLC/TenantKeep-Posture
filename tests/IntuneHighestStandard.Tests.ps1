@@ -155,6 +155,23 @@ Describe 'Endpoint Privilege Management, where the tenant holds it (EP-050)' {
         foreach ($skus in @(, (& $script:Plan 'INTUNE_A')), @(, (& $script:Plan 'Intune-EPM' @{ capabilityStatus = 'Suspended' })), @(, (& $script:Plan 'Intune-EPM' @{ servicePlans = @(@{ servicePlanName = 'Intune-EPM'; provisioningStatus = 'Disabled' }) }))) { (& $script:Epm @() $skus).status | Should -Be 'notApplicable' }
         foreach ($skus in $null, @(), @(, (& $script:Plan 'Intune-EPM' @{ capabilityStatus = 'gone' })), @(, (& $script:Plan 'Intune-EPM' @{ servicePlans = 'gone' })), @(, (& $script:Plan 'x' @{ servicePlans = @(@{ servicePlanName = 'Intune-EPM' }) }))) { $r = & $script:Epm @() $skus; $r.status | Should -Be 'notEvaluated' -Because $r.reason }
     }
+    It 'says a subscription list read whole and empty was read, points to the profile, and keeps collect-again for a list that does not say' {
+        # Collecting again reads the same empty list: only the profile can say, and only the Intune Suite token names a
+        # licence that includes Endpoint Privilege Management.
+        $r = & $script:Epm @() @()
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match '01-subscribed-skus\.json was read and lists no subscription'
+        $r.reason | Should -Match 'IntuneSuite'
+        $r.reason | Should -Not -Match 'Collect Entra again'
+        $suite = (& $script:Judge 'endpoint' @{ '09-intune-config-profiles-settings-catalog' = @(); '01-subscribed-skus' = @() } -Licenses @('Intune', 'IntuneSuite'))['EP-050']
+        $suite.status | Should -Be 'fail' -Because "the profile names the Intune Suite, which includes Endpoint Privilege Management, and no policy is assigned ($($suite.reason))"
+        # A subscription that does not say its plans: collecting again is the answer, and the sentence says only that.
+        $r = & $script:Epm @() @(, (& $script:Plan 'Intune-EPM' @{ servicePlans = 'gone' }))
+        $r.reason | Should -Match 'does not say'
+        $r.reason | Should -Match 'Collect Entra again'
+        $r.reason | Should -Not -Match 'lists no subscription|not collected'
+    }
+
     It 'has no answer when a policy does not say its template or its assignments' {
         foreach ($gone in 'TemplateFamily', 'TemplateDisplayName', 'Assignments') { (& $script:Epm @((& $script:EpmPolicy $script:S), (& $script:EpmPolicy $script:R @{ $gone = 'gone' }))).status | Should -Be 'notEvaluated' -Because $gone }
     }

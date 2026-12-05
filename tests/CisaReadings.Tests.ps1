@@ -96,11 +96,11 @@ Describe 'Audit retention (PV-001) and the alert policies (PV-012)' {
 
     It 'passes any retention policy by default and asks for 12 months at minAuditRetentionMonths 12, whatever the licence' {
         $dir = & $script:Folder 'retention-short' ($script:Audit + @{ 'pv-05-audit-retention-policies' = @(@{ Name = 'Short'; RetentionDuration = 'ThreeMonths' }) })
-        $e5 = @{ licenses = @('E5') }
+        $e5 = @{ present = $true; licenses = @('E5') }
         (& $script:Purview $dir @{} $e5).facts.auditRetentionOk | Should -BeTrue
         (& $script:Purview $dir @{ minAuditRetentionMonths = 12 } $e5).facts.auditRetentionOk | Should -BeFalse
         $dir = & $script:Folder 'retention-none' ($script:Audit + @{ 'pv-05-audit-retention-policies' = @() })
-        (& $script:Purview $dir).facts.auditRetentionOk | Should -BeTrue -Because 'the standard reading asks for a policy only where E5 allows one'
+        (& $script:Purview $dir @{} @{ present = $true; licenses = @('BusinessPremium') }).facts.auditRetentionOk | Should -BeTrue -Because 'the standard reading asks for a policy only where E5 allows one'
         (& $script:Purview $dir @{ minAuditRetentionMonths = 12 }).facts.auditRetentionOk | Should -BeFalse -Because 'Audit (Standard) alone keeps records 180 days'
         $dir = & $script:Folder 'retention-year' ($script:Audit + @{ 'pv-05-audit-retention-policies' = @(@{ Name = 'Short'; RetentionDuration = 'ThreeMonths' }, @{ Name = 'Year'; RetentionDuration = 'TwelveMonths' }) })
         (& $script:Purview $dir @{ minAuditRetentionMonths = 12 }).facts.auditRetentionOk | Should -BeTrue

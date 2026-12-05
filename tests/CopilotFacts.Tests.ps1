@@ -61,6 +61,53 @@ Describe 'Copilot readiness gates' {
     }
 }
 
+Describe 'SharePoint Advanced Management and Copilot licences, read where the engine''s licence gate reads them (CP-002)' {
+    BeforeAll {
+        $script:LicEv = {
+            param([string] $Name, $Skus)
+            $ev = Join-Path $script:Root "ev-lic-$Name"
+            Copy-Item -LiteralPath $script:Ev -Destination $ev -Recurse
+            if ($null -ne $Skus) { ConvertTo-Json -InputObject @($Skus) -Depth 8 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json') }
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $ev
+        }
+        $script:LicSku = { param([string] $Part, [string[]] $Plans) [ordered]@{ skuPartNumber = $Part; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 10 }; servicePlans = @(foreach ($n in $Plans) { [ordered]@{ servicePlanId = [guid]::NewGuid().ToString(); servicePlanName = $n; provisioningStatus = 'Success' } }) } }
+        $script:CopilotFacts = { param([string] $Dir, [hashtable] $OrgProfile) InModuleScope TenantKeep.Posture -Parameters @{ D = $Dir; P = $OrgProfile } { Get-PostureCopilotFact -Evidence $D -OrgProfile $P -Thresholds @{} } }
+    }
+
+    It 'takes SharePoint Advanced Management and Copilot from the subscriptions when the profile names no licence' {
+        # Microsoft 365 Copilot brings SharePoint Advanced Management (licensing/features.json, sam impliedBy copilot).
+        $ev = & $script:LicEv 'copilot' @(& $script:LicSku 'Microsoft_365_Copilot' @('M365_COPILOT_APPS', 'M365_COPILOT_TEAMS'))
+        $f = & $script:CopilotFacts $ev @{ present = $true; licenses = @() }
+        $f.facts.samLicensed | Should -BeTrue
+        $f.facts.copilotLicensed | Should -BeTrue
+        $f.notEvaluated.Contains('CP-002') | Should -BeFalse -Because 'the subscriptions say, read whole'
+        $profilePath = Join-Path $script:Root 'profile-nolicences.json'
+        '{ "version": 1, "licenses": [] }' | Set-Content -LiteralPath $profilePath
+        $r = @((Invoke-PostureChecks -Evidence $ev -ProfilePath $profilePath -Domain copilot -PassThru).results | Where-Object { $_.id -eq 'CP-002' })[0]
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'has no answer on SharePoint Advanced Management when the subscriptions cannot show it, or nothing says' {
+        # SharePoint Advanced Management has no service plan of its own, so subscriptions without Copilot cannot show it.
+        $ev = & $script:LicEv 'spb' @(& $script:LicSku 'SPB' @('AAD_PREMIUM', 'INTUNE_A', 'ATP_ENTERPRISE'))
+        $f = & $script:CopilotFacts $ev @{ present = $true; licenses = @() }
+        $f.facts.samLicensed | Should -BeNullOrEmpty
+        $f.facts.copilotLicensed | Should -BeFalse -Because 'Copilot has service plans, and none of these is one'
+        $f.notEvaluated['CP-002'] | Should -Match 'cannot show'
+        $ev = & $script:LicEv 'nothing' $null
+        $f = & $script:CopilotFacts $ev @{ present = $true; licenses = @() }
+        $f.facts.samLicensed | Should -BeNullOrEmpty
+        $f.facts.copilotLicensed | Should -BeNullOrEmpty
+        $f.notEvaluated['CP-002'] | Should -Match 'neither the profile nor the subscription list'
+        # A profile that names licences is read first, as the engine reads it.
+        $f = & $script:CopilotFacts $ev @{ present = $true; licenses = @('E5') }
+        $f.facts.samLicensed | Should -BeFalse
+        $f.notEvaluated.Contains('CP-002') | Should -BeFalse
+        (& $script:CopilotFacts $ev @{ present = $true; licenses = @('SAM') }).facts.samLicensed | Should -BeTrue
+    }
+}
+
 Describe 'Restricted SharePoint Search (CP-009)' {
     It 'gives <Status> for mode "<Mode>" with <Allowed> allowed sites' -ForEach @(
         @{ Mode = 'Restricted search mode is currently not set.'; Allowed = 0; Status = 'pass' }

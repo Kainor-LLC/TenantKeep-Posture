@@ -99,9 +99,23 @@ function Get-PostureEndpointFact {
     # elevation settings policy and an assigned elevation rules policy, by the template names Microsoft's test reads
     # (verify on a live policy).
     $skus = & $load '01-subscribed-skus'
-    $epmHeld = Test-PostureServicePlanHeld -Sku @(& $rows $skus) -Plan 'Intune-EPM'
+    # Why it is not known, by what became of the list: not collected, or read in part, is collected again; read whole
+    # and empty, Graph listed no subscription and collecting again reads the same list, so only the profile can say
+    # (the engine's licence gate says the same), and of its licence names only the Intune Suite includes the plan.
+    $skuRows = @(& $rows $skus)
+    $skuPartial = @(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0
+    $epmHeld = Test-PostureServicePlanHeld -Sku $skuRows -Plan 'Intune-EPM'
+    $epmUnknown = $null
+    if ($null -ne $skus -and -not $skuPartial -and $skuRows.Count -eq 0) {
+        $named = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+        if ($named -and @($named.held) -contains 'IntuneSuite') { $epmHeld = $true; $reasons['EP-050'] = 'Whether the tenant holds Endpoint Privilege Management is read from the profile: 01-subscribed-skus.json was read and lists no subscription, and the profile names the Intune Suite, which includes it.' }
+        else { $epmUnknown = "01-subscribed-skus.json was read and lists no subscription, and the profile names no licence that includes Endpoint Privilege Management (IntuneSuite). Name it in the profile (New-PostureProfile -Licenses) if the tenant holds it." }
+    }
+    elseif ($skuPartial -and $epmHeld -ne $true) { $epmHeld = $null; $epmUnknown = "01-subscribed-skus.json was read in part (Run Health says why; $(Get-PostureResumeCommand -Collector Entra))." }
+    elseif ($null -eq $skus) { $epmUnknown = "01-subscribed-skus.json was not collected ($(Get-PostureResumeCommand -Collector Entra))." }
+    else { $epmUnknown = "01-subscribed-skus.json does not say a subscription's state or service plans. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     if ($epmHeld -eq $false) { $notApplicable['EP-050'] = 'No enabled subscription includes Endpoint Privilege Management (the Intune-EPM service plan).' }
-    elseif ($null -eq $epmHeld) { $notEvaluated['EP-050'] = "Whether the tenant holds Endpoint Privilege Management is not known: 01-subscribed-skus.json was not collected, lists no subscription, or does not say a subscription's state or service plans. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+    elseif ($null -eq $epmHeld) { $notEvaluated['EP-050'] = "Whether the tenant holds Endpoint Privilege Management is not known: $epmUnknown" }
     $epm = @(& $rows $catalog | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityEndpointPrivilegeManagement' })
     $epmKnown = (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily') -and (Test-PostureRowValue $epm 'TemplateDisplayName', 'Assignments')
     $epmOf = { param([string] $Kind) if (@($epm | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match $Kind -and [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0) { $true } elseif ($epmKnown) { $false } else { $null } }

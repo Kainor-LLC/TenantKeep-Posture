@@ -260,6 +260,39 @@ function Get-PostureHeldLicence {
     return $null
 }
 
+function Test-PostureHeldToken {
+    <#
+    .SYNOPSIS
+        Whether the tenant holds one of the licence tokens, from Get-PostureHeldLicence's answer: true, false, or $null
+        when that answer is $null or a token asked for is one the subscriptions cannot show.
+    .DESCRIPTION
+        For a fact provider that weighs a licence, so it reads the licences the way the engine's licence gate reads
+        them and never takes "not known" for "not held".
+    .PARAMETER Held
+        What Get-PostureHeldLicence returned (held, cannotShow, source), or $null.
+    .PARAMETER Token
+        The tokens any one of which answers yes.
+    .PARAMETER SubscriptionToken
+        The tokens to ask instead when the answer came from the subscriptions, where a token can be read more exactly
+        than a profile names it: a profile's E5 may mean Microsoft 365 E5, while the subscriptions tell Office 365 E5
+        apart from it by its service plans.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()] [AllowNull()] [System.Collections.IDictionary] $Held,
+        [Parameter(Mandatory)] [string[]] $Token,
+        [Parameter()] [string[]] $SubscriptionToken
+    )
+
+    $ErrorActionPreference = 'Stop'
+    if ($null -eq $Held) { return $null }
+    $want = $(if ([string]$Held['source'] -eq 'subscriptions' -and $PSBoundParameters.ContainsKey('SubscriptionToken')) { $SubscriptionToken } else { $Token })
+    if (@(@($Held['held']) | Where-Object { $_ -in $want }).Count -gt 0) { return $true }
+    if (@(@($Held['cannotShow']) | Where-Object { $_ -in $want }).Count -gt 0) { return $null }
+    return $false
+}
+
 function Get-PostureMaesterLicence {
     <#
     .SYNOPSIS

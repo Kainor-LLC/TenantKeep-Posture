@@ -104,9 +104,72 @@ Describe 'Get-PostureEmailFact' {
         & $script:Write $d 'exo-05-mdo-safelinks' @(@{ Name = 'p'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true })
         & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'DynamicDelivery' })
         & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false }
-        (& $script:Facts $d @{} @{ licenses = @('BusinessPremium', 'MDO1') }).facts.safeDocumentsExpected | Should -BeFalse
-        (& $script:Facts $d @{} @{ licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
+        (& $script:Facts $d @{} @{ present = $true; licenses = @('BusinessPremium', 'MDO1') }).facts.safeDocumentsExpected | Should -BeFalse
+        (& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
         (& $script:Facts $d).facts.safeAttachmentsEnabled | Should -BeTrue
+    }
+
+    Context 'Safe Documents expected, read from the licences the engine''s gate reads (EM-005)' {
+        BeforeAll {
+            # Evidence where everything EM-005 asks for is on except Safe Documents, judged with a profile that is
+            # there and names no licence: the engine then reads what the tenant holds from 01-subscribed-skus.
+            $script:SafeDocs = {
+                param([string] $Name, $Skus)
+                $d = Join-Path $script:Root "safedocs-$Name"
+                & $script:Write $d 'exo-02-accepted-domains' @()
+                & $script:Write $d 'exo-05-mdo-safelinks' @(@{ Name = 'p'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true })
+                & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'Block' })
+                & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false }
+                if ($null -ne $Skus) { & $script:Write $d '01-subscribed-skus' @($Skus) }
+                $d
+            }
+            $script:Sku = { param([string] $Part, [string[]] $Plans) [ordered]@{ skuPartNumber = $Part; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; prepaidUnits = @{ enabled = 10 }; servicePlans = @(foreach ($n in $Plans) { [ordered]@{ servicePlanId = [guid]::NewGuid().ToString(); servicePlanName = $n; provisioningStatus = 'Success' } }) } }
+            $script:NoLicences = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'safedocs-profile') -Licenses @()
+            $script:Em005 = {
+                param([string] $Dir)
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                @((Invoke-PostureChecks -Evidence $Dir -Domain email -ProfilePath $script:NoLicences -PassThru).results | Where-Object { $_.id -eq 'EM-005' })[0]
+            }
+            $script:Present = @{ present = $true; licenses = @() }
+        }
+
+        It 'fails with Safe Documents off when the profile names no licence and the subscriptions carry Microsoft 365 E5' {
+            $d = & $script:SafeDocs 'e5' @(& $script:Sku 'SPE_E5' @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'WINDEFATP'))
+            $r = & $script:Em005 $d
+            $r.status | Should -Be 'fail' -Because "the subscriptions carry E5, which includes Safe Documents ($($r.reason))"
+            @($r.affected | ForEach-Object { $_.name }) | Should -Contain 'Safe Documents'
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeTrue
+        }
+
+        It 'expects Safe Documents with Defender for Endpoint P2 from the subscriptions, and not without E5 or it' {
+            $d = & $script:SafeDocs 'mde2' @((& $script:Sku 'WIN_DEF_ATP' @('MDE_LITE', 'WINDEFATP')), (& $script:Sku 'ATP_ENTERPRISE' @('ATP_ENTERPRISE')))
+            (& $script:Em005 $d).status | Should -Be 'fail'
+            $d = & $script:SafeDocs 'spb' @(& $script:Sku 'SPB' @('AAD_PREMIUM', 'INTUNE_A', 'ATP_ENTERPRISE', 'MDE_SMB'))
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
+            $r = & $script:Em005 $d
+            $r.status | Should -Be 'pass' -Because "Business Premium does not include Safe Documents ($($r.reason))"
+            # Office 365 E5 carries Defender for Office 365 Plan 2 and no Defender for Endpoint P2, and Safe Documents is
+            # a Microsoft 365 E5 feature (verify): from the subscriptions, its E5 token does not make it expected.
+            $d = & $script:SafeDocs 'o365e5' @(& $script:Sku 'ENTERPRISEPREMIUM' @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE'))
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
+            (& $script:Em005 $d).status | Should -Be 'pass'
+        }
+
+        It 'does not know whether Safe Documents is expected when nothing says, or the subscriptions cannot show E5' {
+            # No profile licences and no subscription list: unknown, never "not expected".
+            $d = & $script:SafeDocs 'none' $null
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeNullOrEmpty
+            (& $script:Facts $d).facts.safeDocumentsExpected | Should -BeNullOrEmpty -Because 'no profile at all says no more'
+            # Defender for Endpoint P2 under a plan name with a suffix the report does not list (a government cloud's):
+            # the subscriptions cannot show whether the tenant holds it.
+            $d = & $script:SafeDocs 'suffixed-plan' @(& $script:Sku 'SPE_E5_GOV_X' @('ATP_ENTERPRISE', 'AAD_PREMIUM', 'WINDEFATP_GOV'))
+            $f = & $script:Facts $d @{} $script:Present
+            $f.facts.safeDocumentsExpected | Should -BeNullOrEmpty
+            @($f.affected.mdoProtectionGaps | ForEach-Object { $_.name }) | Should -Not -Contain 'Safe Documents' -Because 'a setting not known is not listed'
+            $r = & $script:Em005 $d
+            $r.status | Should -Be 'notEvaluated' -Because $r.reason
+            $r.reason | Should -Match 'safeDocumentsExpected|Safe Documents licensed'
+        }
     }
 
     It 'names each Safe Links, Safe Attachments and Safe Documents setting EM-005 finds off' {
@@ -116,7 +179,7 @@ Describe 'Get-PostureEmailFact' {
         & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'Block' })
         & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $false; EnableSafeDocs = $false }
         @((& $script:Facts $d).affected.mdoProtectionGaps.name) | Should -Be @('Safe Links for email, Teams and Office apps', 'Safe Attachments for SharePoint, OneDrive and Teams') -Because 'Safe Documents is not expected without E5 or Defender for Endpoint P2'
-        @((& $script:Facts $d @{} @{ licenses = @('E5') }).affected.mdoProtectionGaps.name) | Should -Contain 'Safe Documents'
+        @((& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).affected.mdoProtectionGaps.name) | Should -Contain 'Safe Documents'
     }
 
     It 'says which of email, Teams and Office apps no policy turns Safe Links on for' {
@@ -650,6 +713,31 @@ Describe 'Get-PostureEmailFact' {
             & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
             (& $script:Facts $d).notEvaluated['EM-043'] | Should -Match '01-subscribed-skus'
         }
+
+        It 'says a subscription list read whole and empty was read, and does not send the admin to collect it again' {
+            # Collecting again reads the same empty list, and the profile has no licence that counts Exchange seats.
+            $d = Join-Path $script:Root 'em043-empty'
+            & $script:Write $d 'exo-01-orgconfig' @{ Name = 'x'; DelayedDelicensingEnabledState = 'Enabled: False' }
+            & $script:Write $d '01-subscribed-skus' @()
+            $why = (& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).notEvaluated['EM-043']
+            $why | Should -Match '01-subscribed-skus\.json was read and lists no subscription'
+            $why | Should -Match 'the profile has no licence that says how many Exchange licences'
+            $why | Should -Not -Match 'Collect Entra again|every tenant has one'
+            # Not collected, or read in part: collecting again is the answer.
+            Remove-Item -LiteralPath (Join-Path $d '01-subscribed-skus.json')
+            (& $script:Facts $d).notEvaluated['EM-043'] | Should -Match 'was not collected \(Resume-PostureRun'
+            & $script:Write $d '01-subscribed-skus' @()
+            # The journal says the step wrote the file and then failed (Get-PosturePartialEvidence).
+            Set-Content -LiteralPath (Join-Path $d 'journal.jsonl') -Value @(@(
+                    @{ kind = 'step'; state = 'started'; collector = 'Made-up'; step = 'Made-up step' }
+                    @{ kind = 'file'; name = '01-subscribed-skus.json'; rows = 0; bytes = 2; collector = 'Made-up'; step = 'Made-up step' }
+                    @{ kind = 'step'; state = 'failed'; collector = 'Made-up'; step = 'Made-up step'; cause = 'permission'; message = 'Subscriptions not read.' }
+                ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress })
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+            $why = (& $script:Facts $d).notEvaluated['EM-043']
+            $why | Should -Match 'was read in part'
+            $why | Should -Not -Match 'lists no subscription'
+        }
     }
 
     Context 'EM-044, mail from the onmicrosoft.com domain' {
@@ -714,6 +802,21 @@ Describe 'Get-PostureEmailFact' {
             $r = & $script:Facts $d
             $r.facts['onMicrosoftMailUse'] | Should -BeNullOrEmpty
             $r.notEvaluated['EM-044'] | Should -Match 'did not give their primary address'
+        }
+
+        It 'with a subscription list read whole and empty, takes Plan 2 from the profile, and says so when the profile names none' {
+            $d = Join-Path $script:Root 'em044-empty'
+            & $script:Write $d '01-subscribed-skus' @()
+            & $script:Write $d 'exo-09-mailboxes-summary' @{ Mailboxes = 5; OnMicrosoftPrimary = 1; PrimaryNotSaid = 0; OnMicrosoftPrimaryListed = @(@{ PrimarySmtpAddress = 'a@contoso.onmicrosoft.com'; RecipientTypeDetails = 'UserMailbox' }) }
+            $none = & $script:Facts $d @{} @{ present = $true; licenses = @() }
+            $none.notEvaluated['EM-044'] | Should -Match '01-subscribed-skus\.json was read and lists no subscription'
+            $none.notEvaluated['EM-044'] | Should -Match 'the profile names no licences'
+            $none.notEvaluated['EM-044'] | Should -Not -Match 'Collect Entra again|every tenant has one'
+            $r = & $script:Facts $d @{} @{ present = $true; licenses = @('BusinessPremium') }
+            $r.facts.onMicrosoftMailUse | Should -Be 1 -Because 'the profile names licences without Plan 2, so the mailboxes are read'
+            $r.reasons['EM-044'] | Should -Match 'taken from the profile''s licences'
+            $r = & $script:Facts $d @{} @{ present = $true; licenses = @('E5') }
+            $r.notEvaluated['EM-044'] | Should -Match 'def-07-onmicrosoft-outbound' -Because 'E5 carries Plan 2, so the outbound mail is the reading'
         }
 
         It 'does not take a suspended Plan 2 subscription for Plan 2, and has no answer without the subscriptions' {

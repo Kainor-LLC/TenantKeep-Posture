@@ -8,7 +8,9 @@ function Get-PosturePurviewFact {
     .DESCRIPTION
         Reads exo-01-audit-config and the pv-* files, plus spo-sites-summary for labeled sites and spo-tenant-settings
         for labels on SharePoint and OneDrive files. Thresholds read: maxComplianceAdmins, minAuditRetentionMonths,
-        alertPolicyList, maxGlobalLabels. Profile read: licenses (E5 makes Endpoint DLP and one-year audit retention expected).
+        alertPolicyList, maxGlobalLabels. Profile read: licenses (E5 or Purview makes Endpoint DLP and an audit retention
+        policy expected; with no licence named, the subscriptions read whole say, by the EndpointDLP and AuditPremium
+        plans, as the engine's licence gate reads them).
         Endpoint DLP device onboarding and DSPM for AI have no collector yet.
     #>
     [CmdletBinding()]
@@ -40,21 +42,27 @@ function Get-PosturePurviewFact {
     if (@(Get-ChildItem -LiteralPath $Evidence -Filter 'pv-*.json' -ErrorAction SilentlyContinue).Count -eq 0) {
         return @{ available = $false; reason = 'No Purview evidence in the folder (Invoke-PostureCollection -Collector Purview needs a Connect-IPPSSession session).' }
     }
-    $lic = @($OrgProfile['licenses'] | Where-Object { $_ })
-    $e5 = [bool](@($lic | Where-Object { $_ -in @('E5', 'Purview') }).Count -gt 0)
-    $facts.premiumAuditExpected = $e5
+    # The licences, from where the engine's licence gate reads them (Get-PostureHeldLicence): the profile when it names
+    # some (E5 or Purview, as before, or the feature's own token), else the subscriptions read whole, where the feature's
+    # own service plan answers (Office 365 E5 carries Audit (Premium) and no Endpoint DLP). true, false, or $null when
+    # not known or a plan the subscriptions cannot show; never "not held" for "not known".
+    $heldLicence = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+    $premiumAudit = Test-PostureHeldToken -Held $heldLicence -Token 'E5', 'Purview', 'AuditPremium' -SubscriptionToken 'AuditPremium'
+    $endpointDlp = Test-PostureHeldToken -Held $heldLicence -Token 'E5', 'Purview', 'EndpointDLP' -SubscriptionToken 'EndpointDLP'
+    $facts.premiumAuditExpected = $premiumAudit
 
     # Audit (PV-001)
     $audit = & $load 'exo-01-audit-config'; $ret = & $load 'pv-05-audit-retention-policies'
     if ($null -eq $audit) { $notEvaluated['PV-001'] = 'exo-01-audit-config.json was not collected (Exchange collector).' }
-    # Where Premium Audit is expected, an unread retention list is not an empty one: Global Reader alone cannot read it.
-    elseif ($e5 -and $null -eq $ret) { & $missing @('PV-001') 'pv-05-audit-retention-policies' }
+    # Where Premium Audit is expected, or may be, an unread retention list is not an empty one: Global Reader alone
+    # cannot read it.
+    elseif ($premiumAudit -ne $false -and $null -eq $ret) { & $missing @('PV-001') 'pv-05-audit-retention-policies' }
     else {
         $facts.unifiedAuditLogEnabled = Get-PostureFlag $audit 'UnifiedAuditLogIngestionEnabled'
         $facts.auditRetentionPolicies = $(if ($null -ne $ret) { @(& $rows $ret).Count } else { 0 })
         $minMonths = 0
         if (-not [int]::TryParse([string]$t.minAuditRetentionMonths, [ref]$minMonths)) { $notEvaluated['PV-001'] = "The threshold minAuditRetentionMonths is set to '$($t.minAuditRetentionMonths)', which is not a whole number of months. Correct it in the baseline or the profile." }
-        elseif ($minMonths -le 0) { $facts.auditRetentionOk = (-not $e5) -or $facts.auditRetentionPolicies -gt 0 }
+        elseif ($minMonths -le 0) { $facts.auditRetentionOk = $(if ($facts.auditRetentionPolicies -gt 0 -or $premiumAudit -eq $false) { $true } elseif ($premiumAudit -eq $true) { $false } else { $null }) }
         else {
             # thresholds.minAuditRetentionMonths (CISA's baseline, MS.SECURITYSUITE.5.2: retrievable for 12 months)
             # asks for a retention policy that keeps records that long, whatever the licence: without one, Audit
@@ -210,13 +218,16 @@ function Get-PosturePurviewFact {
             foreach ($w in @(& $list (Get-PostureValue $d 'Workload'))) { $null = $covered.Add($w.Trim()) }
             foreach ($pair in @(@('Exchange', (Get-PostureValue $d 'ExchangeLocation')), @('SharePoint', (Get-PostureValue $d 'SharePointLocation')), @('OneDriveForBusiness', (Get-PostureValue $d 'OneDriveLocation')), @('Teams', (Get-PostureValue $d 'TeamsLocation')), @('EndpointDevices', (Get-PostureValue $d 'EndpointDlpLocation')))) { if (@(& $list $pair[1]).Count -gt 0) { $null = $covered.Add($pair[0]) } }
         }
-        $required = @('Exchange', 'SharePoint', 'OneDriveForBusiness', 'Teams') + @($(if ($e5) { 'EndpointDevices' }))
+        $required = @('Exchange', 'SharePoint', 'OneDriveForBusiness', 'Teams') + @($(if ($endpointDlp -ne $false) { 'EndpointDevices' }))
         # A policy that does not say whether it is on and enforced, or where it applies, has no answer.
         $dlpKnown = (Test-PostureRowValue @(& $rows $dlp) 'Enabled', 'Mode') -and (Test-PostureRowPresent $enforced 'Workload', 'ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation')
         $facts.dlpPoliciesEnforced = $(if ($dlpKnown) { $enforced.Count } else { $null })
         $facts.dlpWorkloadsCovered = @($covered | Sort-Object)
-        $gaps = @($required | Where-Object { -not $covered.Contains($_) })
-        $facts.dlpWorkloadsMissing = $(if ($dlpKnown) { $gaps.Count } else { $null })
+        # Devices uncovered while whether Endpoint DLP is held is not known: not a gap to list. With another workload
+        # missing the check fails all the same; with none it has no answer.
+        $devicesUnknown = $null -eq $endpointDlp -and -not $covered.Contains('EndpointDevices')
+        $gaps = @($required | Where-Object { -not $covered.Contains($_) -and -not ($devicesUnknown -and $_ -eq 'EndpointDevices') })
+        $facts.dlpWorkloadsMissing = $(if (-not $dlpKnown -or ($devicesUnknown -and $gaps.Count -eq 0)) { $null } else { $gaps.Count })
         $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload' } })
     }
 

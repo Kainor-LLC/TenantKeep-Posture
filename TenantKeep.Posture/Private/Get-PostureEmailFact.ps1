@@ -12,7 +12,8 @@ function Get-PostureEmailFact {
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
-        Profile read: licenses (E5 or MDE2 make Safe Documents expected) and partnerDomains (EM-048). Also read: 01-subscribed-skus, as Maester
+        Profile read: licenses (E5 or MDE2 make Safe Documents expected; with none named, the subscriptions read whole,
+        as the engine's licence gate reads them) and partnerDomains (EM-048). Also read: 01-subscribed-skus, as Maester
         reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044 (Defender for Office 365 Plan 2).
     #>
     [CmdletBinding()]
@@ -102,8 +103,13 @@ function Get-PostureEmailFact {
         # EM-027: the parts a mail gateway does not reach, files and links in SharePoint, OneDrive, Teams and Office.
         $facts.safeLinksTeamsOffice = & $anyOf @(& $rows $sl) @('EnableSafeLinksForTeams', 'EnableSafeLinksForOffice') { (Get-PostureValue $_ 'EnableSafeLinksForTeams') -eq $true -and (Get-PostureValue $_ 'EnableSafeLinksForOffice') -eq $true }
         $facts.safeDocumentsEnabled = $(if ($g1.Count -eq 0) { $false } else { Get-PostureFlag $g1[0] 'EnableSafeDocs' })
-        $lic = @($OrgProfile['licenses'] | Where-Object { $_ })
-        $facts.safeDocumentsExpected = [bool](@($lic | Where-Object { $_ -in @('E5', 'MDE2') }).Count -gt 0)
+        # Safe Documents comes with Microsoft 365 E5 and Microsoft 365 E5 Security, not with Defender for Office 365 or
+        # Office 365 E5 (verify against Microsoft's Safe Documents page). The licences are read where the engine's
+        # licence gate reads them (Get-PostureHeldLicence): the profile when it names some (E5 or Defender for Endpoint
+        # P2), else the subscriptions read whole, where Defender for Endpoint P2 (WINDEFATP) is what both suites carry
+        # and Office 365 E5 does not. Not known, or a token the subscriptions cannot show, is no answer, never "not
+        # expected".
+        $facts.safeDocumentsExpected = Test-PostureHeldToken -Held (Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile) -Token 'E5', 'MDE2' -SubscriptionToken 'MDE2'
         # EM-005 stands for several Maester tests, so its list names each setting that is off. A setting not known
         # (null) is not listed: the check has no answer on it. Safe Links is three of those tests (ORCA.236, 237 and
         # 238), so its line says which of the three no policy turns on.
@@ -532,14 +538,29 @@ function Get-PostureEmailFact {
     # The subscriptions, read as Maester reads them (Get-PostureMaesterLicence): EM-043 applies only above 5,000
     # Exchange licences, and EM-044 reads outbound mail where Defender for Office 365 Plan 2 is held, mailboxes elsewhere.
     $skuFile = & $load '01-subscribed-skus'
-    $skuNote = $(if ($null -eq $skuFile) { "01-subscribed-skus.json was not collected ($(Get-PostureResumeCommand -Collector Entra))." } elseif (@(& $rows $skuFile).Count -eq 0) { "01-subscribed-skus.json lists no subscription, and every tenant has one. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { "01-subscribed-skus.json was read in part (Run Health says why; $(Get-PostureResumeCommand -Collector Entra))." } else { $null })
-    $held = $(if (-not $skuNote) { Get-PostureMaesterLicence -Sku @(& $rows $skuFile) })
+    # Not collected, or read in part: collecting again is the answer. Read whole and empty: Graph listed no
+    # subscription, collecting again reads the same list, and only the profile can say (as the engine's licence gate
+    # says); EM-043 counts licences, which no profile token does.
+    $skuEmpty = $false; $em044From = $null
+    $skuNote = $(if ($null -eq $skuFile) { "01-subscribed-skus.json was not collected ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '01-subscribed-skus' }).Count -gt 0) { "01-subscribed-skus.json was read in part (Run Health says why; $(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (@(& $rows $skuFile).Count -eq 0) { $skuEmpty = $true; $null }
+        else { $null })
+    $held = $(if (-not $skuNote -and -not $skuEmpty) { Get-PostureMaesterLicence -Sku @(& $rows $skuFile) })
+    $emptySays = '01-subscribed-skus.json was read and lists no subscription'
+    # EM-044 on an empty list: Plan 2 from the profile's licences (MDO2, or E5, every suite of which carries it).
+    if ($skuEmpty) {
+        $fromProfile = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+        $held = @{ exchangeLicences = $null; mdoPlan2 = $(if ($fromProfile) { @($fromProfile.held | Where-Object { $_ -in 'MDO2', 'E5' }).Count -gt 0 } else { $null }); unknown = @{} }
+        $em044From = $(if ($fromProfile) { "$emptySays, so whether the tenant holds Defender for Office 365 Plan 2 is taken from the profile's licences." })
+    }
 
     # EM-043 (Maester MT.1083): delicensing resiliency, which Microsoft offers only above 5,000 licences. The state is
     # matched the way Maester matches it, "Enabled: True" in the text Exchange gives (verify the text on a tenant
     # that qualifies: none has been seen).
     if ($null -ne $org) {
         if ($skuNote) { $notEvaluated['EM-043'] = "Whether the tenant holds more than 5,000 Exchange licences is not known: $skuNote" }
+        elseif ($skuEmpty) { $notEvaluated['EM-043'] = "Whether the tenant holds more than 5,000 Exchange licences is not known: $emptySays, and the profile has no licence that says how many Exchange licences the tenant holds." }
         elseif ($null -eq $held.exchangeLicences) { $notEvaluated['EM-043'] = "Whether the tenant holds more than 5,000 Exchange licences is not known: $($held.unknown.exchangeLicences) in 01-subscribed-skus.json. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif ($held.exchangeLicences -le 5000) { $notApplicable['EM-043'] = "Delicensing resiliency is offered only to tenants with more than 5,000 Exchange licences; the enabled subscriptions hold $($held.exchangeLicences) Exchange licences." }
         else {
@@ -835,6 +856,7 @@ function Get-PostureEmailFact {
     # but a discovery mailbox whose primary address is on such a domain, counted by the collector as it wrote the
     # mailbox list (exo-09-mailboxes-summary), so the list is not read here. Each reading has no answer without its file.
     if ($skuNote) { $notEvaluated['EM-044'] = "Which of the two readings applies (outbound mail with Defender for Office 365 Plan 2, the mailboxes without it) is not known: $skuNote" }
+    elseif ($skuEmpty -and $null -eq $held.mdoPlan2) { $notEvaluated['EM-044'] = "Which of the two readings applies (outbound mail with Defender for Office 365 Plan 2, the mailboxes without it) is not known: $emptySays, and the profile names no licences. Name them (New-PostureProfile -Licenses)." }
     elseif ($null -eq $held.mdoPlan2) { $notEvaluated['EM-044'] = "Which of the two readings applies is not known: whether the tenant holds Defender for Office 365 Plan 2 cannot be told, as $($held.unknown.mdoPlan2) in 01-subscribed-skus.json. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     elseif ($held.mdoPlan2) {
         $out = & $load 'def-07-onmicrosoft-outbound'
@@ -1194,5 +1216,7 @@ function Get-PostureEmailFact {
     # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.
     $problems = Get-PostureThresholdProblem -Thresholds $t -Choice @{ 'EM-023' = @{ name = 'fileFilterTypes'; values = 'any', 'cisa' } }
     foreach ($id in @($problems.get_Keys())) { $notEvaluated[$id] = $problems[$id] }
+    # EM-044 judged on the profile's licences, the subscription list being empty: its reason says where the answer came from.
+    if ($skuEmpty -and $em044From -and $reasons.Contains('EM-044')) { $reasons['EM-044'] = "$em044From $($reasons['EM-044'])" }
     return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; reasons = $reasons; evidence = @('exo-01-orgconfig.json', 'dns-01-mail-records.json') }
 }

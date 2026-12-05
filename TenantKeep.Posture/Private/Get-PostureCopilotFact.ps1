@@ -10,8 +10,8 @@ function Get-PostureCopilotFact {
         The oversharing baseline is dated by the site permissions reports in the client folder. The gates no read answers
         (restricted content discovery, site access reviews, DSPM for AI, Copilot settings) pass on a dated attestation
         in the profile and come back not evaluated without one. The label inheritance
-        test is a profile answer (operations.copilotLabelInheritanceTestedUtc). Profile read: licenses, copilot,
-        operations. Thresholds read: anonymousLinkMaxDays.
+        test is a profile answer (operations.copilotLabelInheritanceTestedUtc). Profile read: licenses (with none named,
+        the subscriptions read whole, as the engine's licence gate reads them), copilot, operations. Thresholds read: anonymousLinkMaxDays.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -37,7 +37,10 @@ function Get-PostureCopilotFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
-    $lic = @($OrgProfile['licenses'] | Where-Object { $_ })
+    # The licences, from where the engine's licence gate reads them (Get-PostureHeldLicence): the profile when it names
+    # some, else the subscriptions read whole. A token the subscriptions cannot show (SAM has no service plan of its own,
+    # so they show it only through Copilot, which implies it) is no answer, and neither is a source that does not say.
+    $heldLicence = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
     $ops = $(if ($OrgProfile.Contains('operations') -and $OrgProfile['operations']) { $OrgProfile['operations'] } else { @{} })
 
     $spoRead = Read-PostureSharePointSetting -Evidence $Evidence
@@ -49,10 +52,11 @@ function Get-PostureCopilotFact {
     else { $facts.auditLogEnabled = Get-PostureFlag $audit 'UnifiedAuditLogIngestionEnabled' }
 
     # C2 SAM, C17 deployed ahead
-    $facts.samLicensed = [bool](@($lic | Where-Object { $_ -eq 'SAM' }).Count -gt 0)
-    $facts.copilotLicensed = [bool](@($lic | Where-Object { $_ -eq 'Copilot' }).Count -gt 0)
+    $facts.samLicensed = Test-PostureHeldToken -Held $heldLicence -Token 'SAM'
+    $facts.copilotLicensed = Test-PostureHeldToken -Held $heldLicence -Token 'Copilot'
     $facts.copilotStatus = [string]$(if ($OrgProfile.Contains('copilot')) { $OrgProfile['copilot'] })
-    if (@($lic).Count -eq 0) { $notEvaluated['CP-002'] = 'No licences in the profile; run New-PostureProfile -Evidence to discover them.' }
+    if ($null -eq $heldLicence) { $notEvaluated['CP-002'] = 'Whether the tenant holds SharePoint Advanced Management is not known: neither the profile nor the subscription list (01-subscribed-skus.json) says which licences the tenant holds. Name them in the profile (New-PostureProfile -Licenses).' }
+    elseif ($null -eq $facts.samLicensed) { $notEvaluated['CP-002'] = 'Whether the tenant holds SharePoint Advanced Management is not known: the subscription list (01-subscribed-skus.json) cannot show it, as it has no service plan of its own and comes with Microsoft 365 Copilot, which the subscriptions do not carry. Name SAM in the profile (New-PostureProfile -Licenses) if the tenant holds it.' }
 
     # C3 oversharing baseline and C17 deployed-ahead read the site permissions report the admin downloads into the client
     # folder (imports/sam-dag), by the report's own date; C8, C10, C14 and C15 have no read API and read a dated attestation from the profile

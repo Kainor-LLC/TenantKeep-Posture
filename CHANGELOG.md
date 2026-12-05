@@ -281,6 +281,19 @@ landed on main.
   sensitivity labels, label policies, DLP, retention, alert policies and role groups name Global Reader, as the
   least-privilege run of 2026-11-20 recorded in the collector's note; auto-labeling names it marked (verify).
   (2026-12-05)
+- The fact providers that weigh a licence read it where the engine's licence gate reads it: the profile when it names
+  some, else the subscriptions read whole. Until now they read the profile alone, so with no licences in the profile
+  EM-005 passed with Safe Documents off on a tenant whose subscriptions carry Microsoft 365 E5, and PV-001 passed
+  with no audit retention policy on one that holds Audit (Premium). From the subscriptions, Safe Documents is
+  expected with Defender for Endpoint P2 (Office 365 E5 does not include it, verify), PV-001 asks for a retention
+  policy with the Audit (Premium) plan, and PV-005 asks for devices with the Endpoint DLP plan. CP-002 is judged when
+  the subscriptions carry Microsoft 365 Copilot, which brings SharePoint Advanced Management. When neither source
+  says, or the subscriptions cannot show the licence (a plan under a name the report does not list), each of these
+  is not evaluated instead of being read as not held. An empty eligible list is taken as the whole answer for want of
+  Entra ID P2 only when the subscriptions were read whole. EM-043, EM-044 and EP-050 say an empty subscription list
+  as the engine does: it was read and lists no subscription, with no "collect Entra again". EM-044 then takes
+  Defender for Office 365 Plan 2 from the profile's licences, and EP-050 counts a profile that names the Intune
+  Suite. (2026-12-05)
 
 ## 0.4.2-alpha (2026-12-02)
 

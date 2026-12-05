@@ -373,14 +373,32 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         (& $script:IdFacts (& $script:Folder 'id003-fallback-skus-p1' $withSkus) @{ syncedAdminScope = 'all' } @('P1')).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance' -Because 'a profile without P2 does not outweigh subscriptions that carry it'
         $governanceSkus = $fallback.Clone(); $governanceSkus['01-subscribed-skus'] = @(@{ skuPartNumber = 'Microsoft_Entra_ID_Governance'; servicePlans = @(@{ servicePlanName = 'Entra_Identity_Governance' }) })
         (& $script:IdFacts (& $script:Folder 'id003-fallback-gov' $governanceSkus) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'P2 or Entra ID Governance'
-        $p1Skus = $fallback.Clone(); $p1Skus['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
+        $p1Skus = $fallback.Clone(); $p1Skus['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
         (& $script:IdFacts (& $script:Folder 'id003-fallback-p1skus' $p1Skus) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'subscriptions read whole without P2 or Governance say nobody can be eligible'
 
         # A tenant with several subscriptions: each one's plans are read, not the list as one object.
         $several = $fallback.Clone(); $several['01-subscribed-skus'] = @(@{ skuPartNumber = 'FLOW_FREE'; servicePlans = @(@{ servicePlanName = 'FLOW_FREE' }) }, @{ skuPartNumber = 'EMSPREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }, @{ servicePlanName = 'AAD_PREMIUM_P2' }) })
         (& $script:IdFacts (& $script:Folder 'id003-fallback-several' $several) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'and the tenant has Entra ID P2' -Because 'the second of two subscriptions carries it'
-        $none = $fallback.Clone(); $none['01-subscribed-skus'] = @(@{ skuPartNumber = 'FLOW_FREE'; servicePlans = @(@{ servicePlanName = 'FLOW_FREE' }) }, @{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
+        $none = $fallback.Clone(); $none['01-subscribed-skus'] = @(@{ skuPartNumber = 'FLOW_FREE'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'FLOW_FREE' }) }, @{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
         (& $script:IdFacts (& $script:Folder 'id003-fallback-several-none' $none) @{ syncedAdminScope = 'all' }).notEvaluated.Contains('ID-003') | Should -BeFalse -Because 'neither of two subscriptions carries P2 or Governance, so nobody can be eligible'
+
+        # "Nobody can be eligible" needs the subscriptions read whole, as the engine's licence gate reads them
+        # (Get-PostureSubscriptionLicence): a subscription that does not say its state or its plans, a list read in
+        # part, or Entra ID P2 carried under a plan name the report does not list, leaves PIM not known.
+        $unsaid = $fallback.Clone(); $unsaid['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) }, @{ skuPartNumber = 'OTHER'; capabilityStatus = 'Enabled' })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-unsaid' $unsaid) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'neither the profile''s licences nor the run''s subscriptions say' -Because 'the second subscription does not list its plans, and P2 could be among them'
+        $stateUnsaid = $fallback.Clone(); $stateUnsaid['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-state-unsaid' $stateUnsaid) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'neither the profile''s licences nor the run''s subscriptions say'
+        $suffixed = $fallback.Clone(); $suffixed['01-subscribed-skus'] = @(@{ skuPartNumber = 'AAD_PREMIUM_P2_GOV_X'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_P2_GOV' }) })
+        (& $script:IdFacts (& $script:Folder 'id003-fallback-suffixed' $suffixed) @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'neither the profile''s licences nor the run''s subscriptions say' -Because 'Entra ID P2 may be carried under that name'
+        $partDir = & $script:Folder 'id003-fallback-partial' $p1Skus
+        Set-Content -LiteralPath (Join-Path $partDir 'journal.jsonl') -Value @(@(
+                @{ kind = 'step'; state = 'started'; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'file'; name = '01-subscribed-skus.json'; rows = 1; bytes = 100; collector = 'Made-up'; step = 'Made-up step' }
+                @{ kind = 'step'; state = 'failed'; collector = 'Made-up'; step = 'Made-up step'; cause = 'permission'; message = 'Plans of 1 of 2 subscriptions not read.' }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress })
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        (& $script:IdFacts $partDir @{ syncedAdminScope = 'all' }).notEvaluated['ID-003'] | Should -Match 'neither the profile''s licences nor the run''s subscriptions say' -Because 'the subscription not read could carry P2'
 
         # An empty eligible list with no summary, or a summary that does not say its source, was not shown to be read.
         $noSummary = $fallback.Clone(); $noSummary.Remove('04-role-assignments-summary')
