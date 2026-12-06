@@ -101,10 +101,16 @@ BeforeAll {
         # canonical text, for the test that the shortcut below misses nothing.
         $state = @{ domain = ''; answers = @{} }
         $providers = @{}
+        # The file each provider was loaded from, as the module listed it: the source the journal test below reads. The
+        # command is found by name as the engine finds it, which ignores letter case; the file name does not on Linux,
+        # so it is taken from the command and never built from the domain.
+        $sourceFile = @{}
         $domains = @($catalog.checks | ForEach-Object { [string]$_['domain'] } | Sort-Object -Unique)
         foreach ($d in $domains) {
             $cmd = Get-Command -Name "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact" -ErrorAction SilentlyContinue
             if ($cmd) {
+                $sourceFile[$d] = [string]$cmd.ScriptBlock.File
+                if (-not $sourceFile[$d]) { throw "The $d domain's provider $($cmd.Name) names no source file, so the test cannot read which evidence files it names." }
                 $providers[$d] = {
                     param($Evidence, $OrgProfile, $Thresholds)
                     $state.domain = $d
@@ -163,7 +169,7 @@ BeforeAll {
         # A provider asks Get-PosturePartialEvidence about files by name, so a provider whose source names the file
         # can move on the journal alone.
         $source = @{}
-        foreach ($d in @($providers.Keys)) { $source[$d] = [System.IO.File]::ReadAllText((Join-Path $Private "Get-Posture$($d.Substring(0, 1).ToUpperInvariant() + $d.Substring(1))Fact.ps1")) }
+        foreach ($d in @($providers.Keys)) { $source[$d] = [System.IO.File]::ReadAllText($sourceFile[$d]) }
 
         # The files steps 2 and 3 take: every one in the full run; otherwise the fixed sample described at the top.
         $mostNeeded = $MostNeeded
@@ -231,7 +237,7 @@ BeforeAll {
             Base = $base; BaseResults = @($baseRun.results); Files = $files; Needs = $needs; Stands = $stands
             Removed = $removed.ToArray(); Partial = $partial.ToArray(); Unseen = $unseen.ToArray(); BaseRun = $baseRun
             CatalogNames = @($namedBy.Keys); Sample = $sample; Taken = @($taken); NeedByDomain = $needByDomain
-            RowReads = @($rowReads | Where-Object { $_ -in $files })
+            RowReads = @($rowReads | Where-Object { $_ -in $files }); SourceFile = $sourceFile; Providers = @($providers.Keys)
         }
     }
 
@@ -342,6 +348,18 @@ Describe 'The tenant the test degrades' {
         # Names the catalog uses that are not evidence files in this tenant are absent already: nothing to take away.
         @($script:Data.CatalogNames | Where-Object { $_ -in $script:Data.Files }).Count | Should -BeGreaterThan 200
         $missing.Count | Should -BeLessThan @($script:Data.CatalogNames).Count
+    }
+
+    It 'reads each provider''s source from its file in Private/, letter case and all, as a case-sensitive file system needs' {
+        # macOS ignores letter case in a path and Linux does not: a name that differs only in case from the file passes
+        # here and fails CI. So each file read must be in Private/ under a name equal, ordinally, to one the directory lists.
+        $private = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'))
+        $listed = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-ChildItem -LiteralPath $private -File | ForEach-Object { $_.Name }), [System.StringComparer]::Ordinal)
+        @($script:Data.Providers).Count | Should -BeGreaterThan 10
+        @($script:Data.Providers | Sort-Object | ForEach-Object {
+                $f = $(if ($script:Data.SourceFile.ContainsKey($_)) { [string]$script:Data.SourceFile[$_] } else { '' })
+                if (-not $f -or [System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($f)) -cne $private -or -not $listed.Contains([System.IO.Path]::GetFileName($f))) { "$_ read its source as '$f', which Private/ does not hold under that exact name" }
+            }) | Should -BeNullOrEmpty
     }
 
     It 'misses no domain a file can move: every file a provider neither read nor shares a check with, taken away at once, leaves its answer as it was' {
