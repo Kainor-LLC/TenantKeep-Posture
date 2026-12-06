@@ -120,6 +120,25 @@ Describe 'The vendored CycloneDX schema' {
         foreach ($name in $hashes.get_Keys()) { (Get-FileHash -LiteralPath (Join-Path $folder $name) -Algorithm SHA256).Hash | Should -Be $hashes[$name] -Because "$name is CycloneDX's own file" }
     }
 
+    It 'is kept out of git''s line-ending conversion, so a Windows checkout has the same bytes' {
+        # Without an attribute, a checkout with core.autocrlf (the Windows runner's default) writes the files with CRLF
+        # and the hashes above no longer match CycloneDX's. The answer is git's own, from the repository's
+        # .gitattributes in a repository of its own, so it holds in a copy of the tree with no .git as well.
+        $repo = Join-Path $TestDrive 'attributes'
+        $null = New-Item -ItemType Directory -Path $repo
+        & git -C $repo init --quiet 2>&1 | Out-Null
+        $LASTEXITCODE | Should -Be 0
+        Copy-Item -LiteralPath (Join-Path $script:Root '.gitattributes') -Destination $repo
+        $names = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' 'cyclonedx') -Filter '*.json' | ForEach-Object { "tests/Fixtures/cyclonedx/$($_.Name)" })
+        $names | Should -Contain 'tests/Fixtures/cyclonedx/bom-1.6.schema.json'
+        $names | Should -Contain 'tests/Fixtures/cyclonedx/spdx.schema.json'
+        foreach ($name in $names) {
+            $said = @(& git -C $repo check-attr text eol -- $name)
+            $LASTEXITCODE | Should -Be 0
+            $said | Should -Be @("${name}: text: unset", "${name}: eol: unspecified") -Because "git must never convert $name"
+        }
+    }
+
     It 'refuses a bill of materials that breaks it, so a pass below means something' {
         Test-Sbom '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"x","licenses":[{"license":{"id":"MIT"}}]}]}' | Should -Be 'valid'
         Test-Sbom '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"x","licenses":[{"license":{"id":"Not-A-Licence"}}]}]}' | Should -Match 'not valid'

@@ -1,0 +1,6 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+
+# Third-party files vendored byte for byte, checked against their publisher's hashes: git never converts their line
+# endings, so a checkout with core.autocrlf (the Windows default) keeps the bytes. -text rather than binary, so a diff
+# of them still reads as text. tests/SupplyChain.Tests.ps1 holds these lines to it.
+tests/Fixtures/cyclonedx/*.json -text

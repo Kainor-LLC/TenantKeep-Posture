@@ -312,7 +312,11 @@ Describe 'The demo report with the tenant''s licences not known' {
         $rh.count | Should -Be $script:UnknownChecks.Count
         $rh.say | Should -BeLike "The tenant's licences are not known, so $($script:UnknownChecks.Count) checks that need a licence were not evaluated: 01-subscribed-skus.json was not collected, and the profile names none. Name the tenant's licences in the profile (New-PostureProfile -Licenses), or collect again: *"
         [regex]::Matches($script:UnknownHtml, '<h3>Licences Not Known</h3>').Count | Should -Be 1
-        [regex]::Matches($script:UnknownMd, '(?m)^### Licences not known$').Count | Should -Be 1
+        # report.md ends its lines with the platform's line ending (CRLF on Windows), and in multiline mode $ does not
+        # match before a carriage return; the same text with CRLF must give the same answer.
+        $heading = '(?m)^### Licences not known\r?$'
+        [regex]::Matches($script:UnknownMd, $heading).Count | Should -Be 1
+        [regex]::Matches(($script:UnknownMd -replace '\r?\n', "`r`n"), $heading).Count | Should -Be 1 -Because 'the heading is found in report.md as Windows writes it'
     }
 
     It 'does not say there is nothing to collect again beside the banner that says to collect again' {
