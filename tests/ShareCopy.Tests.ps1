@@ -4,72 +4,15 @@
 # Nothing of the customer's survives a copy made to share: a run in which every object the tenant names is a marker
 # (tests/Fixtures/ShareCopyFixture.ps1), rendered with -Redact, and every file under share/, the diagnostics zip and
 # the Copy for Support blocks searched for each of them.
+# The run of every other form of name is in ShareCopyForms.Tests.ps1 and ShareCopyFormsSecond.Tests.ps1, and a row of
+# 01-subscribed-skus.json with a part number the report does not know in ShareCopyLicences.Tests.ps1: tests of this
+# file once, in files the gate runs at once.
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
     Set-StrictMode -Version Latest
     $ErrorActionPreference = 'Stop'
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
-    . (Join-Path $PSScriptRoot 'Fixtures' 'ShareCopyFixture.ps1')
-    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-share-$([guid]::NewGuid().ToString('n'))"
-    New-Item -ItemType Directory -Path $script:Root | Out-Null
-
-    # Azure, as the collector writes it from the made-up tenant of the Azure collection tests.
-    $env:TKP_AZ_FIXTURE = (Join-Path $PSScriptRoot 'Fixtures' 'AzureFixture.ps1')
-    Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; Scopes = @('Policy.Read.All', 'Directory.Read.All') } }
-    Mock -ModuleName TenantKeep.Posture Start-Transcript { }
-    Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
-    Mock -ModuleName TenantKeep.Posture Write-Host { }
-    Mock -ModuleName TenantKeep.Posture Test-PostureAzureSession { $true }
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureQuery -Query $Query) }
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest { . $env:TKP_AZ_FIXTURE; @(Get-AzureFixtureRequest -Path $Path) }
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureCostQuery { @() }
-    Mock -ModuleName TenantKeep.Posture Invoke-PostureGraphRequest -ParameterFilter { $Uri -like 'solutions/backupRestore*' } { @{ serviceStatus = @{ status = 'enabled' } } }
-    $azure = Join-Path $script:Root 'azure'
-    $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $azure -WarningAction SilentlyContinue
-
-    # One run of a form, rendered with -Redact and with its diagnostics, and what is left of its markers. Azure and Global
-    # Secure Access are judged: the profile is of a tenant that uses them.
-    $script:Make = {
-        param([string] $Form, [switch] $Custom, [switch] $Twice)
-        $at = Join-Path $script:Root $Form
-        $run = New-ShareCopyRun -Path $at -AzureFolder $azure -Naming $Form
-        $profileFile = Join-Path $run.Client 'profile.json'
-        $doc = Get-Content -Raw -LiteralPath $profileFile | ConvertFrom-Json -AsHashtable
-        $doc['azure'] = 'workloads'; $doc['licenses'] = @(@($doc['licenses']) + 'EntraSuite')
-        [System.IO.File]::WriteAllText($profileFile, (ConvertTo-Json -InputObject $doc -Depth 10))
-        $more = @{}
-        if ($Custom) {
-            $ours = @($run.Markers | Where-Object { $_.Kind -eq 'group' -and $_.Form -eq 'plain' })[0].Value
-            $c = @(Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'checks' 'identity.json') | ConvertFrom-Json -AsHashtable)[0]['checks'][0]
-            $c['id'] = 'ZZ-901'; $c['title'] = "Ours: $ours is watched"; $c['narrative'] = "Because $ours says so."; $c['remediation'] = "Ask $ours."; $c['pass'] = 'facts.globalAdmins == 999'
-            foreach ($k in 'references', 'attack') { $c.Remove($k) }
-            $folder = Join-Path $script:Root "custom-$Form"
-            New-Item -ItemType Directory -Path $folder | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $folder 'ours.json'), (ConvertTo-Json -InputObject @{ domain = 'identity'; checks = @($c) } -Depth 20))
-            $more.CustomChecks = @($folder)
-        }
-        if ($Twice) {
-            # An earlier run, of a folder that names the customer, in which half of the checks stood otherwise.
-            $null = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Format Markdown -OutputPath (Join-Path $script:Root "before-$Form") 6>$null 3>$null
-            $before = Join-Path $script:Root "before-$Form" 'checks.json'
-            $old = Get-Content -Raw -LiteralPath $before | ConvertFrom-Json -AsHashtable -Depth 30
-            $n = 0; foreach ($x in $old['results']) { $n++; if ($n % 2) { $x['status'] = $(if ($x['status'] -eq 'fail') { 'pass' } else { 'fail' }) } }
-            $old['evidence'] = '/work/zqkdom/before'
-            [System.IO.File]::WriteAllText($before, (ConvertTo-Json -InputObject $old -Depth 30))
-            $more.Previous = $before
-        }
-        $report = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Redact -PassThru @more 6>$null 3>$null
-        $zip = Export-PostureDiagnostics -Run $run.Path
-        $out = Join-Path $script:Root "unzipped-$Form"
-        Expand-Archive -LiteralPath $zip.Path -DestinationPath $out
-        $files = @(Get-ChildItem -LiteralPath (Join-Path $run.Path 'share') -File | Where-Object Extension -NE '.zip') + @(Get-ChildItem -LiteralPath $out -File)
-        $html = [System.IO.File]::ReadAllText((Join-Path $run.Path 'report.html'))
-        $blocks = @([regex]::Matches($html, '(?s)<pre class="support-text"[^>]*>(.*?)</pre>') | ForEach-Object { $_.Groups[1].Value }) -join "`n"
-        $left = @(
-            foreach ($f in $files) { foreach ($hit in Find-ShareCopyMarker -Text ([System.IO.File]::ReadAllText($f.FullName)) -Marker $run.Markers) { [pscustomobject]@{ File = $f.Name; Kind = $hit.Kind; Value = $hit.Value; Count = $hit.Count } } }
-            foreach ($hit in Find-ShareCopyMarker -Text $blocks -Marker $run.Markers) { [pscustomobject]@{ File = 'support blocks'; Kind = $hit.Kind; Value = $hit.Value; Count = $hit.Count } })
-        [pscustomobject]@{ Run = $run; R = $report; Left = $left; Files = @($files.Name); Out = $out; Private = $html; Blocks = $blocks }
-    }
+    . (Join-Path $PSScriptRoot 'Fixtures' 'ShareCopySetup.ps1')
     $script:Mixed = & $script:Make -Form 'Mixed' -Custom -Twice
     $script:Run = $script:Mixed.Run; $script:R = $script:Mixed.R; $script:Left = $script:Mixed.Left
     $script:Share = Join-Path $script:Run.Path 'share'
@@ -136,15 +79,6 @@ Describe 'A copy made to share' {
         $match = { param($Doc) $t = @(& $said $Doc) -join "`n"; @($words | Where-Object { [regex]::IsMatch($t, "(?<![\p{L}\p{N}])$_(?![\p{L}\p{N}])") }) }
         @(& $match $own).Count | Should -BeGreaterThan 2 -Because 'the private copy says some of them'
         @(& $match $copy) | Should -BeNullOrEmpty
-    }
-
-    It 'holds none of them when every name is <Form>: the copy, the zip and the support blocks' -ForEach @(@{ Form = 'Lower' }, @{ Form = 'Camel' }, @{ Form = 'Digits' }, @{ Form = 'Three' }, @{ Form = 'Hyphen' }, @{ Form = 'Decimal' }) {
-        $made = & $script:Make -Form $Form
-        $private = @(Find-ShareCopyMarker -Text ($made.Private + "`n" + [System.IO.File]::ReadAllText((Join-Path $made.Run.Path 'findings.json'))) -Marker $made.Run.Markers)
-        if ($Form -eq 'Three') { @($private | Where-Object Kind -EQ 'three digits').Count | Should -BeGreaterThan 100 -Because 'the private findings say them' }
-        else { @($private | ForEach-Object { $_.Kind } | Sort-Object -Unique).Count | Should -BeGreaterThan 8 -Because 'the private report prints them' }
-        foreach ($f in 'report.html', 'report.md', 'ai-brief.md', 'findings.json', 'run.json', 'imports.json', 'errors.jsonl') { $made.Files | Should -Contain $f }
-        @($made.Left | ForEach-Object { "$($_.File) $($_.Kind): $($_.Value) x$($_.Count)" }) | Should -BeNullOrEmpty
     }
 
     It 'leaves out who accepted a risk and why, in every place it is said' {
@@ -640,37 +574,6 @@ Describe 'A copy made to share' {
             try { $script:PostureEvidenceCacheLimit = 0; @((Get-PostureRunName -Evidence $Ev -Word $word).names.get_Keys() | Sort-Object) } finally { $script:PostureEvidenceCacheLimit = $limit }
         }
         $names | Should -Be @('adm-wren', 'Ode Crew', 'Pit One', 'Pit Two', 'Quarry "A" \ crew', 'wren')
-    }
-
-    It 'hides the part number of a subscription the report does not know, where its row <Case>, in every file of the copy' -ForEach @(
-        @{ Case = 'lists a plan without its id'; Says = 'lists a service plan without its id'; Edit = { param($s) $s['servicePlans'] = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) } }
-        @{ Case = 'does not say its state'; Says = 'does not say its state'; Edit = { param($s) $s.Remove('capabilityStatus') } }
-        @{ Case = 'lists no plans'; Says = 'does not list its service plans'; Edit = { param($s) $s.Remove('servicePlans') } }
-        @{ Case = 'does not say how many it holds'; Says = 'does not say how many licences'; Edit = { param($s) $s['prepaidUnits'].Remove('enabled') } }
-    ) {
-        $run = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root "sku-$([guid]::NewGuid().ToString('n'))")
-        $f = Join-Path $run.Evidence '01-subscribed-skus.json'
-        $row = @{ skuPartNumber = 'ZQ_UNHEARD_OF'; skuId = 'x'; capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = @{ enabled = 5 }; servicePlans = @(@{ servicePlanId = 'efb87545-963c-4e0d-99df-69c6916d9eb0'; servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }
-        & $Edit $row
-        $rows = @(Get-Content -Raw -LiteralPath $f | ConvertFrom-Json -AsHashtable -Depth 10) + $row
-        ConvertTo-Json -InputObject $rows -Depth 10 | Set-Content -LiteralPath $f
-        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
-        $null = New-PostureReport -Evidence $run.Evidence -Client $run.Client -Redact 6>$null 3>$null
-        $reason = { param([string] $At) $doc = Get-Content -Raw -LiteralPath (Join-Path $At 'findings.json') | ConvertFrom-Json -AsHashtable -Depth 30; [string]@($doc['notEvaluated'] | Where-Object { $_['id'] -eq 'EM-043' })[0]['reason'] }
-        & $reason $run.Path | Should -Match "ZQ_UNHEARD_OF $Says"
-        [System.IO.File]::ReadAllText((Join-Path $run.Path 'report.md')) | Should -Match 'ZQ.{1,2}UNHEARD'
-        # The demo's own licences the report does not know have a placeholder each too.
-        $hidden = [string]@(Import-Csv -LiteralPath (Join-Path $run.Path 'logs' 'redaction-key.csv') | Where-Object { $_.Value -eq 'ZQ_UNHEARD_OF' }).Placeholder
-        $hidden | Should -Match '^licence-\d{3}$'
-        & $reason (Join-Path $run.Path 'share') | Should -Match "$hidden $Says"
-        $files = @(Get-ChildItem -LiteralPath (Join-Path $run.Path 'share') -File)
-        foreach ($name in 'report.html', 'report.md', 'findings.json', 'ai-brief.md') { $files.Name | Should -Contain $name }
-        @($files | Where-Object { [System.IO.File]::ReadAllText($_.FullName) -match 'UNHEARD' } | ForEach-Object Name) | Should -BeNullOrEmpty
-        # The page's licence advisor still has its data, as it was but for that name.
-        $page = { param([string] $At) $x = [regex]::Match([System.IO.File]::ReadAllText((Join-Path $At 'report.html')), '(?s)<script type="application/json" id="data-licensing">(.*?)</script>').Groups[1].Value; $x | Should -Not -BeNullOrEmpty; $x }
-        (& $page (Join-Path $run.Path 'share')).Replace($hidden, 'ZQ_UNHEARD_OF') | Should -BeExactly (& $page $run.Path)
-        # A subscription the report knows is Microsoft's word, and stays.
-        [System.IO.File]::ReadAllText((Join-Path $run.Path 'share' 'report.html')) | Should -Match 'SPE_E5'
     }
 
     Context 'a part number in the subscriptions'' list (01-subscriptions.json)' {

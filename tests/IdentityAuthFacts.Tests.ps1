@@ -576,7 +576,7 @@ Describe 'The authentication methods read as Microsoft''s Zero Trust Assessment 
 }
 
 Describe 'AU-017 reads the groups the authentication methods name as Maester reads them (MT.1067)' {
-    # Maester 2.3.0 takes every include target of every method in the beta policy whose id is a GUID and fails on any
+    # Maester 3.0.0 takes every include target of every method in the beta policy whose id is a GUID and fails on any
     # group it cannot read. Here a group missing from a whole 07-groups is one that does not exist.
     BeforeAll {
         $script:Kept = '6f1c3a52-0000-4000-8000-000000000001'

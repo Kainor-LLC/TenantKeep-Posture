@@ -353,6 +353,15 @@ landed on main.
   as the engine does: it was read and lists no subscription, with no "collect Entra again". EM-044 then takes
   Defender for Office 365 Plan 2 from the profile's licences, and EP-050 counts a profile that names the Intune
   Suite. (2026-12-05)
+- The three slowest test files are split along their own blocks, so that the gate runs the parts at once. Run alone
+  on the Mac they were measured on, `tests/ShareCopy.Tests.ps1` took about 285 seconds and is now four files
+  (ShareCopy, ShareCopyForms, ShareCopyFormsSecond, ShareCopyLicences) of 70 to 95 seconds; `tests/AiBrief.Tests.ps1`
+  took about 219 seconds and is now three (AiBrief, AiBriefPrerequisites, AiBriefQuestions) of 74 to 93 seconds; and
+  the violation fixtures of `tests/References.Tests.ps1`, about 179 seconds with the rest of that file, run in
+  `tests/ReferenceViolations.Tests.ps1`, `...Second` and `...Third`, every third case each, 53 to 85 seconds, which
+  `docs/accuracy.md` now names. Each file makes its own runs from a shared setup in `tests/Fixtures/`. Every test is
+  kept and asserts what it did; one is added, which fails when a part file of the violation cases is missing or
+  doubled. Nothing changes in the module. (2026-12-06)
 
 ## 0.4.2-alpha (2026-12-02)
 

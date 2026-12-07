@@ -1576,7 +1576,7 @@ function Get-PostureIdentityFact {
     }
 
     # ID-078 and ID-079: permissions with a direct, or an indirect, path to Global Administrator, held by an application
-    # itself or granted for it to act for a signed-in user. The two lists are those Maester 2.3.0 reads for MT.1050 and
+    # itself or granted for it to act for a signed-in user. The two lists are those Maester 3.0.0 reads for MT.1050 and
     # MT.1051 (Test-MtHighRiskAppPermissions, after Emilien Socchi's azure-tiering). As it does, an application
     # permission is one of Microsoft Graph's, and a delegated one is judged by its name whatever API it is for. The
     # delegated grants are read a row at a time; a client and permission are kept once, with how many grants. An

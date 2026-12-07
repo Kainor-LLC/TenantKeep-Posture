@@ -262,16 +262,6 @@
       "for": "MT.1085"
     },
     {
-      "for": "AD-DCOMP-06",
-      "file": "evidence/ad-06-computers.json",
-      "path": [
-        {
-          "Stale": true
-        }
-      ],
-      "remove": true
-    },
-    {
       "for": "MT.1064",
       "file": "client/profile.json",
       "path": [

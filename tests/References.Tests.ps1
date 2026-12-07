@@ -2,26 +2,10 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 BeforeDiscovery {
-    # Every item a violation fixture is owed or has: each covered CISA SCuBA policy, each covered Zero Trust
-    # Assessment test but those on the written list below, and each Maester test with a fixture (Maester's are added
-    # over the next releases; tests/Fixtures/ReferenceViolationFixture.ps1 says how).
-    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
-    $fixtures = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
-    $coverage = & (Get-Module TenantKeep.Posture) { Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) }
-    # The covered Zero Trust Assessment tests still owed a fixture. Each reads evidence the demo tenant does not have:
-    # Azure (AZ-012, ID-073, the firewall, WAF, Sentinel and Defender plan checks), Global Secure Access (NET-*), Defender for Identity
-    # (HY-034, HY-036) and a Workload ID licence (CA-026). A fixture for one takes its id off this list; the cases below fail
-    # on an id here that has a fixture, or that no check covers.
-    $zeroTrustPending = @('21788', '21860', '21883', '25370', '25380', '25382', '25405', '25410', '25412', '25422', '25537', '25539', '26879', '26880', '26881', '26882', '26884', '26885', '26887',
-        '26888', '26889', '27001', '27002', '27015', '27016', '27017', '27018', '27019', '27020', '27024', '41002', '41003', '41018', '41020', '41204', '41205', '41206', '41207', '41208', '41209', '41210', '41211', '41212', '41213', '41217', '61004', '61022')
-    $zeroTrust = @($coverage | Where-Object { $_.name -eq 'zero-trust-assessment' })[0]
-    $script:ZeroTrustPendingCases = foreach ($id in $zeroTrustPending) {
-        @{ Id = $id; Covered = [bool]@($zeroTrust.items | Where-Object { $_.id -eq $id -and $_.checks.Count -gt 0 }); File = (Join-Path $fixtures 'zero-trust-assessment' "$id.json") }
-    }
-    # The cases, by the rule docs/accuracy.md counts fixtures with (tests/Fixtures/AccuracyCoverage.ps1).
-    . (Join-Path $PSScriptRoot 'Fixtures' 'AccuracyCoverage.ps1')
-    $owed = { param([string] $Reference, [string] $Id) $Reference -eq 'cisa-scuba' -or ($Reference -eq 'zero-trust-assessment' -and $Id -notin $zeroTrustPending) }.GetNewClosure()
-    $script:ViolationCases = @(Get-ViolationFixtureCase -Coverage @($coverage) -FixtureRoot $fixtures -Owed $owed)
+    # The violation cases and the Zero Trust Assessment tests still owed a fixture. The cases run in the part files
+    # (ReferenceViolations, ReferenceViolationsSecond and ReferenceViolationsThird .Tests.ps1); this file holds what
+    # is said of all of them.
+    . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationCases.ps1')
 }
 
 BeforeAll {
@@ -249,7 +233,7 @@ Describe 'Public references the catalog is measured against' {
     }
 
     It 'covers the device registration tests the Entra collector now reads for' {
-        # Maester 2.3.0 reads policies/deviceRegistrationPolicy for four tests, each covered with a fixture of its own.
+        # Maester 3.0.0 reads policies/deviceRegistrationPolicy for four tests, each covered with a fixture of its own.
         # MT.1091 passes only None, and so does DEV-043: Selected fails both.
         InModuleScope TenantKeep.Posture {
             $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
@@ -624,50 +608,15 @@ Describe 'Public references the catalog is measured against' {
 Describe 'A covered reference item fails its checks when it fails' {
     # "Covered" means more than a check naming the item: break the item on purpose in the demo tenant's evidence and
     # every check that names it fails. Each covered CISA SCuBA policy has a violation fixture, so does each covered
-    # Zero Trust Assessment test but those on the written list in BeforeDiscovery, and so does each Maester test that
-    # has one so far. A Zero Trust Assessment test is covered only when no tenant fails it and passes its checks, as
+    # Zero Trust Assessment test but those on the written list in tests/Fixtures/ReferenceViolationCases.ps1, and so
+    # does each Maester test that has one so far. The cases run in the part files ReferenceViolations,
+    # ReferenceViolationsSecond and ReferenceViolationsThird .Tests.ps1; the tests here hold what is said of them all.
+    # A Zero Trust Assessment test is covered only when no tenant fails it and passes its checks, as
     # the test reads the tenant in release 3.1.0; where the check's licence or the profile leaves the tenant out, or
     # its evidence is missing, it gives no answer, never a pass. A fixture is the smallest change that breaks the item, made to a base that
     # first brings the demo tenant up to every item (tests/Fixtures/ReferenceViolationFixture.ps1).
     BeforeAll {
-        . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationFixture.ps1')
-        $script:FixtureRoot = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations'
-        $script:FixtureBaseline = @{ 'cisa-scuba' = 'cisa-scuba'; maester = 'standard'; 'zero-trust-assessment' = 'standard' }
-        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
-        . (Join-Path $PSScriptRoot 'Fixtures' 'SharedCatalog.ps1')
-        $catalog = $script:SharedCatalog
-        $script:CheckDomain = @{}
-        foreach ($c in @($catalog.checks)) { $script:CheckDomain[[string]$c['id']] = [string]$c['domain'] }
-        $script:Coverage = InModuleScope TenantKeep.Posture -Parameters @{ Catalog = $catalog } { param($Catalog) Get-PostureReferenceCoverage -Catalog $Catalog }
-
-        # One base run folder per reference: the demo tenant, then the reference's base.json.
-        $script:BaseRun = @{}
-        foreach ($name in @($script:FixtureBaseline.get_Keys())) {
-            $basePath = Join-Path $script:FixtureRoot $name 'base.json'
-            if (-not (Test-Path -LiteralPath $basePath)) { continue }
-            # A base says which half of the demo it starts from: the cloud-only tenant, or with "demo": "hybrid" the same
-            # tenant synced from an Active Directory domain, for the items that read Active Directory.
-            $base = Read-ReferenceViolationFixture -Path $basePath
-            $demo = $(if ($base.Contains('demo')) { [string]$base['demo'] } else { 'cloud' })
-            if ($demo -notin 'cloud', 'hybrid') { throw "$name/base.json names demo '$demo'; expected cloud or hybrid." }
-            $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive "base-$name") -Hybrid:($demo -eq 'hybrid')
-            Set-ReferenceViolationEdit -RunFolder $made.Path -Fixture $base -Name "$name/base.json" -Confirm:$false
-            $script:BaseRun[$name] = $made.Path
-        }
-        # A copy of a base run for one fixture. Copy-Item takes seconds for the same two hundred files.
-        $script:CopyRun = {
-            param([string] $From, [string] $To)
-            foreach ($d in @($From) + @([System.IO.Directory]::EnumerateDirectories($From, '*', 'AllDirectories'))) { $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::Combine($To, [System.IO.Path]::GetRelativePath($From, $d))) }
-            foreach ($f in [System.IO.Directory]::EnumerateFiles($From, '*', 'AllDirectories')) { [System.IO.File]::Copy($f, [System.IO.Path]::Combine($To, [System.IO.Path]::GetRelativePath($From, $f))) }
-        }
-        $script:Evaluate = {
-            param([string] $Run, [string] $Reference, [string[]] $Checks)
-            $domains = @($Checks | ForEach-Object { $script:CheckDomain[$_] } | Sort-Object -Unique)
-            $out = Invoke-PostureChecks -Evidence (Join-Path $Run 'evidence') -ProfilePath (Join-Path $Run 'client' 'profile.json') -Baseline $script:FixtureBaseline[$Reference] -Domain $domains -OutputPath (Join-Path $Run 'logs') -PassThru
-            $status = @{}
-            foreach ($r in @($out.results)) { $status[[string]$r['id']] = $r }
-            $status
-        }
+        . (Join-Path $PSScriptRoot 'Fixtures' 'ReferenceViolationSetup.ps1')
     }
 
     AfterAll {
@@ -703,17 +652,12 @@ Describe 'A covered reference item fails its checks when it fails' {
         }
     }
 
-    It 'fails <CheckList> when <Reference> <Id> is broken<Case>' -ForEach $script:ViolationCases {
-        Test-Path -LiteralPath $File | Should -BeTrue -Because "a covered item has a violation fixture: tests/Fixtures/reference-violations/$Reference/$Id.json"
-        $script:BaseRun.ContainsKey($Reference) | Should -BeTrue -Because "the fixtures of $Reference start from tests/Fixtures/reference-violations/$Reference/base.json"
-        $fixture = Read-ReferenceViolationFixture -Path $File
-        [string]$fixture['item'] | Should -Be $Id
-        $run = Join-Path $TestDrive "$Reference-$([System.IO.Path]::GetFileNameWithoutExtension($File))"
-        & $script:CopyRun $script:BaseRun[$Reference] $run
-        Set-ReferenceViolationEdit -RunFolder $run -Fixture $fixture -Name "$Reference/$(Split-Path -Leaf $File)" -Confirm:$false
-        $status = & $script:Evaluate $run $Reference $Checks
-        $notFailing = @($Checks | Where-Object { -not $status.ContainsKey($_) -or $status[$_]['status'] -ne 'fail' } | ForEach-Object { "$_ is $(if ($status.ContainsKey($_)) { "$($status[$_]['status']) $($status[$_]['reason'])".Trim() } else { 'not in the baseline' })" })
-        $notFailing | Should -BeNullOrEmpty -Because "$($fixture['breaks']) A check that names $Id and still passes holds a lower bar than the item"
+    It 'runs every case in one of the part files, each part once' -ForEach @(@{ Parts = $script:ViolationParts }) {
+        # Each case of 'fails <CheckList> when <Reference> <Id> is broken<Case>' runs in the file whose part it falls in
+        # (tests/Fixtures/ReferenceViolationCases.ps1). A part file gone, or two that take the same part, would leave
+        # cases unrun or run twice without a test failing.
+        $found = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'ReferenceViolations*.Tests.ps1' | ForEach-Object { [regex]::Match([System.IO.File]::ReadAllText($_.FullName), '(?m)^\s*\$script:ViolationPart = (\d+)\s*$') } | Where-Object Success | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object)
+        $found | Should -Be @(0..($Parts - 1))
     }
 
     It 'breaks MS.SECURITYSUITE.3.1 where ScubaGear looks, so ScubaGear fails the fixture too' {
@@ -736,7 +680,7 @@ Describe 'A covered reference item fails its checks when it fails' {
 
     It 'owes Zero Trust Assessment <Id> a fixture: it is covered and has none yet' -ForEach $script:ZeroTrustPendingCases {
         $Covered | Should -BeTrue -Because "an id on the list of tests owed a fixture is one a check covers ($Id)"
-        Test-Path -LiteralPath $File | Should -BeFalse -Because "$Id has its fixture now, so it comes off the list in BeforeDiscovery"
+        Test-Path -LiteralPath $File | Should -BeFalse -Because "$Id has its fixture now, so it comes off the list in tests/Fixtures/ReferenceViolationCases.ps1"
     }
 
     It 'keeps the Maester tests with a fixture at or above the floor' {

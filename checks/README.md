@@ -129,7 +129,7 @@ documentation, is listed here.
 - DEV-035: that WPA Enterprise in the Intune macOS profile covers WPA2 and WPA3 Enterprise (verify).
 - DEV-036: the unfiltered beta enrollment configuration list, on a live tenant (verify).
 - EM-008, EM-022: whether Secure Score counts a policy no enabled rule applies (verify). ORCA.103 does not: Maester
-  2.3.0 makes it Informational (orcaClass.psm1:176), which the test passes.
+  3.0.0 makes it Informational (orcaClass.psm1:176), which the test passes.
 - EM-041: that Exchange Online accepts -EnableInternalSenderNotifications and -MakeDefault, and then lets the old
   default policy be removed; and that a policy with the notice on carries it from an older configuration (verify).
 - EP-037, EP-038: that Graph honours `$select` on security/alerts_v2, sends assignedTo and classification as null rather

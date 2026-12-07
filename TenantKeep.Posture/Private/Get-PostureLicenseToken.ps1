@@ -296,7 +296,7 @@ function Test-PostureHeldToken {
 function Get-PostureMaesterLicence {
     <#
     .SYNOPSIS
-        Two licence answers read from the subscribed SKUs the way Maester 2.3.0 reads them (Get-MtLicenseInformation),
+        Two licence answers read from the subscribed SKUs the way Maester 3.0.0 reads them (Get-MtLicenseInformation),
         for the checks that must judge exactly the tenants Maester's tests judge.
     .DESCRIPTION
         Only a SKU whose capabilityStatus is Enabled counts, as in Maester. mdoPlan2 is true when such a SKU, or one

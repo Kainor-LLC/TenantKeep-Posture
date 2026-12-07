@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 # The violation fixtures of tests/Fixtures/reference-violations/: what a public reference item (a CISA SCuBA policy, a
-# Maester test) asks, broken on purpose in the demo tenant's evidence, so that References.Tests.ps1 can show that
-# every check naming the item fails when the item fails.
+# Maester test) asks, broken on purpose in the demo tenant's evidence, so that the ReferenceViolations test files can
+# show that every check naming the item fails when the item fails.
 #
 # One folder per reference. In it, base.json brings the demo tenant up to every item the fixtures there break, and
 # <item id>.json is the smallest change to that base that breaks the one item. Where one break cannot show every

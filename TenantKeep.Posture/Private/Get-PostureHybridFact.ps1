@@ -355,9 +355,10 @@ function Get-PostureHybridFact {
         $facts.lapsSchemaPresent = ((& $v $comp 'WindowsLapsSchema') -eq $true) -or ((& $v $comp 'LegacyLapsSchema') -eq $true)
     }
 
-    # HY-042 (Maester AD-DCOMP-06): enabled computers with no sign-in in the window before the day the domain was read.
-    # The list holds the enabled computers and is read a row at a time. LastLogon is empty for a computer that never
-    # signed in (Active Directory keeps no lastLogonTimestamp for it), which counts, as Maester counts it.
+    # HY-042: enabled computers with no sign-in in the window before the day the domain was read. Maester 3.0.0's
+    # AD-DCOMP-06 looks for such computers but marks a domain that has them for investigation and does not fail it, so
+    # no Maester test maps here. The list holds the enabled computers and is read a row at a time. LastLogon is empty for a computer that
+    # never signed in (Active Directory keeps no lastLogonTimestamp for it), which counts.
     $collectedUtc = ConvertTo-PostureUtcDateTime (& $v $forest 'CollectedUtc')
     $inactive = @{ seen = 0; count = 0; vague = 0 }; $inactiveList = [System.Collections.Generic.List[object]]::new()
     $inactiveBefore = $(if ($collectedUtc) { $collectedUtc.AddDays(-[int]$t.maxComputerInactiveDays) })

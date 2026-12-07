@@ -915,7 +915,7 @@ function Get-PostureCaFact {
 
     # CA-037 (Maester's MT.1014): every role in Microsoft's template for administrators held to a compliant or hybrid joined
     # device, for all apps, on each of Android, iOS, macOS and Windows, by one enabled policy with no platform condition or
-    # several that cover the four between them (as CA-035 counts them). Each policy that counts is read as Maester 2.3.0 reads it (Test-MtCaDeviceComplianceAdminsExists):
+    # several that cover the four between them (as CA-035 counts them). Each policy that counts is read as Maester 3.0.0 reads it (Test-MtCaDeviceComplianceAdminsExists):
     # all users or each of the fourteen roles included, none of them excluded, all apps, the device required and not
     # offered beside another control. Two readings are stricter: an authentication strength or terms of use offered
     # beside the device counts as another control, and a policy narrowed to some sign-ins other than by platform does not
@@ -1004,7 +1004,7 @@ function Get-PostureCaFact {
 
     # CA-039 (Maester's MT.1035): each group a policy that is on or in report-only includes or excludes is protected: it
     # can hold a role, or it is in a restricted management administrative unit. Otherwise whoever owns the group, or
-    # any of the roles that manage groups, changes whom the policy reaches. Read as Maester 2.3.0 reads it
+    # any of the roles that manage groups, changes whom the policy reaches. Read as Maester 3.0.0 reads it
     # (Test-MtCaGroupsRestricted), which passes over a group that is gone. Maester reads each group from beta without
     # $select (verify that such an answer carries isManagementRestricted: if it does not, Maester fails a group that a
     # restricted management administrative unit protects, which passes here). The answer for a group is yes, no or not
@@ -1100,7 +1100,7 @@ function Get-PostureCaFact {
     # cloud apps. Older installations of Microsoft Entra Connect sign in as a user that holds Directory
     # Synchronization Accounts or On Premises Directory Sync Account, and a policy that asks that user for MFA or a
     # compliant device stops the sync; since version 2.5.76.0 a new installation signs in as a service principal,
-    # which the user conditions of a policy do not reach. Read as Maester 2.3.0 reads it
+    # which the user conditions of a policy do not reach. Read as Maester 3.0.0 reads it
     # (Test-MtCaExclusionForDirectorySyncAccount): the holders of those two roles that are not service principals,
     # from the active and eligible role assignments (by role id: built-in roles keep their template id); then each enabled policy
     # for all cloud apps, skipping one that names only guests, one that blocks only legacy clients, and one that
@@ -1153,7 +1153,7 @@ function Get-PostureCaFact {
     }
 
     # CA-034 (after Maester's MT.1036): every object an enabled policy excludes is included by an enabled policy, so that
-    # what is left out of one control is held to another. Read as Maester 2.3.0 reads it (Test-MtCaGap): users,
+    # what is left out of one control is held to another. Read as Maester 3.0.0 reads it (Test-MtCaGap): users,
     # groups, roles, applications, workload identities, locations and platforms, each id an enabled policy excludes
     # against every id an enabled policy of the same kind includes, by name ("All" is not a fallback for one user).
     # Two readings differ. An emergency account, and a group known to hold only them, needs no policy that includes it:

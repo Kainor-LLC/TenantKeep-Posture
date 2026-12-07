@@ -263,7 +263,7 @@ function Get-PostureEmailFact {
         $say = @(@($autoSay, $oddSay, $unsureSay, $noModeSay, $unusedSay) | Where-Object { $_ }) -join ' '
         if ($say) { $reasons['EM-008'] = $say }
         # EM-022: a mailbox over its sending limits is stopped, not only reported.
-        # Judged on the policies in use, as EM-008 is. The mapping to ORCA.103 holds: Maester 2.3.0 (orcaClass.psm1:176)
+        # Judged on the policies in use, as EM-008 is. The mapping to ORCA.103 holds: Maester 3.0.0 (orcaClass.psm1:176)
         # makes a policy that is disabled or not applied Informational, which Test-ORCA103 passes. Secure Score may count
         # one (verify).
         $notStopped = @(& $rows $os | ForEach-Object { @{ row = $_; name = (& $osName $_); action = [string](Get-PostureValue $_ 'ActionWhenThresholdReached'); used = (& $inUse $_) } } | Where-Object { $_.action -notin 'BlockUser', 'BlockUserForToday' })

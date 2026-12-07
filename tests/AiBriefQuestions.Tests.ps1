@@ -1,0 +1,186 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# ai-brief.md: the questions it asks from what the run does not know, from the demo tenant altered one way at a time.
+# Split from AiBrief.Tests.ps1, which says what else it holds the brief to, so that the gate can run them at once.
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    Set-StrictMode -Version Latest
+    $ErrorActionPreference = 'Stop'
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+    . (Join-Path $PSScriptRoot 'Fixtures' 'AiBriefSetup.ps1')
+}
+
+AfterAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+
+Describe 'The questions, from what the run does not know' {
+    It 'asks for every licence the work waits on when the subscriptions were not read' {
+        $run = & $script:Copy
+        Remove-Item -LiteralPath (Join-Path $run.Evidence '01-subscribed-skus.json')
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $q = @(& $script:Questions $brief.Text)
+        foreach ($name in @($brief.Findings.plan.stages.projects.requires | Where-Object { $_.kind -eq 'license' } | ForEach-Object { $_.name } | Select-Object -Unique)) { @($q | Where-Object { $_.Contains("Is $name held", [System.StringComparison]::Ordinal) -and $_ -match 'not read whole; the profile (lists|does not list) it.* Waiting: PJ-\d{3}' }).Count | Should -Be 1 -Because $name }
+        (& $script:Section $brief.Text 2) | Should -Not -Match '(?m)^\| Licence:'
+        (& $script:Section $brief.Text 3) | Should -Match 'Not known: the subscriptions were not read\.'
+        (& $script:Section $brief.Text 5) | Should -Match 'Requires licence Microsoft Entra ID P1, to confirm: '
+    }
+
+    It 'says the subscriptions file is empty when it is' {
+        $run = & $script:Copy
+        [System.IO.File]::WriteAllText((Join-Path $run.Evidence '01-subscribed-skus.json'), '[]')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Is Microsoft Entra ID P1 held, .*01-subscribed-skus\.json is empty; the profile lists it' }).Count | Should -Be 1
+        (& $script:Section $brief.Text 3) | Should -Match 'Not known: 01-subscribed-skus\.json is empty, and every tenant has a subscription\.'
+        $brief.Text | Should -Not -Match 'skus\.json was not read whole|the subscriptions were not read'
+    }
+
+    It 'has no state for a licence when a subscription does not list its service plans, and "held" for one another subscription brings' {
+        $run = & $script:Copy
+        $f = Join-Path $run.Evidence '01-subscribed-skus.json'
+        $skus = @(Get-Content -Raw -LiteralPath $f | ConvertFrom-Json -AsHashtable -Depth 10) + @{ skuPartNumber = 'SOMETHING_NEW'; capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = @{ enabled = 1 } }
+        ConvertTo-Json -InputObject $skus -Depth 10 | Set-Content -LiteralPath $f
+        $two = & $script:Section (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text 2
+        $two | Should -Match 'Is Microsoft Entra Workload ID held, .*does not list its service plans'
+        $two | Should -Match '(?m)^\| Licence: Microsoft Entra ID P1 \| held \|'
+        $two | Should -Not -Match '\| missing \|'
+    }
+
+    It 'asks for each profile answer left empty, and for one the evidence contradicts' {
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['byod'] = $null; $p['copilot'] = 'none'; $p['thirdParty'].Remove('edr'); $p['breakGlass'] = @(); $p['licenses'] = @() }
+        $q = @(& $script:Questions (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text)
+        @($q | Where-Object { $_ -match 'Do people use their own phones.*The profile does not say; the evidence reads as mam' }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match 'The profile says none; the evidence reads as pilot\. Which is right\?' }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match 'for any of these, and which: Endpoint detection and response\?' }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match 'Which accounts are the emergency access accounts\?' }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match 'Which licences does the organisation hold\?.*The profile does not say' }).Count | Should -Be 1
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'Do people use their own phones|emergency access accounts' }) | Should -BeNullOrEmpty -Because 'the demo''s profile answers those'
+    }
+
+    It 'does not call an answer contradicted on a file that is not there or does not say' {
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['externalCollaboration'] = 'open'; $p['copilot'] = 'deployed'; $p['identityModel'] = 'hybrid-connect' }
+        foreach ($n in '06-users-summary', '01-organization') {
+            $f = Join-Path $run.Evidence "$n.json"; $o = Get-Content -Raw -LiteralPath $f | ConvertFrom-Json -AsHashtable -Depth 10
+            foreach ($k in 'Guests', 'Members', 'onPremisesSyncEnabled') { @($o)[0].Remove($k) }
+            ConvertTo-Json -InputObject $o -Depth 10 | Set-Content -LiteralPath $f
+        }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match 'evidence reads as' -and $_ -notmatch 'Which licences' }) | Should -BeNullOrEmpty
+        (& $script:Section $brief.Text 3) | Should -Match '(?m)^\| Guests \| not known \| not known \|$'
+    }
+
+    It 'asks for a read that was refused, with what would grant it, and names the projects that wait' {
+        $run = & $script:Copy
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $run.Evidence } {
+            $script:PostureCurrentCollector = 'Intune'
+            try { $null = Invoke-PostureStep -Label 'Autopilot devices made up' -Folder $Ev -Script { throw 'Forbidden: Authorization_RequestDenied 403. Insufficient privileges to complete the operation.' } 3>$null 6>$null } finally { $script:PostureCurrentCollector = $null }
+        }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $q = @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Intune: Autopilot devices made up' })
+        $q.Count | Should -Be 1
+        $q[0] | Should -Match 'can this read be made and collected again'
+        $q[0] | Should -Match 'neither a pass nor a fail'
+        (& $script:Section $brief.Text 3) | Should -Match '- 1 read failed: section 2'
+    }
+
+    It 'asks whether an earlier project is done when nothing in it could be judged' {
+        # Every check of the project for the emergency accounts has no answer, and the sign-in policies still wait on it.
+        $real = Invoke-PostureChecks -Evidence $script:Made.Evidence -ProfilePath (Join-Path $script:Made.Client 'profile.json') -OutputPath (Join-Path $TestDrive 'dark') -PassThru
+        $first = @((Get-Content -Raw (Join-Path $PSScriptRoot '..' 'checks' 'projects.json') | ConvertFrom-Json -AsHashtable -Depth 10).projects | Where-Object { $_.id -eq 'PJ-001' })[0].checks
+        foreach ($x in $real.results) { if ($x.id -in $first) { $x.status = 'notEvaluated'; $x.reason = 'Not read.' } }
+        Mock -ModuleName TenantKeep.Posture Invoke-PostureCheckEvaluation { $real }.GetNewClosure()
+        $brief = & $script:Report
+        $q = @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Is PJ-001 \(Break-glass accounts\) already done\?' })
+        $q.Count | Should -Be 1
+        $q[0] | Should -Match 'Waiting: .*PJ-002'
+        (& $script:Section $brief.Text 5) | Should -Match '- Needs PJ-001 \(Break-glass accounts\), no answer, see section 2'
+    }
+
+    It 'uses the goals the profile ticks' {
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['goals'] = @('lifecycle') }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $brief.Model.licenseAdvice.advice.goalSource | Should -Be 'profile'
+        (& $script:Section $brief.Text 3) | Should -Match '(?m)^\| Goals ticked \| lifecycle \| said by the customer \|$'
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Which security goals' }) | Should -BeNullOrEmpty
+    }
+
+    It 'never says a goal it does not know is covered: a question names it, and the core goals are used when none is left' {
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['goals'] = @('zq-made-up') }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client -More @{ Redact = $true }
+        $brief.Model.licenseAdvice.advice.goalSource | Should -Be 'core'
+        $brief.Model.licenseAdvice.advice.goals | Should -Be $script:Demo.Model.licenseAdvice.advice.goals
+        @($brief.Model.licenseAdvice.page.goalIds).Count | Should -Be 0
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Which goals are meant by zq-made-up in the profile\?' }).Count | Should -Be 1
+        $three = & $script:Section $brief.Text 3
+        $three | Should -Match '\| Goals ticked \| not known \|'
+        $three | Should -Match 'the core goals, as the profile names none this report knows'
+        $share = [System.IO.File]::ReadAllText((Join-Path $brief.Out 'share' 'ai-brief.md'))
+        $share | Should -Not -Match 'zq-made-up'
+        $share | Should -Match 'Which goals are meant by 1 goal id in the profile\?'
+        $html = InModuleScope TenantKeep.Posture -Parameters @{ M = $brief.Model } { param($M) ConvertTo-PostureReportHtml -Report $M }
+        $html | Should -Match '<p class="hint">One goal in the profile is not one this report knows, and nothing is said of it here\.</p>'
+        $html | Should -Match 'id="advice-for">For the core goals '
+        $html | Should -Not -Match 'zq-made-up'
+        $md = InModuleScope TenantKeep.Posture -Parameters @{ M = $brief.Model } { param($M) ConvertTo-PostureReportMarkdown -Report $M }
+        $md | Should -Match 'For the core goals: '
+        $md | Should -Match 'One goal in the profile is not one this report knows, and nothing is said of it here\.'
+        $md | Should -Not -Match 'zq-made-up'
+        # Beside one it knows, that one alone is used.
+        & $script:EditProfile $run.Client { param($p) $p['goals'] = @('zq-made-up', 'Lifecycle') }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $brief.Model.licenseAdvice.advice.goals | Should -Be @('lifecycle')
+        (& $script:Section $brief.Text 3) | Should -Match '(?m)^\| Goals ticked \| lifecycle \| said by the customer \|$'
+    }
+
+    It 'asks for a target nobody set' {
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['thresholds'].Remove('minCompliancePct') }
+        $q = @(& $script:Questions (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text | Where-Object { $_ -match 'What is the target for DEV-001 \(' })
+        $q.Count | Should -Be 1
+        $q[0] | Should -Match 'Waiting: PJ-0'
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'What is the target for' }) | Should -BeNullOrEmpty
+    }
+
+    It 'says the evidence shows more where the profile''s licences are part of it, and asks which is right where they differ' {
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'Which licences .* and the evidence shows more: [^.]*AuditPremium' -and $_ -notmatch 'Which is right' }).Count | Should -Be 1
+        $run = & $script:Copy
+        & $script:EditProfile $run.Client { param($p) $p['licenses'] += 'WorkloadID' }
+        @(& $script:Questions (& $script:Report -Evidence $run.Evidence -Client $run.Client).Text | Where-Object { $_ -match 'Which licences .*WorkloadID.*Which is right\?' }).Count | Should -Be 1
+    }
+
+    It 'does not list every project as waiting for a failed read that names no step' {
+        $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+        $rh = [ordered]@{}; foreach ($k in $m['runHealth'].get_Keys()) { $rh[$k] = $m['runHealth'][$k] }
+        $rh['failures'] = @([ordered]@{ collector = 'Entra'; step = ''; cause = 'unknown'; causeLabel = 'Not recognised'; advice = 'Look.' })
+        $m['runHealth'] = $rh
+        $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+        $q = @(& $script:Questions $text | Where-Object { $_ -match 'Not recognised: can this read be made and collected again: Entra\?' })
+        $q.Count | Should -Be 1
+        $q[0] | Should -Not -Match 'Waiting:'
+    }
+
+    It 'says in section 3 that the licences were read in part, and takes no state from them' {
+        Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '01-subscribed-skus'; step = 's'; why = 'w'; collector = 'Entra' }) }
+        $brief = & $script:Report
+        (& $script:Section $brief.Text 3) | Should -Match 'Read in part \(01-subscribed-skus\.json\)'
+        (& $script:Section $brief.Text 3) | Should -Not -Match 'Known from evidence \(01-subscribed-skus'
+        (& $script:Section $brief.Text 2) | Should -Not -Match '(?m)^\| Licence:'
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Is Microsoft Entra ID P1 held, .*the profile lists it\. \d+ checks wait' }).Count | Should -Be 1
+    }
+
+    It 'names no subscription it does not know in the shared copy' {
+        $run = & $script:Copy
+        $f = Join-Path $run.Evidence '01-subscribed-skus.json'
+        $rows = @(Get-Content -Raw -LiteralPath $f | ConvertFrom-Json -AsHashtable -Depth 10) + @{ skuPartNumber = 'ZQ_UNHEARD_OF'; capabilityStatus = 'Enabled'; consumedUnits = 1; prepaidUnits = @{ enabled = 5 }; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }
+        ConvertTo-Json -InputObject $rows -Depth 10 | Set-Content -LiteralPath $f
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client -More @{ Redact = $true }
+        $brief.Text | Should -Match 'ZQ.{1,2}UNHEARD'
+        $share = [System.IO.File]::ReadAllText((Join-Path $brief.Out 'share' 'ai-brief.md'))
+        $share | Should -Not -Match 'UNHEARD'
+        $share | Should -Match '\| A subscription this report does not know \| 5 \| 1 \| Enabled \|'
+    }
+}

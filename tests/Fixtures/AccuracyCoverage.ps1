@@ -4,7 +4,8 @@
 # The page says, for every check, which automated proof exists. Each column is worked out from the same data and the
 # same rules the test it names runs on, and the tests use the rules from here, so the page cannot claim coverage a
 # test does not give:
-#   - the violation fixtures: Get-ViolationFixtureCase, which References.Tests.ps1 runs a case for each of;
+#   - the violation fixtures: Get-ViolationFixtureCase, which ReferenceViolations.Tests.ps1 and its two other parts run
+#     a case for each of;
 #   - the tenant EvidenceDegradation.Tests.ps1 takes evidence away from: New-DegradationTenant, with Get-AccuracyStatus
 #     for its first evaluation, and what each check needs of it: Get-EvidenceNeed;
 #   - the checks PropertyContract.Tests.ps1 finds depending on a property: Get-PropertyContractCheck, read from that
@@ -126,12 +127,13 @@ function Get-EvidenceNeed {
 function Get-ViolationFixtureCase {
     <#
     .SYNOPSIS
-        The violation fixtures of tests/Fixtures/reference-violations/, one case each, as References.Tests.ps1 runs them.
+        The violation fixtures of tests/Fixtures/reference-violations/, one case each, as the
+        ReferenceViolations test files run them.
     .DESCRIPTION
         For each item of CISA SCuBA, Maester and the Zero Trust Assessment that a check covers: <item id>.json, and
         each <item id>__<case>.json beside it. -Owed says of an item with no <item id>.json whether it is owed one; an
-        owed item gets a case naming the file it should have, which References.Tests.ps1 fails. Without -Owed only
-        fixtures that are there are returned.
+        owed item gets a case naming the file it should have, which those files fail. Without -Owed only fixtures that
+        are there are returned.
     #>
     [CmdletBinding()]
     [OutputType([hashtable[]])]
@@ -274,13 +276,13 @@ function Get-AccuracyPage {
     & $add 'Every check gives one of three answers about the tenant: pass, fail or not applicable (the check does not apply to this tenant, its licence or its profile). There is a fourth answer, not evaluated, for a check that could not be judged: a file it needs was not collected, a value it reads was not there, or a read failed. Two more answers record a decision rather than a reading: covered by another product, and an accepted risk. Missing data never reads as pass or fail. A check that cannot see what it needs says so and names what was missing.', ''
     & $add 'This page says, for every check the product ships, which automated test proves which part of that. A column says yes only when a test fails if the claim stops being true. The tests run on made-up evidence: the demo tenant in `samples/demo` and fixtures built from it. No column here was seen against a live tenant; behaviour against Microsoft''s real services is not what these tests prove.', ''
     & $add '## The tests', ''
-    & $add '- [`tests/References.Tests.ps1`](../tests/References.Tests.ps1) with the fixtures in [`tests/Fixtures/reference-violations/`](../tests/Fixtures/reference-violations/): for an item of CISA SCuBA, Maester or Microsoft''s Zero Trust Assessment that a check covers, a fixture breaks the item on purpose in the demo tenant''s evidence, and every check that names the item must fail. Each fixture starts from a base that brings the demo up to every item, and every check a fixture judges must pass on that base. That gives the first two columns.'
+    & $add '- [`tests/References.Tests.ps1`](../tests/References.Tests.ps1), with its cases in [`tests/ReferenceViolations.Tests.ps1`](../tests/ReferenceViolations.Tests.ps1), [`tests/ReferenceViolationsSecond.Tests.ps1`](../tests/ReferenceViolationsSecond.Tests.ps1) and [`tests/ReferenceViolationsThird.Tests.ps1`](../tests/ReferenceViolationsThird.Tests.ps1) and the fixtures in [`tests/Fixtures/reference-violations/`](../tests/Fixtures/reference-violations/): for an item of CISA SCuBA, Maester or Microsoft''s Zero Trust Assessment that a check covers, a fixture breaks the item on purpose in the demo tenant''s evidence, and every check that names the item must fail. Each fixture starts from a base that brings the demo up to every item, and every check a fixture judges must pass on that base. That gives the first two columns.'
     & $add '- [`tests/EvidenceDegradation.Tests.ps1`](../tests/EvidenceDegradation.Tests.ps1): over the demo tenant with its Active Directory half and made-up Azure files, every evidence file is taken away in turn, and then marked as read in part (written by a step that then failed). A check that was judged and needs the file must lose its answer when it is gone; when it is read in part, no check that needs it may pass, and one that does not say its findings stand (`evidencePartial: "findingsStand"`) must have no answer. No fail may ever turn into a pass. That gives the third and fifth columns. Those columns rest on the run over every file, which CI''s property-contract job and the release workflow make (`-FullEvidence`, which sets `TKP_EVIDENCE_FULL=1`); by default, in the gate, the pre-push hook and CI''s test matrix, the test takes a fixed sample instead: for each domain the file the most of its checks need, the two subscription lists and a list read a row at a time (on the demo tenant, which writes no CSV, that list is read through its JSON).'
     & $add '- [`tests/PropertyContract.Tests.ps1`](../tests/PropertyContract.Tests.ps1): every property a check reads is changed and then taken out of every row of its file, and a check that depends on it must then have no answer, or only a fail that says it was judged on part of the data; it may never pass. A read whose caller marks it `-AbsentIsAnswer`, because the property not being there is itself the answer, is exempt, and so are the seven reads on the test''s written list where an empty CSV cell is Microsoft''s answer of no value. The test lists the checks it must find depending on a property and fails when one drops out. That gives the fourth column. It runs in its own CI job (`TKP_PROPERTY_CONTRACT=1`).'
     & $add '- [`tests/FailedReads.Tests.ps1`](../tests/FailedReads.Tests.ps1): each collector is run with reads refused, and no file a failed read wrote may be taken as whole. It also holds the read-in-part rule on the cloud-only demo, and that a check whose findings stand keeps a fail there. It is not counted separately below.'
     & $add '- [`tests/EvidenceContract.Tests.ps1`](../tests/EvidenceContract.Tests.ps1) and [`tests/EvidenceContractSecond.Tests.ps1`](../tests/EvidenceContractSecond.Tests.ps1): the same missing-file rule on the demo''s hybrid half without Azure, and that a file a check does not name never changes its answer.', ''
     & $add 'To run them again:', ''
-    & $add '```powershell', './build.ps1 -Task Test -FullEvidence -TestPath tests/References.Tests.ps1, tests/EvidenceDegradation.Tests.ps1, tests/FailedReads.Tests.ps1, tests/PropertyContract.Tests.ps1', './build.ps1 -Task Accuracy   # writes this page again', '```', ''
+    & $add '```powershell', './build.ps1 -Task Test -FullEvidence -TestPath tests/References.Tests.ps1, tests/ReferenceViolations.Tests.ps1, tests/ReferenceViolationsSecond.Tests.ps1, tests/ReferenceViolationsThird.Tests.ps1, tests/EvidenceDegradation.Tests.ps1, tests/FailedReads.Tests.ps1, tests/PropertyContract.Tests.ps1', './build.ps1 -Task Accuracy   # writes this page again', '```', ''
     & $add '## What this page does not count', ''
     & $add '- A check''s answer in the demo tenant itself. No test pins it check by check, so a pass or fail there is not proof of anything and is not shown.'
     & $add '- The tests of each domain''s facts (for example `tests/EmailFacts.Tests.ps1`), which judge many checks on made-up evidence written for the case. Which checks they prove cannot be worked out from data, so they are left out rather than guessed at. A check marked no here may still be tested there.'
