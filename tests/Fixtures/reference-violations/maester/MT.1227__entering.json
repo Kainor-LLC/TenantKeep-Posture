@@ -1,0 +1,13 @@
+{
+  "item": "MT.1227",
+  "breaks": "The subscription policy lets subscriptions be brought into the tenant.",
+  "edits": [
+    {
+      "file": "evidence/az-01-subscription-policy.json",
+      "path": [
+        "BlockSubscriptionsIntoTenant"
+      ],
+      "set": false
+    }
+  ]
+}

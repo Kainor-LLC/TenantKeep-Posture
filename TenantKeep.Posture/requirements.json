@@ -718,6 +718,18 @@
     },
     {
       "collector": "Exchange",
+      "match": "^Exchange application role assignments$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-ManagementRoleAssignment -RoleAssigneeType ServicePrincipal: the Exchange roles assigned to applications (RBAC for Applications) and the scope of each, for EM-050, the same cmdlet the role assignment policies step reads. Not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
       "match": "^(Tenant Allow/Block List|IRM configuration)$",
       "roles": [
         "Global Reader"
@@ -925,6 +937,14 @@
         "Hierarchy Settings Administrator (on the root management group)"
       ],
       "note": "Whether creating a management group needs permission, for AZ-054."
+    },
+    {
+      "collector": "Azure",
+      "match": "^Azure subscription policy$",
+      "roles": [
+        "Reader"
+      ],
+      "note": "The tenant's subscription policy (Microsoft.Subscription/policies/default, 2021-10-01), for AZ-060. Microsoft's page on subscription policies says every user can read it, so the sign-in the other Azure reads use is enough; not yet seen on a tenant, nor read by a managed identity (verify)."
     },
     {
       "collector": "Azure",

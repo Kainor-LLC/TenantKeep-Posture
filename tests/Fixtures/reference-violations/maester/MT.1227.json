@@ -1,0 +1,13 @@
+{
+  "item": "MT.1227",
+  "breaks": "The subscription policy lets subscriptions leave the tenant.",
+  "edits": [
+    {
+      "file": "evidence/az-01-subscription-policy.json",
+      "path": [
+        "BlockSubscriptionsLeavingTenant"
+      ],
+      "set": false
+    }
+  ]
+}

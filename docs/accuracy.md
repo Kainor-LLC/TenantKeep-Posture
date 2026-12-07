@@ -38,15 +38,15 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 570 |
-| Fails on a violation fixture | 262 |
-| Passes on the compliant base of a fixture | 262 |
-| No answer when a file it needs is missing: every file | 475 |
+| Checks shipped | 572 |
+| Fails on a violation fixture | 264 |
+| Passes on the compliant base of a fixture | 264 |
+| No answer when a file it needs is missing: every file | 477 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 429 |
-| Read in part: no answer | 462 |
-| Read in part: findings stand, never passes | 21 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 431 |
+| Read in part: no answer | 463 |
+| Read in part: findings stand, never passes | 22 |
 
 ## Every check
 
@@ -322,7 +322,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-056 | No device holds critical and ordinary credentials together | Maester MT.1086 | yes | yes | no | no answer |
 | EP-057 | Devices with critical credentials have a TPM | no | no | yes | no | no answer |
 
-### Email security (49)
+### Email security (50)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -375,6 +375,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EM-047 | People cannot install Outlook add-ins themselves | Maester MT.1041 | yes | yes | yes | no answer |
 | EM-048 | Impersonation protection for partner domains | SCuBA MS.SECURITYSUITE.2.3v1 | yes | yes | yes | no answer |
 | EM-049 | Every part of Teams protection is on | Zero Trust 41114 | yes | yes | yes | no answer |
+| EM-050 | No app limited to some mailboxes holds the same access to every mailbox | Maester MT.1252 | yes | yes | yes | never passes |
 
 ### Data protection (27)
 
@@ -595,7 +596,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | PP-006 | Only administrators create Power Pages sites | SCuBA MS.POWERPLATFORM.5.1v1 | yes | yes | yes | no answer |
 | PP-007 | Apps cannot be shared with Everyone | SCuBA MS.POWERPLATFORM.6.1v1 | yes | yes | yes | no answer |
 
-### Azure (59)
+### Azure (60)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -658,6 +659,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | AZ-057 | Microsoft Sentinel is on where logs are kept and no other SIEM watches them | Zero Trust 61002 | yes | yes | no | no answer |
 | AZ-058 | Agent risk logs reach Microsoft Sentinel | Zero Trust 61016 | yes | yes | yes | no answer |
 | AZ-059 | Sensitivity label activity can reach Microsoft Sentinel | Zero Trust 61018 | yes | yes | yes | no answer |
+| AZ-060 | Subscriptions cannot be moved out of the tenant or into it | Maester MT.1227 | yes | yes | yes | no answer |
 
 ### Hybrid identity and on-premises AD (38)
 

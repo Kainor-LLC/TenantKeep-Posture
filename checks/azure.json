@@ -2736,6 +2736,54 @@
         ]
       },
       "noAttack": "Purview keeps the label activity either way, and this is a second copy. What stops a file from leaving is judged by PV-005."
+    },
+    {
+      "id": "AZ-060",
+      "domain": "azure",
+      "title": "Subscriptions cannot be moved out of the tenant or into it",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {
+        "azure": [
+          "platform",
+          "workloads"
+        ]
+      },
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "az-01-subscription-policy.json"
+      ],
+      "pass": "facts.subscriptionTransferDirectionsOpen == 0",
+      "affected": "facts.subscriptionTransferDirectionsOpen",
+      "remediation": [
+        "Sign in to the Azure portal as a Global Administrator whose role is assigned directly, and elevate access to manage all Azure subscriptions and management groups (Microsoft Entra ID, Properties, Access management for Azure resources).",
+        "Open Subscriptions, Manage Policies, set both Subscriptions leaving a Microsoft Entra ID directory and Subscriptions entering a Microsoft Entra ID directory to Allow no users, and save.",
+        "If someone has to move a subscription, add them to Exempted Users for that move and take them off after it. Turn the elevated access off when you are done."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Someone who moves subscriptions between tenants asks a Global Administrator to exempt them first."
+      },
+      "learn": "https://learn.microsoft.com/azure/cost-management-billing/manage/manage-azure-subscription-policy",
+      "deepLink": "https://portal.azure.com/#view/Microsoft_Azure_Billing/SubscriptionsBlade",
+      "narrative": "The subscription policy decides whether an owner of a subscription can move it to another tenant, taking its resources and data out of your control, and whether someone can bring in a subscription made elsewhere, with resources and role assignments you did not set up. Microsoft recommends Allow no users for both, and since 1 May 2026 that is what a tenant that never saved the policy gets, so that tenant passes. A tenant that saved Allow all users before then keeps it, and fails. Exempted users can still move subscriptions either way; Microsoft shows that list to Global Administrators alone, so the check does not read it.",
+      "frameworks": {
+        "nist-csf-2": "PR.DS-01",
+        "iso27001": "A.8.12",
+        "cmmc": "AC.L2-3.1.3",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1227"
+        ]
+      },
+      "attack": [
+        "T1537"
+      ]
     }
   ]
 }

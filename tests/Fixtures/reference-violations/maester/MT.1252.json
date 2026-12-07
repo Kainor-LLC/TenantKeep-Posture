@@ -1,0 +1,16 @@
+{
+  "item": "MT.1252",
+  "breaks": "Timesheet Export, limited by RBAC for Applications to the project managers' calendars, is also granted Calendars.ReadWrite in Entra, which reaches every mailbox.",
+  "edits": [
+    {
+      "file": "evidence/10-graph-app-permissions.json",
+      "append": {
+        "PrincipalDisplayName": "Timesheet Export",
+        "PrincipalId": "5139e7b5-1d1c-1eb3-d947-b92c6a493530",
+        "PrincipalType": "ServicePrincipal",
+        "Permission": "Calendars.ReadWrite",
+        "CreatedDateTime": "2026-10-01T09:00:00Z"
+      }
+    }
+  ]
+}

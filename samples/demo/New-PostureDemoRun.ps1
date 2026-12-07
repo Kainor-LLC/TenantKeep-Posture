@@ -921,6 +921,11 @@ Write-Demo 'exo-07-mobile-device-policies' @()
 Write-Demo 'exo-08-role-groups' @(@{ Name = 'Organization Management'; Members = @('Avery Holloway', 'Jordan Lindqvist') })
 # The roles that let people install Outlook add-ins are off the default policy (EM-047).
 Write-Demo 'exo-08-role-assignment-policies' @(@{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Roles = @('MyBaseOptions', 'MyContactInformation', 'MyDistributionGroupMembership', 'MyProfileInformation', 'MyTextMessaging', 'MyVoiceMail') })
+# Timesheet Export reads the calendars of the project managers alone, by RBAC for Applications, and holds no calendar
+# permission in Entra that would reach every mailbox (EM-050). Its service principal is the one the grants above name.
+Write-Demo 'exo-08-app-role-assignments' @(
+    [ordered]@{ Name = 'Timesheet Export calendars'; Role = 'Application Calendars.Read'; App = (& $spId (Get-DemoId 'f7000000' 2)); RoleAssigneeName = 'Timesheet Export'; RoleAssigneeType = 'ServicePrincipal'; Enabled = $true; CustomResourceScope = 'Project managers'; RecipientAdministrativeUnitScope = $null; RecipientGroupScope = $null; RecipientOrganizationalUnitScope = $null }
+)
 
 # --- SharePoint, OneDrive, Teams ---------------------------------------------------------------------------------------------------
 $sites = [System.Collections.Generic.List[object]]::new()

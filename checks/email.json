@@ -2326,6 +2326,61 @@
         "T1566.003",
         "T1204.002"
       ]
+    },
+    {
+      "id": "EM-050",
+      "domain": "email",
+      "title": "No app limited to some mailboxes holds the same access to every mailbox",
+      "severityDefault": "High",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "exo-08-app-role-assignments.json",
+        "10-graph-app-permissions.json",
+        "10-service-principals.json",
+        "10-exchange-sharepoint-app-permissions.json"
+      ],
+      "evidenceOptional": [
+        "10-exchange-sharepoint-app-permissions.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.appRbacScopesUndone == 0",
+      "affected": "facts.appRbacScopesUndone",
+      "remediation": [
+        "For each app listed, keep its Exchange assignment and remove the permission named in Entra: Enterprise applications, the app, Security, Permissions, Admin consent, Revoke permission.",
+        "Where the permission is full_access_as_app on Office 365 Exchange Online, remove it the same way and, if the app uses EWS, assign it Application EWS.AccessAsApp with the same scope in Exchange.",
+        "Check the app still reaches the mailboxes in its scope with Test-ServicePrincipalAuthorization -Identity <app id>, and remove an application access policy kept for the same app once RBAC for Applications does its job."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Nobody who signs in notices. An app that relied on the grant for mailboxes outside its scope stops reaching them."
+      },
+      "learn": "https://learn.microsoft.com/exchange/permissions-exo/application-rbac",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "RBAC for Applications in Exchange Online gives an app a permission such as Mail.Read for some mailboxes only: those in a management scope, an administrative unit or a group. A permission granted to the same app in Entra adds to it and reaches every mailbox, so the scope limits nothing while the Exchange assignment still reads as if it did. The check fails an app whose scoped role overlaps a permission it holds in Entra for every mailbox: the same one, one that includes it (Mail.ReadWrite beside a scoped Mail.Read), or one it includes (Mail.Read beside a scoped Mail.ReadWrite, which lets the app read every mailbox). Office 365 Exchange Online's own permissions count as well, full_access_as_app above all, which opens every mailbox through EWS. Maester's test fails only the first two, reads Microsoft Graph alone, and takes off its list an app whose Entra grant an application access policy limits. This check does not read those policies, which Microsoft replaces with RBAC for Applications, so such an app is listed too.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.3",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1252"
+        ]
+      },
+      "attack": [
+        "T1114.002"
+      ],
+      "code": [
+        "full_access_as_app",
+        "Application EWS.AccessAsApp",
+        "Test-ServicePrincipalAuthorization -Identity <app id>"
+      ]
     }
   ]
 }

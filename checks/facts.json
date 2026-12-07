@@ -779,7 +779,9 @@
     "federatedCredentialsRenameable": "GitHub or GitLab credentials on a path that can be renamed",
     "dynamicGroupsProcessingFailed": "Dynamic groups whose rule processing failed",
     "iosStrongPasscode": "Every iPhone held to a strong passcode and a five-minute lock",
-    "iosMinimumOsVersionSet": "Every iPhone held to a minimum iOS version"
+    "iosMinimumOsVersionSet": "Every iPhone held to a minimum iOS version",
+    "appRbacScopesUndone": "Apps limited to some mailboxes that hold the same access to every mailbox",
+    "subscriptionTransferDirectionsOpen": "Directions subscriptions may move in or out of the tenant"
   },
   "thresholds": {
     "adminRoleList": "Administrator roles held to phishing-resistant MFA (microsoft, or microsoftAndCisa)",

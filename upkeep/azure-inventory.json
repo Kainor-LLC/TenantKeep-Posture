@@ -255,6 +255,17 @@
       ]
     },
     {
+      "namespace": "Microsoft.Subscription",
+      "version": "2021-10-01",
+      "arm": true,
+      "paths": [
+        "/providers/Microsoft.Subscription/policies/default"
+      ],
+      "files": [
+        "Invoke-PostureAzureCollection.ps1"
+      ]
+    },
+    {
       "namespace": "PowerPlatform.Governance",
       "version": "2020-06-01",
       "arm": false,

@@ -6,7 +6,8 @@ function Get-PostureAzureFact {
         and contacts, policy coverage, activity log export, resource locks, tags and orphans, and the IAM layer:
         owners, standing root rights, guests, service principals, orphaned assignments, custom roles, classic
         administrators, user assignments at resource scope, Key Vault, storage and SQL authentication, and the
-        Conditional Access policy over Azure management.
+        Conditional Access policy over Azure management, and the subscription policy that says whether subscriptions
+        may leave the tenant or enter it.
     .DESCRIPTION
         Reads the az-* files and joins role assignments to 06-users, 07-groups and 10-service-principals when they
         are there. Thresholds read: maxOwnersPerSubscription, minTaggedPct, maxUserResourceScopeAssignments,
@@ -1113,6 +1114,38 @@ function Get-PostureAzureFact {
             $notEvaluated['AZ-054'] = $(if ($setting.Count -eq 0 -or -not (Get-PostureText $setting[0] 'RootGroup')) { 'The root management group was not among the groups this sign-in can see: the tenant may have none yet, or the sign-in needs Reader on it.' }
                 elseif ((Get-PostureFlag $setting[0] 'SettingsFound') -eq $false) { 'Azure has no hierarchy settings to read on the root management group (404). Open the Settings page of the root group in the Azure portal to see whether write permissions are required for creating management groups.' }
                 else { "az-01-management-group-settings.json does not say whether creating a management group needs permission. Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))." })
+        }
+    }
+
+    # AZ-060 (Maester MT.1227): subscriptions blocked from leaving the tenant and from being brought into it, by the
+    # tenant's subscription policy. A policy never saved (PolicySaved false: Azure answered TenantPolicyNotFound) blocks
+    # both, as Microsoft's page on subscription policies says of every tenant since 1 May 2026 and recommends; a tenant
+    # that saved Allow everyone before then keeps it, and the saved setting is what is judged. A direction that is open
+    # is a finding whatever the other says; a setting the file does not carry is unknown.
+    $subPolicy = & $load 'az-01-subscription-policy'
+    if ($null -eq $subPolicy) { & $missing @('AZ-060') 'az-01-subscription-policy' }
+    else {
+        $doc = @(& $rows $subPolicy | Select-Object -First 1)
+        $saved = $(if ($doc.Count -gt 0) { Get-PostureFlag $doc[0] 'PolicySaved' })
+        $again = "Collect Azure again ($(Get-PostureResumeCommand -Collector Azure))."
+        if ($saved -eq $false) {
+            $facts.subscriptionTransferDirectionsOpen = 0
+            $affected.subscriptionTransferDirectionsOpen = @()
+            $reasons['AZ-060'] = 'The tenant never saved a subscription policy, and since 1 May 2026 a tenant without one blocks subscriptions from leaving and entering it (Microsoft''s page on subscription policies). Save the policy with both set to Allow no users to keep that if the default changes.'
+        }
+        elseif ($null -eq $saved) { $facts.subscriptionTransferDirectionsOpen = $null; $notEvaluated['AZ-060'] = "az-01-subscription-policy.json does not say whether the tenant saved a subscription policy. $again" }
+        else {
+            $open = [System.Collections.Generic.List[object]]::new(); $unsaid = 0
+            foreach ($d in @(@{ key = 'BlockSubscriptionsLeavingTenant'; name = 'Subscriptions leaving the tenant'; detail = 'Allow all users: an owner of a subscription can move it, with its resources, to another tenant' }, @{ key = 'BlockSubscriptionsIntoTenant'; name = 'Subscriptions entering the tenant'; detail = 'Allow all users: someone can bring in a subscription made in another tenant, with what it holds' })) {
+                $block = Get-PostureFlag $doc[0] $d.key
+                if ($block -eq $false) { $open.Add([ordered]@{ name = $d.name; detail = $d.detail }) } elseif ($null -eq $block) { $unsaid++ }
+            }
+            $facts.subscriptionTransferDirectionsOpen = $(if ($open.Count -gt 0 -or $unsaid -eq 0) { $open.Count } else { $null })
+            $affected.subscriptionTransferDirectionsOpen = $open.ToArray()
+            if ($unsaid -gt 0) {
+                if ($open.Count -gt 0) { $notes['AZ-060'] = 'Judged on one direction: az-01-subscription-policy.json does not say the other.' }
+                else { $notEvaluated['AZ-060'] = "az-01-subscription-policy.json does not say whether subscriptions may leave the tenant, or enter it. $again" }
+            }
         }
     }
 

@@ -153,6 +153,13 @@ of the last 30 days with the service of their alerts (SecurityIncident.Read.All)
 its open alerts and those of the last 30 days (SecurityAlert.Read.All); and three more advanced hunting queries, two on
 the exposure graph and one on DeviceInfo (ThreatHunting.Read.All). Incidents, alerts and people are kept as counts.
 
+### The reads added on 2026-12-07 (Exchange and Azure)
+
+These need no new permission or role. Exchange: the management role assignments of applications (RBAC for
+Applications), with the scope of each, through the same cmdlet the role assignment policies are read with. Azure: the
+tenant's subscription policy (Microsoft.Subscription/policies/default), which Microsoft's page on subscription
+policies says every user can read; the exempted users in it are not read. Neither is yet seen on a tenant (verify).
+
 Azure is optional here. With `azure: none` in the profile, the Azure collector is skipped and the Azure domain reads
 as not applicable; no Azure role is needed.
 

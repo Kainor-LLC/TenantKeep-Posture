@@ -42,6 +42,7 @@ EventHub PolicyDefinitionId redirectUris
 Applications ServicePrincipals
 clientMachineName identifier serviceAccount
 CredentialName ErrorMessage Expression Issuer Subject
+App CustomResourceScope RecipientAdministrativeUnitScope RecipientGroupScope RecipientOrganizationalUnitScope
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -265,4 +266,5 @@ x509CertificateAuthenticationDefaultMode x509CertificateAuthenticationMode x509C
 x509CertificateField x509CertificateRequiredAffinityLevel x509CertificateRuleType
 ApplicationsWithCredentials audiences CredentialId lastMembershipUpdated membershipRuleProcessingState osMinimumVersion
 ProcessingState
+PolicySaved
 '@), [System.StringComparer]::OrdinalIgnoreCase)

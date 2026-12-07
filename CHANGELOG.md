@@ -9,13 +9,29 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Two new checks, each filed under the Maester 3.0.0 test it judges, so 226 Maester tests are covered. EM-050 fails an
+  app limited to some mailboxes by Exchange RBAC for Applications (a role assignment to the app with a management scope,
+  an administrative unit or a group) that also holds, for every mailbox, a permission in Entra that overlaps the scoped
+  one (MT.1252): the same permission, one that includes it (Mail.ReadWrite beside a scoped Mail.Read) or, beyond
+  Maester, one it includes (Mail.Read beside a scoped Mail.ReadWrite), on Microsoft Graph or on Office 365 Exchange
+  Online, where full_access_as_app overlaps every role. Maester takes off its list an app whose Entra grant an
+  application access policy limits; EM-050 does not read those policies and lists it. AZ-060 fails a tenant whose
+  Azure subscription policy lets subscriptions leave the tenant or be brought into it (MT.1227); a tenant that never
+  saved the policy passes, as Microsoft's page on subscription policies says such a tenant blocks both since 1 May 2026.
+  Two new reads under roles the module already asks for: `exo-08-app-role-assignments`
+  (Get-ManagementRoleAssignment -RoleAssigneeType ServicePrincipal, the cmdlet the role assignment policies are read
+  with) and `az-01-subscription-policy` (Microsoft.Subscription/policies/default, api-version 2021-10-01, which every
+  user can read); neither is yet seen on a tenant. The note on MT.1229 says it stays planned while Maester fails a
+  passcode asked at once, which no live reading of Graph changes. The property contract test sets the demo's Message
+  Center post to fall due twenty days from the day it runs, so OP-011 stays judged on a date in the warning window.
+  (2026-12-07)
 - Four new checks, three filed under the Maester 3.0.0 test each judges, so 224 Maester tests are covered: no GitHub
   or GitLab federated identity credential on an app registration that trusts a repository or project path someone can
   rename, rather than its numeric id (ID-088, MT.1226); no dynamic group whose rule processing failed (GV-023,
   MT.1265); every iPhone held by its compliance policy to the passcode of Microsoft's enhanced security level (level 2)
   for iOS compliance, six characters with simple ones blocked and the screen locked and the passcode asked within five
   minutes, Immediately included (DEV-049; Maester's MT.1229 allows fifteen minutes but fails Immediately, so it stays
-  planned until Immediately is seen on a live tenant); and every iPhone held to a minimum iOS version (DEV-050,
+  planned while Maester fails it); and every iPhone held to a minimum iOS version (DEV-050,
   MT.1230). Two new Entra reads under permissions the
   app already holds, both on Graph beta: `10-app-federated-credentials` (Application.Read.All) and
   `07-groups-dynamic-status` (Directory.Read.All, each dynamic group read by itself). The Intune collector now writes a

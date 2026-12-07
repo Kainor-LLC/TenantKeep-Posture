@@ -288,7 +288,7 @@
     {
       "id": "PJ-008",
       "name": "Apps and consent",
-      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator, and app credentials, owners, redirect addresses and assignments are kept current.",
+      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator or a grant that undoes its mailbox scope, and app credentials, owners, redirect addresses and assignments are kept current.",
       "checks": [
         "ID-008",
         "ID-009",
@@ -318,7 +318,8 @@
         "ID-079",
         "ID-086",
         "GV-018",
-        "ID-088"
+        "ID-088",
+        "EM-050"
       ],
       "needs": [
         {
@@ -1443,7 +1444,7 @@
     {
       "id": "PJ-036",
       "name": "Azure foundations",
-      "what": "Management groups only the right people create, policy and tags on every subscription, a security contact, and a budget with an alert.",
+      "what": "Management groups only the right people create, subscriptions nobody moves in or out of the tenant, policy and tags on every subscription, a security contact, and a budget with an alert.",
       "checks": [
         "AZ-001",
         "AZ-002",
@@ -1454,7 +1455,8 @@
         "AZ-023",
         "AZ-025",
         "AZ-029",
-        "AZ-054"
+        "AZ-054",
+        "AZ-060"
       ],
       "needs": [
         {
@@ -1463,6 +1465,13 @@
             "AZ-054"
           ],
           "why": "The setting on the root management group takes write access to the hierarchy settings, which this role has."
+        },
+        {
+          "role": "Global Administrator",
+          "checks": [
+            "AZ-060"
+          ],
+          "why": "Only a Global Administrator whose role is assigned directly, with elevated access to the Azure subscriptions, can change the subscription policy."
         }
       ],
       "after": []

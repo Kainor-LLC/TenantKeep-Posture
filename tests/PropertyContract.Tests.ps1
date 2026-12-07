@@ -93,6 +93,13 @@ BeforeAll {
     foreach ($a in $agentRows) { $a['AccountEnabled'] = $true }
     [System.IO.File]::WriteAllText($agentFile, (ConvertTo-Json -InputObject $agentRows -Depth 10))
 
+    # A Message Center post to act on twenty days from today (OP-011). The demo dates its posts from its own day, and the
+    # checks count the days from the clock, so a date fixed in the demo falls out of the warning window as time passes.
+    $postFile = Join-Path $script:Ev '12-message-center.json'
+    $postRows = @(Get-Content -Raw -LiteralPath $postFile | ConvertFrom-Json -AsHashtable)
+    $postRows[0]['ActionRequiredByDateTime'] = [datetime]::UtcNow.AddDays(20).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    [System.IO.File]::WriteAllText($postFile, (ConvertTo-Json -InputObject $postRows -Depth 10))
+
     # A role assignment policy that lets people install Outlook add-ins (EM-047).
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'exo-08-role-assignment-policies.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Roles = @('My Marketplace Apps') }) -Depth 5))
 
@@ -693,7 +700,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         'AU-001', 'AU-002', 'AU-003', 'AU-004', 'AU-005', 'AU-006', 'AU-008', 'AU-009', 'AU-010', 'AU-011', 'AU-012', 'AU-013', 'AU-014', 'AU-015', 'AU-016', 'AU-017',
         'AZ-001', 'AZ-002', 'AZ-003', 'AZ-004', 'AZ-005', 'AZ-006', 'AZ-008', 'AZ-009', 'AZ-010', 'AZ-011', 'AZ-012', 'AZ-014', 'AZ-016', 'AZ-022', 'AZ-023', 'AZ-026',
         'AZ-027', 'AZ-028', 'AZ-029', 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036', 'AZ-037', 'AZ-038', 'AZ-039', 'AZ-040', 'AZ-041', 'AZ-043', 'AZ-044',
-        'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-051', 'AZ-052', 'AZ-053', 'AZ-054', 'AZ-055', 'AZ-056', 'AZ-058', 'AZ-059',
+        'AZ-045', 'AZ-046', 'AZ-047', 'AZ-048', 'AZ-049', 'AZ-050', 'AZ-051', 'AZ-052', 'AZ-053', 'AZ-054', 'AZ-055', 'AZ-056', 'AZ-058', 'AZ-059', 'AZ-060',
         'BI-001', 'BI-002', 'BI-003', 'BI-004', 'BI-005', 'BI-006', 'BI-007', 'BI-008',
         'CA-001', 'CA-002', 'CA-003', 'CA-004', 'CA-005', 'CA-006', 'CA-007', 'CA-008', 'CA-009', 'CA-010', 'CA-011', 'CA-012', 'CA-013', 'CA-014', 'CA-015', 'CA-016',
         'CA-017', 'CA-018', 'CA-019', 'CA-020', 'CA-021', 'CA-022', 'CA-023', 'CA-024', 'CA-025', 'CA-028', 'CA-029', 'CA-030', 'CA-031', 'CA-032', 'CA-033', 'CA-034',
@@ -705,7 +712,7 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         'DEV-031', 'DEV-033', 'DEV-034', 'DEV-035', 'DEV-037', 'DEV-038', 'DEV-039', 'DEV-040', 'DEV-041', 'DEV-042', 'DEV-043', 'DEV-044', 'DEV-045', 'DEV-046', 'DEV-047', 'DEV-048', 'DEV-049', 'DEV-050',
         'EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-008', 'EM-009', 'EM-012', 'EM-014', 'EM-016', 'EM-017', 'EM-018', 'EM-019', 'EM-020',
         'EM-022', 'EM-023', 'EM-025', 'EM-026', 'EM-027', 'EM-028', 'EM-029', 'EM-030', 'EM-031', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-039', 'EM-040',
-        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048', 'EM-049',
+        'EM-041', 'EM-042', 'EM-043', 'EM-044', 'EM-045', 'EM-046', 'EM-047', 'EM-048', 'EM-049', 'EM-050',
         'EP-002', 'EP-003', 'EP-004', 'EP-005', 'EP-006', 'EP-007', 'EP-014', 'EP-015', 'EP-016', 'EP-018', 'EP-019', 'EP-020', 'EP-021', 'EP-022', 'EP-023', 'EP-024',
         'EP-025', 'EP-027', 'EP-028', 'EP-029', 'EP-031', 'EP-033', 'EP-034', 'EP-035', 'EP-036', 'EP-037', 'EP-038', 'EP-039', 'EP-040', 'EP-041', 'EP-042', 'EP-043', 'EP-046', 'EP-047', 'EP-048', 'EP-050', 'EP-051',
         'EP-052', 'EP-053', 'EP-054', 'EP-055',

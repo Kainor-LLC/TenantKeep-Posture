@@ -4,7 +4,7 @@ function Invoke-PostureExchangeCollection {
     .SYNOPSIS
         The A.2 Exchange Online collector plus the spec 4.10 additions: org, ARC and transport config, authentication and
         audit settings, accepted domains, DKIM, connectors, transport rules, EOP and MDO policies, preset policy
-        rules and the built-in protection rule, the allow entries of the Tenant Allow/Block List, the IRM configuration, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, mailboxes and CAS
+        rules and the built-in protection rule, the allow entries of the Tenant Allow/Block List, the IRM configuration, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, the roles assigned to applications, mailboxes and CAS
         protocols, and the mail DNS records (MX, SPF, DMARC, MTA-STS, TLS-RPT).
     .DESCRIPTION
         Needs a connected Exchange Online session (Connect-ExchangeOnline, read-only roles such as View-Only
@@ -143,6 +143,29 @@ function Invoke-PostureExchangeCollection {
                 if ($tally.notSaid -eq 0 -and $row['Name']) { $row['Roles'] = @($held[[string]$row['Name']] | Sort-Object -Unique) }
                 $row
             }) 'exo-08-role-assignment-policies'
+    } | Out-Null
+
+    # The Exchange roles assigned to applications (RBAC for Applications), with the scope each is limited to, for EM-050
+    # (Maester MT.1252): the read Maester 3.0.0 makes, by assignee type. Every assignment Exchange returns is written,
+    # whatever its role; the check picks the Application roles. A property Exchange does not send is left out, so the
+    # check reads it as unknown; a scope it sends empty is null, which is no scope. App is the application's service
+    # principal in Entra, by object id as Maester reads it (verify on a live tenant). Global Reader and View-Only
+    # Organization Management are expected to read it, as for the role assignment policies above (verify).
+    Invoke-PostureStep -Label 'Exchange application role assignments' -Folder $Folder -Script {
+        $asText = { param($x) if ($null -eq $x) { $null } else { [string]$x } }
+        $found = [System.Collections.Generic.List[object]]::new()
+        $asScope = { param($x) if ([string]::IsNullOrWhiteSpace([string]$x)) { $null } else { [string]$x } }
+        Invoke-PostureExoCommand -Name 'Get-ManagementRoleAssignment' -Parameters @{ RoleAssigneeType = 'ServicePrincipal' } -OnItem {
+            param($a)
+            # Get-PostureReturnedValue marks what Exchange did not send, and the evidence writer leaves it out of the row.
+            $of = { param([string] $Name, [scriptblock] $Then) Get-PostureReturnedValue -Object $a -Path $Name -Then $Then }
+            $found.Add([ordered]@{
+                    Name = (& $of 'Name' $asText); Role = (& $of 'Role' $asText); App = (& $of 'App' $asText); RoleAssigneeName = (& $of 'RoleAssigneeName' $asText); RoleAssigneeType = (& $of 'RoleAssigneeType' $asText)
+                    Enabled = (& $of 'Enabled' { param($x) ConvertTo-PostureBool $x })
+                    CustomResourceScope = (& $of 'CustomResourceScope' $asScope); RecipientAdministrativeUnitScope = (& $of 'RecipientAdministrativeUnitScope' $asScope); RecipientGroupScope = (& $of 'RecipientGroupScope' $asScope); RecipientOrganizationalUnitScope = (& $of 'RecipientOrganizationalUnitScope' $asScope)
+                })
+        }
+        & $save $found.ToArray() 'exo-08-app-role-assignments' $true
     } | Out-Null
 
     if (-not $SkipMailboxEnumeration) {

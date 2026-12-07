@@ -100,6 +100,13 @@ function Get-ExchangeFixtureObject {
             & $o @{ Name = 'Kiosk'; IsDefault = $false; Description = 'x' }
         }
         'Get-ManagementRoleAssignment' {
+            # The assignments of applications (RBAC for Applications), which the collector asks for by assignee type: one
+            # scoped to a management scope, and one off with no scope, which does not send two of the scope properties.
+            if ($Parameters['RoleAssigneeType'] -eq 'ServicePrincipal') {
+                & $o @{ Name = 'Finance reader'; Role = 'Application Mail.Read'; App = 'sp-fixture-1'; RoleAssigneeName = 'Finance export'; RoleAssigneeType = 'ServicePrincipal'; Enabled = $true; CustomResourceScope = 'Finance mailboxes'; RecipientAdministrativeUnitScope = $null; RecipientGroupScope = $null; RecipientOrganizationalUnitScope = $null }
+                & $o @{ Name = 'Calendar sync'; Role = 'Application Calendars.Read'; App = 'sp-fixture-2'; RoleAssigneeName = 'Room sync'; RoleAssigneeType = 'ServicePrincipal'; Enabled = $false; CustomResourceScope = $null; RecipientAdministrativeUnitScope = $null }
+                return
+            }
             & $o @{ Name = 'a1'; Role = 'MyBaseOptions'; RoleAssigneeName = 'Default Role Assignment Policy'; RoleAssigneeType = 'RoleAssignmentPolicy' }
             & $o @{ Name = 'a2'; Role = 'My Marketplace Apps'; RoleAssigneeName = 'Default Role Assignment Policy'; RoleAssigneeType = 'RoleAssignmentPolicy' }
             & $o @{ Name = 'a3'; Role = 'Mail Recipients'; RoleAssigneeName = 'Organization Management'; RoleAssigneeType = 'RoleGroup' }

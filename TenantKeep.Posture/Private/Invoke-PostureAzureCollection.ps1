@@ -5,7 +5,8 @@ function Invoke-PostureAzureCollection {
         The Azure collector (spec 4.13): subscriptions and management groups, Defender for Cloud plans, contacts,
         secure scores and assessments, policy assignments, activity log exports, role assignments and definitions,
         classic administrators, resource hygiene (tags, locks, orphans), Key Vault, storage and SQL posture, Entra
-        Connect Health, and the Entra diagnostic settings that feed the log export check.
+        Connect Health, the Entra diagnostic settings that feed the log export check, and the tenant's subscription
+        policy.
     .DESCRIPTION
         Needs a Connect-AzAccount session with Reader on the subscriptions (or the management group) and Security
         Reader; never connects. Resource Graph at tenant scope carries the fleet-wide reads; per-subscription REST reads
@@ -95,6 +96,25 @@ function Invoke-PostureAzureCollection {
             if ($found.Count -gt 0) { $doc.SettingsFound = $true; $doc.RequireAuthorizationForGroupCreation = (& $given $found[0] 'properties.requireAuthorizationForGroupCreation') }
         }
         & $saveOne $doc 'az-01-management-group-settings'
+    } | Out-Null
+
+    Invoke-PostureStep -Label 'Azure subscription policy' -Folder $Folder -Script {
+        # Whether subscriptions may be moved out of the tenant or into it (AZ-060, Maester MT.1227): the tenant's
+        # subscription policy, one object at tenant scope. Microsoft's page on subscription policies (2026-04-15) says
+        # every user can read it, and that since 1 May 2026 a tenant that never set it blocks both. Azure answers a
+        # tenant that never saved one with the error code TenantPolicyNotFound, as Maester 3.0.0 reads it (verify on a
+        # live tenant): that is recorded as PolicySaved false, an answer. Any other refusal fails the step. A setting
+        # Azure does not send is left out of the file. The exempted users are not read: Microsoft shows them to Global
+        # Administrators alone.
+        $doc = [ordered]@{ PolicySaved = $true }
+        $answer = @(try { & $restOne '/providers/Microsoft.Subscription/policies/default?api-version=2021-10-01' } catch { if ($_.Exception.Data['ErrorCode'] -eq 'TenantPolicyNotFound') { $doc.PolicySaved = $false } else { throw } })
+        if ($doc.PolicySaved) {
+            $policy = @($answer | Where-Object { $_ } | Select-Object -First 1)
+            if ($policy.Count -eq 0) { throw 'Azure answered the subscription policy read with nothing, so whether subscriptions may move is not known.' }
+            $doc.BlockSubscriptionsLeavingTenant = (& $given $policy[0] 'properties.blockSubscriptionsLeavingTenant')
+            $doc.BlockSubscriptionsIntoTenant = (& $given $policy[0] 'properties.blockSubscriptionsIntoTenant')
+        }
+        & $saveOne $doc 'az-01-subscription-policy'
     } | Out-Null
 
     # ---------- 2. Defender for Cloud ----------

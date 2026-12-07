@@ -223,6 +223,19 @@ function Get-AzureFixtureRequest {
         '/providers/Microsoft\.ADHybridHealthService/services' { @{ serviceName = 'AadSyncService-contoso'; type = 'AadSyncService'; health = 'Healthy'; activeAlerts = 0 }; break }
         # The hierarchy settings of the root group. TKP_AZ_MGROOT 'unset': there are none (404); 'refuse': a 403.
         '/managementGroups/tenant-guid/settings/default' { if ($env:TKP_AZ_MGROOT -eq 'unset') { & $refuse 404 'NotFound' } elseif ($env:TKP_AZ_MGROOT -eq 'refuse') { & $refuse 403 'AuthorizationFailed' } else { @{ name = 'default'; properties = @{ tenantId = 'tenant-guid'; requireAuthorizationForGroupCreation = $true } } }; break }
+        # The tenant's subscription policy (AZ-060). TKP_AZ_SUBPOLICY 'unset': never saved, the 404 with the code Maester 3.0.0
+        # reads that way; 'notfound': a 404 with another code; 'refuse': a 403; 'partial': a policy without the entering
+        # setting. Otherwise saved, letting subscriptions leave and blocking them from coming in.
+        '^/providers/Microsoft\.Subscription/policies/default' {
+            switch ([string]$env:TKP_AZ_SUBPOLICY) {
+                'unset' { & $refuse 404 'TenantPolicyNotFound' }
+                'notfound' { & $refuse 404 'NotFound' }
+                'refuse' { & $refuse 403 'AuthorizationFailed' }
+                'partial' { @{ id = 'providers/Microsoft.Subscription/policies/default'; name = 'default'; properties = @{ policyId = 'pol-1'; blockSubscriptionsLeavingTenant = $true } } }
+                default { @{ id = 'providers/Microsoft.Subscription/policies/default'; name = 'default'; properties = @{ policyId = 'pol-1'; blockSubscriptionsLeavingTenant = $false; blockSubscriptionsIntoTenant = $true; exemptedPrincipals = @() } } }
+            }
+            break
+        }
         # One Intune setting, with one log on and one off.
         '/providers/microsoft\.intune/diagnosticSettings' { @{ name = 'intune-to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'AuditLogs'; enabled = $true }, @{ category = 'OperationalLogs'; enabled = $false }) } }; break }
         '/providers/microsoft\.aadiam/diagnosticSettings' { @{ name = 'entra-to-law'; properties = @{ workspaceId = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.OperationalInsights/workspaces/law'; logs = @(@{ category = 'AuditLogs'; enabled = $true }, @{ category = 'SignInLogs'; enabled = $true }, @{ category = 'ProvisioningLogs'; enabled = $false }) } }; break }

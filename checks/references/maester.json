@@ -2278,13 +2278,9 @@
       "reason": "planned",
       "note": "The setting of EIDSCA.AP15, defaultUserRolePermissions.allowedToCreateAgentIdentityBlueprints, failed when it is not false. A candidate for a check: no collector reads the setting yet, as Graph returns it only on beta (verify), and the authorization policy is read on v1.0 (02-authorization-policy.json)."
     },
-    "MT.1227": {
-      "reason": "planned",
-      "note": "Maester fails a tenant whose Azure subscription policy lets subscriptions leave the tenant or be brought into it (blockSubscriptionsLeavingTenant, blockSubscriptionsIntoTenant). It passes a tenant that has never saved the policy, reading Microsoft's default as blocking both, where the Azure portal shows Allow everyone as the default (verify). A candidate for a check: no collector reads the subscription policy (Microsoft.Subscription/policies/default) yet."
-    },
     "MT.1229": {
       "reason": "planned",
-      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a passcode, blocks simple ones, asks for 6 characters or more and asks for the passcode within 15 minutes of the screen locking, more than 0. DEV-049 holds the stricter bar of five minutes on that delay and on the screen lock, and accepts 0, which the settings page offers as Immediately, the strongest setting; Maester reads 0 as not configured and fails it. That Graph writes Immediately as 0 is not yet seen on a live tenant, so the item is not covered: a tenant whose only policy asks for the passcode at once passes DEV-049 and fails the test. It is covered once 0 is seen live as Immediately."
+      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a passcode, blocks simple ones, asks for 6 characters or more and asks for the passcode within 15 minutes of the screen locking, more than 0. DEV-049 holds the stricter bar of five minutes on that delay and on the screen lock, and accepts 0, which the settings page offers as Immediately, the strongest setting; Maester reads 0 as not configured and fails it. So the item is not covered: a tenant whose only policy asks for the passcode at once passes DEV-049 and fails the test, whether or not Graph writes Immediately as 0, which is not yet seen on a live tenant. It stays planned while Maester fails 0."
     },
     "MT.1231": {
       "reason": "planned",
@@ -2369,10 +2365,6 @@
     "MT.1251": {
       "reason": "planned",
       "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that asks Play Integrity for basic integrity or certified devices and blocks or wipes on a failure. EP-051 asks more of a policy (certified devices, and a block or wipe on a jailbroken or rooted device), but judges Android only where the profile names it, and Maester fails a tenant with no Android policy at all, so a tenant whose profile names iOS alone passes EP-051 and fails the test. The setting is collected (09-intune-app-protection-device-conditions.json)."
-    },
-    "MT.1252": {
-      "reason": "planned",
-      "note": "Maester fails an app scoped to some mailboxes by Exchange RBAC for Applications that also holds the same or a broader Microsoft Graph permission for every mailbox, granted in Entra ID, which makes the scope pointless. A candidate for a check: no collector reads the RBAC for Applications assignments yet; the Graph application permissions are collected (10-graph-app-permissions.json)."
     },
     "MT.1259": {
       "reason": "planned",
