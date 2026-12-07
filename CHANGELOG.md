@@ -33,6 +33,11 @@ landed on main.
   licence gate reads it as not known: the Conditional Access checks that need P1 are judged, or say why they are not,
   rather than read as not applicable. The Windows AD collector writes the krbtgt password age rounded up, so a password
   180 days and a few hours old fails HY-014, as it fails Maester's AD-KRBTGT-01. (2026-12-07)
+- After a change of licence tier, the headline score card in report.html and report.md says so beside the change in
+  score and points to the Trend view, and the score history and outcome sparklines mark where two runs in a row
+  recorded different tiers, naming both, with a caption; no earlier score is recounted. One helper now says which
+  domains each tier assesses, and the weekly upkeep reports an AuthType value the newest Microsoft Graph SDK adds or
+  removes from those the module tells a person's sign-in from an application's by. (2026-12-07)
 - The Maester reference moves from 2.3.0 to 3.0.0: 653 tests in the same five families, the 36 new ones included,
   and 218 covered. EIDSCA.AP12 counts as covered by ID-030, and AD-PWDPOL-05, which now fails reversible
   encryption, by HY-025, each with a violation fixture. MT.1214 and MT.1215 are planned rather than covered, since

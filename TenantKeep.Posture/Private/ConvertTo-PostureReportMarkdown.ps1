@@ -63,6 +63,8 @@ function ConvertTo-PostureReportMarkdown {
     # Every score with its coverage, and below the threshold the partial label (Get-PostureScoreCoverage).
     & $line "**$(& $esc (Format-PostureScoreLine -Name 'Posture score' -Value "$(& $num $r.score.value) ($($r.score.grade))" -Coverage $r.score.coverage)).** $(& $esc $r.score.method)"
     & $line
+    # The licence tier changed between the runs the trend compares: the change in score is not the tenant's alone.
+    if ($r.trend -and $r.trend.Contains('tierChanged') -and $r.trend['tierChanged']) { & $line 'The licence tier changed since the last run; see Trend.'; & $line }
     if ($r.score.coverage.partial) { & $line "**$(& $esc (Format-PosturePartialScore -Coverage $r.score.coverage))**"; & $line }
     $h = $r.headline
     & $table @('MFA registered', 'Admins on phishing-resistant auth', 'Permanent Global Admins', 'Intune compliance', 'Sites allowing Anyone links', 'Copilot readiness') @(, @((& $num $h.mfaRegisteredPct '%'), (& $num $h.adminsPhishingResistantPct '%'), (& $num $h.permanentGlobalAdmins), (& $num $h.intuneCompliancePct '%'), (& $num $h.externalExposure), $(if ($h.copilotBlocked) { 'Blocked' } else { & $num $h.copilotReadinessPct '%' })))

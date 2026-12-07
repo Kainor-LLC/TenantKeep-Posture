@@ -196,7 +196,8 @@ function Assert-PostureGraphSessionPermission {
           module's own token, so another token handed over after Connect-PostureSession is not judged either.
           docs/security-review.md tells the reader to check such a session's permissions before a run.
         A session that passed is remembered by its app id, account and permission list, so each Graph page does not
-        judge it again; any change to those is judged afresh.
+        judge it again; any change to those is judged afresh. The AuthType values are those Get-PostureGraphAuthType
+        lists, which the weekly upkeep compares with the newest Graph SDK.
     .PARAMETER Context
         The Graph SDK's context (Get-MgContext). Nothing to judge when $null.
     #>

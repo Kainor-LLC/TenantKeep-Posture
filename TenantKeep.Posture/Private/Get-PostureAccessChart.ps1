@@ -391,6 +391,9 @@ function Get-PostureScoreMark {
     .SYNOPSIS
         The score history with a mark on each run whose check catalog is not the one before it, since the two scores
         are then not measured the same way. A run that does not say which catalog it used is marked as not known.
+        And a tierMark on each run whose licence tier is not the one before it, naming both (decided 2026-12-07): the
+        two runs may count different domains. Only where both runs say their tier; a run that does not gets no mark,
+        and neither does the run after it. No value changes.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -405,8 +408,51 @@ function Get-PostureScoreMark {
             elseif (-not $was -or -not $is) { $o.mark = 'Check catalog not known' }
             elseif ($was -ne $is) { $o.mark = "Check catalog $was to $is" }
         }
+        $o.tierMark = $null
+        if ($i -gt 0) {
+            $tierWas = $(if ($Point[$i - 1].Contains('tier')) { [string]$Point[$i - 1]['tier'] }); $tierIs = $(if ($p.Contains('tier')) { [string]$p['tier'] })
+            if ($tierWas -and $tierIs -and $tierWas -ne $tierIs) { $o.tierMark = "Licence tier $(Get-PostureTierLabel -Tier $tierWas) to $(Get-PostureTierLabel -Tier $tierIs)" }
+        }
         $o
     }
+}
+
+function Get-PostureTierChangeCaption {
+    <#
+    .SYNOPSIS
+        The words under a score history that crosses a change of licence tier: where each change is, and what it does
+        to the points on either side. Empty when no two runs in a row say different tiers.
+    .DESCRIPTION
+        -Point is the history as Get-PostureScoreMark returns it (label, tier, tierMark). Below the full tier every
+        earlier run was counted over the current tier's domains (Get-PostureScoreHistory -Domain), so the points
+        compare. On the full tier a run on a lower tier was counted over Conditional Access only, and is not recounted.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Point)
+
+    $said = @(for ($i = 1; $i -lt $Point.Count; $i++) {
+            $p = $Point[$i]
+            if ($p -is [System.Collections.IDictionary] -and $p.Contains('tierMark') -and $p['tierMark']) {
+                "The licence tier changed from $(Get-PostureTierLabel -Tier ([string]$Point[$i - 1]['tier'])) to $(Get-PostureTierLabel -Tier ([string]$p['tier'])) between $($Point[$i - 1]['label']) and $($p['label'])."
+            }
+        })
+    if (-not $said.Count) { return '' }
+    $last = $(if ($Point[-1] -is [System.Collections.IDictionary] -and $Point[-1].Contains('tier')) { [string]$Point[-1]['tier'] })
+    return "$($said -join ' ') $(Get-PostureTierChangeNote -Tier $last)"
+}
+
+function Get-PostureTierChangeNote {
+    <#
+    .SYNOPSIS
+        What a mark for a change of licence tier does to the points of a chart, by the current run's tier (-Tier).
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [AllowEmptyString()] [string] $Tier)
+
+    if ($Tier -eq 'full') { return 'A run on a lower tier was scored over Conditional Access only, so the points on either side of the line do not count the same domains; no score was recounted.' }
+    return 'Every run is counted over the domains the current tier assesses, so the points compare.'
 }
 
 function Set-PostureChartCovered {

@@ -1,5 +1,5 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
-# Two of the weekly upkeep's checks, kept apart from build.ps1 so that the tests can drive them with made-up inputs:
+# Three of the weekly upkeep's checks, kept apart from build.ps1 so that the tests can drive them with made-up inputs:
 #
 #   - Test-PermissionScope: every delegated permission the sign-in manifests (app.json, app-services.json,
 #     app-sharepoint.json) ask for, and every application permission requirements.json says a step is read with
@@ -7,6 +7,9 @@
 #     (microsoft-graph-docs-contrib/concepts/permissions-reference.md). The other APIs publish no such list.
 #   - Test-ReferenceRelease: the release each reference in checks/references pins, against the newest release of the
 #     GitHub repository it came from.
+#   - Test-GraphAuthType: the AuthType values the module reads (Get-PostureGraphAuthType, in
+#     TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1), against the AuthenticationType enum of the newest
+#     Microsoft.Graph.Authentication, read from its assembly's metadata without loading it.
 #
 # build.ps1 -Task Upkeep downloads the inputs on GitHub each week; the module itself never calls out.
 
@@ -211,4 +214,79 @@ function Get-ReleaseField {
     $prop = $Release.PSObject.Properties[$Name]
     if ($prop) { return $prop.Value }
     $null
+}
+
+function Get-ExpectedGraphAuthType {
+    <#
+    .SYNOPSIS
+        The AuthType values the module reads, from the one list it keeps (Get-PostureGraphAuthType):
+        @{ Module; Version; Values }.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    # The file defines functions only; dot-sourced here, they stay inside this function.
+    . $Path
+    $known = Get-PostureGraphAuthType
+    @{ Module = [string]$known.module; Version = [string]$known.version; Values = @(@($known.person) + @($known.application) | ForEach-Object { [string]$_ }) }
+}
+
+function Read-GraphAuthTypeEnum {
+    <#
+    .SYNOPSIS
+        The values of the Graph SDK's AuthenticationType enum (Microsoft.Graph.PowerShell.Authentication), from the
+        assemblies under -Path.
+    .DESCRIPTION
+        Each assembly's metadata is read with System.Reflection.Metadata, which ships with PowerShell 7: nothing is
+        loaded into the process, so a downloaded package runs no code. The enum's fields are its values, less the
+        value__ field every enum has. Throws when no assembly under -Path defines the enum: the package changed shape
+        and nothing was learnt.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)] [string] $Path)
+
+    foreach ($file in @(Get-ChildItem -LiteralPath $Path -Recurse -File -Filter '*.dll' | Sort-Object FullName)) {
+        $stream = [System.IO.File]::OpenRead($file.FullName)
+        try {
+            $pe = [System.Reflection.PortableExecutable.PEReader]::new($stream)
+            try {
+                if (-not $pe.HasMetadata) { continue }
+                $md = [System.Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($pe)
+                foreach ($handle in $md.TypeDefinitions) {
+                    $type = $md.GetTypeDefinition($handle)
+                    if ($md.GetString($type.Name) -ne 'AuthenticationType' -or $md.GetString($type.Namespace) -ne 'Microsoft.Graph.PowerShell.Authentication') { continue }
+                    return [string[]]@(foreach ($f in $type.GetFields()) { $name = $md.GetString($md.GetFieldDefinition($f).Name); if ($name -ne 'value__') { $name } })
+                }
+            }
+            catch [System.BadImageFormatException] { continue }
+            finally { $pe.Dispose() }
+        }
+        finally { $stream.Dispose() }
+    }
+    throw "no assembly under the package defines Microsoft.Graph.PowerShell.Authentication.AuthenticationType"
+}
+
+function Test-GraphAuthType {
+    <#
+    .SYNOPSIS
+        The AuthType values the module reads against those of the newest Graph SDK. A value the SDK added, or one it
+        no longer has, is a finding. Returns @{ Findings; Notes }.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [hashtable] $Expected,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Found,
+        [Parameter(Mandatory)] [string] $Version
+    )
+
+    $findings = [System.Collections.Generic.List[string]]::new()
+    $added = @($Found | Where-Object { $_ -cnotin $Expected.Values })
+    $gone = @($Expected.Values | Where-Object { $_ -cnotin $Found })
+    $where = 'Get-PostureGraphAuthType (TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1)'
+    if ($added.Count) { $findings.Add("$($Expected.Module) $Version has the AuthType value$(if ($added.Count -gt 1) { 's' }) $($added -join ', '), which the module does not know; it lists those of $($Expected.Version). Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission.") }
+    if ($gone.Count) { $findings.Add("$($Expected.Module) $Version no longer has the AuthType value$(if ($gone.Count -gt 1) { 's' }) $($gone -join ', '), which the module reads; it lists those of $($Expected.Version). Find what the SDK reports instead before moving to that version, and update $where.") }
+    @{ Findings = @($findings); Notes = @() }
 }

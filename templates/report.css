@@ -387,6 +387,8 @@ details.chart-table table { margin: 6px 0 0; font-size: 13px; }
 .linechart .second { stroke: var(--err); stroke-dasharray: 7 3; }
 .linechart .ref { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .linechart .mark { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 3; }
+/* A change of licence tier between two runs: dotted, so it reads apart from a change of catalog. */
+.linechart .mark.tier { stroke-width: 2; stroke-dasharray: 0.5 3; stroke-linecap: round; }
 .linechart .ref-label { fill: var(--muted); font-size: 10px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; }
 .linechart .dot { fill: var(--c1); stroke: var(--card); stroke-width: 2; }
 .linechart .dot.small { stroke: none; }
@@ -496,6 +498,7 @@ details.more table { margin-top: 8px; } tr.group th { text-align: left; backgrou
 .sparkline { width: 110px; height: 30px; margin-left: auto; }
 .sparkline path { fill: none; stroke: var(--c1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .sparkline circle { fill: var(--c1); stroke: var(--card); stroke-width: 2; }
+.sparkline .tier { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 0.5 2.5; stroke-linecap: round; }
 table.heatmap { width: auto; min-width: 100%; }
 table.heatmap td.hm { text-align: center; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--hm-end) var(--hm), var(--card)); }
 table.heatmap td.hm.dark { color: var(--hm-ink); }

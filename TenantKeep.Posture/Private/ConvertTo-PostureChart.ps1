@@ -324,8 +324,9 @@ function ConvertTo-PostureLineChart {
         A series over time: a 2px line, the points as dots, the last value labelled, the axis from zero (or
         0 to 100 with -Percent). Point: label (a date) and value. Fewer than two points draw no line. A point with a
         null value was not read: the line has a gap there, with no dot. A point may carry mark, words for a change at it
-        (a dashed upright line), and with -SecondName second, the value of a second series. -Reference: label and value
-        of levels to compare with, drawn as dashed lines.
+        (a dashed upright line), tierMark, words for a change of licence tier since the point before it (a dotted
+        upright line halfway between the two), and with -SecondName second, the value of a second series.
+        -Reference: label and value of levels to compare with, drawn as dashed lines.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -342,6 +343,7 @@ function ConvertTo-PostureLineChart {
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
     $pts = @($Point)
     $markOf = { param($p) if ($p -is [System.Collections.IDictionary] -and $p.Contains('mark')) { $p['mark'] } }
+    $tierMarkOf = { param($p) if ($p -is [System.Collections.IDictionary] -and $p.Contains('tierMark')) { $p['tierMark'] } }
     $secondOf = { param($p) if ($SecondName -and $p -is [System.Collections.IDictionary] -and $p.Contains('second')) { $p['second'] } }
     $max = $(if ($Percent) { 100 } else { [Math]::Max(1, [double](@(@($pts | ForEach-Object { $_.value; & $secondOf $_ } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ }) + 0 | Measure-Object -Maximum).Maximum)) })
     $left = 34; $right = 60; $top = 12; $bottom = 26
@@ -363,6 +365,7 @@ function ConvertTo-PostureLineChart {
         $null = $sb.Append(('<text class="ref-label" x="{0}" y="{1:0.#}">{2} {3}</text>' -f ($left + 6), $ly, (& $h $levels[$i].label), (Format-PostureChartValue $levels[$i].value)))
     }
     for ($i = 0; $i -lt $pts.Count; $i++) { $said = [string](& $markOf $pts[$i]); if ($said) { $null = $sb.Append(('<line class="mark" x1="{0:0.#}" y1="{1}" x2="{0:0.#}" y2="{2}"><title>{3}</title></line>' -f (& $xOf $i), $top, ($top + $ph), (& $h $said))) } }
+    for ($i = 1; $i -lt $pts.Count; $i++) { $said = [string](& $tierMarkOf $pts[$i]); if ($said) { $null = $sb.Append(('<line class="mark tier" x1="{0:0.#}" y1="{1}" x2="{0:0.#}" y2="{2}"><title>{3}</title></line>' -f (((& $xOf ($i - 1)) + (& $xOf $i)) / 2), $top, ($top + $ph), (& $h $said))) } }
     if ($SecondName -and @($pts | Where-Object { $null -ne (& $secondOf $_) }).Count -gt 1) {
         $d2 = @(for ($i = 0; $i -lt $pts.Count; $i++) { $n = & $secondOf $pts[$i]; if ($null -ne $n) { '{0}{1:0.#},{2:0.#}' -f $(if ($i -and $null -ne (& $secondOf $pts[$i - 1])) { 'L' } else { 'M' }), (& $xOf $i), (& $yOf ([double]$n)) } }) -join ' '
         $null = $sb.Append('<path class="line second" d="' + $d2 + '"/>')
@@ -377,7 +380,7 @@ function ConvertTo-PostureLineChart {
         if ($i -eq 0 -or $i -eq $pts.Count - 1) { $null = $sb.Append(('<text class="tick" x="{0:0.#}" y="{1}" text-anchor="middle">{2}</text>' -f $x, ($Height - 6), (& $h $p.label))) }
     }
     if ($pts.Count) { $last = $pts[-1]; $null = $sb.Append(('<text class="end-label" x="{0:0.#}" y="{1:0.#}">{2}</text>' -f ((& $xOf ($pts.Count - 1)) + 8), ((& $yOf $(if ($null -eq $last.value) { 0 } else { [double]$last.value })) + 4), (Format-PostureChartValue $last.value))) }
-    $words = { param($p) "$(Format-PostureChartValue $p.value -Exact)$(if (& $markOf $p) { " ($(& $markOf $p))" })" }
+    $words = { param($p) "$(Format-PostureChartValue $p.value -Exact)$(if (& $markOf $p) { " ($(& $markOf $p))" })$(if (& $tierMarkOf $p) { " ($(& $tierMarkOf $p))" })" }
     $aria = (& $h ("$Name. " + (@($pts | ForEach-Object { "$($_.label) $(& $words $_)$(if ($SecondName) { ", $SecondName $(Format-PostureChartValue (& $secondOf $_) -Exact)" })" }) -join ', ') + $(if ($Reference.Count) { '. ' + (@($Reference | ForEach-Object { "$($_.label) $(Format-PostureChartValue $_.value -Exact)" }) -join ', ') }) + '.'))
     $table = ConvertTo-PostureChartTable -Header (@('When', $SeriesName) + @(if ($SecondName) { $SecondName })) -Row @($pts | ForEach-Object { , (@($_.label, (& $words $_)) + @(if ($SecondName) { Format-PostureChartValue (& $secondOf $_) -Exact })) })
     $legend = $(if ($SecondName) { ConvertTo-PostureChartLegend -Item @(@{ label = $SeriesName; tone = 'c1' }, @{ label = $SecondName; tone = 'err' }) } else { '' })
@@ -494,14 +497,25 @@ function ConvertTo-PostureSparkline {
     <#
     .SYNOPSIS
         A word-sized line of a series, no axes, the last point marked: for outcome cards. Fewer than two points draw
-        nothing.
+        nothing. -Tier, the licence tier of each point (or $null where a run does not say): where two points in a row
+        say different tiers, a dotted upright tick halfway between them names both, and the text alternative says so.
+        A list of tiers that is not one per point marks nothing.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)] [AllowEmptyCollection()] [double[]] $Value, [string] $Name = 'trend')
+    param([Parameter(Mandatory)] [AllowEmptyCollection()] [double[]] $Value, [string] $Name = 'trend', [AllowNull()] [AllowEmptyCollection()] [object[]] $Tier = @())
     if ($Value.Count -lt 2) { return '' }
+    $tierAt = { param([int] $i) if ($null -ne $Tier -and $Tier.Count -eq $Value.Count -and $Tier[$i]) { [string]$Tier[$i] } }
     $w = 110; $ht = 30; $max = [Math]::Max(1, ($Value | Measure-Object -Maximum).Maximum); $min = [Math]::Min(0, ($Value | Measure-Object -Minimum).Minimum)
     $pt = for ($i = 0; $i -lt $Value.Count; $i++) { @((2 + ($w - 4) * $i / ($Value.Count - 1)), (($ht - 3) - (($ht - 6) * ($Value[$i] - $min) / [Math]::Max(1, $max - $min)))) }
     $d = @(for ($i = 0; $i -lt $Value.Count; $i++) { '{0}{1:0.#},{2:0.#}' -f $(if ($i) { 'L' } else { 'M' }), $pt[2 * $i], $pt[2 * $i + 1] }) -join ' '
-    return '<svg class="sparkline" viewBox="0 0 ' + $w + ' ' + $ht + '" role="img" aria-label="' + [System.Net.WebUtility]::HtmlEncode("$Name, last $($Value.Count) runs: $($Value -join ', ')") + '"><path d="' + $d + '"/><circle cx="' + ('{0:0.#}' -f $pt[-2]) + '" cy="' + ('{0:0.#}' -f $pt[-1]) + '" r="3"/></svg>'
+    $ticks = ''; $changes = @()
+    for ($i = 1; $i -lt $Value.Count; $i++) {
+        $was = & $tierAt ($i - 1); $is = & $tierAt $i
+        if (-not $was -or -not $is -or $was -eq $is) { continue }
+        $said = "Licence tier $(Get-PostureTierLabel -Tier $was) to $(Get-PostureTierLabel -Tier $is)"
+        $changes += "$said $(if ($i -eq $Value.Count - 1) { 'before the last run' } else { "before run $($i + 1)" })"
+        $ticks += ('<line class="tier" x1="{0:0.#}" y1="1" x2="{0:0.#}" y2="{1}"><title>{2}</title></line>' -f (($pt[2 * ($i - 1)] + $pt[2 * $i]) / 2), ($ht - 1), [System.Net.WebUtility]::HtmlEncode($said))
+    }
+    return '<svg class="sparkline" viewBox="0 0 ' + $w + ' ' + $ht + '" role="img" aria-label="' + [System.Net.WebUtility]::HtmlEncode("$Name, last $($Value.Count) runs: $($Value -join ', ')$(if ($changes.Count) { '; ' + ($changes -join '; ') })") + '">' + $ticks + '<path d="' + $d + '"/><circle cx="' + ('{0:0.#}' -f $pt[-2]) + '" cy="' + ('{0:0.#}' -f $pt[-1]) + '" r="3"/></svg>'
 }

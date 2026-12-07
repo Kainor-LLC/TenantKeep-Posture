@@ -2,11 +2,12 @@
 name: Weekly upkeep
 
 # What has gone stale in the data the module ships: Microsoft's licensing list, MITRE ATT&CK, the PowerShell modules
-# the collectors were tested with and the cmdlets they call from them, every Graph read the module makes against
-# Microsoft's published schema, the permissions the sign-in apps ask for, the releases of the references the catalog
-# maps to, the Azure api-versions the module pins, and Learn links. build.ps1 -Task Upkeep writes the report and the
-# state of each source beside it; this files the report as one issue, updated in place each week. The issue closes
-# only when every source was checked and nothing was found, and a source that could not be checked turns the run red.
+# the collectors were tested with and the cmdlets they call from them, the Graph SDK's AuthType values, every Graph
+# read the module makes against Microsoft's published schema, the permissions the sign-in apps ask for, the releases
+# of the references the catalog maps to, the Azure api-versions the module pins, and Learn links. build.ps1 -Task
+# Upkeep writes the report and the state of each source beside it; this files the report as one issue, updated in
+# place each week. The issue closes only when every source was checked and nothing was found, and a source that could
+# not be checked turns the run red.
 # Nothing here touches a tenant, and the module itself never calls out.
 on:
   schedule:

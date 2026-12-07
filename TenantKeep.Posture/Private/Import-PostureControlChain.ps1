@@ -156,7 +156,8 @@ function Get-PostureOutcomeResult {
         coverage (Get-PostureScoreCoverage), as every score does, over -Domain only when it is given. With -Domain an
         earlier run's score counts the checks of those domains only (the catalog's domain for each check): the
         current run is already scoped by the licence (Limit-PostureResultsToEntitlement), so the two compare like
-        with like after the tier drops.
+        with like after the tier drops. Each outcome carries tiers, the licence tier of each point of its trend (the
+        earlier run's, then -Tier for this one; $null where a run does not say), for the mark on a change of tier.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -165,7 +166,9 @@ function Get-PostureOutcomeResult {
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Result,
         [object[]] $History = @(),
         # The licensed domains when the tier is not full; the coverage and the earlier runs count their checks only.
-        [AllowNull()] [string[]] $Domain
+        [AllowNull()] [string[]] $Domain,
+        # This run's licence tier, the last point's.
+        [AllowNull()] [AllowEmptyString()] [string] $Tier
     )
 
     $ErrorActionPreference = 'Stop'
@@ -188,9 +191,12 @@ function Get-PostureOutcomeResult {
         $score = & $scoreOf $ids $now
         if ($null -eq $score) { continue }
         $pastIds = $(if ($null -eq $Domain) { $ids } else { @($ids | Where-Object { $domainOf[$_] -in $Domain }) })
-        $trend = @(@($History | ForEach-Object { if ($_.Contains('results')) { & $scoreOf $pastIds $_.results } }) | Where-Object { $null -ne $_ }) + @($score)
+        # A run with nothing judged in the outcome has no point, and its tier goes with it.
+        $past = @(foreach ($run in @($History)) { if ($run.Contains('results')) { $s = & $scoreOf $pastIds $run.results; if ($null -ne $s) { , @($s, $(if ($run.Contains('tier') -and $run['tier']) { [string]$run['tier'] } else { $null })) } } })
+        $trend = @($past | ForEach-Object { $_[0] }) + @($score)
+        $tiers = @($past | ForEach-Object { $_[1] }) + @($(if ($Tier) { $Tier } else { $null }))
         [ordered]@{
-            id = [string]$o['id']; name = [string]$o['name']; what = [string]$o['what']; score = $score; trend = @($trend)
+            id = [string]$o['id']; name = [string]$o['name']; what = [string]$o['what']; score = $score; trend = @($trend); tiers = @($tiers)
             coverage = (Get-PostureScoreCoverage -Result @($ids | Where-Object { $now.ContainsKey($_) } | ForEach-Object { [ordered]@{ id = $_; domain = $now[$_].domain; title = $now[$_].title; status = $now[$_].status; severity = $now[$_].severity } }) -Domain $Domain)
             failing = @($ids | Where-Object { $now.ContainsKey($_) -and $now[$_].status -eq 'fail' } | ForEach-Object { [ordered]@{ id = $_; title = $now[$_].title } })
         }

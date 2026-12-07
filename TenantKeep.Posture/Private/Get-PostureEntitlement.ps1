@@ -36,7 +36,7 @@ function Get-PostureEntitlement {
     $collected = $(if ($meta -and $meta.Contains('timestampUtc') -and $meta['timestampUtc']) { ConvertTo-PostureUtcDateTime $meta['timestampUtc'] })
     $asOf = [datetime]::UtcNow; if ($collected -and $collected -gt $asOf) { $asOf = $collected }
 
-    $free = { param([string] $why) @{ licensed = $false; tier = 'none'; domains = @('ca'); reason = $why; source = $null; licence = $null; tenantId = $tenantId } }
+    $free = { param([string] $why) @{ licensed = $false; tier = 'none'; domains = (Get-PostureTierDomain -Tier 'none'); reason = $why; source = $null; licence = $null; tenantId = $tenantId } }
     if (-not $tenantId) { return & $free 'The evidence folder has no collection.json or metadata.json with a tenant id, so no licence can be bound to it. Collect with Invoke-PostureCollection to get the full report.' }
 
     $candidates = [System.Collections.Generic.List[string]]::new()
@@ -50,9 +50,36 @@ function Get-PostureEntitlement {
 
     $check = Test-PostureLicense -Path $path -TenantId $tenantId -AsOfUtc $asOf
     if (-not $check.valid) { return & $free "$($check.reason) The Conditional Access domain is evaluated; the other domains need a valid licence (docs/licensing.md)." }
-    $domains = $(if ($check.tier -eq 'full') { '*' } else { @('ca') })
+    $domains = Get-PostureTierDomain -Tier $check.tier
     $reason = $(if ($check.tier -eq 'full') { $null } else { 'TenantKeep CA licence: the Conditional Access domain and the scheduled CA cycle. The other domains need the Posture (full) tier.' })
     return @{ licensed = $true; tier = $check.tier; domains = $domains; reason = $reason; source = $path; licence = $check.licence; tenantId = $tenantId }
+}
+
+function Get-PostureTierDomain {
+    <#
+    .SYNOPSIS
+        The domains a licence tier assesses (docs/licensing.md): '*' for the full tier, every domain; the domain list
+        @('ca') for any other tier ('ca', 'none', or one this module does not know), Conditional Access alone.
+    .DESCRIPTION
+        The one place the mapping is written. Get-PostureEntitlement, Confirm-PostureEntitlement, their free-tier
+        fallbacks and the report model's trend ask it. The list comes back whole, never unrolled into one string, so
+        a caller can tell '*' from a list by its type, as Limit-PostureResultsToEntitlement does.
+    #>
+    [CmdletBinding()]
+    [OutputType([string], [object[]])]
+    param([AllowNull()] [AllowEmptyString()] [string] $Tier)
+
+    if ($Tier -eq 'full') { return '*' }
+    return , @('ca')
+}
+
+function Get-PostureTierLabel {
+    <# .SYNOPSIS A licence tier as the report names it: Full, CA, unlicensed, or the tier as written when this module does not know it. #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] [AllowEmptyString()] [string] $Tier)
+
+    switch ($Tier) { 'full' { 'Full' } 'ca' { 'CA' } 'none' { 'unlicensed' } default { $Tier } }
 }
 
 function ConvertTo-PostureEntitlementRecord {
@@ -91,14 +118,14 @@ function Confirm-PostureEntitlement {
     if ([string]$Entitlement['source'] -eq 'override') {
         $override = Get-Variable -Name PostureEntitlementOverride -Scope Script -ValueOnly -ErrorAction SilentlyContinue
         if ($override) { return $Entitlement }
-        return @{ licensed = $false; tier = 'none'; domains = @('ca'); reason = 'Entitlement override claimed but not set.'; source = $null; licence = $null }
+        return @{ licensed = $false; tier = 'none'; domains = (Get-PostureTierDomain -Tier 'none'); reason = 'Entitlement override claimed but not set.'; source = $null; licence = $null }
     }
     if (-not $Entitlement['licensed']) { return $Entitlement }
     $path = [string]$Entitlement['source']; $tenantId = [string]$(if ($Entitlement.Contains('tenantId')) { $Entitlement['tenantId'] })
-    if (-not $path -or -not $tenantId) { return @{ licensed = $false; tier = 'none'; domains = @('ca'); reason = 'Licence could not be re-verified (no file or tenant id). The Conditional Access domain is evaluated.'; source = $null; licence = $null; tenantId = $tenantId } }
+    if (-not $path -or -not $tenantId) { return @{ licensed = $false; tier = 'none'; domains = (Get-PostureTierDomain -Tier 'none'); reason = 'Licence could not be re-verified (no file or tenant id). The Conditional Access domain is evaluated.'; source = $null; licence = $null; tenantId = $tenantId } }
     $check = Test-PostureLicense -Path $path -TenantId $tenantId
-    if (-not $check.valid) { return @{ licensed = $false; tier = 'none'; domains = @('ca'); reason = "$($check.reason) The Conditional Access domain is evaluated."; source = $null; licence = $null; tenantId = $tenantId } }
-    $domains = $(if ($check.tier -eq 'full') { '*' } else { @('ca') })
+    if (-not $check.valid) { return @{ licensed = $false; tier = 'none'; domains = (Get-PostureTierDomain -Tier 'none'); reason = "$($check.reason) The Conditional Access domain is evaluated."; source = $null; licence = $null; tenantId = $tenantId } }
+    $domains = Get-PostureTierDomain -Tier $check.tier
     return @{ licensed = $true; tier = $check.tier; domains = $domains; reason = $Entitlement['reason']; source = $path; licence = $check.licence; tenantId = $tenantId }
 }
 

@@ -15,7 +15,7 @@
   (upkeep/graph-inventory.json, every Microsoft Graph read in the module's code with its version, path and $select), CmdletInventory
   (upkeep/cmdlet-inventory.json, every cmdlet of a service module the code calls), AzureInventory (upkeep/azure-inventory.json, every
   api-version the code pins, by provider namespace), Upkeep (a report of what has gone stale: Microsoft's licensing list, ATT&CK,
-  module versions, the cmdlets against the Gallery, the Graph reads against Microsoft's published schema, the permission scopes
+  module versions, the cmdlets against the Gallery, the Graph SDK's AuthType values, the Graph reads against Microsoft's published schema, the permission scopes
   against Microsoft's permissions reference, the reference releases, the Azure api-versions against azure-rest-api-specs, Learn
   links, each source marked checked, failed or skipped; run weekly on GitHub by .github/workflows/upkeep.yml, never by the module), Demo (the sample report and the website's screenshots from
   Fernquill Engineering, the made-up tenant samples/demo/New-PostureDemoRun.ps1 writes), Accuracy (docs/accuracy.md, which
@@ -544,7 +544,8 @@ function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
     # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json (the module's and
-    # collectors/windows') the newest version of its module no longer exports, every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
+    # collectors/windows') the newest version of its module no longer exports, an AuthType value the newest Graph SDK
+    # added or removed against the list the module reads (Get-PostureGraphAuthType), every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
     # (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching v1.0, a Graph
     # permission of the sign-in manifests or an application permission of requirements.json Microsoft's permissions
     # reference no longer lists, a newer release of a
@@ -661,6 +662,22 @@ function Invoke-Upkeep {
             $result = Test-CmdletInventoryGallery -Inventory $inventory -Gallery $gallery -Tested $tested
             foreach ($f in $result.Findings) { $findings.Add($f) }
             foreach ($n in $result.Notes) { $notes.Add($n) }
+        }
+
+        # The Graph SDK's AuthType values: the list the module reads (Get-PostureGraphAuthType, which
+        # Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission rely on) against the AuthenticationType enum
+        # of the newest Microsoft.Graph.Authentication, read from the assemblies of its Gallery package without loading
+        # them. A value added or removed is a finding: a new kind of sign-in would otherwise be read as a person's.
+        & $check 'Graph AuthType values' {
+            . (Join-Path $Root 'tests' 'Fixtures' 'UpkeepSources.ps1')
+            $expected = Get-ExpectedGraphAuthType -Path (Join-Path $SrcPath 'Private' 'Test-PostureAppOnlySignIn.ps1')
+            $newest = [string](Find-Module -Name $expected.Module -Repository PSGallery -ErrorAction Stop).Version
+            $package = Join-Path $temp 'graph-authentication.zip'
+            Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$($expected.Module)/$newest" -OutFile $package -UseBasicParsing
+            $unpacked = Join-Path $temp 'graph-authentication'
+            Expand-Archive -LiteralPath $package -DestinationPath $unpacked -Force
+            $result = Test-GraphAuthType -Expected $expected -Found (Read-GraphAuthTypeEnum -Path $unpacked) -Version $newest
+            foreach ($f in $result.Findings) { $findings.Add($f) }
         }
 
         # Microsoft Graph: every read of upkeep/graph-inventory.json against the schema Microsoft publishes

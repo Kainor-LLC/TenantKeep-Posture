@@ -166,11 +166,11 @@ function ConvertTo-PostureReportModel {
         # tier would otherwise move the score because the scope changed, not the tenant.
         $prevScored = @($prevJudged | Where-Object { $null -eq $coverageDomains -or [string]$_['domain'] -in $coverageDomains })
         $tierNote = $null
-        $tierLabel = { param([string] $t) switch ($t) { 'full' { 'Full' } 'ca' { 'CA' } 'none' { 'unlicensed' } default { $t } } }
+        $tierLabel = { param([string] $t) Get-PostureTierLabel -Tier $t }
         $labelsOf = { param([string[]] $keys) (@($keys | ForEach-Object { if ($domainLabels.Contains($_)) { [string]$domainLabels[$_] } else { $_ } }) -join ', ') }
         $tierBefore = [string]$(if ($Previous.Contains('entitlement') -and $Previous['entitlement'] -is [System.Collections.IDictionary] -and $Previous['entitlement'].Contains('tier')) { $Previous['entitlement']['tier'] })
         $tierNow = [string]$Entitlement['tier']
-        # The full tier now, a lower one before: the earlier run assessed Conditional Access alone (Get-PostureEntitlement
+        # The full tier now, a lower one before: the earlier run assessed Conditional Access alone (Get-PostureTierDomain
         # gives the CA tier and no licence that one domain, and Limit-PostureResultsToEntitlement left the rest not
         # evaluated). A check outside it was never judged then, so a failure there now is not a regression: it is not
         # compared, and the note says the earlier score counted fewer domains. Both scores stay as they are, because
@@ -178,7 +178,7 @@ function ConvertTo-PostureReportModel {
         # with no tier, or one this module does not know, gets nothing new.
         $earlierDomains = $null
         if ($null -eq $coverageDomains -and $tierNow -eq 'full' -and $tierBefore -in @('ca', 'none')) {
-            $earlierDomains = [string[]]@('ca')
+            $earlierDomains = [string[]](Get-PostureTierDomain -Tier $tierBefore)
             $tierNote = "The licence tier changed since the earlier run, from $(& $tierLabel $tierBefore) to $(& $tierLabel $tierNow); the earlier score counted only the domains its tier assessed ($(& $labelsOf $earlierDomains)), so the change in score includes the domains assessed for the first time."
         }
         if ($null -ne $coverageDomains) {
@@ -263,6 +263,9 @@ function ConvertTo-PostureReportModel {
             # Below the full tier: the tier changed, or the earlier score was recounted over the current tier's domains.
             # On the full tier after a lower one: the earlier score counted fewer domains. $null otherwise.
             tierNote           = $tierNote
+            # The tier itself changed between the two runs, both of which say theirs, and the note says what that does:
+            # the headline score card says so beside the change. Not when the earlier score was only recounted.
+            tierChanged        = [bool]($tierNote -and $tierBefore -and $tierNow -and $tierBefore -ne $tierNow)
             logicChanged       = @($logicChanged | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
             lostAnswer         = @($lostAnswer | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
             domains            = @($domainDeltas)
@@ -421,8 +424,11 @@ function ConvertTo-PostureReportModel {
     $topFive = @($recommendations.Values | ForEach-Object { $_ } | Select-Object -First 5)
     $projected = $(if ($possible -gt 0) { [Math]::Round(100.0 * ($earned + [double](@($topFive | ForEach-Object { $w = $weight[[string]$_.severity]; if ($w) { $w } else { 1 } }) + 0 | Measure-Object -Sum).Sum) / $possible) } else { $null })
     $earlierRuns = @($(try { Get-PostureScoreHistory -Run $Evidence -Domain $coverageDomains } catch { @() }))
-    $history = @(Get-PostureScoreMark -Point @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; catalog = $_.catalog; coverage = $(if ($_.Contains('results') -and $_.results) { Get-PostureScoreCoverage -Result @($_.results.get_Values()) -Domain $coverageDomains } else { $null }) } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score; coverage = $scoreCoverage; catalog = $(if ($Run.Contains('catalogVersion')) { [string]$Run['catalogVersion'] }) } }))))
-    $outcomes = @(Get-PostureOutcomeResult -Catalog $Catalog -Result @($results) -History $earlierRuns -Domain $coverageDomains)
+    # Each point keeps the tier its run recorded, so a change of tier is marked on the chart (Get-PostureScoreMark);
+    # no point is recounted for it.
+    $tierOfRun = $(if ($Entitlement['tier']) { [string]$Entitlement['tier'] } else { $null })
+    $history = @(Get-PostureScoreMark -Point @(@($earlierRuns | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value; catalog = $_.catalog; tier = $(if ($_.Contains('tier')) { $_.tier }); coverage = $(if ($_.Contains('results') -and $_.results) { Get-PostureScoreCoverage -Result @($_.results.get_Values()) -Domain $coverageDomains } else { $null }) } }) + @($(if ($null -ne $score) { [ordered]@{ label = 'now'; value = $score; coverage = $scoreCoverage; catalog = $(if ($Run.Contains('catalogVersion')) { [string]$Run['catalogVersion'] }); tier = $tierOfRun } }))))
+    $outcomes = @(Get-PostureOutcomeResult -Catalog $Catalog -Result @($results) -History $earlierRuns -Domain $coverageDomains -Tier $tierOfRun)
     $impactOf = { param($x) if ($x.userImpact) { [string]$x.userImpact['level'] } else { 'unknown' } }
     $failingRecs = @($recommendations.Values | ForEach-Object { $_ })
     $quickWins = [ordered]@{}

@@ -212,3 +212,255 @@ Describe 'Outcome sparklines' {
         }
     }
 }
+
+# One place says which domains a tier assesses (decided 2026-12-07): Get-PostureTierDomain. The entitlement, its
+# re-verification, the free-tier fallbacks and the trend after the tier goes up all ask it.
+Describe 'The domains a tier assesses' {
+    It 'answers every domain for the full tier and Conditional Access alone for any other' {
+        InModuleScope TenantKeep.Posture {
+            $full = Get-PostureTierDomain -Tier 'full'
+            $full | Should -BeOfType [string]
+            $full | Should -Be '*'
+            foreach ($t in 'ca', 'none', '', 'something new') {
+                $d = Get-PostureTierDomain -Tier $t
+                , $d | Should -BeOfType [object[]] -Because "'$t' gives a list, as the entitlement has always carried"
+                @($d) | Should -Be @('ca')
+            }
+        }
+    }
+
+    It 'is the one place the mapping is written' {
+        $ent = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureEntitlement.ps1')
+        $body = [regex]::Match($ent, '(?s)function Get-PostureTierDomain \{.*?\n\}').Value
+        $body | Should -Not -BeNullOrEmpty
+        $rest = $ent.Replace($body, '')
+        $rest | Should -Not -Match "domains = @\('ca'\)" -Because 'the free-tier fallbacks ask the helper'
+        $rest | Should -Not -Match "-eq 'full'\) \{ '\*' \}" -Because 'the licensed tiers ask the helper'
+        $model = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'ConvertTo-PostureReportModel.ps1')
+        $model | Should -Not -Match "\[string\[\]\]@\('ca'\)" -Because 'the trend after the tier goes up asks the helper'
+        $model | Should -Match 'Get-PostureTierDomain'
+    }
+}
+
+# Decided 2026-12-07: the headline score card says when the tier changed, since the change beside the score is then
+# not the tenant's alone. The reason is in the Trend view; the card points there.
+Describe 'The headline score card after a tier change' {
+    BeforeAll {
+        $script:CardLine = 'The licence tier changed since the last run; see Trend.'
+        # The Posture Score card of the page, and the executive summary of the Markdown.
+        $script:Card = { param([string] $Html) [regex]::Match($Html, '(?s)<h4>Posture Score</h4>.*?</figure>').Value }
+        $script:Summary = { param([string] $Md) [regex]::Match($Md, '(?s)## Executive summary.*?### Top risks').Value }
+        # The words of a card with its tags taken out and nothing put in their place, so a link inside a sentence
+        # leaves the sentence whole.
+        $script:Plain = { param([string] $Html) [System.Net.WebUtility]::HtmlDecode(($Html -replace '<[^>]+>', '')) -replace '\s+', ' ' }
+        $script:Shows = {
+            param($R)
+            $card = & $script:Card $R.Html
+            $card | Should -Not -BeNullOrEmpty
+            (& $script:Plain $card) | Should -Match ([regex]::Escape($script:CardLine))
+            (& $script:Text $R.Html) | Should -Match 'The licence tier changed since the last run' -Because 'the check that the line is absent elsewhere reads the page the same way'
+            $card | Should -Match '<a href="#trend">Trend</a>'
+            (& $script:Summary $R.Md) | Should -Match ([regex]::Escape($script:CardLine))
+            ([regex]::Matches($R.Html, 'class="hint tier-change"')).Count | Should -Be 1 -Because 'the line is on the headline card only'
+        }
+        $script:ShowsNot = {
+            param($R)
+            (& $script:Text $R.Html) | Should -Not -Match 'The licence tier changed since the last run'
+            $R.Html | Should -Not -Match 'tier-change'
+            $R.Md | Should -Not -Match ([regex]::Escape($script:CardLine))
+        }
+        Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { @() }
+    }
+
+    Context 'below the full tier' {
+        BeforeAll {
+            $script:SavedLicence = $env:TENANTKEEP_LICENSE
+            $env:TENANTKEEP_LICENSE = $null
+            $noHome = Join-Path $TestDrive 'no-licence-home-card'
+            New-Item -ItemType Directory -Path $noHome -Force | Out-Null
+            Mock -ModuleName TenantKeep.Posture Get-PostureHomeRoot { $noHome }.GetNewClosure()
+        }
+        AfterAll { $env:TENANTKEEP_LICENSE = $script:SavedLicence }
+
+        It 'shows the line when the licence lapsed since a full-tier run' {
+            & $script:Shows (& $script:Report 'card-lapsed' (& $script:Previous 'card-lapsed' 'fail' 'full' @($script:Full.results)))
+        }
+
+        It 'shows nothing when the tier did not change' {
+            & $script:ShowsNot (& $script:Report 'card-same' (& $script:Previous 'card-same' 'notEvaluated' 'none' @($script:Full.results)))
+        }
+
+        It 'shows nothing when the earlier record does not say its tier, though its score was recounted' {
+            $r = & $script:Report 'card-recount' (& $script:Previous 'card-recount' 'fail' $null @($script:Full.results))
+            $r.Model.trend.tierNote | Should -Not -BeNullOrEmpty -Because 'the Trend view still says the earlier score was recounted'
+            & $script:ShowsNot $r
+        }
+    }
+
+    Context 'on the full tier' {
+        BeforeAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } } }
+        AfterAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+
+        It 'shows the line when the tier went up from <Was>' -ForEach @(@{ Was = 'ca' }, @{ Was = 'none' }) {
+            & $script:Shows (& $script:Report "card-up-$Was" (& $script:Previous "card-up-$Was" 'notEvaluated' $Was @($script:Full.results)))
+        }
+
+        It 'shows nothing when the earlier run was full too, or does not say its tier' {
+            & $script:ShowsNot (& $script:Report 'card-full' (& $script:Previous 'card-full' $null 'full' @($script:Full.results)))
+            & $script:ShowsNot (& $script:Report 'card-full-unknown' (& $script:Previous 'card-full-unknown' 'notEvaluated' $null @($script:Full.results)))
+        }
+
+        It 'shows nothing on a first run' {
+            $out = Join-Path $TestDrive 'card-first'
+            $null = New-PostureReport -Evidence $script:Made.Evidence -Client $script:Made.Client -Format Html, Markdown -OutputPath $out -PassThru 6>$null 3>$null
+            & $script:ShowsNot ([pscustomobject]@{ Html = [System.IO.File]::ReadAllText((Join-Path $out 'report.html')); Md = [System.IO.File]::ReadAllText((Join-Path $out 'report.md')) })
+        }
+    }
+
+    It 'keeps what the line needs in the copy made to share' {
+        InModuleScope TenantKeep.Posture {
+            $copy = (ConvertTo-PostureRedactedReport -Report ([ordered]@{ tenantId = '11111111-2222-3333-4444-555555555555'; trend = [ordered]@{ tierChanged = $true; tierNote = 'The licence tier changed since the earlier run, from CA to Full.' }; story = [ordered]@{ history = @([ordered]@{ label = 'now'; value = 70; tier = 'full'; tierMark = 'Licence tier CA to Full' }) } })).report
+            $copy.trend.tierChanged | Should -BeTrue
+            $copy.trend.tierNote | Should -Be 'The licence tier changed since the earlier run, from CA to Full.'
+            @($copy.story.history)[0].tierMark | Should -Be 'Licence tier CA to Full'
+        }
+    }
+}
+
+# Decided 2026-12-07: after a tier change the score history and the outcome sparklines put runs scored over different
+# domains side by side. No point is recounted; where two runs in a row recorded different tiers, the chart marks the
+# boundary, names both tiers, and says so in its text alternative and in a caption.
+Describe 'Tier changes on the score history' {
+    It 'records each earlier run''s tier, and none for a record that does not say it' {
+        $root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-tier-mark-$([guid]::NewGuid().ToString('n'))"
+        try {
+            InModuleScope TenantKeep.Posture -Parameters @{ Root = $root } {
+                param($Root)
+                foreach ($x in @('a', '2026-09-01', 'ca'), @('b', '2026-10-01', $null)) {
+                    $l = New-PostureRunFolder -OutRoot $Root -Name $x[0] -Confirm:$false
+                    @{ tenantId = 't1'; startedUtc = "$($x[1])T00:00:00Z" } | ConvertTo-Json | Set-Content (Join-Path $l.logs 'run.json')
+                    $doc = @{ results = @(@{ id = 'CA-001'; domain = 'ca'; status = 'pass'; severity = 'High' }) }; if ($x[2]) { $doc.entitlement = @{ licensed = $true; tier = $x[2] } }
+                    $doc | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $l.logs 'checks.json')
+                }
+                $now = New-PostureRunFolder -OutRoot $Root -Name 'c' -Confirm:$false
+                @{ tenantId = 't1'; startedUtc = '2026-11-01T00:00:00Z' } | ConvertTo-Json | Set-Content (Join-Path $now.logs 'run.json')
+                @(Get-PostureScoreHistory -Run $now.root | ForEach-Object { $_.tier }) | Should -Be @('ca', $null)
+            }
+        }
+        finally { if (Test-Path $root) { Remove-Item -LiteralPath $root -Recurse -Force } }
+    }
+
+    It 'marks the run after a change of tier, and only where both runs say their tier' {
+        InModuleScope TenantKeep.Posture {
+            $h = Get-PostureScoreMark -Point @([ordered]@{ label = 'a'; tier = 'ca' }, [ordered]@{ label = 'b'; tier = 'ca' }, [ordered]@{ label = 'c'; tier = 'full' })
+            @($h.tierMark) | Should -Be @($null, $null, 'Licence tier CA to Full')
+            $h = Get-PostureScoreMark -Point @([ordered]@{ label = 'a' }, [ordered]@{ label = 'b' }, [ordered]@{ label = 'c' })
+            @($h | Where-Object { $_.tierMark }) | Should -BeNullOrEmpty
+            $h = Get-PostureScoreMark -Point @([ordered]@{ label = 'a'; tier = 'ca' }, [ordered]@{ label = 'b'; tier = $null }, [ordered]@{ label = 'c'; tier = 'full' })
+            @($h | Where-Object { $_.tierMark }) | Should -BeNullOrEmpty -Because 'a run with no tier is neither the same nor another'
+            $h = Get-PostureScoreMark -Point @([ordered]@{ label = 'a'; tier = 'full' }, [ordered]@{ label = 'b'; tier = 'none' })
+            @($h.tierMark) | Should -Be @($null, 'Licence tier Full to unlicensed')
+        }
+    }
+
+    It 'draws one marker between the second and third points of ca, ca, full, and names it in the text alternative' {
+        InModuleScope TenantKeep.Posture {
+            $pts = @(Get-PostureScoreMark -Point @([ordered]@{ label = '2026-09-01'; value = 90; tier = 'ca' }, [ordered]@{ label = '2026-10-01'; value = 92; tier = 'ca' }, [ordered]@{ label = 'now'; value = 61; tier = 'full' }))
+            $svg = ConvertTo-PostureLineChart -Name 'Posture score by run' -Percent -Point $pts
+            $marks = [regex]::Matches($svg, '<line class="mark tier" x1="([\d.]+)"[^>]*><title>([^<]*)</title></line>')
+            $marks.Count | Should -Be 1
+            $marks[0].Groups[2].Value | Should -Be 'Licence tier CA to Full'
+            $dots = @([regex]::Matches($svg, '<circle class="dot[^"]*" cx="([\d.]+)"') | ForEach-Object { [double]$_.Groups[1].Value })
+            $x = [double]$marks[0].Groups[1].Value
+            $x | Should -BeGreaterThan $dots[1]
+            $x | Should -BeLessThan $dots[2]
+            $svg | Should -Match 'aria-label="[^"]*Licence tier CA to Full'
+            $svg | Should -Match '<td>now</td><td>61 \(Licence tier CA to Full\)</td>'
+            @(90, 92, 61) | Should -Be @($pts.value) -Because 'no point is recounted'
+        }
+    }
+
+    It 'draws no marker when no run recorded a tier' {
+        InModuleScope TenantKeep.Posture {
+            $pts = @(Get-PostureScoreMark -Point @([ordered]@{ label = 'a'; value = 90 }, [ordered]@{ label = 'b'; value = 92 }, [ordered]@{ label = 'now'; value = 61 }))
+            $svg = ConvertTo-PostureLineChart -Percent -Point $pts
+            $svg | Should -Not -Match 'class="mark tier"'
+            $svg | Should -Not -Match 'Licence tier'
+        }
+    }
+
+    It 'marks an outcome sparkline the same way, and only where both runs say their tier' {
+        InModuleScope TenantKeep.Posture {
+            $svg = ConvertTo-PostureSparkline -Name 'Phishing' -Value 90, 92, 61 -Tier 'ca', 'ca', 'full'
+            $marks = [regex]::Matches($svg, '<line class="tier" x1="([\d.]+)"[^>]*><title>([^<]*)</title></line>')
+            $marks.Count | Should -Be 1
+            $marks[0].Groups[2].Value | Should -Be 'Licence tier CA to Full'
+            $d = [regex]::Match($svg, '<path d="([^"]+)"').Groups[1].Value
+            $xs = @([regex]::Matches($d, '[ML]([\d.]+),') | ForEach-Object { [double]$_.Groups[1].Value })
+            [double]$marks[0].Groups[1].Value | Should -BeGreaterThan $xs[1]
+            [double]$marks[0].Groups[1].Value | Should -BeLessThan $xs[2]
+            $svg | Should -Match 'aria-label="[^"]*Licence tier CA to Full before the last run'
+            foreach ($tiers in @(, @($null, $null, $null)), @(, @('ca', $null, 'full')), @(, @())) {
+                $plain = ConvertTo-PostureSparkline -Name 'Phishing' -Value 90, 92, 61 -Tier $tiers[0]
+                $plain | Should -Not -Match 'class="tier"'
+                $plain | Should -Not -Match 'Licence tier'
+            }
+            ConvertTo-PostureSparkline -Name 'Phishing' -Value 90, 92, 61 | Should -Not -Match 'class="tier"'
+        }
+    }
+
+    It 'gives each outcome the tier of each point of its trend' {
+        InModuleScope TenantKeep.Posture {
+            $cat = Import-PostureCheckCatalog
+            $res = @(@{ id = 'CA-002'; domain = 'ca'; status = 'pass'; severity = 'Critical'; title = 'MFA' })
+            $hist = @(
+                @{ label = '2026-09-01'; value = 40; tier = 'ca'; results = @{ 'CA-002' = @{ status = 'fail'; severity = 'Critical'; domain = 'ca' } } }
+                @{ label = '2026-09-15'; value = 40; tier = 'ca'; results = @{ 'ID-001' = @{ status = 'fail'; severity = 'High'; domain = 'identity' } } }
+                @{ label = '2026-10-01'; value = 40; results = @{ 'CA-002' = @{ status = 'pass'; severity = 'Critical'; domain = 'ca' } } }
+            )
+            $o = @(Get-PostureOutcomeResult -Catalog $cat -Result $res -History $hist -Tier 'full') | Where-Object id -EQ 'OC-001'
+            @($o.trend) | Should -Be @(0, 100, 100) -Because 'the run with nothing judged in the outcome has no point'
+            @($o.tiers) | Should -Be @('ca', $null, 'full') -Because 'each tier stays with its point'
+        }
+    }
+
+    It 'shows the marker and a caption on the report''s score history and outcomes, and leaves every value as it was' {
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+        try {
+            $slim = @{}; foreach ($x in @($script:Full.results)) { $slim[[string]$x.id] = @{ status = $(if ($x.domain -eq 'ca') { [string]$x.status } else { 'notEvaluated' }); severity = [string]$x.severity; domain = [string]$x.domain } }
+            $hist = @(
+                [ordered]@{ label = '2026-09-01'; value = 88; catalog = $null; tier = 'ca'; results = $slim }
+                [ordered]@{ label = '2026-10-01'; value = 89; catalog = $null; tier = 'ca'; results = $slim }
+            )
+            Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { $hist }.GetNewClosure()
+            $out = Join-Path $TestDrive 'history-marked'
+            $r = (New-PostureReport -Evidence $script:Made.Evidence -Client $script:Made.Client -Format Html -OutputPath $out -PassThru 6>$null 3>$null).Report
+            $html = [System.IO.File]::ReadAllText((Join-Path $out 'report.html'))
+            @($r.story.history.value)[0..1] | Should -Be @(88, 89) -Because 'no earlier point is recounted'
+            @($r.story.history.tier) | Should -Be @('ca', 'ca', 'full')
+            $card = [regex]::Match($html, '(?s)<h4>Score Over Time</h4>.*?</figure>').Value
+            ([regex]::Matches($card, 'class="mark tier"')).Count | Should -Be 1
+            (& $script:Text $card) | Should -Match 'The licence tier changed from CA to Full between 2026-10-01 and now\.'
+            $outcomes = [regex]::Match($html, '(?s)<h3>Outcomes</h3>.*').Value
+            $outcomes | Should -Match '<line class="tier"'
+            (& $script:Text $outcomes) | Should -Match 'A dotted upright line on a sparkline is where the licence tier changed'
+        }
+        finally { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+    }
+
+    It 'shows no marker or caption when the earlier runs recorded no tier' {
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+        try {
+            $slim = @{}; foreach ($x in @($script:Full.results)) { $slim[[string]$x.id] = @{ status = [string]$x.status; severity = [string]$x.severity; domain = [string]$x.domain } }
+            $hist = @([ordered]@{ label = '2026-09-01'; value = 60; catalog = $null; results = $slim }, [ordered]@{ label = '2026-10-01'; value = 61; catalog = $null; results = $slim })
+            Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { $hist }.GetNewClosure()
+            $out = Join-Path $TestDrive 'history-plain'
+            $null = New-PostureReport -Evidence $script:Made.Evidence -Client $script:Made.Client -Format Html -OutputPath $out -PassThru 6>$null 3>$null
+            $html = [System.IO.File]::ReadAllText((Join-Path $out 'report.html'))
+            $html | Should -Match '<h4>Score Over Time</h4>'
+            $html | Should -Not -Match 'class="mark tier"|<line class="tier"'
+            (& $script:Text $html) | Should -Not -Match 'licence tier changed from|where the licence tier changed'
+        }
+        finally { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+    }
+}
