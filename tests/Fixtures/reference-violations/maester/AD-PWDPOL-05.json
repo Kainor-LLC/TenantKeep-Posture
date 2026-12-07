@@ -1,0 +1,14 @@
+{
+  "item": "AD-PWDPOL-05",
+  "breaks": "The default domain password policy stores passwords with reversible encryption.",
+  "edits": [
+    {
+      "file": "evidence/ad-01-forest-domain.json",
+      "path": [
+        "PasswordPolicy",
+        "ReversibleEncryptionEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

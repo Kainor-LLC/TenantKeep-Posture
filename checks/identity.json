@@ -1457,6 +1457,7 @@
       },
       "references": {
         "maester": [
+          "EIDSCA.AP12",
           "MT.1068"
         ],
         "zeroTrust": [

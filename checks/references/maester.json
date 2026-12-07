@@ -1,9 +1,9 @@
 {
   "name": "maester",
   "title": "Maester tests",
-  "source": "https://github.com/maester365/maester/tree/2.3.0/tests",
-  "version": "2.3.0",
-  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. A test counts as covered when a check names it. Sixty-five so far (AD-DC-02, AD-DC-04, AD-DCOMP-06, AD-KRBTGT-03, AD-TRUST-04, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1006, MT.1007, MT.1008, MT.1009, MT.1010, MT.1014, MT.1016, MT.1017, MT.1020, MT.1021, MT.1027, MT.1030, MT.1035, MT.1041, MT.1044, MT.1050, MT.1051, MT.1052, MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074, MT.1078, MT.1083, MT.1084, MT.1085, MT.1087, MT.1089, MT.1090, MT.1094, MT.1095, MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107, MT.1109, MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, ORCA.104, ORCA.107, ORCA.110, ORCA.118.4, ORCA.124, ORCA.239, ORCA.242 and ORCA.243) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases. A covered test's check can show Covered by <vendor> when the profile names another product for the same job, and gives no answer or is not applicable where the profile or the licences say it does not apply; neither is a pass. The Control Plane roles ID-062 counts are the EntraOps classification Maester carries (Cloud-Architekt/AzurePrivilegedIAM, Copyright (c) 2024 Thomas Naunheim, MIT License). By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217). Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent. On a root management group whose hierarchy settings answer 404, Maester fails MT.1064 and AZ-054 gives no answer, since Microsoft does not say what that answer means (verify).",
+  "source": "https://github.com/maester365/maester/tree/3.0.0/tests",
+  "version": "3.0.0",
+  "notice": "Test ids and titles are from Maester, Copyright (c) 2024 Maester Team, MIT License. Listed here are the families the catalog has been compared with so far (families). Maester's CISA tests are the SCuBA policies, which have their own reference file, and its CIS tests are left out because CIS benchmark content is licensed. The ASD and DISA families that Maester 3.0 adds have not been compared yet. A test counts as covered when a check names it. Seventy-two so far (AD-DC-02, AD-DC-04, AD-KRBTGT-03, AD-PWDPOL-05, AD-TRUST-04, EIDSCA.AP04, EIDSCA.AP07, EIDSCA.AP12, EIDSCA.AS04, EIDSCA.AV01, MT.1002, MT.1006, MT.1007, MT.1008, MT.1009, MT.1010, MT.1014, MT.1016, MT.1017, MT.1020, MT.1021, MT.1025, MT.1027, MT.1030, MT.1031, MT.1035, MT.1037, MT.1041, MT.1044, MT.1050, MT.1051, MT.1052, MT.1061, MT.1063, MT.1064, MT.1067, MT.1070, MT.1074, MT.1081, MT.1083, MT.1084, MT.1085, MT.1086, MT.1087, MT.1089, MT.1090, MT.1091, MT.1094, MT.1095, MT.1100, MT.1101, MT.1102, MT.1103, MT.1105, MT.1107, MT.1109, MT.1110, MT.1112, MT.1147, MT.1183, MT.1185, MT.1189, MT.1192, MT.1193, ORCA.104, ORCA.107, ORCA.110, ORCA.118.4, ORCA.124, ORCA.239, ORCA.242 and ORCA.243) also have a violation fixture in tests/Fixtures/reference-violations/maester/, which breaks the test in made-up evidence and shows that every check naming it fails; the other covered tests get theirs over the next releases. A covered test's check can show Covered by <vendor> when the profile names another product for the same job, and gives no answer or is not applicable where the profile or the licences say it does not apply; neither is a pass. The Control Plane roles ID-062 counts are the EntraOps classification Maester carries (Cloud-Architekt/AzurePrivilegedIAM, Copyright (c) 2024 Thomas Naunheim, MIT License). By decision, four tests that Maester fails whether or not the tenant has the platform or the licence they are about are out of scope (MT.1176, MT.1179, MT.1180 and MT.1217). Other tests of the same shape count as covered, with the check not applicable, or giving no answer, where the platform or the licence is absent. On a root management group whose hierarchy settings answer 404, Maester fails MT.1064 and AZ-054 gives no answer, since Microsoft does not say what that answer means (verify).",
   "families": [
     "eidsca",
     "orca",
@@ -37,10 +37,12 @@
     "EIDSCA.AP05": "Default Authorization Settings - Sign-up for email based subscription",
     "EIDSCA.AP06": "Default Authorization Settings - User can join the tenant by email validation",
     "EIDSCA.AP07": "Default Authorization Settings - Guest user access",
-    "EIDSCA.AP08": "Default Authorization Settings - User consent policy assigned for applications",
+    "EIDSCA.AP08": "Default Authorization Settings - User consent assignments match the restricted or Microsoft recommended baseline",
     "EIDSCA.AP09": "Default Authorization Settings - Allow user consent on risk-based apps",
     "EIDSCA.AP10": "Default Authorization Settings - Default User Role Permissions - Allowed to create Apps",
+    "EIDSCA.AP12": "Default Authorization Settings - Default User Role Permissions - Allowed to create Tenants",
     "EIDSCA.AP14": "Default Authorization Settings - Default User Role Permissions - Allowed to read other users",
+    "EIDSCA.AP15": "Default Authorization Settings - Default User Role Permissions - Allowed to create agent identity blueprints",
     "EIDSCA.AS04": "Authentication Method - SMS - Use for sign-in",
     "EIDSCA.AT01": "Authentication Method - Temporary Access Pass - State",
     "EIDSCA.AT02": "Authentication Method - Temporary Access Pass - One-time",
@@ -52,6 +54,7 @@
     "EIDSCA.CR02": "Consent Framework - Admin Consent Request - Reviewers will receive email notifications for requests",
     "EIDSCA.CR03": "Consent Framework - Admin Consent Request - Reviewers will receive email notifications when admin consent requests are about to expire",
     "EIDSCA.CR04": "Consent Framework - Admin Consent Request - Consent request duration (days)",
+    "EIDSCA.CR05": "Consent Framework - Admin Consent Request - Admin consent reviewers have valid query scopes",
     "EIDSCA.PR01": "Default Settings - Password Rule Settings - Password Protection - Mode",
     "EIDSCA.PR02": "Default Settings - Password Rule Settings - Password Protection - Enable password protection on Windows Server Active Directory",
     "EIDSCA.PR03": "Default Settings - Password Rule Settings - Enforce custom list",
@@ -195,7 +198,7 @@
     "MT.1021": "Security Defaults are enabled",
     "MT.1022": "All users utilizing a P1 license should be licensed",
     "MT.1023": "All users utilizing a P2 license should be licensed",
-    "MT.1024": "Entra recommendations, one test for each",
+    "MT.1024": "Entra recommendations should be completed",
     "MT.1025": "No external user with permanent role assignment on Control Plane",
     "MT.1026": "No hybrid user with permanent role assignment on Control Plane",
     "MT.1027": "No Service Principal with Client Secret and permanent role assignment on Control Plane",
@@ -204,7 +207,7 @@
     "MT.1030": "Eligible role assignments on Control Plane are in use by administrators",
     "MT.1031": "Privileged role on Control Plane are managed by PIM only",
     "MT.1032": "Limited number of Global Admins are assigned",
-    "MT.1033": "User should be blocked from using legacy authentication",
+    "MT.1033": "Users should be blocked from using legacy authentication",
     "MT.1034": "Emergency access users should not be blocked",
     "MT.1035": "All security groups assigned to Conditional Access Policies should be protected by RMAU",
     "MT.1036": "All excluded objects should have a fallback include in another policy",
@@ -230,6 +233,7 @@
     "MT.1057": "App registrations should no longer use secrets",
     "MT.1058": "Exchange application access policies must be configured",
     "MT.1059": "Microsoft Defender for Identity health issues should be resolved",
+    "MT.1060": "Drift folders should match their baseline",
     "MT.1061": "Device registration MFA control conflicts with Conditional Access policies",
     "MT.1062": "Ensure Direct Send is set to be rejected",
     "MT.1063": "All App registration owners should have MFA registered",
@@ -246,8 +250,18 @@
     "MT.1074": "Ensure no more than 100 outbound mails per day are sent using the .onmicrosoft.com domain",
     "MT.1075": "Require explicit assignment of Third Party Entra Apps",
     "MT.1076": "MOERA SHOULD NOT be used for sent mail",
+    "MT.1077": "App registrations with privileged API permissions should not have owners",
+    "MT.1078": "App registrations with highly privileged directory roles should not have owners",
+    "MT.1079": "Privileged API permissions on service principals should not remain unused",
+    "MT.1080": "Credentials, tokens, or cookies from highly privileged users should not be exposed on vulnerable endpoints",
+    "MT.1081": "Hybrid users should not be assigned Entra ID role assignments",
     "MT.1083": "Ensure Delicensing Resiliency is enabled",
     "MT.1084": "Microsoft Entra seamless single sign-on should be disabled for all domains in EntraID Connect servers",
+    "MT.1085": "Pending approvals for Critical Asset Management should not be present",
+    "MT.1086": "Devices should not share both critical and non-critical user credentials",
+    "MT.1087": "Devices should not be publicly exposed with remotely exploitable, highly likely to be exploited, high or critical severity CVE's",
+    "MT.1088": "Devices with critical credentials should be protected by TPM",
+    "MT.1089": "Devices with critical credentials should be protected by Credential Guard",
     "MT.1090": "Global Administrator role should not be added as local administrator on the device during Microsoft Entra join",
     "MT.1091": "Registering user should not be added as local administrator on the device during Microsoft Entra join",
     "MT.1092": "Intune APNS certificate should be valid for more than 30 days",
@@ -268,6 +282,8 @@
     "MT.1108": "Access packages should not reference inactive or orphaned assignment policies",
     "MT.1109": "Access package approval workflows must have valid approvers",
     "MT.1110": "No catalog should contain resources without any associated access packages",
+    "MT.1111": "High privileged user should be linked to an identity",
+    "MT.1112": "Privileged user accounts should not remain enabled when the linked primary account is disabled",
     "MT.1113": "AI agents should not be shared with broad access control policies",
     "MT.1114": "AI agents should require user authentication",
     "MT.1115": "AI agents should not have risky HTTP configurations",
@@ -350,18 +366,38 @@
     "MT.1216": "Ensure macOS compliance policy requires a Defender machine risk score level",
     "MT.1217": "Ensure macOS LAPS is configured on Automated Device Enrollment profiles",
     "MT.1223": "Agent Identities should not have high-risk Microsoft Graph permissions (Preview)",
-    "MT.1077": "App registrations with privileged API permissions should not have owners",
-    "MT.1078": "App registrations with highly privileged directory roles should not have owners",
-    "MT.1079": "Privileged API permissions on service principals should not remain unused",
-    "MT.1080": "Credentials, tokens, or cookies from highly privileged users should not be exposed on vulnerable endpoints",
-    "MT.1081": "Hybrid users should not be assigned Entra ID role assignments",
-    "MT.1085": "Pending approvals for Critical Asset Management should not be present",
-    "MT.1086": "Devices should not share both critical and non-critical user credentials",
-    "MT.1087": "Devices should not be publicly exposed with remotely exploitable, highly likely to be exploited, high or critical severity CVE's",
-    "MT.1088": "Devices with critical credentials should be protected by TPM",
-    "MT.1089": "Devices with critical credentials should be protected by Credential Guard",
-    "MT.1111": "High privileged user should be linked to an identity",
-    "MT.1112": "Privileged user accounts should not remain enabled when the linked primary account is disabled",
+    "MT.1224": "Microsoft-managed Conditional Access policies should not be left in report-only mode",
+    "MT.1225": "Users should not be able to create Agent Identity Blueprints",
+    "MT.1226": "GitHub and GitLab federated identity credentials should use immutable subject identifiers",
+    "MT.1227": "Subscriptions should be blocked from leaving and entering the tenant",
+    "MT.1228": "Ensure iOS compliance policy blocks jailbroken devices",
+    "MT.1229": "Ensure iOS compliance policy requires a strong device passcode",
+    "MT.1230": "Ensure iOS compliance policy requires a minimum operating system version",
+    "MT.1231": "Ensure iOS compliance policy requires a Defender machine risk score level",
+    "MT.1232": "Ensure Android compliance policy blocks rooted devices",
+    "MT.1233": "Ensure Android compliance policy requires a strong device password",
+    "MT.1234": "Ensure Android compliance policy requires a recent security patch level",
+    "MT.1235": "Ensure Android compliance policy requires device threat protection",
+    "MT.1236": "Ensure Android compliance policy blocks USB debugging",
+    "MT.1237": "Ensure Android compliance policy blocks devices managed with device administrator",
+    "MT.1238": "Ensure iOS app protection policy requires a strong app PIN",
+    "MT.1239": "Ensure iOS app protection policy keeps organization data inside managed apps",
+    "MT.1240": "Ensure iOS app protection policy encrypts organization data",
+    "MT.1241": "Ensure iOS app protection policy requires a minimum OS and app version",
+    "MT.1242": "Ensure iOS app protection policy limits offline access to organization data",
+    "MT.1243": "Ensure iOS app protection policy acts on the device threat level",
+    "MT.1244": "Ensure Android app protection policy requires a strong app PIN",
+    "MT.1245": "Ensure Android app protection policy keeps organization data inside managed apps",
+    "MT.1246": "Ensure Android app protection policy encrypts organization data",
+    "MT.1247": "Ensure Android app protection policy requires a minimum OS and app version",
+    "MT.1248": "Ensure Android app protection policy limits offline access to organization data",
+    "MT.1249": "Ensure Android app protection policy acts on the device threat level",
+    "MT.1250": "Ensure Android app protection policy blocks screen capture of organization data",
+    "MT.1251": "Ensure Android app protection policy requires Play Integrity device attestation",
+    "MT.1252": "Apps scoped with Exchange RBAC for Applications should not hold the same or a broader permission tenant-wide in Microsoft Entra ID",
+    "MT.1259": "Baseline scope sign-ins should be subject to Conditional Access",
+    "MT.1260": "High-risk users should not be left unremediated in Entra ID Protection",
+    "MT.1265": "Fix dynamic groups whose rule processing failed",
     "AD-CFG-01": "Tombstone lifetime configuration should be retrievable",
     "AD-CFG-02": "dSHeuristics count should be retrievable",
     "AD-CFG-03": "SPN mappings should be retrievable",
@@ -383,7 +419,7 @@
     "AD-CFG-19": "Intermediate CA details should be retrievable",
     "AD-CFG-20": "CRL distribution points count should be retrievable",
     "AD-CFG-21": "NTAuth certificates count should be retrievable",
-    "AD-CFG-22": "KDS root keys count should be retrievable",
+    "AD-CFG-22": "KDS root key count should be acceptable",
     "AD-CFG-23": "SMTP site links count should be retrievable",
     "AD-CFG-24": "IP site links count should be retrievable",
     "AD-COMP-01": "Computer disabled count should be retrievable",
@@ -431,7 +467,7 @@
     "AD-DCOMP-03": "Non-DC computers with constrained delegation count should be investigated",
     "AD-DCOMP-04": "Computer operating system count should be investigated",
     "AD-DCOMP-05": "Computer operating system details should be investigated",
-    "AD-DCOMP-06": "No enabled computers should be stale for 180 days or more",
+    "AD-DCOMP-06": "No enabled computers should be stale beyond the configured threshold",
     "AD-DCOMP-07": "Computer DNS host name count should be investigated",
     "AD-DCOMP-08": "Computer DNS zone count should be investigated",
     "AD-DCOMP-09": "Computer DNS zone details should be investigated",
@@ -540,7 +576,7 @@
     "AD-GRP-08": "Domain local group count should be retrievable",
     "AD-GRP-09": "Global group count should be retrievable",
     "AD-GRP-10": "Universal group count should be retrievable",
-    "AD-KRBTGT-01": "KRBTGT password age should not exceed 180 days",
+    "AD-KRBTGT-01": "KRBTGT password age should not exceed the configured maximum",
     "AD-KRBTGT-02": "KRBTGT last logon should be investigated",
     "AD-KRBTGT-03": "KRBTGT should have standard UAC settings (disabled account)",
     "AD-MSA-01": "Managed service account count should be investigated",
@@ -553,8 +589,8 @@
     "AD-PWDPOL-01": "Password history count should be retrievable",
     "AD-PWDPOL-02": "Password maximum age should be retrievable",
     "AD-PWDPOL-03": "Password minimum length should be retrievable",
-    "AD-PWDPOL-04": "Password complexity requirement should be retrievable",
-    "AD-PWDPOL-05": "Password reversible encryption status should be retrievable",
+    "AD-PWDPOL-04": "Password complexity should be enabled",
+    "AD-PWDPOL-05": "Password reversible encryption should be disabled",
     "AD-PWDPOL-06": "Account lockout duration should be retrievable",
     "AD-PWDPOL-07": "Account lockout threshold should be retrievable",
     "AD-REPL-01": "No replication connections should be disabled",
@@ -652,11 +688,11 @@
     },
     "ORCA.226": {
       "reason": "planned",
-      "note": "Maester fails an accepted domain that no enabled Safe Links rule, custom (Get-SafeLinksRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
+      "note": "Maester fails an accepted domain that no enabled Safe Links rule, custom (Get-SafeLinksRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 3.0.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
     },
     "ORCA.227": {
       "reason": "planned",
-      "note": "Maester fails an accepted domain that no enabled Safe Attachments rule, custom (Get-SafeAttachmentRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 2.3.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
+      "note": "Maester fails an accepted domain that no enabled Safe Attachments rule, custom (Get-SafeAttachmentRule) or preset, names in RecipientDomainIs with no exception. The check planned for it also counts the built-in protection policy, which Maester ignores, and reads a preset rule with no domains as applying to everyone, as EM-002 does, where Maester counts it for no domain. A tenant covered either way passes that check and fails Maester. TenantKeep keeps the reading EM-002 has (decided 2026-11-29), so the test stays planned. The custom rules are not read yet, and the preset rules are saved without the policy each one applies. Maester 3.0.0 also fails any domain that two or more enabled rules name, whatever their policies, as that branch scores at the ORCAConfigLevel Informational, which the enum does not have, and the call throws; a check could hold the test only by failing those domains too."
     },
     "ORCA.230": {
       "reason": "outOfScope",
@@ -876,7 +912,7 @@
     },
     "AD-SCH-05": {
       "reason": "planned",
-      "note": "Maester fails a forest whose schema lacks ms-Mcs-AdmPwd, the attribute of the LAPS Microsoft has replaced (Get-MtADDomainState, 2.3.0). A forest on Windows LAPS alone, in Active Directory or in Entra ID, fails it and is what HY-020 asks for, so a check at this bar would fail a setup Microsoft recommends. Planned until the publisher decides. Whether the attribute is there is collected (ad-06-computers-summary.json)."
+      "note": "Maester fails a forest whose schema lacks ms-Mcs-AdmPwd, the attribute of the LAPS Microsoft has replaced (Get-MtADDomainState, 3.0.0). A forest on Windows LAPS alone, in Active Directory or in Entra ID, fails it and is what HY-020 asks for, so a check at this bar would fail a setup Microsoft recommends. Planned until the publisher decides. Whether the attribute is there is collected (ad-06-computers-summary.json)."
     },
     "MT.1045": {
       "reason": "planned",
@@ -896,7 +932,7 @@
     },
     "MT.1058": {
       "reason": "planned",
-      "note": "Maester fails a service principal granted a Microsoft Graph mail, mailbox settings, calendar or contacts application permission whose app has no Exchange application access policy (Get-ApplicationAccessPolicy). The check planned for it accepts either way of scoping such an app: an application access policy, or RBAC for Applications, which Microsoft now recommends in their place (verify). A tenant scoped only by RBAC for Applications passes that check and fails Maester, so the test stays planned. The grants are collected (10-graph-app-permissions.json, 10-service-principals.json); no collector reads Get-ApplicationAccessPolicy or the RBAC for Applications assignments yet."
+      "note": "Maester fails a service principal granted a Microsoft Graph mail, mailbox settings, calendar or contacts application permission whose app has no Exchange application access policy that restricts it (Get-ApplicationAccessPolicy, RestrictAccess; from 3.0 a DenyAccess policy no longer counts). The check planned for it accepts either way of scoping such an app: an application access policy, or RBAC for Applications, which Microsoft now recommends in their place (verify). A tenant scoped only by RBAC for Applications passes that check and fails Maester, so the test stays planned. The grants are collected (10-graph-app-permissions.json, 10-service-principals.json); no collector reads Get-ApplicationAccessPolicy or the RBAC for Applications assignments yet."
     },
     "MT.1071": {
       "reason": "outOfScope",
@@ -1116,7 +1152,7 @@
     },
     "AD-CFG-22": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
+      "note": "Maester's test never fails: from 3.0 it skips a domain with no KDS root key, marks two keys for investigation without failing, and passes one key or three or more. Two keys can break gMSA authentication, which is a reliability matter, not a setting that weakens the domain."
     },
     "AD-CFG-23": {
       "reason": "outOfScope",
@@ -1572,39 +1608,39 @@
     },
     "AD-GPOREP-01": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets PermissionsPresent on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object whose permissions list is empty. Nobody can then read or apply the object, which stops the policy from working and exposes nothing, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-02": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets PermissionsPresent on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object whose permissions list is empty. Nobody can then read or apply the object, which stops the policy from working and exposes nothing, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-03": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets HasAuthenticatedUsers on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object that gives Authenticated Users no access. Taking Authenticated Users off is how security filtering narrows a policy to a chosen group, with Domain Computers kept able to read it (MS16-072), so the test fails a documented setup. A missing allow entry grants nobody more access, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-04": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets HasAuthenticatedUsers on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object that gives Authenticated Users no access. Taking Authenticated Users off is how security filtering narrows a policy to a chosen group, with Domain Computers kept able to read it (MS16-072), so the test fails a documented setup. A missing allow entry grants nobody more access, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-05": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets HasEnterpriseDomainControllers on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object that gives Enterprise Domain Controllers no access. That can stop the policy from being read or applied. A missing allow entry grants nobody more access, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-06": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail every domain instead, as nothing in Maester 2.3.0 sets HasDomainComputers on a report, and every domain has the Default Domain Policy."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object that neither Authenticated Users nor Domain Computers can read, which computers then cannot read either (MS16-072), so the policy does not apply. A missing allow entry grants nobody more access, so the test judges Group Policy upkeep and not a security setting."
     },
     "AD-GPOREP-07": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail a domain with any Group Policy object whose permissions hold a deny entry, as Get-MtADGpoState does set HasDenyAce on each report."
+      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which in 3.0.0 is still an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes, and it is skipped on PowerShell outside Windows. Were the reports found, it would fail a domain with any Group Policy object whose permissions hold a deny entry, as Get-MtADGpoState does set HasDenyAce on each report."
     },
     "AD-GPOREP-08": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would fail a domain with any Group Policy object whose permissions hold a deny entry, as Get-MtADGpoState does set HasDenyAce on each report."
+      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which in 3.0.0 is still an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes, and it is skipped on PowerShell outside Windows. Were the reports found, it would fail a domain with any Group Policy object whose permissions hold a deny entry, as Get-MtADGpoState does set HasDenyAce on each report."
     },
     "AD-GPOREP-09": {
       "reason": "outOfScope",
-      "note": "Maester's test never fails: it looks for the Group Policy reports as a property of what Get-MtADGpoState returns, which is an ordered dictionary that holds them under the key GPOReports, so the test finds no reports, counts none and passes. Were the reports found, it would still pass, as nothing in Maester 2.3.0 sets HasInheritedPermissions on a report."
+      "note": "From Maester 3.0 the test fails a domain with a Group Policy object that has an inherited permission entry. Whether such an entry weakens anything depends on what it grants, which the test does not look at, so it judges no security setting."
     },
     "AD-GPOREP-10": {
       "reason": "outOfScope",
@@ -1756,11 +1792,7 @@
     },
     "AD-PWDPOL-04": {
       "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at. It has no pass or fail, so there is nothing for a check to judge."
-    },
-    "AD-PWDPOL-05": {
-      "reason": "outOfScope",
-      "note": "A figure Maester reads for a person to look at: its test passes whenever the figure can be read, so no check can fail with it. HY-025 judges the figure (14 characters at least, lockout on, no reversible encryption)."
+      "note": "Out of scope until the publisher decides which bar to hold a domain to. From Maester 3.0 the test fails a domain whose default password policy does not require complexity. HY-025 asks for 14 characters and lockout instead: NIST SP 800-63B says not to require a mix of character types (verify), while Microsoft's Windows security baseline keeps complexity on (verify). The setting is collected (ad-01-forest-domain.json, PasswordPolicy.ComplexityEnabled)."
     },
     "AD-PWDPOL-06": {
       "reason": "outOfScope",
@@ -2116,83 +2148,83 @@
     },
     "MT.1036": {
       "reason": "planned",
-      "note": "CA-034 asks for a policy that includes each excluded object, and leaves out the break-glass accounts, which Microsoft asks to be left out of every policy that blocks or restricts sign-in (Manage emergency access admin accounts, 2026-06-04), and the directory synchronization roles, because CA-033 asks for them to be excluded. Maester's Test-MtCaGap (2.3.0) means to leave out Directory Synchronization Accounts too, but compares the policy object, not the role, with that role's id, so the role counts: a tenant that excludes it, or a break-glass account, and includes it in no other policy passes CA-034 and fails the test. Covering it would contradict CA-012 and CA-033."
+      "note": "CA-034 asks for a policy that includes each excluded object, and leaves out the break-glass accounts, which Microsoft asks to be left out of every policy that blocks or restricts sign-in (Manage emergency access admin accounts, 2026-06-04), and the directory synchronization roles, because CA-033 asks for them to be excluded. Maester's Test-MtCaGap (3.0.0) means to leave out Directory Synchronization Accounts too, but compares the policy object, not the role, with that role's id, so the role counts: a tenant that excludes it, or a break-glass account, and includes it in no other policy passes CA-034 and fails the test. Covering it would contradict CA-012 and CA-033."
     },
     "MT.1150": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-005's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-005 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-005 and fails Maester."
     },
     "MT.1153": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-005's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-005 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-005 and fails Maester."
     },
     "MT.1158": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-005's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-005 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-005 and fails Maester."
     },
     "MT.1164": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-005's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-005 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-005 and fails Maester."
     },
     "MT.1171": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-005 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-005's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-005 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-005 and fails Maester. EP-005 also accepts Send all samples automatically, which Maester fails, and fails Never send, which Maester passes."
     },
     "MT.1165": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-007 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-007's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-007 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-007 and fails Maester."
     },
     "MT.1148": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-026's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-026 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-026 and fails Maester."
     },
     "MT.1151": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-026's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-026 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-026 and fails Maester."
     },
     "MT.1152": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-026's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-026 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-026 and fails Maester."
     },
     "MT.1154": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-026's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-026 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-026 and fails Maester."
     },
     "MT.1156": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-026 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-026's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-026 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-026 and fails Maester."
     },
     "MT.1149": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-027 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-027's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-027 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-027 and fails Maester."
     },
     "MT.1167": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-027 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-027's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-027 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-027 and fails Maester."
     },
     "MT.1161": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-028 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-028's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-028 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-028 and fails Maester."
     },
     "MT.1162": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-028 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-028's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-028 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-028 and fails Maester. EP-028 also accepts a timeout over 50 seconds, which Maester fails (verify whether Intune takes one)."
     },
     "MT.1160": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-029 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-029's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-029 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-029 and fails Maester."
     },
     "MT.1163": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-029 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-029's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-029 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-029 and fails Maester."
     },
     "MT.1166": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-030 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-030's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-030 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-030 and fails Maester."
     },
     "MT.1168": {
       "reason": "planned",
-      "note": "Maester's AllPolicies reading fails when any assigned Windows \"Microsoft Defender Antivirus\" policy does not set this, or sets it to another value. EP-031 fails on one that sets it to another value and lets one that leaves it out stand (decided 2026-11-30), so a tenant with a policy that leaves it out passes that check and fails Maester."
+      "note": "From Maester 3.0 the test's default reading (EffectivePolicy) is EP-031's: at least one policy sets the value it asks for and none sets another, and a policy that leaves the setting out is not counted. Maester counts only Windows policies made from the Microsoft Defender Antivirus template and assigned to a group, all devices or all users. EP-031 counts every Windows settings catalog policy with any assignment, so a value set only in another kind of policy, or in one assigned only to an excluded group, passes EP-031 and fails Maester. EP-031 also passes 0, which keeps quarantined files until someone removes them, and Maester fails it."
     },
     "MT.1097": {
       "reason": "planned",
@@ -2225,6 +2257,158 @@
     "MT.1029": {
       "reason": "planned",
       "note": "Maester reads PIM's alert on stale accounts in privileged roles and leaves out the emergency accounts it works out itself, from the Conditional Access policies that leave an account out. ID-084 reads the same alert and leaves out a break-glass account, by the profile or its name, that signed in within 90 days, so a tenant whose alert names such an account that Maester does not take for an emergency account passes ID-084 and fails this test. The alert is collected (04-pim-alert-stale.json)."
+    },
+    "MT.1214": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no macOS compliance policy that requires System Integrity Protection and is assigned to an included group. EP-016 asks for that with Gatekeeper and the firewall, but counts a compliance policy whose only assignment excludes a group, which reaches nobody and which Maester stopped counting in 3.0, so a tenant with only such a policy passes EP-016 and fails the test. The collector keeps the settings of every policy with any assignment (09-intune-compliance-policy-settings.json)."
+    },
+    "MT.1215": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no macOS compliance or settings catalog policy, assigned to an included group, that limits apps to the App Store, or the App Store and identified developers. EP-016 asks for Gatekeeper on in a settings catalog policy, but counts a policy whose only assignment excludes a group, which reaches nobody and which Maester stopped counting in 3.0, so a tenant with only such a policy passes EP-016 and fails the test. The collector keeps the settings of every policy with any assignment (09-intune-policy-settings.json)."
+    },
+    "EIDSCA.AP15": {
+      "reason": "planned",
+      "note": "Maester fails a tenant where default users may create agent identity blueprints (defaultUserRolePermissions.allowedToCreateAgentIdentityBlueprints is not false), and skips one that does not return the setting. A user who creates a blueprint owns it and can manage its credentials and create agents from it with no Entra role. A candidate for a check: no collector reads the setting yet, as Graph returns it only on beta (verify), and the authorization policy is read on v1.0 (02-authorization-policy.json)."
+    },
+    "EIDSCA.CR05": {
+      "reason": "planned",
+      "note": "With the admin consent workflow on, Maester fails a policy with no reviewers, or with a reviewer entry that is not a Microsoft Graph query in the form the workflow uses. ID-009 counts the reviewer entries and does not check each one's form, so a tenant whose only reviewer entry is malformed passes ID-009 and fails the test. The reviewer entries are collected (02-admin-consent-request-policy.json)."
+    },
+    "MT.1060": {
+      "reason": "outOfScope",
+      "note": "Compares JSON files a Maester user keeps in a drift folder with a baseline file beside them, four tests for each folder. It reads no tenant setting, so there is nothing for a check to judge."
+    },
+    "MT.1224": {
+      "reason": "outOfScope",
+      "note": "Maester fails a tenant with any Microsoft-managed Conditional Access policy still in report-only. Microsoft creates these policies in report-only and turns them on itself after a review period unless an administrator chooses On or Off first, so report-only is a stage that ends in enforcement, not a gap. CA-011 judges the outcome that weakens the tenant, a Microsoft-managed policy turned off."
+    },
+    "MT.1225": {
+      "reason": "planned",
+      "note": "The setting of EIDSCA.AP15, defaultUserRolePermissions.allowedToCreateAgentIdentityBlueprints, failed when it is not false. A candidate for a check: no collector reads the setting yet, as Graph returns it only on beta (verify), and the authorization policy is read on v1.0 (02-authorization-policy.json)."
+    },
+    "MT.1226": {
+      "reason": "planned",
+      "note": "Maester fails an application whose federated identity credential for GitHub Actions or GitLab matches on a subject that can be renamed (a repository or project path) instead of the numeric ids that cannot, so a repository renamed or recreated under the old name gets the application's access. A candidate for a check: no collector reads applications' federated identity credentials with their subjects; the agent identity collector reads only whether an agent blueprint has any."
+    },
+    "MT.1227": {
+      "reason": "planned",
+      "note": "Maester fails a tenant whose Azure subscription policy lets subscriptions leave the tenant or be brought into it (blockSubscriptionsLeavingTenant, blockSubscriptionsIntoTenant). It passes a tenant that has never saved the policy, reading Microsoft's default as blocking both, where the Azure portal shows Allow everyone as the default (verify). A candidate for a check: no collector reads the subscription policy (Microsoft.Subscription/policies/default) yet."
+    },
+    "MT.1228": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS compliance policy that blocks jailbroken devices and is assigned to an included group. EP-018 asks for that with app protection, but counts a compliance policy whose only assignment excludes a group, which reaches nobody and which Maester stopped counting in 3.0, so a tenant with only such a policy passes EP-018 and fails the test. The collector keeps the settings of every policy with any assignment (09-intune-compliance-policy-settings.json)."
+    },
+    "MT.1229": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a passcode, blocks simple ones, asks for 6 characters or more and locks the device after 15 minutes at most. No check judges it yet: a candidate. The settings of each assigned compliance policy are collected (09-intune-compliance-policy-settings.json), with a policy whose only assignment excludes a group counted as assigned, which Maester does not count."
+    },
+    "MT.1230": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that sets a minimum operating system version; with no version configured in Maester, any value counts. No check judges it yet: a candidate. The settings of each assigned compliance policy are collected (09-intune-compliance-policy-settings.json), with a policy whose only assignment excludes a group counted as assigned, which Maester does not count."
+    },
+    "MT.1231": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a Defender machine risk score of Clear, Low or Medium. DEV-015 asks for Clear or Low on each platform that has an assigned compliance policy and leaves iOS out where there is none, so a tenant without one passes it and fails the test. DEV-015 also counts a policy whose only assignment excludes a group."
+    },
+    "MT.1232": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy blocks rooted devices only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Maester also fails a tenant with no Android compliance policy of any type, which is a tenant that has not made one for Android at all; DEV-027 judges that, for each platform in the fleet. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1233": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy requires a device password of 6 characters or more with a screen lock after 15 minutes at most only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Maester also fails a tenant with no Android compliance policy of any type, which is a tenant that has not made one for Android at all; DEV-027 judges that, for each platform in the fleet. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1234": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy requires a security patch level no more than a year old only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Maester also fails a tenant with no Android compliance policy of any type, which is a tenant that has not made one for Android at all; DEV-027 judges that, for each platform in the fleet. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1235": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy requires device threat protection only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Maester also fails a tenant with no Android compliance policy of any type, which is a tenant that has not made one for Android at all; DEV-027 judges that, for each platform in the fleet. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1236": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy blocks USB debugging only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Maester also fails a tenant with no Android compliance policy of any type, which is a tenant that has not made one for Android at all; DEV-027 judges that, for each platform in the fleet. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1237": {
+      "reason": "outOfScope",
+      "note": "Maester reads whether an assigned compliance policy blocks devices managed with device administrator only from Android device administrator compliance policies, and reports a tenant on Android Enterprise alone as not applicable. Microsoft ended device administrator management for devices with Google Mobile Services on 31 December 2024 (verify), so the test judges a policy type a current tenant should not rely on. Android Enterprise is judged by EP-046 (rooted devices) and by DEV-031 and DEV-032 (an assigned compliance policy for each way of enrolling)."
+    },
+    "MT.1238": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that requires a PIN, blocks simple PINs, asks for 6 digits or more and allows 5 tries or fewer. No check judges it yet: a candidate. The collector does not read minimumPinLength, maximumPinRetries or simplePinBlocked."
+    },
+    "MT.1239": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that sends organization data only to managed apps or nowhere, limits the clipboard to managed apps, and blocks Save As and backups. No check judges it yet: a candidate. The collector does not read allowedOutboundDataTransferDestinations, allowedOutboundClipboardSharingLevel, saveAsBlocked or dataBackupBlocked."
+    },
+    "MT.1240": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that encrypts app data when the device is locked or after a restart. No check judges it yet: a candidate. The collector does not read appDataEncryptionType."
+    },
+    "MT.1241": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that sets both a minimum operating system version and a minimum app version. No check judges it yet: a candidate. The collector does not read minimumRequiredOsVersion or minimumRequiredAppVersion."
+    },
+    "MT.1242": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that checks access again after 12 hours offline at most and wipes after 90 days offline at most. No check judges it yet: a candidate. The collector does not read periodOfflineBeforeAccessCheck or periodOfflineBeforeWipeIsEnforced (EP-040 judges the online check, periodOnlineBeforeAccessCheck)."
+    },
+    "MT.1243": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no iOS app protection policy, assigned to a group, that blocks or wipes when the device threat level is above Medium or lower. No check judges it yet: a candidate. The collector does not read maximumAllowedDeviceThreatLevel or mobileThreatDefenseRemediationAction."
+    },
+    "MT.1244": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that requires a PIN, blocks simple PINs, asks for 6 digits or more and allows 5 tries or fewer. No check judges it yet: a candidate. The collector does not read minimumPinLength, maximumPinRetries or simplePinBlocked."
+    },
+    "MT.1245": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that sends organization data only to managed apps or nowhere, limits the clipboard to managed apps, and blocks Save As and backups. No check judges it yet: a candidate. The collector does not read allowedOutboundDataTransferDestinations, allowedOutboundClipboardSharingLevel, saveAsBlocked or dataBackupBlocked."
+    },
+    "MT.1246": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that encrypts app data, and does not stop when the device itself is encrypted. No check judges it yet: a candidate. The collector does not read encryptAppData or disableAppEncryptionIfDeviceEncryptionIsEnabled."
+    },
+    "MT.1247": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that sets both a minimum operating system version and a minimum app version. No check judges it yet: a candidate. The collector does not read minimumRequiredOsVersion or minimumRequiredAppVersion."
+    },
+    "MT.1248": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that checks access again after 12 hours offline at most and wipes after 90 days offline at most. No check judges it yet: a candidate. The collector does not read periodOfflineBeforeAccessCheck or periodOfflineBeforeWipeIsEnforced (EP-040 judges the online check, periodOnlineBeforeAccessCheck)."
+    },
+    "MT.1249": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that blocks or wipes when the device threat level is above Medium or lower. No check judges it yet: a candidate. The collector does not read maximumAllowedDeviceThreatLevel or mobileThreatDefenseRemediationAction."
+    },
+    "MT.1250": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that blocks screen capture. No check judges it yet: a candidate. The collector does not read screenCaptureBlocked."
+    },
+    "MT.1251": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with no Android app protection policy, assigned to a group, that asks Play Integrity for basic integrity or certified devices and blocks or wipes on a failure. EP-051 asks more of a policy (certified devices, and a block or wipe on a jailbroken or rooted device), but judges Android only where the profile names it, and Maester fails a tenant with no Android policy at all, so a tenant whose profile names iOS alone passes EP-051 and fails the test. The setting is collected (09-intune-app-protection-device-conditions.json)."
+    },
+    "MT.1252": {
+      "reason": "planned",
+      "note": "Maester fails an app scoped to some mailboxes by Exchange RBAC for Applications that also holds the same or a broader Microsoft Graph permission for every mailbox, granted in Entra ID, which makes the scope pointless. A candidate for a check: no collector reads the RBAC for Applications assignments yet; the Graph application permissions are collected (10-graph-app-permissions.json)."
+    },
+    "MT.1259": {
+      "reason": "planned",
+      "note": "Maester fails a tenant where an enabled Conditional Access policy for all resources excludes Windows Azure Active Directory (00000002-0000-0000-c000-000000000000), or where baseline scopes enforcement is turned off, as sign-ins that ask only for basic profile scopes then bypass every all-resources policy with a resource exclusion. A candidate for a check: the policies are collected (policies.json), and the baseline scopes setting (identity/conditionalAccess/settings, Graph beta) is not read."
+    },
+    "MT.1260": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with any user at high risk whose risk is still open or confirmed compromised, however recent. ID-015 fails the same users once the risk was last updated more than seven days before the run (thresholds.riskyUserMaxAgeDays), so a user at high risk since yesterday passes it and fails the test. Covering it means failing a risk raised just before the run, which is the publisher's decision. The risky users are collected (11-risky-users.json)."
+    },
+    "MT.1265": {
+      "reason": "planned",
+      "note": "Maester fails a tenant with a dynamic group whose rule processing failed: its membership stops following its rule, so a group that grants access, or that a Conditional Access policy includes or leaves out, can hold the wrong people. A candidate for a check: no collector reads each group's processing status (membershipRuleProcessingStatus, Graph beta)."
+    },
+    "AD-DCOMP-06": {
+      "reason": "outOfScope",
+      "note": "Maester's test never fails: from 3.0 a domain with enabled computers unused for 180 days or more is marked for investigation, with no result, and one without passes. HY-042 judges the figure (no enabled computer account unused for 180 days)."
     }
   }
 }

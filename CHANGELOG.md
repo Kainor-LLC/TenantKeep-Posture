@@ -9,6 +9,17 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- The Maester reference moves from 2.3.0 to 3.0.0: 653 tests in the same five families, the 36 new ones included,
+  and 218 covered. EIDSCA.AP12 counts as covered by ID-030, and AD-PWDPOL-05, which now fails reversible
+  encryption, by HY-025, each with a violation fixture. MT.1214 and MT.1215 are planned rather than covered, since
+  Maester no longer counts a macOS policy assigned only to an excluded group and EP-016 does. AD-DCOMP-06 is out of
+  scope, as 3.0.0 marks stale computers for investigation and never fails; HY-042 still judges them. The other new tests are
+  planned, most as candidates for a check (agent blueprint creation, GitHub and GitLab federated credentials, the
+  subscription policy, mobile compliance and app protection settings, baseline scopes, failed dynamic groups), or out
+  of scope (Android device administrator policies, drift files, the report-only stage of Microsoft-managed policies).
+  The reasons for the Defender Antivirus, Group Policy permission, KDS root key, password complexity and Android
+  device administrator tests say what 3.0.0 does. `build.ps1 -Task MaesterData` finds a family one folder down (3.0 keeps xspm under maester) and
+  reads every test from its MaesterTest attribute, so the hand list of four tests is gone. (2026-12-06)
 - Run Health names the TenantKeep app only for a run that signed in through it: a failure now records the
   registration `Connect-PostureSession` used, and a run that used another one, without `Start-PostureRun` to record
   it as the organisation's own, is told to add the permission to "the app this run signed in with" and gets no link

@@ -320,10 +320,10 @@ Describe 'Each source checked, failed or skipped, and the issue' {
     }
 
     It 'reports a reference with a newer release than its pin, and fails when GitHub does not answer' {
-        (Get-TkpUpkeepStandIn).Releases = @{ 'maester365/maester' = '3.0.0' }
+        (Get-TkpUpkeepStandIn).Releases = @{ 'maester365/maester' = '3.1.0' }
         $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
         $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
-        @($status.findings) | Should -Be @("Maester tests 3.0.0 is out (2026-11-30); checks/references/maester.json pins $($script:ReferencePins['maester365/maester']). Run build.ps1 -Task MaesterData with that release, then the tests, and work through what they name.")
+        @($status.findings) | Should -Be @("Maester tests 3.1.0 is out (2026-11-30); checks/references/maester.json pins $($script:ReferencePins['maester365/maester']). Run build.ps1 -Task MaesterData with that release, then the tests, and work through what they name.")
 
         (Get-TkpUpkeepStandIn).Releases = @{}
         (Get-TkpUpkeepStandIn).Fail = @('References')

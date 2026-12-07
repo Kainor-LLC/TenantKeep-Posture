@@ -895,6 +895,11 @@
         "cmmc": "IA.L2-3.5.7",
         "cisa-scuba": ""
       },
+      "references": {
+        "maester": [
+          "AD-PWDPOL-05"
+        ]
+      },
       "attack": [
         "T1110.001",
         "T1110.003",
@@ -1731,11 +1736,6 @@
         "iso27001": "A.5.18",
         "cmmc": "AC.L2-3.1.1",
         "cisa-scuba": ""
-      },
-      "references": {
-        "maester": [
-          "AD-DCOMP-06"
-        ]
       },
       "attack": [
         "T1078.002"

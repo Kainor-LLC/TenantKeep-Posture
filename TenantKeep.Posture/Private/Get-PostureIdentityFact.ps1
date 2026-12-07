@@ -1109,8 +1109,8 @@ function Get-PostureIdentityFact {
         # No entry left is no user consent at all; a policy that does not carry the list has no answer. Low impact only
         # when every entry is Microsoft's low-impact policy: people may consent to whatever any one of them allows. So
         # Microsoft's managed setting (microsoft-user-default-recommended) and the low policy beside another both fail, as
-        # in Zero Trust 21776 and Maester's EIDSCA.AP08. Case is ignored, where AP08 looks for a capital M in the prefix:
-        # Microsoft's page writes both, and an entry in lower case fails there and passes here (verify what Graph sends).
+        # in Zero Trust 21776. Maester's EIDSCA.AP08 asks less from 3.0.0: it passes the recommended policy, fails the
+        # legacy one and skips any other, so every tenant it fails fails here too. Case is ignored, as AP08 does.
         $facts.userConsentMode = if (-not (Test-PostureRowValue $authz 'defaultUserRolePermissions.permissionGrantPoliciesAssigned')) { $null } elseif ($userGrants.Count -eq 0) { 'none' } elseif (@($userGrants | Where-Object { [string]$_ -ne 'ManagePermissionGrantsForSelf.microsoft-user-default-low' }).Count -eq 0) { 'low' } else { 'all' }
         $facts.userConsentPolicies = ($grants -join ', ')
         # ID-008: thresholds.userConsentAllowed 'lowImpact' (the default) passes consent to verified publishers for

@@ -1,0 +1,14 @@
+{
+  "item": "EIDSCA.AP12",
+  "breaks": "Default users may create tenants.",
+  "edits": [
+    {
+      "file": "evidence/02-authorization-policy.json",
+      "path": [
+        "defaultUserRolePermissions",
+        "allowedToCreateTenants"
+      ],
+      "set": true
+    }
+  ]
+}

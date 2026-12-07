@@ -2,8 +2,9 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
 # Maester tests on hybrid identity, Exchange, Azure and Intune (MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04,
-# AD-DCOMP-06, AD-KRBTGT-03, MT.1041, MT.1064, MT.1100) and CISA's MS.SECURITYSUITE.2.3: what each check fails, and
-# where it gives no answer. Every value is made up.
+# AD-KRBTGT-03, MT.1041, MT.1064, MT.1100) and CISA's MS.SECURITYSUITE.2.3: what each check fails, and where it gives
+# no answer. HY-042 is here too: it judged Maester's AD-DCOMP-06 until Maester 3.0.0 stopped failing that test (it
+# marks stale computers for investigation), and the check still fails them. Every value is made up.
 
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
@@ -103,7 +104,7 @@ Describe 'Hybrid identity and Active Directory' {
         (& $script:Hy @{ 'ad-02-dc-smb' = @((& $script:Dc 'DC01' $false $null $true)) })['HY-041'].status | Should -Be 'notEvaluated'
     }
 
-    It 'HY-042 fails an enabled computer with no sign-in for 180 days or ever, counted from the day the domain was read (AD-DCOMP-06)' {
+    It 'HY-042 fails an enabled computer with no sign-in for 180 days or ever, counted from the day the domain was read' {
         $pc = { param([string] $Name, $Last) @{ Name = $Name; OperatingSystem = 'Windows 11 Enterprise'; IsServer = $false; IsDomainController = $false; LastLogon = $Last; Stale = $false } }
         (& $script:Hy @{ 'ad-06-computers' = @((& $pc 'A' '2026-11-19T08:00:00Z'), (& $pc 'B' '2026-06-01T08:00:00Z')) })['HY-042'].status | Should -Be 'pass' -Because 'both signed in within the 180 days before 2026-11-20'
         $old = & $script:Hy @{ 'ad-06-computers' = @((& $pc 'A' '2026-11-19T08:00:00Z'), (& $pc 'B' '2026-05-20T08:00:00Z')) }

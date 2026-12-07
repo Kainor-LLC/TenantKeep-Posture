@@ -228,9 +228,10 @@ function Get-PostureEndpointFact {
         # Defender Antivirus (EP-005, EP-026 to EP-031) and network protection (EP-007). Ids confirmed 2026-10-14.
         # Every assigned Windows policy that sets one of these is judged: at least one has to set it to a value the check
         # accepts, and none may set it to another, because the devices that policy reaches do not get the protection
-        # (decided 2026-11-30). A policy that leaves the setting out turns nothing off and is not counted; Maester's
-        # tests count it, so they stay planned. A setting left at its default everywhere is not enforced, and a local
-        # administrator can change it.
+        # (decided 2026-11-30). A policy that leaves the setting out turns nothing off and is not counted. Maester 3.0.0
+        # reads its tests the same way by default (EffectivePolicy), but counts only assigned policies made from the
+        # Defender Antivirus template, so they stay planned. A setting left at its default everywhere is not enforced,
+        # and a local administrator can change it.
         $avOff = [System.Collections.Generic.List[object]]::new()
         $everyAv = {
             param([string] $Ids, [string] $IdPattern, [scriptblock] $Accept, [string] $Label)
