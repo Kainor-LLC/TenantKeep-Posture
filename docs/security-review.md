@@ -162,7 +162,7 @@ run on a test tenant, with counts only.)
 Configuration and object metadata: policy settings, user principal names and display names, group and device names,
 site addresses, role assignments, licence counts, and sign-in tallies (counts by day, country and result). Not mail or
 file content, not passwords or secrets. For BitLocker the collector reads which devices have a recovery key escrowed,
-never the keys themselves (`BitLockerKey.ReadBasic.All`). The banned password list is kept as a count only.
+never the keys themselves (`BitlockerKey.ReadBasic.All`). The banned password list is kept as a count only.
 
 The evidence and the report are files in the folder the administrator chose, and every folder the module creates for
 them is readable by its owner only. You decide how long they are kept; delete the folder to remove them.

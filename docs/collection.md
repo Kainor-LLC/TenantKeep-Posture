@@ -157,7 +157,7 @@ snapshot.
 | `09-intune-feature-update-profiles` (+csv) | windowsFeatureUpdateProfiles (beta) | |
 
 Scopes: DeviceManagementManagedDevices.Read.All, DeviceManagementConfiguration.Read.All,
-DeviceManagementServiceConfig.Read.All, DeviceManagementApps.Read.All, BitLockerKey.ReadBasic.All.
+DeviceManagementServiceConfig.Read.All, DeviceManagementApps.Read.All, BitlockerKey.ReadBasic.All.
 
 The managed device list (`09-intune-managed-devices`) carries `IntuneWorkloads` for co-managed Windows devices: the
 co-management workloads Intune holds (compliance policies, device configuration, Windows Update policies, endpoint

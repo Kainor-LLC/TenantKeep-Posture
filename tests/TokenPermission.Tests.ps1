@@ -16,7 +16,7 @@ AfterAll { Remove-Module TenantKeep.Posture -Force -ErrorAction SilentlyContinue
 
 Describe 'Read-only by name' {
     It 'passes <Scope>' -ForEach @(
-        @{ Scope = 'User.Read' }, @{ Scope = 'Directory.Read.All' }, @{ Scope = 'BitLockerKey.ReadBasic.All' }, @{ Scope = 'RoleManagement.Read.Directory' }
+        @{ Scope = 'User.Read' }, @{ Scope = 'Directory.Read.All' }, @{ Scope = 'BitlockerKey.ReadBasic.All' }, @{ Scope = 'RoleManagement.Read.Directory' }
         @{ Scope = 'DeviceManagementConfiguration.Read.All' }, @{ Scope = 'PrivilegedEligibilitySchedule.Read.AzureADGroup' }, @{ Scope = 'BackupRestore-Configuration.Read.All' }
         @{ Scope = 'Tenant.Read.All' }, @{ Scope = 'Read' }, @{ Scope = 'ManagedTenants.Read.All' }, @{ Scope = 'DeviceManagementRBAC.Read.All' }
         @{ Scope = 'WindowsUpdates.Read.All' }, @{ Scope = 'Domain-InternalFederation.Read.All' }, @{ Scope = 'DeletedItems.Read.All' }

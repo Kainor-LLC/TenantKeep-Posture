@@ -29,7 +29,7 @@
         "DeviceManagementConfiguration.Read.All",
         "DeviceManagementServiceConfig.Read.All",
         "DeviceManagementApps.Read.All",
-        "BitLockerKey.ReadBasic.All",
+        "BitlockerKey.ReadBasic.All",
         "AttackSimulation.Read.All",
         "AccessReview.Read.All",
         "EntitlementManagement.Read.All",
@@ -151,7 +151,7 @@
   "sharedWith": [
     {
       "product": "TenantKeep On-Call",
-      "notes": "The phone, tablet and Mac app. It asks for these by name as each of its features is first used, and a customer approves them from its own link. Two of them reveal a secret to an administrator who already holds the role for it: DeviceLocalCredential.Read.All (a Windows LAPS password) and BitLockerKey.Read.All (a recovery key).",
+      "notes": "The phone, tablet and Mac app. It asks for these by name as each of its features is first used, and a customer approves them from its own link. Two of them reveal a secret to an administrator who already holds the role for it: DeviceLocalCredential.Read.All (a Windows LAPS password) and BitlockerKey.Read.All (a recovery key).",
       "redirectUris": [
         "msauth.com.kainor.lapslock://auth",
         "msauth.com.kainor.tenantkeep.menubar://auth",
@@ -171,8 +171,8 @@
             "Device.Read.All",
             "DeviceLocalCredential.ReadBasic.All",
             "DeviceLocalCredential.Read.All",
-            "BitLockerKey.ReadBasic.All",
-            "BitLockerKey.Read.All",
+            "BitlockerKey.ReadBasic.All",
+            "BitlockerKey.Read.All",
             "User.ReadBasic.All",
             "User.Read.All",
             "AuditLog.Read.All",

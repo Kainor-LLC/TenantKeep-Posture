@@ -289,7 +289,7 @@ Describe 'TenantKeep.Posture/app.json' {
             @($scopes | Where-Object { $_ -notmatch '^(openid|profile|offline_access|https://graph\.microsoft\.com/[A-Za-z.-]+)$' }).Count | Should -Be 0 -Because 'the first link names Microsoft Graph reads and nothing else'
             @($scopes | Where-Object { $_ -match 'user_impersonation' }).Count | Should -Be 0 -Because 'Azure and Teams are approved on the second app'
             $scopes | Should -Not -Contain 'https://graph.microsoft.com/DeviceLocalCredential.Read.All' -Because 'a customer who wants a report is not asked to approve a LAPS password read'
-            $scopes | Should -Not -Contain 'https://graph.microsoft.com/BitLockerKey.Read.All'
+            $scopes | Should -Not -Contain 'https://graph.microsoft.com/BitlockerKey.Read.All'
             @($scopes | Where-Object { $_ -match '\.default$' }).Count | Should -Be 0 -Because '.default would ask for everything registered on the shared app'
             $link | Should -Match 'redirect_uri=https%3A%2F%2Ftenantkeep\.app%2Fconsent%2F&state=posture$'
             Get-PostureConsentLink | Should -Match 'microsoftonline\.com/organizations/v2\.0/adminconsent'
@@ -367,6 +367,50 @@ Describe 'TenantKeep.Posture/app-services.json' {
             $empty = Get-PostureAppManifest -Name services; $empty['clientId'] = ''
             { Get-PostureConsentLink -Manifest $empty } | Should -Throw '*app-services.json carries no client id yet*' -Because 'a link with no app in it would look real and approve nothing'
         }
+    }
+}
+
+Describe 'Graph permission names' {
+    It 'spells every Graph permission the manifests, requirements.json, the collection and the grant script name exactly as Microsoft''s permissions reference does' {
+        # Comparisons of permission names in the module are made without regard to case, but a consumer of app.json
+        # (TenantKeep On-Call), an upkeep diff or an admin reading the consent screen beside Microsoft's page may not
+        # be. So every name the repository writes is held to the reference's spelling, letter for letter, wherever
+        # the vendored excerpt lists it (decided 2026-12-05, after app.json wrote BitLockerKey where Microsoft writes
+        # BitlockerKey). A name the excerpt does not list is not judged here; the upkeep task checks it is still there.
+        $root = Join-Path $PSScriptRoot '..'
+        $reference = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' 'upkeep' 'permissions-reference.md')
+        $listed = @{}
+        foreach ($m in [regex]::Matches($reference, '(?m)^### (\S+)\s*$')) { $listed[$m.Groups[1].Value.ToLowerInvariant()] = $m.Groups[1].Value }
+        $listed['bitlockerkey.readbasic.all'] | Should -BeExactly 'BitlockerKey.ReadBasic.All' -Because 'the excerpt is Microsoft''s page as published'
+
+        $graphAppId = '00000003-0000-0000-c000-000000000000'
+        $named = [System.Collections.Generic.List[object]]::new()
+        $add = { param([string] $File, $Names) foreach ($n in @($Names)) { if ($n) { $named.Add([pscustomobject]@{ File = $File; Name = [string]$n }) } } }
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'TenantKeep.Posture') -Filter 'app*.json') {
+            $manifest = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json -AsHashtable -Depth 10
+            $entries = @($manifest['resources']) + @($(if ($manifest.ContainsKey('sharedWith')) { $manifest['sharedWith'] | ForEach-Object { $_['resources'] } })) + @($(if ($manifest.ContainsKey('retired')) { $manifest['retired'] }))
+            foreach ($entry in $entries | Where-Object { $_ -and [string]$_['appId'] -eq $graphAppId }) { & $add $file.Name $entry['scopes'] }
+        }
+        $requirements = Get-Content -Raw -LiteralPath (Join-Path $root 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10
+        foreach ($entry in @($requirements['collectors'].get_Values()) + @($requirements['steps'])) {
+            foreach ($k in 'scopes', 'applicationScopes') { if ($entry.Contains($k)) { & $add 'requirements.json' $entry[$k] } }
+        }
+        # The scopes Invoke-PostureCollection warns about, the same lines the test of app.json above reads.
+        $collection = Get-Content -Raw -LiteralPath (Join-Path $root 'TenantKeep.Posture' 'Public' 'Invoke-PostureCollection.ps1')
+        & $add 'Invoke-PostureCollection.ps1' @([regex]::Matches($collection, "^\s+'([A-Za-z.-]+\.Read[A-Za-z.]*)'\s+= '", 'Multiline') | ForEach-Object { $_.Groups[1].Value })
+        $grantPath = Join-Path $root 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($grantPath, [ref]$null, [ref]$null)
+        foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$roles', '$postureGraphRoles' }, $true)) {
+            & $add 'Grant-ManagedIdentityGraphRole.ps1' @($a.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+        }
+
+        $judged = @($named | Where-Object { $listed.ContainsKey($_.Name.ToLowerInvariant()) })
+        $judged.Count | Should -BeGreaterThan 100 -Because 'every source above names dozens of permissions the excerpt lists'
+        foreach ($file in 'app.json', 'requirements.json', 'Invoke-PostureCollection.ps1', 'Grant-ManagedIdentityGraphRole.ps1') {
+            @($judged | Where-Object File -eq $file).Count | Should -BeGreaterThan 0 -Because "$file names permissions the reference lists"
+        }
+        $drift = @($judged | Where-Object { $_.Name -cne $listed[$_.Name.ToLowerInvariant()] } | ForEach-Object { "$($_.File): $($_.Name), Microsoft writes $($listed[$_.Name.ToLowerInvariant()])" } | Sort-Object -Unique)
+        $drift | Should -BeNullOrEmpty
     }
 }
 

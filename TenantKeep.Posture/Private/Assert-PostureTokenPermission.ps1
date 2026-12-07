@@ -20,7 +20,7 @@ function Test-PostureReadOnlyScope {
     <#
     .SYNOPSIS
         Whether a delegated permission is read-only by its name: Read, or a name with a Read or ReadBasic segment
-        (User.Read, Directory.Read.All, BitLockerKey.ReadBasic.All), and none of the words Microsoft uses for a
+        (User.Read, Directory.Read.All, BitlockerKey.ReadBasic.All), and none of the words Microsoft uses for a
         permission that changes something in any of its segments.
     .DESCRIPTION
         The one definition of "read-only by name" in the repository: tests/ClientAppSetup.Tests.ps1 holds the

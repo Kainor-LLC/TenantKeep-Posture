@@ -63,11 +63,13 @@ Describe 'Why a step failed' {
         }
     }
 
-    It 'compares permission names without regard to case, since Microsoft''s reference and the manifest spell one differently' {
+    It 'compares permission names without regard to case, since a token or an older manifest can spell one differently' {
         # Microsoft's permissions reference (the excerpt vendored for the upkeep test) spells BitlockerKey.ReadBasic.All
-        # with a small l; app.json asks for BitLockerKey.ReadBasic.All. requirements.json keeps the reference's
-        # spelling, so every comparison of a scope it names with the manifest or a token is made without regard to
-        # case, as PowerShell's -in, -contains and -notin are. (verify) which form a live token's scp claim carries.
+        # with a small l. requirements.json and app.json keep the reference's spelling (app.json wrote BitLockerKey
+        # until 2026-12-05; tests/ClientAppSetup.Tests.ps1 now holds every name to the reference). A token, or an
+        # app.json from an older release, can still carry the other case, so every comparison of a scope with the
+        # manifest or a token is made without regard to case, as PowerShell's -in, -contains and -notin are.
+        # (verify) which form a live token's scp claim carries.
         $reference = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'Fixtures' 'upkeep' 'permissions-reference.md')
         $listed = @([regex]::Matches($reference, '(?m)^### (\S+)\s*$') | ForEach-Object { $_.Groups[1].Value })
         $requirements = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'requirements.json') | ConvertFrom-Json -AsHashtable -Depth 10

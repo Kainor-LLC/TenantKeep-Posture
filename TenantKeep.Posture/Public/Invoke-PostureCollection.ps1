@@ -158,7 +158,7 @@ function Invoke-PostureCollection {
         'DeviceManagementConfiguration.Read.All'  = 'Intune compliance and configuration policies, enrollment restrictions, cleanup rule'
         'DeviceManagementServiceConfig.Read.All'  = 'Apple push certificate, MDE connector'
         'DeviceManagementApps.Read.All'           = 'Intune apps, Apple VPP tokens'
-        'BitLockerKey.ReadBasic.All'              = 'BitLocker recovery key presence'
+        'BitlockerKey.ReadBasic.All'              = 'BitLocker recovery key presence'
         'AttackSimulation.Read.All'               = 'Attack simulation campaigns (skipped quietly when missing)'
         'AccessReview.Read.All'                   = 'Access review definitions'
         'EntitlementManagement.Read.All'          = 'Access packages, catalogs, connected organizations'

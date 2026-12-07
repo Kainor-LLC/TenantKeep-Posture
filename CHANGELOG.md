@@ -21,6 +21,12 @@ landed on main.
   Graph. Nor is a token obtained elsewhere and passed with `Connect-MgGraph -AccessToken`, with or without a
   `Connect-PostureSession` sign-in open: the session does not say whether it is a person's or an application's, so
   check its permissions before a run, or sign in with `Connect-PostureSession`. Decided 2026-12-05. (2026-12-05)
+- The BitLocker permissions are spelled as Microsoft's permissions reference writes them, `BitlockerKey.ReadBasic.All`
+  and `BitlockerKey.Read.All`, in `app.json` and so on the consent link, in the managed identity's grant script, the
+  collection's warning and the docs, which wrote `BitLockerKey`. Entra matches permission names without regard to
+  case (verify), so a tenant that approved the app keeps its approval and has nothing to grant again or remove. A
+  test now holds every Graph permission the manifests, `requirements.json`, the collection and the grant script name
+  to the reference's spelling. Decided 2026-12-05. (2026-12-05)
 - When the tenant's licences are not known, a check that needs a licence is not evaluated instead of being judged
   on its facts. The licences are not known when the profile names none and `01-subscribed-skus.json` was not
   collected, was read in part, or does not say every subscription's state and service plans. Until now every check

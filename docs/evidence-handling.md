@@ -26,7 +26,7 @@ unless `-Client` names another.
 ### No passwords, secrets or tokens
 
 The evidence is configuration and object metadata. It holds no mail or file content and no passwords. BitLocker is
-read as which devices have a recovery key escrowed, never the key (`BitLockerKey.ReadBasic.All`). The banned password
+read as which devices have a recovery key escrowed, never the key (`BitlockerKey.ReadBasic.All`). The banned password
 list is kept as a count. The sign-in read's checkpoint holds keyed hashes, not account names.
 
 The module writes no access token, refresh token or secret to disk. Its own sign-in keeps its tokens in memory for the

@@ -9,7 +9,7 @@ function Invoke-PostureIntuneCollection {
     .DESCRIPTION
         One step per file; a denied endpoint is a line in errors.txt. Scopes: DeviceManagementManagedDevices.Read.All,
         DeviceManagementConfiguration.Read.All, DeviceManagementServiceConfig.Read.All, DeviceManagementApps.Read.All,
-        BitLockerKey.ReadBasic.All. Several endpoints are beta; each call pins its version. Items marked (verify) in
+        BitlockerKey.ReadBasic.All. Several endpoints are beta; each call pins its version. Items marked (verify) in
         the code are endpoints confirmed only against documentation until the first real run.
     .PARAMETER TenantId
         The tenant the collection signed in to. The MDM authority is read from that tenant's organization object;
@@ -569,7 +569,7 @@ function Invoke-PostureIntuneCollection {
     } | Out-Null
 
     Invoke-PostureStep -Label 'BitLocker recovery keys' -Folder $Folder -Script {
-        # Key presence per device only; the key material is never read. (verify) scope: BitLockerKey.ReadBasic.All
+        # Key presence per device only; the key material is never read. (verify) scope: BitlockerKey.ReadBasic.All
         # Counted per device as the pages arrive: a device has two or three keys, and only how many is kept. (The
         # counter is not called $total: the page reader has a variable of that name, and a block it calls sees its.)
         $byDevice = @{}; $keysSeen = @{ n = 0 }
