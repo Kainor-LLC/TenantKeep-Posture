@@ -1,6 +1,6 @@
 {
   "version": "2026.11.0",
-  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes on the TenantKeep app, and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3). A step's noBroaderPermission says why no broader permission makes its read: only for those steps does Run Health say Microsoft refuses the read without the missing permission whatever the role, and every other step is told the permission is one the read can need. A step's applicationScopes are what an application reads it with, when that differs from a person's scopes. A step's personOnly says why an application cannot make the read whatever it is granted: Run Health then names no role or permission for an application's own sign-in.",
+  "about": "What each collection step needs, least privilege first: the Entra or service role that grants the read, the delegated Graph scopes the app the run signs in with carries (the TenantKeep app, or an organisation's own registration made from app.json), and the licence when the API answers only for licensed tenants. Errors name these so a failed run says what to grant. A role list is any-of. Entries marked verify are not yet confirmed by the least-privilege live run (plan Phase 3). A step's noBroaderPermission says why no broader permission makes its read: only for those steps does Run Health say Microsoft refuses the read without the missing permission whatever the role, and every other step is told the permission is one the read can need. A step's applicationScopes are what an application reads it with, when that differs from a person's scopes. A step's personOnly says why an application cannot make the read whatever it is granted: Run Health then names no role or permission for an application's own sign-in.",
   "collectors": {
     "Entra": {
       "service": "Microsoft Graph",
@@ -617,7 +617,7 @@
         "SecurityAlert.Read.All"
       ],
       "licence": "Microsoft Defender for Identity",
-      "note": "Open alerts and those of the last 30 days, counted, for EP-052 and EP-053. Asked only where the subscriptions hold Defender for Identity. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
+      "note": "Open alerts and those of the last 30 days, counted, for EP-052 and EP-053. Asked only where the subscriptions hold Defender for Identity. The permission was added to app.json on 2026-11-29: a tenant that approved the app the run signs in with before then approves it again, after adding the permission to the registration if the run uses one of its own."
     },
     {
       "collector": "Defender",
@@ -629,7 +629,7 @@
       "scopes": [
         "SecurityAlert.Read.All"
       ],
-      "note": "Open alerts of every Defender service, counted, for EP-037 and EP-038. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
+      "note": "Open alerts of every Defender service, counted, for EP-037 and EP-038. The permission was added to app.json on 2026-11-29: a tenant that approved the app the run signs in with before then approves it again, after adding the permission to the registration if the run uses one of its own."
     },
     {
       "collector": "Defender",
@@ -932,7 +932,7 @@
       "scopes": [
         "SharePointTenantSettings.Read.All"
       ],
-      "note": "Graph's read of the SharePoint tenant settings, beside the PnP one, to see whether Global Reader is enough (verify on the Phase 3 run). Needs the tenant to consent to the TenantKeep app again after the scope was added on 2026-11-20."
+      "note": "Graph's read of the SharePoint tenant settings, beside the PnP one, to see whether Global Reader is enough (verify on the Phase 3 run). The scope was added to app.json on 2026-11-20: a tenant that approved the app the run signs in with before then approves it again, after adding the permission to the registration if the run uses one of its own."
     },
     {
       "collector": "Entra",
@@ -1126,7 +1126,7 @@
         "SecurityIdentitiesSensors.Read.All"
       ],
       "licence": "Microsoft Defender for Identity",
-      "note": "Read on a tenant that syncs from a domain, for HY-036. The permission is on the TenantKeep app since 2026-11-29: a tenant that approved the app earlier approves it again."
+      "note": "Read on a tenant that syncs from a domain, for HY-036. The permission was added to app.json on 2026-11-29: a tenant that approved the app the run signs in with before then approves it again, after adding the permission to the registration if the run uses one of its own."
     },
     {
       "collector": "Entra",

@@ -292,7 +292,7 @@ Describe 'Why a step failed' {
         It 'names the sign-in a run used when its permission list could not be read: <Case>' -ForEach @(
             # A managed identity with no Graph role yet lists nothing, and so can a Connect-MgGraph session. The kind is
             # known from the session all the same, and the advice is for that sign-in, never the TenantKeep app's.
-            @{ Case = 'a managed identity listing nothing'; AuthType = 'ManagedIdentity'; NoContext = $false; SignIn = 'application'; Expect = '^Give the identity the run signs in as one of: Global Reader, .* The identity the run signs in as needs the application permission BitlockerKey\.ReadBasic\.All too: grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run tries this step again\. It also needs Intune\.$' }
+            @{ Case = 'a managed identity listing nothing'; AuthType = 'ManagedIdentity'; NoContext = $false; SignIn = 'application'; Expect = '^Give the identity the run signs in as one of: Global Reader, .* The identity the run signs in as needs the application permission BitlockerKey\.ReadBasic\.All too: grant it \(a managed identity: deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture; an app registration of your own: add it to the registration with admin consent\), and the next run tries this step again\. It also needs Intune\.$' }
             @{ Case = 'a Connect-MgGraph session listing nothing'; AuthType = 'Delegated'; NoContext = $false; SignIn = 'graph'; Expect = '^Give the account that runs the assessment one of: Global Reader, .* The Graph session needs the delegated permission BitlockerKey\.ReadBasic\.All too: connect again with it in -Scopes, then collect this step again\. It also needs Intune\.$' }
             @{ Case = 'no Graph session at all'; AuthType = ''; NoContext = $true; SignIn = $null; Expect = '^Give the account that runs the assessment one of: Global Reader, .* The sign-in needs the delegated permission BitlockerKey\.ReadBasic\.All too\. It also needs Intune\.$' }
         ) {
@@ -316,7 +316,7 @@ Describe 'Why a step failed' {
         }
 
         It 'words the fix for <Kind>' -ForEach @(
-            @{ Kind = 'application'; Expect = '^The identity the run signs in as has not been granted the permission AttackSimulation\.Read\.All, and Microsoft refuses this read without it, whatever role the identity holds\. Grant it \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\), and the next run reads this step\.$' }
+            @{ Kind = 'application'; Expect = '^The identity the run signs in as has not been granted the permission AttackSimulation\.Read\.All, and Microsoft refuses this read without it, whatever role the identity holds\. Grant it \(a managed identity: deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture; an app registration of your own: add it to the registration with admin consent\), and the next run reads this step\.$' }
             @{ Kind = 'graph'; Expect = '^The Graph session does not carry the permission AttackSimulation\.Read\.All, which this read can need\. Connect again with it in -Scopes, then collect this step again\. If the step is refused again after that, give the account one of: Security Reader\.$' }
             @{ Kind = 'app'; Expect = 'and Microsoft refuses this read without it, whatever role the account holds\. A Global Administrator approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun -Path \{run} -Collector Exchange collects this step\.$' }
         ) {
@@ -333,8 +333,8 @@ Describe 'Why a step failed' {
             @{ Case = 'the organisation''s own registration'; SignIn = 'app'; Own = '99999999-8888-7777-6666-555555555555'; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. Your own registration 99999999-8888-7777-6666-555555555555 needs the delegated permission BitlockerKey.ReadBasic.All too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center.' }
             @{ Case = 'a Graph session'; SignIn = 'graph'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The Graph session needs the delegated permission BitlockerKey.ReadBasic.All too: connect again with it in -Scopes, then collect this step again.' }
             @{ Case = 'a Graph session, two permissions'; SignIn = 'graph'; Own = ''; Scopes = @('Policy.Read.All', 'Directory.Read.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The Graph session needs the delegated permissions Policy.Read.All, Directory.Read.All too: connect again with them in -Scopes, then collect this step again.' }
-            @{ Case = 'a managed identity'; SignIn = 'application'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permission BitlockerKey.ReadBasic.All too: grant it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again.' }
-            @{ Case = 'a managed identity, two permissions'; SignIn = 'application'; Own = ''; Scopes = @('Policy.Read.All', 'Directory.Read.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permissions Policy.Read.All, Directory.Read.All too: grant them (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again.' }
+            @{ Case = 'a managed identity'; SignIn = 'application'; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permission BitlockerKey.ReadBasic.All too: grant it (a managed identity: deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture; an app registration of your own: add it to the registration with admin consent), and the next run tries this step again.' }
+            @{ Case = 'a managed identity, two permissions'; SignIn = 'application'; Own = ''; Scopes = @('Policy.Read.All', 'Directory.Read.All'); Expect = 'Give the identity the run signs in as one of: Global Reader. The identity the run signs in as needs the application permissions Policy.Read.All, Directory.Read.All too: grant them (a managed identity: deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture; an app registration of your own: add them to the registration with admin consent), and the next run tries this step again.' }
             @{ Case = 'a sign-in not recorded'; SignIn = ''; Own = ''; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. The sign-in needs the delegated permission BitlockerKey.ReadBasic.All too.' }
             @{ Case = 'a sign-in not recorded, own registration'; SignIn = ''; Own = '99999999-8888-7777-6666-555555555555'; Scopes = @('BitlockerKey.ReadBasic.All'); Expect = 'Give the account that runs the assessment one of: Global Reader. Your own registration 99999999-8888-7777-6666-555555555555 needs the delegated permission BitlockerKey.ReadBasic.All too, with admin consent: run deploy/setup/New-PostureOwnApp.ps1 again, or grant it in the Microsoft Entra admin center.' }
         ) {
@@ -358,7 +358,7 @@ Describe 'Why a step failed' {
             @($f['scopesReadWrite']) | Should -Be @('AttackSimulation.ReadWrite.All')
             $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
             $advice | Should -Not -Match 'whatever role'
-            $advice | Should -Be 'The identity the run signs in as has not been granted the permission AttackSimulation.Read.All, which this read can need. Grant it (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), and the next run tries this step again. If the step is refused again after that, give the identity one of: Security Reader, Attack Simulation Administrator.'
+            $advice | Should -Be 'The identity the run signs in as has not been granted the permission AttackSimulation.Read.All, which this read can need. Grant it (a managed identity: deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture; an app registration of your own: add it to the registration with admin consent), and the next run tries this step again. If the step is refused again after that, give the identity one of: Security Reader, Attack Simulation Administrator.'
             # The same sign-in without the ReadWrite form records an empty list, and the sentence is certain.
             $plain = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All'); AuthType = 'AppOnly' }
             $g = & $script:Fail (Join-Path $script:Root 'readwrite-none') 'Response status code does not indicate success: Forbidden (Forbidden).' $plain $null 'Exchange' 'Attack simulations'
@@ -408,6 +408,49 @@ Describe 'Why a step failed' {
             $html | Should -Match 'approves the app again, from the link the run prints when collecting starts, then Resume-PostureRun -Path &#39;[^&]+&#39;( -Collector \w+)? collects this step\. If the step is refused again after that, give the account one of: [^<]+\. <a href="https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/v2\.0/adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All[^"]*" target="_blank" rel="noopener">Approve the app again</a>'
             $html | Should -Not -Match 'Give the account that runs the assessment one of: Global Reader, Security Reader, Cloud Device Administrator'
             Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'A Global Administrator approves the TenantKeep app again here: https://login\.microsoftonline\.com/11111111-2222-3333-4444-555555555555/'
+            InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
+        }
+
+        It 'names the app a run signed in with, and never the TenantKeep app, when Connect-PostureSession used another registration' {
+            # Connect-PostureSession -ClientId with the organisation's own registration, then a collection made without
+            # Start-PostureRun: no sign-in record tells the report it was the organisation's own, so the failure carries
+            # the client id itself.
+            $own = '99999999-8888-7777-6666-555555555555'
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All', 'Policy.Read.All'); AuthType = 'UserProvidedAccessToken' }
+            $f = & $script:Fail (Join-Path $script:Root 'other-app') $script:Refused $context @{ account = 'admin@contoso.example'; tokens = @{}; clientId = $own }
+            $f['signIn'] | Should -Be 'app'
+            $f['signInClientId'] | Should -Be $own
+            $advice = InModuleScope TenantKeep.Posture -Parameters @{ f = $f } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $advice | Should -Match "^The app this run signed in with \($own\) does not include the permission BitlockerKey\.ReadBasic\.All, which this read can need\. Add it to that app with admin consent in the Microsoft Entra admin center, then "
+            $advice | Should -Not -Match 'TenantKeep'
+            # The sentence for a failure that recorded no missing permission says the same.
+            $plain = $f.Clone(); $null = $plain.Remove('scopesMissing')
+            $short = InModuleScope TenantKeep.Posture -Parameters @{ f = $plain } { param($f) Get-PostureFailureAdvice -Failure $f }
+            $short | Should -Match "The app this run signed in with \($own\) needs the delegated permission BitlockerKey\.ReadBasic\.All too, with admin consent: grant it in the Microsoft Entra admin center\."
+            $short | Should -Not -Match 'TenantKeep'
+            # A run that did record its own registration is told about that registration, as before.
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $f; Own = $own } { param($f, $Own) Get-PostureFailureAdvice -Failure $f -OwnClientId $Own } | Should -Match "^Your own registration $own does not include"
+            # The shipped app's client id still gets the shipped app's sentence.
+            $shipped = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'app.json') | ConvertFrom-Json).clientId
+            $g = & $script:Fail (Join-Path $script:Root 'shipped-app') $script:Refused $context @{ account = 'admin@contoso.example'; tokens = @{}; clientId = $shipped }
+            $g['signInClientId'] | Should -Be $shipped
+            InModuleScope TenantKeep.Posture -Parameters @{ f = $g } { param($f) Get-PostureFailureAdvice -Failure $f } | Should -Match "^The tenant's approval of the TenantKeep app does not include"
+        }
+
+        It 'puts no address to approve the TenantKeep app in the report of a run that signed in with another registration' {
+            InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+            . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
+            $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'other-app-run')
+            @{ tenantId = '11111111-2222-3333-4444-555555555555' } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $ev 'metadata.json')
+            $context = [pscustomobject]@{ TenantId = '11111111-2222-3333-4444-555555555555'; Scopes = @('Directory.Read.All'); AuthType = 'UserProvidedAccessToken' }
+            $null = & $script:Fail $ev $script:Refused $context @{ account = 'admin@contoso.example'; tokens = @{}; clientId = '99999999-8888-7777-6666-555555555555' }
+            $r = New-PostureReport -Evidence $ev -PassThru
+            $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+            $html | Should -Match '<span class="status fail">Needs a permission</span>'
+            $html | Should -Match 'The app this run signed in with \(99999999-8888-7777-6666-555555555555\) does not include the permission BitlockerKey\.ReadBasic\.All'
+            $html | Should -Not -Match 'adminconsent\?[^"]*BitLockerKey\.ReadBasic\.All'
+            $html | Should -Not -Match 'Approve the app again'
+            Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Not -Match 'approves the TenantKeep app again'
             InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null }
         }
     }

@@ -109,7 +109,11 @@ function Get-PostureCompletion {
                 id = 'failed-steps'; title = "$($failed.Count) step$(if ($failed.Count -ne 1) { 's' }) that could not be read"; checks = $null
                 who = $(if ($missing.Count -gt 0) { 'A Global Administrator, for the permissions; then the admin who ran the assessment' } else { 'The admin who ran the assessment, once Run Health''s advice is followed' })
                 where = 'Run Health in this report says what each step needs'
-                get = $(if ($missing.Count -eq 0) { $resume } elseif ($appOnly) { "Grant the identity $($missing -join ', ') (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), then start the job again" } else { "Consent again so the sign-in carries $($missing -join ', '), then: $resume" })
+                # The grant script is for the scheduled run's managed identity; an app registration of the
+                # organisation's own signing in as itself (AppOnly, EnvironmentVariable) is given the permission on its
+                # registration. An application's run is collected again by its own job: the resume command signs a
+                # person in (Start-PostureRun, Connect-PostureSession), never as the application.
+                get = $(if ($missing.Count -eq 0 -and $appOnly) { 'Start the job again once Run Health''s advice is followed' } elseif ($missing.Count -eq 0) { $resume } elseif ($appOnly -and [string]$Collection['authType'] -eq 'ManagedIdentity') { "Grant the identity $($missing -join ', ') (deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludePosture), then start the job again" } elseif ($appOnly) { "Add $($missing -join ', ') to the app registration the run signs in as, with admin consent, then start the job again" } else { "Consent again so the sign-in carries $($missing -join ', '), then: $resume" })
                 bring = 'Nothing to bring back: it collects into the run and rebuilds the report.'
                 note = $(if ($missing.Count -gt 0) { "The sign-in does not carry: $($missing -join ', ')." } else { '' }); order = 1000
             })

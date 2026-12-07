@@ -498,4 +498,36 @@ Describe 'The launchd sample' {
             $cycleParameters | Should -Contain $name -Because "the sample passes -$name to ca-snapshot-cycle.ps1"
         }
     }
+
+    It 'checks for SMTP_SERVER before it starts PowerShell, when email is asked for' {
+        $check = $script:LaunchdScript.IndexOf('if [[ -n "$EMAIL_TO" && -n "$EMAIL_FROM" && -z "$SMTP_SERVER" ]]; then')
+        $check | Should -BeGreaterThan 0 -Because 'the job stops at the start without a relay, not at send time'
+        $check | Should -BeLessThan $script:LaunchdScript.IndexOf('pwsh -NoProfile') -Because 'the check comes before the snapshot runs'
+    }
+
+    It 'stops at the start with a line naming SMTP_SERVER when EMAIL_TO and EMAIL_FROM are set and SMTP_SERVER is not' -Skip:(-not (Get-Command -Name zsh -CommandType Application -ErrorAction SilentlyContinue)) {
+        # A zsh function named pwsh is found before any pwsh on PATH, so nothing here signs in or runs the cycle: it
+        # only says whether the script got as far as starting PowerShell.
+        $script = Join-Path $script:LaunchdFolder 'run-ca-snapshot.sh'
+        $run = {
+            param([hashtable] $Env)
+            $saved = @{}
+            foreach ($k in 'EMAIL_TO', 'EMAIL_FROM', 'SMTP_SERVER', 'TEAMS_WEBHOOK') { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $(if ($Env.ContainsKey($k)) { $Env[$k] } else { $null })) }
+            try {
+                $out = & zsh -c 'pwsh() { echo "pwsh started"; }; source "$1"' zsh $script 2>&1 | Out-String | ConvertTo-PlainText
+                @{ Exit = $LASTEXITCODE; Out = $out }
+            }
+            finally { foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) } }
+        }
+        $missing = & $run @{ EMAIL_TO = 'secops@contoso.example'; EMAIL_FROM = 'tenantkeep@contoso.example' }
+        $missing.Exit | Should -Be 2
+        $missing.Out | Should -Match 'SMTP_SERVER is required for email'
+        $missing.Out | Should -Not -Match 'pwsh started'
+        $relay = & $run @{ EMAIL_TO = 'secops@contoso.example'; EMAIL_FROM = 'tenantkeep@contoso.example'; SMTP_SERVER = 'smtp.contoso.example' }
+        $relay.Exit | Should -Be 0
+        $relay.Out | Should -Match 'pwsh started'
+        $none = & $run @{}
+        $none.Exit | Should -Be 0 -Because 'a job with no email needs no relay'
+        $none.Out | Should -Match 'pwsh started'
+    }
 }

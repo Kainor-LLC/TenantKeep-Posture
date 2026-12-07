@@ -131,7 +131,53 @@ Describe 'The parser' {
     Invoke-PostureGraphRequest -Uri $thing.url -ApiVersion 'v1.0'
 '@
         @($r.Problems).Count | Should -Be 1
-        $r.Problems[0] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow $thing.url *upkeep/graph-inventory-rules.json*'
+        $r.Problems[0] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow $thing.url on line 3 *upkeep/graph-inventory-rules.json*'
+    }
+
+    It 'stops on a version a function''s caller can change, where its parameter has a default and no ValidateSet' {
+        $r = Invoke-MadeUpInventory -Code @'
+    function Read-Version { param([string] $Version = 'v1.0') Invoke-PostureGraphRequest -Uri 'users' -ApiVersion $Version }
+    Read-Version -Version 'beta'
+'@
+        @($r.Problems).Count | Should -Be 1
+        $r.Problems[0] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow $Version on line 2 (*default and no ValidateSet*'
+        @($r.Document.reads).Count | Should -Be 0 -Because 'the default is not the only version the call can use'
+    }
+
+    It 'stops on a closure parameter a splat can carry, and still reads the calls that write it out' {
+        $r = Invoke-MadeUpInventory -Code @'
+    $get = { param([string] $Uri, [string] $Api = 'v1.0') @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion $Api) }
+    $extra = @{ Api = 'beta' }
+    $users = & $get 'users' @extra
+    $groups = & $get 'groups' 'beta'
+'@
+        @($r.Problems).Count | Should -Be 1
+        $r.Problems[0] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow $Api on line 2 (*splat*'
+        @(Get-Read $r 'v1.0' 'users').Count | Should -Be 0 -Because 'the splat may give the call another version'
+        @(Get-Read $r 'beta' 'groups').Count | Should -Be 1
+    }
+
+    It 'stops on an entry point called through a variable, Get-Command or the function drive, naming each line' {
+        $r = Invoke-MadeUpInventory -Code @'
+    $cmd = 'Invoke-PostureGraphRequest'
+    & $cmd -Uri 'users' -ApiVersion 'v1.0'
+    & (Get-Command Invoke-PostureGraphStream) -Uri 'groups' -ApiVersion 'v1.0'
+    & ${function:Invoke-PostureGraphBatch} -Url 'devices' -ApiVersion 'v1.0'
+'@
+        @($r.Problems).Count | Should -Be 3
+        $r.Problems[0] | Should -BeLike "Read-MadeUp.ps1: the parser cannot follow 'Invoke-PostureGraphRequest' on line 2 (an entry point named outside a call*"
+        $r.Problems[1] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow Invoke-PostureGraphStream on line 4 (*'
+        $r.Problems[2] | Should -BeLike 'Read-MadeUp.ps1: the parser cannot follow ${function:Invoke-PostureGraphBatch} on line 5 (*'
+    }
+
+    It 'does not count an entry point named in an attribute, which calls nothing' {
+        $r = Invoke-MadeUpInventory -Code @'
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', 'Invoke-PostureGraphRequest')]
+    param()
+    Invoke-PostureGraphRequest -Uri 'users' -ApiVersion 'v1.0'
+'@
+        $r.Problems | Should -BeNullOrEmpty
+        @(Get-Read $r 'v1.0' 'users').Count | Should -Be 1
     }
 
     It 'stops on a call that pins no version, and on one passed by splatting' {

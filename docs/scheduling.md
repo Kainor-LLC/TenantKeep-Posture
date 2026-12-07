@@ -22,7 +22,8 @@ module refuses a delegated Graph session that carries `Mail.Send`, and a `Connec
 permission the tenant granted the app, so consenting `Mail.Send` there would stop every later collection too. The
 launchd sample signs in with read permissions only and sends email through SMTP (`EMAIL_TO`, `EMAIL_FROM`,
 `SMTP_SERVER`, and `SMTP_SECRET` naming a credential in a SecretManagement vault, or empty for a relay that needs no
-sign-in).
+sign-in). With `EMAIL_TO` and `EMAIL_FROM` set and `SMTP_SERVER` empty, the job stops at the start and says
+`SMTP_SERVER` is required, before it signs in or takes a snapshot.
 
 The message carries the summary counts and the risk table in the body and `ca-changes.html` as an attachment.
 By default it is sent only when a risk-relevant change exists; `-EmailAlways` turns it into a daily digest. A run

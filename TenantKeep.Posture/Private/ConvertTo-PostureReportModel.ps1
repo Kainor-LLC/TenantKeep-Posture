@@ -556,7 +556,8 @@ function ConvertTo-PostureReportModel {
     # not for a role. Where a person signed in through the TenantKeep app, the row carries the address at which a
     # Global Administrator approves the app again: the same one the run printed when collecting started.
     $lacksPermission = { param($f) [string]$f['cause'] -eq 'permission' -and $f.Contains('scopesMissing') -and @($f['scopesMissing'] | Where-Object { $_ }).Count -gt 0 }
-    $approveAt = { param($f) (& $lacksPermission $f) -and [string]$f['signIn'] -eq 'app' }
+    # A failure that recorded a registration other than the shipped app (Get-PostureFailureOtherApp) gets no link.
+    $approveAt = { param($f) (& $lacksPermission $f) -and [string]$f['signIn'] -eq 'app' -and -not (Get-PostureFailureOtherApp -Failure $f) }
     # Only the shipped app has a link. Through the organisation's own registration, the advice says how to grant
     # consent in its own admin center, and no address of TenantKeep's is in the report.
     $approveLink = [string]$(if ($tenantId -and -not $ownMainClientId -and @($failures | Where-Object { & $approveAt $_ }).Count -gt 0) { try { Get-PostureConsentLink -TenantId ([string]$tenantId) } catch { '' } })

@@ -11,6 +11,19 @@ BeforeAll {
     $env:TKP_CLIENTAPP_LOG = Join-Path $script:Root 'requests.jsonl'
     $env:TKP_CLIENTAPP_JSON = $script:AppJson
     $script:ReadRequests = { @(Get-Content -LiteralPath $env:TKP_CLIENTAPP_LOG -ErrorAction SilentlyContinue | ForEach-Object { $_ | ConvertFrom-Json -Depth 10 }) }
+    # Every key of the table of scopes Invoke-PostureCollection warns about ($optional), read with the parser so that
+    # no key is skipped for its spelling. A key that is not written out as text stops the test.
+    $script:CollectionWarningScope = {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Public' 'Invoke-PostureCollection.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$null, [ref]$null)
+        $tables = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$optional' }, $true) |
+                ForEach-Object { $_.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) | Select-Object -First 1 })
+        if ($tables.Count -ne 1) { throw "Invoke-PostureCollection.ps1 has $($tables.Count) `$optional tables; the test reads exactly one." }
+        foreach ($pair in $tables[0].KeyValuePairs) {
+            if ($pair.Item1 -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { throw "Invoke-PostureCollection.ps1 line $($pair.Item1.Extent.StartLineNumber): the key $($pair.Item1.Extent.Text) of `$optional is not written out as text." }
+            [string]$pair.Item1.Value
+        }
+    }
     function global:Start-Sleep { param($Seconds) $env:TKP_CLIENTAPP_SLEPT = [int]$env:TKP_CLIENTAPP_SLEPT + [int]$Seconds }
     function global:Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-1111-1111-111111111111'; Account = 'admin@kainor.example'; Scopes = @('Application.ReadWrite.All') } }
     function global:Invoke-MgGraphRequest {
@@ -78,8 +91,9 @@ Describe 'TenantKeep.Posture/app.json' {
 
     It 'asks Graph for exactly the scopes the collection warns about, plus sign-in, refresh and the roles the grant script lists' {
         $graphScopes = @(@($script:Manifest['resources'] | Where-Object { $_['name'] -eq 'graph' })[0]['scopes'])
-        $collection = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Public' 'Invoke-PostureCollection.ps1') -Raw
-        foreach ($scope in @([regex]::Matches($collection, "^\s+'([A-Za-z.]+\.Read[A-Za-z.]*)'\s+= '", 'Multiline') | ForEach-Object { $_.Groups[1].Value })) {
+        $warned = @(& $script:CollectionWarningScope)
+        $warned.Count | Should -BeGreaterThan 30 -Because 'the table names every optional scope the collection reads with'
+        foreach ($scope in $warned) {
             $graphScopes | Should -Contain $scope
         }
         foreach ($scope in 'openid', 'profile', 'offline_access', 'User.Read', 'Policy.Read.All', 'Directory.Read.All', 'Application.Read.All') {
@@ -395,9 +409,8 @@ Describe 'Graph permission names' {
         foreach ($entry in @($requirements['collectors'].get_Values()) + @($requirements['steps'])) {
             foreach ($k in 'scopes', 'applicationScopes') { if ($entry.Contains($k)) { & $add 'requirements.json' $entry[$k] } }
         }
-        # The scopes Invoke-PostureCollection warns about, the same lines the test of app.json above reads.
-        $collection = Get-Content -Raw -LiteralPath (Join-Path $root 'TenantKeep.Posture' 'Public' 'Invoke-PostureCollection.ps1')
-        & $add 'Invoke-PostureCollection.ps1' @([regex]::Matches($collection, "^\s+'([A-Za-z.-]+\.Read[A-Za-z.]*)'\s+= '", 'Multiline') | ForEach-Object { $_.Groups[1].Value })
+        # The scopes Invoke-PostureCollection warns about: every key of its table, as the test of app.json above reads them.
+        & $add 'Invoke-PostureCollection.ps1' @(& $script:CollectionWarningScope)
         $grantPath = Join-Path $root 'deploy' 'automation' 'Grant-ManagedIdentityGraphRole.ps1'
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($grantPath, [ref]$null, [ref]$null)
         foreach ($a in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$roles', '$postureGraphRoles' }, $true)) {

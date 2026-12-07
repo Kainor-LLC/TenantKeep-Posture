@@ -31,6 +31,7 @@ function Get-GraphUnparsedError {
     $e = [System.InvalidOperationException]::new($Reason)
     $e.Data['GraphUnparsed'] = $true
     $e.Data['Expression'] = $(if ($Ast) { $Ast.Extent.Text } else { '' })
+    $e.Data['Line'] = $(if ($Ast) { $Ast.Extent.StartLineNumber } else { 0 })
     $e
 }
 
@@ -163,6 +164,9 @@ function Get-GraphEnvironment {
                     $pn = $pa.Name.VariablePath.UserPath
                     $key = Get-GraphKey -Ast $closure -Name $pn
                     if ($bind.Bound.ContainsKey($pn)) { $env[$key] = @{ Ast = $bind.Bound[$pn]; Env = $outer } }
+                    # A splat (& $get 'users' @extra) can carry any parameter the call does not write out, so
+                    # neither the default nor "not given" is known for it.
+                    elseif ($bind.Loose) { $env[$key] = @{ Ast = $null; Env = $outer; Splatted = $true } }
                     elseif ($pa.DefaultValue) { $env[$key] = @{ Ast = $pa.DefaultValue; Env = $outer } }
                     else { $env[$key] = @{ Ast = $null; Env = $outer } }
                 }
@@ -191,6 +195,7 @@ function Resolve-GraphVariable {
                 $key = Get-GraphKey -Ast $sb -Name $name
                 if ($Env.ContainsKey($key)) {
                     $b = $Env[$key]
+                    if ($b.ContainsKey('Splatted')) { throw (Get-GraphUnparsedError -Ast $Ast -Reason "`$$name can come from a splat where the closure is called") }
                     if (-not $b.Ast) { throw (Get-GraphUnparsedError -Ast $Ast -Reason "`$$name is not given where the closure is called") }
                     return @(Invoke-GraphEval -Ast $b.Ast -Env $b.Env)
                 }
@@ -200,7 +205,8 @@ function Resolve-GraphVariable {
             if ($sb.Parent -is [System.Management.Automation.Language.FunctionDefinitionAst]) {
                 $set = @($p.Attributes | Where-Object { $_ -is [System.Management.Automation.Language.AttributeAst] -and $_.TypeName.Name -eq 'ValidateSet' })
                 if ($set.Count) { return @($set[0].PositionalArguments | ForEach-Object { Invoke-GraphEval -Ast $_ -Env $Env }) }
-                if ($p.DefaultValue) { return @(Invoke-GraphEval -Ast $p.DefaultValue -Env $Env) }
+                # A default is only the value when a caller passes none; with no ValidateSet a caller can pass any.
+                if ($p.DefaultValue) { throw (Get-GraphUnparsedError -Ast $Ast -Reason "`$$name is a parameter of $($sb.Parent.Name) with a default and no ValidateSet, so a caller can pass another value") }
                 throw (Get-GraphUnparsedError -Ast $Ast -Reason "`$$name is a parameter of $($sb.Parent.Name)")
             }
             throw (Get-GraphUnparsedError -Ast $Ast -Reason "`$$name is a parameter of a script block another command calls")
@@ -466,6 +472,24 @@ function Get-GraphCallSite {
     $unparsed = [System.Collections.Generic.List[object]]::new()
     $entry = $script:GraphEntryPoint
     $sites = $FileAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $entry.Contains([string]$n.GetCommandName()) }, $true)
+    # An entry point named anywhere but as the command of a call ($cmd = 'Invoke-PostureGraphRequest'; & $cmd ...,
+    # Get-Command Invoke-PostureGraphRequest, ${function:Invoke-PostureGraphRequest}) makes a call the search above
+    # never sees. An attribute's argument (a SuppressMessage justification) calls nothing.
+    $named = $FileAst.FindAll({
+            param($n)
+            $hit = ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $entry.Contains([string]$n.Value)) -or
+            ($n -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.VariablePath.DriveName -eq 'function' -and $entry.Contains(($n.VariablePath.UserPath -replace '^function:', '')))
+            if (-not $hit) { return $false }
+            # A name written as the command of a call (Invoke-PostureGraphRequest ..., & 'Invoke-PostureGraphRequest' ...) is one
+            # of the calls the search above finds.
+            if ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $n.Parent -is [System.Management.Automation.Language.CommandAst] -and [object]::ReferenceEquals($n.Parent.CommandElements[0], $n)) { return $false }
+            $q = $n.Parent
+            while ($q) { if ($q -is [System.Management.Automation.Language.AttributeAst]) { return $false }; $q = $q.Parent }
+            $true
+        }, $true)
+    foreach ($n in $named) {
+        $unparsed.Add([pscustomobject]@{ File = $FileName; Line = $n.Extent.StartLineNumber; Expression = (($n.Extent.Text -replace '\s+', ' ').Trim()); Reason = 'an entry point named outside a call, so the call it makes is out of the parser''s sight' })
+    }
     foreach ($site in $sites) {
         $name = [string]$site.GetCommandName()
         # The entry points' own bodies pass on what they were given; their callers are what is read.
@@ -476,7 +500,7 @@ function Get-GraphCallSite {
         $bound = Get-GraphBoundArgument -Command $site -Switch @($Switches[$name]) -Known @($spec.Uri, $spec.Api, $spec.Method | Where-Object { $_ })
         $note = {
             param([System.Management.Automation.Language.Ast] $At, [string] $Why)
-            $unparsed.Add([pscustomobject]@{ File = $FileName; Expression = (($At.Extent.Text -replace '\s+', ' ').Trim()); Reason = $Why })
+            $unparsed.Add([pscustomobject]@{ File = $FileName; Line = $At.Extent.StartLineNumber; Expression = (($At.Extent.Text -replace '\s+', ' ').Trim()); Reason = $Why })
         }
         if ($bound.Loose) { & $note $site 'arguments passed by splatting or by position'; continue }
         if (-not $bound.Bound.ContainsKey($spec.Uri)) { & $note $site "no -$($spec.Uri)"; continue }
@@ -524,7 +548,7 @@ function Get-GraphCallSite {
             catch {
                 if (-not $_.Exception.Data['GraphUnparsed']) { throw }
                 if ($reads.Count -gt $before) { $reads.RemoveRange($before, $reads.Count - $before) }
-                $unparsed.Add([pscustomobject]@{ File = $FileName; Expression = (([string]$_.Exception.Data['Expression'] -replace '\s+', ' ').Trim()); Reason = $_.Exception.Message })
+                $unparsed.Add([pscustomobject]@{ File = $FileName; Line = [int]$_.Exception.Data['Line']; Expression = (([string]$_.Exception.Data['Expression'] -replace '\s+', ' ').Trim()); Reason = $_.Exception.Message })
             }
         }
     }
@@ -575,7 +599,7 @@ function Get-GraphInventory {
         if ($seen.ContainsKey($key)) { continue }
         $seen[$key] = $true
         $rule = @($listed | Where-Object { $_ -and "$($_['file'])|$((([string]$_['expression']) -replace '\s+', ' ').Trim())" -eq $key })
-        if (-not $rule.Count) { $problems.Add("$($u.File): the parser cannot follow $($u.Expression) ($($u.Reason)). Make the address one it can read, or list it with the reason in upkeep/graph-inventory-rules.json."); continue }
+        if (-not $rule.Count) { $problems.Add("$($u.File): the parser cannot follow $($u.Expression) on line $($u.Line) ($($u.Reason)). Make the address one it can read, or list it with the reason in upkeep/graph-inventory-rules.json."); continue }
         $used[$key] = $true
         if (-not [string]$rule[0]['reason']) { $problems.Add("$($u.File): the rule for $($u.Expression) gives no reason.") }
         $kept.Add([ordered]@{ file = $u.File; expression = $u.Expression; reason = [string]$rule[0]['reason'] })

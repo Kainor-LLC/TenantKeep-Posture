@@ -9,6 +9,18 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Run Health names the TenantKeep app only for a run that signed in through it: a failure now records the
+  registration `Connect-PostureSession` used, and a run that used another one, without `Start-PostureRun` to record
+  it as the organisation's own, is told to add the permission to "the app this run signed in with" and gets no link
+  to approve the TenantKeep app. An application's own sign-in is told how to grant a managed identity and how to
+  grant an app registration of the organisation's own, where it was sent to the managed identity script alone, and
+  the completion table sends an app-only registration to its own consent. The notes in `requirements.json` speak of
+  the app the run signs in with. The launchd sample stops at the start when `EMAIL_TO` and `EMAIL_FROM` are set and
+  `SMTP_SERVER` is not, instead of failing at send time. `build.ps1 -Task GraphInventory` stops, naming the file and
+  line, on three call forms it used to record without a word: a function parameter with a default and no
+  `ValidateSet` passed as the version, a closure parameter a splat can carry, and an entry point called through a
+  variable, `Get-Command` or the function drive. ID-024's Learn link points at Microsoft's current page on removing
+  unused applications. (2026-12-06)
 - ID-060 (security defaults where there is no Conditional Access) no longer fails a tenant whose subscriptions carry
   Entra ID P1 or P2 only under a plan name with a suffix, such as `AAD_PREMIUM_GOV` in a government cloud, even beside
   a subscription that does not say its state: the subscriptions cannot show whether the tenant has P1, so the check
@@ -19,10 +31,9 @@ landed on main.
   lists, so a profile's E5 that is Office 365 E5 no longer fails it. A list not read whole can only confirm: the plan
   on a subscription that says it is active, or E5 in the profile, makes Safe Documents expected, and anything else
   leaves EM-005 without an answer on it, since the profile has no licence name for A5, G5 or Defender Suite. EM-005
-  names `01-subscribed-skus.json` among its optional evidence. Defender for Endpoint P2 alone, in the subscriptions or as MDE2 in the
-  profile, no longer makes Safe Documents off a failure. A test now covers
-  PV-005 on a suffixed Endpoint DLP plan, and the email and endpoint providers' help says which licences they read.
-  (2026-12-06)
+  names `01-subscribed-skus.json` among its optional evidence. Defender for Endpoint P2 alone, in the subscriptions
+  or as MDE2 in the profile, no longer makes Safe Documents off a failure. A test now covers PV-005 on a suffixed
+  Endpoint DLP plan, and the email and endpoint providers' help says which licences they read. (2026-12-06)
 - When the licence tier goes up, from the CA tier or no licence to Full, the report's Trend says so: the earlier
   score counted only the domains its tier assessed (Conditional Access), so the change in score includes the domains
   assessed for the first time. A failing check in those domains is no longer listed as started failing, since the

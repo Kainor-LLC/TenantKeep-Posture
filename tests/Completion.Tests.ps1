@@ -193,8 +193,10 @@ Describe 'What a run still lacks' {
 
     It 'tells a person who signed in through the TenantKeep app to approve it again, and only a scheduled run to grant the identity' {
         # Seen live 2026-11-23: the Graph SDK reports the module's own sign-in as UserProvidedAccessToken, and the
-        # advice for a local run named the managed identity script.
-        foreach ($case in @(@{ AuthType = 'UserProvidedAccessToken'; Expect = '^Consent again so the sign-in carries .*IdentityRiskyUser\.Read\.All' }, @{ AuthType = 'ManagedIdentity'; Expect = '^Grant the identity .*IdentityRiskyUser\.Read\.All.* \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\)' })) {
+        # advice for a local run named the managed identity script. An app registration of the organisation's own
+        # signing in as itself (AppOnly) is not a managed identity either: it is given the permission on its
+        # registration.
+        foreach ($case in @(@{ AuthType = 'UserProvidedAccessToken'; Expect = '^Consent again so the sign-in carries .*IdentityRiskyUser\.Read\.All' }, @{ AuthType = 'ManagedIdentity'; Expect = '^Grant the identity .*IdentityRiskyUser\.Read\.All.* \(deploy/automation/Grant-ManagedIdentityGraphRole\.ps1 -IncludePosture\)' }, @{ AuthType = 'AppOnly'; Expect = '^Add .*IdentityRiskyUser\.Read\.All.* to the app registration the run signs in as, with admin consent, then start the job again$' })) {
             $run = & $script:NewRun "failed-step-$($case.AuthType)"
             @{ tenantId = '33333333-3333-3333-3333-333333333333'; collectors = @('ConditionalAccess', 'Entra'); authType = $case.AuthType; scopes = @('Policy.Read.All', 'Directory.Read.All'); timestampUtc = '2026-11-21T10:00:00Z' } | ConvertTo-Json | Set-Content (Join-Path $run 'evidence' 'collection.json')
             InModuleScope TenantKeep.Posture -Parameters @{ Ev = (Join-Path $run 'evidence') } {
@@ -210,6 +212,26 @@ Describe 'What a run still lacks' {
         InModuleScope TenantKeep.Posture {
             foreach ($person in 'Delegated', 'UserProvidedAccessToken', '', $null) { Test-PostureAppOnlySignIn -AuthType $person | Should -BeFalse -Because "'$person' is a person, or unknown" }
             foreach ($app in 'AppOnly', 'ManagedIdentity') { Test-PostureAppOnlySignIn -AuthType $app | Should -BeTrue -Because $app }
+        }
+    }
+
+    It 'tells an application''s run with a step that failed for another reason to start its job again, and a person''s run the resume command' {
+        # A service error, no permission missing: an application's run is collected again by its own job, since the
+        # resume command signs a person in (Start-PostureRun, Connect-PostureSession), never as the application.
+        foreach ($case in @(@{ AuthType = 'AppOnly'; Expect = '^Start the job again' }, @{ AuthType = 'EnvironmentVariable'; Expect = '^Start the job again' }, @{ AuthType = 'ManagedIdentity'; Expect = '^Start the job again' }, @{ AuthType = 'UserProvidedAccessToken'; Expect = "^Resume-PostureRun -Path '" })) {
+            $run = & $script:NewRun "failed-other-$($case.AuthType)"
+            @{ tenantId = '33333333-3333-3333-3333-333333333333'; collectors = @('ConditionalAccess', 'Entra'); authType = $case.AuthType; scopes = @('Policy.Read.All', 'Directory.Read.All'); timestampUtc = '2026-11-21T10:00:00Z' } | ConvertTo-Json | Set-Content (Join-Path $run 'evidence' 'collection.json')
+            InModuleScope TenantKeep.Posture -Parameters @{ Ev = (Join-Path $run 'evidence') } {
+                param($Ev)
+                Clear-PostureEvidenceCache -Confirm:$false
+                $script:PostureCurrentCollector = 'Entra'
+                try { $null = Invoke-PostureStep -Label 'Risky users' -Folder $Ev -Script { throw 'Response status code does not indicate success: ServiceUnavailable (Service Unavailable).' } -WarningAction SilentlyContinue }
+                finally { $script:PostureCurrentCollector = $null }
+            }
+            $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
+            $row = @($r.Report.completion | Where-Object { $_.id -eq 'failed-steps' })[0]
+            $row.note | Should -BeNullOrEmpty -Because 'no permission is missing'
+            $row.get | Should -Match $case.Expect -Because $case.AuthType
         }
     }
 

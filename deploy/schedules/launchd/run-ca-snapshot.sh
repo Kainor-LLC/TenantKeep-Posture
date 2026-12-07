@@ -20,6 +20,12 @@ SMTP_PORT="${SMTP_PORT:-587}"
 # Keychain through a SecretStore or Keychain vault), and the job reads it with Get-Secret at run time.
 SMTP_SECRET="${SMTP_SECRET:-}"
 
+# Checked before anything runs, so a missing relay stops the job here and not after the snapshot, when it sends.
+if [[ -n "$EMAIL_TO" && -n "$EMAIL_FROM" && -z "$SMTP_SERVER" ]]; then
+  echo "SMTP_SERVER is required for email: EMAIL_TO and EMAIL_FROM are set, and this job sends email only through the organisation's SMTP relay. Set SMTP_SERVER, or leave EMAIL_TO empty." >&2
+  exit 2
+fi
+
 pwsh -NoProfile -NonInteractive -Command "
   Import-Module TenantKeep.Posture
   # Reuses the token cache from the last interactive sign-in. If it has expired, this throws and the .err log says so.
