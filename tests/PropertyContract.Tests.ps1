@@ -906,3 +906,30 @@ Describe 'One row without a name' {
     }
 }
 
+Describe 'A risky user whose date decides ID-015' {
+    # The demo dates itself from the day it is built and the checks count days from the clock, so a row stays as old as
+    # the demo makes it. ID-015 fails a user at high risk and still unaddressed for longer than its threshold. The demo
+    # once showed that only because its rows were dated from a fixed day and had grown old: the medium-risk user made
+    # high was then past the week. Dated from today, that user is three days old and no single change of one property
+    # moved ID-015, so 'A property that is not there' stopped finding it. The demo carries a high-risk user flagged
+    # within the week: that row passes on its date, and the same row long ago fails, whenever the demo is built.
+    BeforeAll {
+        $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $script:Root 'risky')
+        $judge = {
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
+            @((Invoke-PostureChecks -Evidence $made.Evidence -ProfilePath (Join-Path $made.Client 'profile.json') -Domain identity -PassThru).results | Where-Object { $_.id -eq 'ID-015' })[0]
+        }
+        $script:RiskyBefore = & $judge
+        $file = Join-Path $made.Evidence '11-risky-users.json'
+        # ConvertFrom-Json hands the dates back as DateTime in the machine's zone; the module's own reading turns each to UTC.
+        $rows = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable)
+        foreach ($r in $rows) { $r['RiskLastUpdatedDateTime'] = (& (Get-Module TenantKeep.Posture) { param($Value) ConvertTo-PostureUtcDateTime $Value } $r['RiskLastUpdatedDateTime']).AddDays(-1000).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
+        [System.IO.File]::WriteAllText($file, (ConvertTo-Json -InputObject $rows -Depth 10))
+        $script:RiskyAfter = & $judge
+    }
+
+    It 'passes on the demo as built and fails when its risky users were last updated long ago' {
+        $script:RiskyBefore.status | Should -Be 'pass'
+        $script:RiskyAfter.status | Should -Be 'fail' -Because 'a high-risk user left at risk for 1,000 days is unaddressed'
+    }
+}
