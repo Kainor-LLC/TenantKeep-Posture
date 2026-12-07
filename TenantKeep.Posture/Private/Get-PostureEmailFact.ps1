@@ -12,9 +12,11 @@ function Get-PostureEmailFact {
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
-        Profile read: licenses (E5 or MDE2 make Safe Documents expected; with none named, the subscriptions read whole,
-        as the engine's licence gate reads them) and partnerDomains (EM-048). Also read: 01-subscribed-skus, as Maester
-        reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044 (Defender for Office 365 Plan 2).
+        Profile read: licenses (E5 makes Safe Documents expected, only when 01-subscribed-skus was not read whole: a
+        list read whole decides alone, by the SAFEDOCS service plan; otherwise a profile without E5 leaves it not
+        known) and partnerDomains (EM-048).
+        Also read: 01-subscribed-skus, as Maester reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044
+        (Defender for Office 365 Plan 2).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -103,13 +105,33 @@ function Get-PostureEmailFact {
         # EM-027: the parts a mail gateway does not reach, files and links in SharePoint, OneDrive, Teams and Office.
         $facts.safeLinksTeamsOffice = & $anyOf @(& $rows $sl) @('EnableSafeLinksForTeams', 'EnableSafeLinksForOffice') { (Get-PostureValue $_ 'EnableSafeLinksForTeams') -eq $true -and (Get-PostureValue $_ 'EnableSafeLinksForOffice') -eq $true }
         $facts.safeDocumentsEnabled = $(if ($g1.Count -eq 0) { $false } else { Get-PostureFlag $g1[0] 'EnableSafeDocs' })
-        # Safe Documents comes with Microsoft 365 E5 and Microsoft 365 E5 Security, not with Defender for Office 365 or
-        # Office 365 E5 (verify against Microsoft's Safe Documents page). The licences are read where the engine's
-        # licence gate reads them (Get-PostureHeldLicence): the profile when it names some (E5 or Defender for Endpoint
-        # P2), else the subscriptions read whole, where Defender for Endpoint P2 (WINDEFATP) is what both suites carry
-        # and Office 365 E5 does not. Not known, or a token the subscriptions cannot show, is no answer, never "not
-        # expected".
-        $facts.safeDocumentsExpected = Test-PostureHeldToken -Held (Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile) -Token 'E5', 'MDE2' -SubscriptionToken 'MDE2'
+        # Safe Documents, from Microsoft's page (https://learn.microsoft.com/defender-office-365/safe-documents-in-e5-plus-security-about,
+        # updated 2026-12-05): "Safe Documents is controlled by the Office 365 SafeDocs (or SAFEDOCS or
+        # bf6f5520-59e3-4f82-974b-7dbbc4fd27c7) service plan. This service plan is available in the following products:"
+        # Microsoft 365 A5, Microsoft 365 E5, Microsoft 365 GCC G5, Microsoft 365 GCC High G5 and Microsoft Defender
+        # Suite; "Safe Documents isn't included in Microsoft Defender for Office 365 Plan 1 or Plan 2", and "Users
+        # don't need Defender for Endpoint installed". So Defender for Endpoint P2 alone does not bring it.
+        # Which source decides, as ID-060 reads P1: a subscription list read whole (Get-PostureSubscriptionLicence: every
+        # row says its state and its plans) is what the tenant holds on the day, and decides alone, whatever the
+        # profile says: a profile's E5 may be Office 365 E5, which has no SAFEDOCS, and the profile has no token for
+        # A5, G5 or Defender Suite, so a profile detected from those subscriptions leaves them out. There the SAFEDOCS
+        # plan, by name or id, on a subscription not suspended, makes it expected; a plan named SAFEDOCS with a suffix
+        # (a government cloud's) is one the subscriptions cannot show, so no answer; neither, not expected. A list not
+        # read whole (not there, empty, or a row that does not list its plans) can only confirm: the plan on a row that
+        # says it is active, or E5 in the profile, makes it expected, and anything else is not known, never "not
+        # expected" (the profile has no token for A5, G5 or Defender Suite). A row that does not say its state could be
+        # suspended, so its plan confirms nothing. The plan is read here rather than through licensing/features.json: a
+        # feature there enters the licence advisor, and bundles.json, which says which licences carry it, is built
+        # from Microsoft's CSV.
+        $safeDocsWhole = Get-PostureSubscriptionLicence -Evidence $Evidence
+        $safeDocsPlans = @(foreach ($r in @(& $rows (& $load '01-subscribed-skus'))) { $state = [string](Get-PostureValue $r 'capabilityStatus'); if ($state -and $state -notin 'Suspended', 'Deleted', 'LockedOut') { @(Get-PostureValue $r 'servicePlans') | Where-Object { $_ } } })
+        $safeDocsPlan = @($safeDocsPlans | Where-Object { [string](Get-PostureValue $_ 'servicePlanName') -eq 'SAFEDOCS' -or [string](Get-PostureValue $_ 'servicePlanId') -eq 'bf6f5520-59e3-4f82-974b-7dbbc4fd27c7' }).Count -gt 0
+        $safeDocsSuffixed = @($safeDocsPlans | Where-Object { ([string](Get-PostureValue $_ 'servicePlanName')).StartsWith('SAFEDOCS_', [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        $safeDocsProfile = $(if (-not $safeDocsWhole) { Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile })
+        $facts.safeDocumentsExpected = $(if ($safeDocsPlan) { $true }
+            elseif ($safeDocsWhole) { if ($safeDocsSuffixed) { $null } else { $false } }
+            elseif ($safeDocsProfile -and @(@(Get-PostureValue $safeDocsProfile 'held') | Where-Object { $_ -eq 'E5' }).Count -gt 0) { $true }
+            else { $null })
         # EM-005 stands for several Maester tests, so its list names each setting that is off. A setting not known
         # (null) is not listed: the check has no answer on it. Safe Links is three of those tests (ORCA.236, 237 and
         # 238), so its line says which of the three no policy turns on.

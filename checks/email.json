@@ -196,14 +196,18 @@
       "evidence": [
         "exo-05-mdo-safelinks.json",
         "exo-05-mdo-safeattachments.json",
-        "exo-05-mdo-global.json"
+        "exo-05-mdo-global.json",
+        "01-subscribed-skus.json"
+      ],
+      "evidenceOptional": [
+        "01-subscribed-skus.json"
       ],
       "pass": "facts.safeLinksComplete && facts.safeAttachmentsEnabled && facts.safeAttachmentsSpoEnabled && (facts.safeDocumentsEnabled || !facts.safeDocumentsExpected)",
       "affected": "facts.mdoProtectionGaps",
       "remediation": [
         "Enable Safe Links for email, Teams and Office apps in at least one policy.",
         "Enable Safe Attachments with Block.",
-        "In the global settings, turn on Safe Attachments for SharePoint, OneDrive and Teams, and Safe Documents where the licence (E5 or Defender for Endpoint P2) includes it."
+        "In the global settings, turn on Safe Attachments for SharePoint, OneDrive and Teams, and Safe Documents where the licence includes it (Microsoft 365 E5, A5 or G5, or Microsoft Defender Suite)."
       ],
       "effort": "S",
       "category": "fix",

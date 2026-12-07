@@ -14,7 +14,9 @@ function Get-PostureEndpointFact {
         Defender (what devices actually do) is a later collector; the gap between the two is the finding the spec
         asks for. Feature update profiles are judged against -AsOf, the time of the evaluation. Thresholds read: maxAsrRulesAudit, minOfficeMacroApps, maxQualityUpdateDeadlineDays, minEffectivePct,
         minMdeOnboardedPct, minCloudTimeoutSeconds, maxSignatureIntervalHours, minQuarantineDays. The def-* files from the Defender collector carry the effective state.
-        Profile read: platforms, identityModel, byod, thirdParty.edr.
+        Profile read: platforms, identityModel, byod, thirdParty.edr, and licenses (IntuneSuite) for EP-050 only when
+        01-subscribed-skus, which says whether Endpoint Privilege Management is held, was read whole and lists no
+        subscription.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]

@@ -9,6 +9,20 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- ID-060 (security defaults where there is no Conditional Access) no longer fails a tenant whose subscriptions carry
+  Entra ID P1 or P2 only under a plan name with a suffix, such as `AAD_PREMIUM_GOV` in a government cloud, even beside
+  a subscription that does not say its state: the subscriptions cannot show whether the tenant has P1, so the check
+  is not evaluated unless the profile lists P1. A profile without P1 does not settle it, since one made from those
+  subscriptions leaves P1 out for the same reason. EM-005 expects Safe Documents only where the tenant holds it, as
+  Microsoft's Safe Documents page says (updated 2026-12-05): the SAFEDOCS service plan, which comes with Microsoft 365
+  E5, A5 and G5 and Microsoft Defender Suite. A subscription list read whole decides alone, whatever the profile
+  lists, so a profile's E5 that is Office 365 E5 no longer fails it. A list not read whole can only confirm: the plan
+  on a subscription that says it is active, or E5 in the profile, makes Safe Documents expected, and anything else
+  leaves EM-005 without an answer on it, since the profile has no licence name for A5, G5 or Defender Suite. EM-005
+  names `01-subscribed-skus.json` among its optional evidence. Defender for Endpoint P2 alone, in the subscriptions or as MDE2 in the
+  profile, no longer makes Safe Documents off a failure. A test now covers
+  PV-005 on a suffixed Endpoint DLP plan, and the email and endpoint providers' help says which licences they read.
+  (2026-12-06)
 - When the licence tier goes up, from the CA tier or no licence to Full, the report's Trend says so: the earlier
   score counted only the domains its tier assessed (Conditional Access), so the change in score includes the domains
   assessed for the first time. A failing check in those domains is no longer listed as started failing, since the

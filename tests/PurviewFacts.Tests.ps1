@@ -83,6 +83,12 @@ Describe 'DLP on every workload, devices where Endpoint DLP is held (PV-005)' {
         (& $script:Purview $dir).facts.dlpWorkloadsMissing | Should -Be 0
         $dir = & $script:Folder 'pv005-unknown' @{ 'pv-02-dlp-policies' = $script:Dlp; 'pv-02-dlp-rules' = @() }
         (& $script:Purview $dir).facts.dlpWorkloadsMissing | Should -BeNullOrEmpty -Because 'whether devices are owed is not known'
+        # Endpoint DLP's plan carried under a suffixed name (a government cloud's) is one the subscriptions cannot
+        # show: devices are neither owed nor excused, so all four workloads covered is no answer, never a pass.
+        $dir = & $script:Folder 'pv005-suffixed' @{ 'pv-02-dlp-policies' = $script:Dlp; 'pv-02-dlp-rules' = @(); '01-subscribed-skus' = @(& $script:Sku 'SPB' @('AAD_PREMIUM', 'MICROSOFTENDPOINTDLP_GOV')) }
+        $f = & $script:Purview $dir
+        $f.facts.dlpWorkloadsMissing | Should -BeNullOrEmpty -Because 'the subscriptions cannot show whether Endpoint DLP is held'
+        (& $script:Judge $dir 'PV-005').status | Should -Be 'notEvaluated'
         # A workload missing whatever the licence is a gap that stands.
         $teamsOff = @(@{ Name = 'Three'; Enabled = $true; Mode = 'Enable'; Workload = 'Exchange, SharePoint, OneDriveForBusiness'; ExchangeLocation = @('All'); SharePointLocation = @('All'); OneDriveLocation = @('All'); TeamsLocation = @(); EndpointDlpLocation = @() })
         $dir = & $script:Folder 'pv005-unknown-teams' @{ 'pv-02-dlp-policies' = $teamsOff; 'pv-02-dlp-rules' = @() }

@@ -349,6 +349,50 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $f.notApplicable.Contains('ID-060') -or $f.notEvaluated.Contains('ID-060') | Should -BeFalse -Because 'on or suspended, it brings no Entra ID P1'
     }
 
+    It 'has no answer when the subscriptions carry Entra ID P1 only under a suffixed plan name, unless the profile settles it' {
+        # A government cloud names the plan AAD_PREMIUM_GOV: the subscriptions cannot show P1 either way
+        # (Get-PostureSubscriptionLicence puts it in cannotShow), so a tenant that may well have P1 is not failed.
+        $gov = @{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }) }
+        $dir = & $script:Defaults 'sd-gov' @{ isEnabled = $false } @($script:Standard, $gov)
+        $f = & $script:Facts $dir
+        $f.notApplicable.Contains('ID-060') | Should -BeFalse
+        $f.notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus\.json carries AAD_PREMIUM_GOV, a plan of Entra ID P1 or P2 under a name this report does not list'
+        $f.notEvaluated['ID-060'] | Should -Match 'New-PostureProfile -Licenses' -Because 'collecting again reads the same plan name, so only the profile can say'
+        $f.notEvaluated['ID-060'] | Should -Not -Match 'Collect Entra again'
+        (& $script:Judge $dir 'identity')['ID-060'].status | Should -Not -Be 'fail'
+        # A profile can only confirm P1: one that lists it makes the check not applicable. One that lists licences
+        # without it is no answer, since a profile made from these subscriptions leaves P1 out for the same reason;
+        # E3 or E5 alone is still no answer.
+        (& $script:Facts $dir @{} @('P1')).notApplicable['ID-060'] | Should -Match 'Entra ID P1'
+        $f = & $script:Facts $dir @{} @('MDO1')
+        $f.notApplicable.Contains('ID-060') | Should -BeFalse
+        $f.notEvaluated['ID-060'] | Should -Match 'AAD_PREMIUM_GOV.*the profile does not list it.*List P1 in the profile'
+        (& $script:Facts $dir @{} @('E5')).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known: the profile lists E5, '
+        # The documented flow: a profile made with New-PostureProfile -Evidence from the same folder, which lists
+        # Intune and not P1 because it reads the same plan names.
+        $detected = & $script:Defaults 'sd-gov-detected' @{ isEnabled = $false } @(@{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }, @{ servicePlanName = 'INTUNE_A'; provisioningStatus = 'Success' }) })
+        $profilePath = Join-Path $detected 'profile.json'
+        New-PostureProfile -Path $profilePath -Evidence $detected -NonInteractive | Out-Null
+        @((Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json).licenses) | Should -Not -Contain 'P1'
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $detected -ProfilePath $profilePath -Domain identity -OutputPath (Join-Path $detected 'out') -PassThru
+        @($run.results | Where-Object { $_.id -eq 'ID-060' })[0].status | Should -Be 'notEvaluated'
+        # Beside a subscription that does not say its state, the suffixed plan is still seen.
+        $silent = $script:Standard.Clone(); $silent.Remove('capabilityStatus')
+        $f = & $script:Facts (& $script:Defaults 'sd-gov-silent' @{ isEnabled = $false } @($gov, $silent))
+        $f.notApplicable.Contains('ID-060') | Should -BeFalse
+        $f.notEvaluated['ID-060'] | Should -Match 'AAD_PREMIUM_GOV'
+        # A suffixed plan on a subscription that does not say its state is seen too: it could be enabled.
+        $govSilent = $gov.Clone(); $govSilent.Remove('capabilityStatus')
+        (& $script:Facts (& $script:Defaults 'sd-gov-own-silent' @{ isEnabled = $false } @($script:Standard, $govSilent))).notEvaluated['ID-060'] | Should -Match 'AAD_PREMIUM_GOV'
+        # On a suspended subscription it brings nothing.
+        $govSuspended = $gov.Clone(); $govSuspended.capabilityStatus = 'Suspended'
+        $f = & $script:Facts (& $script:Defaults 'sd-gov-suspended' @{ isEnabled = $false } @($script:Standard, $govSuspended))
+        $f.notApplicable.Contains('ID-060') -or $f.notEvaluated.Contains('ID-060') | Should -BeFalse
+        # The unsuffixed plan beside it is P1 held, as before.
+        (& $script:Facts (& $script:Defaults 'sd-gov-and-p1' @{ isEnabled = $false } @($gov, $script:Premium))).notApplicable['ID-060'] | Should -Match 'Entra ID P1'
+    }
+
     It 'has no answer when whether the tenant has Entra ID P1 is not known, or the policy does not say whether it is on' {
         (& $script:Facts (& $script:Defaults 'sd-nolic' @{ isEnabled = $false })).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'
         (& $script:Facts (& $script:Defaults 'sd-noskus' @{ isEnabled = $true } @())).notEvaluated['ID-060'] | Should -Match '^Whether the tenant has Entra ID P1 is not known'

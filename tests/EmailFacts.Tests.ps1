@@ -98,14 +98,19 @@ Describe 'Get-PostureEmailFact' {
         $r.notes['EM-016'] | Should -Match 'Vendor Contact'
     }
 
-    It 'expects Safe Documents only with E5 or Defender for Endpoint P2 in the profile' {
+    It 'expects Safe Documents with E5 in the profile, and with no subscription list has no answer from any other profile' {
         $d = Join-Path $script:Root 'mdo'
         & $script:Write $d 'exo-02-accepted-domains' @()
         & $script:Write $d 'exo-05-mdo-safelinks' @(@{ Name = 'p'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true })
         & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'DynamicDelivery' })
         & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false }
-        (& $script:Facts $d @{} @{ present = $true; licenses = @('BusinessPremium', 'MDO1') }).facts.safeDocumentsExpected | Should -BeFalse
+        # The profile has no token for Microsoft 365 A5, G5 or Microsoft Defender Suite, which bring Safe Documents, so a
+        # list without E5 cannot say it is not held.
+        (& $script:Facts $d @{} @{ present = $true; licenses = @('BusinessPremium', 'MDO1') }).facts.safeDocumentsExpected | Should -BeNullOrEmpty
         (& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
+        # Microsoft's Safe Documents page: the SAFEDOCS plan is in Microsoft 365 A5, E5, G5 and Microsoft Defender
+        # Suite, and users don't need Defender for Endpoint.
+        (& $script:Facts $d @{} @{ present = $true; licenses = @('MDE2') }).facts.safeDocumentsExpected | Should -BeNullOrEmpty
         (& $script:Facts $d).facts.safeAttachmentsEnabled | Should -BeTrue
     }
 
@@ -134,35 +139,98 @@ Describe 'Get-PostureEmailFact' {
         }
 
         It 'fails with Safe Documents off when the profile names no licence and the subscriptions carry Microsoft 365 E5' {
-            $d = & $script:SafeDocs 'e5' @(& $script:Sku 'SPE_E5' @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'WINDEFATP'))
+            $d = & $script:SafeDocs 'e5' @(& $script:Sku 'SPE_E5' @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'WINDEFATP', 'SAFEDOCS'))
             $r = & $script:Em005 $d
             $r.status | Should -Be 'fail' -Because "the subscriptions carry E5, which includes Safe Documents ($($r.reason))"
             @($r.affected | ForEach-Object { $_.name }) | Should -Contain 'Safe Documents'
             (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeTrue
         }
 
-        It 'expects Safe Documents with Defender for Endpoint P2 from the subscriptions, and not without E5 or it' {
+        It 'expects Safe Documents where an enabled subscription carries the SAFEDOCS plan, and not on Defender for Endpoint P2 alone' {
+            # Standalone Defender for Endpoint P2 carries WINDEFATP and no SAFEDOCS: Safe Documents off is no gap.
             $d = & $script:SafeDocs 'mde2' @((& $script:Sku 'WIN_DEF_ATP' @('MDE_LITE', 'WINDEFATP')), (& $script:Sku 'ATP_ENTERPRISE' @('ATP_ENTERPRISE')))
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
+            (& $script:Em005 $d).status | Should -Be 'pass' -Because 'Defender for Endpoint P2 does not include Safe Documents'
+            # The plan read by its id where the row carries that, on Microsoft Defender Suite.
+            $suite = & $script:Sku 'IDENTITY_THREAT_PROTECTION' @('WINDEFATP', 'THREAT_INTELLIGENCE', 'X')
+            $suite.servicePlans[2].servicePlanName = 'Office 365 SafeDocs'; $suite.servicePlans[2].servicePlanId = 'bf6f5520-59e3-4f82-974b-7dbbc4fd27c7'
+            $d = & $script:SafeDocs 'suite-by-id' @($suite)
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeTrue
             (& $script:Em005 $d).status | Should -Be 'fail'
+            # On a suspended subscription the plan brings nothing.
+            $gone = & $script:Sku 'SPE_E5' @('SAFEDOCS'); $gone.capabilityStatus = 'Suspended'
+            (& $script:Facts (& $script:SafeDocs 'suspended' @($gone, (& $script:Sku 'SPB' @('AAD_PREMIUM')))) @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
             $d = & $script:SafeDocs 'spb' @(& $script:Sku 'SPB' @('AAD_PREMIUM', 'INTUNE_A', 'ATP_ENTERPRISE', 'MDE_SMB'))
             (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
             $r = & $script:Em005 $d
             $r.status | Should -Be 'pass' -Because "Business Premium does not include Safe Documents ($($r.reason))"
-            # Office 365 E5 carries Defender for Office 365 Plan 2 and no Defender for Endpoint P2, and Safe Documents is
-            # a Microsoft 365 E5 feature (verify): from the subscriptions, its E5 token does not make it expected.
+            # Office 365 E5 carries Defender for Office 365 Plan 2 and no SAFEDOCS plan: from the subscriptions, its E5
+            # token does not make Safe Documents expected.
             $d = & $script:SafeDocs 'o365e5' @(& $script:Sku 'ENTERPRISEPREMIUM' @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE'))
             (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeFalse
             (& $script:Em005 $d).status | Should -Be 'pass'
         }
 
-        It 'does not know whether Safe Documents is expected when nothing says, or the subscriptions cannot show E5' {
+        It 'lets a subscription list read whole decide alone, whatever the profile lists' {
+            # The documented flow: a profile made with New-PostureProfile -Evidence from the same folder. It has no
+            # token for Microsoft Defender Suite or A5, so it lists no E5, and the SAFEDOCS plan still decides.
+            $cases = @(
+                @{ Name = 'e3-defender-suite'; Skus = @((& $script:Sku 'SPE_E3' @('AAD_PREMIUM', 'INTUNE_A', 'RMS_S_PREMIUM', 'EXCHANGE_S_ENTERPRISE')), (& $script:Sku 'IDENTITY_THREAT_PROTECTION' @('AAD_PREMIUM_P2', 'WINDEFATP', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_S_STANDALONE', 'SAFEDOCS'))) }
+                @{ Name = 'a5-faculty'; Skus = @(& $script:Sku 'M365EDU_A5_FACULTY' @('AAD_PREMIUM_P2', 'WINDEFATP', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE', 'SAFEDOCS')) }
+            )
+            foreach ($c in $cases) {
+                $d = & $script:SafeDocs "detected-$($c.Name)" $c.Skus
+                $profilePath = Join-Path $d 'profile.json'
+                New-PostureProfile -Path $profilePath -Evidence $d -NonInteractive | Out-Null
+                @((Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json).licenses) | Should -Not -Contain 'E5'
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                $r = @((Invoke-PostureChecks -Evidence $d -Domain email -ProfilePath $profilePath -PassThru).results | Where-Object { $_.id -eq 'EM-005' })[0]
+                $r.status | Should -Be 'fail' -Because "$($c.Name) carries the SAFEDOCS plan ($($r.reason))"
+                @($r.affected | ForEach-Object { $_.name }) | Should -Contain 'Safe Documents'
+            }
+            # The same tenants judged with that profile on a folder without the subscription list (an Exchange-only
+            # collection), or where the suite's row does not list its plans: the profile cannot say, so no pass.
+            foreach ($c in $cases) {
+                $profilePath = Join-Path (Join-Path $script:Root "safedocs-detected-$($c.Name)") 'profile.json'
+                $silentSkus = @($c.Skus | ForEach-Object { $x = [ordered]@{}; foreach ($k in $_.Keys) { $x[$k] = $_[$k] }; if (@($x.servicePlans | Where-Object { $_.servicePlanName -eq 'SAFEDOCS' }).Count) { $x.Remove('servicePlans') }; $x })
+                foreach ($d in @((& $script:SafeDocs "exchange-only-$($c.Name)" $null), (& $script:SafeDocs "silent-suite-$($c.Name)" $silentSkus))) {
+                    InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                    $r = @((Invoke-PostureChecks -Evidence $d -Domain email -ProfilePath $profilePath -PassThru).results | Where-Object { $_.id -eq 'EM-005' })[0]
+                    $r.status | Should -Not -Be 'pass' -Because "the profile made from $($c.Name) cannot say Safe Documents is not held ($(Split-Path -Leaf $d): $($r.reason))"
+                }
+            }
+            # Office 365 E5 read whole, with no SAFEDOCS plan: a profile's E5 does not make Safe Documents expected.
+            $d = & $script:SafeDocs 'o365e5-profile-e5' @(& $script:Sku 'ENTERPRISEPREMIUM' @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE'))
+            $f = & $script:Facts $d @{} @{ present = $true; licenses = @('E5') }
+            $f.facts.safeDocumentsExpected | Should -BeFalse
+            @($f.affected.mdoProtectionGaps | ForEach-Object { $_.name }) | Should -Not -Contain 'Safe Documents'
+            # No subscription list: the profile's E5 decides.
+            (& $script:Facts (& $script:SafeDocs 'profile-e5-only' $null) @{} @{ present = $true; licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
+            # A list not read whole (a row that does not list its plans): the SAFEDOCS plan seen on another row is
+            # still expected, though the profile lists no E5.
+            $silent = & $script:Sku 'SPB' @('AAD_PREMIUM'); $silent.Remove('servicePlans')
+            $d = & $script:SafeDocs 'plan-beside-silent' @((& $script:Sku 'IDENTITY_THREAT_PROTECTION' @('WINDEFATP', 'SAFEDOCS')), $silent)
+            (& $script:Facts $d @{} @{ present = $true; licenses = @('MDO1') }).facts.safeDocumentsExpected | Should -BeTrue
+            # The same list without the plan: only a profile's E5 can confirm, and one without it is no answer.
+            $d = & $script:SafeDocs 'no-plan-beside-silent' @((& $script:Sku 'ATP_ENTERPRISE' @('ATP_ENTERPRISE')), $silent)
+            (& $script:Facts $d @{} @{ present = $true; licenses = @('MDO1') }).facts.safeDocumentsExpected | Should -BeNullOrEmpty -Because 'the silent row could be Defender Suite or A5, which the profile has no token for'
+            (& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
+            (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeNullOrEmpty -Because 'neither the list nor the profile says'
+            # The plan on a row that does not say its state confirms nothing: that subscription could be suspended.
+            $unstated = & $script:Sku 'SPE_E5' @('SAFEDOCS'); $unstated.Remove('capabilityStatus')
+            $f = & $script:Facts (& $script:SafeDocs 'plan-unstated' @($unstated)) @{} @{ present = $true; licenses = @('MDO1') }
+            $f.facts.safeDocumentsExpected | Should -BeNullOrEmpty
+            @($f.affected.mdoProtectionGaps | ForEach-Object { $_.name }) | Should -Not -Contain 'Safe Documents'
+        }
+
+        It 'does not know whether Safe Documents is expected when nothing says, or the subscriptions cannot show its plan' {
             # No profile licences and no subscription list: unknown, never "not expected".
             $d = & $script:SafeDocs 'none' $null
             (& $script:Facts $d @{} $script:Present).facts.safeDocumentsExpected | Should -BeNullOrEmpty
             (& $script:Facts $d).facts.safeDocumentsExpected | Should -BeNullOrEmpty -Because 'no profile at all says no more'
-            # Defender for Endpoint P2 under a plan name with a suffix the report does not list (a government cloud's):
-            # the subscriptions cannot show whether the tenant holds it.
-            $d = & $script:SafeDocs 'suffixed-plan' @(& $script:Sku 'SPE_E5_GOV_X' @('ATP_ENTERPRISE', 'AAD_PREMIUM', 'WINDEFATP_GOV'))
+            # The SAFEDOCS plan under a name with a suffix the report does not list (a government cloud's): the
+            # subscriptions cannot show whether the tenant holds it.
+            $d = & $script:SafeDocs 'suffixed-plan' @(& $script:Sku 'SPE_E5_GOV_X' @('ATP_ENTERPRISE', 'AAD_PREMIUM', 'SAFEDOCS_GOV'))
             $f = & $script:Facts $d @{} $script:Present
             $f.facts.safeDocumentsExpected | Should -BeNullOrEmpty
             @($f.affected.mdoProtectionGaps | ForEach-Object { $_.name }) | Should -Not -Contain 'Safe Documents' -Because 'a setting not known is not listed'
@@ -178,7 +246,7 @@ Describe 'Get-PostureEmailFact' {
         & $script:Write $d 'exo-05-mdo-safelinks' @(@{ Name = 'p'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $false; EnableSafeLinksForOffice = $true })
         & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'Block' })
         & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $false; EnableSafeDocs = $false }
-        @((& $script:Facts $d).affected.mdoProtectionGaps.name) | Should -Be @('Safe Links for email, Teams and Office apps', 'Safe Attachments for SharePoint, OneDrive and Teams') -Because 'Safe Documents is not expected without E5 or Defender for Endpoint P2'
+        @((& $script:Facts $d).affected.mdoProtectionGaps.name) | Should -Be @('Safe Links for email, Teams and Office apps', 'Safe Attachments for SharePoint, OneDrive and Teams') -Because 'Safe Documents is not known to be expected without a licence named'
         @((& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).affected.mdoProtectionGaps.name) | Should -Contain 'Safe Documents'
     }
 
