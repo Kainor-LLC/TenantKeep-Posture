@@ -463,3 +463,39 @@ Describe 'github-action.yml commits the snapshots folder' {
         finally { Pop-Location }
     }
 }
+
+# The module refuses a delegated Graph session that carries a permission that can write, and a Connect-MgGraph
+# sign-in carries every permission the tenant granted the app. So the launchd sample, a person's own sign-in, asks
+# for read permissions only and sends its email through SMTP, never Graph.
+Describe 'The launchd sample' {
+    BeforeAll {
+        $script:LaunchdFolder = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'launchd'
+        $script:LaunchdScript = Get-Content -Raw -LiteralPath (Join-Path $script:LaunchdFolder 'run-ca-snapshot.sh')
+    }
+
+    It 'signs in to Graph with permissions that are read-only by name, in <File>' -ForEach @(
+        @{ File = 'run-ca-snapshot.sh' }, @{ File = 'com.kainor.tenantkeep.ca-snapshot.plist' }
+    ) {
+        $text = Get-Content -Raw -LiteralPath (Join-Path $script:LaunchdFolder $File)
+        $connects = @([regex]::Matches($text, 'Connect-MgGraph\s+-Scopes\s+(?<scopes>[^\r\n]*?)(?=\s+-[A-Za-z]|\s*(so the|$))', 'Multiline'))
+        $connects.Count | Should -BeGreaterThan 0 -Because "$File shows the sign-in the job reuses"
+        foreach ($connect in $connects) {
+            $scopes = @($connect.Groups['scopes'].Value -split '[,\s]+' | Where-Object { $_ })
+            $scopes | Should -Not -BeNullOrEmpty
+            foreach ($scope in $scopes) {
+                InModuleScope TenantKeep.Posture -Parameters @{ Scope = $scope } { param($Scope) Test-PostureReadOnlyScope -Scope $Scope | Should -BeTrue -Because "$Scope on a delegated session is refused by the module" }
+            }
+        }
+        $text | Should -Not -Match 'scopes\s*\+=' -Because 'no permission is added to the sign-in later'
+    }
+
+    It 'sends email through SMTP with parameters the cycle takes, and never asks for Mail.Send' {
+        $script:LaunchdScript | Should -Match "EmailMethod = 'Smtp'"
+        $script:LaunchdScript | Should -Not -Match "EmailMethod = 'Graph'"
+        $script:LaunchdScript | Should -Not -Match '\+= .Mail\.Send'
+        $cycleParameters = (Get-Command -Name $script:Cycle).Parameters.Keys
+        foreach ($name in [regex]::Matches($script:LaunchdScript, '\\\$p\.(?<name>[A-Za-z]+)\s*=') | ForEach-Object { $_.Groups['name'].Value } | Sort-Object -Unique) {
+            $cycleParameters | Should -Contain $name -Because "the sample passes -$name to ca-snapshot-cycle.ps1"
+        }
+    }
+}

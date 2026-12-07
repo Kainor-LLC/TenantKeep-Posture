@@ -637,6 +637,15 @@ Connect-AzAccount -Tenant <tenant id>
 $folder = Invoke-PostureCollection -OutRoot ~/tenantkeep/evidence
 ```
 
+A Graph session you sign in to with `Connect-MgGraph` must hold no permission that can write: one that does is
+refused before anything is read, naming each permission and the app id. A token you obtained elsewhere and passed with
+`Connect-MgGraph -AccessToken` is not checked this way, since the session does not say whether it is a person's or an
+application's, so check its permissions (`(Get-MgContext).Scopes`) before you collect. A `Connect-MgGraph` sign-in carries every permission the tenant granted the app it
+signed in through, not only those in `-Scopes` (verify per SDK version). So if the SharePoint app above was registered
+from a session of the same app (Microsoft Graph Command Line Tools, unless you passed `-ClientId`), remove its
+`Application.ReadWrite.All` and `DelegatedPermissionGrant.ReadWrite.All` consent in the Microsoft Entra admin center
+(Enterprise applications, that app, Permissions) before you collect.
+
 Exchange Online and Purview run in processes of their own (their cmdlet names overlap), each after its own sign-in,
 writing into the same folder:
 

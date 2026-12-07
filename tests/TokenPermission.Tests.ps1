@@ -150,3 +150,159 @@ Describe 'Assert-PostureTokenPermission' {
         }
     }
 }
+
+# The same rule for a Graph session a person opened with Connect-MgGraph and handed to the module: it carries every
+# permission the tenant granted the app it signed in through, whatever -Scopes asked for, so it is judged before
+# anything is read with it. An application's own session (the scheduled run's managed identity) is not judged here.
+Describe 'A Graph session opened with Connect-MgGraph' {
+    BeforeEach {
+        InModuleScope TenantKeep.Posture {
+            $script:PostureSession = $null
+            $script:PostureGraphSessionCleared = $null
+            Mock Invoke-MgGraphRequest { @{ id = 'org'; displayName = 'Contoso' } }
+        }
+    }
+
+    AfterAll { InModuleScope TenantKeep.Posture { $script:PostureSession = $null; $script:PostureGraphSessionCleared = $null } }
+
+    It 'refuses a delegated session that carries Directory.ReadWrite.All, naming it and the app it was granted to, before anything is read' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'admin@contoso.example'; AuthType = 'Delegated'; ClientId = '14d82eec-204b-4c2f-b7e8-296a70dab67e'; Scopes = @('Directory.Read.All', 'Directory.ReadWrite.All', 'openid') } }
+            $thrown = $null
+            try { $null = Assert-PostureGraphScope -RequiredScope 'Directory.Read.All' } catch { $thrown = $_.Exception.Message }
+            $thrown | Should -Match 'Connect-MgGraph'
+            $thrown | Should -Match 'app id 14d82eec-204b-4c2f-b7e8-296a70dab67e'
+            $thrown | Should -Match 'can write: Directory\.ReadWrite\.All\.'
+            $thrown | Should -Match 'Nothing was read'
+            $thrown | Should -Match 'Enterprise applications'
+            $thrown | Should -Match 'Connect-PostureSession'
+            $thrown | Should -Match '-AllowPermission'
+            $thrown | Should -Not -Match 'Directory\.Read\.All|openid' -Because 'a read or a sign-in basic is never named as a write'
+            $thrown | Should -Not -Match 'Remove-PostureStaleGrant' -Because 'that script removes only what the TenantKeep app retired'
+            $thrown | Should -Not -Match ([char]0x2014) -Because 'user-facing text has no em dash'
+            Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        }
+    }
+
+    It 'refuses <Scope> on a delegated session' -ForEach @(
+        @{ Scope = 'Mail.Send' }, @{ Scope = 'User.ReadWrite.All' }, @{ Scope = 'Application.ReadWrite.All' }, @{ Scope = 'DelegatedPermissionGrant.ReadWrite.All' }
+        @{ Scope = 'RoleManagement.ReadWrite.Directory' }, @{ Scope = 'Policy.ReadWrite.ConditionalAccess' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ Scope = $Scope } {
+            param($Scope)
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'cccccccc-0000-0000-0000-000000000001'; Scopes = @('Policy.Read.All', 'Directory.Read.All', $Scope) } }
+            { Assert-PostureGraphScope -RequiredScope 'Policy.Read.All' } | Should -Throw "*can write: $Scope.*"
+        }
+    }
+
+    It 'names every permission that can write, once each' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Directory.Read.All', 'Mail.Send', 'Directory.ReadWrite.All', 'Mail.Send') } }
+            { Assert-PostureGraphScope -RequiredScope 'Directory.Read.All' } | Should -Throw '*permissions that can write: Mail.Send, Directory.ReadWrite.All.*'
+        }
+    }
+
+    It 'lets a delegated session through that carries only read-only names and sign-in basics' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('openid', 'profile', 'offline_access', 'email', 'User.Read', 'Policy.Read.All', 'Directory.Read.All', 'BitLockerKey.ReadBasic.All') } }
+            $context = Assert-PostureGraphScope -RequiredScope 'Policy.Read.All', 'Directory.Read.All'
+            $context.TenantId | Should -Be 'tenant-guid'
+            $context.Scopes | Should -Contain 'Directory.Read.All'
+            (Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single)['displayName'] | Should -Be 'Contoso'
+        }
+    }
+
+    It 'refuses a delegated session whose permission list is empty, since it cannot tell that it holds nothing that can write' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @() } }
+            { Assert-PostureGraphScope } | Should -Throw '*lists no permissions*cannot tell*Nothing was read*'
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x' } }
+            { Assert-PostureGraphScope } | Should -Throw '*lists no permissions*' -Because 'a context with no Scopes property is no better than an empty one'
+        }
+    }
+
+    It 'refuses at the Graph request itself, so a read that skipped the scope check is held to the rule too' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Directory.Read.All', 'Directory.ReadWrite.All') } }
+            { Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+            { Invoke-PostureGraphStream -Uri 'organization/x/branding/localizations/0/bannerLogo' -ApiVersion v1.0 } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+            Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+        }
+    }
+
+    It 'stops a collector before it reads: Export-PostureCaSnapshot writes no folder' {
+        $out = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-graphsession-$([guid]::NewGuid().ToString('n'))"
+        try {
+            InModuleScope TenantKeep.Posture -Parameters @{ Out = $out } {
+                param($Out)
+                Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'Directory.ReadWrite.All') } }
+                { Export-PostureCaSnapshot -OutRoot $Out } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+                Should -Invoke Invoke-MgGraphRequest -Times 0 -Exactly
+            }
+            $out | Should -Not -Exist
+        }
+        finally { Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+
+    It 'leaves an application''s own session (<AuthType>) to its roles, as before' -ForEach @(
+        @{ AuthType = 'AppOnly' }, @{ AuthType = 'ManagedIdentity' }, @{ AuthType = 'EnvironmentVariable' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ AuthType = $AuthType } {
+            param($AuthType)
+            Test-PostureAppOnlySignIn -AuthType $AuthType | Should -BeTrue
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'identity'; AuthType = $AuthType; ClientId = 'x'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'Mail.Send') } }
+            $null = Assert-PostureGraphScope -RequiredScope 'Policy.Read.All'
+            (Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single)['displayName'] | Should -Be 'Contoso'
+        }
+    }
+
+    It 'does not judge the module''s own sign-in a second time: Connect-PostureSession hands its token to the SDK' {
+        $token = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; tid = 'tenant-guid'; scp = 'Directory.Read.All Policy.Read.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Token = $token } {
+            param($Token)
+            $script:PostureSession = @{ account = 'reader@contoso.example'; tokens = @{ graph = @{ accessToken = $Token } } }
+            # After Connect-MgGraph -AccessToken the context may list nothing; the token, judged at sign-in, does.
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = $null; Account = $null; AuthType = 'UserProvidedAccessToken'; ClientId = $null; Scopes = @() } }
+            $context = Assert-PostureGraphScope -RequiredScope 'Directory.Read.All'
+            $context.Scopes | Should -Be @('Directory.Read.All', 'Policy.Read.All')
+            $context.TenantId | Should -Be 'tenant-guid'
+            (Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single)['displayName'] | Should -Be 'Contoso'
+        }
+    }
+
+    It 'judges a Connect-MgGraph session opened over the module''s own: the session in use is no longer the one judged at sign-in' {
+        $token = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; tid = 'tenant-guid'; scp = 'Directory.Read.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Token = $token } {
+            param($Token)
+            $script:PostureSession = @{ account = 'reader@contoso.example'; tokens = @{ graph = @{ accessToken = $Token } } }
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'admin@contoso.example'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Directory.Read.All', 'Mail.Send') } }
+            { Assert-PostureGraphScope -RequiredScope 'Directory.Read.All' } | Should -Throw '*can write: Mail.Send.*'
+        }
+    }
+
+    # Pinned on purpose (docs/security-review.md says so): a token handed over with Connect-MgGraph -AccessToken is
+    # reported as UserProvidedAccessToken whether it is a person's or an application's (the GitHub Action sample
+    # signs in that way as an application), so the session alone cannot be judged. Changing this is a decision.
+    It 'does not judge a token handed over with Connect-MgGraph -AccessToken (<Case>), whatever it carries' -ForEach @(
+        @{ Case = 'no module session'; WithSession = $false }, @{ Case = 'over a Connect-PostureSession sign-in'; WithSession = $true }
+    ) {
+        $token = New-FakeJwt @{ aud = 'https://graph.microsoft.com'; tid = 'tenant-guid'; scp = 'Directory.Read.All' }
+        InModuleScope TenantKeep.Posture -Parameters @{ Token = $token; WithSession = $WithSession } {
+            param($Token, $WithSession)
+            if ($WithSession) { $script:PostureSession = @{ account = 'reader@contoso.example'; tokens = @{ graph = @{ accessToken = $Token } } } }
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'admin@contoso.example'; AuthType = 'UserProvidedAccessToken'; ClientId = 'x'; Scopes = @('Directory.Read.All', 'Directory.ReadWrite.All', 'Mail.Send') } }
+            $null = Assert-PostureGraphScope -RequiredScope 'Directory.Read.All'
+            (Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single)['displayName'] | Should -Be 'Contoso'
+            Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly
+        }
+    }
+
+    It 'judges a session again once it has changed, after one that passed' {
+        InModuleScope TenantKeep.Posture {
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Directory.Read.All') } }
+            $null = Assert-PostureGraphScope -RequiredScope 'Directory.Read.All'
+            Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; ClientId = 'x'; Scopes = @('Directory.Read.All', 'Directory.ReadWrite.All') } }
+            { Invoke-PostureGraphRequest -Uri 'organization' -ApiVersion v1.0 -Single } | Should -Throw '*can write: Directory.ReadWrite.All.*'
+        }
+    }
+}

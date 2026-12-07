@@ -9,6 +9,18 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- A Graph session someone opens with `Connect-MgGraph` as a person is held to the same rule as the module's own
+  sign-in: when it carries a permission that can write (`Directory.ReadWrite.All`, `Mail.Send`), every cmdlet that
+  reads Graph refuses it before anything is read, naming each permission and the app id, and says to remove that
+  consent from the app or to sign in with `Connect-PostureSession`, which takes `-AllowPermission`. A
+  `Connect-MgGraph` sign-in carries every permission the tenant granted the app it signed in through, so a session
+  of the Microsoft Graph Command Line Tools that once ran a setup script with `Application.ReadWrite.All` is refused
+  until that consent is removed (verify per SDK version). A session that lists no permissions is refused too. Until
+  now such a session was used as it came. An application's own session (the scheduled run's managed identity) is not
+  judged this way: its roles are what the customer granted it, `Mail.Send` among them when email alerts go through
+  Graph. Nor is a token obtained elsewhere and passed with `Connect-MgGraph -AccessToken`, with or without a
+  `Connect-PostureSession` sign-in open: the session does not say whether it is a person's or an application's, so
+  check its permissions before a run, or sign in with `Connect-PostureSession`. Decided 2026-12-05. (2026-12-05)
 - When the tenant's licences are not known, a check that needs a licence is not evaluated instead of being judged
   on its facts. The licences are not known when the profile names none and `01-subscribed-skus.json` was not
   collected, was read in part, or does not say every subscription's state and service plans. Until now every check

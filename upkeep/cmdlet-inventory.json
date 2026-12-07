@@ -733,6 +733,7 @@
         "Invoke-PostureAgentIdentityCollection.ps1",
         "Invoke-PostureAzureCollection.ps1",
         "Invoke-PostureEntraCollection.ps1",
+        "Invoke-PostureGraphRequest.ps1",
         "New-PostureProfile.ps1"
       ]
     },

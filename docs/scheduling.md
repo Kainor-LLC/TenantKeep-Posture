@@ -16,6 +16,14 @@ Two methods, both customer-side. The module itself stays read-only; sending live
 | `-EmailMethod Graph` (default) | `Mail.Send` application permission on the identity, admin consented, plus a sender mailbox (`-EmailFrom`) | `Mail.Send` lets an app send as any mailbox, so restrict it to the sender mailbox with an Exchange application access policy: `New-ApplicationAccessPolicy -AppId <id> -PolicyScopeGroupId ca-monitor@contoso.example -AccessRight RestrictAccess`. The cycle refuses to send if the scope is missing and says what to grant. `saveToSentItems` is false. |
 | `-EmailMethod Smtp` | `-SmtpServer`, `-SmtpPort` (587), `-SmtpCredential` from the scheduler's secret store, STARTTLS on by default | No Graph permission at all. Uses the customer's existing relay. |
 
+Graph email is for a scheduler that signs in as an application (the Automation deployment's managed identity, or
+the GitHub Action's app registration). A person's delegated sign-in, as in the launchd sample, cannot use it: the
+module refuses a delegated Graph session that carries `Mail.Send`, and a `Connect-MgGraph` sign-in carries every
+permission the tenant granted the app, so consenting `Mail.Send` there would stop every later collection too. The
+launchd sample signs in with read permissions only and sends email through SMTP (`EMAIL_TO`, `EMAIL_FROM`,
+`SMTP_SERVER`, and `SMTP_SECRET` naming a credential in a SecretManagement vault, or empty for a relay that needs no
+sign-in).
+
 The message carries the summary counts and the risk table in the body and `ca-changes.html` as an attachment.
 By default it is sent only when a risk-relevant change exists; `-EmailAlways` turns it into a daily digest. A run
 whose snapshot could not be read whole sends a notice instead, with or without `-EmailAlways` (see below).
@@ -32,7 +40,7 @@ services: Teams and email, above. A deployment that had the Automation variables
 |---|---|---|---|---|
 | Azure Automation runbook | System-assigned managed identity with application permissions | Blob container; the runbook downloads the newest run that read the whole snapshot and uploads the new one | Teams webhook or email, plus an alert rule on job failure | `deploy/automation/` (Bicep, deploy.ps1, grant script) and `deploy/schedules/automation-runbook.ps1` |
 | GitHub Action | App registration with a federated credential (OIDC), no secret | A private repo, one commit per run | Teams webhook, plus GitHub's failed-workflow notification | `deploy/schedules/github-action.yml` |
-| macOS launchd | The admin's own delegated sign-in, token cache reused | `~/tenantkeep/evidence` | Teams webhook, plus the `.err` log | `deploy/schedules/launchd/` |
+| macOS launchd | The admin's own delegated sign-in, token cache reused | `~/tenantkeep/evidence` | Teams webhook or email through SMTP, plus the `.err` log | `deploy/schedules/launchd/` |
 
 ## Deploying the Automation variant
 

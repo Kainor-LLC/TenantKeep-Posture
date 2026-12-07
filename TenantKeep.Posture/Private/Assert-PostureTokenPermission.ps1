@@ -9,6 +9,10 @@
 # Asked for by every sign-in and granting no access to data.
 $script:PostureSignInBasics = @('openid', 'profile', 'offline_access', 'email')
 
+# The Connect-MgGraph session last judged and let through (Assert-PostureGraphSessionPermission), so each Graph page
+# does not judge it again.
+$script:PostureGraphSessionCleared = $null
+
 # The words Microsoft uses in the name of a permission that changes something.
 $script:PostureWriteWords = @('Write', 'Manage', 'FullControl', 'PrivilegedOperations', 'Send', 'Create', 'Delete', 'Remove', 'Revoke', 'EnableDisable', 'Register', 'AsApp', 'Update')
 
@@ -160,4 +164,62 @@ function Assert-PostureTokenPermission {
         throw "The sign-in to $appName (app id $ClientId) carries $(if ($refused.Count -eq 1) { 'a permission' } else { 'permissions' }) that can write: $list. TenantKeep Posture only reads, and refuses a sign-in that could change the tenant. Nothing was read. To fix it, remove $(if ($refused.Count -eq 1) { 'it' } else { 'them' }) from the app registration, revoke the consent the tenant granted for $(if ($refused.Count -eq 1) { 'it' } else { 'them' }) on the app's enterprise application, and sign in again. To go on anyway, name each one with -AllowPermission $list."
     }
     return $allowed
+}
+
+function Assert-PostureGraphSessionPermission {
+    <#
+    .SYNOPSIS
+        Refuses a Graph session a person opened with Connect-MgGraph when it carries a permission that can write,
+        before anything is read with it: the rule Assert-PostureTokenPermission holds the module's own sign-in to.
+    .DESCRIPTION
+        A Connect-MgGraph sign-in (AuthType Delegated) carries every delegated permission the tenant granted the app it
+        signed in through, not only those named in -Scopes (verify per SDK version), so a session meant for reading
+        can hold Directory.ReadWrite.All left over from a setup script. Each permission in the context's Scopes is
+        judged as a Graph permission on the main sign-in (Get-PostureWritePermission): a sign-in basic, one app.json
+        names for Graph, or one read-only by name passes, and anything else is refused, naming each permission and
+        the app id. A session that lists no permissions is refused too: the module cannot say it holds nothing that
+        writes.
+
+        Not judged here:
+        - The module's own sign-in (Connect-PostureSession). It hands its token to the SDK with Connect-MgGraph
+          -AccessToken, which the SDK reports as UserProvidedAccessToken, and Assert-PostureTokenPermission judged that
+          token when it was obtained. A Delegated context while a module session is open means someone ran
+          Connect-MgGraph after it, so that session is the one in use and is judged.
+        - An application's own session (Test-PostureAppOnlySignIn: AppOnly, ManagedIdentity, EnvironmentVariable).
+          The scheduled run's managed identity may hold Mail.Send, granted by
+          deploy/automation/Grant-ManagedIdentityGraphRole.ps1 -IncludeMailSend for the notification script, and its
+          roles are what the customer granted it knowingly.
+        - A token someone obtained elsewhere and handed over with Connect-MgGraph -AccessToken outside
+          Connect-PostureSession (UserProvidedAccessToken with no module session). The context does not say whether
+          it is a person's or an application's (the GitHub Action sample signs in that way as an application), and
+          may list nothing (verify). With a module session open, a UserProvidedAccessToken context is taken to be the
+          module's own token, so another token handed over after Connect-PostureSession is not judged either.
+          docs/security-review.md tells the reader to check such a session's permissions before a run.
+        A session that passed is remembered by its app id, account and permission list, so each Graph page does not
+        judge it again; any change to those is judged afresh.
+    .PARAMETER Context
+        The Graph SDK's context (Get-MgContext). Nothing to judge when $null.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()] [object] $Context)
+
+    $ErrorActionPreference = 'Stop'
+    if ($null -eq $Context) { return }
+    $read = { param([string] $Name) if ($Context -is [System.Collections.IDictionary]) { $Context[$Name] } elseif ($Context.PSObject.Properties[$Name]) { $Context.$Name } }
+    if ([string](& $read 'AuthType') -ne 'Delegated') { return }
+    $clientId = [string](& $read 'ClientId')
+    $scopes = @(@(& $read 'Scopes') | ForEach-Object { [string]$_ } | Where-Object { $_ })
+    $key = "$clientId|$([string](& $read 'Account'))|$($scopes -join ' ')"
+    if ($scopes.Count -gt 0 -and [string]::Equals([string]$script:PostureGraphSessionCleared, $key, [System.StringComparison]::Ordinal)) { return }
+    $app = $(if ($clientId) { "app id $clientId" } else { 'an app id the session does not name' })
+    if ($scopes.Count -eq 0) {
+        throw "The Microsoft Graph session opened with Connect-MgGraph ($app) lists no permissions, so TenantKeep Posture cannot tell that it holds nothing that can write. Nothing was read with it. Sign in with Connect-PostureSession instead."
+    }
+    $refused = @(Get-PostureWritePermission -App main -Scope $scopes -Audience 'https://graph.microsoft.com')
+    if ($refused.Count -gt 0) {
+        $one = $refused.Count -eq 1
+        $list = $refused -join ', '
+        throw "The Microsoft Graph session opened with Connect-MgGraph ($app) carries $(if ($one) { 'a permission' } else { 'permissions' }) that can write: $list. TenantKeep Posture only reads, and refuses a session that could change the tenant. Nothing was read with it. A Connect-MgGraph sign-in carries every permission the tenant granted the app, not only those named in -Scopes. To fix it, remove the consent for $(if ($one) { 'it' } else { 'them' }) from that app in the Microsoft Entra admin center (Enterprise applications, the app with $app, Permissions) and connect again. Or sign in with Connect-PostureSession, which takes -AllowPermission $list for a permission that is meant to be there."
+    }
+    $script:PostureGraphSessionCleared = $key
 }

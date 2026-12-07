@@ -6,6 +6,8 @@ function Assert-PostureGraphScope {
     .DESCRIPTION
         Cmdlets never connect on their own (docs/conventions.md). This check runs before any Graph call so a half-scoped session
         fails up front instead of partway through a run. App-only sessions expose role names in the same Scopes list.
+        A session a person opened with Connect-MgGraph is refused first if it carries a permission that can write
+        (Assert-PostureGraphSessionPermission), before any scope is compared or anything read.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -20,6 +22,7 @@ function Assert-PostureGraphScope {
     if (-not $context) {
         throw "No Microsoft Graph session. Run: Connect-MgGraph -Scopes $(@(@($RequiredScope) + @($AnyOfScope)) -join ', ') -NoWelcome"
     }
+    Assert-PostureGraphSessionPermission -Context $context
 
     $granted = @($context.Scopes)
     $tenantId = [string]$context.TenantId

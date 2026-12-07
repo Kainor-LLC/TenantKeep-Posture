@@ -103,9 +103,15 @@ run) and what the record shows afterwards (below).
   app registration of your own named with `-ClientId`) is checked before it is used: if it carries any permission
   that can write, by its name, the sign-in is refused, the message names the permission and the API, and nothing is
   read with it. This holds for your own registration as well, so adding a write permission to it stops the run
-  rather than widening it. A Graph session you open yourself with `Connect-MgGraph` is not checked this way: the
-  entry points above still keep the run to reads, but the token could carry what other scripts were granted, so
-  check its scopes (`(Get-MgContext).Scopes`) before a run.
+  rather than widening it. A Graph session you open yourself with `Connect-MgGraph`, as a person, is held to the same
+  rule before anything is read with it. It carries every permission the tenant granted the app it signed in through,
+  not only those named in `-Scopes`, so one left over from a setup script stops the run until that consent is removed
+  from the app or you sign in with `Connect-PostureSession` instead. An application's own session (the scheduled
+  run's managed identity) is not judged this way: its roles are the ones you granted it, `Mail.Send` among them when
+  email alerts go through Graph, and the entry points above are what keep it to reads. Nor is a token you obtained
+  yourself and passed with `Connect-MgGraph -AccessToken`, whether or not a `Connect-PostureSession` sign-in is open:
+  the session does not say whether that token is a person's or an application's, so check its permissions
+  (`(Get-MgContext).Scopes`) before a run, or sign in with `Connect-PostureSession`.
 - **Your own app registration, if your policy allows no third-party app.** `deploy/setup/New-PostureOwnApp.ps1`
   registers a single-tenant app in your tenant with the same read permissions as the TenantKeep app, no secret, no
   certificate and no web redirect, and refuses any permission the module would refuse on a token. Runs then sign

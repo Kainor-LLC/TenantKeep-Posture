@@ -232,6 +232,7 @@ function Invoke-PostureGraphStream {
 
     $ErrorActionPreference = 'Stop'
     $url = "https://graph.microsoft.com/$ApiVersion/$($Uri.TrimStart('/'))"
+    Assert-PostureGraphSessionPermission -Context $(try { Get-MgContext } catch { $null })
     $null = $script:GraphApiVersionsUsed.Add($ApiVersion)
     Add-PostureCallRecord -Service graph -Method GET -Target $url
     $temp = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-stream-$([guid]::NewGuid().ToString('n'))"
@@ -256,7 +257,8 @@ function Invoke-PostureGraphPage {
     .SYNOPSIS
         One Graph request with the retry policy: throttling and transient failures waited out, an expired token
         renewed. Throws only what persists, with Graph's own message and the URL it stopped at. A request that is not
-        one of the module's reads is refused before it is sent (Assert-PostureGraphRead).
+        one of the module's reads is refused before it is sent (Assert-PostureGraphRead), and so is any request on a
+        Connect-MgGraph session that carries a permission that can write (Assert-PostureGraphSessionPermission).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -271,6 +273,8 @@ function Invoke-PostureGraphPage {
     # Here and not in the wrapper: this is the one place that calls Invoke-MgGraphRequest with JSON back, so every
     # page is held to it, the first and each next link, whoever calls.
     Assert-PostureGraphRead -Url $Url -Method $Method -Body $Body
+    # And the session it goes out on: a Connect-MgGraph session that can write is refused here too, whoever calls.
+    Assert-PostureGraphSessionPermission -Context $(try { Get-MgContext } catch { $null })
     $policy = $script:PostureGraphRetry
     $attempt = 0; $renewals = 0
     # The ledger counts the page once, however many retries it takes; a batch counts each request inside it too.
