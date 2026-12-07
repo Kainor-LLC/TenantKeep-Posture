@@ -7,7 +7,35 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
-## 0.4.3-alpha (Unreleased)
+## 0.4.3-alpha (2026-12-07)
+
+The short version, for someone coming from 0.4.2-alpha.
+
+- The catalog holds 572 checks in 16 domains (catalog 2026.12.0), where 0.4.2-alpha had 566. The six new ones are
+  ID-088, GV-023, DEV-049, DEV-050, EM-050 and AZ-060, and the Maester reference moves to 3.0.0, with 226 of its tests
+  covered.
+- No permission was added to or taken off the TenantKeep app or the second app, so there is nothing new to approve.
+  The new reads use permissions and roles the module already asks for. The BitLocker permissions are now spelled
+  `BitlockerKey` as Microsoft writes them; Entra matches the names without regard to case (verify), so an approval
+  already given stands.
+- Every sign-in by a person refuses a token that carries a permission that can write, before anything is read, and
+  so does every cmdlet that reads Graph through a `Connect-MgGraph` session a person opened. A Graph Command Line
+  Tools session that once ran a setup script with a write permission is refused until that consent is removed from
+  the app, or the run signs in with `Connect-PostureSession`, whose `-AllowPermission` lets named permissions through.
+- When the tenant's licences are not known, a check that needs a licence has no answer instead of being judged, and
+  Run Health says so under "Licences not known". Name the licences with `New-PostureProfile -Licenses`, or collect
+  again. Every fact provider now reads the licences where the engine does: the profile when it names some, else the
+  subscriptions read whole.
+- An Intune policy whose only assignments exclude a group no longer counts as assigned, and the Intune collector now
+  keeps a setting that has no value. Evidence collected before keeps the old count, so collect Intune again.
+- A copy of the module that differs from its signed manifest no longer loads. Each release also carries a software
+  bill of materials and a build provenance attestation.
+- A run can sign in through the organisation's own app registrations, made with
+  `deploy/setup/New-PostureOwnApp.ps1`, for a policy that allows no third-party multi-tenant app.
+- A value TenantKeep does not know, a list read that gets no list, and a row of a kind or state it does not know no
+  longer pass a check: each has no answer, naming what was not known. Every score shows how many checks it judged.
+
+Every change in 0.4.3-alpha, and why, follows entry by entry.
 
 - Two new checks, each filed under the Maester 3.0.0 test it judges, so 226 Maester tests are covered. EM-050 fails an
   app limited to some mailboxes by Exchange RBAC for Applications (a role assignment to the app with a management scope,

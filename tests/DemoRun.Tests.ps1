@@ -63,6 +63,18 @@ Describe 'Demo tenant' {
         @($op011['affected']).Count | Should -Be 1
     }
 
+    It 'starts every incident week on a Monday no later than the day the demo is dated, a Sunday included' {
+        # The newest week was dated the Monday after a Sunday, a day in the future, as the Defender collector never writes.
+        $sunday = [datetime]::new(2026, 12, 6, 15, 30, 0, [System.DateTimeKind]::Utc)
+        $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path (Join-Path $TestDrive 'fernquill-sunday') -AsOf $sunday
+        $weeks = @((Get-Content -Raw -LiteralPath (Join-Path $made.Evidence 'def-05-incidents-weekly.json') | ConvertFrom-Json -AsHashtable)['Weeks'])
+        $weeks.Count | Should -Be 12
+        $starts = @($weeks | ForEach-Object { [datetime]::ParseExact([string]$_['WeekStart'], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture) })
+        @($starts | Where-Object { $_ -gt $sunday.Date }) | Should -BeNullOrEmpty -Because 'no week starts after the day the demo is dated'
+        @($starts | Where-Object { $_.DayOfWeek -ne 'Monday' }) | Should -BeNullOrEmpty -Because 'the Defender collector starts a week on Monday'
+        $starts[-1] | Should -Be ([datetime]::new(2026, 11, 30)) -Because 'the newest week is the one holding that Sunday'
+    }
+
     It 'shows a believable mix: mostly passing, real gaps, an accepted risk' {
         @($script:Results | Where-Object { $_['status'] -eq 'pass' }).Count | Should -BeGreaterThan 100
         @($script:Results | Where-Object { $_['status'] -eq 'fail' }).Count | Should -BeGreaterThan 20

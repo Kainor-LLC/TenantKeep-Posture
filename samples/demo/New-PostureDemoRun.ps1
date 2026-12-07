@@ -841,7 +841,7 @@ Write-Demo 'def-13-mail-incidents' ([ordered]@{ WindowDays = 30; StaleHours = 24
 Write-Demo 'def-05-incidents-summary' @{ Active = 3; OpenOver7Days = 1; OpenOver7DaysUnassigned = 0; BySeverity = @(@{ Name = 'Medium'; Count = 2 }, @{ Name = 'Low'; Count = 1 }) }
 # Seven open alerts, none of them high and untriaged for a day, and no investigation stuck (EP-037, EP-038).
 Write-Demo 'def-08-alerts-summary' ([ordered]@{ Open = 7; WindowHours = 24; HighNotTriaged = 0; HighNotTriagedUnknown = 0; EndpointActionsWaiting = 0; EndpointActionsUnfinished = 0; EndpointActionsUnknown = 0; Groups = @() })
-Write-Demo 'def-05-incidents-weekly' @{ Weeks = @(for ($w = 11; $w -ge 0; $w--) { @{ WeekStart = $AsOf.AddDays(-7 * $w - [int]$AsOf.DayOfWeek + 1).ToString('yyyy-MM-dd'); Total = 2 + $rnd.Next(7); High = $(if ($w -in 9, 4) { 1 } else { 0 }) } }) }
+Write-Demo 'def-05-incidents-weekly' @{ Weeks = @(for ($w = 11; $w -ge 0; $w--) { @{ WeekStart = $AsOf.AddDays(-7 * $w - (([int]$AsOf.DayOfWeek + 6) % 7)).ToString('yyyy-MM-dd'); Total = 2 + $rnd.Next(7); High = $(if ($w -in 9, 4) { 1 } else { 0 }) } }) }
 $controls = @(
     @('Ensure all users can complete multifactor authentication', 'Identity', 9, 9, 'Completed'), @('Require MFA for administrative roles', 'Identity', 10, 10, 'Completed'), @('Block legacy authentication', 'Identity', 8, 8, 'Completed')
     @('Enable Microsoft Entra ID Identity Protection sign-in risk policies', 'Identity', 7, 0, 'Default'), @('Enable Microsoft Entra ID Identity Protection user risk policies', 'Identity', 7, 0, 'Default'), @('Use least privileged administrative roles', 'Identity', 1, 1, 'Completed')
