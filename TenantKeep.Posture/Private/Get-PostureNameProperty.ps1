@@ -41,6 +41,7 @@ MalwareQuarantineTag profiles Resource ReviewMailbox Segments WorkspaceId
 EventHub PolicyDefinitionId redirectUris
 Applications ServicePrincipals
 clientMachineName identifier serviceAccount
+CredentialName ErrorMessage Expression Issuer Subject
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -262,4 +263,6 @@ restrictionType siteCreationDefaultManagedPath synchronizationClientVersion sync
 synchronizationPreventionType tenantDefaultTimezone trustAffinityLevel userProperty
 x509CertificateAuthenticationDefaultMode x509CertificateAuthenticationMode x509CertificateDefaultRequiredAffinityLevel
 x509CertificateField x509CertificateRequiredAffinityLevel x509CertificateRuleType
+ApplicationsWithCredentials audiences CredentialId lastMembershipUpdated membershipRuleProcessingState osMinimumVersion
+ProcessingState
 '@), [System.StringComparer]::OrdinalIgnoreCase)

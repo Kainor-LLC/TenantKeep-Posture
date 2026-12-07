@@ -16,7 +16,8 @@ function Get-PostureIdentityFact {
         04-pim-alerts, 04-pim-alert-stale and 04-pim-alert-outside, for ID-081, ID-084 and ID-085;
         05-auth-registration-admins, for ID-005; 10-exchange-sharepoint-app-permissions, for ID-011. 10-app-registration-owners, with 05-auth-registration
         and 10-service-principals looked up by key, for ID-070 and ID-071; with 10-service-principals and 06-users-guests, for ID-076.
-        02-authentication-flows-policy, for ID-075. 10-app-proxy, for ID-077. 04-role-holders-service-principals and its
+        02-authentication-flows-policy, for ID-075. 10-app-proxy, for ID-077. 10-app-federated-credentials, a row at a
+        time, and its summary, for ID-088. 04-role-holders-service-principals and its
         summary, 10-service-principals looked up by key and the lists of agents and blueprint principals, for ID-080.
     #>
     [CmdletBinding()]
@@ -1864,6 +1865,51 @@ function Get-PostureIdentityFact {
         $facts.proxyAppsWithoutPreauthentication = $(if ($through.Count -gt 0 -or $vague.Count -eq 0) { $through.Count } else { $null })
         $affected.proxyAppsWithoutPreauthentication = @($through | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "pre-authentication: $([string](& $v $_ 'ExternalAuthenticationType'))" } } | Sort-Object { $_.name })
         if ($vague.Count -gt 0 -and $through.Count -gt 0) { $notes['ID-077'] = "Judged on the applications whose settings were read; $($vague.Count) were not." }
+    }
+
+    # ID-088 (Maester MT.1226): no federated identity credential for GitHub Actions or GitLab trusts a subject that can be
+    # renamed. A repository or project path can be renamed, or freed and taken by someone else, who then signs in as the
+    # application; a numeric id never moves. GitHub is known by its issuer, token.actions.githubusercontent.com, with an
+    # enterprise's own path after it or none. Its subject is immutable when it leads with repo:owner@ownerId/repo@repoId:,
+    # the form GitHub sends once immutable subjects are on in the repository's or organisation's OIDC settings
+    # (Microsoft's "Migrate GitHub Actions federated credentials to immutable subjects", read 2026-12-06), or when a
+    # subject built from a template carries the repository_id claim with its number. GitLab is known by gitlab.com as the
+    # issuer, or on a GitLab of the organisation's own by its claims (project_path, project_id, ref_type), as Maester
+    # reads it. Its subject is immutable when it leads with project_id:<number>, which a project gets by setting
+    # ci_id_token_sub_claim_components (Microsoft's "Mutable subjects in federated identity credentials", read
+    # 2026-12-06), or through a flexible credential that matches the project_id claim. A marker counts only as a claim,
+    # with its number in a subject, so a path that merely holds the word (repo:contoso/deploy:ref:refs/heads/repository_id)
+    # is still a path. An expression counts when it matches claims['repository_id'] or claims['project_id'], or holds an
+    # id-led subject; its language is not otherwise read (verify on a live flexible credential). A credential from any
+    # other issuer is not judged. The rows are read a row at a time, from the CSV where there is one.
+    $ficSummary = & $load '10-app-federated-credentials-summary'
+    $ficRenameable = [System.Collections.Generic.List[object]]::new(); $ficState = @{ judged = 0; unsaid = 0 }
+    $haveFic = Read-PostureEvidenceRow -Folder $Evidence -Name '10-app-federated-credentials' -OnRow {
+        param($_row)
+        $issuer = [string](Get-PostureValue $_row 'Issuer'); $subject = [string](Get-PostureValue $_row 'Subject'); $expression = [string](Get-PostureValue $_row 'Expression')
+        $text = $(if ($subject) { $subject } else { $expression })
+        $gitLabClaims = $text -match '(?:^|[''"])project_(?:id|path):|(?:^|[:''"])ref_type:|\bproject_(?:id|path)\b'
+        $provider = $(if ($issuer -match '^https://token\.actions\.githubusercontent\.com(/[^/]+)?/?$') { 'GitHub' } elseif ($issuer -match '^https://gitlab\.com/?$' -or $gitLabClaims) { 'GitLab' } elseif (-not $issuer) { $null } else { 'other' })
+        if ($provider -eq 'other') { return }
+        if ($null -eq $provider -or -not $text) { $ficState.unsaid++; return }
+        $ficState.judged++
+        $ficClaim = $(if ($provider -eq 'GitHub') { 'repository_id' } else { 'project_id' })
+        $idLed = $(if ($provider -eq 'GitHub') { 'repo:[^:@/''"]+@\d+/[^:@/''"]+@\d+:' } else { 'project_id:\d+(?::|$|[''"])' })
+        $immutable = $(if ($subject) { $subject -match "^$idLed" -or $subject -match "(?:^|:)$($ficClaim):\d+(?::|$)" }
+            else { $expression -match "claims\[\s*['""]$ficClaim['""]\s*\]" -or $expression -match "(?:^|['""\s])$idLed" })
+        if (-not $immutable) { $ficRenameable.Add([ordered]@{ name = "$([string](Get-PostureValue $_row 'DisplayName')): $([string](Get-PostureValue $_row 'CredentialName'))"; detail = "trusts $provider by a path that can be renamed: $text" }) }
+    }
+    if (-not $haveFic) { & $missing 'ID-088' '10-app-federated-credentials' }
+    elseif ($null -eq $ficSummary) { & $missing 'ID-088' '10-app-federated-credentials-summary' }
+    else {
+        $ficNotRead = Get-PostureValue $ficSummary 'CredentialsNotRead'
+        $gaps = @($(if ($null -eq $ficNotRead) { '10-app-federated-credentials-summary.json does not say how many registrations came without their credentials and were not read' } elseif ([int]$ficNotRead -gt 0) { "$([int]$ficNotRead) application(s) came back without their federated credentials, which were not read" }),
+            $(if ($ficState.unsaid -gt 0) { "$($ficState.unsaid) credential(s) do not say their issuer, or a GitHub or GitLab one says neither its subject nor an expression" })) | Where-Object { $_ }
+        $facts.federatedCredentialsRenameable = $(if ($ficRenameable.Count -gt 0 -or @($gaps).Count -eq 0) { $ficRenameable.Count } else { $null })
+        $affected.federatedCredentialsRenameable = @($ficRenameable | Sort-Object { $_.name })
+        if (@($gaps).Count -gt 0 -and $ficRenameable.Count -eq 0) { $notEvaluated['ID-088'] = "Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: $(@($gaps) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif (@($gaps).Count -gt 0) { $notes['ID-088'] = "Judged on the credentials that could be read; $(@($gaps) -join '; ')." }
+        elseif ($ficState.judged -eq 0) { $notApplicable['ID-088'] = 'No application has a federated identity credential for GitHub Actions or GitLab.' }
     }
 
     # ID-075 (Zero Trust 21823): guests cannot make their own account through a self-service sign-up user flow.

@@ -457,6 +457,8 @@ $memberOfGroup = @($groups | Where-Object { $_.DisplayName -eq 'Intune - Phones'
 $memberOfGroup.MembershipRule = "user.memberOf -any (group.objectId -in ['$(Get-DemoId 'e5000000' 13)', '$(Get-DemoId 'e5000000' 15)'])"
 Write-Demo '07-groups' @($groups)
 Write-Demo '07-groups-memberof' @(@{ Id = $memberOfGroup.Id; DisplayName = $memberOfGroup.DisplayName; DynamicMembershipPriority = 'Standard' })
+# Every dynamic group's rule processing has succeeded (GV-023).
+Write-Demo '07-groups-dynamic-status' @($groups | Where-Object { $_.Dynamic } | ForEach-Object { [ordered]@{ Id = $_.Id; DisplayName = $_.DisplayName; ProcessingState = 'On'; Status = 'Succeeded' } })
 # Whether each group a Conditional Access policy names is protected (CA-039): two role-assignable ones, one that anyone who
 # manages groups can change, and one that is gone.
 Write-Demo '07-ca-groups' @(
@@ -489,6 +491,13 @@ Write-Demo '10-app-registration-owners' @(
     (& $owners 3 'Intranet Search' 0 @() @())
     (& $owners 4 'Plotter Gateway' 2 @($admins[0].Upn) @($admins[0].Id, (Get-DemoId 'd4000000' 7)))
 )
+# The deployment pipeline signs in as Drawing Vault Sync from GitHub Actions, trusting the repository by its numeric ids,
+# and a cluster's workload from another issuer (ID-088).
+Write-Demo '10-app-federated-credentials' @(
+    [ordered]@{ Id = (Get-DemoId 'f6000000' 1); AppId = (Get-DemoId 'f7000000' 1); DisplayName = 'Drawing Vault Sync'; CredentialId = (Get-DemoId 'f8000000' 1); CredentialName = 'github-deploy'; Issuer = 'https://token.actions.githubusercontent.com'; Subject = 'repo:fernquill@40112233/drawing-vault@771100221:environment:production' }
+    [ordered]@{ Id = (Get-DemoId 'f6000000' 1); AppId = (Get-DemoId 'f7000000' 1); DisplayName = 'Drawing Vault Sync'; CredentialId = (Get-DemoId 'f8000000' 2); CredentialName = 'aks-sync-worker'; Issuer = 'https://eastus.oic.prod-aks.azure.com/00000000-0000-0000-0000-000000000000/11111111-1111-1111-1111-111111111111/'; Subject = 'system:serviceaccount:vault:sync-worker' }
+)
+Write-Demo '10-app-federated-credentials-summary' ([ordered]@{ Applications = 4; ApplicationsWithCredentials = 1; Credentials = 2; CredentialsNotRead = 0 })
 # The id of a demo service principal, from its application id: the grants below and the service principal list agree on it.
 $spId = { param([string] $AppId) [guid]::new(([System.Security.Cryptography.MD5]::HashData([System.Text.Encoding]::UTF8.GetBytes("sp$AppId")))).ToString() }
 Write-Demo '10-graph-app-permissions' @(
@@ -665,7 +674,7 @@ $cps = { param([string] $Id, [string] $Name, [string] $Type, [hashtable] $Settin
 Write-Demo '09-intune-compliance-policy-settings' @(
     (& $cps 'cp-win' 'Windows - Baseline compliance' 'windows10CompliancePolicy' @{ bitLockerEnabled = $true; secureBootEnabled = $true; codeIntegrityEnabled = $true; tpmRequired = $true; defenderEnabled = $true; antivirusRequired = $true; deviceThreatProtectionEnabled = $true; deviceThreatProtectionRequiredSecurityLevel = 'low'; osMinimumVersion = '10.0.22631' })
     (& $cps 'cp-mac' 'macOS - Baseline compliance' 'macOSCompliancePolicy' @{ systemIntegrityProtectionEnabled = $true; storageRequireEncryption = $true; firewallEnabled = $true; gatekeeperAllowedAppSource = 'macAppStoreAndIdentifiedDevelopers'; osMinimumVersion = '15.0' })
-    (& $cps 'cp-ios' 'iOS - Baseline compliance' 'iosCompliancePolicy' @{ securityBlockJailbrokenDevices = $true; passcodeRequired = $true; osMinimumVersion = '18.0'; advancedThreatProtectionRequiredSecurityLevel = 'low' })
+    (& $cps 'cp-ios' 'iOS - Baseline compliance' 'iosCompliancePolicy' @{ securityBlockJailbrokenDevices = $true; passcodeRequired = $true; passcodeBlockSimple = $true; passcodeMinimumLength = 6; passcodeMinutesOfInactivityBeforeLock = 5; passcodeMinutesOfInactivityBeforeScreenTimeout = 5; osMinimumVersion = '18.0'; advancedThreatProtectionRequiredSecurityLevel = 'low' })
     (& $cps 'cp-and' 'Android - Fully managed' 'androidDeviceOwnerCompliancePolicy' @{ securityBlockJailbrokenDevices = $true; passwordRequired = $true; storageRequireEncryption = $true })
 )
 Write-Demo '09-intune-config-profile-settings' @(

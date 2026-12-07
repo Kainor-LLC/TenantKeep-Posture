@@ -775,7 +775,11 @@
     "agentObjectsUnownedOrDisabled": "Agents and agent blueprints with no owner, or disabled",
     "pimNotificationGaps": "Privileged roles with a PIM notification sent to nobody",
     "pimStaleAccounts": "Stale accounts in a role, as PIM finds them",
-    "pimAssignedOutside": "Roles assigned outside PIM, as PIM finds them"
+    "pimAssignedOutside": "Roles assigned outside PIM, as PIM finds them",
+    "federatedCredentialsRenameable": "GitHub or GitLab credentials on a path that can be renamed",
+    "dynamicGroupsProcessingFailed": "Dynamic groups whose rule processing failed",
+    "iosStrongPasscode": "Every iPhone held to a strong passcode and a five-minute lock",
+    "iosMinimumOsVersionSet": "Every iPhone held to a minimum iOS version"
   },
   "thresholds": {
     "adminRoleList": "Administrator roles held to phishing-resistant MFA (microsoft, or microsoftAndCisa)",
@@ -898,6 +902,9 @@
     "policyExclusions": "What a policy may leave out (microsoft for what Microsoft's pages leave out, or breakGlassOnly)",
     "maxAdminSessionHours": "Hours an administrator may stay signed in, at most",
     "minIdentityAlertsClassifiedPct": "Defender for Identity alerts classified (%), at least",
-    "minIdentityAlerts": "Defender for Identity alerts needed to judge, at least"
+    "minIdentityAlerts": "Defender for Identity alerts needed to judge, at least",
+    "minIosPasscodeLength": "Shortest iOS passcode (characters)",
+    "maxIosPasscodeLockMinutes": "Longest delay before the iOS passcode is asked (minutes)",
+    "maxIosScreenLockMinutes": "Longest idle time before an iPhone locks (minutes)"
   }
 }

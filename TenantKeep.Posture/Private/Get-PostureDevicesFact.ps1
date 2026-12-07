@@ -7,7 +7,8 @@ function Get-PostureDevicesFact {
         BitLocker key presence.
     .DESCRIPTION
         Thresholds read: minCompliancePct, maxHybridJoinedPct, minAutopilotPct, minBitLockerEscrowedPct,
-        minMacEncryptedPct, minAppleCertDays, minLinuxDevices. Profile read: platforms, byod. minCompliancePct,
+        minMacEncryptedPct, minAppleCertDays, minLinuxDevices, minIosPasscodeLength, maxIosPasscodeLockMinutes,
+        maxIosScreenLockMinutes. Profile read: platforms, byod. minCompliancePct,
         maxHybridJoinedPct, minAutopilotPct and minLinuxDevices have no value until the profile or a baseline sets
         them: they are targets the organisation chooses, and the checks that compare with them have no answer before.
     #>
@@ -21,7 +22,7 @@ function Get-PostureDevicesFact {
     )
 
     $ErrorActionPreference = 'Stop'
-    $t = @{ minCompliancePct = $null; maxHybridJoinedPct = $null; minAutopilotPct = $null; minBitLockerEscrowedPct = 100; minMacEncryptedPct = 100; minAppleCertDays = 60; minLinuxDevices = $null; maxAdOnlyWindowsPct = 5; maxPartnerHeartbeatDays = 7; minPartnerMacCompliantPct = 90; maxConnectorSilentDays = 3; maxVppSyncDays = 1; maxMdeHeartbeatDays = 7 }
+    $t = @{ minCompliancePct = $null; maxHybridJoinedPct = $null; minAutopilotPct = $null; minBitLockerEscrowedPct = 100; minMacEncryptedPct = 100; minAppleCertDays = 60; minLinuxDevices = $null; maxAdOnlyWindowsPct = 5; maxPartnerHeartbeatDays = 7; minPartnerMacCompliantPct = 90; maxConnectorSilentDays = 3; maxVppSyncDays = 1; maxMdeHeartbeatDays = 7; minIosPasscodeLength = 6; maxIosPasscodeLockMinutes = 5; maxIosScreenLockMinutes = 5 }
     foreach ($k in @($Thresholds.Keys)) { $t[$k] = $Thresholds[$k] }
     # Parsed once per evaluation and shared with the other domains (Read-PostureEvidenceFile); a missing file is
     # $null, an empty one an empty array.
@@ -537,6 +538,111 @@ function Get-PostureDevicesFact {
         }
     }
     else { & $missing @('DEV-028', 'DEV-029', 'DEV-030', 'DEV-032') '09-intune-compliance-policies' }
+
+    # DEV-049 and DEV-050 (near Maester MT.1229, and MT.1230): every iPhone and iPad is held by its compliance policy to a
+    # strong passcode (DEV-049) and to a minimum iOS version (DEV-050). The passcode bar is the values of Microsoft's
+    # enhanced security level (level 2) for iOS compliance (iOS/iPadOS security configuration framework, read
+    # 2026-12-06): a passcode required, simple ones blocked, six characters at least, and both the delay before the passcode is asked once the screen locks
+    # (passcodeMinutesOfInactivityBeforeLock) and the idle time before the screen locks
+    # (passcodeMinutesOfInactivityBeforeScreenTimeout, beta) five minutes at most. Maester asks fifteen minutes of the
+    # first only, and fails Immediately (0), which the settings page offers for both, so MT.1229 stays planned in
+    # checks/references/maester.json and DEV-049 is not filed under it; that Graph writes Immediately as 0 is (verify). The version bar is that one is set: the current release moves, and nothing in the repository says which
+    # it is. A device is held to every policy that reaches it, so the bar holds when a policy that meets it reaches all
+    # users or all devices with no group left out and no filter, or when every assigned iOS policy meets it. An assigned
+    # policy that falls short fails the check unless one that meets it reaches everybody. A setting with no value is
+    # Microsoft's Not configured (the settings page: "This setting isn't evaluated for compliance"), which falls short;
+    # one not saved at all (a run before 0.4.3 left out a passcode setting with no value) is not known. No assigned iOS
+    # policy at all fails both, as Maester fails it: nothing then holds an iPhone to anything.
+    $iosSettings = & $load '09-intune-compliance-policy-settings'
+    $iosIds = @('DEV-049', 'DEV-050')
+    if ($null -eq $cp) { & $missing $iosIds '09-intune-compliance-policies' }
+    elseif ($null -eq $iosSettings) { & $missing $iosIds '09-intune-compliance-policy-settings' }
+    else {
+        # Each policy's settings by name. A row that does not say its policy or its setting belongs to no policy here,
+        # so a policy whose rows all lack them has no setting to show and no answer.
+        $settingsOf = @{}
+        foreach ($s in @($iosSettings | Where-Object { $_ })) {
+            $policyId = [string](& $v $s 'PolicyId'); $name = [string](& $v $s 'Setting')
+            if (-not $policyId -or -not $name) { continue }
+            if (-not $settingsOf.ContainsKey($policyId)) { $settingsOf[$policyId] = @{} }
+            $settingsOf[$policyId][$name] = $s
+        }
+        # One setting's answer: true, false, or $null when the policy has no row for it or the row does not say its
+        # value. A row there with no value is Not configured, which the test answers.
+        $setting = {
+            param([string] $PolicyId, [string] $Name, [scriptblock] $Test)
+            if (-not $settingsOf.ContainsKey($PolicyId) -or -not $settingsOf[$PolicyId].ContainsKey($Name)) { return $null }
+            $row = $settingsOf[$PolicyId][$Name]
+            if (-not (Test-PostureValuePresent $row 'Value')) { return $null }
+            [bool](& $Test (Get-PostureValue $row 'Value'))
+        }
+        $number = { param($x) if ($x -is [int] -or $x -is [long] -or $x -is [double] -or $x -is [decimal]) { [double]$x } else { $null } }
+        $minLength = [double]$t.minIosPasscodeLength; $maxLock = [double]$t.maxIosPasscodeLockMinutes; $maxIdle = [double]$t.maxIosScreenLockMinutes
+        $within = { param($x, [double] $Max) $n = & $number $x; $null -ne $n -and $n -ge 0 -and $n -le $Max }
+        # What each check asks: the settings, each with its test and what to say of a value that falls short.
+        $bars = [ordered]@{
+            'DEV-049' = @{ fact = 'iosStrongPasscode'; list = 'iosPasscodePoliciesShort'; parts = @(
+                    @{ name = 'passcodeRequired'; test = { param($x) $x -eq $true }; say = { param($x) 'passcode not required' } }
+                    @{ name = 'passcodeBlockSimple'; test = { param($x) $x -eq $true }; say = { param($x) 'simple passcodes allowed' } }
+                    @{ name = 'passcodeMinimumLength'; test = { param($x) $n = & $number $x; $null -ne $n -and $n -ge $minLength }; say = { param($x) $n = & $number $x; if ($null -eq $n) { 'minimum length not configured' } else { "minimum length $n ($minLength needed)" } } }
+                    @{ name = 'passcodeMinutesOfInactivityBeforeLock'; test = { param($x) & $within $x $maxLock }; say = { param($x) $n = & $number $x; if ($null -eq $n) { 'delay before the passcode is asked not configured' } else { "passcode asked $n minutes after the screen locks ($maxLock at most)" } } }
+                    @{ name = 'passcodeMinutesOfInactivityBeforeScreenTimeout'; test = { param($x) & $within $x $maxIdle }; say = { param($x) $n = & $number $x; if ($null -eq $n) { 'screen lock not configured' } else { "screen locks after $n minutes ($maxIdle at most)" } } }
+                )
+            }
+            'DEV-050' = @{ fact = 'iosMinimumOsVersionSet'; list = 'iosMinimumOsVersionPoliciesShort'; parts = @(
+                    @{ name = 'osMinimumVersion'; test = { param($x) -not [string]::IsNullOrWhiteSpace([string]$x) }; say = { param($x) 'minimum iOS version not configured' } }
+                )
+            }
+        }
+        $cpAll = @($cp | Where-Object { $_ })
+        # A policy that does not say its kind could be an iOS one; one of the kind that does not say how often it is
+        # assigned could reach somebody.
+        $untyped = @($cpAll | Where-Object { -not [string](& $v $_ 'Type') }).Count
+        $ios = @($cpAll | Where-Object { [string](& $v $_ 'Type') -eq 'iosCompliancePolicy' })
+        $assigned = @($ios | Where-Object { Test-PostureRowValue @($_) 'Assignments' } | Where-Object { [int](& $v $_ 'Assignments') -gt 0 })
+        $unsaidAssignment = @($ios | Where-Object { -not (Test-PostureRowValue @($_) 'Assignments') })
+        # Whether a policy reaches everybody: all users or all devices, with no filter and no group left out. A target
+        # of a kind not known could be an exclusion.
+        $reachesAll = {
+            param($Policy)
+            if (-not (Test-PostureValuePresent $Policy 'Targets')) { return $null }
+            $targets = @(@(& $v $Policy 'Targets') | ForEach-Object { [string]$_ })
+            if ($targets -contains 'groupExcluded' -or @($targets | Where-Object { $_ -like '*+filter' }).Count -gt 0) { return $false }
+            if (@($targets | Where-Object { $_ -like 'unknown*' }).Count -gt 0) { return $null }
+            ($targets -contains 'allUsers') -or ($targets -contains 'allDevices')
+        }
+        foreach ($id in $iosIds) {
+            $bar = $bars[$id]
+            $answers = @(foreach ($p in @($assigned) + @($unsaidAssignment)) {
+                    $policyId = [string](& $v $p 'Id')
+                    $results = @(foreach ($part in $bar.parts) { @{ part = $part; ok = (& $setting $policyId $part.name $part.test) } })
+                    $short = @($results | Where-Object { $_.ok -eq $false } | ForEach-Object { & $_.part.say (Get-PostureValue $settingsOf[$policyId][$_.part.name] 'Value') })
+                    $answer = $(if ($short.Count -gt 0) { 'no' } elseif (@($results | Where-Object { $null -eq $_.ok }).Count -gt 0) { 'unsure' } else { 'yes' })
+                    @{ policy = $p; answer = $answer; short = $short; all = (& $reachesAll $p); assignmentKnown = ($p -in $assigned) }
+                })
+            $met = @($answers | Where-Object { $_.answer -eq 'yes' -and $_.assignmentKnown })
+            $everybody = @($met | Where-Object { $_.all -eq $true }).Count -gt 0
+            $mayReachAll = @($answers | Where-Object { $_.answer -ne 'no' -and $_.all -ne $false }).Count -gt 0
+            $falls = @($answers | Where-Object { $_.answer -eq 'no' -and $_.assignmentKnown })
+            $unknown = $untyped -gt 0 -or $unsaidAssignment.Count -gt 0 -or @($answers | Where-Object { $_.answer -eq 'unsure' }).Count -gt 0
+            $facts[$bar.fact] = $(
+                if ($everybody) { $true }
+                elseif ($answers.Count -eq 0 -and $untyped -eq 0) { $false }
+                elseif ($falls.Count -gt 0 -and -not $mayReachAll) { $false }
+                elseif (-not $unknown -and $falls.Count -eq 0) { $true }
+                else { $null })
+            $affected[$bar.list] = @($(if ($answers.Count -eq 0 -and $untyped -eq 0) { [ordered]@{ name = 'iOS and iPadOS'; detail = 'no assigned compliance policy for iOS and iPadOS' } }
+                    elseif ($facts[$bar.fact] -eq $false) { foreach ($f in $falls) { [ordered]@{ name = [string](& $v $f.policy 'DisplayName'); detail = ($f.short -join '; ') } } }) | Sort-Object { $_.name })
+            if ($null -eq $facts[$bar.fact]) {
+                $notEvaluated[$id] = $(
+                    if ($untyped -gt 0) { "A compliance policy in 09-intune-compliance-policies.json does not say its kind, so it could be an iOS one. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+                    elseif ($unsaidAssignment.Count -gt 0) { "An iOS compliance policy in 09-intune-compliance-policies.json does not say how often it is assigned. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+                    # Every policy's settings answered, so what is not known is whom one of them reaches.
+                    elseif (@($answers | Where-Object { $_.answer -eq 'unsure' }).Count -eq 0) { "An assigned iOS compliance policy in 09-intune-compliance-policies.json does not say whom it reaches (Targets), so whether it holds every iPhone is not known. Runs before 0.4.3 did not write it. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+                    else { "An assigned iOS compliance policy has a setting this check reads missing from 09-intune-compliance-policy-settings.json, or a row there does not say its value. Runs before 0.4.3 left out a passcode setting with no value. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
+            }
+        }
+    }
 
     # DEV-036: an enrollment notification configuration that is assigned (24572). Whether the unfiltered list of
     # enrollment configurations returns these, which Microsoft's test asks for by type, is (verify).

@@ -1,0 +1,16 @@
+{
+  "item": "MT.1265",
+  "breaks": "The rule processing of the All Staff dynamic group has failed.",
+  "edits": [
+    {
+      "file": "evidence/07-groups-dynamic-status.json",
+      "path": [
+        {
+          "DisplayName": "All Staff"
+        },
+        "Status"
+      ],
+      "set": "Failed"
+    }
+  ]
+}

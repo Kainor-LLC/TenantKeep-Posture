@@ -2278,21 +2278,13 @@
       "reason": "planned",
       "note": "The setting of EIDSCA.AP15, defaultUserRolePermissions.allowedToCreateAgentIdentityBlueprints, failed when it is not false. A candidate for a check: no collector reads the setting yet, as Graph returns it only on beta (verify), and the authorization policy is read on v1.0 (02-authorization-policy.json)."
     },
-    "MT.1226": {
-      "reason": "planned",
-      "note": "Maester fails an application whose federated identity credential for GitHub Actions or GitLab matches on a subject that can be renamed (a repository or project path) instead of the numeric ids that cannot, so a repository renamed or recreated under the old name gets the application's access. A candidate for a check: no collector reads applications' federated identity credentials with their subjects; the agent identity collector reads only whether an agent blueprint has any."
-    },
     "MT.1227": {
       "reason": "planned",
       "note": "Maester fails a tenant whose Azure subscription policy lets subscriptions leave the tenant or be brought into it (blockSubscriptionsLeavingTenant, blockSubscriptionsIntoTenant). It passes a tenant that has never saved the policy, reading Microsoft's default as blocking both, where the Azure portal shows Allow everyone as the default (verify). A candidate for a check: no collector reads the subscription policy (Microsoft.Subscription/policies/default) yet."
     },
     "MT.1229": {
       "reason": "planned",
-      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a passcode, blocks simple ones, asks for 6 characters or more and locks the device after 15 minutes at most. No check judges it yet: a candidate. The settings of each assigned compliance policy are collected (09-intune-compliance-policy-settings.json), with a policy whose only assignment excludes a group counted as assigned, which Maester does not count."
-    },
-    "MT.1230": {
-      "reason": "planned",
-      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that sets a minimum operating system version; with no version configured in Maester, any value counts. No check judges it yet: a candidate. The settings of each assigned compliance policy are collected (09-intune-compliance-policy-settings.json), with a policy whose only assignment excludes a group counted as assigned, which Maester does not count."
+      "note": "Maester fails a tenant with no iOS compliance policy, assigned to an included group, that requires a passcode, blocks simple ones, asks for 6 characters or more and asks for the passcode within 15 minutes of the screen locking, more than 0. DEV-049 holds the stricter bar of five minutes on that delay and on the screen lock, and accepts 0, which the settings page offers as Immediately, the strongest setting; Maester reads 0 as not configured and fails it. That Graph writes Immediately as 0 is not yet seen on a live tenant, so the item is not covered: a tenant whose only policy asks for the passcode at once passes DEV-049 and fails the test. It is covered once 0 is seen live as Immediately."
     },
     "MT.1231": {
       "reason": "planned",
@@ -2389,10 +2381,6 @@
     "MT.1260": {
       "reason": "planned",
       "note": "Maester fails a tenant with any user at high risk whose risk is still open or confirmed compromised, however recent. ID-015 fails the same users once the risk was last updated more than seven days before the run (thresholds.riskyUserMaxAgeDays), so a user at high risk since yesterday passes it and fails the test. Covering it means failing a risk raised just before the run, which is the publisher's decision. The risky users are collected (11-risky-users.json)."
-    },
-    "MT.1265": {
-      "reason": "planned",
-      "note": "Maester fails a tenant with a dynamic group whose rule processing failed: its membership stops following its rule, so a group that grants access, or that a Conditional Access policy includes or leaves out, can hold the wrong people. A candidate for a check: no collector reads each group's processing status (membershipRuleProcessingStatus, Graph beta)."
     },
     "AD-DCOMP-06": {
       "reason": "outOfScope",

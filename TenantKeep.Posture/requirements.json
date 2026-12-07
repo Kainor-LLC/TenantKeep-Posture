@@ -394,7 +394,7 @@
     },
     {
       "collector": "Entra",
-      "match": "^(Groups with a memberOf rule|Conditional Access groups)$",
+      "match": "^(Groups with a memberOf rule|Dynamic group processing|Conditional Access groups)$",
       "roles": [
         "Global Reader",
         "Directory Readers"
@@ -402,7 +402,7 @@
       "scopes": [
         "Directory.Read.All"
       ],
-      "note": "Groups with a memberOf rule reads each such group's dynamicMembershipPriority on beta, which Microsoft's page on dynamic groups uses; its group resource page lists neither the property nor the permission that reads it (verify). Conditional Access groups reads isAssignableToRole and isManagementRestricted on v1.0 for each group a policy names."
+      "note": "Groups with a memberOf rule reads each such group's dynamicMembershipPriority on beta, which Microsoft's page on dynamic groups uses; its group resource page lists neither the property nor the permission that reads it (verify). Conditional Access groups reads isAssignableToRole and isManagementRestricted on v1.0 for each group a policy names. Dynamic group processing reads each dynamic group's membershipRuleProcessingState and membershipRuleProcessingStatus on beta, the one version that has the status, which Microsoft returns only for a group read by itself; that Directory.Read.All is enough for it is not yet seen live (verify)."
     },
     {
       "collector": "Intune",
@@ -438,6 +438,18 @@
         "Directory.Read.All"
       ],
       "note": "App registration owners is its own read of the registrations with their owners ($expand=owners), under the same permissions, so a refusal leaves the registrations read (the form Microsoft documents; verify, as it and $top=999 beside $expand are not yet seen live). Graph returns at most 20 owners of each registration in an expanded list, with no link to the rest; a registration with 20 is marked OwnersCapped. Application Proxy applications is read on beta, the list by the filter onPremisesPublishing/isOnPremPublishingEnabled and then each application by itself; whether Application.Read.All is enough for those settings is not yet seen live (verify)."
+    },
+    {
+      "collector": "Entra",
+      "match": "^Federated identity credentials$",
+      "roles": [
+        "Global Reader",
+        "Application Administrator"
+      ],
+      "scopes": [
+        "Application.Read.All"
+      ],
+      "note": "Federated identity credentials reads every app registration with its federated identity credentials expanded, on beta, where Microsoft documents the claims matching expression of a flexible credential, as Maester 3.0.0 reads them; the expansion and its page size are not yet seen live (verify). A registration Graph sends without the list is counted as not read."
     },
     {
       "collector": "Intune",

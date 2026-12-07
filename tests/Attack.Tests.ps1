@@ -225,7 +225,7 @@ Describe 'Mappings from the whole pinned release' {
         @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') -and $_.noAttack -match 'attack\.json' } | ForEach-Object { $_.id }) | Should -BeNullOrEmpty
     }
 
-    It 'leaves 129 checks with a reason' {
-        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') }).Count | Should -Be 129
+    It 'leaves 131 checks with a reason' {
+        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') }).Count | Should -Be 131
     }
 }

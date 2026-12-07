@@ -428,10 +428,12 @@ function Invoke-PostureIntuneCollection {
     #   blob); or
     # - the value is longer than 64 characters or holds anything but letters, digits, space and _ . : @ - (base64
     #   with its padding, XML, a line break), whatever the setting is called. In a list every entry is held to it.
+    # A setting with no value, preSharedKey apart, is written with its null whatever it is called (since 0.4.3): before,
+    # one whose name matched was left out, so an unset passcode length could not be told from one not read.
     # passwordMinimumLength and preSharedKeyIsSet stay: they say how a setting is set, not what it is. Whether Graph
     # returns these values on a GET is (verify); either way they stay out. The settings the checks read
-    # (the update ring deadlines, systemIntegrityProtectionEnabled, securityBlockJailbrokenDevices, wiFiSecurityType)
-    # are numbers, flags or short words, which both rules keep.
+    # (the update ring deadlines, systemIntegrityProtectionEnabled, securityBlockJailbrokenDevices, wiFiSecurityType,
+    # the iOS passcode settings and osMinimumVersion) are numbers, flags or short words, which both rules keep.
     $secretName = '(?i)(key|password|passcode|secret|exitcode|token|certificate|payload|xml|blob|license)'
     # The longest text value written, in characters: it bounds the length of one value, not how many rows are read
     # (tests/Caps.Tests.ps1 lists it as no cap).
@@ -441,6 +443,9 @@ function Invoke-PostureIntuneCollection {
     $isSecret = {
         param([string] $Name, $Value)
         if ($Name -eq 'preSharedKey') { return $true }
+        # A setting Graph sent as null holds nothing to hide, whatever its name, and its null is Microsoft's "Not
+        # configured": passcodeMinimumLength left unset is a fail for DEV-049, where a row left out would be no answer.
+        if ($null -eq $Value) { return $false }
         if (& $isNumberOrFlag $Value) { return $false }
         if ($Name -match $secretName) { return $true }
         @(@($Value) | Where-Object { $null -ne $_ -and -not (& $isNumberOrFlag $_) -and -not (& $plainText ([string]$_)) }).Count -gt 0

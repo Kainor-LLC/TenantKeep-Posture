@@ -120,7 +120,9 @@
         "displayName",
         "id"
       ],
-      "expand": [],
+      "expand": [
+        "federatedIdentityCredentials"
+      ],
       "files": [
         "Invoke-PostureEntraCollection.ps1"
       ]
@@ -743,7 +745,9 @@
       "select": [
         "displayName",
         "dynamicMembershipPriority",
-        "id"
+        "id",
+        "membershipRuleProcessingState",
+        "membershipRuleProcessingStatus"
       ],
       "expand": [],
       "files": [

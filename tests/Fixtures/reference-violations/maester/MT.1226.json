@@ -1,0 +1,16 @@
+{
+  "item": "MT.1226",
+  "breaks": "The deployment pipeline's GitHub credential trusts the repository by its path, which someone else can take once the repository is renamed.",
+  "edits": [
+    {
+      "file": "evidence/10-app-federated-credentials.json",
+      "path": [
+        {
+          "CredentialName": "github-deploy"
+        },
+        "Subject"
+      ],
+      "set": "repo:fernquill/drawing-vault:environment:production"
+    }
+  ]
+}

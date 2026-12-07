@@ -75,7 +75,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '3.0.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 653 -Because 'every family of Maester 3.0.0 except its CIS, CISA, ASD and DISA tests: the 617 of 2.3.0 and the 36 that 3.0.0 adds'
-            $maester.counts.covered | Should -Be 221 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 224 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -102,14 +102,16 @@ Describe 'Public references the catalog is measured against' {
             foreach ($id in 'MT.1060', 'MT.1224') { $item[$id].reason | Should -Be 'outOfScope' }
             $item['MT.1224'].note | Should -Match 'CA-011'
             # A real gap no check judges yet: planned, and the note says it is a candidate and what is not read.
-            $candidates = @('EIDSCA.AP15', 'MT.1225', 'MT.1226', 'MT.1227', 'MT.1229', 'MT.1230', 'MT.1252', 'MT.1259', 'MT.1265') + @(1238..1250 | ForEach-Object { "MT.$_" })
+            $candidates = @('EIDSCA.AP15', 'MT.1225', 'MT.1227', 'MT.1252', 'MT.1259') + @(1238..1250 | ForEach-Object { "MT.$_" })
             foreach ($id in $candidates) {
                 $item[$id].checks.Count | Should -Be 0
                 $item[$id].reason | Should -Be 'planned'
                 $item[$id].note | Should -Match 'candidate' -Because "the note on $id says a check could judge it"
             }
+            # Three candidates with a check of their own since 2026-12-07.
+            foreach ($pair in @('MT.1226', 'ID-088'), @('MT.1230', 'DEV-050'), @('MT.1265', 'GV-023')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
             # Near a check that holds a different bar: planned, and the note names the check.
-            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
+            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1229', 'DEV-049'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
                 $item[$pair[0]].checks.Count | Should -Be 0 -Because "$($pair[1]) does not fail every tenant $($pair[0]) fails"
                 $item[$pair[0]].reason | Should -Be 'planned'
                 $item[$pair[0]].note | Should -Match $pair[1]

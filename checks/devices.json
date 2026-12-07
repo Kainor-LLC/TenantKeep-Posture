@@ -2238,6 +2238,104 @@
       "attack": [
         "T1685.002"
       ]
+    },
+    {
+      "id": "DEV-049",
+      "domain": "devices",
+      "title": "iOS compliance asks for a strong passcode and a screen lock within five minutes",
+      "severityDefault": "High",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {
+        "minIosPasscodeLength": 6,
+        "maxIosPasscodeLockMinutes": 5,
+        "maxIosScreenLockMinutes": 5
+      },
+      "evidence": [
+        "09-intune-compliance-policies.json",
+        "09-intune-compliance-policy-settings.json"
+      ],
+      "pass": "facts.iosStrongPasscode",
+      "affected": "facts.iosPasscodePoliciesShort",
+      "remediation": [
+        "In Intune, Devices, Compliance, open the iOS/iPadOS policy, or create one, and under System Security set: Require a password to unlock mobile devices, Require; Simple passwords, Block; Minimum password length, 6 or more; Maximum minutes after screen lock before password is required, 5 or less; Maximum minutes of inactivity until screen locks, 5 or less.",
+        "Assign it to all users, or hold every iOS compliance policy you assign to the same settings.",
+        "Where Conditional Access asks for a compliant device, a phone that falls short loses access until its owner sets a passcode, so tell people before you assign it."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People set a passcode of six characters or more and their screen locks after five minutes idle. A phone that does not is marked noncompliant and, where Conditional Access asks for a compliant device, loses access until it does."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-security/compliance/ref-ios-ipados-settings",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "The passcode is what stands between whoever picks up an iPhone and the mail, Teams chats and Authenticator on it, and iOS encrypts the phone's data with it. The bar is the values of Microsoft's enhanced security level (level 2) for iOS compliance: a passcode required, simple ones such as 1234 blocked, six characters at least, and both the screen lock and the passcode after it within five minutes, Immediately included. Maester asks for fifteen minutes and fails Immediately, so this check is not filed under its test. An iPhone is held to every policy that reaches it, so the check passes when a policy that meets the bar reaches all users or all devices with no group left out and no filter, or when every assigned iOS policy meets it. A setting left at Not configured falls short, and with no assigned iOS policy at all nothing holds a phone to a passcode. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-03",
+        "iso27001": "A.8.1",
+        "cmmc": "AC.L2-3.1.10",
+        "cisa-scuba": ""
+      },
+      "noAttack": "What it stops happens on the phone itself: someone who holds a device with no passcode, or one left unlocked. That belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
+    },
+    {
+      "id": "DEV-050",
+      "domain": "devices",
+      "title": "iOS compliance sets a minimum iOS version",
+      "severityDefault": "Medium",
+      "license": [
+        "Intune"
+      ],
+      "applicableWhen": {
+        "platforms": [
+          "iOS"
+        ]
+      },
+      "coveredBy": [
+        "mdm:*"
+      ],
+      "thresholds": {},
+      "evidence": [
+        "09-intune-compliance-policies.json",
+        "09-intune-compliance-policy-settings.json"
+      ],
+      "pass": "facts.iosMinimumOsVersionSet",
+      "affected": "facts.iosMinimumOsVersionPoliciesShort",
+      "remediation": [
+        "In Intune, Devices, Compliance, open the iOS/iPadOS policy and under Device Properties set Minimum OS version to the oldest release you still accept.",
+        "Raise it as Apple ships new releases, and assign the policy to all users or set a minimum in every iOS compliance policy you assign."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "medium",
+        "text": "People on an older iOS are marked noncompliant until they update and, where Conditional Access asks for a compliant device, lose access meanwhile."
+      },
+      "learn": "https://learn.microsoft.com/intune/device-security/compliance/ref-ios-ipados-settings",
+      "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policies",
+      "narrative": "Apple fixes security flaws in the current iOS release, and a phone left on an older one keeps every flaw fixed since, some of them exploited before the fix shipped. A minimum version in the compliance policy is how Intune notices: a phone below it is marked noncompliant, and Conditional Access can then keep it out until it updates. The check asks only that a version is set, as Maester does: the current release moves, and a number fixed here would pass old phones later, so review the value as Apple ships new releases. An iPhone is held to every policy that reaches it, so the check passes when a policy that sets one reaches all users or all devices with no group left out and no filter, or when every assigned iOS policy sets one. A platform the profile leaves out is not judged.",
+      "frameworks": {
+        "nist-csf-2": "PR.PS-02",
+        "iso27001": "A.8.8",
+        "cmmc": "SI.L2-3.14.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1230"
+        ]
+      },
+      "noAttack": "What it stops is an exploit of the phone's own system, which belongs to ATT&CK's Mobile matrix, and the catalog pins Enterprise."
     }
   ]
 }

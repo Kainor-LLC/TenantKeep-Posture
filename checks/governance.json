@@ -900,6 +900,50 @@
         ]
       },
       "noAttack": "A sponsor is who answers for a guest and holds no rights over the account. Guests nobody uses are judged by ID-012."
+    },
+    {
+      "id": "GV-023",
+      "domain": "governance",
+      "title": "No dynamic group whose rule processing failed",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "07-groups-dynamic-status.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.dynamicGroupsProcessingFailed == 0",
+      "affected": "facts.dynamicGroupsProcessingFailed",
+      "remediation": [
+        "Open each group listed in Entra, Groups, the group, Dynamic membership rules, and read the processing error.",
+        "Fix the rule: an attribute that is not supported, an operator the attribute does not take, or a syntax error. Validate it against a few users or devices before you save it.",
+        "See what the group grants (applications, licences, Conditional Access policies, devices) and put right the access of anyone who joined or left it while it was stuck."
+      ],
+      "effort": "S",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Once the rule is fixed the group updates again, so some people gain or lose what it grants."
+      },
+      "learn": "https://learn.microsoft.com/entra/identity/users/groups-troubleshooting",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups",
+      "narrative": "A dynamic group whose rule processing failed stops adding and removing members, and nothing in Entra raises an alert. Until the error is fixed, someone who no longer matches the rule keeps what the group grants and someone who now matches gets nothing, which matters most for a group a Conditional Access policy includes or leaves out. Entra keeps a processing status for every dynamic group whose processing is on, and a status of Failed fails the check. A paused group has no status and is not judged: its membership does not change either, but someone chose that. A group with processing on that came back without a status, or one that does not say whether processing is on, has no answer unless another fails.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.5.18",
+        "cmmc": "AC.L2-3.1.1",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1265"
+        ]
+      },
+      "attack": [
+        "T1078.004"
+      ]
     }
   ]
 }

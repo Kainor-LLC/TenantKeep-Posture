@@ -38,21 +38,21 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 566 |
-| Fails on a violation fixture | 259 |
-| Passes on the compliant base of a fixture | 259 |
-| No answer when a file it needs is missing: every file | 471 |
+| Checks shipped | 570 |
+| Fails on a violation fixture | 262 |
+| Passes on the compliant base of a fixture | 262 |
+| No answer when a file it needs is missing: every file | 475 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 425 |
-| Read in part: no answer | 459 |
-| Read in part: findings stand, never passes | 20 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 429 |
+| Read in part: no answer | 462 |
+| Read in part: findings stand, never passes | 21 |
 
 ## Every check
 
 Columns: **Violation** names the reference items whose fixture the check fails on. **Compliant**: it passes on the base those fixtures start from. **File gone**: it loses its answer when a file it needs is taken away. **Property gone**: when a property it reads is taken away, it has no answer or only a fail that says it was judged on part of the data, never a pass (a read whose absence is itself the answer is exempt). **Read in part**: what it answers when a file it needs was read in part; no means no test exercised it.
 
-### Identity and privileged access (82)
+### Identity and privileged access (83)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -138,6 +138,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | ID-085 | PIM finds no role assigned outside it | Maester MT.1031 | yes | yes | yes | no answer |
 | ID-086 | App registrations use safe redirect addresses | no | no | yes | yes | no answer |
 | ID-087 | No risky workload identity left unaddressed | no | no | no | yes | no |
+| ID-088 | No GitHub or GitLab trust on a repository path that can be renamed | Maester MT.1226 | yes | yes | yes | no answer |
 
 ### Authentication methods (17)
 
@@ -206,7 +207,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | CA-039 | Groups used in Conditional Access policies are protected | Maester MT.1035 | yes | yes | yes | never passes |
 | CA-040 | Browser sessions to cloud apps go through Defender for Cloud Apps | Zero Trust 41080 | yes | yes | yes | no answer |
 
-### Devices (48)
+### Devices (50)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -258,6 +259,8 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | DEV-046 | Windows automatic enrolment in Intune is on | Zero Trust 24546 | yes | yes | yes | no answer |
 | DEV-047 | Groups that hold an Intune role are protected | Maester MT.1103 | yes | yes | yes | never passes |
 | DEV-048 | Intune audit logs are sent somewhere that keeps them | Maester MT.1100 | yes | yes | yes | no answer |
+| DEV-049 | iOS compliance asks for a strong passcode and a screen lock within five minutes | no | no | yes | yes | no answer |
+| DEV-050 | iOS compliance sets a minimum iOS version | Maester MT.1230 | yes | yes | yes | no answer |
 
 ### Endpoint security (55)
 
@@ -463,7 +466,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | CP-017 | Copilot not deployed ahead of the oversharing baseline | no | no | none needed | no | none needed |
 | CP-018 | No ownerless sites | no | no | yes | yes | no answer |
 
-### Governance and lifecycle (22)
+### Governance and lifecycle (23)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -489,6 +492,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | GV-020 | Guests get access packages only with approval | no | no | yes | yes | no answer |
 | GV-021 | Access packages for people inside expire or are reviewed | no | no | yes | yes | no answer |
 | GV-022 | Every guest has a sponsor | Zero Trust 21877 | yes | yes | yes | no answer |
+| GV-023 | No dynamic group whose rule processing failed | Maester MT.1265 | yes | yes | yes | never passes |
 
 ### Operations and monitoring (11)
 
@@ -702,11 +706,11 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 
 Each check missing a kind of proof, by kind. A check that needs no evidence file is not a gap for the file and read-in-part columns.
 
-### No violation fixture (307)
+### No violation fixture (308)
 
 No fixture breaks an item these checks are named by, so no test shows them failing on a violation or passing on a compliant base.
 
-ID-004, ID-005, ID-007, ID-010, ID-011, ID-013, ID-015, ID-016, ID-023, ID-024, ID-031, ID-032, ID-033, ID-035, ID-036, ID-037, ID-039, ID-044, ID-045, ID-046, ID-048, ID-049, ID-050, ID-051, ID-052, ID-053, ID-054, ID-055, ID-056, ID-059, ID-071, ID-073, ID-080, ID-084, ID-086, ID-087, AU-006, AU-007, AU-008, AU-009, AU-012, AU-013, AU-014, CA-006, CA-007, CA-008, CA-009, CA-011, CA-012, CA-013, CA-014, CA-015, CA-019, CA-020, CA-021, CA-023, CA-024, CA-025, CA-026, CA-027, CA-029, CA-030, CA-034, CA-038, DEV-001, DEV-002, DEV-003, DEV-004, DEV-005, DEV-006, DEV-007, DEV-009, DEV-010, DEV-011, DEV-012, DEV-014, DEV-015, DEV-016, DEV-017, DEV-018, DEV-019, DEV-020, DEV-021, DEV-022, DEV-023, DEV-024, DEV-026, DEV-027, EP-001, EP-004, EP-006, EP-007, EP-009, EP-010, EP-011, EP-012, EP-013, EP-019, EP-020, EP-021, EP-022, EP-023, EP-024, EP-025, EP-026, EP-027, EP-028, EP-029, EP-030, EP-031, EP-055, EP-057, EM-002, EM-003, EM-008, EM-011, EM-015, EM-016, EM-018, EM-022, EM-024, EM-025, EM-026, EM-028, EM-034, EM-035, EM-036, EM-038, EM-039, PV-006, PV-007, PV-008, PV-024, CL-005, CL-006, CL-007, CL-008, CL-009, CL-012, CL-015, CL-017, CL-018, CL-019, CL-025, CL-026, CP-001, CP-002, CP-003, CP-004, CP-005, CP-007, CP-008, CP-009, CP-010, CP-011, CP-012, CP-013, CP-014, CP-015, CP-016, CP-017, CP-018, GV-001, GV-002, GV-003, GV-004, GV-005, GV-006, GV-007, GV-008, GV-009, GV-010, GV-011, GV-012, GV-014, GV-020, GV-021, OP-001, OP-002, OP-003, OP-004, OP-005, OP-006, OP-007, OP-008, OP-009, OP-010, OP-011, UX-001, UX-002, UX-003, UX-004, UX-005, UX-006, UX-007, UX-008, UX-009, UX-010, UX-011, UX-012, UX-013, UX-014, UX-015, UX-016, UX-017, UX-018, UX-019, UX-020, UX-022, UX-024, NET-001, NET-003, NET-004, NET-005, NET-010, NET-011, NET-012, NET-016, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-029, NET-030, AZ-001, AZ-002, AZ-003, AZ-004, AZ-005, AZ-006, AZ-007, AZ-008, AZ-009, AZ-010, AZ-011, AZ-012, AZ-013, AZ-014, AZ-015, AZ-016, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-023, AZ-024, AZ-025, AZ-026, AZ-028, AZ-029, AZ-030, AZ-031, AZ-032, AZ-033, AZ-034, AZ-035, AZ-036, AZ-037, AZ-038, AZ-039, AZ-040, AZ-041, AZ-042, AZ-043, AZ-044, AZ-045, AZ-046, AZ-047, AZ-048, AZ-049, AZ-050, AZ-051, AZ-052, AZ-053, AZ-055, AZ-056, HY-001, HY-002, HY-004, HY-010, HY-011, HY-012, HY-013, HY-014, HY-015, HY-016, HY-017, HY-018, HY-019, HY-020, HY-021, HY-022, HY-023, HY-024, HY-026, HY-028, HY-029, HY-030, HY-031, HY-032, HY-033, HY-034, HY-036, HY-042
+ID-004, ID-005, ID-007, ID-010, ID-011, ID-013, ID-015, ID-016, ID-023, ID-024, ID-031, ID-032, ID-033, ID-035, ID-036, ID-037, ID-039, ID-044, ID-045, ID-046, ID-048, ID-049, ID-050, ID-051, ID-052, ID-053, ID-054, ID-055, ID-056, ID-059, ID-071, ID-073, ID-080, ID-084, ID-086, ID-087, AU-006, AU-007, AU-008, AU-009, AU-012, AU-013, AU-014, CA-006, CA-007, CA-008, CA-009, CA-011, CA-012, CA-013, CA-014, CA-015, CA-019, CA-020, CA-021, CA-023, CA-024, CA-025, CA-026, CA-027, CA-029, CA-030, CA-034, CA-038, DEV-001, DEV-002, DEV-003, DEV-004, DEV-005, DEV-006, DEV-007, DEV-009, DEV-010, DEV-011, DEV-012, DEV-014, DEV-015, DEV-016, DEV-017, DEV-018, DEV-019, DEV-020, DEV-021, DEV-022, DEV-023, DEV-024, DEV-026, DEV-027, DEV-049, EP-001, EP-004, EP-006, EP-007, EP-009, EP-010, EP-011, EP-012, EP-013, EP-019, EP-020, EP-021, EP-022, EP-023, EP-024, EP-025, EP-026, EP-027, EP-028, EP-029, EP-030, EP-031, EP-055, EP-057, EM-002, EM-003, EM-008, EM-011, EM-015, EM-016, EM-018, EM-022, EM-024, EM-025, EM-026, EM-028, EM-034, EM-035, EM-036, EM-038, EM-039, PV-006, PV-007, PV-008, PV-024, CL-005, CL-006, CL-007, CL-008, CL-009, CL-012, CL-015, CL-017, CL-018, CL-019, CL-025, CL-026, CP-001, CP-002, CP-003, CP-004, CP-005, CP-007, CP-008, CP-009, CP-010, CP-011, CP-012, CP-013, CP-014, CP-015, CP-016, CP-017, CP-018, GV-001, GV-002, GV-003, GV-004, GV-005, GV-006, GV-007, GV-008, GV-009, GV-010, GV-011, GV-012, GV-014, GV-020, GV-021, OP-001, OP-002, OP-003, OP-004, OP-005, OP-006, OP-007, OP-008, OP-009, OP-010, OP-011, UX-001, UX-002, UX-003, UX-004, UX-005, UX-006, UX-007, UX-008, UX-009, UX-010, UX-011, UX-012, UX-013, UX-014, UX-015, UX-016, UX-017, UX-018, UX-019, UX-020, UX-022, UX-024, NET-001, NET-003, NET-004, NET-005, NET-010, NET-011, NET-012, NET-016, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-029, NET-030, AZ-001, AZ-002, AZ-003, AZ-004, AZ-005, AZ-006, AZ-007, AZ-008, AZ-009, AZ-010, AZ-011, AZ-012, AZ-013, AZ-014, AZ-015, AZ-016, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-023, AZ-024, AZ-025, AZ-026, AZ-028, AZ-029, AZ-030, AZ-031, AZ-032, AZ-033, AZ-034, AZ-035, AZ-036, AZ-037, AZ-038, AZ-039, AZ-040, AZ-041, AZ-042, AZ-043, AZ-044, AZ-045, AZ-046, AZ-047, AZ-048, AZ-049, AZ-050, AZ-051, AZ-052, AZ-053, AZ-055, AZ-056, HY-001, HY-002, HY-004, HY-010, HY-011, HY-012, HY-013, HY-014, HY-015, HY-016, HY-017, HY-018, HY-019, HY-020, HY-021, HY-022, HY-023, HY-024, HY-026, HY-028, HY-029, HY-030, HY-031, HY-032, HY-033, HY-034, HY-036, HY-042
 
 ### Not shown losing its answer when a file it needs is gone (75)
 

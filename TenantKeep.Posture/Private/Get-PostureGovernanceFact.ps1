@@ -6,7 +6,8 @@ function Get-PostureGovernanceFact {
         access packages and their policies, lifecycle workflows, PIM for Groups, the SSO protocol mix, SAML certificate expiry,
         administrative units, application owners and an HR-driven provisioning connector.
     .DESCRIPTION
-        Reads 06-users-summary, 06-guest-sponsors, 07-groups, 04-role-holders, 10-service-principals and the gov-* files. Profile read: breakGlass. Thresholds read:
+        Reads 06-users-summary, 06-guest-sponsors, 07-groups, 07-groups-memberof, 07-groups-dynamic-status (a row at a
+        time), 04-role-holders, 10-service-principals and the gov-* files. Profile read: breakGlass. Thresholds read:
         maxInactiveMemberPct, maxPasswordSsoPct, samlCertWarningDays, adminUnitScaleUsers,
         minimumApplicationOwners. The interview items in the
         spec (deprovisioning SLA, orphan accounts against an HR extract, SCIM error review) are not checks yet.
@@ -38,6 +39,8 @@ function Get-PostureGovernanceFact {
     $facts = [ordered]@{}; $affected = [ordered]@{}; $affectedCounts = [ordered]@{}; $notEvaluated = @{}; $notes = @{}
     # Checks judged on part of a list (the engine's partial: a gap found fails, none found is no answer).
     $partial = @{}
+    # A check with nothing to judge in this tenant (GV-023 where no dynamic group is processed): none of something is not a pass.
+    $notApplicable = @{}
     $missing = { param([string[]] $Ids, [string] $File, [string] $Scope) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Entra collector; needs $Scope; check errors.txt)." } }
 
     $users = & $load '06-users-summary'
@@ -310,6 +313,36 @@ function Get-PostureGovernanceFact {
         }
     }
 
+    # Dynamic groups whose rule processing failed (GV-023, Maester MT.1265). Until the error is fixed the group's
+    # membership no longer follows its rule: someone who should have left keeps what it grants. Only a group whose
+    # processing is on has a status; a paused one is not judged, as Maester leaves it out. Microsoft's status is one of
+    # NotStarted, Running, Failed and Succeeded (Graph beta, membershipRuleProcessingStatus). A group with processing on
+    # and no status, or one that does not say whether processing is on, could be the one that failed. Read a row at a time.
+    $dynamicState = @{ on = 0; unsaid = 0 }; $dynamicFailed = [System.Collections.Generic.List[object]]::new()
+    $haveDynamic = Read-PostureEvidenceRow -Folder $Evidence -Name '07-groups-dynamic-status' -OnRow {
+        param($_row)
+        $state = [string](Get-PostureValue $_row 'ProcessingState')
+        if (-not $state) { $dynamicState.unsaid++; return }
+        if ($state -ne 'On') { return }
+        $dynamicState.on++
+        $status = [string](Get-PostureValue $_row 'Status')
+        if (-not $status) { $dynamicState.unsaid++ }
+        elseif ($status -eq 'Failed') {
+            $message = [string](Get-PostureValue $_row 'ErrorMessage')
+            $dynamicFailed.Add([ordered]@{ name = [string](Get-PostureValue $_row 'DisplayName'); detail = $(if ($message) { "rule processing failed: $(if ($message.Length -gt 300) { $message.Substring(0, 300) + '...' } else { $message })" } else { 'rule processing failed; Microsoft gave no error message' }) })
+        }
+    }
+    if (-not $haveDynamic) { & $missing @('GV-023') '07-groups-dynamic-status' 'Directory.Read.All' }
+    else {
+        $facts.dynamicGroupsProcessingFailed = $dynamicFailed.Count
+        $affected.dynamicGroupsProcessingFailed = @($dynamicFailed | Sort-Object { $_.name })
+        if ($dynamicState.unsaid -gt 0) {
+            $said = "$($dynamicState.unsaid) dynamic group(s) in 07-groups-dynamic-status.json do not say whether their processing is on, or have it on and came back without a status"
+            $partial['GV-023'] = @{ note = "Judged on the groups that say. $said."; noAnswer = "$said, so whether their membership still follows their rule is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        }
+        elseif ($dynamicState.on -eq 0) { $notApplicable['GV-023'] = 'No dynamic group has its rule processing on.' }
+    }
+
     # PIM for Groups (GV-006)
     $pim = & $load 'gov-04-pim-groups-summary'
     # Counted a row at a time from the group list.
@@ -436,5 +469,5 @@ function Get-PostureGovernanceFact {
     if ($null -eq $aus) { & $missing @('GV-009') 'gov-05-administrative-units' 'AdministrativeUnit.Read.All' }
     else { $facts.administrativeUnits = @(& $rows $aus).Count }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; partial = $partial; notes = $notes; evidence = @('06-users-summary.json', '10-service-principals.json') }
+    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; partial = $partial; notes = $notes; evidence = @('06-users-summary.json', '10-service-principals.json') }
 }

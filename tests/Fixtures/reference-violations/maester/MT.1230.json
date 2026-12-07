@@ -1,0 +1,17 @@
+{
+  "item": "MT.1230",
+  "breaks": "The only iOS compliance policy no longer sets a minimum operating system version.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "cp-ios",
+          "Setting": "osMinimumVersion"
+        },
+        "Value"
+      ],
+      "set": null
+    }
+  ]
+}

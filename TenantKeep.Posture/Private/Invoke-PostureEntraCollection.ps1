@@ -981,6 +981,51 @@ function Invoke-PostureEntraCollection {
         if ($noRule.n -gt 0) { throw "$($noRule.n) dynamic group(s) came back without a membership rule, so whether they use memberOf is not known." }
     } | Out-Null
 
+    # Whether each dynamic group's rule processing failed (GV-023, Maester MT.1265). membershipRuleProcessingStatus is on
+    # Graph beta only (v1.0 has the processing state alone, read 2026-12-06), "returned only on $select" and "supported
+    # only on the Get group API", so each dynamic group in the list on disk is asked for by itself, twenty to a request,
+    # two hundred at a time: no more than that is held. A row for each, written as the answers arrive: its processing
+    # state (On or Paused) and, from the status, Microsoft's status and error message. A paused group has a null status,
+    # which the row leaves out. A group deleted since the list was read has no row. A read refused leaves the group's row
+    # with neither, and the step fails once every row is written, so the file is read in part. Directory.Read.All.
+    Invoke-PostureStep -Label 'Dynamic group processing' -Folder $Folder -DependsOn @{ 'Groups' = 'the group list (07-groups) was not read' } -Script {
+        # Refused reads: how many, and the first, which the step's error quotes; no other is kept.
+        $pending = [System.Collections.Generic.List[object]]::new(); $refused = @{ n = 0; first = $null }; $asked = @{ n = 0 }
+        $stream = Open-PostureEvidenceStream -Folder $Folder -Name '07-groups-dynamic-status' -Csv -Confirm:$false
+        try {
+            $flush = {
+                if ($pending.Count -eq 0) { return }
+                $answers = @(Invoke-PostureGraphBatch -Url @($pending | ForEach-Object { "groups/$($_.Id)?`$select=id,displayName,membershipRuleProcessingState,membershipRuleProcessingStatus" }) -ApiVersion 'beta' -Label 'Dynamic group processing')
+                for ($i = 0; $i -lt $pending.Count; $i++) {
+                    $a = $answers[$i]
+                    if ($a.status -eq 404) { continue }
+                    $ok = $a.status -gt 0 -and $a.status -lt 400
+                    if (-not $ok) { $refused.n++; if ($null -eq $refused.first) { $refused.first = $a } }
+                    $none = $script:PostureNotReturned
+                    Add-PostureEvidenceRow -Stream $stream -Row ([ordered]@{
+                            Id = $pending[$i].Id; DisplayName = $pending[$i].DisplayName
+                            ProcessingState = $(if ($ok) { & $given $a.body 'membershipRuleProcessingState' } else { $none })
+                            Status = $(if ($ok -and [string](& $v $a.body 'membershipRuleProcessingStatus.status')) { & $given $a.body 'membershipRuleProcessingStatus.status' } else { $none })
+                            ErrorMessage = $(if ($ok -and [string](& $v $a.body 'membershipRuleProcessingStatus.errorMessage')) { & $given $a.body 'membershipRuleProcessingStatus.errorMessage' } else { $none })
+                        })
+                }
+                $asked.n += $pending.Count
+                $pending.Clear()
+            }
+            $haveGroups = Read-PostureEvidenceRow -Folder $Folder -Name '07-groups' -OnRow {
+                param($g)
+                if ([string](& $v $g 'Dynamic') -ne 'True') { return }
+                $pending.Add(@{ Id = [string](& $v $g 'Id'); DisplayName = [string](& $v $g 'DisplayName') })
+                if ($pending.Count -ge 200) { & $flush }
+            }
+            if (-not $haveGroups) { throw 'The group list (07-groups) was not collected, so the dynamic groups are not known.' }
+            & $flush
+            $files.Add((Close-PostureEvidenceStream -Stream $stream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
+        if ($refused.n -gt 0) { throw "The processing status could not be read for $($refused.n) of $($asked.n) dynamic groups: $($refused.first.status) $($refused.first.error)" }
+    } | Out-Null
+
     # Whether each group a Conditional Access policy includes or excludes is protected (CA-039): the policies that are on
     # or in report-only, from the snapshot in this folder. A run without a snapshot has no list of groups, writes no
     # file, and CA-039 says so. Directory.Read.All.
@@ -1104,6 +1149,45 @@ function Invoke-PostureEntraCollection {
             }
             $entry
         }
+    } | Out-Null
+    # The federated identity credentials of every app registration (ID-088, Maester MT.1226): a row for each, with its
+    # issuer and the subject or claims matching expression it trusts, so a GitHub or GitLab trust on a repository path
+    # someone can rename is seen. Read on beta, where Microsoft documents claimsMatchingExpression (the flexible
+    # credential; v1.0 has subject only), expanded from the registration list as Maester 3.0.0 reads it, with Graph's
+    # page size, as $top beside this $expand is not documented (verify on a live tenant). Microsoft allows 20 such
+    # credentials on an application, so the expanded list holds them all (verify). A registration Graph sent without
+    # the list is counted in the summary as not read. Application.Read.All. The credentials of a managed identity
+    # (servicePrincipal.federatedIdentityCredentials) are not read. Written as the pages arrive; a step of its own, so
+    # a refusal leaves the registrations read. The tally is the summary, named as the file names its counts.
+    Invoke-PostureStep -Label 'Federated identity credentials' -Folder $Folder -Script {
+        $tally = [ordered]@{ Applications = 0; ApplicationsWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0 }
+        $stream = Open-PostureEvidenceStream -Folder $Folder -Name '10-app-federated-credentials' -Csv -Confirm:$false
+        try {
+            $null = Invoke-PostureGraphRequest -Uri 'applications?$select=id,appId,displayName&$expand=federatedIdentityCredentials' -ApiVersion 'beta' -Label '10-app-federated-credentials' -OnPage {
+                param($page)
+                foreach ($app in $page) {
+                    $tally.Applications++
+                    $sent = & $given $app 'federatedIdentityCredentials'
+                    if (Test-PostureNotReturned $sent) { $tally.CredentialsNotRead++; continue }
+                    $credentials = @($sent | Where-Object { $_ })
+                    if ($credentials.Count -gt 0) { $tally.ApplicationsWithCredentials++ }
+                    foreach ($credential in $credentials) {
+                        $tally.Credentials++
+                        Add-PostureEvidenceRow -Stream $stream -Row ([ordered]@{
+                                Id = (& $given $app 'id'); AppId = (& $given $app 'appId'); DisplayName = (& $given $app 'displayName')
+                                CredentialId = (& $given $credential 'id'); CredentialName = (& $given $credential 'name'); Issuer = (& $given $credential 'issuer')
+                                # Graph sends a null subject beside an expression, and a null expression beside a subject;
+                                # either one empty is left out of the row, as not there.
+                                Subject = $(if ([string](& $v $credential 'subject')) { & $given $credential 'subject' } else { $script:PostureNotReturned })
+                                Expression = $(if ([string](& $v $credential 'claimsMatchingExpression.value')) { & $given $credential 'claimsMatchingExpression.value' } else { $script:PostureNotReturned })
+                            })
+                    }
+                }
+            }
+            $files.Add((Close-PostureEvidenceStream -Stream $stream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
+        & $saveOne $tally '10-app-federated-credentials-summary'
     } | Out-Null
     # The applications with single sign-on that ask for no assignment, gathered by the step that reads the list.
     $openSso = [System.Collections.Generic.List[object]]::new()

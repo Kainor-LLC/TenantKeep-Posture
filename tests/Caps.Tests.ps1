@@ -114,6 +114,7 @@ BeforeAll {
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'query'; Text = 'top 50'; Why = 'the fifty critical vulnerabilities on most devices name the worst; EP-024 judges the counts in def-04-vulnerabilities-summary, which are whole' }
         @{ File = 'Invoke-PostureDefenderCollection.ps1'; Kind = 'window'; Text = 'ago(30d)'; Why = 'the age at which a critical vulnerability counts as old (EP-024), not a stretch of time the read covers' }
         @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$count.members -le 5000'; Why = "chooses between reading every member's per-user MFA state and a sample; the summary says which (Mode, SampleSize)" }
+        @{ File = 'Invoke-PostureEntraCollection.ps1'; Kind = 'ceiling'; Text = '$pending.Count -ge 200'; Why = 'how many dynamic groups are held before their processing status is asked for, twenty to a request: every dynamic group is asked for, two hundred at a time (07-groups-dynamic-status)' }
         @{ File = 'Invoke-PostureListRead.ps1'; Kind = 'ceiling'; Text = '([datetime]::UtcNow - $listRun.lastSave).TotalSeconds -ge 60'; Why = 'how often the cursor is saved, in seconds' }
         @{ File = 'Invoke-PosturePowerRequest.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of an error message is quoted' }
         @{ File = 'Invoke-PostureNetworkAccessCollection.ps1'; Kind = 'ceiling'; Text = '$said.Length -gt 300'; Why = 'how much of the error message is kept for NET-022 and NET-023 to quote when a Global Secure Access read is unavailable' }

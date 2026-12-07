@@ -9,6 +9,18 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- Four new checks, three filed under the Maester 3.0.0 test each judges, so 224 Maester tests are covered: no GitHub
+  or GitLab federated identity credential on an app registration that trusts a repository or project path someone can
+  rename, rather than its numeric id (ID-088, MT.1226); no dynamic group whose rule processing failed (GV-023,
+  MT.1265); every iPhone held by its compliance policy to the passcode of Microsoft's enhanced security level (level 2)
+  for iOS compliance, six characters with simple ones blocked and the screen locked and the passcode asked within five
+  minutes, Immediately included (DEV-049; Maester's MT.1229 allows fifteen minutes but fails Immediately, so it stays
+  planned until Immediately is seen on a live tenant); and every iPhone held to a minimum iOS version (DEV-050,
+  MT.1230). Two new Entra reads under permissions the
+  app already holds, both on Graph beta: `10-app-federated-credentials` (Application.Read.All) and
+  `07-groups-dynamic-status` (Directory.Read.All, each dynamic group read by itself). The Intune collector now writes a
+  compliance or profile setting that has no value whatever its name, so an unset passcode length fails DEV-049 rather
+  than going unseen; in a collection made before, a policy with one unset has no answer. (2026-12-07)
 - An Intune policy whose only assignments exclude a group no longer counts as assigned: it reaches nobody, as
   Maester 3.0.0 reads it. The collector counts as `Assignments` only the assignments that reach somebody, writes the
   kind of each target (`Targets`, with `groupExcluded` for an exclusion) in the compliance policy, template profile,
@@ -35,7 +47,7 @@ landed on main.
   180 days and a few hours old fails HY-014, as it fails Maester's AD-KRBTGT-01. (2026-12-07)
 - After a change of licence tier, the headline score card in report.html and report.md says so beside the change in
   score and points to the Trend view, and the score history and outcome sparklines mark where two runs in a row
-  recorded different tiers, naming both, with a caption; no earlier score is recounted. One helper now says which
+  recorded different tiers, naming both, with a caption; the marks change no score. One helper now says which
   domains each tier assesses, and the weekly upkeep reports an AuthType value the newest Microsoft Graph SDK adds or
   removes from those the module tells a person's sign-in from an application's by. (2026-12-07)
 - The Maester reference moves from 2.3.0 to 3.0.0: 653 tests in the same five families, the 36 new ones included,
