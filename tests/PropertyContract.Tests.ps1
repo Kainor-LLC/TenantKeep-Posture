@@ -93,13 +93,6 @@ BeforeAll {
     foreach ($a in $agentRows) { $a['AccountEnabled'] = $true }
     [System.IO.File]::WriteAllText($agentFile, (ConvertTo-Json -InputObject $agentRows -Depth 10))
 
-    # A Message Center post to act on twenty days from today (OP-011). The demo dates its posts from its own day, and the
-    # checks count the days from the clock, so a date fixed in the demo falls out of the warning window as time passes.
-    $postFile = Join-Path $script:Ev '12-message-center.json'
-    $postRows = @(Get-Content -Raw -LiteralPath $postFile | ConvertFrom-Json -AsHashtable)
-    $postRows[0]['ActionRequiredByDateTime'] = [datetime]::UtcNow.AddDays(20).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
-    [System.IO.File]::WriteAllText($postFile, (ConvertTo-Json -InputObject $postRows -Depth 10))
-
     # A role assignment policy that lets people install Outlook add-ins (EM-047).
     [System.IO.File]::WriteAllText((Join-Path $script:Ev 'exo-08-role-assignment-policies.json'), (ConvertTo-Json -InputObject @(@{ Name = 'Default Role Assignment Policy'; IsDefault = $true; Roles = @('My Marketplace Apps') }) -Depth 5))
 

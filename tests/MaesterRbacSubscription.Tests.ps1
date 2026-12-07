@@ -82,6 +82,32 @@ Describe 'Apps scoped by Exchange RBAC for Applications that hold an overlapping
         $r.affected[0].detail | Should -Match 'Archive mailboxes'
     }
 
+    It 'says the tenant-wide grant holds in Entra, and that an application access policy could limit it, on <What>' -ForEach @(
+        @{ What = 'Microsoft Graph'; Grant = 'Mail.Read'; Exo = $null; Detail = 'Mail.Read on Microsoft Graph' }
+        @{ What = 'Office 365 Exchange Online'; Grant = $null; Exo = 'full_access_as_app'; Detail = 'full_access_as_app on Office 365 Exchange Online' }
+    ) {
+        # Application access policies are not read (Get-ApplicationAccessPolicy), so the detail cannot say the grant
+        # reaches every mailbox: it says what was read, and that a policy it did not read could limit the grant.
+        $grants = @($(if ($Grant) { & $script:Grant $Grant }))
+        $exo = @($(if ($Exo) { & $script:ExoGrant $Exo }))
+        $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read')) $grants $exo
+        $r.status | Should -Be 'fail' -Because $r.reason
+        $said = [string]$r.affected[0].detail
+        $said | Should -Match ([regex]::Escape("holds $Detail in Entra, for every mailbox unless an application access policy limits it (not read)"))
+        $said | Should -Not -Match 'holds for every mailbox'
+    }
+
+    It 'counts only full_access_as_app among the permissions on Office 365 Exchange Online, for <Role> beside <Exo>' -ForEach @(
+        @{ Role = 'Application Mail.Read'; Exo = 'Mail.Read' }
+        @{ Role = 'Application Mail.Read'; Exo = 'Mail.ReadWrite' }
+        @{ Role = 'Application Calendars.Read'; Exo = 'Calendars.ReadWrite' }
+    ) {
+        # Whether Exchange Online still honours its own Mail.Read and the like for mailbox data is not seen (verify):
+        # until it is, a same-name permission on that API is no evidence that the scope is undone.
+        $r = & $script:JudgeApps @((& $script:Assignment $Role)) @((& $script:Grant 'User.Read.All')) @((& $script:ExoGrant $Exo))
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
     It 'finds the app when the assignment names it by its application id' {
         $r = & $script:JudgeApps @((& $script:Assignment 'Application Mail.Read' 'app-arch')) @((& $script:Grant 'Mail.Read'))
         $r.status | Should -Be 'fail' -Because $r.reason

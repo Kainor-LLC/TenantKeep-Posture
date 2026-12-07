@@ -890,7 +890,8 @@ function Invoke-Demo {
     $trend = Join-Path $demo 'fernquill-trend'
     try {
         $null = New-PostureReport -Evidence $run -Client $made.Client
-        $before = & (Join-Path $Root 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path $earlier -AsOf ([datetime]::new(2026, 8, 17, 9, 0, 0, [System.DateTimeKind]::Utc))
+        # The demo is dated from the day it is built, so its findings do not age; the earlier run is 91 days before it.
+        $before = & (Join-Path $Root 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path $earlier -AsOf $made.AsOf.AddDays(-91)
         $was = {
             param([string] $File, [scriptblock] $Change)
             $path = Join-Path $earlier 'evidence' $File
@@ -910,7 +911,8 @@ function Invoke-Demo {
     $report = Join-Path $run 'report.html'
     # The report names the folders it was built from. A published sample shows where they sit on a customer's machine
     # instead, and nothing from this one: the build stops if a path from this machine is left.
-    $shown = [ordered]@{ $made.Client = '~/tenantkeep/clients/fernquill'; $earlier = '~/tenantkeep/evidence/2026-08-17-0900'; $trend = '~/tenantkeep/evidence/2026-11-16-0900'; $run = '~/tenantkeep/evidence/2026-11-16-0900' }
+    $stamp = { param([datetime] $When) '~/tenantkeep/evidence/' + $When.ToString('yyyy-MM-dd-HHmm', [cultureinfo]::InvariantCulture) }
+    $shown = [ordered]@{ $made.Client = '~/tenantkeep/clients/fernquill'; $earlier = (& $stamp $made.AsOf.AddDays(-91)); $trend = (& $stamp $made.AsOf); $run = (& $stamp $made.AsOf) }
     foreach ($f in @(Get-ChildItem -LiteralPath $run -File | Where-Object { $_.Extension -in '.html', '.md', '.json', '.csv' }) + @(Get-Item -LiteralPath (Join-Path $trend 'report.html'))) {
         $text = [System.IO.File]::ReadAllText($f.FullName)
         foreach ($k in $shown.Keys) { $text = $text.Replace($k, $shown[$k]).Replace($k.Replace($HOME, '~'), $shown[$k]) }

@@ -319,6 +319,21 @@ Describe 'Public references the catalog is measured against' {
         }
     }
 
+    It 'names in the Maester notice exactly the tests that have a violation fixture, and counts them' {
+        # The notice listed seventy-five after five more fixtures had landed. Held to the folder, it cannot fall behind.
+        $folder = Join-Path $PSScriptRoot 'Fixtures' 'reference-violations' 'maester'
+        $onDisk = @(Get-ChildItem -LiteralPath $folder -Filter '*.json' | Where-Object { $_.Name -ne 'base.json' } | ForEach-Object { ($_.BaseName -split '__')[0] } | Sort-Object -Unique -CaseSensitive)
+        InModuleScope TenantKeep.Posture -Parameters @{ OnDisk = $onDisk } {
+            param($OnDisk)
+            $notice = [string](Import-PostureCheckCatalog).references['maester']['notice']
+            $m = [regex]::Match($notice, 'So far (\d+) of them \(([^)]+)\) also have a violation fixture')
+            $m.Success | Should -BeTrue -Because 'the notice says how many covered tests have a fixture, and lists them'
+            $listed = @($m.Groups[2].Value -split ', | and ')
+            [int]$m.Groups[1].Value | Should -Be $OnDisk.Count
+            @($listed | Sort-Object -CaseSensitive) | Should -Be $OnDisk
+        }
+    }
+
     It 'says in the Maester notice which tests of a platform or licence the tenant lacks are out of scope, and that others count as covered' {
         InModuleScope TenantKeep.Posture {
             $catalog = Import-PostureCheckCatalog

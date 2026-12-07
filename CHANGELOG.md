@@ -13,8 +13,8 @@ landed on main.
   app limited to some mailboxes by Exchange RBAC for Applications (a role assignment to the app with a management scope,
   an administrative unit or a group) that also holds, for every mailbox, a permission in Entra that overlaps the scoped
   one (MT.1252): the same permission, one that includes it (Mail.ReadWrite beside a scoped Mail.Read) or, beyond
-  Maester, one it includes (Mail.Read beside a scoped Mail.ReadWrite), on Microsoft Graph or on Office 365 Exchange
-  Online, where full_access_as_app overlaps every role. Maester takes off its list an app whose Entra grant an
+  Maester, one it includes (Mail.Read beside a scoped Mail.ReadWrite), on Microsoft Graph, or full_access_as_app on
+  Office 365 Exchange Online, which overlaps every role. Maester takes off its list an app whose Entra grant an
   application access policy limits; EM-050 does not read those policies and lists it. AZ-060 fails a tenant whose
   Azure subscription policy lets subscriptions leave the tenant or be brought into it (MT.1227); a tenant that never
   saved the policy passes, as Microsoft's page on subscription policies says such a tenant blocks both since 1 May 2026.
@@ -22,9 +22,15 @@ landed on main.
   (Get-ManagementRoleAssignment -RoleAssigneeType ServicePrincipal, the cmdlet the role assignment policies are read
   with) and `az-01-subscription-policy` (Microsoft.Subscription/policies/default, api-version 2021-10-01, which every
   user can read); neither is yet seen on a tenant. The note on MT.1229 says it stays planned while Maester fails a
-  passcode asked at once, which no live reading of Graph changes. The property contract test sets the demo's Message
-  Center post to fall due twenty days from the day it runs, so OP-011 stays judged on a date in the warning window.
-  (2026-12-07)
+  passcode asked at once, which no live reading of Graph changes. (2026-12-07)
+- EM-050 says what it read: an app it lists holds the permission in Entra, for every mailbox unless an application
+  access policy limits it, which the check does not read, and the remediation says to look for one first. Of Office 365
+  Exchange Online's own permissions it counts only full_access_as_app: whether Exchange Online still honours Mail.Read
+  and the like on that API for mailbox data is not yet seen, so an app holding one is no longer failed for it. The demo
+  tenant (samples/demo/New-PostureDemoRun.ps1) is dated from the moment it is built unless -AsOf says otherwise, so the
+  sample report shows the same findings whenever it is built; dated from 16 November 2026 it had lost OP-011's finding
+  by December. The Maester reference notice lists every test with a violation fixture, 80 so far, and a test holds the
+  list to the fixture folder. docs/footprint.md lists the two Entra reads added on 2026-12-07. (2026-12-07)
 - Four new checks, three filed under the Maester 3.0.0 test each judges, so 224 Maester tests are covered: no GitHub
   or GitLab federated identity credential on an app registration that trusts a repository or project path someone can
   rename, rather than its numeric id (ID-088, MT.1226); no dynamic group whose rule processing failed (GV-023,

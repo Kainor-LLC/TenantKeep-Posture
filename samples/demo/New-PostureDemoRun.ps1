@@ -27,9 +27,12 @@
     The client folder to write beside it (profile.json and exceptions.json, as Start-PostureRun's wizard and
     Add-PostureException leave them). Default: client/ inside the run folder.
 .PARAMETER AsOf
-    The run's date. Sign-ins, expiry dates and ages are relative to it. Default: 2026-11-16 09:00 UTC. One value
-    follows the clock instead: the feature update profile's end of support is three years after the later of this
-    date and today, so EP-014 never goes stale.
+    The run's date. Sign-ins, expiry dates and ages are relative to it. Default: now, to the minute, in UTC. The
+    checks count days from the clock, so a demo dated from a fixed day loses findings as its dates leave their windows
+    (a Message Center post falls due, a test date grows old, the accepted risk expires); dated from the day it is
+    built, it shows the same findings whenever it is built. A demo dated earlier, as the Trend picture's is, is
+    judged from today all the same. One value follows the clock whatever this is: the feature update profile's end of
+    support is three years after the later of this date and today, so EP-014 never goes stale.
 .PARAMETER Hybrid
     Writes the hybrid half too: the Active Directory domain and the sync. Without it the tenant is cloud-only.
 .EXAMPLE
@@ -44,7 +47,7 @@
 param(
     [Parameter(Mandatory)] [string] $Path,
     [string] $Client,
-    [datetime] $AsOf = [datetime]::new(2026, 11, 16, 9, 0, 0, [System.DateTimeKind]::Utc),
+    [datetime] $AsOf,
     [switch] $Hybrid,
     [switch] $Force
 )
@@ -52,6 +55,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+if (-not $PSBoundParameters.ContainsKey('AsOf')) { $now = [datetime]::UtcNow; $AsOf = [datetime]::new($now.Ticks - ($now.Ticks % [timespan]::TicksPerMinute), [System.DateTimeKind]::Utc) }
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 if ((Test-Path -LiteralPath $root) -and @(Get-ChildItem -LiteralPath $root -Force).Count -and -not $Force) { throw "$root is not empty. Pass -Force to write over it." }
 $ev = Join-Path $root 'evidence'
@@ -1239,4 +1243,4 @@ if ($Hybrid) {
     $imports = @([ordered]@{ kind = 'ad'; label = 'Active Directory'; source = '~/tenantkeep/clients/fernquill/hybrid'; importedUtc = $started.AddMinutes(-2).ToString('o'); checked = 'sha256'; collector = 'Get-ADBaseline.ps1'; collectedUtc = $adCollected.ToString('o'); account = 'adm-avery'; files = @($adWritten); unchanged = @(); tenantCheck = "matched: $domain is a verified domain of the tenant" })
     [System.IO.File]::WriteAllText((Join-Path $root 'logs' 'imports.json'), (ConvertTo-Json -InputObject $imports -Depth 6), $utf8)
 }
-[pscustomobject]@{ Path = $root; Evidence = $ev; Client = $clientPath; Files = $written.Count; Users = $users.Count; Devices = $fleet.Count }
+[pscustomobject]@{ Path = $root; Evidence = $ev; Client = $clientPath; Files = $written.Count; Users = $users.Count; Devices = $fleet.Count; AsOf = $AsOf }

@@ -153,12 +153,15 @@ of the last 30 days with the service of their alerts (SecurityIncident.Read.All)
 its open alerts and those of the last 30 days (SecurityAlert.Read.All); and three more advanced hunting queries, two on
 the exposure graph and one on DeviceInfo (ThreatHunting.Read.All). Incidents, alerts and people are kept as counts.
 
-### The reads added on 2026-12-07 (Exchange and Azure)
+### The reads added on 2026-12-07
 
-These need no new permission or role. Exchange: the management role assignments of applications (RBAC for
-Applications), with the scope of each, through the same cmdlet the role assignment policies are read with. Azure: the
-tenant's subscription policy (Microsoft.Subscription/policies/default), which Microsoft's page on subscription
-policies says every user can read; the exempted users in it are not read. Neither is yet seen on a tenant (verify).
+These need no new permission or role. Entra, both on Graph beta under permissions the app already holds: the federated
+identity credentials of each app registration (Application.Read.All), and the rule processing status of each dynamic
+group (Directory.Read.All), read 20 groups to a batch request since Microsoft returns the status only for a group read
+by itself. Exchange: the management role assignments of applications (RBAC for Applications), with the scope of each,
+through the same cmdlet the role assignment policies are read with. Azure: the tenant's subscription policy
+(Microsoft.Subscription/policies/default), which Microsoft's page on subscription policies says every user can read;
+the exempted users in it are not read. The Exchange and Azure reads are not yet seen on a tenant (verify).
 
 Azure is optional here. With `azure: none` in the profile, the Azure collector is skipped and the Azure domain reads
 as not applicable; no Azure role is needed.

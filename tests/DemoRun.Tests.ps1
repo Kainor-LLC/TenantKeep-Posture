@@ -52,6 +52,17 @@ Describe 'Demo tenant' {
         [string]$em044['reason'] | Should -Match 'advanced hunting' -Because 'with Plan 2 held, EM-044 reads the outbound mail, not the mailboxes'
     }
 
+    It 'dates the run from the day it is built, so the findings it shows do not age' {
+        # The checks count days from the clock. A demo dated from a fixed day lost OP-011's finding three weeks later, and
+        # would lose more as sign-ins, test dates and the accepted risk's expiry drifted out of their windows.
+        $run = Get-Content -Raw -LiteralPath (Join-Path $script:Made.Path 'logs' 'run.json') | ConvertFrom-Json -AsHashtable
+        $started = [datetime]::Parse([string]$run['startedUtc'], [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal)
+        ([datetime]::UtcNow - $started).TotalHours | Should -BeLessThan 2 -Because 'the demo is dated from the moment it is built'
+        $op011 = @($script:Results | Where-Object { $_['id'] -eq 'OP-011' })[0]
+        $op011['status'] | Should -Be 'fail' -Because 'the demo has a Message Center post due twenty days after it is built, inside the warning window'
+        @($op011['affected']).Count | Should -Be 1
+    }
+
     It 'shows a believable mix: mostly passing, real gaps, an accepted risk' {
         @($script:Results | Where-Object { $_['status'] -eq 'pass' }).Count | Should -BeGreaterThan 100
         @($script:Results | Where-Object { $_['status'] -eq 'fail' }).Count | Should -BeGreaterThan 20

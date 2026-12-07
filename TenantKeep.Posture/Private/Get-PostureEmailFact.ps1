@@ -1246,11 +1246,13 @@ function Get-PostureEmailFact {
     # application permission of the role's name, or the ones Microsoft's table gives the roles named otherwise. Stricter
     # than Maester in three ways: a tenant-wide grant fails whether it includes the scoped permission (Mail.ReadWrite
     # beside a scoped Mail.Read, which Maester fails) or is included in it (Mail.Read beside a scoped Mail.ReadWrite: the
-    # app reads every mailbox, which the scope means it may not); Office 365 Exchange Online's own application
-    # permissions count too, full_access_as_app overlapping every role (it opens every mailbox through EWS) and one of a
-    # role's names counting as Graph's does (verify that Exchange Online still honours those for mailbox data); and an
-    # Exchange application access policy that limits the Entra grant is not read, so it does not take the app off the
-    # list as it does in Maester: Microsoft moves those policies to RBAC for Applications, which replaces them (verify).
+    # app reads every mailbox, which the scope means it may not); Office 365 Exchange Online's full_access_as_app counts
+    # too, overlapping every role (it opens every mailbox through EWS); and an Exchange application access policy that
+    # limits the Entra grant is not read, so it does not take the app off the list as it does in Maester: Microsoft moves
+    # those policies to RBAC for Applications, which replaces them (verify). Since the policies are not read, the detail
+    # says the grant holds in Entra and could be limited by one, not that it reaches every mailbox. Exchange Online's
+    # other application permissions (Mail.Read and the like on that API) are not counted: whether Exchange Online still
+    # honours them for mailbox data has not been seen (verify), and until it is they are no evidence the scope is undone.
     $appRbac = & $load 'exo-08-app-role-assignments'
     $graphGrants = & $load '10-graph-app-permissions'
     if ($null -eq $appRbac) { & $missing @('EM-050') 'exo-08-app-role-assignments' }
@@ -1302,7 +1304,7 @@ function Get-PostureEmailFact {
         $apps = @($judged | ForEach-Object { $_.app } | Sort-Object -Unique)
         $spById = $(if ($apps.Count -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '10-service-principals' -Key 'Id' -Value $apps } else { @{} })
         $spByAppId = $(if ($apps.Count -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '10-service-principals' -Key 'AppId' -Value @($apps | Where-Object { $null -eq $spById -or -not $spById.ContainsKey($_) }) } else { @{} })
-        # Grants by service principal: Graph's by permission name, and Exchange Online's, whose full_access_as_app opens every mailbox.
+        # Grants by service principal: Graph's by permission name, and Exchange Online's full_access_as_app, which opens every mailbox.
         $exoGrants = & $load '10-exchange-sharepoint-app-permissions'
         $held = @{}; $grantGaps = [System.Collections.Generic.List[string]]::new()
         $hold = { param([string] $Principal, [string] $Permission, [string] $Api) if (-not $held.ContainsKey($Principal)) { $held[$Principal] = [System.Collections.Generic.List[object]]::new() }; $held[$Principal].Add(@{ permission = $Permission; api = $Api }) }
@@ -1320,6 +1322,8 @@ function Get-PostureEmailFact {
                 if ($api -and $api -ne 'Office 365 Exchange Online') { continue }
                 $who = Get-PostureText $g 'PrincipalId'; $what = Get-PostureText $g 'Permission'
                 if (-not $api -or -not $who -or -not $what) { $grantGaps.Add('a grant in 10-exchange-sharepoint-app-permissions.json does not say who holds it, what, or on which API'); continue }
+                # Only full_access_as_app, as the comment above the check says (verify the others live first).
+                if ($what -ne 'full_access_as_app') { continue }
                 & $hold $who.ToLowerInvariant() $what 'Office 365 Exchange Online'
             }
         }
@@ -1331,10 +1335,10 @@ function Get-PostureEmailFact {
             $name = $(if (Get-PostureText $sp 'DisplayName') { Get-PostureText $sp 'DisplayName' } elseif ($j.holder) { $j.holder } else { $j.app })
             $scoped = $(if ($byLower.ContainsKey($j.role.ToLowerInvariant())) { $byLower[$j.role.ToLowerInvariant()] } else { @($j.role -replace '(?i)^Application ', '') })
             $hits = @(foreach ($g in @($(if ($held.ContainsKey($spId.ToLowerInvariant())) { $held[$spId.ToLowerInvariant()] }))) {
-                    $wide = $(if ($g.api -eq 'Office 365 Exchange Online' -and $g.permission -eq 'full_access_as_app') { $true } else { @($scoped | Where-Object { & $overlaps $_ $g.permission }).Count -gt 0 })
+                    $wide = $(if ($g.api -eq 'Office 365 Exchange Online') { $true } else { @($scoped | Where-Object { & $overlaps $_ $g.permission }).Count -gt 0 })
                     if ($wide) { "$($g.permission) on $($g.api)" }
                 })
-            if ($hits.Count -gt 0) { $undone.Add([ordered]@{ name = "$($name): $($j.role)"; detail = "scoped to $($j.scope), and holds for every mailbox $(@($hits | Sort-Object -Unique) -join ', ')" }) }
+            if ($hits.Count -gt 0) { $undone.Add([ordered]@{ name = "$($name): $($j.role)"; detail = "scoped to $($j.scope), and holds $(@($hits | Sort-Object -Unique) -join ', ') in Entra, for every mailbox unless an application access policy limits it (not read)" }) }
         }
         # A grant that could not be read matters only where there is a scope it could undo.
         $gaps = @(@($unknown) + @($(if ($judged.Count -gt 0) { $grantGaps | Sort-Object -Unique })))
