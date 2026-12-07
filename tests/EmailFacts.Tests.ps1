@@ -104,8 +104,8 @@ Describe 'Get-PostureEmailFact' {
         & $script:Write $d 'exo-05-mdo-safelinks' @(@{ Name = 'p'; EnableSafeLinksForEmail = $true; EnableSafeLinksForTeams = $true; EnableSafeLinksForOffice = $true })
         & $script:Write $d 'exo-05-mdo-safeattachments' @(@{ Name = 'p'; Enable = $true; Action = 'DynamicDelivery' })
         & $script:Write $d 'exo-05-mdo-global' @{ EnableATPForSPOTeamsODB = $true; EnableSafeDocs = $false }
-        # The profile has no token for Microsoft 365 A5, G5 or Microsoft Defender Suite, which bring Safe Documents, so a
-        # list without E5 cannot say it is not held.
+        # A profile can only confirm Safe Documents, so a list without a licence that brings it cannot say it is not
+        # held. A bare E5, written before the suite names, confirms it as it did before them.
         (& $script:Facts $d @{} @{ present = $true; licenses = @('BusinessPremium', 'MDO1') }).facts.safeDocumentsExpected | Should -BeNullOrEmpty
         (& $script:Facts $d @{} @{ present = $true; licenses = @('E5') }).facts.safeDocumentsExpected | Should -BeTrue
         # Microsoft's Safe Documents page: the SAFEDOCS plan is in Microsoft 365 A5, E5, G5 and Microsoft Defender
@@ -171,9 +171,32 @@ Describe 'Get-PostureEmailFact' {
             (& $script:Em005 $d).status | Should -Be 'pass'
         }
 
+        It 'reads Safe Documents from the suite a detected profile names, when no subscription list was read' {
+            # Profiles made with New-PostureProfile -Evidence from one subscription each, then EM-005 judged on a folder
+            # without 01-subscribed-skus.json (an Exchange-only collection), where only the profile can say. Microsoft
+            # 365 E5, A5 and Microsoft Defender Suite carry the SAFEDOCS plan; Office 365 E5 does not, and a profile
+            # cannot say the tenant holds nothing else that does, so Safe Documents off is neither a fail nor a pass.
+            $exchangeOnly = & $script:SafeDocs 'suite-names-exchange-only' $null
+            foreach ($c in @(@('SPE_E5', 'M365E5', 'fail'), @('ENTERPRISEPREMIUM', 'O365E5', 'notEvaluated'), @('M365EDU_A5_FACULTY', 'M365A5', 'fail'), @('IDENTITY_THREAT_PROTECTION', 'DefenderSuite', 'fail'))) {
+                $d = & $script:SafeDocs "suite-name-$($c[0])" @(& $script:Sku $c[0] @('ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE'))
+                $profilePath = Join-Path $d 'profile.json'
+                New-PostureProfile -Path $profilePath -Evidence $d -NonInteractive | Out-Null
+                $licences = @((Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json).licenses)
+                $licences | Should -Contain $c[1] -Because "detection names $($c[0]) by its suite"
+                $licences | Should -Not -Contain 'E5' -Because 'the bare E5 stands for both E5 suites'
+                InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+                $r = @((Invoke-PostureChecks -Evidence $exchangeOnly -Domain email -ProfilePath $profilePath -PassThru).results | Where-Object { $_.id -eq 'EM-005' })[0]
+                $r.status | Should -Be $c[2] -Because "a profile that lists $($c[1]) with Safe Documents off ($($r.reason))"
+            }
+            # A profile written by hand before the suite names, with E5: read as before, Safe Documents is expected.
+            $handE5 = Write-TestLicensedProfile -Folder (Join-Path $script:Root 'safedocs-hand-e5') -Licenses @('E5', 'MDO2')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            @((Invoke-PostureChecks -Evidence $exchangeOnly -Domain email -ProfilePath $handE5 -PassThru).results | Where-Object { $_.id -eq 'EM-005' })[0].status | Should -Be 'fail'
+        }
+
         It 'lets a subscription list read whole decide alone, whatever the profile lists' {
-            # The documented flow: a profile made with New-PostureProfile -Evidence from the same folder. It has no
-            # token for Microsoft Defender Suite or A5, so it lists no E5, and the SAFEDOCS plan still decides.
+            # The documented flow: a profile made with New-PostureProfile -Evidence from the same folder. It names the
+            # suite exactly (DefenderSuite, M365A5) and never the bare E5, and the SAFEDOCS plan still decides.
             $cases = @(
                 @{ Name = 'e3-defender-suite'; Skus = @((& $script:Sku 'SPE_E3' @('AAD_PREMIUM', 'INTUNE_A', 'RMS_S_PREMIUM', 'EXCHANGE_S_ENTERPRISE')), (& $script:Sku 'IDENTITY_THREAT_PROTECTION' @('AAD_PREMIUM_P2', 'WINDEFATP', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_S_STANDALONE', 'SAFEDOCS'))) }
                 @{ Name = 'a5-faculty'; Skus = @(& $script:Sku 'M365EDU_A5_FACULTY' @('AAD_PREMIUM_P2', 'WINDEFATP', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE', 'SAFEDOCS')) }

@@ -11,8 +11,10 @@ BeforeAll {
     New-Item -ItemType Directory -Path $script:Evidence | Out-Null
     # The fixture's TS-001 names e.json as its evidence: the engine judges it only when the file is there.
     Set-Content -LiteralPath (Join-Path $script:Evidence 'e.json') -Value '[]'
-    # Point the catalog loader at the fixture and give the engine the fixture provider.
-    Mock -ModuleName TenantKeep.Posture Get-PostureDataFolder { param($Name) if ($Name -eq 'checks') { $env:TKP_TEST_CHECKS } elseif ($Name -eq 'baselines') { $env:TKP_TEST_BASELINES } }
+    # Point the catalog loader at the fixture and give the engine the fixture provider. The licensing data stays the
+    # real one: the licence gate reads its suite names (licensing/suite-tokens.json) on every run.
+    Mock -ModuleName TenantKeep.Posture Get-PostureDataFolder { param($Name) if ($Name -eq 'checks') { $env:TKP_TEST_CHECKS } elseif ($Name -eq 'baselines') { $env:TKP_TEST_BASELINES } elseif ($Name -eq 'licensing') { $env:TKP_TEST_LICENSING } }
+    $env:TKP_TEST_LICENSING = (Resolve-Path (Join-Path $PSScriptRoot '..' 'licensing')).Path
     $env:TKP_TEST_CHECKS = $script:Fx.Checks
     $env:TKP_TEST_BASELINES = $script:Fx.Baselines
     # The engine looks up Get-Posture<Domain>Fact; define the fixture provider as that function inside the module.
@@ -21,7 +23,7 @@ BeforeAll {
 
 AfterAll {
     if (Test-Path $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force }
-    Remove-Item Env:TKP_TEST_CHECKS, Env:TKP_TEST_BASELINES -ErrorAction SilentlyContinue
+    Remove-Item Env:TKP_TEST_CHECKS, Env:TKP_TEST_BASELINES, Env:TKP_TEST_LICENSING -ErrorAction SilentlyContinue
 }
 
 Describe 'Invoke-PostureChecks' {

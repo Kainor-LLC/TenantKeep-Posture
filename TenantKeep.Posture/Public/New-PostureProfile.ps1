@@ -10,6 +10,18 @@ function New-PostureProfile {
         already exists. Every answer is also a parameter, and -NonInteractive writes the profile from parameters and
         defaults without asking. Licenses are detected rather than typed: from 01-subscribed-skus.json in an
         evidence folder (-Evidence) or live from Graph (-FromGraph, read-only), then shown for confirmation.
+        Detection names a suite exactly (M365E5 or O365E5, never the bare E5 that stands for both), and records in
+        licensesUnknown the licences the subscriptions cannot show either way, each with the plan names or part
+        numbers that leave it unknown (a plan under a suffixed name such as AAD_PREMIUM_GOV). The licence gate reads
+        such a licence as not known: never held, and never missing.
+    .PARAMETER Licenses
+        The licences the tenant holds, as tokens (licensing/features.json and suite-tokens.json name them all). Name a
+        suite exactly: M365E5 (Microsoft 365 E5, or E7), O365E5 (Office 365 E5), M365A5, M365G5, DefenderSuite. E5
+        is still taken, for a profile written before those names, and stands for either E5. The report holds no feature
+        list for M365A5 and M365G5. In a profile made by detection they stand beside the features the subscriptions
+        show, and the list is read as complete apart from licensesUnknown. Written by hand, or added by hand to a
+        detected profile (which drops licensesUnknown), they gate no check out, since what they bring is not known;
+        a feature listed beside them is held.
     .PARAMETER Goal
         Security goals for the licensing advisor (licensing/goals.json ids, tab-completed), for example
         phishing-resistant-mfa, device-risk, copilot-data. The report's Licensing view says what the tenant's licences
@@ -76,7 +88,7 @@ function New-PostureProfile {
         [switch] $FromGraph,
         [switch] $NonInteractive,
         [switch] $AskAll,
-        [ValidateSet('E3', 'E5', 'BusinessPremium', 'P1', 'P2', 'Governance', 'EntraSuite', 'InternetAccess', 'PrivateAccess', 'WorkloadID', 'Intune', 'IntuneSuite', 'MDO1', 'MDO2', 'MDE1', 'MDE2', 'MDEBusiness', 'MDI', 'MDCA', 'IP1', 'Purview', 'EndpointDLP', 'TeamsDLP', 'AuditPremium', 'InsiderRisk', 'eDiscoveryPremium', 'CommsCompliance', 'InfoBarriers', 'Copilot', 'SAM')]
+        [ValidateSet('E3', 'E5', 'M365E5', 'O365E5', 'M365A5', 'M365G5', 'DefenderSuite', 'BusinessPremium', 'P1', 'P2', 'Governance', 'EntraSuite', 'InternetAccess', 'PrivateAccess', 'WorkloadID', 'Intune', 'IntuneSuite', 'MDO1', 'MDO2', 'MDE1', 'MDE2', 'MDEBusiness', 'MDI', 'MDCA', 'IP1', 'Purview', 'EndpointDLP', 'TeamsDLP', 'AuditPremium', 'InsiderRisk', 'eDiscoveryPremium', 'CommsCompliance', 'InfoBarriers', 'Copilot', 'SAM')]
         [string[]] $Licenses,
         [ArgumentCompleter({ param($c, $p, $word) $f = @((Join-Path $PSScriptRoot '..' 'licensing' 'goals.json'), (Join-Path $PSScriptRoot '..' '..' 'licensing' 'goals.json')) | Where-Object { Test-Path $_ } | Select-Object -First 1; foreach ($g in @($(if ($f) { (Get-Content -Raw $f | ConvertFrom-Json).goals }))) { if ($g.id -like "$word*") { [System.Management.Automation.CompletionResult]::new($g.id, $g.id, 'ParameterValue', $g.name) } } })]
         [string[]] $Goal,
@@ -184,12 +196,14 @@ function New-PostureProfile {
     # Licenses: detected, then confirmed.
     $licenseSource = $(if ($existing -and $existing.Contains('licensesSource')) { $existing.licensesSource } else { 'manual' })
     $detected = $null
+    # Licences detection found the subscriptions cannot show either way: token to the names that leave it unknown.
+    $detectedUnknown = $null
     $discovered = @()
     $discovery = $null
     if ($Evidence) {
         $discovery = Get-PostureProfileDiscovery -Evidence $Evidence
         $licenseSource = "evidence:$($discovery.evidence)"
-        if ($discovery.facts.Contains('licenses')) { $detected = @($discovery.facts.licenses) }
+        if ($discovery.facts.Contains('licenses')) { $detected = @($discovery.facts.licenses); $detectedUnknown = $discovery.licensesUnknown }
         # Discovered values become the defaults unless the matching parameter was given.
         $paramFor = @{ platforms = 'Platforms'; identityModel = 'IdentityModel'; byod = 'Byod'; externalCollaboration = 'ExternalCollaboration'; copilot = 'Copilot'; tenantId = 'TenantId'; clientName = 'ClientName' }
         foreach ($k in @($discovery.facts.Keys | Where-Object { $_ -ne 'licenses' })) {
@@ -209,7 +223,9 @@ function New-PostureProfile {
     }
     elseif ($FromGraph) {
         $null = Assert-PostureGraphScope -AnyOfScope 'Organization.Read.All', 'Directory.Read.All'
-        $detected = @(Get-PostureLicenseToken -Sku @(Invoke-PostureGraphRequest -Uri 'subscribedSkus' -ApiVersion 'v1.0'))
+        $skuRows = @(Invoke-PostureGraphRequest -Uri 'subscribedSkus' -ApiVersion 'v1.0')
+        $detected = @(Get-PostureLicenseToken -Sku $skuRows)
+        $detectedUnknown = Get-PostureUnshownLicence -Sku $skuRows -Held $detected
         $licenseSource = "graph:$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'))"
         if (-not $TenantId) { $defaults.tenantId = [string](Get-MgContext).TenantId }
     }
@@ -220,8 +236,8 @@ function New-PostureProfile {
         $ask = { param($q, $why, $choices, $default, [bool] $multi) Read-PostureAnswer -Question $q -Why $why -Choices $choices -Default $default -Multi:$multi }
         $skip = { param([string] $k) ($discovered -contains $k) -and -not $AskAll }
         if (-not (& $skip 'clientName')) { $answers.clientName = & $ask 'Client or tenant display name?' 'Shown on the report cover.' @() $answers.clientName $false }
-        $licenseWhy = if ($null -ne $detected) { "Detected from $licenseSource. Edit the list if it is wrong." } else { 'Tokens: E3, E5, BusinessPremium, P1, P2, Governance, EntraSuite, Intune, IntuneSuite, MDO1, MDO2, MDE1, MDE2, MDEBusiness, MDI, MDCA, Purview, Copilot, SAM and the Purview add-ons (licensing/features.json lists them all). Use -FromGraph or -Evidence to detect.' }
-        if (-not (& $skip 'licenses')) { $answers.licenses = @(& $ask 'Licenses present?' $licenseWhy @('E3', 'E5', 'BusinessPremium', 'P1', 'P2', 'Governance', 'EntraSuite', 'InternetAccess', 'PrivateAccess', 'WorkloadID', 'Intune', 'IntuneSuite', 'MDO1', 'MDO2', 'MDE1', 'MDE2', 'MDEBusiness', 'MDI', 'MDCA', 'IP1', 'Purview', 'EndpointDLP', 'TeamsDLP', 'AuditPremium', 'InsiderRisk', 'eDiscoveryPremium', 'CommsCompliance', 'InfoBarriers', 'Copilot', 'SAM') $answers.licenses $true) }
+        $licenseWhy = if ($null -ne $detected) { "Detected from $licenseSource. Edit the list if it is wrong." } else { 'Tokens: E3, M365E5, O365E5, M365A5, M365G5, DefenderSuite, BusinessPremium, P1, P2, Governance, EntraSuite, Intune, IntuneSuite, MDO1, MDO2, MDE1, MDE2, MDEBusiness, MDI, MDCA, Purview, Copilot, SAM and the Purview add-ons (licensing/features.json lists them all). Use -FromGraph or -Evidence to detect.' }
+        if (-not (& $skip 'licenses')) { $answers.licenses = @(& $ask 'Licenses present?' $licenseWhy @('E3', 'E5', 'M365E5', 'O365E5', 'M365A5', 'M365G5', 'DefenderSuite', 'BusinessPremium', 'P1', 'P2', 'Governance', 'EntraSuite', 'InternetAccess', 'PrivateAccess', 'WorkloadID', 'Intune', 'IntuneSuite', 'MDO1', 'MDO2', 'MDE1', 'MDE2', 'MDEBusiness', 'MDI', 'MDCA', 'IP1', 'Purview', 'EndpointDLP', 'TeamsDLP', 'AuditPremium', 'InsiderRisk', 'eDiscoveryPremium', 'CommsCompliance', 'InfoBarriers', 'Copilot', 'SAM') $answers.licenses $true) }
         if (-not (& $skip 'platforms')) { $answers.platforms = @(& $ask 'Platforms in scope?' 'Decides which device and endpoint checks appear.' @('windows', 'macOS', 'linux', 'iOS', 'android') $answers.platforms $true) }
         if (-not (& $skip 'identityModel')) { $answers.identityModel = & $ask 'Identity model?' 'Hybrid renders the AD domain; ADFS adds the federation checks.' @('cloud-only', 'hybrid-connect', 'hybrid-cloud-sync', 'hybrid-adfs') $answers.identityModel $false }
         if (-not (& $skip 'byod')) { $answers.byod = & $ask 'BYOD stance for phones?' 'none: corporate devices only. mam: app protection without enrollment. mdm: enrolled.' @('none', 'mam', 'mdm') $answers.byod $false }
@@ -273,11 +289,33 @@ function New-PostureProfile {
     $written = [ordered]@{ version = 1 }
     foreach ($k in $answers.Keys) { $written[$k] = $answers[$k] }
     $written.licensesSource = $licenseSource
+    # What detection could not show, less what the list names: written when detected in this run, kept from the file
+    # otherwise. A licence named in the list is held, whatever detection said.
+    $unknownFrom = $(if ($null -ne $detectedUnknown) { $detectedUnknown } elseif ($existing -and $existing.Contains('licensesUnknown') -and $existing['licensesUnknown'] -is [System.Collections.IDictionary]) { $existing['licensesUnknown'] })
+    # The record says the list is every licence the subscriptions show (Get-PostureUnresolvedLicence). A suite name
+    # whose features the report does not know (M365A5, M365G5), added by hand where detection did not write it, makes
+    # that untrue: its features may be missing from the list. Then the record is dropped, and the list is read as one
+    # written by hand, where nothing that suite could bring is gated out.
+    $suiteNames = Get-PostureSuiteToken
+    $detectionWrote = @($(if ($null -ne $detectedUnknown) { $detected } elseif ($existing -and $existing.Contains('licenses')) { $existing['licenses'] }) | ForEach-Object { [string]$_ })
+    $addedByHand = @(@($answers.licenses) | ForEach-Object { [string]$_ } | Where-Object { $suiteNames.ContainsKey($_) -and -not $suiteNames[$_].resolved -and $_ -notin $detectionWrote })
+    # The same when such a suite name stays and a licence detection wrote is gone from the list: a list cut down by
+    # hand is not every licence the subscriptions show. The record survives beside M365A5 or M365G5 only while
+    # everything detection wrote is still in the list.
+    $unresolvedKept = @(@($answers.licenses) | ForEach-Object { [string]$_ } | Where-Object { $suiteNames.ContainsKey($_) -and -not $suiteNames[$_].resolved })
+    if ($unresolvedKept.Count -gt 0 -and @($detectionWrote | Where-Object { $_ -notin @($answers.licenses) }).Count -gt 0) { $addedByHand = @($unresolvedKept) }
+    if ($addedByHand.Count -gt 0) { $unknownFrom = $null }
+    if ($null -ne $unknownFrom) {
+        $unknownLeft = [ordered]@{}
+        foreach ($k in @($unknownFrom.get_Keys())) { if ([string]$k -notin @($answers.licenses)) { $unknownLeft[[string]$k] = @($unknownFrom[$k] | Where-Object { $_ } | ForEach-Object { [string]$_ }) } }
+        $written.licensesUnknown = $unknownLeft
+    }
     if ($discovery) { $written.discovery = [ordered]@{ evidence = $discovery.evidence; timestampUtc = [datetime]::UtcNow.ToString('o'); keys = @($discovered | Sort-Object); sources = $discovery.sources } }
     $written.createdUtc = $(if ($existing -and $existing.Contains('createdUtc')) { $existing.createdUtc } else { [datetime]::UtcNow.ToString('o') })
     $written.updatedUtc = [datetime]::UtcNow.ToString('o')
     # Keys this cmdlet does not own (attestations from Set-PostureAttestation, anything added by hand) survive a rewrite.
     if ($existing) { foreach ($k in @($existing.Keys)) { if (-not $written.Contains($k)) { $written[$k] = $existing[$k] } } }
+    if ($addedByHand.Count -gt 0) { $written.Remove('licensesUnknown') }
 
     if ($existing -and -not $NonInteractive -and -not $Force) {
         $ok = Read-PostureAnswer -Question "Overwrite ${Path}?" -Choices @('yes', 'no') -Default 'yes'

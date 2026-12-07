@@ -1,0 +1,41 @@
+{
+  "description": "Licence names for suites a broad token of bundles.json stands for more than one of, kept by hand. bundles.json gives E5 to Microsoft 365 E5 and Office 365 E5 alike, and Office 365 E5 has no Entra ID P1 or P2, no Intune, no Defender for Endpoint and no Safe Documents, so a profile's E5 cannot say which. Detection (New-PostureProfile -Evidence or -FromGraph) writes the token here for a subscription whose part number is in skus, in place of the broad one. What a token brings: the features (features.json) that every skus entry in bundles.json has, as their tokens; a part number bundles.json does not list adds nothing to that, and a token none of whose part numbers it lists brings, in a profile written by hand, what is not known, never nothing. servicePlans: plans Microsoft says every product of the token carries that the report reads by name outside features.json, where a feature would enter the licence advisor (SAFEDOCS, for EM-005). suite: the broad token a check's licence list names for it, so a check gated on E5 is judged for either E5. A profile written before these names keeps E5, which stays readable and is read as before. The part numbers, and which carry SAFEDOCS, are from Microsoft's licensing service plan reference as Maester 3.0.0 copies it (website/src/data/license-service-plans.json), read 2026-12-07; Safe Documents for Microsoft 365 E5, A5, G5 and Microsoft Defender Suite is also Microsoft's Safe Documents page (updated 2026-12-05). Office 365 A5 and G5 exist too, so the Microsoft 365 suites are named in full.",
+  "reviewed": "2026-12-07",
+  "tokens": [
+    {
+      "token": "M365E5",
+      "name": "Microsoft 365 E5",
+      "suite": "E5",
+      "skus": ["SPE_E5", "Microsoft_365_E5_(no_Teams)", "O365_w/o_Teams_Bundle_M5", "MICROSOFT_365_E7"],
+      "servicePlans": ["SAFEDOCS"],
+      "note": "Microsoft 365 E7 includes Microsoft 365 E5: its features in bundles.json hold every one of SPE_E5's, and Microsoft's list gives it SAFEDOCS."
+    },
+    {
+      "token": "O365E5",
+      "name": "Office 365 E5",
+      "suite": "E5",
+      "skus": ["ENTERPRISEPREMIUM", "Office_365_w/o_Teams_Bundle_E5"],
+      "servicePlans": []
+    },
+    {
+      "token": "M365A5",
+      "name": "Microsoft 365 A5",
+      "skus": ["M365EDU_A5_FACULTY"],
+      "servicePlans": ["SAFEDOCS"],
+      "verify": "Not in bundles.json, so the token brings no feature by itself. Detection writes the features of the subscription's own service plans beside it, and a detected profile is read as complete apart from its licensesUnknown record. In a profile written by hand what it brings is not known, and it gates no check out (Get-PostureUnresolvedLicence). The student part numbers of Microsoft 365 A5 are not listed yet."
+    },
+    {
+      "token": "M365G5",
+      "name": "Microsoft 365 G5",
+      "skus": ["M365_G5_GCC"],
+      "servicePlans": ["SAFEDOCS"],
+      "verify": "Microsoft 365 GCC G5. Not in bundles.json, so the token brings no feature by itself. Detection writes the features of the subscription's own service plans beside it, and a detected profile is read as complete apart from its licensesUnknown record. In a profile written by hand what it brings is not known, and it gates no check out (Get-PostureUnresolvedLicence). The GCC High part number is not listed yet."
+    },
+    {
+      "token": "DefenderSuite",
+      "name": "Microsoft Defender Suite",
+      "skus": ["IDENTITY_THREAT_PROTECTION"],
+      "servicePlans": ["SAFEDOCS"]
+    }
+  ]
+}

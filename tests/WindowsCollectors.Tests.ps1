@@ -221,6 +221,16 @@ function Get-CimInstance {
         $none.ContainsKey('KrbtgtUserAccountControl') | Should -BeTrue
         $none['KrbtgtUserAccountControl'] | Should -Be $null
     }
+
+    It 'writes the krbtgt password age rounded up, so a password just past 180 days is past it in the file' {
+        # The step's clock is 2026-11-20 08:00 UTC. HY-014 fails an age above 180 days, as Maester's AD-KRBTGT-01 does
+        # on the exact age: 180 days and 6 or 12 hours must not read as 180.
+        $stand = 'function Get-ADUser { param($Identity, $Properties) $d = [datetime]::new(2026, 11, 20, 8, 0, 0, [System.DateTimeKind]::Utc).AddDays(-AGE); if ($Identity -eq "krbtgt") { [pscustomobject]@{ PasswordLastSet = $d; userAccountControl = 514 } } else { [pscustomobject]@{ Enabled = $false; SamAccountName = "x"; PasswordLastSet = $d; LastLogonTimestamp = $null } } }'
+        foreach ($case in @(@('180.25', 181), @('180.5', 181), @('180', 180), @('179.9', 180))) {
+            $dir = & $script:RunStep 'krbtgt and built-in accounts' $stand.Replace('AGE', $case[0]) "krbtgt-age-$($case[0])"
+            (& $script:Json $dir 'ad-04-builtin-accounts')['KrbtgtPasswordAgeDays'] | Should -Be $case[1] -Because "a password set $($case[0]) days ago is $($case[1]) days old rounded up"
+        }
+    }
 }
 
 Describe 'The SharePoint collector reads each site on its own for what the site list leaves out' {

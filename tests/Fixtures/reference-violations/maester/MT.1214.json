@@ -1,0 +1,17 @@
+{
+  "item": "MT.1214",
+  "breaks": "The only macOS compliance policy no longer requires System Integrity Protection.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "cp-mac",
+          "Setting": "systemIntegrityProtectionEnabled"
+        },
+        "Value"
+      ],
+      "set": false
+    }
+  ]
+}

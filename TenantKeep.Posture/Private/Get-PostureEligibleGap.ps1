@@ -33,10 +33,15 @@ function Get-PostureEligibleGap {
     if ($null -eq $eligible) { return '04-role-assignments-pim-eligible.json was not collected, so who is eligible for a role is not known' }
     $summarySource = [string](Get-PostureValue (Read-PostureEvidenceFile -Folder $Evidence -Name '04-role-assignments-summary') 'source')
     if (@($eligible | Where-Object { $_ }).Count -gt 0 -or $summarySource -eq 'pim') { return $null }
-    $lic = @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    # A suite name brings what its suite has (M365E5 or DefenderSuite brings P2; O365E5 does not).
+    $lic = @(Expand-PostureLicenceToken -Token @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ }))
     $skus = @((Read-PostureEvidenceFile -Folder $Evidence -Name '01-subscribed-skus') | Where-Object { $_ })
     $plans = @($skus | ForEach-Object { @(Get-PostureValue $_ 'servicePlans') } | Where-Object { $_ } | ForEach-Object { [string](Get-PostureValue $_ 'servicePlanName') })
-    $licSays = $(if (@($lic | Where-Object { $_ -in 'P2', 'E5', 'Governance', 'EntraSuite' }).Count -gt 0) { $true } elseif ($lic.Count -gt 0) { $false } else { $null })
+    # A licence the profile records as one its subscriptions could not show (licensesUnknown) is not known to be missing.
+    # So is what a suite name whose features the report does not know could bring (Get-PostureUnresolvedLicence).
+    $licUnknown = @(@($(if ($OrgProfile.Contains('licensesUnknown') -and $OrgProfile['licensesUnknown'] -is [System.Collections.IDictionary]) { $OrgProfile['licensesUnknown'].get_Keys() }) | ForEach-Object { [string]$_ }) +
+        @((Get-PostureUnresolvedLicence -OrgProfile $OrgProfile -Held $lic).tokens))
+    $licSays = $(if (@($lic | Where-Object { $_ -in 'P2', 'E5', 'Governance', 'EntraSuite' }).Count -gt 0) { $true } elseif (@($licUnknown | Where-Object { $_ -in 'P2', 'Governance', 'EntraSuite' }).Count -gt 0) { $null } elseif ($lic.Count -gt 0) { $false } else { $null })
     # Yes on any subscription that names the plan, whatever else the list leaves out: that only keeps an empty list from
     # being taken for the whole answer. No only from the subscriptions read whole, as the engine's licence gate reads
     # them (Get-PostureSubscriptionLicence): every row says its state and its plans, the list was not read in part, and

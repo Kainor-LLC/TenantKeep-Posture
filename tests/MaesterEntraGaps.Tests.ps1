@@ -292,6 +292,30 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $f.facts.securityDefaultsEnabled | Should -BeFalse
     }
 
+    It 'takes M365A5 or M365G5 alone for no answer on P1, and gates no Conditional Access check out on them' {
+        # bundles.json lists no part number of Microsoft 365 A5 or G5, so the report does not know what either brings:
+        # not known, never "brings nothing".
+        foreach ($token in 'M365A5', 'M365G5') {
+            $dir = & $script:Defaults "sd-unresolved-$token" @{ isEnabled = $false }
+            $f = & $script:Facts $dir @{} @($token)
+            $f.notApplicable.Contains('ID-060') | Should -BeFalse
+            $f.notEvaluated['ID-060'] | Should -Match "^Whether the tenant has Entra ID P1 is not known: .*the profile lists $token, a suite whose features this report does not list" -Because "$token may bring P1"
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value "{ ""licenses"": [""$token""] }"
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'ID-060' })[0].status | Should -Not -Be 'fail'
+            $ca = Join-Path $script:Root "ca-unresolved-$token"
+            New-Item -ItemType Directory -Path $ca -Force | Out-Null
+            Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' '*') -Destination $ca -Recurse
+            Remove-Item -LiteralPath (Join-Path $ca '01-subscribed-skus.json')
+            Set-Content -LiteralPath (Join-Path $ca 'profile.json') -Value "{ ""licenses"": [""$token""] }"
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $p1 = @(InModuleScope TenantKeep.Posture { (Import-PostureCheckCatalog).checks | Where-Object { [string]$_['domain'] -eq 'ca' -and @($_['license']) -contains 'P1' } | ForEach-Object { [string]$_['id'] } })
+            $gated = @((Invoke-PostureChecks -Evidence $ca -ProfilePath (Join-Path $ca 'profile.json') -Domain ca -OutputPath (Join-Path $ca 'out') -PassThru).results | Where-Object { $_.id -in $p1 -and $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Requires *' } | ForEach-Object { $_.id })
+            $gated | Should -BeNullOrEmpty -Because "what $token brings is not known, so no check is gated out on it"
+        }
+    }
+
     It 'takes E3 or E5 alone in a profile written by hand for no answer, since each also names an Office 365 suite without Entra ID P1' {
         foreach ($token in 'E3', 'E5') {
             # Security defaults off, and the subscriptions not collected or listing none (read in part: below).

@@ -25,9 +25,44 @@ Describe 'Get-PostureLicenseToken' {
     It 'reads the audit plan CSV-shaped rows too' {
         InModuleScope TenantKeep.Posture {
             $rows = @(@{ SkuPartNumber = 'SPE_E5'; ServicePlans = 'AAD_PREMIUM;AAD_PREMIUM_P2;WINDEFATP;THREAT_INTELLIGENCE;INTUNE_A;MIP_S_CLP2' })
-            foreach ($t in 'E5', 'MDE1', 'MDO1', 'IP1', 'Purview') { Get-PostureLicenseToken -Sku $rows | Should -Contain $t -Because 'Plan 2 includes Plan 1, and E5 brings its whole feature list' }
+            foreach ($t in 'M365E5', 'MDE1', 'MDO1', 'IP1', 'Purview') { Get-PostureLicenseToken -Sku $rows | Should -Contain $t -Because 'Plan 2 includes Plan 1, and Microsoft 365 E5 brings its whole feature list' }
             Get-PostureLicenseToken -Sku @(@{ SkuPartNumber = 'SPE_E5'; ServicePlans = 'WINDEFATP'; CapabilityStatus = 'Suspended' }) | Should -BeNullOrEmpty -Because 'a suspended subscription is not owned'
             Get-PostureLicenseToken -Sku @() | Should -BeNullOrEmpty
+        }
+    }
+}
+
+Describe 'The suite names' {
+    It 'writes each suite''s own name for its part number, never the bare E5 that stands for both' {
+        InModuleScope TenantKeep.Posture {
+            $expect = [ordered]@{ SPE_E5 = 'M365E5'; ENTERPRISEPREMIUM = 'O365E5'; M365EDU_A5_FACULTY = 'M365A5'; IDENTITY_THREAT_PROTECTION = 'DefenderSuite' }
+            foreach ($part in $expect.get_Keys()) {
+                $got = @(Get-PostureLicenseToken -Sku @(@{ skuPartNumber = $part; capabilityStatus = 'Enabled'; servicePlans = @() }))
+                $got | Should -Contain $expect[$part] -Because "$part is $($expect[$part])"
+                $got | Should -Not -Contain 'E5'
+            }
+        }
+    }
+
+    It 'gives each name what its suite brings, and Office 365 E5 none of what only Microsoft 365 E5 has' {
+        InModuleScope TenantKeep.Posture {
+            $m365 = @(Expand-PostureLicenceToken -Token 'M365E5')
+            foreach ($t in 'P1', 'P2', 'Intune', 'MDE2', 'MDO2', 'Purview') { $m365 | Should -Contain $t -Because 'Microsoft 365 E5 includes it (bundles.json)' }
+            $o365 = @(Expand-PostureLicenceToken -Token 'O365E5')
+            foreach ($t in 'MDO2', 'Purview') { $o365 | Should -Contain $t }
+            foreach ($t in 'P1', 'P2', 'Intune', 'MDE1', 'MDE2', 'E5') { $o365 | Should -Not -Contain $t -Because 'Office 365 E5 has no Entra ID P1 or P2, no Intune and no Defender for Endpoint' }
+            foreach ($t in 'P1', 'P2', 'MDE2') { @(Expand-PostureLicenceToken -Token 'DefenderSuite') | Should -Contain $t }
+            @(Expand-PostureLicenceToken -Token 'E5') | Should -Be @('E5') -Because 'the bare E5 stands for either suite and is read where it was read before'
+            (Get-PostureSuiteToken)['M365A5'].servicePlans | Should -Contain 'SAFEDOCS'
+            (Get-PostureSuiteToken)['O365E5'].servicePlans | Should -Not -Contain 'SAFEDOCS'
+        }
+    }
+
+    It 'judges a check gated on E5 for either E5 suite' {
+        InModuleScope TenantKeep.Posture {
+            $h = Get-PostureHeldLicence -Evidence $TestDrive -OrgProfile @{ present = $true; licenses = @('O365E5') }
+            $h.gate | Should -Contain 'E5'
+            $h.held | Should -Not -Contain 'E5' -Because 'a reader that takes E5 for Microsoft 365 E5 must not take Office 365 E5 for it'
         }
     }
 }
@@ -154,6 +189,79 @@ Describe 'New-PostureProfile' {
             $p = New-PostureProfile -Path (Join-Path $script:Root 'b.json') -NonInteractive -Evidence $ev -PassThru
             $p.licenses | Should -Be @('E3', 'Intune', 'IP1', 'MDE1', 'MDO1', 'P1') -Because 'Microsoft 365 E3 carries Defender for Endpoint P1, Defender for Office P1 and labels (Microsoft service plan list)'
             $p.licensesSource | Should -Match '^evidence:'
+        }
+
+        It 'records a licence the subscriptions cannot show as not known, and the Conditional Access checks that need it are judged' {
+            # A government Business Premium: Entra ID P1 comes only as AAD_PREMIUM_GOV, a name the report does not list,
+            # so the subscriptions cannot show P1. Detection leaves P1 out of the licences and records it as not known.
+            $ev = Join-Path $script:Root 'gov-evidence'
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' '*') -Destination $ev -Recurse
+            $plans = @('AAD_PREMIUM_GOV', 'INTUNE_A_GOV', 'EXCHANGE_S_STANDARD_GOV') | ForEach-Object { @{ servicePlanName = $_; servicePlanId = [guid]::NewGuid().ToString(); provisioningStatus = 'Success' } }
+            ConvertTo-Json -InputObject @(@{ skuPartNumber = 'SPB_GOV'; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; consumedUnits = 10; prepaidUnits = @{ enabled = 10 }; servicePlans = @($plans) }) -Depth 6 | Set-Content (Join-Path $ev '01-subscribed-skus.json')
+            $path = Join-Path $script:Root 'gov.json'
+            $p = New-PostureProfile -Path $path -NonInteractive -Evidence $ev -PassThru
+            @($p.licenses) | Should -Not -Contain 'P1'
+            @($p.licensesUnknown['P1']) | Should -Be @('AAD_PREMIUM_GOV') -Because 'the profile says which plan leaves P1 unknown'
+            $p1Checks = @(InModuleScope TenantKeep.Posture { (Import-PostureCheckCatalog).checks | Where-Object { [string]$_['domain'] -eq 'ca' -and @($_['license']) -contains 'P1' } | ForEach-Object { [string]$_['id'] } })
+            $p1Checks.Count | Should -BeGreaterThan 5
+            $results = @((Invoke-PostureChecks -Evidence $ev -Domain ca -ProfilePath $path -PassThru).results | Where-Object { $_.id -in $p1Checks })
+            $results.Count | Should -Be $p1Checks.Count
+            $gated = @($results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Requires *' } | ForEach-Object { "$($_.id): $($_.reason)" })
+            $gated | Should -BeNullOrEmpty -Because 'a licence not known is never gated as absent'
+            @($results | Where-Object { $_.status -eq 'notEvaluated' -and -not $_.reason }).Count | Should -Be 0 -Because 'a check with no answer says why'
+            # Named in the list by hand, P1 is held and no longer recorded as not known.
+            $again = New-PostureProfile -Path $path -NonInteractive -Evidence $ev -Licenses Intune, P1 -PassThru
+            @($again.licensesUnknown.get_Keys()) | Should -Not -Contain 'P1'
+        }
+
+        It 'reads a profile detected from Microsoft 365 A5 as complete, and one where a person added the suite name as written by hand' {
+            # The report holds no feature list for Microsoft 365 A5. Detected from the subscription, the profile lists the
+            # features its plans show beside M365A5, and a licence it does not list (Workload ID) is not held.
+            $ev = Join-Path $script:Root 'a5-evidence'
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            Copy-Item -Path (Join-Path $PSScriptRoot '..' 'samples' 'ca-snapshot' '*') -Destination $ev -Recurse
+            $plans = @('AAD_PREMIUM', 'AAD_PREMIUM_P2', 'INTUNE_A', 'WINDEFATP', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'EXCHANGE_S_ENTERPRISE', 'SAFEDOCS') | ForEach-Object { @{ servicePlanName = $_; servicePlanId = [guid]::NewGuid().ToString(); provisioningStatus = 'Success' } }
+            ConvertTo-Json -InputObject @(@{ skuPartNumber = 'M365EDU_A5_FACULTY'; skuId = [guid]::NewGuid().ToString(); capabilityStatus = 'Enabled'; consumedUnits = 10; prepaidUnits = @{ enabled = 10 }; servicePlans = @($plans) }) -Depth 6 | Set-Content (Join-Path $ev '01-subscribed-skus.json')
+            $path = Join-Path $script:Root 'a5.json'
+            $p = New-PostureProfile -Path $path -NonInteractive -Evidence $ev -PassThru
+            @($p.licenses) | Should -Contain 'M365A5'
+            @($p.licenses) | Should -Not -Contain 'WorkloadID'
+            $p.Contains('licensesUnknown') | Should -BeTrue -Because 'detection keeps its record'
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $ev -Domain ca -ProfilePath $path -PassThru).results) { $by[$x.id] = $x }
+            foreach ($id in 'CA-026', 'CA-027') { $by[$id].status | Should -Be 'notApplicable' -Because "a detected profile without WorkloadID says the tenant does not hold it (${id}: $($by[$id].reason))" }
+            # Written by hand the same suite name is not known to bring nothing, so nothing is gated out on it.
+            $hand = Join-Path $script:Root 'a5-hand.json'
+            $null = New-PostureProfile -Path $hand -NonInteractive -Licenses M365A5
+            (Get-Content -Raw -LiteralPath $hand | ConvertFrom-Json -AsHashtable).Contains('licensesUnknown') | Should -BeFalse
+            $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $ev -Domain ca -ProfilePath $hand -PassThru).results) { $by[$x.id] = $x }
+            foreach ($id in 'CA-026', 'CA-027') { $by[$id].status | Should -Not -Be 'notApplicable' -Because "$id ($($by[$id].reason))" }
+            # Added by hand to a detected profile that did not have it, the suite name drops the record: its features may
+            # be missing from the list, so the profile is read as written by hand. One detection wrote keeps the record.
+            $added = Join-Path $script:Root 'a5-added.json'
+            Copy-Item -LiteralPath $path -Destination $added
+            $null = New-PostureProfile -Path $added -NonInteractive -Licenses @(@($p.licenses) + 'M365G5')
+            (Get-Content -Raw -LiteralPath $added | ConvertFrom-Json -AsHashtable).Contains('licensesUnknown') | Should -BeFalse -Because 'M365G5 was added by hand'
+            $null = New-PostureProfile -Path $path -NonInteractive -Licenses @($p.licenses)
+            (Get-Content -Raw -LiteralPath $path | ConvertFrom-Json -AsHashtable).Contains('licensesUnknown') | Should -BeTrue -Because 'detection wrote M365A5'
+            # Cut down by hand to the suite name, the list leaves out P1 and P2 that detection wrote: the record goes, and
+            # no check is gated out on the licences the subscriptions carry.
+            $cut = Join-Path $script:Root 'a5-cut.json'
+            Copy-Item -LiteralPath $path -Destination $cut
+            $null = New-PostureProfile -Path $cut -NonInteractive -Licenses M365A5
+            (Get-Content -Raw -LiteralPath $cut | ConvertFrom-Json -AsHashtable).Contains('licensesUnknown') | Should -BeFalse -Because 'the list no longer holds what detection wrote'
+            $ca1 = @((Invoke-PostureChecks -Evidence $ev -Domain ca -ProfilePath $cut -PassThru).results | Where-Object { $_.id -eq 'CA-001' })[0]
+            $ca1.status | Should -Not -Be 'notApplicable' -Because "CA-001 ($($ca1.reason))"
+        }
+
+        It 'reads a licence the profile records as not known as neither held nor missing' {
+            InModuleScope TenantKeep.Posture {
+                $h = Get-PostureHeldLicence -Evidence $TestDrive -OrgProfile @{ present = $true; licenses = @('Intune'); licensesUnknown = @{ P1 = @('AAD_PREMIUM_GOV') } }
+                $h.cannotShow | Should -Contain 'P1'
+                Test-PostureHeldToken -Held $h -Token 'P1' | Should -BeNullOrEmpty -Because 'not known is neither yes nor no'
+                Test-PostureHeldToken -Held $h -Token 'Intune' | Should -BeTrue
+                Test-PostureHeldToken -Held $h -Token 'MDE2' | Should -BeFalse
+            }
         }
 
         It 'detects licenses from Graph with a read-only scope' {

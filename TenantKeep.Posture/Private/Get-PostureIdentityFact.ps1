@@ -2100,7 +2100,8 @@ function Get-PostureIdentityFact {
         # profile can say (the engine's licence gate says the same). Not collected or read in part: collect again.
         $skuEmpty = $null -ne $skuFile -and -not $skuPartial -and $skuRows.Count -eq 0
         $skuSays = $(if ($skuEmpty) { '01-subscribed-skus.json was read and lists no subscription' } else { '01-subscribed-skus.json was not collected or was read in part' })
-        $lic = @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ })
+        # A suite name brings what its suite has: M365E5 brings P1, O365E5 does not (Expand-PostureLicenceToken).
+        $lic = @(Expand-PostureLicenceToken -Token @($OrgProfile['licenses'] | Where-Object { $_ } | ForEach-Object { [string]$_ }))
         $p1 = $null
         $p1Reason = $null
         $p1Unseen = $false
@@ -2152,12 +2153,22 @@ function Get-PostureIdentityFact {
                 @($byToken.get_Keys() | Where-Object { $byToken[$_].with -gt 0 -and $byToken[$_].without -eq 0 }) + @('Governance') | Where-Object { $_ } | Sort-Object -Unique)
             $eitherTokens = @($byToken.get_Keys() | Where-Object { $byToken[$_].with -gt 0 -and $byToken[$_].without -gt 0 })
             $unsure = @($lic | Where-Object { $_ -in $eitherTokens } | Sort-Object -Unique)
+            $p1Suites = @((Get-PostureUnresolvedLicence -OrgProfile $OrgProfile -Held $lic).suites)
             if (@($lic | Where-Object { $_ -in $p1Tokens }).Count -gt 0) { $p1 = $true }
             elseif ($unsure.Count -gt 0) {
                 $p1Reason = "Whether the tenant has Entra ID P1 is not known: the profile lists $($unsure -join ' and '), which stands for both the Microsoft 365 suite, which includes Entra ID P1, and the Office 365 suite, which does not, and $skuSays. Without P1 security defaults are needed; with it Conditional Access takes their place. $(if ($profileOnly) { 'List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).' } else { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra)), or list P1 in the profile if the tenant has it." })"
             }
             elseif ($p1Unseen) {
                 $p1Reason = "Whether the tenant has Entra ID P1 is not known: $skuSays, and the profile does not list it, which a profile made from these subscriptions cannot either. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
+            }
+            # A suite name whose features the report does not know (Get-PostureUnresolvedLicence: M365A5, M365G5) may
+            # bring P1, so a list without P1 beside it is no answer.
+            elseif ($p1Suites.Count -gt 0) {
+                $p1Reason = "Whether the tenant has Entra ID P1 is not known: $skuSays, and the profile lists $($p1Suites -join ' and '), a suite whose features this report does not list, without P1 beside it. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
+            }
+            # The profile records P1 as one the subscriptions it was made from could not show (licensesUnknown).
+            elseif (@(@($(if ($OrgProfile.Contains('licensesUnknown') -and $OrgProfile['licensesUnknown'] -is [System.Collections.IDictionary]) { $OrgProfile['licensesUnknown'].get_Keys() })) | Where-Object { [string]$_ -in 'P1', 'P2' }).Count -gt 0) {
+                $p1Reason = "Whether the tenant has Entra ID P1 is not known: $skuSays, and the profile records P1 as one the subscriptions it was made from could not show. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
             }
             else { $p1 = $false }
         }

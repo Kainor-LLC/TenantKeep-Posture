@@ -9,6 +9,30 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- An Intune policy whose only assignments exclude a group no longer counts as assigned: it reaches nobody, as
+  Maester 3.0.0 reads it. The collector counts as `Assignments` only the assignments that reach somebody, writes the
+  kind of each target (`Targets`, with `groupExcluded` for an exclusion) in the compliance policy, template profile,
+  Autopilot profile and feature update files as well as the settings catalog file, and saves the settings of such a
+  policy with the unassigned ones, never as those of an assigned policy. A policy that includes one group and excludes
+  another is still assigned. So EP-016, EP-018, DEV-027 and every check that asks for an assigned policy no longer pass
+  on one that reaches nobody. The files that change are `09-intune-compliance-policies`,
+  `09-intune-config-profiles-templates`, `09-intune-config-profiles-settings-catalog`, `09-autopilot-profiles`,
+  `09-intune-feature-update-profiles` and `09-intune-enrollment-restrictions` (the count), and which policies
+  `09-intune-policy-settings`, `09-intune-compliance-policy-settings`, `09-intune-config-profile-settings` and
+  `09-intune-unassigned-policy-settings` hold. Evidence collected before keeps the old count. Maester MT.1214 and
+  MT.1215 are covered by EP-016 again and MT.1228 by EP-018, each with a violation fixture: 221 Maester tests are
+  covered. A profile names a suite exactly: `M365E5` (Microsoft 365 E5, or E7), `O365E5` (Office 365 E5), `M365A5`,
+  `M365G5` and `DefenderSuite` (Microsoft Defender Suite), each bringing the features its suite has, and detection
+  writes them in place of `E5`, which stands for both E5 suites. A check gated on E5 is judged for either. A
+  hand-written `E5` is read as before. `M365A5` and `M365G5` have no entry in the licensing data the report holds: in a
+  detected profile they stand beside the features the subscriptions show, and in one written by hand what they bring
+  is not known, so they gate no check out and ID-060 asks for P1 to be listed rather than failing. Run Health names a suite name the profile lists that no enabled subscription carries. EM-005 takes Safe Documents as expected from `M365E5`, `M365A5`, `M365G5` or
+  `DefenderSuite` in the profile when no subscription list was read whole, and no longer from `O365E5`. A profile made
+  from subscriptions that cannot show a licence (Entra ID P1 carried only as `AAD_PREMIUM_GOV`, the suites of a part
+  number the report does not know) records it under `licensesUnknown` with the names that leave it unknown, and the
+  licence gate reads it as not known: the Conditional Access checks that need P1 are judged, or say why they are not,
+  rather than read as not applicable. The Windows AD collector writes the krbtgt password age rounded up, so a password
+  180 days and a few hours old fails HY-014, as it fails Maester's AD-KRBTGT-01. (2026-12-07)
 - The Maester reference moves from 2.3.0 to 3.0.0: 653 tests in the same five families, the 36 new ones included,
   and 218 covered. EIDSCA.AP12 counts as covered by ID-030, and AD-PWDPOL-05, which now fails reversible
   encryption, by HY-025, each with a violation fixture. MT.1214 and MT.1215 are planned rather than covered, since

@@ -75,7 +75,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '3.0.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 653 -Because 'every family of Maester 3.0.0 except its CIS, CISA, ASD and DISA tests: the 617 of 2.3.0 and the 36 that 3.0.0 adds'
-            $maester.counts.covered | Should -Be 218 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 221 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -109,7 +109,7 @@ Describe 'Public references the catalog is measured against' {
                 $item[$id].note | Should -Match 'candidate' -Because "the note on $id says a check could judge it"
             }
             # Near a check that holds a different bar: planned, and the note names the check.
-            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1228', 'EP-018'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
+            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
                 $item[$pair[0]].checks.Count | Should -Be 0 -Because "$($pair[1]) does not fail every tenant $($pair[0]) fails"
                 $item[$pair[0]].reason | Should -Be 'planned'
                 $item[$pair[0]].note | Should -Match $pair[1]
@@ -330,13 +330,12 @@ Describe 'Public references the catalog is measured against' {
                 $items[$pair[0]].checks | Should -Be @($pair[1]) -Because "$($pair[0]) is one of the same shape that counts as covered"
                 @($catalog.checks | Where-Object { $_['id'] -eq $pair[1] })[0]['applicableWhen']['platforms'] | Should -Not -BeNullOrEmpty -Because "$($pair[1]) is not applicable without its platform"
             }
-            # From 3.0.0 Maester stops counting a macOS policy whose only assignment excludes a group, and EP-016 still
-            # counts one, so EP-016 can pass a tenant MT.1214 and MT.1215 fail: both are planned, not covered.
-            foreach ($id in 'MT.1214', 'MT.1215') {
-                $items[$id].checks.Count | Should -Be 0 -Because "EP-016 counts a policy assigned only to an excluded group, which $id does not"
-                $items[$id].reason | Should -Be 'planned'
-                $items[$id].note | Should -Match 'EP-016' -Because "the note on $id names the check and the difference"
-                $items[$id].note | Should -Match 'excludes a group'
+            # From 3.0.0 Maester stops counting a policy whose only assignment excludes a group, and so does the Intune
+            # collector (tests/Invoke-PostureCollection.Tests.ps1), so EP-016 and EP-018 hold the bar of these tests,
+            # gated on a platform as MT.1123 and MT.1177 are.
+            foreach ($pair in @('MT.1214', 'EP-016'), @('MT.1215', 'EP-016'), @('MT.1228', 'EP-018')) {
+                $items[$pair[0]].checks | Should -Be @($pair[1]) -Because "$($pair[1]) fails every tenant $($pair[0]) fails"
+                @($catalog.checks | Where-Object { $_['id'] -eq $pair[1] })[0]['applicableWhen']['platforms'] | Should -Not -BeNullOrEmpty -Because "$($pair[1]) is not applicable without its platform"
             }
         }
     }

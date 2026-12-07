@@ -1119,6 +1119,51 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'a policy whose only assignment excludes a group' {
+        BeforeAll {
+            # Collects Intune with the policies TKP_TEST_EXCLUDED names, and judges the devices and endpoint checks on it.
+            $script:CollectExcluded = {
+                param([string] $Kind)
+                $env:TKP_TEST_EXCLUDED = $Kind
+                try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root "excluded-$Kind") -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null }
+                finally { Remove-Item Env:TKP_TEST_EXCLUDED -ErrorAction SilentlyContinue }
+                $pf = Join-Path $script:Root "excluded-$Kind-profile.json"
+                @{ version = 1; identityModel = 'cloud-only'; platforms = @('windows', 'macOS', 'iOS'); byod = 'mam'; licenses = @('Intune', 'P1', 'MDE2') } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $pf
+                $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain devices, endpoint -ProfilePath $pf -PassThru).results) { $by[$x.id] = $x }
+                $folder = $r.Folder
+                $read = { param([string] $Name) @(Get-Content -Raw -LiteralPath (Join-Path $folder "$Name.json") | ConvertFrom-Json) }.GetNewClosure()
+                @{ Folder = $r.Folder; By = $by; Read = $read }
+            }
+            $script:OnlyExcluded = & $script:CollectExcluded 'only'
+            $script:AlsoIncluded = & $script:CollectExcluded 'mixed'
+        }
+
+        It 'counts no assignment for it, keeps the exclusion in Targets, and saves none of its settings' {
+            $got = $script:OnlyExcluded
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 0 -Because 'an assignment that excludes a group reaches nobody'
+            @($mac.Targets) | Should -Be @('groupExcluded') -Because 'the exclusion stays in the file for a later reader'
+            @((& $got.Read '09-intune-config-profiles-settings-catalog') | Where-Object Id -EQ 'sc5')[0].Assignments | Should -Be 0
+            @((& $got.Read '09-intune-compliance-policy-settings') | Where-Object { $_.PolicyId -in 'cp2', 'cp4' }).Count | Should -Be 0 -Because 'the settings of a policy that reaches nobody are not those of an assigned policy'
+            @((& $got.Read '09-intune-policy-settings') | Where-Object PolicyId -EQ 'sc5').Count | Should -Be 0
+        }
+
+        It 'does not pass EP-016, EP-018 or DEV-027 on it' {
+            $by = $script:OnlyExcluded.By
+            foreach ($id in 'EP-016', 'EP-018', 'DEV-027') { $by[$id].status | Should -Be 'fail' -Because "$id ($($by[$id].reason))" }
+            @($by['DEV-027'].affected | ForEach-Object { $_.name }) | Should -Contain 'macOS' -Because 'the only macOS compliance policy reaches nobody'
+        }
+
+        It 'counts it as assigned when it also names a group it includes' {
+            $got = $script:AlsoIncluded
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 1 -Because 'one assignment includes a group and the other excludes one'
+            @($mac.Targets) | Should -Be @('group', 'groupExcluded')
+            foreach ($id in 'EP-016', 'EP-018') { $got.By[$id].status | Should -Be 'pass' -Because "$id ($($got.By[$id].reason))" }
+            @($got.By['DEV-027'].affected | ForEach-Object { $_.name }) | Should -Not -Contain 'macOS'
+        }
+    }
+
     Context 'Apple certificate absent' {
         It 'records Present = false instead of failing the step' {
             $env:TKP_TEST_APNS = 'missing'

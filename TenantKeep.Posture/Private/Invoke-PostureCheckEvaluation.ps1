@@ -165,7 +165,8 @@ function Invoke-PostureCheckEvaluation {
     # does not know) is not gated: the facts decide.
     $heldLicences = $null; $unshowable = @()
     $held = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
-    if ($held) { $heldLicences = @($held.held); $unshowable = @($held.cannotShow) }
+    # gate is held with the broad token of each suite name in it: a check gated on E5 is judged for M365E5 or O365E5.
+    if ($held) { $heldLicences = @($(if ($held.Contains('gate')) { $held.gate } else { $held.held })); $unshowable = @($held.cannotShow) }
     # Why the licences are not known, said once for every check that needs one: what became of the subscription
     # list (in the words the evidence contract uses for a missing file), and what the profile says.
     $licencesUnknown = $null

@@ -790,6 +790,10 @@
           "scid_5009",
           "scid_5010"
         ],
+        "maester": [
+          "MT.1214",
+          "MT.1215"
+        ],
         "zeroTrust": [
           "24552"
         ]
@@ -886,6 +890,9 @@
         "cisa-scuba": ""
       },
       "references": {
+        "maester": [
+          "MT.1228"
+        ],
         "zeroTrust": [
           "24548"
         ]

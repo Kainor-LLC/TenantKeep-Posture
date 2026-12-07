@@ -113,24 +113,27 @@ function Get-PostureEmailFact {
         # don't need Defender for Endpoint installed". So Defender for Endpoint P2 alone does not bring it.
         # Which source decides, as ID-060 reads P1: a subscription list read whole (Get-PostureSubscriptionLicence: every
         # row says its state and its plans) is what the tenant holds on the day, and decides alone, whatever the
-        # profile says: a profile's E5 may be Office 365 E5, which has no SAFEDOCS, and the profile has no token for
-        # A5, G5 or Defender Suite, so a profile detected from those subscriptions leaves them out. There the SAFEDOCS
-        # plan, by name or id, on a subscription not suspended, makes it expected; a plan named SAFEDOCS with a suffix
-        # (a government cloud's) is one the subscriptions cannot show, so no answer; neither, not expected. A list not
-        # read whole (not there, empty, or a row that does not list its plans) can only confirm: the plan on a row that
-        # says it is active, or E5 in the profile, makes it expected, and anything else is not known, never "not
-        # expected" (the profile has no token for A5, G5 or Defender Suite). A row that does not say its state could be
-        # suspended, so its plan confirms nothing. The plan is read here rather than through licensing/features.json: a
-        # feature there enters the licence advisor, and bundles.json, which says which licences carry it, is built
-        # from Microsoft's CSV.
+        # profile says: a profile's E5 may be Office 365 E5, which has no SAFEDOCS. There the SAFEDOCS plan, by name or
+        # id, on a subscription not suspended, makes it expected; a plan named SAFEDOCS with a suffix (a government
+        # cloud's) is one the subscriptions cannot show, so no answer; neither, not expected. A list not read whole
+        # (not there, empty, or a row that does not list its plans) can only confirm: the plan on a row that says it
+        # is active, or a licence name in the profile whose products all carry the plan (licensing/suite-tokens.json:
+        # M365E5, M365A5, M365G5, DefenderSuite), makes it expected, and so does a profile's bare E5, written before
+        # those names, as it did before them. Anything else is not known, never "not expected": a profile that lists
+        # O365E5 alone does not say the tenant holds nothing else that carries the plan. A row that does not say its
+        # state could be suspended, so its plan confirms nothing. The plan is read here rather than through
+        # licensing/features.json: a feature there enters the licence advisor, and bundles.json, which says which
+        # licences carry it, is built from Microsoft's CSV.
         $safeDocsWhole = Get-PostureSubscriptionLicence -Evidence $Evidence
         $safeDocsPlans = @(foreach ($r in @(& $rows (& $load '01-subscribed-skus'))) { $state = [string](Get-PostureValue $r 'capabilityStatus'); if ($state -and $state -notin 'Suspended', 'Deleted', 'LockedOut') { @(Get-PostureValue $r 'servicePlans') | Where-Object { $_ } } })
         $safeDocsPlan = @($safeDocsPlans | Where-Object { [string](Get-PostureValue $_ 'servicePlanName') -eq 'SAFEDOCS' -or [string](Get-PostureValue $_ 'servicePlanId') -eq 'bf6f5520-59e3-4f82-974b-7dbbc4fd27c7' }).Count -gt 0
         $safeDocsSuffixed = @($safeDocsPlans | Where-Object { ([string](Get-PostureValue $_ 'servicePlanName')).StartsWith('SAFEDOCS_', [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
         $safeDocsProfile = $(if (-not $safeDocsWhole) { Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile })
+        $safeDocsSuites = Get-PostureSuiteToken
+        $safeDocsTokens = @(@('E5') + @($safeDocsSuites.get_Keys() | Where-Object { @($safeDocsSuites[$_].servicePlans) -contains 'SAFEDOCS' }))
         $facts.safeDocumentsExpected = $(if ($safeDocsPlan) { $true }
             elseif ($safeDocsWhole) { if ($safeDocsSuffixed) { $null } else { $false } }
-            elseif ($safeDocsProfile -and @(@(Get-PostureValue $safeDocsProfile 'held') | Where-Object { $_ -eq 'E5' }).Count -gt 0) { $true }
+            elseif ($safeDocsProfile -and @(@(Get-PostureValue $safeDocsProfile 'held') | Where-Object { $_ -in $safeDocsTokens }).Count -gt 0) { $true }
             else { $null })
         # EM-005 stands for several Maester tests, so its list names each setting that is off. A setting not known
         # (null) is not listed: the check has no answer on it. Safe Links is three of those tests (ORCA.236, 237 and

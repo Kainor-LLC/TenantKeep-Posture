@@ -278,9 +278,9 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-013 | Cloud Kerberos trust configured for hybrid sign-in | no | no | yes | no | no answer |
 | EP-014 | Update rings with a quality update deadline, feature update profile assigned and in support | Maester MT.1102, Zero Trust 24553 | yes | yes | yes | no answer |
 | EP-015 | macOS FileVault policy with recovery key escrow | Zero Trust 24569 | yes | yes | yes | no answer |
-| EP-016 | macOS hardening: Gatekeeper, firewall, SIP required | Zero Trust 24552 | yes | yes | yes | no answer |
+| EP-016 | macOS hardening: Gatekeeper, firewall, SIP required | Maester MT.1214, Maester MT.1215, Zero Trust 24552 | yes | yes | yes | no answer |
 | EP-017 | Platform SSO deployed on macOS | Zero Trust 24568 | yes | yes | no | no answer |
-| EP-018 | iOS: app protection assigned, jailbroken devices blocked | Zero Trust 24548 | yes | yes | yes | no answer |
+| EP-018 | iOS: app protection assigned, jailbroken devices blocked | Maester MT.1228, Zero Trust 24548 | yes | yes | yes | no answer |
 | EP-019 | Defender for Endpoint onboarded on the Intune fleet | no | no | yes | yes | no answer |
 | EP-020 | Defender sensors healthy: none inactive, impaired or sending no data | no | no | yes | yes | no answer |
 | EP-021 | Defender Antivirus active on every device | no | no | yes | yes | no answer |

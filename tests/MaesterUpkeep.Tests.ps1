@@ -203,6 +203,22 @@ Describe 'Exposure management (EP-041 to EP-043), linked accounts (ID-082) and t
         }
     }
 
+    It 'names in Run Health a suite name the profile lists that no enabled subscription carries' {
+        # A profile written by hand with M365E5, on a tenant whose only suite is Office 365 E5.
+        $run = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        $made = & (Join-Path $PSScriptRoot '..' 'samples' 'demo' 'New-PostureDemoRun.ps1') -Path $run
+        $o365 = @{ skuPartNumber = 'ENTERPRISEPREMIUM'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'THREAT_INTELLIGENCE'; provisioningStatus = 'Success' }, @{ servicePlanName = 'ATP_ENTERPRISE'; provisioningStatus = 'Success' }) }
+        ConvertTo-Json -InputObject @($o365) -Depth 10 | Set-Content -LiteralPath (Join-Path $made.Evidence '01-subscribed-skus.json')
+        $profilePath = Join-Path $made.Path 'client' 'profile.json'
+        $p = Get-Content -Raw -LiteralPath $profilePath | ConvertFrom-Json -AsHashtable
+        $p['licenses'] = @('M365E5', 'MDO2')
+        $p | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $profilePath
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $note = (New-PostureReport -Evidence $made.Evidence -Client (Join-Path $made.Path 'client') -Format Markdown -OutputPath (Join-Path $run 'out') -PassThru 6>$null 3>$null).Report.runHealth.profileLicences
+        @($note.notCarried) | Should -Contain 'M365E5' -Because 'Office 365 E5 is not Microsoft 365 E5'
+        @($note.notCarried) | Should -Not -Contain 'MDO2'
+    }
+
     It 'names in Run Health a licence the profile lists that no enabled subscription carries, and not one a suite carries' {
         $make = {
             param([object[]] $Skus)

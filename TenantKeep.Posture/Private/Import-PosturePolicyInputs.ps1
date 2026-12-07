@@ -45,6 +45,11 @@ function Import-PostureProfile {
         present               = $false
         clientName            = $null
         licenses              = @()
+        # Licences the subscriptions the profile was made from could not show either way, token to the names that
+        # leave each unknown (New-PostureProfile). Read as not known by the licence gate (Get-PostureHeldLicence).
+        # $null, not empty, when the profile has no record: an empty record says detection found nothing unknown, so
+        # the list is every licence; no record is a profile written by hand (Get-PostureUnresolvedLicence).
+        licensesUnknown       = $null
         platforms             = @()
         goals                 = @()
         identityModel         = $null

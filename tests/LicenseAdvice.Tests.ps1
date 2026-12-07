@@ -201,7 +201,10 @@ Describe 'Get-PostureLicenseAdvice' {
             @($data.goals.id) | Should -Contain 'agent-governance'
             $e7 = @($data.bundles | Where-Object sku -EQ 'MICROSOFT_365_E7')[0]
             foreach ($f in 'copilot', 'agent365', 'governance', 'privateAccess', 'internetAccess', 'intuneSuite', 'mde2', 'purviewIp') { @($e7.features) | Should -Contain $f -Because 'E7 is E5 with Copilot, Entra Suite and Agent 365' }
-            Get-PostureLicenseToken -Sku @(@{ SkuPartNumber = 'MICROSOFT_365_E7' }) | Should -Contain 'E5' -Because 'a check that asks for E5 is met by E7'
+            # E7 includes Microsoft 365 E5, so detection names it M365E5 (suite-tokens.json), and a check that asks for E5
+            # is met by that name's suite (Get-PostureHeldLicence, gate).
+            Get-PostureLicenseToken -Sku @(@{ SkuPartNumber = 'MICROSOFT_365_E7' }) | Should -Contain 'M365E5' -Because 'E7 includes Microsoft 365 E5'
+            (Get-PostureHeldLicence -Evidence $TestDrive -OrgProfile @{ present = $true; licenses = @(Get-PostureLicenseToken -Sku @(@{ SkuPartNumber = 'MICROSOFT_365_E7' })) }).gate | Should -Contain 'E5' -Because 'a check that asks for E5 is met by E7'
 
             $e5 = @(Get-PostureOwnedFeature -Sku @(@{ SkuPartNumber = 'SPE_E5' }))
             $e5 | Should -Contain 'intuneSuite' -Because 'Endpoint Privilege Management came with Microsoft 365 E5 on 1 July 2026'

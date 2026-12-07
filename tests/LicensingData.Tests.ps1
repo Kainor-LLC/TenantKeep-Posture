@@ -46,18 +46,40 @@ Describe 'Licensing data' {
     It 'knows the suites without Teams by the part numbers in Microsoft''s licensing list, with the token of the suite each mirrors' {
         # Microsoft's product names and service plan identifiers for licensing (CSV), read 2026-11-28. Two part
         # numbers are written there with spaces, one of them no-break spaces; they are kept as Microsoft wrote them.
+        # An E5 suite is named exactly (suite-tokens.json): Microsoft 365 E5 or Office 365 E5, never the bare E5.
         InModuleScope TenantKeep.Posture {
             $expect = [ordered]@{
                 'Microsoft_365_E3_(no_Teams)' = 'E3'; "O365_w/o$([char]0xA0)Teams$([char]0xA0)Bundle_M3" = 'E3'
-                'Microsoft_365_E5_(no_Teams)' = 'E5'; 'O365_w/o_Teams_Bundle_M5' = 'E5'
+                'Microsoft_365_E5_(no_Teams)' = 'M365E5'; 'O365_w/o_Teams_Bundle_M5' = 'M365E5'
                 'Microsoft_365_ Business_ Premium_(no Teams)' = 'BusinessPremium'; 'Office_365_w/o_Teams_Bundle_Business_Premium' = 'BusinessPremium'
-                'Office_365_E3_(no_Teams)' = 'E3'; 'O365_w/o_Teams_Bundle_E3' = 'E3'; 'Office_365_w/o_Teams_Bundle_E5' = 'E5'
+                'Office_365_E3_(no_Teams)' = 'E3'; 'O365_w/o_Teams_Bundle_E3' = 'E3'; 'Office_365_w/o_Teams_Bundle_E5' = 'O365E5'
             }
             foreach ($sku in $expect.get_Keys()) {
                 $b = @((Get-PostureLicensingData).bundles | Where-Object { [string]$_.sku -eq $sku })
                 $b.Count | Should -Be 1 -Because "$sku is a suite Microsoft sells without Teams"
                 $b[0].kind | Should -Be 'suite'
                 Get-PostureLicenseToken -Sku @(@{ SkuPartNumber = $sku }) | Should -Contain $expect[$sku]
+            }
+        }
+    }
+
+    It 'names every suite name''s part numbers once, with a broad token bundles.json gives, and plans of features.json only outside it' {
+        InModuleScope TenantKeep.Posture {
+            $d = Get-PostureLicensingData
+            $broad = @($d.bundles | Where-Object { $_.Contains('token') } | ForEach-Object { [string]$_.token })
+            $tokens = @($d.features.Values | ForEach-Object { [string]$_.token }) + $broad
+            $parts = @($d.suiteTokens | ForEach-Object { @($_.skus) })
+            @($parts | Sort-Object -Unique).Count | Should -Be $parts.Count -Because 'a part number gives one suite name'
+            $plans = @($d.features.Values | ForEach-Object { @($_.plans) })
+            foreach ($t in $d.suiteTokens) {
+                $tokens | Should -Not -Contain ([string]$t.token) -Because "$($t.token) is a name of its own, not a feature's or a bundle's"
+                if ($t.Contains('suite')) { $broad | Should -Contain ([string]$t.suite) }
+                foreach ($p in @($t.servicePlans)) { $plans | Should -Not -Contain $p -Because "$p is read by name outside features.json" }
+                foreach ($sku in @($t.skus)) {
+                    $b = @($d.bundles | Where-Object { [string]$_.sku -eq $sku })
+                    if ($b.Count -eq 0) { [string]$t.verify | Should -Not -BeNullOrEmpty -Because "$sku is not in bundles.json, so the entry says what it brings" }
+                    elseif ($t.Contains('suite')) { [string]$b[0].token | Should -Be ([string]$t.suite) -Because "$sku is one of the suites $($t.suite) stands for" }
+                }
             }
         }
     }

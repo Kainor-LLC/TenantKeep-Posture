@@ -620,7 +620,8 @@ function ConvertTo-PostureReportModel {
     $fromSubscriptions = $(if ($OrgProfile.present -and $profileTokens.Count -gt 0) { Get-PostureSubscriptionLicence -Evidence $Evidence })
     if ($fromSubscriptions) {
         $tokenData = Get-PostureLicensingData
-        $tokensKnown = @(@($tokenData.features.get_Values() | ForEach-Object { [string](Get-PostureValue $_ 'token') }) + @($tokenData.bundles | ForEach-Object { [string](Get-PostureValue $_ 'token') }) | Where-Object { $_ } | Select-Object -Unique)
+        # The suite names (suite-tokens.json) too: a profile's M365E5 on a tenant that holds only Office 365 E5 is told.
+        $tokensKnown = @(@($tokenData.features.get_Values() | ForEach-Object { [string](Get-PostureValue $_ 'token') }) + @($tokenData.bundles | ForEach-Object { [string](Get-PostureValue $_ 'token') }) + @($tokenData.suiteTokens | ForEach-Object { [string](Get-PostureValue $_ 'token') }) | Where-Object { $_ } | Select-Object -Unique)
         $carried = @($fromSubscriptions.held)
         # A licence the subscriptions cannot show either way (SAM, a suite token beside a suite the report does not
         # know) is never one to remove.

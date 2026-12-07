@@ -235,7 +235,11 @@ function Get-PostureBriefFact {
         if ($seenIn.Contains($Id) -and (& $usable $Id)) {
             $read = @($seen[$Id] | Where-Object { $_ })
             $row.seen = $(if ($read.Count) { $read -join ', ' } else { 'none' }); $row.evidence = @($seenIn[$Id] | ForEach-Object { "$_.json" })
-            if ($said.Count -and -not (& $same $Id $said $read)) { $row.state = $(if ($Id -in 'licenses', 'platforms' -and @($said | Where-Object { $_ -notin $read }).Count -eq 0) { 'more' } else { 'contradicted' }); $row.more = @($read | Where-Object { $_ -notin $said }) -join ', ' }
+            # Read as held as well: the broad token of each suite name read (E5 beside M365E5 or O365E5), as the
+            # subscriptions carry it for the licence gate (Get-PostureSubscriptionLicence), so a profile's E5 is part of
+            # what was read.
+            $readAlso = @($(if ($Id -eq 'licenses') { $suites = Get-PostureSuiteToken; @($read | Where-Object { $suites.ContainsKey($_) -and $suites[$_].suite } | ForEach-Object { $suites[$_].suite }) }))
+            if ($said.Count -and -not (& $same $Id $said $read)) { $row.state = $(if ($Id -in 'licenses', 'platforms' -and @($said | Where-Object { $_ -notin $read -and $_ -notin $readAlso }).Count -eq 0) { 'more' } else { 'contradicted' }); $row.more = @($read | Where-Object { $_ -notin $said }) -join ', ' }
         }
         $answers.Add($row)
         $answerChecks[$Id] = @(& $open $Checks)

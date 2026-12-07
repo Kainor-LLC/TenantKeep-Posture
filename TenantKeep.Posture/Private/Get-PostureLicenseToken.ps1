@@ -5,8 +5,8 @@ $script:PostureLicensingData = $null
 function Get-PostureLicensingData {
     <#
     .SYNOPSIS
-        licensing/features.json, bundles.json, goals.json and free-licences.json, read once per session: the one place
-        plan names, SKUs, goals and the free licences live.
+        licensing/features.json, bundles.json, goals.json, free-licences.json and suite-tokens.json, read once per
+        session: the one place plan names, SKUs, goals, the free licences and the licence names of suites live.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -19,9 +19,12 @@ function Get-PostureLicensingData {
     $features = & $read 'features.json'; $bundles = & $read 'bundles.json'; $goals = & $read 'goals.json'
     # Free licences (free-licences.json). A licensing folder without the file has none listed.
     $free = $(if (Test-Path -LiteralPath (Join-Path $Path 'free-licences.json')) { & $read 'free-licences.json' } else { @{ licences = @() } })
+    # The licence names of suites a broad token stands for more than one of (suite-tokens.json). A licensing folder
+    # without the file has none.
+    $suites = $(if (Test-Path -LiteralPath (Join-Path $Path 'suite-tokens.json')) { & $read 'suite-tokens.json' } else { @{ tokens = @() } })
     $byId = [ordered]@{}; foreach ($f in $features.features) { $byId[[string]$f.id] = $f }
     $script:PostureLicensingData = @{
-        path = $Path; features = $byId; bundles = @($bundles.bundles); goals = @($goals.goals); free = @($free.licences | Where-Object { $_ })
+        path = $Path; features = $byId; bundles = @($bundles.bundles); goals = @($goals.goals); free = @($free.licences | Where-Object { $_ }); suiteTokens = @($suites.tokens | Where-Object { $_ })
         reviewed = @{ features = [string]$features.reviewed; bundles = [string]$bundles.reviewed; goals = [string]$goals.reviewed }
     }
     return $script:PostureLicensingData
@@ -152,6 +155,103 @@ function Test-PostureServicePlanHeld {
     return $false
 }
 
+function Get-PostureSuiteToken {
+    <#
+    .SYNOPSIS
+        The licence names of suites (licensing/suite-tokens.json), by token: name, suite (the broad token a check's
+        licence list names for it, or empty), skus, servicePlans, and brings, the tokens of the features every one of
+        its part numbers carries in bundles.json.
+    .DESCRIPTION
+        A part number bundles.json does not list adds nothing to brings. A token none of whose part numbers it lists
+        (resolved false) brings nothing as held; in a profile written by hand what it would bring is not known
+        (Get-PostureUnresolvedLicence).
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $ErrorActionPreference = 'Stop'
+    $data = Get-PostureLicensingData
+    $bundleOf = @{}; foreach ($b in $data.bundles) { $bundleOf[[string]$b.sku] = $b }
+    $out = @{}
+    foreach ($t in @($data.suiteTokens)) {
+        $listed = @(@($t.skus) | Where-Object { $bundleOf.ContainsKey([string]$_) } | ForEach-Object { $bundleOf[[string]$_] })
+        $features = $(if ($listed.Count -eq 0) { @() } else { @(@($listed[0].features) | Where-Object { $f = $_; @($listed | Where-Object { @($_.features) -notcontains $f }).Count -eq 0 }) })
+        $brings = @($features | ForEach-Object { $data.features[[string]$_] } | Where-Object { $_ -and $_.token } | ForEach-Object { [string]$_.token } | Sort-Object -Unique)
+        # resolved: bundles.json lists one of its part numbers, so what it brings is known. Otherwise it is not known
+        # (Get-PostureUnresolvedLicence), never "nothing".
+        $out[[string]$t.token] = @{
+            resolved = $listed.Count -gt 0; name = [string]$t.name; suite = [string](Get-PostureValue $t 'suite'); skus = @($t.skus | ForEach-Object { [string]$_ })
+            servicePlans = @($(if ($t.Contains('servicePlans')) { $t.servicePlans }) | Where-Object { $_ } | ForEach-Object { [string]$_ }); brings = $brings
+        }
+    }
+    return $out
+}
+
+function Expand-PostureLicenceToken {
+    <#
+    .SYNOPSIS
+        The licence tokens a list stands for: the list, and what each suite licence name in it brings
+        (Get-PostureSuiteToken: M365E5 brings P1, P2, Intune, MDE2 and the rest of Microsoft 365 E5's features).
+    .DESCRIPTION
+        For a profile's list, which names a suite by its token alone when written by hand. A broad token (E5) is not
+        expanded: it stands for Office 365 E5 as much as for Microsoft 365 E5, and is read where it was read before.
+        Neither is a suite name expanded to its broad token, so a reader that takes E5 for Microsoft 365 E5 never
+        takes Office 365 E5 for it.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()] [AllowEmptyCollection()] [AllowNull()] [string[]] $Token)
+
+    $ErrorActionPreference = 'Stop'
+    $named = @($Token | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    if ($named.Count -eq 0) { return @() }
+    $suites = Get-PostureSuiteToken
+    $out = [System.Collections.Generic.List[string]]::new()
+    foreach ($t in $named) {
+        if (-not $out.Contains($t)) { $out.Add($t) }
+        if ($suites.ContainsKey($t)) { foreach ($b in @($suites[$t].brings)) { if (-not $out.Contains($b)) { $out.Add($b) } } }
+    }
+    return @($out)
+}
+
+function Get-PostureUnresolvedLicence {
+    <#
+    .SYNOPSIS
+        For a profile written by hand, the suite names in its list whose part numbers bundles.json does not list
+        (M365A5 and M365G5 today), and the tokens such a suite could bring, which are therefore not known: every
+        feature and bundle token the list does not hold.
+    .DESCRIPTION
+        Such a suite brings nothing as held, and nothing it might bring is missing either: the licence gate does not
+        gate a check out on it, and a reader of P1 or P2 has no answer. Listing a feature beside it settles that
+        feature as held; nothing settles one as missing in a profile written by hand.
+        A profile that carries a licensesUnknown record (any value, an empty one included) was made by detection
+        from the subscriptions (New-PostureProfile -Evidence or -FromGraph): its list is every licence they show, and
+        what they cannot show is in that record. For it the answer is empty, and an unresolved suite name is read as
+        its features listed beside it. New-PostureProfile drops the record when a person adds such a suite name that
+        detection did not write, so a name added by hand is read as here.
+    .PARAMETER OrgProfile
+        The profile (Import-PostureProfile): its licenses, and whether it carries licensesUnknown.
+    .PARAMETER Held
+        What the list holds (Expand-PostureLicenceToken), left out of the tokens not known.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter()] [AllowNull()] [System.Collections.IDictionary] $OrgProfile, [Parameter()] [AllowEmptyCollection()] [AllowNull()] [string[]] $Held)
+
+    $ErrorActionPreference = 'Stop'
+    $none = @{ suites = @(); tokens = @() }
+    if ($null -eq $OrgProfile) { return $none }
+    if ($OrgProfile.Contains('licensesUnknown') -and $OrgProfile['licensesUnknown'] -is [System.Collections.IDictionary]) { return $none }
+    $token = @($(if ($OrgProfile.Contains('licenses')) { $OrgProfile['licenses'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
+    $suites = Get-PostureSuiteToken
+    $unresolved = @($token | Where-Object { $suites.ContainsKey($_) -and -not $suites[$_].resolved } | Select-Object -Unique)
+    if ($unresolved.Count -eq 0) { return $none }
+    $data = Get-PostureLicensingData
+    $all = @(@($data.features.get_Values() | ForEach-Object { [string]$_.token }) + @($data.bundles | ForEach-Object { [string](Get-PostureValue $_ 'token') }) | Where-Object { $_ } | Select-Object -Unique)
+    return @{ suites = $unresolved; tokens = @($all | Where-Object { $_ -notin @($Held) }) }
+}
+
 function Get-PostureLicenseToken {
     <#
     .SYNOPSIS
@@ -159,7 +259,9 @@ function Get-PostureLicenseToken {
     .DESCRIPTION
         Feature tokens come from the service plans (licensing/features.json), so a bundle such as Business Premium
         yields P1, Intune, MDO1 and MDEBusiness; bundle tokens (E3, E5, BusinessPremium, EntraSuite, IntuneSuite,
-        Copilot) come from the SKU itself (licensing/bundles.json).
+        Copilot) come from the SKU itself (licensing/bundles.json). A part number licensing/suite-tokens.json lists
+        gives its suite's own name (M365E5, O365E5, M365A5, M365G5, DefenderSuite) in place of the bundle token, so a
+        profile made from it says which E5 the tenant has.
     .PARAMETER Sku
         As for Get-PostureOwnedFeature.
     #>
@@ -172,6 +274,8 @@ function Get-PostureLicenseToken {
     $tokens = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($id in Get-PostureOwnedFeature -Sku $Sku) { if ($data.features[$id].token) { $null = $tokens.Add([string]$data.features[$id].token) } }
     $bundleToken = @{}; foreach ($b in $data.bundles) { if ($b.Contains('token')) { $bundleToken[[string]$b.sku] = [string]$b.token } }
+    # A suite's own name wins over the broad token bundles.json gives its part number.
+    foreach ($t in @($data.suiteTokens)) { foreach ($part in @($t.skus)) { $bundleToken[[string]$part] = [string]$t.token } }
     foreach ($s in $Sku) {
         if ($null -eq $s) { continue }
         $status = [string](Get-PostureValue $s 'capabilityStatus'); if (-not $status) { $status = [string](Get-PostureValue $s 'CapabilityStatus') }
@@ -182,6 +286,61 @@ function Get-PostureLicenseToken {
     return @($tokens | Sort-Object)
 }
 
+function Get-PostureUnshownLicence {
+    <#
+    .SYNOPSIS
+        The licence tokens a list of subscriptions cannot show either way, each with the names in the list that leave
+        it unknown: the plan names carried under a suffix, or the part numbers the report does not know. An ordered
+        dictionary, token to names; a token no name accounts for (SAM) has none.
+    .DESCRIPTION
+        No check is gated on such a token and no profile is told to drop it:
+          - a feature with no service plan Microsoft names (SAM, licensing/features.json), unless held through what
+            implies it;
+          - a feature whose plan is carried under its name with a suffix the report does not list (INTUNE_A_GOV-like
+            names of a government or sovereign cloud), on a subscription that is not suspended;
+          - the tokens that come from a part number alone (bundles.json: E3, E5, BusinessPremium, EntraSuite; and the
+            suite names of suite-tokens.json), while an enabled subscription's part number is one the report does not
+            know (Get-PostureKnownSku): an education or government suite carries the same features under a name of
+            its own.
+    .PARAMETER Sku
+        The rows of 01-subscribed-skus.json, or Graph's subscribedSkus.
+    .PARAMETER Held
+        The tokens the rows carry (Get-PostureLicenseToken), which are never unknown.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param([Parameter()] [AllowEmptyCollection()] [object[]] $Sku = @(), [Parameter()] [AllowEmptyCollection()] [string[]] $Held = @())
+
+    $ErrorActionPreference = 'Stop'
+    $rows = @($Sku | Where-Object { $null -ne $_ })
+    $data = Get-PostureLicensingData
+    # A suite name held holds its broad token too: E5 is not unknown beside M365E5.
+    $suites = Get-PostureSuiteToken
+    $Held = @(@($Held) + @($Held | Where-Object { $suites.ContainsKey($_) -and $suites[$_].suite } | ForEach-Object { $suites[$_].suite }))
+    $cannot = [ordered]@{}
+    $planned = @($data.features.get_Values() | Where-Object { @($_.plans | Where-Object { $_ }).Count -gt 0 } | ForEach-Object { [string]$_.token } | Where-Object { $_ })
+    foreach ($f in $data.features.get_Values()) { $t = [string]$f.token; if ($t -and $t -notin $planned -and $t -notin $Held -and -not $cannot.Contains($t)) { $cannot[$t] = @() } }
+    # A plan named as one of a feature's plans with a suffix (INTUNE_A_GOV beside INTUNE_A, in a government or
+    # sovereign cloud) on a subscription that is not suspended: the feature may be held under a name this report does
+    # not list, so it is not known to be missing.
+    $carriedPlans = @(foreach ($r in $rows) { if ([string](Get-PostureValue $r 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut') { foreach ($sp in @(Get-PostureValue $r 'servicePlans')) { [string](Get-PostureValue $sp 'servicePlanName') } } })
+    foreach ($f in $data.features.get_Values()) {
+        $t = [string]$f.token
+        if (-not $t -or $t -in $Held -or $cannot.Contains($t)) { continue }
+        $like = @(@($f.plans | Where-Object { $_ }) | ForEach-Object { [string]$_ })
+        $suffixed = @($carriedPlans | Where-Object { $p = $_; $p -and @($like | Where-Object { $p -ne $_ -and $p.StartsWith("$($_)_", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 } | Sort-Object -Unique)
+        if ($suffixed.Count -gt 0) { $cannot[$t] = $suffixed }
+    }
+    $known = Get-PostureKnownSku
+    $unknownRows = @($rows | Where-Object { [string](Get-PostureValue $_ 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut' -and -not $known.Contains(([string](Get-PostureValue $_ 'skuPartNumber')).Trim()) })
+    if ($unknownRows.Count -gt 0) {
+        $unknownParts = @($unknownRows | ForEach-Object { ([string](Get-PostureValue $_ 'skuPartNumber')).Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+        $partTokens = @(@($data.bundles | ForEach-Object { [string](Get-PostureValue $_ 'token') }) + @($data.suiteTokens | ForEach-Object { [string]$_.token }))
+        foreach ($t in $partTokens) { if ($t -and $t -notin $planned -and $t -notin $Held -and -not $cannot.Contains($t)) { $cannot[$t] = $unknownParts } }
+    }
+    return $cannot
+}
+
 function Get-PostureSubscriptionLicence {
     <#
     .SYNOPSIS
@@ -190,16 +349,9 @@ function Get-PostureSubscriptionLicence {
         when 01-subscribed-skus was not read whole.
     .DESCRIPTION
         Read whole: the file is there, not read in part, not left from an earlier attempt, has a row, and every row
-        says its state (capabilityStatus) and its service plans by name. held is Get-PostureLicenseToken of the rows.
-        cannotShow is what the subscriptions cannot tell either way, so no check is gated on it and no profile is told
-        to drop it:
-          - a feature with no service plan Microsoft names (SAM, licensing/features.json), unless held through what
-            implies it;
-          - a feature whose plan is carried under its name with a suffix the report does not list (INTUNE_A_GOV-like
-            names of a government or sovereign cloud), on a subscription that is not suspended;
-          - the suite tokens that come from a part number alone (bundles.json: E3, E5, BusinessPremium, EntraSuite),
-            while an enabled subscription's part number is one the report does not know (Get-PostureKnownSku): an
-            education or government suite carries the same features under a name of its own.
+        says its state (capabilityStatus) and its service plans by name. held is Get-PostureLicenseToken of the rows,
+        with the broad token of each suite name among them (E5 for M365E5 or O365E5), as the subscriptions carried it
+        before the suite names, so a profile's E5 is never told to go. cannotShow is Get-PostureUnshownLicence.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -213,25 +365,11 @@ function Get-PostureSubscriptionLicence {
     if ($rows.Count -eq 0) { return $null }
     $silent = @($rows | Where-Object { -not [string](Get-PostureValue $_ 'capabilityStatus') -or -not (Test-PostureValuePresent $_ 'servicePlans') -or @(@(Get-PostureValue $_ 'servicePlans') | Where-Object { -not [string](Get-PostureValue $_ 'servicePlanName') }).Count -gt 0 })
     if ($silent.Count -gt 0) { return $null }
-    $held = @(Get-PostureLicenseToken -Sku $rows)
-    $data = Get-PostureLicensingData
-    $planned = @($data.features.get_Values() | Where-Object { @($_.plans | Where-Object { $_ }).Count -gt 0 } | ForEach-Object { [string]$_.token } | Where-Object { $_ })
-    $cannot = [System.Collections.Generic.List[string]]::new()
-    foreach ($f in $data.features.get_Values()) { $t = [string]$f.token; if ($t -and $t -notin $planned -and $t -notin $held -and -not $cannot.Contains($t)) { $cannot.Add($t) } }
-    # A plan named as one of a feature's plans with a suffix (INTUNE_A_GOV beside INTUNE_A, in a government or
-    # sovereign cloud) on a subscription that is not suspended: the feature may be held under a name this report does
-    # not list, so it is not known to be missing.
-    $carriedPlans = @(foreach ($r in $rows) { if ([string](Get-PostureValue $r 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut') { foreach ($sp in @(Get-PostureValue $r 'servicePlans')) { [string](Get-PostureValue $sp 'servicePlanName') } } })
-    foreach ($f in $data.features.get_Values()) {
-        $t = [string]$f.token
-        if (-not $t -or $t -in $held -or $cannot.Contains($t)) { continue }
-        $like = @(@($f.plans | Where-Object { $_ }) | ForEach-Object { [string]$_ })
-        if (@($carriedPlans | Where-Object { $p = $_; @($like | Where-Object { $p -ne $_ -and $p.StartsWith("$($_)_", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0 }).Count -gt 0) { $cannot.Add($t) }
-    }
-    $known = Get-PostureKnownSku
-    $unknownSuite = @($rows | Where-Object { [string](Get-PostureValue $_ 'capabilityStatus') -notin 'Suspended', 'Deleted', 'LockedOut' -and -not $known.Contains(([string](Get-PostureValue $_ 'skuPartNumber')).Trim()) }).Count -gt 0
-    if ($unknownSuite) { foreach ($b in $data.bundles) { $t = [string](Get-PostureValue $b 'token'); if ($t -and $t -notin $planned -and $t -notin $held -and -not $cannot.Contains($t)) { $cannot.Add($t) } } }
-    return @{ held = $held; cannotShow = @($cannot) }
+    $held = [System.Collections.Generic.List[string]]::new([string[]]@(Get-PostureLicenseToken -Sku $rows))
+    $suites = Get-PostureSuiteToken
+    foreach ($t in @($held)) { if ($suites.ContainsKey($t) -and $suites[$t].suite -and -not $held.Contains($suites[$t].suite)) { $held.Add($suites[$t].suite) } }
+    $cannot = Get-PostureUnshownLicence -Sku $rows -Held @($held)
+    return @{ held = @($held); cannotShow = @($cannot.get_Keys()) }
 }
 
 function Get-PostureHeldLicence {
@@ -241,9 +379,15 @@ function Get-PostureHeldLicence {
         profile is there and names licences, else what the subscriptions carry when 01-subscribed-skus was read whole
         (Get-PostureSubscriptionLicence). $null when neither says.
     .DESCRIPTION
-        Returns held (the tokens), cannotShow (tokens the subscriptions cannot tell either way, empty for the profile)
-        and source ('profile' or 'subscriptions'). The engine gates checks on this answer, and a fact provider that
-        weighs a licence reads it too, so the two never disagree about what the tenant holds.
+        Returns held (the tokens), cannotShow (tokens the source cannot tell either way), gate (held, with the broad
+        token of each suite name in it, which is what a check's licence list is matched against) and source
+        ('profile' or 'subscriptions'). The engine gates checks on this answer, and a fact provider that weighs a
+        licence reads it too, so the two never disagree about what the tenant holds.
+        From the profile, held is its list with what each suite name in it brings (Expand-PostureLicenceToken), and
+        cannotShow is what the profile records as not known (licensesUnknown: what New-PostureProfile found the
+        subscriptions could not show), less what the list names, and, in a profile written by hand (no licensesUnknown
+        record), what a suite name in the list whose part numbers bundles.json does not list could bring
+        (Get-PostureUnresolvedLicence). A token there is neither held nor missing.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -254,9 +398,19 @@ function Get-PostureHeldLicence {
 
     $ErrorActionPreference = 'Stop'
     $named = @($(if ($null -ne $OrgProfile -and $OrgProfile.Contains('licenses')) { $OrgProfile['licenses'] }) | Where-Object { $_ } | ForEach-Object { [string]$_ })
-    if ($null -ne $OrgProfile -and $OrgProfile.Contains('present') -and $OrgProfile['present'] -and $named.Count -gt 0) { return @{ held = $named; cannotShow = @(); source = 'profile' } }
+    $suites = Get-PostureSuiteToken
+    $gateOf = { param([string[]] $Held) @(@($Held) + @($Held | Where-Object { $suites.ContainsKey($_) -and $suites[$_].suite } | ForEach-Object { $suites[$_].suite }) | Select-Object -Unique) }
+    if ($null -ne $OrgProfile -and $OrgProfile.Contains('present') -and $OrgProfile['present'] -and $named.Count -gt 0) {
+        $held = @(Expand-PostureLicenceToken -Token $named)
+        $unknownMap = $(if ($OrgProfile.Contains('licensesUnknown')) { $OrgProfile['licensesUnknown'] })
+        $unknown = @($(if ($unknownMap -is [System.Collections.IDictionary]) { @($unknownMap.get_Keys()) }) | Where-Object { $_ } | ForEach-Object { [string]$_ } | Where-Object { $_ -notin $held })
+        # A suite name bundles.json cannot resolve (M365A5, M365G5) in a profile written by hand: what it brings is not
+        # known, never nothing. A detected profile's list is complete apart from its licensesUnknown record.
+        $unknown = @(@($unknown) + @((Get-PostureUnresolvedLicence -OrgProfile $OrgProfile -Held $held).tokens) | Select-Object -Unique)
+        return @{ held = $held; cannotShow = $unknown; gate = @(& $gateOf $held); source = 'profile' }
+    }
     $fromSubscriptions = Get-PostureSubscriptionLicence -Evidence $Evidence
-    if ($fromSubscriptions) { return @{ held = @($fromSubscriptions.held); cannotShow = @($fromSubscriptions.cannotShow); source = 'subscriptions' } }
+    if ($fromSubscriptions) { return @{ held = @($fromSubscriptions.held); cannotShow = @($fromSubscriptions.cannotShow); gate = @(& $gateOf @($fromSubscriptions.held)); source = 'subscriptions' } }
     return $null
 }
 

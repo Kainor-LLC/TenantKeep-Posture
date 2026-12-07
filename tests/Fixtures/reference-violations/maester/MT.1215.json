@@ -1,0 +1,28 @@
+{
+  "item": "MT.1215",
+  "breaks": "The macOS compliance policy allows apps from anywhere, and the settings catalog policy turns Gatekeeper assessment off, so no assigned policy restricts where apps come from.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "cp-mac",
+          "Setting": "gatekeeperAllowedAppSource"
+        },
+        "Value"
+      ],
+      "set": "anywhere"
+    },
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-mac-sec",
+          "SettingDefinitionId": "com.apple.systempolicy.control_enableassessment"
+        },
+        "Value"
+      ],
+      "set": "com.apple.systempolicy.control_enableassessment_false"
+    }
+  ]
+}

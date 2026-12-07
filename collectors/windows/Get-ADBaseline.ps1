@@ -187,11 +187,13 @@ try {
     }
 
     Invoke-Step 'krbtgt and built-in accounts' {
+        # The krbtgt password age is rounded up: HY-014 fails an age above its window, and a password 180 days and a few
+        # hours old is past 180 days. [int] alone would round it to 180.
         $krbtgt = Get-ADUser -Identity krbtgt -Properties PasswordLastSet, userAccountControl @srv
         $rid500 = Get-ADUser -Identity "$($domain.DomainSID)-500" -Properties Enabled, PasswordLastSet, LastLogonTimestamp @srv
         $guest = Get-ADUser -Identity "$($domain.DomainSID)-501" -Properties Enabled @srv
         [ordered]@{
-            KrbtgtPasswordLastSet = (& $iso $krbtgt.PasswordLastSet); KrbtgtPasswordAgeDays = [int]($now - $krbtgt.PasswordLastSet.ToUniversalTime()).TotalDays
+            KrbtgtPasswordLastSet = (& $iso $krbtgt.PasswordLastSet); KrbtgtPasswordAgeDays = [int][Math]::Ceiling(($now - $krbtgt.PasswordLastSet.ToUniversalTime()).TotalDays)
             KrbtgtUserAccountControl = $(if ($null -ne $krbtgt.userAccountControl) { [int]$krbtgt.userAccountControl } else { $null })
             BuiltinAdministratorEnabled = [bool]$rid500.Enabled; BuiltinAdministratorName = $rid500.SamAccountName; BuiltinAdministratorLastLogon = (& $fileTime $rid500.LastLogonTimestamp); BuiltinAdministratorPasswordAgeDays = $(if ($rid500.PasswordLastSet) { [int]($now - $rid500.PasswordLastSet.ToUniversalTime()).TotalDays } else { $null })
             GuestEnabled = [bool]$guest.Enabled

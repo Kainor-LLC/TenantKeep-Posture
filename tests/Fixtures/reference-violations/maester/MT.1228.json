@@ -1,0 +1,17 @@
+{
+  "item": "MT.1228",
+  "breaks": "The only iOS compliance policy no longer blocks jailbroken devices.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-compliance-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "cp-ios",
+          "Setting": "securityBlockJailbrokenDevices"
+        },
+        "Value"
+      ],
+      "set": false
+    }
+  ]
+}

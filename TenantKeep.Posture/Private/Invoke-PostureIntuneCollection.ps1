@@ -73,6 +73,25 @@ function Invoke-PostureIntuneCollection {
         $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
         "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
     }
+    # How many of a policy's assignments reach somebody: one whose target excludes a group (exclusionGroupAssignmentTarget,
+    # or any exclusion kind Graph adds) reaches nobody, so a policy assigned only to excluded groups is assigned to
+    # nobody, as Maester 3.0.0 counts exclusions (Get-MtMacOSCompliancePolicy). A policy with a group it includes and
+    # one it excludes still reaches the first. This count is what the files write as Assignments, and what decides
+    # whose settings are saved as those of an assigned policy; Targets keeps the exclusions for a later reader. One
+    # difference from Maester: an assignment that does not say the kind of its target counts here, as it did before,
+    # where Maester leaves it out. Graph types every target (verify), and leaving one out would turn a target not
+    # described into a policy that reaches nobody, so missing data into a fail. A policy that came back without
+    # its assignments gives $null: its row leaves Assignments out, so the facts that count assigned policies have no
+    # answer, and its settings are still saved with the assigned ones, as when every entry counted.
+    $reaching = {
+        param($Policy)
+        if (-not (Test-PostureValuePresent $Policy 'assignments')) { return $null }
+        @(@(& $v $Policy 'assignments') | Where-Object { $_ } | Where-Object { $target = & $v $_ 'target'; $null -eq $target -or (& $odataType $target) -notmatch '^exclusion' }).Count
+    }
+    # What a row writes as Assignments, from $reaching.
+    $assignedCount = { param($Policy) $n = & $reaching $Policy; if ($null -eq $n) { $script:PostureNotReturned } else { $n } }
+    # Whom a policy reaches, a kind per assignment (exclusions included, as groupExcluded), for the row's Targets.
+    $targetsOf = { param($Policy) if (Test-PostureValuePresent $Policy 'assignments') { , @(@(& $v $Policy 'assignments') | Where-Object { $_ } | ForEach-Object { & $targetOf $_ } | Sort-Object -Unique) } else { $script:PostureNotReturned } }
 
     # ---------- 9. Intune managed devices (beta for joinType and autopilotEnrolled) ----------
     # The step returns the flattened list so the summaries and the return value share it.
@@ -144,7 +163,7 @@ function Invoke-PostureIntuneCollection {
     Invoke-PostureStep -Label 'Autopilot profiles' -Folder $Folder -Script {
         # How new devices are set up: the naming template and the join type, for the experience checks.
         $rows = & $get 'deviceManagement/windowsAutopilotDeploymentProfiles?$expand=assignments' 'beta'
-        & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); DeviceNameTemplate = (& $given $_ 'deviceNameTemplate'); Language = (& $given $_ 'language'); Assignments = @(& $v $_ 'assignments').Count } }) '09-autopilot-profiles' $true
+        & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); DeviceNameTemplate = (& $given $_ 'deviceNameTemplate'); Language = (& $given $_ 'language'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-autopilot-profiles' $true
     } | Out-Null
     Invoke-PostureStep -Label 'Autopilot devices' -Folder $Folder -Script {
         $null = & $streamed 'deviceManagement/windowsAutopilotDeviceIdentities?$top=999' '09-autopilot-devices' { [ordered]@{ SerialNumber = (& $given $_ 'serialNumber'); Manufacturer = (& $given $_ 'manufacturer'); Model = (& $given $_ 'model'); GroupTag = (& $given $_ 'groupTag'); EnrollmentState = (& $given $_ 'enrollmentState'); LastContactedDateTime = (& $given $_ 'lastContactedDateTime'); DeploymentProfileAssignmentStatus = (& $given $_ 'deploymentProfileAssignmentStatus'); ManagedDeviceId = (& $given $_ 'managedDeviceId'); AzureActiveDirectoryDeviceId = (& $given $_ 'azureActiveDirectoryDeviceId') } }
@@ -161,14 +180,14 @@ function Invoke-PostureIntuneCollection {
     $onBeta = { param([object[]] $Rows, [string] $Name) & $saveOne ([ordered]@{ ApiVersion = 'beta'; Rows = @($Rows | Where-Object { $_ }).Count }) $Name }
     $compliance = @(Invoke-PostureStep -Label 'Intune compliance policies' -Folder $Folder -Script {
             $rows = & $get 'deviceManagement/deviceCompliancePolicies?$expand=assignments' 'beta'
-            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Version = (& $given $_ 'version'); Assignments = @(& $v $_ 'assignments').Count; DeviceThreatProtectionEnabled = (& $given $_ 'deviceThreatProtectionEnabled'); DeviceThreatProtectionRequiredSecurityLevel = (& $given $_ 'deviceThreatProtectionRequiredSecurityLevel'); AdvancedThreatProtectionRequiredSecurityLevel = (& $given $_ 'advancedThreatProtectionRequiredSecurityLevel') } }) '09-intune-compliance-policies' $true
+            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Version = (& $given $_ 'version'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_); DeviceThreatProtectionEnabled = (& $given $_ 'deviceThreatProtectionEnabled'); DeviceThreatProtectionRequiredSecurityLevel = (& $given $_ 'deviceThreatProtectionRequiredSecurityLevel'); AdvancedThreatProtectionRequiredSecurityLevel = (& $given $_ 'advancedThreatProtectionRequiredSecurityLevel') } }) '09-intune-compliance-policies' $true
             & $onBeta $rows '09-intune-compliance-policies-summary'
             $rows
         })
 
     $templates = @(Invoke-PostureStep -Label 'Intune config profiles (templates)' -Folder $Folder -Script {
             $rows = & $get 'deviceManagement/deviceConfigurations?$expand=assignments' 'beta'
-            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = @(& $v $_ 'assignments').Count } }) '09-intune-config-profiles-templates' $true
+            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = (& $odataType $_); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-intune-config-profiles-templates' $true
             & $onBeta $rows '09-intune-config-profiles-templates-summary'
             $rows
         })
@@ -178,7 +197,7 @@ function Invoke-PostureIntuneCollection {
             # endpointSecurityFirewall, endpointSecurityEndpointDetectionAndResponse, endpointSecurityAttackSurfaceReductionRules, endpointSecurityAccountProtection (LAPS), none. (beta)
             $rows = & $get 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' 'beta'
             # Targets is whom the policy reaches, for EP-048 and EP-049: one assigned to an excluded group alone reaches nobody.
-            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = @(& $v $_ 'assignments').Count; Targets = $(if (Test-PostureValuePresent $_ 'assignments') { , @(@(& $v $_ 'assignments') | Where-Object { $_ } | ForEach-Object { & $targetOf $_ } | Sort-Object -Unique) } else { $script:PostureNotReturned }) } }) '09-intune-config-profiles-settings-catalog' $true
+            & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-intune-config-profiles-settings-catalog' $true
             $rows
         })
 
@@ -301,7 +320,7 @@ function Invoke-PostureIntuneCollection {
             $rows = & $get 'deviceManagement/deviceEnrollmentConfigurations?$expand=assignments' 'beta'
             $flat = @($rows | ForEach-Object {
                     $type = & $odataType $_
-                    $entry = [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = $type; Priority = (& $given $_ 'priority'); Assignments = @(& $v $_ 'assignments').Count }
+                    $entry = [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); Type = $type; Priority = (& $given $_ 'priority'); Assignments = (& $assignedCount $_) }
                     if ($type -like 'deviceEnrollmentPlatformRestriction*') {
                         $entry.ConfigurationType = (& $given $_ 'deviceEnrollmentConfigurationType')
                         if (Test-PostureValuePresent $_ 'assignments') { $entry.Targets = @(@(& $v $_ 'assignments') | Where-Object { $_ } | ForEach-Object { & $targetOf $_ } | Sort-Object -Unique) }
@@ -363,7 +382,7 @@ function Invoke-PostureIntuneCollection {
         # $catalog holds the raw Graph rows; the projection the facts read is what the step wrote.
         # One read per assigned policy, twenty to a request ($batch). A policy whose settings are refused fails the
         # step after the others are written down, so one policy never costs the rest.
-        $assigned = @($catalog | Where-Object { $_ -and @(& $v $_ 'assignments').Count -gt 0 })
+        $assigned = @($catalog | Where-Object { $_ -and (& $reaching $_) -ne 0 })
         $answers = @(Invoke-PostureGraphBatch -Url @($assigned | ForEach-Object { "deviceManagement/configurationPolicies/$($_.id)/settings" }) -ApiVersion 'beta' -Label 'Settings catalog policy settings')
         $refused = [System.Collections.Generic.List[string]]::new()
         for ($n = 0; $n -lt $assigned.Count; $n++) {
@@ -383,7 +402,7 @@ function Invoke-PostureIntuneCollection {
         # that a device control or removable storage setting is there. A draft's other settings are never saved.
         $kept = '^(device_vendor_msft_defender_configuration_(devicecontrol|disablelocaladminmerge$)|device_vendor_msft_policy_config_(admx_removablestorage_|storage_removable))'
         $out = [System.Collections.Generic.List[object]]::new()
-        $unassigned = @($catalog | Where-Object { $_ -and @(& $v $_ 'assignments').Count -eq 0 })
+        $unassigned = @($catalog | Where-Object { $_ -and (& $reaching $_) -eq 0 })
         $answers = @(Invoke-PostureGraphBatch -Url @($unassigned | ForEach-Object { "deviceManagement/configurationPolicies/$($_.id)/settings" }) -ApiVersion 'beta' -Label 'Unassigned settings catalog policies')
         $refused = [System.Collections.Generic.List[string]]::new()
         for ($n = 0; $n -lt $unassigned.Count; $n++) {
@@ -428,7 +447,7 @@ function Invoke-PostureIntuneCollection {
     }
     $scalarRows = {
         param($Policies)
-        @(foreach ($p in @($Policies | Where-Object { $_ -and @(& $v $_ 'assignments').Count -gt 0 })) {
+        @(foreach ($p in @($Policies | Where-Object { $_ -and (& $reaching $_) -ne 0 })) {
                 foreach ($k in @($p.get_Keys() | Where-Object { $_ -notin $meta } | Sort-Object)) {
                     $val = $p[$k]
                     if (& $isSecret $k $val) { continue }
@@ -479,7 +498,7 @@ function Invoke-PostureIntuneCollection {
 
     Invoke-PostureStep -Label 'Feature update profiles' -Folder $Folder -Script {
         $rows = & $get 'deviceManagement/windowsFeatureUpdateProfiles?$expand=assignments' 'beta'
-        & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); FeatureUpdateVersion = (& $given $_ 'featureUpdateVersion'); EndOfSupportDate = (& $given $_ 'endOfSupportDate'); Assignments = @(& $v $_ 'assignments').Count } }) '09-intune-feature-update-profiles' $true
+        & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; DisplayName = (& $given $_ 'displayName'); FeatureUpdateVersion = (& $given $_ 'featureUpdateVersion'); EndOfSupportDate = (& $given $_ 'endOfSupportDate'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-intune-feature-update-profiles' $true
     } | Out-Null
 
     Invoke-PostureStep -Label 'MDE connector' -Folder $Folder -Script {

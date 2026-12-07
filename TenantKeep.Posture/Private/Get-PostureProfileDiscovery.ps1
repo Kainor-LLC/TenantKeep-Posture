@@ -7,7 +7,8 @@ function Get-PostureProfileDiscovery {
         status, tenant id and display name.
     .DESCRIPTION
         Every value comes with the file it was read from and a note on the rule. Rules:
-          licenses: service plans and SKUs through Get-PostureLicenseToken.
+          licenses: service plans and SKUs through Get-PostureLicenseToken; licensesUnknown (returned beside the facts):
+            the licences the subscriptions cannot show either way, through Get-PostureUnshownLicence.
           platforms: a platform is in scope with 5 or more devices, or 2% of the fleet, across Intune managed devices
             and Entra devices (verify the floor against customer feedback).
           identityModel: onPremisesSyncEnabled on the organization; a federated verified domain means ADFS or another
@@ -47,9 +48,13 @@ function Get-PostureProfileDiscovery {
 
     # Licenses
     $skus = & $load '01-subscribed-skus'
+    $licensesUnknown = $null
     if ($null -ne $skus) {
         $facts.licenses = @(Get-PostureLicenseToken -Sku @(& $rows $skus))
         $sources.licenses = '01-subscribed-skus.json (service plans and SKUs)'
+        # The licences the subscriptions cannot show either way (a plan under a suffixed name, a part number the report
+        # does not know), with the names that leave each unknown: the profile records them as not known.
+        $licensesUnknown = Get-PostureUnshownLicence -Sku @(& $rows $skus) -Held $facts.licenses
     }
 
     # Platforms
@@ -113,5 +118,5 @@ function Get-PostureProfileDiscovery {
         $sources.copilot = "01-subscribed-skus.json Copilot seats consumed=$consumed, members=$members"
     }
 
-    return @{ facts = $facts; sources = $sources; evidence = (Resolve-Path -LiteralPath $Evidence).Path }
+    return @{ facts = $facts; sources = $sources; evidence = (Resolve-Path -LiteralPath $Evidence).Path; licensesUnknown = $licensesUnknown }
 }
