@@ -9,6 +9,11 @@ landed on main.
 
 ## 0.4.3-alpha (Unreleased)
 
+- When the licence tier goes up, from the CA tier or no licence to Full, the report's Trend says so: the earlier
+  score counted only the domains its tier assessed (Conditional Access), so the change in score includes the domains
+  assessed for the first time. A failing check in those domains is no longer listed as started failing, since the
+  earlier run never judged it. Both scores are as before. An earlier record that does not say its tier gets no note.
+  Decided 2026-12-05. (2026-12-06)
 - A Graph session someone opens with `Connect-MgGraph` as a person is held to the same rule as the module's own
   sign-in: when it carries a permission that can write (`Directory.ReadWrite.All`, `Mail.Send`), every cmdlet that
   reads Graph refuses it before anything is read, naming each permission and the app id, and says to remove that
@@ -26,7 +31,7 @@ landed on main.
   collection's warning and the docs, which wrote `BitLockerKey`. Entra matches permission names without regard to
   case (verify), so a tenant that approved the app keeps its approval and has nothing to grant again or remove. A
   test now holds every Graph permission the manifests, `requirements.json`, the collection and the grant script name
-  to the reference's spelling. Decided 2026-12-05. (2026-12-05)
+  that the vendored permissions reference lists to the reference's spelling. Decided 2026-12-05. (2026-12-05)
 - When the tenant's licences are not known, a check that needs a licence is not evaluated instead of being judged
   on its facts. The licences are not known when the profile names none and `01-subscribed-skus.json` was not
   collected, was read in part, or does not say every subscription's state and service plans. Until now every check

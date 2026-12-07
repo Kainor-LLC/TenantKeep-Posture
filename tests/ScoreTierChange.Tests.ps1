@@ -122,6 +122,51 @@ Describe 'The trend on the full tier' {
     }
 }
 
+# The other direction, decided 2026-12-05: the earlier run was on a lower tier (CA, or no licence) and the current one
+# is Full. The earlier run judged Conditional Access only and left the rest not evaluated, so the trend says the
+# earlier score counted fewer domains, and a check outside them is not a new failure: it was never judged before.
+# Both scores stay as they are: the current one is the headline score, which the trend repeats.
+Describe 'The trend after the tier goes up' {
+    BeforeAll {
+        InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
+        Mock -ModuleName TenantKeep.Posture Get-PostureScoreHistory { @() }
+        # The demo's failures outside Conditional Access, which only the full tier assesses.
+        $script:OutsideFailures = @($script:Full.results | Where-Object { $_.domain -ne 'ca' -and $_.status -eq 'fail' } | ForEach-Object { [string]$_.id })
+    }
+    AfterAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
+
+    It 'says the earlier CA-tier score counted only Conditional Access, and does not list the newly assessed failures as started failing' {
+        $script:OutsideFailures.Count | Should -BeGreaterThan 0 -Because 'the test needs a failing check outside Conditional Access'
+        # The earlier run as the CA tier left it: every check outside Conditional Access not evaluated.
+        $prev = & $script:Previous 'tier-up' 'notEvaluated' 'ca' @($script:Full.results)
+        $r = & $script:Report 'tier-up' $prev
+        $tr = $r.Model.trend
+        @($tr.newFailures | ForEach-Object { [string]$_.id } | Where-Object { $_ -in $script:OutsideFailures }) | Should -BeNullOrEmpty -Because 'a check the earlier tier never judged has not started failing'
+        @($tr.newFailures) | Should -BeNullOrEmpty -Because 'the Conditional Access results are the same in both runs'
+        $tr.tierNote | Should -Be 'The licence tier changed since the earlier run, from CA to Full; the earlier score counted only the domains its tier assessed (Conditional Access), so the change in score includes the domains assessed for the first time.'
+        $tr.tierNote | Should -Not -Match ([string][char]0x2014)
+        @($tr.resolved) | Should -BeNullOrEmpty
+        @($tr.lostAnswer) | Should -BeNullOrEmpty
+        $tr.scoreAfter | Should -Be $r.Model.score.value -Because 'the trend repeats the headline score and does not recount it'
+        (& $script:Text $r.Html) | Should -Match ([regex]::Escape($tr.tierNote))
+        $r.Md | Should -Match ([regex]::Escape($tr.tierNote))
+    }
+
+    It 'says the same from no licence, naming the earlier tier as unlicensed' {
+        $prev = & $script:Previous 'tier-up-none' 'notEvaluated' 'none' @($script:Full.results)
+        $tr = (& $script:Report 'tier-up-none' $prev).Model.trend
+        $tr.tierNote | Should -Be 'The licence tier changed since the earlier run, from unlicensed to Full; the earlier score counted only the domains its tier assessed (Conditional Access), so the change in score includes the domains assessed for the first time.'
+        @($tr.newFailures) | Should -BeNullOrEmpty
+    }
+
+    It 'writes nothing new when the earlier record does not say its tier' {
+        $prev = & $script:Previous 'tier-up-unknown' 'notEvaluated' $null @($script:Full.results)
+        $tr = (& $script:Report 'tier-up-unknown' $prev).Model.trend
+        $tr.tierNote | Should -BeNullOrEmpty
+        @($tr.newFailures | ForEach-Object { [string]$_.id } | Where-Object { $_ -in $script:OutsideFailures }) | Should -Not -BeNullOrEmpty -Because 'without a recorded tier the comparison is the ordinary one'
+    }
+}
+
 Describe 'The score history' {
     It 'scores each earlier run over the given domains only, leaves out a run with nothing judged in them, and over every domain without them' {
         $root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-tier-history-$([guid]::NewGuid().ToString('n'))"

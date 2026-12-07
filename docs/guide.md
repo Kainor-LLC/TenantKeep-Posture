@@ -569,7 +569,10 @@ because a check changed under "Changed with the catalog", each with what changed
 licence lapses or the tier drops, the earlier runs are scored over the domains the current tier assesses, in the
 trend, the score history and the outcome lines, so a score moves because the tenant did and not because fewer
 domains are counted; checks outside those domains are not listed as fixes, failures or lost answers, and the view
-says that the tier changed, or that the earlier score was recounted. The Conditional Access snapshot in each folder also feeds Compare-PostureCaSnapshot for a policy-level
+says that the tier changed, or that the earlier score was recounted. The other way, on the full tier after a run on
+the CA tier or without a licence, the view says that the earlier score counted only the domains its tier assessed,
+so the change in score includes the domains assessed for the first time; a check in those domains is not listed as
+started failing, because it was never judged before. The Conditional Access snapshot in each folder also feeds Compare-PostureCaSnapshot for a policy-level
 diff, and the scheduled cycle in deploy/schedules runs that nightly with a Teams or email alert.
 
 <div class="shots">

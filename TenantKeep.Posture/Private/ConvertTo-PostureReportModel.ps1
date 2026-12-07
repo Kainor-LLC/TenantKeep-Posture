@@ -166,11 +166,23 @@ function ConvertTo-PostureReportModel {
         # tier would otherwise move the score because the scope changed, not the tenant.
         $prevScored = @($prevJudged | Where-Object { $null -eq $coverageDomains -or [string]$_['domain'] -in $coverageDomains })
         $tierNote = $null
+        $tierLabel = { param([string] $t) switch ($t) { 'full' { 'Full' } 'ca' { 'CA' } 'none' { 'unlicensed' } default { $t } } }
+        $labelsOf = { param([string[]] $keys) (@($keys | ForEach-Object { if ($domainLabels.Contains($_)) { [string]$domainLabels[$_] } else { $_ } }) -join ', ') }
+        $tierBefore = [string]$(if ($Previous.Contains('entitlement') -and $Previous['entitlement'] -is [System.Collections.IDictionary] -and $Previous['entitlement'].Contains('tier')) { $Previous['entitlement']['tier'] })
+        $tierNow = [string]$Entitlement['tier']
+        # The full tier now, a lower one before: the earlier run assessed Conditional Access alone (Get-PostureEntitlement
+        # gives the CA tier and no licence that one domain, and Limit-PostureResultsToEntitlement left the rest not
+        # evaluated). A check outside it was never judged then, so a failure there now is not a regression: it is not
+        # compared, and the note says the earlier score counted fewer domains. Both scores stay as they are, because
+        # the trend's score is the headline score and its change is what the headline card shows. An earlier record
+        # with no tier, or one this module does not know, gets nothing new.
+        $earlierDomains = $null
+        if ($null -eq $coverageDomains -and $tierNow -eq 'full' -and $tierBefore -in @('ca', 'none')) {
+            $earlierDomains = [string[]]@('ca')
+            $tierNote = "The licence tier changed since the earlier run, from $(& $tierLabel $tierBefore) to $(& $tierLabel $tierNow); the earlier score counted only the domains its tier assessed ($(& $labelsOf $earlierDomains)), so the change in score includes the domains assessed for the first time."
+        }
         if ($null -ne $coverageDomains) {
-            $tierLabel = { param([string] $t) switch ($t) { 'full' { 'Full' } 'ca' { 'CA' } 'none' { 'unlicensed' } default { $t } } }
-            $tierBefore = [string]$(if ($Previous.Contains('entitlement') -and $Previous['entitlement'] -is [System.Collections.IDictionary] -and $Previous['entitlement'].Contains('tier')) { $Previous['entitlement']['tier'] })
-            $tierNow = [string]$Entitlement['tier']
-            $licensedLabels = (@($coverageDomains | ForEach-Object { if ($domainLabels.Contains($_)) { [string]$domainLabels[$_] } else { $_ } }) -join ', ')
+            $licensedLabels = & $labelsOf $coverageDomains
             if ($tierBefore -and $tierNow -and $tierBefore -ne $tierNow) {
                 $tierNote = "The licence tier changed since the earlier run, from $(& $tierLabel $tierBefore) to $(& $tierLabel $tierNow); both scores count only the domains the current tier assesses: $licensedLabels."
             }
@@ -201,6 +213,9 @@ function ConvertTo-PostureReportModel {
             # applicable as it came). Whatever it was before, its move is the tier's and not the tenant's: it is
             # neither a fix, a new failure nor a lost answer, and the tier note says why it is not compared.
             if ($null -ne $coverageDomains -and [string]$r.domain -notin $coverageDomains) { continue }
+            # After the tier went up, a check outside the domains the earlier tier assessed was not judged then: it is
+            # not a new failure, and the tier note says why it is not compared.
+            if ($null -ne $earlierDomains -and [string]$r.domain -notin $earlierDomains) { continue }
             $pr = $prevById[[string]$r.id]
             if (-not $pr) { if ($r.status -eq 'fail') { $newFailures += , [ordered]@{ id = $r.id; title = $r.title; severity = $r.severity; detail = 'new check, failing' } }; continue }
             $was = [string]$pr['status']
@@ -245,7 +260,8 @@ function ConvertTo-PostureReportModel {
             catalogAfter       = $catalogAfter
             catalogChanged     = $catalogChanged
             catalogNotes       = @($catalogNotes)
-            # Below the full tier: the tier changed, or the earlier score was recounted over the current tier's domains. $null otherwise.
+            # Below the full tier: the tier changed, or the earlier score was recounted over the current tier's domains.
+            # On the full tier after a lower one: the earlier score counted fewer domains. $null otherwise.
             tierNote           = $tierNote
             logicChanged       = @($logicChanged | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
             lostAnswer         = @($lostAnswer | Sort-Object { -$weight[[string]$_.severity] }, { $_.id })
