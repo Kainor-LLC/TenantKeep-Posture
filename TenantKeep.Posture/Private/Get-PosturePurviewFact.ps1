@@ -228,7 +228,7 @@ function Get-PosturePurviewFact {
         $devicesUnknown = $null -eq $endpointDlp -and -not $covered.Contains('EndpointDevices')
         $gaps = @($required | Where-Object { -not $covered.Contains($_) -and -not ($devicesUnknown -and $_ -eq 'EndpointDevices') })
         $facts.dlpWorkloadsMissing = $(if (-not $dlpKnown -or ($devicesUnknown -and $gaps.Count -eq 0)) { $null } else { $gaps.Count })
-        $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload' } })
+        $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload'; moduleLabel = $true } })
     }
 
     # What an enforced DLP policy does when it matches (PV-010), and whether the person is told (PV-011). A policy

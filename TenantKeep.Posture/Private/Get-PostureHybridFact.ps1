@@ -205,7 +205,7 @@ function Get-PostureHybridFact {
         $onDcKnown = $onDc -gt 0 -or $kindUnknown -eq 0
         $facts.mdiDomainControllerSensors = $(if ($sensors.Count -gt 0 -and $onDcKnown) { $onDc } else { $null })
         $facts.mdiSensorsAtFault = $(if ($atFault.Count -gt 0) { $atFault.Count } elseif ($sensors.Count -eq 0 -or $unsettled -gt 0) { $null } else { 0 })
-        $affected.mdiSensorsAtFault = @(@($atFault | Sort-Object { [string]$_.name }) + @(if ($facts.mdiDomainControllerSensors -eq 0) { [ordered]@{ name = 'Domain controllers'; detail = 'no sensor is registered on a domain controller' } }))
+        $affected.mdiSensorsAtFault = @(@($atFault | Sort-Object { [string]$_.name }) + @(if ($facts.mdiDomainControllerSensors -eq 0) { [ordered]@{ name = 'Domain controllers'; detail = 'no sensor is registered on a domain controller'; moduleLabel = $true } }))
         if ($sensors.Count -eq 0) { $notEvaluated['HY-036'] = 'Defender for Identity lists no sensor. Either it is not set up in this tenant, or the sensors were installed within the last day and are not listed yet.' }
         elseif ($atFault.Count -eq 0 -and $facts.mdiDomainControllerSensors -ne 0) {
             if ($unsettled -gt 0) { $notEvaluated['HY-036'] = "$unsettled sensor(s) are updating, starting or do not say how they are. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }

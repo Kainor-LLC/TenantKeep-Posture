@@ -140,7 +140,7 @@ function Get-PostureEndpointFact {
         if ($facts.baselineDefender -ne $true) { $facts.baselineDefender = "not required ($edr)" }
         $reasons['EP-001'] = "The Defender for Endpoint baseline was left out, because the profile names $edr for endpoint detection; verify that protection there."
     }
-    $affected.baselinesMissing = @(@(@('Windows', $facts.baselineWindows), @('Defender for Endpoint', $facts.baselineDefender), @('Edge', $facts.baselineEdge)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = "$($_[0]) baseline"; detail = 'no assigned security baseline of this type' } })
+    $affected.baselinesMissing = @(@(@('Windows baseline', $facts.baselineWindows), @('Defender for Endpoint baseline', $facts.baselineDefender), @('Edge baseline', $facts.baselineEdge)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'no assigned security baseline of this type'; moduleLabel = $true } })
 
     # Endpoint Privilege Management (EP-050, Zero Trust 51001), where the tenant holds its service plan: an assigned
     # elevation settings policy and an assigned elevation rules policy, by the template names Microsoft's test reads
@@ -206,7 +206,7 @@ function Get-PostureEndpointFact {
         $facts.bitlockerSilent = & $hasWin 'bitlocker_allowwarningforotherdiskencryption$' '_0$'
         $facts.bitlockerTpmStartup = (& $hasWin 'systemdrivesrequirestartupauthentication$' '_1$') -and (& $hasWin 'configuretpmusagedropdown_name$' '_1$')
         $facts.bitlockerEscrowRequired = & $hasWin 'osrequireactivedirectorybackup' '_1$'
-        $affected.bitlockerGaps = @(@(@('require device encryption', $facts.bitlockerRequireEncryption), @('XTS-AES 256 for the OS drive', $facts.bitlockerXtsAes256Os), @('silent enablement', $facts.bitlockerSilent), @('TPM required at startup', $facts.bitlockerTpmStartup), @('recovery key escrow required before enabling', $facts.bitlockerEscrowRequired)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy' } })
+        $affected.bitlockerGaps = @(@(@('require device encryption', $facts.bitlockerRequireEncryption), @('XTS-AES 256 for the OS drive', $facts.bitlockerXtsAes256Os), @('silent enablement', $facts.bitlockerSilent), @('TPM required at startup', $facts.bitlockerTpmStartup), @('recovery key escrow required before enabling', $facts.bitlockerEscrowRequired)) | Where-Object { -not $_[1] } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy'; moduleLabel = $true } })
 
         # Firewall (EP-003). Ids confirmed 2026-10-14: vendor_msft_firewall_mdmstore_<profile>profile_enablefirewall _true
         $facts.firewallDomain = & $hasWin 'firewall_mdmstore_domainprofile_enablefirewall$' '_true$'
@@ -303,8 +303,8 @@ function Get-PostureEndpointFact {
         $avList = {
             param([string] $Ids, [object[]] $Settings)
             $here = @($avOff | Where-Object { $_.ids -eq $Ids })
-            @(@($Settings | Where-Object { $label = $_[0]; $_[1] -eq $false -and @($here | Where-Object { $_.label -eq $label }).Count -eq 0 } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy' } }) +
-                @($here | ForEach-Object { [ordered]@{ name = $_.label; detail = "the policy $($_.policy) turns it off or sets it lower than this check asks" } }))
+            @(@($Settings | Where-Object { $label = $_[0]; $_[1] -eq $false -and @($here | Where-Object { $_.label -eq $label }).Count -eq 0 } | ForEach-Object { [ordered]@{ name = $_[0]; detail = 'not set in any assigned Windows policy'; moduleLabel = $true } }) +
+                @($here | ForEach-Object { [ordered]@{ name = $_.label; detail = "the policy $($_.policy) turns it off or sets it lower than this check asks"; moduleLabel = $true } }))
         }
         # The choices of EP-005, EP-026 and EP-027, each a fact of its check: the fact, the setting, the values the check
         # accepts and the name the list gives it. schedulescanday: 0 is every day, 1 to 7 a weekday, 8 never.
@@ -366,7 +366,7 @@ function Get-PostureEndpointFact {
         # The policies whose number falls short, by name, once the check's own threshold is known.
         $short = {
             param([string] $IdPattern, [string] $Label, [scriptblock] $Enough)
-            @($winAny | Where-Object { $n = 0; [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n) -and -not (& $Enough $n) } | ForEach-Object { [ordered]@{ name = $Label; detail = "the policy $([string](Get-PostureValue $_ 'PolicyName')) sets it to $(Get-PostureValue $_ 'Value')" } })
+            @($winAny | Where-Object { $n = 0; [string](Get-PostureValue $_ 'SettingDefinitionId') -match $IdPattern -and [int]::TryParse([string](Get-PostureValue $_ 'Value'), [ref]$n) -and -not (& $Enough $n) } | ForEach-Object { [ordered]@{ name = $Label; detail = "the policy $([string](Get-PostureValue $_ 'PolicyName')) sets it to $(Get-PostureValue $_ 'Value')"; moduleLabel = $true } })
         }
         # A row with no value (a kind of setting the collector does not read) could be lower: with none of the others
         # short, there is no answer.
@@ -407,10 +407,10 @@ function Get-PostureEndpointFact {
         }
         $cloud = & $avNumberFacts['EP-028'] $win $winAny @(& $bestUnknown 'defender_cloudextendedtimeout$' { param($Offered) ($Offered | Measure-Object -Maximum).Maximum })
         $facts.avCloudBlockHigh = $cloud.avCloudBlockHigh; $facts.avCloudTimeoutSeconds = $cloud.avCloudTimeoutSeconds
-        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if (-not $cloud.set) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
+        $affected.avCloudGaps = @(@(& $avList 'EP-028' @(, @('cloud block level High', $facts.avCloudBlockHigh))) + @($(if (-not $cloud.set) { [ordered]@{ name = 'cloud extended timeout'; detail = 'not set in any assigned Windows policy'; moduleLabel = $true } })) + @(& $short 'defender_cloudextendedtimeout$' 'cloud extended timeout' { param($n) $n -ge [int]$t.minCloudTimeoutSeconds }))
         $signature = & $avNumberFacts['EP-029'] $win $winAny @(& $bestUnknown 'defender_signatureupdateinterval$' { param($Offered) $positive = @($Offered | Where-Object { $_ -gt 0 } | Sort-Object); if ($positive.Count) { $positive[0] } else { 0 } })
         $facts.avSignaturesBeforeScan = $signature.avSignaturesBeforeScan; $facts.avSignatureIntervalHours = $signature.avSignatureIntervalHours
-        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if (-not $signature.set) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy' } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
+        $affected.avSignatureGaps = @(@(& $avList 'EP-029' @(, @('signatures checked before a scan', $facts.avSignaturesBeforeScan))) + @($(if (-not $signature.set) { [ordered]@{ name = 'signature update interval'; detail = 'not set in any assigned Windows policy'; moduleLabel = $true } })) + @(& $short 'defender_signatureupdateinterval$' 'signature update interval' { param($n) $n -ge 1 -and $n -le [int]$t.maxSignatureIntervalHours }))
         $quarantine = & $avNumberFacts['EP-031'] $win $winAny @(& $bestUnknown 'defender_daystoretaincleanedmalware$' { param($Offered) if ($Offered -contains 0) { 0 } else { ($Offered | Measure-Object -Maximum).Maximum } })
         $facts.avQuarantineKeptForever = $quarantine.avQuarantineKeptForever; $facts.avQuarantineDays = $quarantine.avQuarantineDays
         $affected.avQuarantineShort = @(& $short 'defender_daystoretaincleanedmalware$' 'days to retain cleaned malware' { param($n) $n -eq 0 -or $n -ge [int]$t.minQuarantineDays })
@@ -1301,7 +1301,7 @@ function Get-PostureEndpointFact {
             })
         $facts[$fact] = $(if ($null -eq $mtd) { $null } elseif ($seen -contains 'yes') { $true } elseif ($seen -contains 'unsure') { $null } else { $false })
         if ($facts[$fact] -eq $false) {
-            $named = $(if ($stale.Count -gt 0) { @($stale) } else { @([ordered]@{ name = 'Mobile threat defense connector'; detail = "none connected whose data app protection uses on $($pair[1])" }) })
+            $named = $(if ($stale.Count -gt 0) { @($stale) } else { @([ordered]@{ name = 'Mobile threat defense connector'; detail = "none connected whose data app protection uses on $($pair[1])"; moduleLabel = $true }) })
             $affected["$($threatFact)Lacking"] = @(@($affected["$($threatFact)Lacking"] | Where-Object { $_ }) + $named)
         }
         # Said only where the policy holds the bar, so a fail stands and a policy with no answer keeps its own reason.
@@ -1658,7 +1658,7 @@ function Get-PostureEndpointFact {
                 if ($overDay -gt 0) { "$overDay over a day old" } elseif ($overDay -eq 0 -and $ageUnsaid -eq 0) { 'none over a day old' }
                 if ($ageUnsaid -gt 0) { "$ageUnsaid not saying when it was raised" }
             ) -join ', '
-            $affected.compromisedAccountsNotRemediated = @([ordered]@{ name = 'Microsoft Defender for Identity'; detail = "$left $(if ($left -eq 1) { 'open alert that marks' } else { 'open alerts that mark' }) an account as compromised, with no remediation recorded$(if ($ages) { "; $ages" })" })
+            $affected.compromisedAccountsNotRemediated = @([ordered]@{ moduleLabel = $true; name = 'Microsoft Defender for Identity'; detail = "$left $(if ($left -eq 1) { 'open alert that marks' } else { 'open alerts that mark' }) an account as compromised, with no remediation recorded$(if ($ages) { "; $ages" })" })
         }
         if ($facts.compromisedAccountsNotRemediated -eq 0) {
             if ($null -eq $running -or $null -eq $raised -or $null -eq $openAlerts) { $facts.compromisedAccountsNotRemediated = $null }

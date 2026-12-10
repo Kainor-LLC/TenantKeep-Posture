@@ -29,7 +29,8 @@ function ConvertTo-PostureRedactedReport {
         says is searched for every name in the run's evidence (Get-PostureRunName) and in those fields: whole words,
         the longest first, however short. Sign-in names, SharePoint addresses, IP addresses, ids and Azure paths are
         found by their shape. The text of the shipped catalog is left as it is: those parts of the model are not
-        searched, and neither are the parts the module fills with its own words (a status, a label, a step's name).
+        searched, and neither are the parts the module fills with its own words (a status, a label, a step's name),
+        nor the name of an affected row the provider marks as written in its own words (moduleLabel).
 
         A name with no letter in it is a number too: Test-PostureNumberPlace says where it stays. Who accepted a risk and why is
         left out wherever it is said. Where a sentence holds a word that is also a name, the word is hidden: a group called Keys takes Keys out of
@@ -160,6 +161,10 @@ function ConvertTo-PostureRedactedReport {
                 # the cells of one row are keyed by the module's own columns.
                 $to = $(if ($Key -eq 'cells' -and $Section -eq 'charts' -and $x -isnot [System.Collections.IDictionary] -or ($Section -eq 'observed' -and $Key -ne 'observed')) { & $text $name } else { $k })
                 $inside = $(if ($name -in 'observed', 'thresholds', 'affected', 'charts', 'inventory') { $name } else { $Section })
+                # An affected row the provider named in the module's own words (moduleLabel: "Windows baseline", "antivirus"):
+                # the same text in every tenant, so it stays, even where the tenant has an object of that name.
+                # tests/ShareCopyPolicyName.Tests.ps1 holds every row that says so to a name the module wrote itself.
+                if ($name -eq 'name' -and $Section -eq 'affected' -and $x -is [string] -and $Node['moduleLabel'] -is [bool] -and $Node['moduleLabel']) { $out[$to] = $x; continue }
                 if ($x -is [string] -or $x -is [System.Collections.IList]) {
                     $kind = $(
                         if ($name -eq 'name' -and $Section -in 'affected', 'admins') { if ($Section -eq 'admins') { $(switch ([string]$Node['type']) { 'group' { 'group' } 'servicePrincipal' { 'app' } default { 'user' } }) } else { 'object' } }

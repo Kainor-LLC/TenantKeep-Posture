@@ -362,14 +362,14 @@ function Get-PostureCollaborationFact {
             $open = @($all | Where-Object { [string](& $v $_ 'IsBlocked') -ne 'Blocked' })
             $tally = "; of the $($all.Count) apps in the catalog, $(@($open | Where-Object { [string](& $v $_ 'AvailableTo') -eq 'Everyone' }).Count) are available to everyone, $(@($open | Where-Object { [string](& $v $_ 'AvailableTo') -eq 'UsersandGroups' }).Count) to named users or groups, and $(@($all | Where-Object { [string](& $v $_ 'IsBlocked') -eq 'Blocked' }).Count) are blocked"
         }
-        $affected.thirdPartyAppsRestricted = @($(if (-not $facts.thirdPartyAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = "every third-party app is available to everyone unless it is limited one by one$tally" } }))
+        $affected.thirdPartyAppsRestricted = @($(if (-not $facts.thirdPartyAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = "every third-party app is available to everyone unless it is limited one by one$tally"; moduleLabel = $true } }))
     }
     elseif ($appSettingsFailed) { $notEvaluated['CL-014'] = 'The org-wide app settings could not be read in this run (Run Health says why), and the older app permission policy is not what a tenant on app centric management goes by.' }
     elseif ($null -ne $apps) {
         $global = @(& $rows $apps | Where-Object { [string](Get-PostureValue $_ 'Identity') -match 'Global$' } | Select-Object -First 1)
         $facts.thirdPartyAppsRestricted = [bool]($global.Count -gt 0 -and [string](& $v $global[0] 'GlobalCatalogAppsType') -eq 'AllowedAppList')
         $facts.thirdPartyAppsSource = 'app permission policy'
-        $affected.thirdPartyAppsRestricted = @($(if (-not $facts.thirdPartyAppsRestricted) { [ordered]@{ name = 'Global app permission policy'; detail = "third-party apps: $(if ($global.Count) { [string](& $v $global[0] 'GlobalCatalogAppsType') } else { 'no global policy' })" } }))
+        $affected.thirdPartyAppsRestricted = @($(if (-not $facts.thirdPartyAppsRestricted) { [ordered]@{ moduleLabel = $true; name = 'Global app permission policy'; detail = "third-party apps: $(if ($global.Count) { [string](& $v $global[0] 'GlobalCatalogAppsType') } else { 'no global policy' })" } }))
     }
     else { & $missing @('CL-014') 'teams-app-settings' 'Teams' }
     # CL-029: custom apps, the ones somebody in the organisation uploads. The same two sources as CL-014: the org-wide
@@ -382,7 +382,7 @@ function Get-PostureCollaborationFact {
     elseif ($customApps.Count -and -not (& $appValueKnown (& $v $customApps[0] 'SettingValue'))) { $notEvaluated['CL-029'] = "The org-wide app setting for custom apps is '$([string](& $v $customApps[0] 'SettingValue'))', a value TenantKeep does not know (Microsoft documents All and None), so whether custom apps are open to everyone is not known." }
     elseif ($customApps.Count) {
         $facts.customAppsRestricted = [string](& $v $customApps[0] 'SettingValue') -eq 'None'
-        $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = 'every custom app is available to everyone unless it is limited one by one' } }))
+        $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Org-wide app settings'; detail = 'every custom app is available to everyone unless it is limited one by one'; moduleLabel = $true } }))
     }
     elseif ($appSettingsFailed) { $notEvaluated['CL-029'] = 'The org-wide app settings could not be read in this run (Run Health says why), and the older app permission policy is not what a tenant on app centric management goes by.' }
     elseif ($null -ne $apps) {
@@ -391,7 +391,7 @@ function Get-PostureCollaborationFact {
         if (-not $customType) { $notEvaluated['CL-029'] = 'The global app permission policy did not say how custom apps are treated.' }
         else {
             $facts.customAppsRestricted = [bool]($customType -eq 'AllowedAppList')
-            $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Global app permission policy'; detail = "custom apps: $customType" } }))
+            $affected.customAppsRestricted = @($(if (-not $facts.customAppsRestricted) { [ordered]@{ name = 'Global app permission policy'; detail = "custom apps: $customType"; moduleLabel = $true } }))
         }
     }
     else { & $missing @('CL-029') 'teams-app-settings' 'Teams' }

@@ -318,7 +318,7 @@ function Get-PostureDevicesFact {
         $unsynced = @($vppRows | Where-Object { (& $syncOf $_) -eq 'late' })
         $syncUnsaid = @($vppRows | Where-Object { (& $syncOf $_) -eq 'unsaid' }).Count
         $facts.vppTokensNotSyncing = $(if ($null -eq $vpp -or ($unsynced.Count -eq 0 -and $syncUnsaid -gt 0)) { $null } else { $unsynced.Count })
-        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $($facts.applePushCertDays) day(s)" } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }) +
+        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $($facts.applePushCertDays) day(s)"; moduleLabel = $true } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }) +
             @($unsynced | ForEach-Object { $last = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastSyncDateTime'); [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = $(if ($last) { "last synced $($last.ToString('yyyy-MM-dd'))" } else { 'has never synced' }) } }))
     }
 
@@ -502,7 +502,7 @@ function Get-PostureDevicesFact {
         }
         $presentIn = { param([object[]] $Policies) @($families.Keys | Where-Object { $fam = $families[$_]; @($Policies | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -like "$fam*" }).Count -gt 0 }) }
         $lapsIn = { param([object[]] $Policies) @($Policies | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityAccountProtection' -and ([string](Get-PostureValue $_ 'TemplateDisplayName') -match '(?i)LAPS|local admin' -or [string](Get-PostureValue $_ 'Name') -match '(?i)LAPS') }) }
-        $missingOf = { param([string[]] $Present) @($families.Keys | Where-Object { $_ -notin $Present } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned endpoint security policy of this type' } }) }
+        $missingOf = { param([string[]] $Present) @($families.Keys | Where-Object { $_ -notin $Present } | ForEach-Object { [ordered]@{ name = $_; detail = 'no assigned endpoint security policy of this type'; moduleLabel = $true } }) }
         $present = @(& $presentIn $assigned)
         # A policy that does not say its template family could be any of them.
         $catalogKnown = Test-PostureRowPresent $catalogRows 'TemplateFamily', 'TemplateDisplayName', 'Name'
@@ -709,7 +709,7 @@ function Get-PostureDevicesFact {
                 elseif ($falls.Count -gt 0 -and -not $mayReachAll) { $false }
                 elseif (-not $unknown -and $falls.Count -eq 0) { $true }
                 else { $null })
-            $affected[$bar.list] = @($(if ($answers.Count -eq 0 -and $untyped -eq 0) { [ordered]@{ name = 'iOS and iPadOS'; detail = 'no assigned compliance policy for iOS and iPadOS' } }
+            $affected[$bar.list] = @($(if ($answers.Count -eq 0 -and $untyped -eq 0) { [ordered]@{ name = 'iOS and iPadOS'; detail = 'no assigned compliance policy for iOS and iPadOS'; moduleLabel = $true } }
                     elseif ($facts[$bar.fact] -eq $false) { foreach ($f in $falls) { [ordered]@{ name = [string](& $v $f.policy 'DisplayName'); detail = ($f.short -join '; ') } } }) | Sort-Object { $_.name })
             if ($null -eq $facts[$bar.fact]) {
                 $notEvaluated[$id] = $(

@@ -415,6 +415,10 @@ function New-PostureAiBriefText {
         # The Not judged sentence has a line of its own, whole: the finding is cut, and the sentence ends it.
         $told = [string]$f.finding
         if ($left) { $told = ($told.Replace($left, ' ') -replace '\s{2,}', ' ').Trim() }
+        # So does a note that it was judged without the rows TenantKeep does not know (the Intune policies that do not
+        # say whom they reach); a file read in part (the engine's "Judged on part of the data") is still said here.
+        $without = [string](& $v $own 'judgedOnPart') -replace '(?s)\s*Judged on part of the data: .*$', ''
+        if ($left -and $without -like 'Judged without what TenantKeep does not know:*') { $told = ($told.Replace($without, ' ') -replace '\s{2,}', ' ').Trim() }
         & $line "  - Rank $($f.rank).$(if ($said -or $told) { ' Found: ' })$said$(if ($said) { '.' })$(if ($told) { "$(if ($said) { ' ' })$(& $esc $told 400)" })"
         if ($left) { & $line "  - Rows not judged (the fail stands on what was judged, and they may be affected too): $(& $esc $left ([int]::MaxValue))" }
         if ([string]$f.severity -notin $WithoutSteps) { & $line "  - Fix: $(@(@($f.steps) | ForEach-Object { & $step $_ $card }) -join ' ')" }

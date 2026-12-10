@@ -910,7 +910,7 @@ function Get-PostureIdentityFact {
         # approval, and Microsoft's test fails it. A row that does not say its role could be that one.
         $noGaPolicy = $checked.Count -gt 0 -and @($checked | Where-Object { (Get-PostureValue $_ 'Role') -eq 'Global Administrator' }).Count -eq 0
         $roleUnsaid = $noGaPolicy -and -not (Test-PostureRowValue @($pim | Where-Object { $_ }) 'Role')
-        if ($noGaPolicy -and -not $roleUnsaid) { $problems = @(@($problems | Where-Object { $_ }) + @([ordered]@{ name = 'Global Administrator'; detail = 'no PIM policy came back for this role, so nothing says activating it needs approval' })) }
+        if ($noGaPolicy -and -not $roleUnsaid) { $problems = @(@($problems | Where-Object { $_ }) + @([ordered]@{ name = 'Global Administrator'; detail = 'no PIM policy came back for this role, so nothing says activating it needs approval'; moduleLabel = $true })) }
         $facts.pimPolicyRolesChecked = $checked.Count + $(if ($noGaPolicy) { 1 } else { 0 })
         $facts.pimPolicyCompliantRoles = $(if ($unread.Count -or (($mfaUnknown.Count -or $approverUnknown.Count -or $roleUnsaid) -and @($problems).Count -eq 0)) { $null } else { $facts.pimPolicyRolesChecked - @($problems).Count })
         $affected.pimPolicyProblems = @($problems)
@@ -1070,11 +1070,11 @@ function Get-PostureIdentityFact {
         $lifetimeGaps = [System.Collections.Generic.List[object]]::new()
         # A tenant that refuses new secrets has nothing left to cap on that side.
         if (-not $facts.appSecretAdditionBlocked) {
-            if ($null -eq $secretDays) { $lifetimeGaps.Add([ordered]@{ name = 'Client secrets'; detail = 'no maximum lifetime' }) }
-            elseif ($secretDays -gt $maxSecret) { $lifetimeGaps.Add([ordered]@{ name = 'Client secrets'; detail = "may live $secretDays days (limit $maxSecret)" }) }
+            if ($null -eq $secretDays) { $lifetimeGaps.Add([ordered]@{ name = 'Client secrets'; detail = 'no maximum lifetime'; moduleLabel = $true }) }
+            elseif ($secretDays -gt $maxSecret) { $lifetimeGaps.Add([ordered]@{ name = 'Client secrets'; detail = "may live $secretDays days (limit $maxSecret)"; moduleLabel = $true }) }
         }
-        if ($null -eq $certificateDays) { $lifetimeGaps.Add([ordered]@{ name = 'Certificates'; detail = 'no maximum lifetime' }) }
-        elseif ($certificateDays -gt $maxCertificate) { $lifetimeGaps.Add([ordered]@{ name = 'Certificates'; detail = "may live $certificateDays days (limit $maxCertificate)" }) }
+        if ($null -eq $certificateDays) { $lifetimeGaps.Add([ordered]@{ name = 'Certificates'; detail = 'no maximum lifetime'; moduleLabel = $true }) }
+        elseif ($certificateDays -gt $maxCertificate) { $lifetimeGaps.Add([ordered]@{ name = 'Certificates'; detail = "may live $certificateDays days (limit $maxCertificate)"; moduleLabel = $true }) }
         $facts.appCredentialLifetimeGaps = $lifetimeGaps.Count
         $affected.appCredentialLifetimeGaps = $lifetimeGaps.ToArray()
     }
@@ -1149,7 +1149,7 @@ function Get-PostureIdentityFact {
         $signUp = & $v $authz 'allowedToSignUpEmailBasedSubscriptions'; $joinByEmail = & $v $authz 'allowEmailVerifiedUsersToJoinOrganization'
         if ($null -eq $signUp -or $null -eq $joinByEmail) { $notEvaluated['ID-033'] = 'The authorization policy did not say whether people may join the tenant with an email address alone.' }
         else {
-            $open = @($(if ($signUp -eq $true) { [ordered]@{ name = 'Email-based subscriptions'; detail = 'anyone with a mailbox in one of the tenant''s domains can sign up for a self-service subscription and get an account' } }), $(if ($joinByEmail -eq $true) { [ordered]@{ name = 'Join by email validation'; detail = 'anyone who proves they own a mailbox in one of the tenant''s domains gets an account in the directory' } })) | Where-Object { $_ }
+            $open = @($(if ($signUp -eq $true) { [ordered]@{ name = 'Email-based subscriptions'; detail = 'anyone with a mailbox in one of the tenant''s domains can sign up for a self-service subscription and get an account'; moduleLabel = $true } }), $(if ($joinByEmail -eq $true) { [ordered]@{ name = 'Join by email validation'; detail = 'anyone who proves they own a mailbox in one of the tenant''s domains gets an account in the directory'; moduleLabel = $true } })) | Where-Object { $_ }
             $facts.emailSelfJoinWays = @($open).Count
             $affected.emailSelfJoinWays = @($open)
         }
@@ -1298,9 +1298,9 @@ function Get-PostureIdentityFact {
     else {
         $maxDays = [int]$(if ($t.ContainsKey('maxConsentRequestDays')) { $t.maxConsentRequestDays } else { 30 })
         $days = [int](& $v $consent 'requestDurationInDays')
-        $gaps = @($(if ((& $v $consent 'notifyReviewers') -ne $true) { [ordered]@{ name = 'New requests'; detail = 'reviewers are not emailed when someone asks' } }),
-            $(if ((& $v $consent 'remindersEnabled') -ne $true) { [ordered]@{ name = 'Reminders'; detail = 'reviewers are not reminded before a request expires' } }),
-            $(if ($days -gt $maxDays) { [ordered]@{ name = 'Expiry'; detail = "a request stays open $days days (limit $maxDays)" } })) | Where-Object { $_ }
+        $gaps = @($(if ((& $v $consent 'notifyReviewers') -ne $true) { [ordered]@{ name = 'New requests'; detail = 'reviewers are not emailed when someone asks'; moduleLabel = $true } }),
+            $(if ((& $v $consent 'remindersEnabled') -ne $true) { [ordered]@{ name = 'Reminders'; detail = 'reviewers are not reminded before a request expires'; moduleLabel = $true } }),
+            $(if ($days -gt $maxDays) { [ordered]@{ name = 'Expiry'; detail = "a request stays open $days days (limit $maxDays)"; moduleLabel = $true } })) | Where-Object { $_ }
         $facts.consentRequestDays = $days
         $facts.consentRequestGaps = @($gaps).Count
         $affected.consentRequestGaps = @($gaps)

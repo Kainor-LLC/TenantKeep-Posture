@@ -1051,7 +1051,7 @@ function Get-PostureCaFact {
         foreach ($k in $named) { if ($k -notin $left) { $null = $heldKinds.Add($k) } }
     }
     $facts.guestKindsWithoutSessionLimit = @($guestKinds | Where-Object { -not $heldKinds.Contains($_) }).Count
-    $affected.guestKindsWithoutSessionLimit = @($guestKinds | Where-Object { -not $heldKinds.Contains($_) } | ForEach-Object { [ordered]@{ name = $_; detail = "no enabled policy on all resources asks this kind of guest to sign in again within $($t.maxGuestSessionHours) hours" } })
+    $affected.guestKindsWithoutSessionLimit = @($guestKinds | Where-Object { -not $heldKinds.Contains($_) } | ForEach-Object { [ordered]@{ name = $_; detail = "no enabled policy on all resources asks this kind of guest to sign in again within $($t.maxGuestSessionHours) hours"; moduleLabel = $true } })
     # CA-026 and CA-027: service principals under Conditional Access. One policy blocks them when Microsoft rates them
     # risky; another holds them to the networks they are known to call from.
     $forWorkloads = @($rawOn | Where-Object { (& $hasAny $_ 'conditions.clientApplications.includeServicePrincipals') -and @(Get-PostureValue $_ 'grantControls.builtInControls' -AbsentIsAnswer) -contains 'block' })

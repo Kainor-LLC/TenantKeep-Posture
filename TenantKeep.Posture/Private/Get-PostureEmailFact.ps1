@@ -535,7 +535,7 @@ function Get-PostureEmailFact {
         # domains at Microsoft, the others may have their mailboxes in another system altogether: not known.
         $mxHere = @(& $rows $mxRows | Where-Object { [string](& $v $_ 'MX') }).Count - $mxElsewhere.Count
         if ($facts.mxPointsElsewhere -and $fronting.Count -eq 0 -and $mxHere -gt 0) { $efUnsaid++ }
-        elseif ($facts.mxPointsElsewhere -and $fronting.Count -eq 0) { $efGaps.Add([ordered]@{ name = 'No inbound connector'; detail = 'the MX points to another mail system, and no enabled connector accepts its mail (sender domains *), so Enhanced Filtering is on nowhere' }) }
+        elseif ($facts.mxPointsElsewhere -and $fronting.Count -eq 0) { $efGaps.Add([ordered]@{ moduleLabel = $true; name = 'No inbound connector'; detail = 'the MX points to another mail system, and no enabled connector accepts its mail (sender domains *), so Enhanced Filtering is on nowhere' }) }
         $efKnown = $icKnown -and (& $carry @(& $rows $ic | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }) 'SenderDomains')
         $facts.gatewayConnectorsWithoutEnhancedFiltering = & $either ($efKnown -and ($efGaps.Count -gt 0 -or $efUnsaid -eq 0)) $efGaps.Count
         $affected.gatewayConnectorsWithoutEnhancedFiltering = $efGaps.ToArray()
@@ -1096,7 +1096,7 @@ function Get-PostureEmailFact {
     else {
         $saAll = @(& $rows $sa)
         $saGaps = [System.Collections.Generic.List[object]]::new()
-        if (@($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -eq $true }).Count -eq 0) { $saGaps.Add([ordered]@{ name = 'Built-in protection'; detail = 'the built-in protection policy, which covers everyone no other policy does, is not there' }) }
+        if (@($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -eq $true }).Count -eq 0) { $saGaps.Add([ordered]@{ name = 'Built-in protection'; detail = 'the built-in protection policy, which covers everyone no other policy does, is not there'; moduleLabel = $true }) }
         foreach ($p in $saAll) {
             if ((& $v $p 'Enable') -ne $true) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = 'the policy is off' }); continue }
             $tag = [string](& $v $p 'QuarantineTag')
@@ -1104,7 +1104,7 @@ function Get-PostureEmailFact {
             if ($issues.Count -gt 0) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') }) }
         }
         $global = @(& $rows $g | Select-Object -First 1)
-        if ($global.Count -gt 0 -and (& $v $global[0] 'EnableSafeDocs') -eq $true -and (& $v $global[0] 'AllowSafeDocsOpen') -eq $true) { $saGaps.Add([ordered]@{ name = 'Safe Documents'; detail = 'people can leave Protected View for a file Safe Documents flagged' }) }
+        if ($global.Count -gt 0 -and (& $v $global[0] 'EnableSafeDocs') -eq $true -and (& $v $global[0] 'AllowSafeDocsOpen') -eq $true) { $saGaps.Add([ordered]@{ name = 'Safe Documents'; detail = 'people can leave Protected View for a file Safe Documents flagged'; moduleLabel = $true }) }
         $saTagUnknown = @($saAll | Where-Object { (& $v $_ 'Enable') -eq $true -and $null -eq (& $adminOnly ([string](& $v $_ 'QuarantineTag'))) }).Count -gt 0
         $facts.safeAttachmentGaps = & $either ($saGaps.Count -gt 0 -or -not $saTagUnknown) $saGaps.Count
         if ($null -eq $facts.safeAttachmentGaps) { $notEvaluated['EM-037'] = "What the quarantine policy of a Safe Attachments policy allows is not known: exo-05-quarantine-policies.json was not collected or does not say. $again" }
@@ -1236,7 +1236,7 @@ function Get-PostureEmailFact {
         $affected.partnerDomainGaps = @($(if ($facts.partnerDomainsProtected -eq $false) {
                     $wide = @($answersByPolicy | Where-Object { $_.covers -eq $true })
                     foreach ($x in @($answersByPolicy | Where-Object { $_.byDomain })) { [ordered]@{ name = $x.policy; detail = "left out: its preset rule names domains, so it is not taken to cover everyone$(if ($x.issues) { "; $($x.issues)" })" } }
-                    if ($wide.Count -gt 0) { $wide | ForEach-Object { [ordered]@{ name = $_.policy; detail = $_.issues } } } else { [ordered]@{ name = 'Anti-phishing policies'; detail = 'none covers everyone' } }
+                    if ($wide.Count -gt 0) { $wide | ForEach-Object { [ordered]@{ name = $_.policy; detail = $_.issues } } } else { [ordered]@{ name = 'Anti-phishing policies'; detail = 'none covers everyone'; moduleLabel = $true } }
                 }))
     }
 
