@@ -166,6 +166,123 @@ Describe 'The run lock' {
         & $script:LockOf $run | Should -Not -Exist
     }
 
+    It 'lets the heartbeat''s thread end of its own accord and removes its job only once it has ended, never with Stop-Job' {
+        # Stop-Job on a thread job leaves threads of PowerShell's own finishing the stop, and the Remove-Job after it
+        # disposes the job under them: an unhandled exception there ends the whole process (a gate run of the
+        # collection tests ended with exit code 134 that way). A job that ended by itself has no such thread left.
+        $run = & $script:NewRun 'heartbeat-ends'
+        $script:RemovedStates = [System.Collections.Generic.List[string]]::new()
+        Mock -ModuleName TenantKeep.Posture Stop-Job { }
+        Mock -ModuleName TenantKeep.Posture Remove-Job {
+            foreach ($j in $Job) { $script:RemovedStates.Add([string]$j.State) }
+            Microsoft.PowerShell.Core\Remove-Job -Job $Job -Force
+        }
+        $before = @(Get-Job -Name 'TenantKeep run lock' -ErrorAction SilentlyContinue | ForEach-Object Id)
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningAction SilentlyContinue
+        $clock.Stop()
+        Should -Invoke Stop-Job -ModuleName TenantKeep.Posture -Times 0 -Exactly
+        @($script:RemovedStates | Where-Object { $_ -ne 'Completed' }) | Should -BeNullOrEmpty -Because 'only a heartbeat that ended by itself is removed'
+        # On a slow machine the heartbeat may not have started within the second a job not yet started is given:
+        # then it is left in the session, and ends by itself the moment it starts.
+        $left = @(Get-Job -Name 'TenantKeep run lock' -ErrorAction SilentlyContinue | Where-Object { $_.Id -notin $before })
+        ($script:RemovedStates.Count + $left.Count) | Should -Be 1 -Because 'the collection''s one heartbeat was either removed or left to end'
+        foreach ($j in $left) {
+            $j.Finished.WaitOne(30000) | Should -BeTrue
+            [string]$j.State | Should -Be 'Completed' -Because 'a heartbeat left behind ends of its own accord, never stopped'
+            Microsoft.PowerShell.Core\Remove-Job -Job $j -Force
+        }
+        $clock.Elapsed.TotalSeconds | Should -BeLessThan 30 -Because 'a heartbeat of a minute ends the moment it is told to, without waiting for its next beat'
+        & $script:LockOf $run | Should -Not -Exist
+    }
+
+    It 'leaves a heartbeat that has not ended within the wait, neither stopped nor removed' {
+        InModuleScope TenantKeep.Posture {
+            # A beat that does not answer the signal: it ends only when the test lets it.
+            $release = [System.Threading.ManualResetEvent]::new($false)
+            $job = Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock { $null = ($using:release).WaitOne(60000) }
+            $deadline = [datetime]::UtcNow.AddSeconds(30)
+            while ([string]$job.State -eq 'NotStarted' -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+            $stop = [System.Threading.ManualResetEvent]::new($false)
+            Mock Wait-Job { }
+            Mock Stop-Job { }
+            Mock Remove-Job { }
+            try {
+                Stop-PostureRunLockHeartbeat -Heartbeat @{ job = $job; stop = $stop } -Confirm:$false
+                Should -Invoke Wait-Job -Times 1 -Exactly
+                Should -Invoke Stop-Job -Times 0 -Exactly
+                Should -Invoke Remove-Job -Times 0 -Exactly
+                $stop.WaitOne(0) | Should -BeTrue -Because 'the beat was told to end'
+                [string]$job.State | Should -Be 'Running'
+            }
+            # Left to end by itself; the next test's heartbeat removes it.
+            finally { $null = $release.Set(); $null = $job.Finished.WaitOne(30000) }
+        }
+    }
+
+    It 'removes, when the next heartbeat starts, a heartbeat left behind that has ended since, and leaves one still running' {
+        InModuleScope TenantKeep.Posture {
+            $ended = Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock { 'done' }
+            $release = [System.Threading.ManualResetEvent]::new($false)
+            $running = Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock { $null = ($using:release).WaitOne(60000) }
+            $deadline = [datetime]::UtcNow.AddSeconds(30)
+            while (([string]$ended.State -ne 'Completed' -or [string]$running.State -ne 'Running') -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+            try {
+                $next = Start-PostureRunLockHeartbeat -Path (Join-Path $TestDrive 'next.lock') -Lock ([hashtable]::Synchronized(@{ id = 'next' })) -Confirm:$false
+                Get-Job -Id $ended.Id -ErrorAction SilentlyContinue | Should -BeNullOrEmpty -Because 'a heartbeat that has ended is removed'
+                Get-Job -Id $running.Id -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because 'another lock''s heartbeat, still running, is left alone'
+                Stop-PostureRunLockHeartbeat -Heartbeat $next -Confirm:$false
+                # Removed, or (not started within its second on a slow machine) left to end by itself.
+                $left = Get-Job -Id $next.job.Id -ErrorAction SilentlyContinue
+                if ($left) { $left.Finished.WaitOne(30000) | Should -BeTrue; [string]$left.State | Should -Be 'Completed'; Remove-Job -Job $left -Force }
+            }
+            finally {
+                $null = $release.Set()
+                if ($running.Finished.WaitOne(30000)) { Remove-Job -Job $running -Force }
+            }
+        }
+    }
+
+    It 'waits only a second for a heartbeat whose job is still queued, and leaves it to end when it starts' {
+        InModuleScope TenantKeep.Posture {
+            # The session already runs as many thread jobs as it allows: the beat's job waits its turn.
+            $release = [System.Threading.ManualResetEvent]::new($false)
+            $blockers = [System.Collections.Generic.List[object]]::new()
+            $stop = $null
+            $queued = $null
+            # Thread jobs of earlier tests that are still ending would free a slot under the queued one.
+            $deadline = [datetime]::UtcNow.AddSeconds(30)
+            while (@(Get-Job | Where-Object { [string]$_.State -in 'NotStarted', 'Running' }).Count -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+            $script:QueuedRemoved = [System.Collections.Generic.List[string]]::new()
+            Mock Remove-Job { foreach ($j in $Job) { $script:QueuedRemoved.Add([string]$j.State) } }
+            try {
+                while ($blockers.Count -lt 50 -and -not $queued) {
+                    $blockers.Add((Start-ThreadJob -ScriptBlock { $null = ($using:release).WaitOne(60000) }))
+                    # Each probe has a signal of its own, so that telling the queued one to end frees no slot.
+                    $own = [System.Threading.ManualResetEvent]::new($false)
+                    $probe = Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock { $null = [System.Threading.WaitHandle]::WaitAny(@($using:own, $using:release), 60000) }
+                    # Queued, and still queued a while later: no job of an earlier test is about to free a slot.
+                    Start-Sleep -Milliseconds 300
+                    if ([string]$probe.State -eq 'NotStarted') { Start-Sleep -Milliseconds 1500 }
+                    if ([string]$probe.State -eq 'NotStarted') { $queued = $probe; $stop = $own } else { $blockers.Add($probe) }
+                }
+                [string]$queued.State | Should -Be 'NotStarted'
+                $clock = [System.Diagnostics.Stopwatch]::StartNew()
+                Stop-PostureRunLockHeartbeat -Heartbeat @{ job = $queued; stop = $stop } -Confirm:$false
+                $clock.Elapsed.TotalSeconds | Should -BeLessThan 5 -Because 'a queued job is given a second, not the full wait'
+                # A probe that was only slow to start, not queued, may have started and ended within its second:
+                # removing that one is right. A job that has not ended is never removed.
+                @($script:QueuedRemoved | Where-Object { $_ -ne 'Completed' }) | Should -BeNullOrEmpty
+                if ([string]$queued.State -ne 'Completed') { $script:QueuedRemoved.Count | Should -Be 0 }
+                $stop.WaitOne(0) | Should -BeTrue -Because 'the beat ends the moment it starts'
+            }
+            finally {
+                $null = $release.Set()
+                foreach ($j in @($blockers) + @($queued)) { if ($j -and $j.Finished.WaitOne(30000)) { Microsoft.PowerShell.Core\Remove-Job -Job $j -Force } }
+            }
+        }
+    }
+
     It 'is gone after a collection that ended in an error' {
         $run = & $script:NewRun 'failed'
         # The collector fails while the lock is held: the lock was there, and the failure does not leave it behind.
