@@ -467,6 +467,13 @@ Describe 'Policies held to the shape Microsoft''s Zero Trust Assessment reads' {
         $f.facts.managedDevicePlatformsCovered | Should -BeNullOrEmpty
         $f.notEvaluated['CA-035'] | Should -Match 'operator'
     }
+
+    # Before 2026-12-09 the reasons said "policy(ies)" whatever the count.
+    It 'CA-035 says one policy or two, with the verb that agrees' {
+        $unsaid = @{ builtInControls = @('compliantDevice', 'mfa') }
+        (& $script:Device 'one-unsaid' @($null) $unsaid).notEvaluated['CA-035'] | Should -Match '^1 enabled policy for all users and all resources asks for a managed device'
+        (& $script:Device 'two-unsaid' @(@{ includePlatforms = @('windows', 'macOS') }, @{ includePlatforms = @('iOS', 'android') }) $unsaid).notEvaluated['CA-035'] | Should -Match '^2 enabled policies for all users and all resources ask for a managed device'
+    }
 }
 
 Describe 'An excluded group whose members could not be read' {
@@ -488,7 +495,7 @@ Describe 'An excluded group whose members could not be read' {
         # 203 is the one group the legacy block excludes; 202 is the group over the threshold.
         $by = & $script:Unread 'unread-both' @('22222222-2222-2222-2222-222222222203', '22222222-2222-2222-2222-222222222202')
         $by['CA-001'].status | Should -Be 'notEvaluated' -Because 'the only legacy block excludes a group of unknown size'
-        $by['CA-001'].reason | Should -Match 'exclude a group whose members could not be read \(CA-Exclude-LegacyAuth-Printers\)'
+        $by['CA-001'].reason | Should -Match 'blocked by 1 policy that excludes a group whose members could not be read \(CA-Exclude-LegacyAuth-Printers\)'
         $by['CA-007'].status | Should -Be 'notEvaluated' -Because 'no group read is over the threshold, and two were not read'
         $by['CA-007'].reason | Should -Match '^No excluded group over the threshold among those whose members were read, but the members of 2 could not be read'
     }

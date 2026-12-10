@@ -107,7 +107,7 @@ function New-PostureAiBriefText {
     $dateOf = { param($x) $d = $(if ($x) { ConvertTo-PostureUtcDateTime -Value $x }); if ($d) { $d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { 'not known' } }
 
     $shared = [bool]($r.Contains('briefShared') -and $r['briefShared'])
-    $facts = $(if ($r.Contains('briefFacts') -and $r['briefFacts']) { $r['briefFacts'] } else { @{ requires = @(); waits = @{}; hardware = @(); size = @(); projectOf = @{}; projectName = @{}; licencesRead = $false; licenceList = 'whole'; azureListRead = $false } })
+    $facts = $(if ($r.Contains('briefFacts') -and $r['briefFacts']) { $r['briefFacts'] } else { @{ requires = @(); waits = @{}; hardware = @(); size = @(); projectOf = @{}; projectName = @{}; licencesRead = $false; licenceList = 'whole' } })
     $answers = $(if ($r.Contains('briefAnswers') -and $r['briefAnswers']) { $r['briefAnswers'] } else { @{ profile = @(); products = @(); unknownGoals = @(); present = $false } })
     $doc = $r['findings']
     $findings = @($doc.findings)
@@ -169,15 +169,20 @@ function New-PostureAiBriefText {
     # it names Azure: those that do not wait for the collection now.
     $azureGated = @($results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Profile: azure is *' }).Count
     # Everything the collection's own question says: how many checks wait for it (left out when the question already
-    # gave the same count, $Said), how many more would apply, its note, who and how. A run plan that skipped Azure
-    # while az-01-subscriptions.json was read all the same (a partial or hand-made run) is said as both, in the
-    # completion row's own note (Get-PostureCompletion), which the HTML and Markdown reports show as well.
+    # named the very same checks, $Said, which the completion row's checkIds shows; the same count of other checks is
+    # said), how many more would apply, its note, who and how. A run plan that skipped Azure while files of it are in
+    # the evidence all the same (a partial or hand-made run) is said as both, in the completion row's own note
+    # (Get-PostureCompletion), which the HTML and Markdown reports show as well.
     $azureCollect = {
-        param([object] $Said)
+        param([object[]] $Said)
         $t = $azureRow[0]
+        $listed = $t -is [System.Collections.IDictionary] -and $t.Contains('checkIds')
+        $theirs = @($(if ($listed) { $t['checkIds'] }) | ForEach-Object { [string]$_ } | Sort-Object -Unique -Culture '')
+        $ours = @($Said | Where-Object { $_ } | ForEach-Object { [string]$_ } | Sort-Object -Unique -Culture '')
+        $same = $null -ne $Said -and $listed -and $theirs.Count -eq [long]$t.checks -and ($theirs -join ',') -ceq ($ours -join ',')
         $command = $(if ([string]$t.get -match '^[A-Z][a-z]+-Posture[A-Za-z]+ -') { ConvertTo-PostureMarkdownText (& $clean $t.get) -As TableCommand } else { & $esc $t.get })
         $note = ([string]$t.note).Trim()
-        $count = $(if ($null -ne $t.checks -and -not ($null -ne $Said -and [long]$t.checks -eq [long]$Said)) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })
+        $count = $(if ($null -ne $t.checks -and -not $same) { "$(& $many ([long]$t.checks) 'check waits' 'checks wait') for the Azure collection. " })
         $more = $(if ($azureGated) { "Up to $(& $many $azureGated 'more check applies' 'more checks apply') once the profile names Azure. " })
         "$count$more$(if ($note) { "$(& $esc $note.TrimEnd('.')). " })$(if ($t.who) { "Who: $(& $esc $t.who). " })How: $command"
     }
@@ -185,7 +190,7 @@ function New-PostureAiBriefText {
         # A subscription the profile's azure: none seems to answer: that none is also the profile's default, so it is
         # what is asked, with the Azure collection folded in rather than asked apart.
         $foldHere = $azureRow.Count -and -not $azureFolded -and $q.kind -eq 'service' -and ($q.profileSaysNone -or [string]$q.name -eq 'An Azure subscription')
-        $how = $(if ($foldHere) { " To collect it: $(& $azureCollect @($q.checks).Count)" })
+        $how = $(if ($foldHere) { " To collect it: $(& $azureCollect @($q.checks))" })
         if ($foldHere) { $azureFolded = $true }
         if ($q.kind -eq 'service' -and $q.profileSaysNone) {
             $tail = $(if ($how) { ', and should Azure be collected as well?' } else { '?' })

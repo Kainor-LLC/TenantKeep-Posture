@@ -70,7 +70,7 @@ function Get-PostureEndpointFact {
     $missing = { param([string[]] $Ids, [string] $File) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (Invoke-PostureCollection -Collector Intune; check errors.txt and the scopes)." } }
 
     $catalog = & $load '09-intune-config-profiles-settings-catalog'
-    if ($null -eq $catalog) { return @{ available = $false; reason = 'No Intune policy evidence in the folder (Invoke-PostureCollection -Collector Intune).' } }
+    if ($null -eq $catalog) { return @{ available = $false; reason = '09-intune-config-profiles-settings-catalog.json was not collected, and the endpoint checks start from the Intune policies it lists (Invoke-PostureCollection -Collector Intune; check errors.txt and the scopes).' } }
     # Whom each settings catalog policy reaches (Get-PostureIntuneReach: reaches, cmOnly, none or unknown), the reading
     # the devices and experience domains take as well. Each check takes the reading that is harder to pass: a policy
     # counts toward a setting a check asks for only when it reaches (cmOnly does not), and a setting that turns a

@@ -442,3 +442,18 @@ Describe 'EP-048 and EP-049 read the kinds of targets through the shared helper'
         $by['EP-048'].status | Should -Be 'notEvaluated' -Because "the targets do not say whether it reaches anybody ($($by['EP-048'].reason))"
     }
 }
+
+# Before 2026-12-09 the endpoint domain said only "No Intune policy evidence in the folder", naming no file.
+Describe 'The endpoint domain without the settings catalog' {
+    It 'names the file it needs' {
+        $dir = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-no-catalog-$([guid]::NewGuid().ToString('n'))"
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        try {
+            '[]' | Set-Content -LiteralPath (Join-Path $dir '09-intune-compliance-policies.json')
+            $r = InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } { param($Dir) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureEndpointFact -Evidence $Dir }
+            $r.available | Should -BeFalse
+            $r.reason | Should -Match '^09-intune-config-profiles-settings-catalog\.json was not collected'
+        }
+        finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}

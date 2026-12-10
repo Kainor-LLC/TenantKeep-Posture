@@ -3882,6 +3882,7 @@
           "az-25-managed-identity-federated-credentials.json"
         ]
       ],
+      "evidencePartial": "findingsStand",
       "pass": "facts.federatedCredentialsRenameable == 0",
       "affected": "facts.federatedCredentialsRenameable",
       "remediation": [

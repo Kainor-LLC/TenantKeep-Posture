@@ -351,6 +351,61 @@ Describe 'Federated identity credentials that trust a subject someone can rename
         $r.status | Should -Be 'notEvaluated' -Because $r.reason
         $r.reason | Should -Match '10-app-federated-credentials\.json was read in part'
     }
+
+    # A weak credential in the rows that were written is a finding whatever the rest holds (evidencePartial
+    # findingsStand). Before 2026-12-09 it stood only beside a managed identity file read whole: with no other file, or
+    # the other read in part too, the engine's any-of rule took the answer away.
+    It 'keeps the fail of an app registration in a file read in part when the managed identity file is <What>' -ForEach @(
+        @{ What = 'not there'; Identity = 'absent' }
+        @{ What = 'read in part too'; Identity = 'partial' }
+    ) {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'weak' $script:GitHub 'repo:contoso/deploy:ref:refs/heads/main'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $journal = @(
+            @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'file'; name = '10-app-federated-credentials'; rows = 1; bytes = 100; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = 'Federated identity credentials'; cause = 'throttled'; message = 'The run stopped.' }
+        )
+        if ($Identity -eq 'partial') {
+            & $script:Write $dir 'az-25-managed-identity-federated-credentials' @((& $script:IdentityCredential 'ok' $script:GitHub 'repo:owner@1/repo@2:ref:refs/heads/main'))
+            & $script:Write $dir 'az-25-managed-identity-federated-credentials-summary' @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+            $journal += @(
+                @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = 'Managed identity federated credentials' }
+                @{ kind = 'file'; name = 'az-25-managed-identity-federated-credentials'; rows = 1; bytes = 100; collector = 'Azure'; step = 'Managed identity federated credentials' }
+                @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = 'Managed identity federated credentials'; cause = 'throttled'; message = 'The run stopped.' }
+            )
+        }
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        $journal | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ azure = 'workloads' }
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | ForEach-Object { $_.name }) | Should -Be @('Deploy pipeline: weak')
+        "$($r.judgedOnPart)" | Should -Match '10-app-federated-credentials\.json was read in part'
+    }
+
+    It 'has no answer for clean app registrations in a file read in part with no managed identity file' {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'file'; name = '10-app-federated-credentials'; rows = 1; bytes = 100; collector = 'Entra'; step = 'Federated identity credentials' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = 'Federated identity credentials'; cause = 'throttled'; message = 'The run stopped.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ azure = 'workloads' }
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'read in part'
+    }
 }
 
 Describe 'Dynamic groups whose rule processing failed (GV-023, MT.1265)' {

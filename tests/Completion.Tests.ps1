@@ -273,6 +273,77 @@ Describe 'What a run still lacks' {
         }
     }
 
+    # evidenceAnyOf: one member of a group is enough for the engine, so a check does not wait for a member another
+    # member stands in for, unless its own reason names the missing one (ID-088 reads both of its files and says so).
+    # Before 2026-12-09 every absent member was counted.
+    It 'counts a check against an absent member of its any-of group only when no other member is here or its reason names it' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog } {
+            param($Root, $Catalog)
+            $ev = Join-Path $Root 'any-of'; New-Item -ItemType Directory -Path $ev | Out-Null
+            $azure = { param([object[]] $Results) @(@(Get-PostureCompletion -Catalog $Catalog -Result $Results -Evidence $ev) | Where-Object { $_.id -eq 'azure' }) }
+            # Neither credential file is here: ID-088 waits for both.
+            $neither = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Not enough evidence: none of 10-app-federated-credentials.json, az-25-managed-identity-federated-credentials.json was collected.' }
+            $rows = @(& $azure @($neither))
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be 1
+            $rows[0].checkIds | Should -Be @('ID-088')
+            # The app registrations' file is here, and the check lacks something else: Azure would not answer it.
+            '[]' | Set-Content (Join-Path $ev '10-app-federated-credentials.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $other = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: 10-app-federated-credentials-summary.json was not collected, so whether every app registration was read is not known.' }
+            & $azure @($other) | Should -BeNullOrEmpty -Because 'the check waits for the Entra summary, not for Azure'
+            # Its reason names the managed identities' file: it waits for Azure.
+            $named = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: az-25-managed-identity-federated-credentials.json was not collected, so the federated credentials of user-assigned managed identities are not known.' }
+            $rows = @(& $azure @($named))
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be 1
+        }
+    }
+
+    # The other side of the rule: a reason that names none of the check's files says nothing about which one it
+    # waits for, so the absent member still counts. Graph's SharePoint settings alone leave CL-002 and its kind waiting
+    # for the SharePoint admin read, and an Exchange check whose group has another member here still waits for Exchange.
+    It 'still counts a check against an absent member of its any-of group when its reason names none of its files (<Entry>)' -ForEach @(
+        @{ Entry = 'sharepoint-admin'; Present = 'spo-tenant-settings-graph'; Ids = @('CL-002', 'CL-003', 'CL-005'); Reason = 'Graph''s SharePoint settings do not include the Anyone link expiry. It needs the SharePoint admin read: the TenantKeep SharePoint app for named admins (deploy/setup/Grant-PostureSharePointAccess.ps1), or the Windows collector, Get-SpoBaseline.ps1.' }
+        @{ Entry = 'exchange'; Present = '10-service-principals'; Ids = @('EM-025'); Reason = 'Whether an account can use Exchange PowerShell is not known.' }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog; Entry = $Entry; Present = $Present; Ids = $Ids; Reason = $Reason } {
+            param($Root, $Catalog, $Entry, $Present, $Ids, $Reason)
+            $ev = Join-Path $Root "any-of-unnamed-$Entry"; New-Item -ItemType Directory -Path $ev | Out-Null
+            '[]' | Set-Content (Join-Path $ev "$Present.json")
+            $results = @(foreach ($id in $Ids) { [ordered]@{ id = $id; status = 'notEvaluated'; reason = $Reason } })
+            $rows = @(@(Get-PostureCompletion -Catalog $Catalog -Result $results -Evidence $ev) | Where-Object { $_.id -eq $Entry })
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be $Ids.Count
+        }
+    }
+
+    # A run whose plan skipped a collector can hold files of it all the same (a partial or hand-made run; the demo holds
+    # az-11-m365-backup.json). Before 2026-12-09 the note said only "Skipped when the run started", and the same for a
+    # subscription list read in part.
+    It 'says which files of a skipped collector are in the evidence: <Case>' -ForEach @(
+        @{ Case = 'another Azure file'; Files = @('az-11-m365-backup'); Partial = @(); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-11-m365-backup.json is in the evidence.' }
+        @{ Case = 'the subscription list read in part'; Files = @('az-01-subscriptions'); Partial = @('az-01-subscriptions'); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json (read in part) is in the evidence.' }
+        @{ Case = 'seven other Azure files'; Files = @('az-02-defender-pricings', 'az-02-security-contacts', 'az-03-policy-assignments', 'az-03-policy-compliance', 'az-04-activity-log-exports', 'az-05-x', 'az-06-x'); Partial = @(); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-02-defender-pricings.json, az-02-security-contacts.json, az-03-policy-assignments.json, az-03-policy-compliance.json, az-04-activity-log-exports.json and 2 more are in the evidence.' }
+        @{ Case = 'the subscription list read whole beside two more'; Files = @('az-01-subscriptions', 'az-11-m365-backup', 'az-02-defender-pricings'); Partial = @('az-11-m365-backup'); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json is in the evidence and was read, and az-02-defender-pricings.json and az-11-m365-backup.json (read in part) are in the evidence.' }
+    ) {
+        $run = & $script:NewRun "skipped-held-$($Files.Count)-$($Partial.Count)" @{ planned = @('Entra'); skipped = @{ Azure = 'Azure not read: no Azure session' } }
+        $ev = Join-Path $run 'evidence'
+        foreach ($f in $Files) { '[]' | Set-Content (Join-Path $ev "$f.json") }
+        $journal = @(foreach ($f in $Partial) {
+                @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = "Read $f" }
+                @{ kind = 'file'; name = $f; rows = 0; bytes = 2; collector = 'Azure'; step = "Read $f" }
+                @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = "Read $f"; cause = 'throttled'; message = 'The run stopped.' }
+            })
+        if ($journal.Count) { $journal | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $run 'logs' 'journal.jsonl') }
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $r = New-PostureReport -Evidence $ev -PassThru 6>$null
+        $az = @($r.Report.completion | Where-Object { $_.id -eq 'azure' })
+        $az.Count | Should -Be 1
+        $az[0].note | Should -Be $Note
+        $az[0].note | Should -Not -MatchExactly 'Skipped when the run started'
+    }
+
     It 'lists every source in Run Health with where the run stands, also when nothing is missing' {
         # "To Complete This Assessment" speaks only when a check waits. A run that lacks nothing then explained
         # nothing, and a reader could not tell "not needed for this tenant" from "nobody told me".

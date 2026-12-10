@@ -636,7 +636,7 @@ Describe 'The directory synchronization accounts in Conditional Access (CA-033, 
         $f = & $script:Ca (& $script:Snapshot 'sync-nofile' -Assignments $null)
         $f.facts.syncAccountPoliciesNotExcluding | Should -BeNullOrEmpty
         $row = & $script:SyncAssignment; $row.Remove('RoleDefinitionId')
-        (& $script:Ca (& $script:Snapshot 'sync-norole' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match '^1 row\(s\) of the role assignments do not say which role they assign'
+        (& $script:Ca (& $script:Snapshot 'sync-norole' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match '^1 row of the role assignments does not say which role it assigns'
         $row = & $script:SyncAssignment; $row.Remove('PrincipalType')
         (& $script:Ca (& $script:Snapshot 'sync-notype' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match 'what holds it'
         $r = (& $script:Judge (& $script:Snapshot 'sync-nofile-judged' -Assignments $null) 'ca')['CA-033']

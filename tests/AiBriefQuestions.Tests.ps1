@@ -9,6 +9,12 @@ BeforeAll {
     $ErrorActionPreference = 'Stop'
     InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'demo tenant, made-up data' } }
     . (Join-Path $PSScriptRoot 'Fixtures' 'AiBriefSetup.ps1')
+    # Whether the Azure collection's row waits for the very checks the Azure question names.
+    $script:AzureIdsAlike = {
+        param($Model, $Row)
+        $req = @($Model.briefFacts.requires | Where-Object { $_.state -eq 'unknown' -and $_.kind -eq 'service' -and ($_.profileSaysNone -or [string]$_.name -eq 'An Azure subscription') })[0]
+        (@($Row.checkIds | ForEach-Object { [string]$_ } | Sort-Object -Unique -Culture '') -join ',') -ceq (@($req.checks | ForEach-Object { [string]$_ } | Sort-Object -Unique -Culture '') -join ',')
+    }
 }
 
 AfterAll { InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = $null } }
@@ -262,18 +268,20 @@ Describe 'The questions, from what the run does not know' {
             $merged = @($q | Where-Object { $_ -match 'The profile says Azure is not used, which is also what it holds before anyone is asked\. Is that right\? If Azure is used, is An Azure subscription in place for this work, and should Azure be collected as well\?' -and $_ -match 'To collect it: ' -and $_ -match 'Resume-PostureRun' })
             $merged.Count | Should -Be 1
             # Everything the collection's own question says: how many checks wait for it, its note, who and how.
-            # The count is said once where the collection's own is the same as that of the checks the question names; a
-            # different one counts other checks too (one that needs an Azure file and no subscription), and stays.
+            # The count is said once where the collection waits for the very checks the question names; other checks
+            # (one that needs an Azure file and no subscription) make it say both.
             $row = @($Brief.Model.completion | Where-Object { $_.id -eq 'azure' })[0]
             $named = [int][regex]::Match($merged[0], '\b(\d+) checks? waits?: ').Groups[1].Value
             $named | Should -BeGreaterThan 0
-            [regex]::Matches($merged[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ([int]$row.checks -eq $named) { 1 } else { 2 }) -Because 'the count is said once when it is the same'
-            if ([int]$row.checks -ne $named) { $merged[0] | Should -Match "To collect it: $($row.checks) checks wait for the Azure collection\. " }
+            $same = (& $script:AzureIdsAlike $Brief.Model $row)
+            [regex]::Matches($merged[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ($same) { 1 } else { 2 }) -Because 'the count is said once when the checks are the same'
+            if (-not $same) { $merged[0] | Should -Match "To collect it: $($row.checks) checks? waits? for the Azure collection\. " }
             # Under the profile's none the Azure checks are not applicable, so more would apply once it names Azure.
             $gated = @($Brief.Model.results | Where-Object { $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Profile: azure is *' }).Count
             $gated | Should -BeGreaterThan 0
             $merged[0] | Should -Match "To collect it: (\d+ checks wait for the Azure collection\. )?Up to $gated more checks apply once the profile names Azure\. "
-            $merged[0] | Should -Match 'Skipped when the run started'
+            # The demo's plan skipped Azure, and its evidence holds az-11-m365-backup.json all the same.
+            $merged[0] | Should -Match 'The run plan says Azure was skipped when the run started \(not part of the demo tenant\), yet az-11-m365-backup\.json is in the evidence\. '
             $merged[0] | Should -Match 'Who: '
             @($q | Where-Object { $_ -match 'Azure be collected as well\?' }).Count | Should -Be 1 -Because 'the collection is asked in the same question, not apart'
             (& $script:Section $Text 2) | Should -Not -Match '\| Service: An Azure subscription \| missing'
@@ -328,21 +336,40 @@ Describe 'The questions, from what the run does not know' {
         $q.Count | Should -Be 1 -Because "one question for Azure, not one for the subscription and one for the collection: $($q -join ' || ')"
         $q[0] | Should -Match $Lead
         $q[0] | Should -Match $Read
-        $q[0] | Should -Match $(if ($Skip) { 'To collect it: .*The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions\.json is in the evidence and was read\. If the tenant has Azure, ' } else { 'To collect it: .*The run plan says Azure was skipped when the run started \(not part of the demo tenant\), yet az-01-subscriptions\.json is in the evidence and was read\. Who: ' })
+        $q[0] | Should -Match $(if ($Skip) { 'To collect it: .*The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions\.json is in the evidence and was read, and az-11-m365-backup\.json is in the evidence\. If the tenant has Azure, ' } else { 'To collect it: .*The run plan says Azure was skipped when the run started \(not part of the demo tenant\), yet az-01-subscriptions\.json is in the evidence and was read, and az-11-m365-backup\.json is in the evidence\. Who: ' })
         $q[0] | Should -Not -MatchExactly 'Skipped when the run started|so Azure was not read'
         $q[0] | Should -Not -Match 'Not in what was collected' -Because 'the subscription list was read'
         $q[0] | Should -Match 'Resume-PostureRun'
-        # The count is said once where the collection's own is the same as that of the checks the question names. A
-        # check that waits for an Azure file and no subscription is counted by the collection alone, and the count
-        # stays, as the test above allows: since 2026-12-09 ID-088 is one, with the subscription list there, which
-        # shows Azure was collected, and no managed identity file.
+        # The count is said once where the collection waits for the very checks the question names. A check that
+        # waits for an Azure file and no subscription is counted by the collection alone, and the count stays, as the
+        # test above allows: since 2026-12-09 ID-088 is one, with the subscription list there, which shows Azure was
+        # collected, and no managed identity file.
         if ($Case -notlike 'an enabled*') {
             $row = @($brief.Model.completion | Where-Object { $_.id -eq 'azure' })[0]
             $named = [int][regex]::Match($q[0], '\b(\d+) checks? waits?: ').Groups[1].Value
             $named | Should -BeGreaterThan 0
-            [regex]::Matches($q[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ([int]$row.checks -eq $named) { 1 } else { 2 }) -Because 'the count is said once when it is the same'
-            if ([int]$row.checks -ne $named) { $q[0] | Should -Match "To collect it: $($row.checks) checks? waits? for the Azure collection\. " }
+            $same = (& $script:AzureIdsAlike $brief.Model $row)
+            [regex]::Matches($q[0], '\b\d+ checks? waits?\b').Count | Should -Be $(if ($same) { 1 } else { 2 }) -Because 'the count is said once when the checks are the same'
+            if (-not $same) { $q[0] | Should -Match "To collect it: $($row.checks) checks? waits? for the Azure collection\. " }
         }
+    }
+
+    # Before 2026-12-09 the count was left out whenever the two numbers were equal, whichever checks they counted.
+    It 'says the collection''s count beside the question''s when it waits for as many checks, but not the same ones' {
+        $req = @($script:Demo.Model.briefFacts.requires | Where-Object { $_.state -eq 'unknown' -and $_.kind -eq 'service' -and ($_.profileSaysNone -or [string]$_.name -eq 'An Azure subscription') })[0]
+        $ids = @($req.checks | ForEach-Object { [string]$_ })
+        $ids.Count | Should -BeGreaterThan 1
+        $brief = {
+            param([string[]] $Waiting)
+            $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+            $m.completion = @(foreach ($t in @($m.completion)) { if ([string]$t.id -eq 'azure') { $c = [ordered]@{}; foreach ($k in $t.get_Keys()) { $c[$k] = $t[$k] }; $c.checks = $Waiting.Count; $c.checkIds = @($Waiting); $c } else { $t } })
+            $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+            @(& $script:Questions $text | Where-Object { $_ -match 'To collect it: ' })[0]
+        }
+        (& $brief $ids) | Should -Not -Match 'for the Azure collection' -Because 'the question already named these checks'
+        $other = @($ids | Select-Object -Skip 1) + 'ZZ-999'
+        (& $brief $other) | Should -Match "To collect it: $($ids.Count) checks wait for the Azure collection\. " -Because 'the same count of other checks is not the same checks'
+
     }
 
     It 'asks about a Conditional Access policy and a subscription in a state TenantKeep does not know, under a cause of each' {
