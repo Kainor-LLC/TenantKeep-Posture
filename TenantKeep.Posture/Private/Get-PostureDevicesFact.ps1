@@ -36,6 +36,8 @@ function Get-PostureDevicesFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $pct = { param([double] $n, [double] $d) if ($d -le 0) { $null } else { [Math]::Round(100.0 * $n / $d, 1) } }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # The cause of a no answer the person can settle, by check (Invoke-PostureCheckEvaluation): mtdConnector.
+    $causes = @{}
     # A check with nothing to judge in this tenant (DEV-038 without Android Enterprise bound): none of something is not a pass.
     $notApplicable = @{}
     # A plain reason beside an answer (DEV-010: what another product does and was not asked for).
@@ -505,6 +507,7 @@ function Get-PostureDevicesFact {
             $catalogAlternatives = @{
                 reason    = $said.reason
                 notJudged = $said.notJudged
+                cause     = $said.cause
                 results   = @(& $counted $unsure)
                 sources   = $sources
                 describe  = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources }
@@ -540,7 +543,7 @@ function Get-PostureDevicesFact {
                 }
                 else { 'yes' }
             })
-        if ($answers -notcontains 'yes' -and $answers -contains 'unsaid') { $notEvaluated['DEV-012'] = "09-intune-mde-connector.json does not say, of Defender's connector, $(@($mdeUnsaid | Select-Object -Unique) -join ', or ').$(if ($mdeCollect) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })" }
+        if ($answers -notcontains 'yes' -and $answers -contains 'unsaid') { $causes['DEV-012'] = 'mtdConnector'; $notEvaluated['DEV-012'] = "09-intune-mde-connector.json does not say, of Defender's connector, $(@($mdeUnsaid | Select-Object -Unique) -join ', or ').$(if ($mdeCollect) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })" }
         $facts.mdeConnectorEnabled = $(if ($answers -contains 'yes') { $true } elseif ($answers -contains 'unsaid' -or -not (Test-PostureRowValue $mdeRows 'Id')) { $null } else { $false })
     }
 
@@ -1012,5 +1015,5 @@ function Get-PostureDevicesFact {
             elseif ((Test-PostureRowValue $diagRows 'Categories') -and @($diagRows | Where-Object { @(& $v $_ 'Categories' | Where-Object { -not [string]$_ }).Count -gt 0 }).Count -eq 0) { $false } else { $null })
     }
 
-    return @{ alternatives = $catalogAlternatives; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
+    return @{ alternatives = $catalogAlternatives; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; causes = $causes; notApplicable = $notApplicable; reasons = $reasons; partial = $partialOf; evidence = @('08-entra-devices.json', '09-intune-managed-devices.json', '09-intune-config-profiles-settings-catalog.json') }
 }

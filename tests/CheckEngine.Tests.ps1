@@ -537,6 +537,38 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
     }
 
+    It 'carries the Not judged sentence and the cause of a no answer as fields of their own, for the AI brief' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            $left = 'Not judged: policy p-9, whom it reaches is not known.'
+            # A fail that stands: the sentence is in the reason, as before, and in notJudged alone.
+            $odd = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = 'r'; notJudged = $left; cause = 'unknownReach'; results = @(@{ facts = @{ count = 4; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $odd).results) { $by[$r.id] = $r }
+            $by['TS-001'].status | Should -Be 'fail'
+            $by['TS-001'].notJudged | Should -Be $left
+            $by['TS-001'].reason | Should -Match ([regex]::Escape($left))
+            $by['TS-001'].cause | Should -BeNullOrEmpty -Because 'a fail has an answer'
+            # The answer turns on the row: no answer, with the provider's cause.
+            $turns = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = 'r'; cause = 'unknownReach'; results = @(@{ facts = @{ count = 1; enabled = $true } }) }; evidence = @('provider.json') } } }
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $turns).results | Where-Object { $_.id -eq 'TS-001' })[0]
+            $r.status | Should -Be 'notEvaluated'
+            $r.cause | Should -Be 'unknownReach'
+            # A provider's own no answer, with the cause it names in causes; one it names no cause for has none.
+            $own = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 1; enabled = $true }; affected = @{ items = @() }; notEvaluated = @{ 'TS-001' = 'Rules disagree.'; 'TS-006' = 'Not read.' }; causes = @{ 'TS-001' = 'asrSettings' }; partial = @{ 'TS-002' = @{ note = 'n'; noAnswer = 'a'; cause = 'unknownReach' } }; evidence = @('provider.json') } } }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $own).results) { $by[$r.id] = $r }
+            $by['TS-001'].cause | Should -Be 'asrSettings'
+            $by['TS-006'].status | Should -Be 'notEvaluated'
+            $by['TS-006'].cause | Should -BeNullOrEmpty
+            $by['TS-002'].status | Should -Be 'notEvaluated' -Because 'a pass judged on part of the data is no answer'
+            $by['TS-002'].cause | Should -Be 'unknownReach'
+            # Licences not known: one cause, whichever licence the check needs.
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $own).results | Where-Object { $_.id -eq 'TS-002' })[0]
+            $r.reason | Should -BeLike 'Licences not known: *'
+            $r.cause | Should -Be 'licencesUnknown'
+            # The sentences that name policies whose reach is not known say which cause they are.
+            (Get-PostureUnknownReachText -Sources @(@{ name = 'Policy a'; kind = 'policy' })).cause | Should -Be 'unknownReach'
+        }
+    }
+
     It 'counts statuses and records the catalog version' {
         InModuleScope TenantKeep.Posture {
             $script:Run.catalogVersion | Should -Be 'test.1'

@@ -455,12 +455,29 @@ carries the same JSON, so any of the three can be handed to an AI model.
 ai-brief.md is the file to give an AI that should plan the work. It is one Markdown file, written for that from the
 same findings: instructions to the AI (ask first, mark assumptions, change nothing); the questions to confirm, which
 the run generates from every prerequisite it could not settle (a licence, a role, a permission, a service, hardware, an
-earlier project), every profile answer that is empty or that the evidence contradicts, every read that failed and every
-assumption the plan makes; the environment as known, each fact with its basis; the target by domain; the path, with
-each project's prerequisites and findings (what was found, fix steps, effort, user impact, licence, guidance); and a
-small JSON block of the ids. Long lists are counts with the file that holds them, so a large tenant's brief stays a
-file an AI can read. Where it would pass 400 KB, the fix steps of the lowest severities are left to findings.json and
-the brief says so; one that is still larger says that too. It is written for every report (`-Format` without `Brief` leaves it out); the module sends it
+earlier project), every profile answer that is empty, that the evidence contradicts or shows more than, a goal id or
+product the profile leaves unclear, a target nobody set, every read that failed or collection not made, every no answer
+whose cause someone can look up in an admin center (whom an Intune policy reaches, attack surface reduction rules
+policies set differently or to a value TenantKeep does not read, a mobile threat defense connector that does not say
+it is on and reporting), and every assumption the plan makes; the environment as known, each fact with its basis; the
+target by domain; the path, with each project's prerequisites and findings (what was found, fix steps, effort, user
+impact, licence, guidance); and a small JSON block of the ids. The instructions add a rule for each cause of a no
+answer the run has: what to ask, and what a policy assigned only to Configuration Manager collections counts for.
+
+The path ends with "No answer yet, and how to get one": the checks with a cause above are listed once under it, each
+with its own reason, and the rest are grouped by their reason. When the tenant's licences are not known, the brief
+says so once, in the environment's Licences part ("Cannot say which checks apply", with the fix), and lists each
+check that waits with the licence it needs; that part also names the licences the profile lists that no subscription
+carries. Not collected names the files left from an earlier attempt and the steps the run stopped in, beside the reads
+that failed or were not attempted. A failing check whose answer stands whatever the rows TenantKeep could not judge
+are has a "Rows not judged" line under it, whole, and its affected count says it leaves those rows out: the rows not
+judged may be affected too. The JSON block's `schemaVersion` is 2 since it added the ids under each cause
+(`noAnswerCauses`) and the findings with rows not judged (`notJudged`); nothing in version 1 changed.
+
+What is cut: a finding's text at 400 characters, a reason under No answer yet at 1,000, and other values at 500;
+findings.json holds them whole. The Rows not judged line is not cut. Long lists are counts with the file that holds
+them, so a large tenant's brief stays a file an AI can read. Where it would pass 400 KB, the fix steps of the lowest
+severities are left to findings.json and the brief says so; one that is still larger says that too. It is written for every report (`-Format` without `Brief` leaves it out); the module sends it
 nowhere. It is not in the diagnostics zip. Give an AI service outside the organisation share/ai-brief.md, not this one. The product
 names in it are the customer's own words from the profile, as in report.md, and so is a profile answer typed in place
 of one the profile offers (a platform or a framework edited into profile.json as free text); both stay in the copy to

@@ -102,6 +102,7 @@ function Get-PostureExperienceFact {
             $settingAlternatives = @{
                 reason    = $said.reason
                 notJudged = $said.notJudged
+                cause     = $said.cause
                 results   = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case })
                 sources   = @($sources)
                 describe  = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources }

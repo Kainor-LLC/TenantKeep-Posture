@@ -59,6 +59,8 @@ function Get-PostureEndpointFact {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $rows = { param($o) @($o | Where-Object { $_ }) }
     $facts = [ordered]@{}; $affected = [ordered]@{}; $notEvaluated = @{}
+    # The cause of a no answer the person can settle, by check (Invoke-PostureCheckEvaluation): asrSettings, unknownReach, mtdConnector.
+    $causes = @{}
     # A check with nothing to judge in this tenant (EP-047 with no Windows device that can do it): none of something is not a pass.
     $notApplicable = @{}
     # A plain reason beside an answer (EP-001: the baseline another product does the work of).
@@ -711,13 +713,14 @@ function Get-PostureEndpointFact {
         # the check no answer: a fail on another rule stands, and a pass is none. When nothing else fails, the reason
         # names the rules and their policies, since a check with no answer lists no rows. A check named here has no
         # answer whatever its facts, so it is named only when the facts would otherwise pass.
-        $asrWhy = [System.Collections.Generic.List[string]]::new()
+        $asrWhy = [System.Collections.Generic.List[string]]::new(); $asrCause = $null
         if ($asrUncertain.get_Count() -gt 0 -and $facts.asrRulesNotConfigured -eq 0) {
             $facts.asrRulesNotConfigured = $null
             if (-not $asr.firm -and $null -ne $t.maxAsrRulesAudit) {
                 $which = @($asrRules | Where-Object { $asrUncertain.Contains($_) } | ForEach-Object { "$_ is $($asrUncertain[$_])." }) -join ' '
                 $unreadNamed = @($asrRules | Where-Object { $asrUncertain.Contains($_) -and $asr.unreadRules.ContainsKey($_) })
                 $conflicts = @($asrRules | Where-Object { $asrUncertain.Contains($_) -and -not $asr.unreadRules.ContainsKey($_) })
+                $asrCause = 'asrSettings'
                 if ($unreadNamed.Count -eq 0) { $asrWhy.Add("$which Which devices the policies share is not in the policy data: where they are apart, each device holds a state this check accepts. Make the policies agree, or check in Intune that no device is in the groups of both.") }
                 else {
                     # A value not read may be one this check does not accept, so nothing is said of what a device holds.
@@ -730,11 +733,11 @@ function Get-PostureEndpointFact {
         }
         # With no answer for a reason no rule's count shows (whom a profile reaches, or the profiles not read), the
         # counts the chart would draw from are not known either.
-        if ($asrOpenReason) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($asrOpenReason) }
+        if ($asrOpenReason) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($asrOpenReason); if (-not $asrCause) { $asrCause = 'unknownReach' } }
         # The legacy profiles not read: a profile can add a state to a rule, never take one away, so a fail on a rule
         # off, warn on a Standard Protection rule or audit beyond the threshold stands; any other answer is none.
         if ($legacyUnread -and -not $asr.firm) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($legacyUnread) }
-        if ($asrWhy.Count -gt 0) { $notEvaluated['EP-008'] = $asrWhy -join ' ' }
+        if ($asrWhy.Count -gt 0) { $notEvaluated['EP-008'] = $asrWhy -join ' '; if ($asrCause) { $causes['EP-008'] = $asrCause } }
         $affected.asrRulesNotBlocking = $asr.affected
         $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
         $facts.asrExclusions = $exclusions.Count
@@ -1185,6 +1188,9 @@ function Get-PostureEndpointFact {
         }
         # Said only where the policy holds the bar, so a fail stands and a policy with no answer keeps its own reason.
         if ($null -eq $facts[$fact] -and $facts.Contains($threatFact) -and $facts[$threatFact] -eq $true -and -not $notEvaluated.ContainsKey($id)) {
+            # A connector that does not say whether it is on, used or reporting is for the person to look at; a file
+            # not collected is for a new collection.
+            if ($null -ne $mtd) { $causes[$id] = 'mtdConnector' }
             $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json leaves open whether a mobile threat defense connector feeds app protection on $($pair[1]): $($unsaid -join '; ').$(if ($collectAgain) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })" })
         }
     }
@@ -1637,6 +1643,7 @@ function Get-PostureEndpointFact {
         $alternatives = @{
             reason    = $said.reason
             notJudged = $said.notJudged
+            cause     = $said.cause
             results   = $bothWays
             # Only the checks that read the settings catalog: the others keep their answers and their exceptions.
             checks    = $catalogIds
@@ -1645,10 +1652,10 @@ function Get-PostureEndpointFact {
         $said = $said.said
         if ($creditedPolicies -eq 0 -or ($null -ne $settings -and $creditedRows -eq 0)) {
             foreach ($id in $catalogIds) {
-                $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+                $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."; cause = 'unknownReach' }
             }
         }
     }
 
-    return @{ alternatives = $alternatives; partial = $partial; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; reasons = $reasons; evidence = @('09-intune-config-profiles-settings-catalog.json', '09-intune-policy-settings.json') }
+    return @{ alternatives = $alternatives; partial = $partial; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; causes = $causes; notApplicable = $notApplicable; reasons = $reasons; evidence = @('09-intune-config-profiles-settings-catalog.json', '09-intune-policy-settings.json') }
 }

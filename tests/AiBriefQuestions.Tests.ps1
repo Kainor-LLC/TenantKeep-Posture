@@ -172,6 +172,66 @@ Describe 'The questions, from what the run does not know' {
         @(& $script:Questions $brief.Text | Where-Object { $_ -match 'Is Microsoft Entra ID P1 held, .*the profile lists it\. \d+ checks wait' }).Count | Should -Be 1
     }
 
+    It 'says once that the licences are not known, with the fix, and puts the checks that wait on them under that one cause' {
+        $run = & $script:Copy
+        Remove-Item -LiteralPath (Join-Path $run.Evidence '01-subscribed-skus.json')
+        & $script:EditProfile $run.Client { param($p) $p['licenses'] = @() }
+        $brief = & $script:Report -Evidence $run.Evidence -Client $run.Client
+        $say = InModuleScope TenantKeep.Posture -Parameters @{ T = $brief.Model.runHealth.licencesUnknown.say } { param($T) ConvertTo-PostureMarkdownText $T -As Cell }
+        $waiting = @($brief.Model.results | Where-Object { $_.status -eq 'notEvaluated' -and $_.cause -eq 'licencesUnknown' })
+        $waiting.Count | Should -BeGreaterThan 1
+        @($waiting | ForEach-Object { $_.reason } | Select-Object -Unique).Count | Should -BeGreaterThan 1 -Because 'each names the licence it needs'
+        [regex]::Matches($brief.Text, [regex]::Escape($say)).Count | Should -Be 1
+        (& $script:Section $brief.Text 3) | Should -Match ('Cannot say which checks apply: ' + [regex]::Escape($say))
+        $brief.Text | Should -Not -Match 'Licences not known: this check needs'
+        (& $script:Section $brief.Text 1) | Should -Match '(?m)^- The licences are not known \(Q\d+\): no check that needs a licence has an answer'
+        @(& $script:Questions $brief.Text | Where-Object { $_ -match "Which licences does the organisation hold\? Why: $($waiting.Count) checks that need a licence have no answer until the licences are known" }).Count | Should -Be 1 -Because 'they have no answer, and are not ruled out'
+        $five = & $script:Section $brief.Text 5
+        [regex]::Matches($five, '(?m)^- \*\*The licences are not known\.\*\* ').Count | Should -Be 1
+        $group = [regex]::Match($five, '(?ms)^- \*\*The licences are not known\.\*\* [^\n]*\n((?:  - [^\n]*\n)+)').Groups[1].Value
+        foreach ($x in $waiting) { $group | Should -Match "(?m)^  - $($x.id) [^\n]*: needs " -Because $x.id }
+        @((& $script:Json $brief.Text).noAnswerCauses.licencesUnknown | Sort-Object) | Should -Be @($waiting.id | Sort-Object)
+    }
+
+    It 'asks whom the policies reach when that is why checks have no answer, and groups them under one cause with each check''s own detail' {
+        $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' } | Select-Object -First 2)
+        $two.Count | Should -Be 2
+        $why = @{
+            ([string]$two[0].id) = '1 settings catalog policy in 09-intune-config-profiles-settings-catalog.json does not say whom it reaches, in the count of assignments or the kinds of targets (Policy zq-north), and the answer turns on whether it reaches anybody.'
+            ([string]$two[1].id) = '1 settings catalog policy in 09-intune-config-profiles-settings-catalog.json does not say whom it reaches, in the count of assignments or the kinds of targets (Policy zq-south), and the answer turns on whether it reaches anybody.'
+        }
+        $m.results = @(foreach ($x in $m.results) { if ($why.ContainsKey([string]$x.id)) { $c = [ordered]@{}; foreach ($k in $x.get_Keys()) { $c[$k] = $x[$k] }; $c.reason = $why[[string]$x.id]; $c.cause = 'unknownReach'; $c } else { $x } })
+        $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+        $q = @(& $script:Questions $text | Where-Object { $_ -match 'Whom do the Intune policies named in section 5 under "Whom an Intune policy reaches is not known" reach' })
+        $q.Count | Should -Be 1
+        foreach ($x in $two) { $q[0] | Should -Match "$($x.id)\b" }
+        $q[0] | Should -Match 'only Configuration Manager collections'
+        (& $script:Section $text 1) | Should -Match '(?m)^- Whom an Intune policy reaches is not known \(Q\d+\): .*Configuration Manager collections'
+        $five = & $script:Section $text 5
+        [regex]::Matches($five, '(?m)^- \*\*Whom an Intune policy reaches is not known\.\*\* ').Count | Should -Be 1
+        $group = [regex]::Match($five, '(?ms)^- \*\*Whom an Intune policy reaches is not known\.\*\* [^\n]*\n((?:  - [^\n]*\n)+)').Groups[1].Value
+        $group | Should -Match "(?m)^  - $($two[0].id) [^\n]*Policy zq-north"
+        $group | Should -Match "(?m)^  - $($two[1].id) [^\n]*Policy zq-south"
+        @((& $script:Json $text).noAnswerCauses.unknownReach | Sort-Object) | Should -Be @($two.id | Sort-Object)
+        # The demo has none of these causes, and asks nothing of them.
+        @(& $script:Questions $script:Demo.Text | Where-Object { $_ -match 'Whom do the Intune policies|attack surface reduction rules named|mobile threat defense connector' }) | Should -BeNullOrEmpty
+    }
+
+    It 'asks about attack surface reduction rules the policies set differently and a mobile threat defense connector that is not known to report' {
+        $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
+        $two = @($m.results | Where-Object { $_.status -eq 'notEvaluated' } | Select-Object -First 2)
+        $cause = @{ ([string]$two[0].id) = 'asrSettings'; ([string]$two[1].id) = 'mtdConnector' }
+        $m.results = @(foreach ($x in $m.results) { if ($cause.ContainsKey([string]$x.id)) { $c = [ordered]@{}; foreach ($k in $x.get_Keys()) { $c[$k] = $x[$k] }; $c.cause = $cause[[string]$x.id]; $c } else { $x } })
+        $text = InModuleScope TenantKeep.Posture -Parameters @{ M = $m } { param($M) ConvertTo-PostureAiBrief -Report $M }
+        $q = @(& $script:Questions $text)
+        @($q | Where-Object { $_ -match "attack surface reduction rules named in section 5 .*$($two[0].id)\b" }).Count | Should -Be 1
+        @($q | Where-Object { $_ -match "Is the mobile threat defense connector on, .*last report.*$($two[1].id)\b" }).Count | Should -Be 1
+        $one = & $script:Section $text 1
+        $one | Should -Match 'Intune applies none of them, so plan to make the policies agree'
+        $one | Should -Match 'gone quiet or never reported'
+    }
+
     It 'names no subscription it does not know in the shared copy' {
         $run = & $script:Copy
         $f = Join-Path $run.Evidence '01-subscribed-skus.json'

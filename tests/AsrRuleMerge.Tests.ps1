@@ -102,6 +102,7 @@ Describe 'A rule two assigned policies set differently (EP-008)' {
         $r = & $script:Pair 'audit' -Thresholds @{ maxAsrRulesAudit = 1 }
         $r.status | Should -Be 'notEvaluated' -Because "audit alone would pass with one rule allowed, and with a device in both the rule is not applied ($($r.reason))"
         $r.reason | Should -Match ([regex]::Escape("$($script:Rule) is set differently by the assigned policies (block in ASR baseline; audit in ASR pilot)"))
+        $r.cause | Should -Be 'asrSettings' -Because 'the AI brief asks the person which state each policy sets'
     }
 
     It 'fails on block in one policy and off in another' {
@@ -297,6 +298,7 @@ Describe 'A legacy Endpoint protection profile (EP-008)' {
         $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Legacy @(, (& $script:Legacy 'ep-1' 'Exploit Guard' @{ defenderScriptObfuscatedMacroCodeType = 'disable' } 'unknown'))
         $r.status | Should -Be 'notEvaluated' -Because "it passes if the profile reaches nobody and fails if it reaches somebody ($($r.reason))"
         $r.reason | Should -Match 'Exploit Guard'
+        $r.cause | Should -Be 'unknownReach' -Because 'the AI brief asks the person whom the profile reaches'
     }
 
     It 'has no answer when such a profile blocks the one rule nothing else sets' {

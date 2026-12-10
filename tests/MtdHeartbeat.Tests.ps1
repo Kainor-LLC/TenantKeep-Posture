@@ -69,6 +69,8 @@ Describe 'A connector row that does not say when it was heard from' {
             $by[$id].reason | Should -Match '09-intune-mde-connector' -Because $id
             $by[$id].reason | Should -Match 'lastHeartbeatDateTime' -Because "$id names what is missing ($($by[$id].reason))"
             $by[$id].reason | Should -Not -Match 'Collect Intune again' -Because "collecting again reads the same connector ($($by[$id].reason))"
+            # The cause the AI brief asks the person about, as a field of its own.
+            $by[$id].cause | Should -Be 'mtdConnector' -Because $id
         }
     }
 

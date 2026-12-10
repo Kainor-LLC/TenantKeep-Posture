@@ -9,7 +9,8 @@ function Get-PostureUnknownReachText {
         @{ name; kind; count }: kind 'policy' is count policies of 09-intune-config-profiles-settings-catalog (one when
         count is not given) that do not say whom they reach (Get-PostureIntuneReach), by name; kind 'rows' is count rows
         of 09-intune-policy-settings that name no policy in that list. Returns @{ said; reason; notJudged }: what is not
-        known, in a clause, and the two sentences, naming the first five sources of policies and how many more.
+        known, in a clause, and the two sentences, naming the first five sources of policies and how many more, with
+        cause = 'unknownReach', which the engine copies to a result with no answer for the AI brief.
         The engine calls it, through alternatives.describe, with the sources that bear on one check.
     #>
     [CmdletBinding()]
@@ -35,5 +36,6 @@ function Get-PostureUnknownReachText {
         said      = $said
         reason    = "$said, and the answer turns on whether $reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check the policy's assignments in Intune."
         notJudged = "Not judged: $said. The check fails whether or not $reach anybody."
+        cause     = 'unknownReach'
     }
 }

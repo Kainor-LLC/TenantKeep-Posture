@@ -65,7 +65,7 @@ Describe 'The AI brief of the demo' {
 
     It 'has every other answer once: no answer, accepted, in place, and a pass with a reason under its own heading' {
         $five = & $script:Section $script:Demo.Text 5
-        foreach ($r in @($script:Demo.Model.results | Where-Object { $_.status -in 'notEvaluated', 'acceptedRisk', 'pass', 'coveredBy' })) { [regex]::Matches($five, "(?m)(^- |Checks: |; )$($r.id) ").Count | Should -Be 1 -Because "$($r.id) is $($r.status)" }
+        foreach ($r in @($script:Demo.Model.results | Where-Object { $_.status -in 'notEvaluated', 'acceptedRisk', 'pass', 'coveredBy' })) { [regex]::Matches($five, "(?m)(^- |^  - |Checks: |; )$($r.id) ").Count | Should -Be 1 -Because "$($r.id) is $($r.status)" }
         $five | Should -Match '(?s)### Passes to read before relying on them.*- EM-044 '
         $five | Should -Match '(?s)### Accepted risks.*- EM-015 '
     }
@@ -162,6 +162,51 @@ Describe 'The AI brief of the demo' {
         $n = [regex]::Matches($share, '\(affected/[A-Z]+-\d+\.csv[^)]*, not shared\)').Count
         $n | Should -Be @($script:Demo.Findings.findings | Where-Object { $_.affectedCount -gt 0 }).Count
         $script:Demo.Text | Should -Not -Match '\.csv[^)\n]*, not shared\)'
+    }
+}
+
+Describe 'What a planner needs from the brief' {
+    BeforeAll {
+        $script:Shallow = { param($D) $o = [ordered]@{}; foreach ($k in $D.get_Keys()) { $o[$k] = $D[$k] }; $o }
+        $script:Md = { param([string] $T) InModuleScope TenantKeep.Posture -Parameters @{ T = $T } { param($T) ConvertTo-PostureMarkdownText $T -As Cell } }
+        $script:Brief = { param($M) InModuleScope TenantKeep.Posture -Parameters @{ M = $M } { param($M) ConvertTo-PostureAiBrief -Report $M } }
+    }
+
+    It 'keeps a failing check''s Not judged sentence whole on a line of its own, and says the affected count leaves those rows out' {
+        $m = & $script:Shallow $script:Demo.Model
+        $left = 'Not judged: 2 settings catalog policies in 09-intune-config-profiles-settings-catalog.json do not say whom they reach, in the count of assignments or the kinds of targets (Policy zq-one, Policy zq-two). The check fails whether or not they reach anybody.'
+        # Longer than the 400 characters a finding is cut at, with the sentence at its end, where the engine puts it.
+        $long = (('The plain reason goes on. ' * 20).Trim()) + ' ' + $left
+        $doc = & $script:Shallow $m.findings
+        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 })[0]
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = $long; $c } else { $_ } })
+        $m.findings = $doc
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = $long; $c.notJudged = $left; $c } else { $_ } })
+        $text = & $script:Brief $m
+        $block = [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value
+        $whole = & $script:Md $left
+        $block | Should -Match ('(?m)^  - Rows not judged \(the fail stands on what was judged, and they may be affected too\): ' + [regex]::Escape($whole) + '$')
+        [regex]::Matches($text, [regex]::Escape($whole)).Count | Should -Be 1 -Because 'it is said once, whole, and not again in the cut finding'
+        $block | Should -Match "$($target.affectedCount) affected [^\n]*; rows not judged are not in this count"
+        (& $script:Section $text 1) | Should -Match 'A finding with a "Rows not judged" line'
+        (& $script:Json $text).notJudged | Should -Be @($target.id)
+        # The demo has no such finding, and says nothing of it.
+        $script:Demo.Text | Should -Not -Match 'Rows not judged'
+    }
+
+    It 'says in section 3 the licences the profile lists that no subscription carries, the files left from an earlier attempt and where the run stopped' {
+        $m = & $script:Shallow $script:Demo.Model
+        $rh = & $script:Shallow $m.runHealth
+        $rh.profileLicences = [ordered]@{ notCarried = @('WorkloadID'); carried = @('AADPremiumP1'); say = 'The profile lists WorkloadID, which no enabled subscription in 01-subscribed-skus.json carries. Update the licences in the profile.' }
+        $rh.stale = @([ordered]@{ file = '09-intune-managed-devices'; collector = 'Intune'; step = 'Managed devices' }, [ordered]@{ file = '07-groups'; collector = ''; step = '' })
+        $rh.stoppedIn = @([ordered]@{ collector = 'Exchange'; step = 'Mailboxes' })
+        $m.runHealth = $rh
+        $three = & $script:Section (& $script:Brief $m) 3
+        $three | Should -Match ([regex]::Escape((& $script:Md $rh.profileLicences.say)))
+        $three | Should -Match '(?m)^- Left from an earlier attempt, and not read: 09-intune-managed-devices \(Intune: Managed devices\), 07-groups\.$'
+        $three | Should -Match '(?m)^- The run stopped in: Exchange: Mailboxes\. What it was writing is not read\.$'
+        $three | Should -Not -Match 'Everything the run set out to read was read'
+        (& $script:Section $script:Demo.Text 3) | Should -Not -Match '(?m)^- Left from an earlier attempt|^- The run stopped in|^The profile and the subscriptions differ'
     }
 }
 

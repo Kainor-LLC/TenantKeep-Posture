@@ -157,6 +157,7 @@ Describe 'Settings catalog policies judged one by one (EP-030, EP-048)' {
         $by = & $script:Catalog @((& $script:Sc 'a'), (& $script:Sc 'b' $null)) @((& $script:ScSetting 'a' 'other'), (& $script:ScSetting 'b' '_1'))
         $by['EP-030'].status | Should -Be 'notEvaluated' -Because $by['EP-030'].reason
         $by['EP-030'].reason | Should -Match 'Policy b'
+        $by['EP-030'].cause | Should -Be 'unknownReach' -Because 'the AI brief groups the checks by it'
     }
 
     It 'has no answer when the policy that does not say would turn a pass into a fail' {
@@ -402,6 +403,7 @@ Describe 'Whom a settings catalog policy reaches, on DEV-010, DEV-011, UX-001 an
         $by = & $script:Judge4 $policies
         $by['DEV-010'].status | Should -Be 'fail' -Because "no attack surface reduction policy, whether or not the firewall policy reaches anybody ($($by['DEV-010'].reason))"
         $by['DEV-010'].reason | Should -Match 'Not judged'
+        $by['DEV-010'].notJudged | Should -Match '^Not judged: ' -Because 'the AI brief writes it whole, apart from the reason'
         $by = & $script:Judge4 $policies -Exceptions @(, (& $script:Accept4 'DEV-010' 'attackSurfaceReduction'))
         $by['DEV-010'].status | Should -Be 'fail' -Because "the firewall may be missing too, and is not accepted ($($by['DEV-010'].reason))"
         $by = & $script:Judge4 $policies -Exceptions @((& $script:Accept4 'DEV-010' 'attackSurfaceReduction'), (& $script:Accept4 'DEV-010' 'firewall'))

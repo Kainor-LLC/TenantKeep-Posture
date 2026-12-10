@@ -75,6 +75,12 @@ function Invoke-PostureCheckEvaluation {
         and returns @{ reason; notJudged } naming them alone. A source bears on a check when counting it changes a
         fact the check's pass expression reads, the list the check names as affected, or whether the check is ruled
         out. A check no source bears on is judged on the provider's own facts, with no notJudged sentence.
+
+        A fail that stands keeps the notJudged sentence in its reason and in notJudged, a field of its own. A no answer
+        can carry a cause the person can settle, so that the AI brief groups the checks by it without reading their
+        reasons: a provider names it in causes[<check id>] beside notEvaluated, as cause in alternatives, or as cause
+        in a partial declaration, and the engine copies it to the result's cause. The engine sets licencesUnknown
+        itself. Without one, cause is $null.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -249,6 +255,12 @@ function Invoke-PostureCheckEvaluation {
             coveredBy = $null; custom = [bool]$c['custom']; checkedUtc = $AsOf.ToString('o')
             # Set on a pass or a fail that was judged on part of the data: the sentence that says how much.
             judgedOnPart = $null
+            # Set on a fail that stands whatever the rows the provider does not know are: the sentence that names them,
+            # which the reason carries too. The AI brief writes it whole, apart from the reason it cuts.
+            notJudged = $null
+            # Set on a no answer whose cause the provider or the engine names, so that the AI brief groups the checks
+            # by it without reading the reason: licencesUnknown, unknownReach, asrSettings, mtdConnector.
+            cause = $null
         }
 
         # Applicability against the profile: a key the profile knows with no overlap means not applicable.
@@ -292,6 +304,7 @@ function Invoke-PostureCheckEvaluation {
             # A snapshot on its own is taken again, not resumed: Export-PostureCaSnapshot reads the subscription list too.
             $again = $(if (-not $licencesUnknown.retry) { '' } elseif ($snapshotAlone) { ', or take the snapshot again (Export-PostureCaSnapshot), which reads the subscription list too' } else { ", or collect again: $resumeAll" })
             $result.reason = "Licences not known: this check needs $($needs -join ' or '), and $skuSays, and $($licencesUnknown.profile). Name the tenant's licences in the profile (New-PostureProfile -Licenses)$again."
+            $result.cause = 'licencesUnknown'
             $result; continue
         }
 
@@ -318,7 +331,9 @@ function Invoke-PostureCheckEvaluation {
         }
         # A provider may rule a specific check out with a reason (for example: no naming pattern configured).
         if ($df.Contains('notEvaluated') -and $df['notEvaluated'] -and $df['notEvaluated'].Contains($id)) {
-            $result.status = 'notEvaluated'; $result.reason = [string]$df['notEvaluated'][$id]; $result; continue
+            $result.status = 'notEvaluated'; $result.reason = [string]$df['notEvaluated'][$id]
+            if ($df.Contains('causes') -and $df['causes'] -and $df['causes'].Contains($id)) { $result.cause = [string]$df['causes'][$id] }
+            $result; continue
         }
         # The evidence contract: a file the check needs is not there.
         $gap = & $evidenceGap $c
@@ -342,7 +357,7 @@ function Invoke-PostureCheckEvaluation {
             # nothing: it stands only when every alternative finds nothing to judge as well.
             if ($alt) {
                 $alsoNone = @(@($alt['results']) | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and $_.Contains('notApplicable') -and $_['notApplicable'] -and $_['notApplicable'].Contains($id)) })
-                if ($alsoNone.Count -gt 0) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result; continue }
+                if ($alsoNone.Count -gt 0) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result.cause = $(if ($alt.Contains('cause')) { [string]$alt['cause'] }); $result; continue }
             }
             $result.status = 'notApplicable'; $result.reason = [string]$df['notApplicable'][$id]; $result; continue
         }
@@ -381,7 +396,7 @@ function Invoke-PostureCheckEvaluation {
                 }
                 if ($null -eq $answer -or $answer -ne [bool]$passed) { $settled = $false; break }
             }
-            if (-not $settled) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result; continue }
+            if (-not $settled) { $result.status = 'notEvaluated'; $result.reason = [string]$alt['reason']; $result.cause = $(if ($alt.Contains('cause')) { [string]$alt['cause'] }); $result; continue }
         }
         # A fail that stands whatever the odd row is: the row was still not judged, so the reason says so, and an
         # exception for the rows that were judged does not accept it (the row left out could be affected too).
@@ -410,12 +425,13 @@ function Invoke-PostureCheckEvaluation {
         $part = $(if ($df.Contains('notes') -and $df['notes'] -and $df['notes'].Contains($id)) { [string]$df['notes'][$id] } else { '' })
         $result.reason = & $joined $plain, $part, $notJudged
         $result.judgedOnPart = & $joined $part
+        $result.notJudged = $notJudged
         # Judged on part of the data, as the provider declares for this check (partial[<id>] with a note and a
         # noAnswer sentence). What was read and failed is a finding, and says how much was read. What was read and
         # passed is no answer: the part that was not read could hold the gap.
         if ($df.Contains('partial') -and $df['partial'] -and $df['partial'].Contains($id)) {
             $partDeclared = $df['partial'][$id]
-            if ($passed) { $result.status = 'notEvaluated'; $result.reason = [string]$partDeclared['noAnswer']; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null }
+            if ($passed) { $result.status = 'notEvaluated'; $result.reason = [string]$partDeclared['noAnswer']; $result.affected = @(); $unlisted = 0; $result.judgedOnPart = $null; $result.cause = $(if ($partDeclared.Contains('cause')) { [string]$partDeclared['cause'] }) }
             else { if (-not $part) { $part = [string]$partDeclared['note'] }; $result.reason = & $joined $plain, $part, $notJudged; $result.judgedOnPart = & $joined $part }
         }
         # Judged on a file read in part, by a check whose findings stand on part of the data: the same rule.
