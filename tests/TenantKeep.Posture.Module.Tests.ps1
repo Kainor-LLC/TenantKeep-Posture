@@ -105,6 +105,19 @@ Describe 'Source file <Name>' -ForEach $script:SourceFiles {
         }
         $clashes | Should -BeNullOrEmpty
     }
+
+    It 'calls a program whose name Windows PowerShell takes for an alias by its path, never by the bare name' {
+        # On Windows these names are aliases of cmdlets (ps is Get-Process, sort is Sort-Object); on macOS and Linux
+        # most of them run the native program. A bare call means two different commands, and the analyzer flags it
+        # only where it runs on Windows: `& ps -o stat= -p $zombie` in RunLock.Tests.ps1 passed the local gate and
+        # failed CI's Windows analyzer on 2026-12-10. Call the program by its path (/bin/ps) or the cmdlet by its name.
+        $ambiguous = 'ps', 'ls', 'cat', 'cp', 'mv', 'rm', 'rmdir', 'sort', 'diff', 'tee', 'sleep', 'kill', 'curl', 'wget', 'man', 'mount', 'echo', 'clear', 'write', 'compare', 'cpp', 'lp', 'start'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $bare = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            Where-Object { $ambiguous -contains $_.GetCommandName() } |
+            ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }
+        $bare | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'Public cmdlet <Name>' -ForEach $script:PublicNames -AllowNullOrEmptyForEach {

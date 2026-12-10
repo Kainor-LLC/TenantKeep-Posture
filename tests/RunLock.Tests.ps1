@@ -383,8 +383,9 @@ namespace TenantKeepTests {
         $zombie = [int](ConvertTo-PlainText $parent.StandardOutput.ReadLine())
         $taken = [datetime]::UtcNow.ToString('o')
         $deadline = [datetime]::UtcNow.AddSeconds(30)
-        while (-not ("$(& ps -o stat= -p $zombie)".Trim() -like 'Z*') -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
-        "$(& ps -o stat= -p $zombie)".Trim() | Should -BeLike 'Z*' -Because 'the test needs a real zombie'
+        # The program by its path: a bare ps is the Get-Process alias on Windows, which the analyzer there refuses.
+        while (-not ("$(& /bin/ps -o stat= -p $zombie)".Trim() -like 'Z*') -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 50 }
+        "$(& /bin/ps -o stat= -p $zombie)".Trim() | Should -BeLike 'Z*' -Because 'the test needs a real zombie'
         Get-Process -Id $zombie -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because 'the system still lists a zombie'
         $null = & $script:WriteLock $run @{ pid = $zombie; machine = [Environment]::MachineName; startedUtc = $taken; heartbeatUtc = [datetime]::UtcNow.ToString('o') }
         try { $null = Invoke-PostureCollection -OutputFolder (Join-Path $run 'evidence') -Collector Entra -SkipCaSnapshot -WarningVariable w -WarningAction SilentlyContinue }
