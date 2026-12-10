@@ -48,6 +48,9 @@ function Get-PostureCompletion {
     }
     $entryFor = { param([string] $Name) foreach ($e in $entries) { if (& $provides $e $Name) { return $e } } }
 
+    # The files read in part (their step wrote them and then failed): the engine takes a group of evidenceAnyOf as
+    # answered only by a member that is there whole, so one of these stands in for no other member.
+    $inPart = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name } | Where-Object { $present.Contains($_) }), [System.StringComparer]::OrdinalIgnoreCase)
     # The checks that wait for each piece: not evaluated, not for a licence, and naming a file that is not there.
     $byId = @{}; foreach ($c in @($Catalog.checks)) { $byId[[string]$c['id']] = $c }
     $waiting = @{}
@@ -56,12 +59,13 @@ function Get-PostureCompletion {
         $check = $byId[[string]$r.id]
         if (-not $check) { continue }
         $optional = @($(if ($check.Contains('evidenceOptional')) { $check['evidenceOptional'] }) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })
-        # A file in a group of evidenceAnyOf of which another member is here: one member is enough for the engine, so
-        # the check is not counted against this one only when its reason names one of the check's own files and not
-        # this one (ID-088 says it lacks the Entra summary, which Azure would not bring). A reason that names none of
-        # them (CL-002 with Graph's SharePoint settings alone: "It needs the SharePoint admin read") still counts, as
-        # it did before. The groups go in a list, filled by a foreach statement, as in the engine: a pipeline or a
-        # subexpression would unroll a single group into its file names.
+        # A file in a group of evidenceAnyOf of which another member is here whole: one member is enough for the
+        # engine, so the check is not counted against this one only when its reason names one of the check's own files
+        # and not this one (ID-088 says it lacks the Entra summary, which Azure would not bring). A reason that names
+        # none of them (CL-002 with Graph's SharePoint settings alone: "It needs the SharePoint admin read") still
+        # counts, as it did before. A member that is here but read in part stands in for nothing: the check waits for
+        # it to be read again or for this one, whatever its reason names. The groups go in a list, filled by a foreach
+        # statement, as in the engine: a pipeline or a subexpression would unroll a single group into its file names.
         $groups = [System.Collections.Generic.List[object]]::new()
         if ($check.Contains('evidenceAnyOf') -and $null -ne $check['evidenceAnyOf']) { foreach ($g in [object[]]$check['evidenceAnyOf']) { $groups.Add(@(@($g) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })) } }
         $mentioned = @(@($check['evidence']) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' } | Where-Object { $_ -and [string]$r.reason -match "(?<![\w-])$([regex]::Escape($_))\.(json|csv)\b" })
@@ -69,7 +73,7 @@ function Get-PostureCompletion {
             $name = ([string]$file) -replace '\.(json|csv)$', ''
             if (-not $name -or $name -in $optional -or $present.Contains($name)) { continue }
             $covered = $false
-            foreach ($g in $groups) { if ($name -in $g -and @($g | Where-Object { $_ -ne $name -and $present.Contains($_) }).Count -gt 0) { $covered = $true } }
+            foreach ($g in $groups) { if ($name -in $g -and @($g | Where-Object { $_ -ne $name -and $present.Contains($_) -and -not $inPart.Contains($_) }).Count -gt 0) { $covered = $true } }
             if ($covered -and $mentioned.Count -gt 0 -and $name -notin $mentioned) { continue }
             $entry = & $entryFor $name
             if (-not $entry) { continue }
@@ -104,12 +108,12 @@ function Get-PostureCompletion {
             # az-11-m365-backup.json beside a plan that skipped Azure): the note says both, that the plan skipped it and
             # which of its files are in the evidence, as ai-brief.md does. Only files that are whole or read in part
             # are named: one left from an earlier attempt is not in $present. The Azure subscription list read whole
-            # is said as read, since the Azure checks stand on it.
-            $partialNames = @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })
+            # is said as read, since the Azure checks stand on it. $inPart, read once above, holds the files read in
+            # part that are here, which are the only ones $held can name.
             $held = @(& $filesOf $e | Sort-Object -Culture '')
-            $wereRead = $(if ($collector -eq 'Azure' -and 'az-01-subscriptions' -in $held -and 'az-01-subscriptions' -notin $partialNames) { 'az-01-subscriptions.json is in the evidence and was read' })
+            $wereRead = $(if ($collector -eq 'Azure' -and 'az-01-subscriptions' -in $held -and -not $inPart.Contains('az-01-subscriptions')) { 'az-01-subscriptions.json is in the evidence and was read' })
             $others = @($held | Where-Object { -not ($wereRead -and $_ -eq 'az-01-subscriptions') })
-            $named = @($others | Select-Object -First 5 | ForEach-Object { "$_.$(if (Test-Path -LiteralPath (Join-Path $layout.evidence "$_.json")) { 'json' } else { 'csv' })$(if ($_ -in $partialNames) { ' (read in part)' })" })
+            $named = @($others | Select-Object -First 5 | ForEach-Object { "$_.$(if (Test-Path -LiteralPath (Join-Path $layout.evidence "$_.json")) { 'json' } else { 'csv' })$(if ($inPart.Contains($_)) { ' (read in part)' })" })
             $list = $(if ($others.Count -gt 5) { "$($named -join ', ') and $($others.Count - 5) more" } elseif ($named.Count -gt 1) { "$($named[0..($named.Count - 2)] -join ', ') and $($named[-1])" } elseif ($named.Count -eq 1) { $named[0] })
             $alsoHeld = $(if ($others.Count -eq 1) { "$list is in the evidence" } elseif ($others.Count -gt 1) { "$list are in the evidence" })
             $yet = $(if ($wereRead -and $alsoHeld) { "$wereRead, and $alsoHeld" } elseif ($wereRead) { $wereRead } else { $alsoHeld })

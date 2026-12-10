@@ -95,12 +95,21 @@ function Format-PostureRunLockTime {
     return "$($utc.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC"
 }
 
+# Where Linux lists its processes (Test-PostureProcessZombie). A test points it at a folder of its own.
+$script:PostureProcRoot = '/proc'
+
 function Test-PostureProcessZombie {
     <#
     .SYNOPSIS
         Whether a process has ended and is only waiting for its parent to collect it (a zombie, on macOS and Linux).
         The system still lists it, so Get-Process finds it, but it runs nothing and writes nothing; macOS gives no
         start time for it. False on Windows, which has no zombies, and whenever the state cannot be read.
+    .DESCRIPTION
+        On Linux the state is read from /proc/<pid>/stat. Linux also shows Z there for a process whose main thread
+        has ended while its other threads run on (verify: not seen on a live Linux system from here), so Z counts
+        only when /proc/<pid>/task lists one thread, the main one; with more, or with no list to read, the process is
+        taken as running and its start time and heartbeat decide. Elsewhere ps gives the state. The caller's
+        $LASTEXITCODE, which running ps would set, is left as it was.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -109,17 +118,33 @@ function Test-PostureProcessZombie {
     if ($IsWindows) { return $false }
     # Linux: the state is the field after the command name in /proc/<pid>/stat, which ends at the last ')'
     # (the name may hold one). Z is a zombie, X a process being removed.
-    $stat = "/proc/$ProcessId/stat"
+    $stat = Join-Path $script:PostureProcRoot "$ProcessId" 'stat'
     if (Test-Path -LiteralPath $stat) {
         $text = $(try { [System.IO.File]::ReadAllText($stat) } catch { '' })
         $close = $text.LastIndexOf(')')
-        if ($close -ge 0) { return ($text.Substring($close + 1).TrimStart() -match '^[ZX]') }
+        if ($close -ge 0) {
+            $state = $text.Substring($close + 1).TrimStart()
+            if ($state -match '^X') { return $true }
+            if ($state -notmatch '^Z') { return $false }
+            # A Z with threads still listed is a main thread that ended in a process that runs on.
+            $threads = @(Get-ChildItem -LiteralPath (Join-Path $script:PostureProcRoot "$ProcessId" 'task') -Directory -ErrorAction SilentlyContinue)
+            return ($threads.Count -eq 1)
+        }
     }
-    # macOS (and a Linux without /proc): ps gives the state letters, a zombie's starting with Z.
+    # macOS (and a Linux without /proc): ps gives the state letters, a zombie's starting with Z. ps sets
+    # $LASTEXITCODE in the caller's session, which is put back as it was.
     $ps = Get-Command -Name ps -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $ps) { return $false }
-    $state = $(try { [string](& $ps.Source -o 'stat=' -p "$ProcessId" 2>$null | Select-Object -First 1) } catch { '' })
-    return ($state.Trim() -like 'Z*')
+    # The value, not the variable: the variable is the same object ps then writes to.
+    $had = $null -ne (Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)
+    $exit = $(if ($had) { (Get-Variable -Name LASTEXITCODE -Scope Global).Value })
+    try { $state = $(try { [string](& $ps.Source -o 'stat=' -p "$ProcessId" 2>$null | Select-Object -First 1) } catch { '' }) }
+    finally {
+        if ($had) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $exit }
+        else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+    # Nothing from ps (no such process) is no state.
+    return ("$state".Trim() -like 'Z*')
 }
 
 function Test-PostureRunLockProcess {

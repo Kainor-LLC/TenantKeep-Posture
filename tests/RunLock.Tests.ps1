@@ -484,3 +484,63 @@ namespace TenantKeepTests {
         $lock | Should -Not -Exist
     }
 }
+
+# M143 items 9 and 10: what Test-PostureProcessZombie reads, on a /proc of the test's own making, and what it leaves
+# behind in the caller's session.
+Describe 'Test-PostureProcessZombie' {
+    BeforeAll {
+        $script:FakeProc = Join-Path $script:Root 'proc'
+        # A process listed under the fake /proc: its stat line (a command name that holds a ')' too) and its threads.
+        $script:NewProc = {
+            param([int] $ProcessId, [string] $State, [int[]] $Thread)
+            $dir = Join-Path $script:FakeProc "$ProcessId"
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $dir 'stat') -Value "$ProcessId (pwsh (x)) $State 1 $ProcessId $ProcessId 0 -1"
+            if ($null -ne $Thread) {
+                New-Item -ItemType Directory -Path (Join-Path $dir 'task') -Force | Out-Null
+                foreach ($t in $Thread) { New-Item -ItemType Directory -Path (Join-Path $dir 'task' "$t") -Force | Out-Null }
+            }
+        }
+        $script:AskZombie = {
+            param([int] $ProcessId, [string] $ProcRoot)
+            InModuleScope TenantKeep.Posture -Parameters @{ P = $ProcessId; R = $ProcRoot } {
+                param($P, $R)
+                $was = $script:PostureProcRoot
+                $script:PostureProcRoot = $R
+                try { Test-PostureProcessZombie -ProcessId $P } finally { $script:PostureProcRoot = $was }
+            }
+        }
+    }
+
+    # Linux shows Z for a process whose main thread has ended while its other threads run on: it is still running,
+    # and its threads are still listed under /proc/<pid>/task. A zombie has nothing left there but its main thread.
+    It 'calls a process whose state is Z a zombie only when it has one thread left: <Case>' -Skip:$IsWindows -ForEach @(
+        @{ Case = 'the main thread alone'; State = 'Z'; Thread = @(4242); Zombie = $true }
+        @{ Case = 'the main thread ended, two more running'; State = 'Z'; Thread = @(4242, 4243, 4244); Zombie = $false }
+        @{ Case = 'no list of threads to read'; State = 'Z'; Thread = $null; Zombie = $false }
+        @{ Case = 'a process being removed'; State = 'X'; Thread = @(4242); Zombie = $true }
+        @{ Case = 'a running process'; State = 'S'; Thread = @(4242); Zombie = $false }
+    ) {
+        & $script:NewProc 4242 $State $Thread
+        & $script:AskZombie 4242 $script:FakeProc | Should -Be $Zombie
+    }
+
+    # ps is a program of its own: running it sets $LASTEXITCODE in the caller's session, which a script that runs
+    # the module and then reads its own last program's exit code would read wrong.
+    It 'leaves the caller''s $LASTEXITCODE as it was, set or not' -Skip:$IsWindows {
+        $before = Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        try {
+            Set-Variable -Name LASTEXITCODE -Scope Global -Value 42
+            # A process id nobody holds, so not under /proc either: ps answers with an exit code of 1.
+            InModuleScope TenantKeep.Posture { Test-PostureProcessZombie -ProcessId 999999 } | Should -BeFalse
+            (Get-Variable -Name LASTEXITCODE -Scope Global).Value | Should -Be 42
+            Remove-Variable -Name LASTEXITCODE -Scope Global
+            InModuleScope TenantKeep.Posture { Test-PostureProcessZombie -ProcessId 999999 } | Should -BeFalse
+            Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue | Should -BeNullOrEmpty
+        }
+        finally {
+            if ($before) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $before.Value } else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+        }
+    }
+}

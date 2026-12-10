@@ -7,24 +7,37 @@
 # never a web address's (//host): a path does not start at the // of https:// or of //cdn.example.test. Nor does
 # one start after a drive letter (C:\x), which belongs to the path. One under a folder above the run keeps that
 # folder's placeholder and loses the folders between, which can name the account too: in a stack trace whatever they
-# hold, and elsewhere where they hold no space.
+# hold. Elsewhere a path can hold a space between two words of a folder or of the file name (/opt/My Scripts/Run It.ps1),
+# where nothing else says where it ends: one space at a time, never after a full stop, comma, semicolon or exclamation
+# mark (the end of a sentence or a clause: /opt/a, then /opt/b c/x.ps1 is x.ps1 from the second path only), never
+# before a ~, never a folder that starts or ends with a space (/opt/a /opt/b c/x.ps1), nor across a line; and five
+# words to a part at most, so a sentence that runs on to a later slash is no folder ("/opt/qzv is where the script
+# lives and it is bad/Get-It.ps1" stays). Not a path whose first folder is an API's (/subscriptions/1/resourceGroups/
+# rg one/providers/x.ps1), as for any other file below.
+$script:PosturePathPart = '[^\s\\/''"<>:|*?]+(?:(?<![.,;!]) (?!~)[^\s\\/''"<>:|*?]+){0,4}'
 $script:PostureScriptAboveRunPattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, <a folder of this machine>[\\/])[^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
 $script:PostureScriptFramePattern = [regex]::new('(?m)(?<=\bat [^\r\n]*?, )(?:[A-Za-z]:)?[\\/][^\r\n]*?[\\/]([^\\/\r\n]+\.ps[md]?1)(?=: line \d+)', 'IgnoreCase, CultureInvariant')
-$script:PostureScriptAboveRunPathPattern = [regex]::new('(?<=<a folder of this machine>[\\/])(?:[^\s\\/''"<>:|*?]+[\\/]+)+(?=[^\s\\/''"<>:|*?]+\.ps[md]?1(?![\w-]|\.\w))', 'IgnoreCase, CultureInvariant')
-$script:PostureScriptPathPattern = [regex]::new('(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?:[^\s\\/''"<>:|*?]+[\\/]+)+([^\s\\/''"<>:|*?]+\.ps[md]?1)(?![\w-]|\.\w)', 'IgnoreCase, CultureInvariant')
+$script:PostureScriptAboveRunPathPattern = [regex]::new("(?<=<a folder of this machine>[\\/])(?:$script:PosturePathPart[\\/]+)+(?=$script:PosturePathPart\.ps[md]?1(?![\w-]|\.\w))", 'IgnoreCase, CultureInvariant')
+$script:PostureScriptPathPattern = [regex]::new("(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:$script:PosturePathPart[\\/]+)+($script:PosturePathPart\.ps[md]?1)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
 # The files a path that is no script can end in, which a message names: data, logs, settings, certificates, programs.
 # A closed list, so the last part of a Graph path (/v1.0/domains/example.com) is never taken for a file.
 $script:PostureFileExtension = 'ps[md]?1|json|jsonl|csv|txt|log|xml|html?|md|zip|lic|pem|cer|crt|pfx|key|dll|exe|so|dylib|config|ya?ml|bicep|ini|tmp|bak|part'
+# What a file's name can go on with after one of those, and is written with it: a copy or a log turned over
+# (x.json.old, x.json-old, app.log.5), or a sentence run on with no space (x.json.Next). Never a folder so named
+# (x.json.d/conf), which is no file and stays.
+$script:PostureFileTail = '(?:(?:[.-][\p{L}\p{N}]+)+(?![\\/]))?'
 # A path in quotes, spaces and all, whose file is one of those: by its file name, in its quotes. One under a folder
 # above the run keeps that placeholder and loses the folders between.
-$script:PostureQuotedAboveRunPattern = [regex]::new("(?<q>['""])<a folder of this machine>(?<s>[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension))\k<q>", 'IgnoreCase, CultureInvariant')
-$script:PostureQuotedPathPattern = [regex]::new("(?<q>['""])(?:file://(?:/(?=[A-Za-z]:))?)?(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension))\k<q>", 'IgnoreCase, CultureInvariant')
+$script:PostureQuotedAboveRunPattern = [regex]::new("(?<q>['""])<a folder of this machine>(?<s>[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension)(?:[.-][\p{L}\p{N}]+)*)\k<q>", 'IgnoreCase, CultureInvariant')
+$script:PostureQuotedPathPattern = [regex]::new("(?<q>['""])(?:file://(?:/(?=[A-Za-z]:))?)?(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^'""\r\n\\/]+[\\/]+)+(?<f>[^'""\r\n\\/]+\.(?:$script:PostureFileExtension)(?:[.-][\p{L}\p{N}]+)*)\k<q>", 'IgnoreCase, CultureInvariant')
 # Any other absolute path with no space in it whose file is one of those, as the script pattern finds one: by its file
 # name. Not a path whose first folder is an API's (v1.0, beta, subscriptions, providers), in quotes or not, nor one
 # straight after an HTTP verb in capitals (GET /deviceManagement/x.json; "could not delete /opt/x.json" is prose): a
 # Graph or Azure path is what support needs to read.
-# The file name is written alone, as the script rules write one, with no mark for the folders left out.
-$script:PostureFilePathPattern = [regex]::new("(?<!\b(?-i:GET|POST|PATCH|PUT|DELETE|HEAD) )(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+([^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension))(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
+# The file name is written alone, as the script rules write one, with no mark for the folders left out. One under a
+# folder above the run keeps that folder's placeholder and loses the folders between, as a script there does.
+$script:PostureFilePathPattern = [regex]::new("(?<!\b(?-i:GET|POST|PATCH|PUT|DELETE|HEAD) )(?:(?<![\w.~<>/\\\uE000-\uF8FF-])file://(?:/(?=[A-Za-z]:))?|(?<![\w.~<>/\\\uE000-\uF8FF-])(?<!\b[A-Za-z]:))(?:[A-Za-z]:)?(?:\\\\|\\/|/(?!/)|\\)(?!(?:v\d[\w.]*|beta|api|subscriptions|providers)[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+([^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension)$script:PostureFileTail)(?![\w-]|\.\w)", 'IgnoreCase, CultureInvariant')
+$script:PostureFileAboveRunPathPattern = [regex]::new("(?<=<a folder of this machine>[\\/])(?:[^\s\\/'""<>:|*?]+[\\/]+)+(?=[^\s\\/'""<>:|*?]+\.(?:$script:PostureFileExtension)$script:PostureFileTail(?![\w-]|\.\w))", 'IgnoreCase, CultureInvariant')
 # The placeholders this text and Hide-PostureLocalFolder write, each held as one character of its own while names are
 # taken out (ConvertTo-PostureSupportText): a name or a local name that is one of their words (name, machine, folder)
 # must not cut into one, in this text or in one taken through a second time. The longest first.
@@ -55,12 +68,21 @@ function ConvertTo-PostureSupportText {
 
         A script outside the module and outside the home folder is written by its file name: in a line of a stack
         trace (at Get-Thing, /opt/tools/Get-Thing.ps1: line 4), whatever its folder holds, spaces included; in quotes,
-        spaces included too; and elsewhere where its path has no space in it. A script under the run's folder is written
-        by that folder, one under a folder above it as <a folder of this machine> and its file name, one under the home
-        folder starts with ~, and the module's own with <module>. Any other file outside those folders is written the
-        same way when it ends in a known kind of file (.json, .csv, .log, .txt and the like): /opt/<account>-data/x.json
-        is x.json. A web address stays, and so does a path whose first folder is an API's (/v1.0, /beta,
+        spaces included too; and elsewhere with single spaces between words of a folder or of its name
+        (/opt/My Scripts/Run It.ps1), but not across a line, a full stop, comma, semicolon or exclamation mark followed
+        by a space, nor where a folder would start or end with a space: there a sentence's words could be taken for
+        folders. A script under the run's folder is written by that folder, one under a folder above it as
+        <a folder of this machine> and its file name, one under the home folder starts with ~, and the module's own
+        with <module>. Any other file outside those folders is written the same way when it ends in a known kind of
+        file (.json, .csv, .log, .txt and the like), with no space in its path unless it is in quotes:
+        /opt/<account>-data/x.json is x.json, and so is a name that goes on after its kind (x.json.old, app.log.5,
+        x.json.Next). A web address stays, and so does a path whose first folder is an API's (/v1.0, /beta,
         /subscriptions, /providers), which support needs to read; a folder with no file at the end stays too.
+
+        A SharePoint address is taken whole: in quotes to the closing quote, an apostrophe inside it included when a
+        letter, a further part of the path or a document's name follows it; an apostrophe followed by plain words
+        (Directors' Secret Plans') ends it, since that cannot be told from two quoted things ('a' and 'b'). Outside
+        quotes, to its end ($script:PostureSiteRest): a last name with spaces and no extension keeps its later words.
 
         The account and the machine this process runs as, and those -LocalName gives (Get-PostureLocalAccountName), are
         taken out where they are whole words, as {user}, {machine} and {domain}: a message can name them outside a
@@ -112,6 +134,7 @@ function ConvertTo-PostureSupportText {
     # A path in quotes, a space in it or not, and any other file outside the home folder, the run and the module: by its
     # file name too. Its folders can name the account (/opt/<account>-data/x.json), and support needs the file only.
     $t = $script:PostureQuotedAboveRunPattern.Replace($t, '${q}<a folder of this machine>${s}${f}${q}')
+    $t = $script:PostureFileAboveRunPathPattern.Replace($t, '')
     $t = $script:PostureQuotedPathPattern.Replace($t, '${q}${f}${q}')
     $t = $script:PostureFilePathPattern.Replace($t, '$1')
     foreach ($p in $script:PosturePlaceholder) { $t = $t.Replace($p, $put[$p]) }
@@ -121,11 +144,12 @@ function ConvertTo-PostureSupportText {
     $t = $t -replace '[A-Za-z0-9._%+''#-]{1,128}(?:@|%40)[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}', $put['{user}']
     # A SharePoint address in every cloud (sharepoint.com, -df, -mil.us, .us, .cn, .de). One that opens straight after
     # a quote runs to the closing quote, spaces and all: not to an apostrophe inside it (Bob's Files, Directors' Files,
-    # O'Brien), which a letter or a further part of the path follows, and leaving the backslash of a JSON string's \". Elsewhere it runs to its end: %20 and all, a part after a space
-    # that goes on with a slash (/Shared Documents/Plan), Shared Documents at its end, and a last file name of up to five
-    # words that ends in a document's extension (/Secret Plan.docx): words with no slash and no such extension after
-    # them are prose and stay.
-    $t = [regex]::Replace($t, '(?<q>[''"`])(?<p>(?:https?://)?)(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>(?![\p{L}\p{N}]| [^"\s<>\\/]+/))|(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>))', "`${q}`${p}$($put['{site}'])")
+    # O'Brien, Directors' Minutes.docx), which a letter, a further part of the path or a last file name of the kind the
+    # rule below takes follows, and leaving the backslash of a JSON string's \". An apostrophe followed by plain words
+    # (Directors' Secret Plans') cannot be told from two quoted things ('a' and 'b') and ends it, and so does one
+    # whose words after it reach a quote ('.../a' to 'b.docx'), or, before a .json name, a sentence's end or an HTTP
+    # status, as below. Elsewhere it runs to its end ($script:PostureSiteRest).
+    $t = [regex]::Replace($t, "(?<q>['""``])(?<p>(?:https?://)?)(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>(?![\p{L}\p{N}]| [^""\s<>\\/]+/| (?:$script:PostureSiteQuote[^""\s<>\\/]+ ){0,9}$script:PostureSiteQuote[^""\s<>\\/]+\.(?:$script:PostureSiteDocument)(?![\p{L}\p{N}])| (?:$script:PostureSiteQuote$script:PostureSiteProse[^""\s<>\\/]+(?<![.,;!]) ){0,9}$script:PostureSiteQuote[^""\s<>\\/]+\.json(?![\p{L}\p{N}])))|(?:[\\/][^\r\n]*?)?(?=(?:(?<!\\)\\)?\k<q>))", "`${q}`${p}$($put['{site}'])")
     $t = $t -replace "(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}\.sharepoint(?:-df|-mil)?\.(?:com|us|cn|de)(?:$script:PostureSiteRest)?", $put['{site}']
     $t = $t -replace '(?<![A-Za-z0-9-])[A-Za-z0-9-]{1,63}(?:\.mail)?\.onmicrosoft\.com', $put['{tenant}.onmicrosoft.com']
     # The sovereign clouds' names keep their cloud: contoso.onmicrosoft.us is {tenant}.onmicrosoft.us.
@@ -184,11 +208,30 @@ function ConvertTo-PostureSupportText {
     return $t
 }
 
+# The kinds of file a SharePoint address can end in after a space (/Secret Plan.docx), in the support text, other than
+# .json, which is taken apart below.
+$script:PostureSiteDocument = 'docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|aspx|png|jpe?g|mp4'
+# No word of a file name after a SharePoint address starts with a quote: from a quote on is another thing quoted
+# (Moved 'https://.../a' to 'b.docx').
+$script:PostureSiteQuote = '(?![''"`])'
+# What a message says before one of its own .json files: an HTTP status said as one (returned 403 for plan.json).
+$script:PostureSiteProse = '(?!(?i:returned|status|code|error|HTTP|gave|answered):? [45]\d\d(?![\p{L}\p{N}]))'
 # What a SharePoint address runs on with after its host, in the support text (ConvertTo-PostureSupportText): to the
 # next space, quote or angle bracket, %20 and all; then a part after a space that goes on with a slash
-# (/Shared Documents/Plan), Shared Documents at its end, or a last file name of up to five words that ends in a
-# document's extension (/Secret Plan.docx). Words with neither after them are prose and stay.
-$script:PostureSiteRest = '[^\s"''<>]*(?:(?<=/Shared) Documents(?![\p{L}\p{N}])[^\s"''<>]*| [^\s"''<>/]+/[^\s"''<>]*| (?:[^\s"''<>/]+ ){0,4}[^\s"''<>/]+\.(?:docx?|docm|xlsx?|xlsm|pptx?|pptm|pdf|txt|csv|one|vsdx|msg|md|zip|json|aspx|png|jpe?g|mp4)(?![\p{L}\p{N}]))*'
+# (/Shared Documents/Plan) but is no web address (https://graph.microsoft.com/... after it stays), Shared Documents at
+# its end, or a last file name of up to ten words that ends in one of the kinds above or .json, none starting with a
+# quote. Ten, not more: the more words, the more prose before a file name could be taken with it.
+#
+# A document's name holds commas, full stops and numbers (Offer letter, John Smith.docx; Acme Inc. merger terms.pdf;
+# Area code 415 clients.xlsx) and is taken whole, whatever its words. A .json name is most often one of the module's
+# own files that a sentence names after the address ("was not read. Run it and see run.json", "could not be read, so
+# check errors.json", "returned 403 for plan.json"), so before .json the words stop at the end of a sentence or a clause
+# (a word before the last that ends in a full stop, comma, semicolon or exclamation mark) and at an HTTP status said as
+# one, and those words stay. The cost, both ways: "returned 403 for Budget.xlsx" is taken with the address, and a .json
+# document whose spaced name holds a comma, a full stop or a status said as one keeps the words from there on. Words
+# with none of these after them are prose and stay, a last part with spaces and no extension included:
+# /sites/x/Board notes today keeps notes, which nothing tells from the words of a sentence.
+$script:PostureSiteRest = "[^\s""'<>]*(?:(?<=/Shared) Documents(?![\p{L}\p{N}])[^\s""'<>]*| [^\s""'<>/]+(?<!:)/[^\s""'<>]*| (?:$script:PostureSiteQuote[^\s""'<>/]+ ){0,9}[^\s""'<>/]+\.(?:$script:PostureSiteDocument)(?![\p{L}\p{N}])| (?:$script:PostureSiteQuote$script:PostureSiteProse[^\s""'<>/]+(?<![.,;!]) ){0,9}[^\s""'<>/]+\.json(?![\p{L}\p{N}]))*"
 # The plan Get-PostureEarlyLocalName last made, with the names it was made for.
 $script:PostureEarlyLocalCache = $null
 
@@ -448,7 +491,8 @@ function Get-PostureMacMachineName {
     .SYNOPSIS
         The Mac's own names for itself, which a text made to leave it can hold beside the host name .NET gives:
         LocalHostName (Janes-MacBook-Pro) and ComputerName (Jane's MacBook Pro), from scutil. Read once; empty on
-        another system, where scutil is not there, or where it gives no value.
+        another system, where scutil is not there, or where it gives no value. The caller's $LASTEXITCODE, which
+        running scutil would set, is left as it was.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -458,12 +502,22 @@ function Get-PostureMacMachineName {
     $found = [ordered]@{}
     $scutil = $(if ($IsMacOS) { Get-Command -Name scutil -CommandType Application -ErrorAction Ignore | Select-Object -First 1 })
     if ($scutil) {
-        foreach ($key in 'LocalHostName', 'ComputerName') {
-            try {
-                $value = @(& $scutil.Source --get $key 2>$null)[0]
-                if ($LASTEXITCODE -eq 0 -and $value -and ([string]$value).Trim()) { $found[$key] = ([string]$value).Trim() }
+        # scutil sets $LASTEXITCODE in the caller's session, which is put back as it was once its own is read. The
+        # value, not the variable: the variable is the same object scutil then writes to.
+        $had = $null -ne (Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)
+        $exit = $(if ($had) { (Get-Variable -Name LASTEXITCODE -Scope Global).Value })
+        try {
+            foreach ($key in 'LocalHostName', 'ComputerName') {
+                try {
+                    $value = @(& $scutil.Source --get $key 2>$null)[0]
+                    if ($LASTEXITCODE -eq 0 -and $value -and ([string]$value).Trim()) { $found[$key] = ([string]$value).Trim() }
+                }
+                catch { Write-Verbose "scutil --get $key gave nothing: $($_.Exception.Message)" }
             }
-            catch { Write-Verbose "scutil --get $key gave nothing: $($_.Exception.Message)" }
+        }
+        finally {
+            if ($had) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $exit }
+            else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
         }
     }
     $script:PostureMacMachineName = $found

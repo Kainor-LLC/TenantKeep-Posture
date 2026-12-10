@@ -305,16 +305,53 @@ Describe 'What a run still lacks' {
     # for the SharePoint admin read, and an Exchange check whose group has another member here still waits for Exchange.
     It 'still counts a check against an absent member of its any-of group when its reason names none of its files (<Entry>)' -ForEach @(
         @{ Entry = 'sharepoint-admin'; Present = 'spo-tenant-settings-graph'; Ids = @('CL-002', 'CL-003', 'CL-005'); Reason = 'Graph''s SharePoint settings do not include the Anyone link expiry. It needs the SharePoint admin read: the TenantKeep SharePoint app for named admins (deploy/setup/Grant-PostureSharePointAccess.ps1), or the Windows collector, Get-SpoBaseline.ps1.' }
-        @{ Entry = 'exchange'; Present = '10-service-principals'; Ids = @('EM-025'); Reason = 'Whether an account can use Exchange PowerShell is not known.' }
+        # M143 item 8: EM-025's reason is the email provider's own, read from it below, not one written for the test.
+        @{ Entry = 'exchange'; Present = '10-service-principals'; Ids = @('EM-025'); Reason = $null }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog; Entry = $Entry; Present = $Present; Ids = $Ids; Reason = $Reason } {
             param($Root, $Catalog, $Entry, $Present, $Ids, $Reason)
+            if (-not $Reason) {
+                # Exchange read without its mailbox list (an Exchange file is there), and the service principals read.
+                $said = Join-Path $Root "any-of-reason-$Entry"; New-Item -ItemType Directory -Path $said | Out-Null
+                foreach ($f in '10-service-principals', 'exo-01-organization-config') { '[]' | Set-Content (Join-Path $said "$f.json") }
+                $Reason = [string](Get-PostureEmailFact -Evidence $said).notEvaluated['EM-025']
+                $Reason | Should -Match '^exo-12-remote-powershell-users was not collected' -Because 'the test stands on the provider''s own reason'
+            }
             $ev = Join-Path $Root "any-of-unnamed-$Entry"; New-Item -ItemType Directory -Path $ev | Out-Null
             '[]' | Set-Content (Join-Path $ev "$Present.json")
             $results = @(foreach ($id in $Ids) { [ordered]@{ id = $id; status = 'notEvaluated'; reason = $Reason } })
             $rows = @(@(Get-PostureCompletion -Catalog $Catalog -Result $results -Evidence $ev) | Where-Object { $_.id -eq $Entry })
             $rows.Count | Should -Be 1
             $rows[0].checks | Should -Be $Ids.Count
+        }
+    }
+
+    # M143 item 7: a present member read in part does not stand in for an absent one. The engine makes the check not
+    # evaluated "Read in part" unless one member of the group is there whole (Invoke-PostureCheckEvaluation), so the
+    # check waits for the absent member as much as for the one read in part, and counts on the absent member's row
+    # even when its reason names the one read in part. Before M143 it was counted on neither.
+    It 'counts a check against an absent member of its any-of group when the member that is here was read in part' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog } {
+            param($Root, $Catalog)
+            $run = Join-Path $Root 'any-of-in-part'
+            foreach ($d in 'evidence', 'logs') { New-Item -ItemType Directory -Path (Join-Path $run $d) -Force | Out-Null }
+            $ev = Join-Path $run 'evidence'
+            '[]' | Set-Content (Join-Path $ev '10-service-principals.json')
+            $step = 'Service principals'
+            $message = 'Graph stopped after the third page of 10-service-principals.json.'
+            @(
+                @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = $step }
+                @{ kind = 'file'; name = '10-service-principals'; rows = 0; bytes = 2; collector = 'Entra'; step = $step }
+                @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = $step; cause = 'throttled'; message = $message }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $run 'logs' 'journal.jsonl')
+            Clear-PostureEvidenceCache -Confirm:$false
+            foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } }
+            @(Get-PosturePartialEvidence -Folder $ev | ForEach-Object { [string]$_.name }) | Should -Be @('10-service-principals') -Because 'the test needs the file read in part'
+            # The engine's sentence for a file read in part, with the step's message that names it.
+            $reason = "Read in part: 10-service-principals was written by the step '$step', which then failed: $($message.TrimEnd('.')). Run Health says why; Resume-PostureRun -Path <run folder> collects it again."
+            $rows = @(@(Get-PostureCompletion -Catalog $Catalog -Result @([ordered]@{ id = 'EM-025'; status = 'notEvaluated'; reason = $reason }) -Evidence $ev) | Where-Object { $_.id -eq 'exchange' })
+            $rows.Count | Should -Be 1
+            $rows[0].checkIds | Should -Be @('EM-025')
         }
     }
 

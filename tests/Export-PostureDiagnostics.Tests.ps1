@@ -351,6 +351,27 @@ Describe 'Export-PostureDiagnostics' {
         @{ Why = 'a page and a macro workbook (M140 R3-4)'; Text = 'Read https://contoso.sharepoint.com/sites/x/SitePages/Board meeting.aspx and https://contoso.sharepoint.com/sites/x/Plans/Q3 budget.xlsm today'; Shown = 'Read https://{site} and https://{site} today' }
         @{ Why = 'a last file name with spaces, ending a sentence (M140 R2-3)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Q3 budget final.xlsx. Then stop.'; Shown = 'Read https://{site}. Then stop.' }
         @{ Why = 'prose after the address, which stays (M140 R2-3)'; Text = 'Read https://contoso.sharepoint.com/sites/x and then stop'; Shown = 'Read https://{site} and then stop' }
+        @{ Why = 'an address in single quotes with a plural''s apostrophe before a file name (M143 item 3)'; Text = "Site 'https://contoso.sharepoint.com/sites/Directors' Minutes.docx' refused"; Shown = "Site 'https://{site}' refused" }
+        @{ Why = 'a last file name of ten words (M143 item 4)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/One two three four five six seven eight nine ten.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a status code after the address, which stays (M143 item 4)'; Text = 'Site https://contoso.sharepoint.com/sites/x returned 403 for plan.json'; Shown = 'Site https://{site} returned 403 for plan.json' }
+        @{ Why = 'a web address straight after the address, which stays (M143 item 4)'; Text = 'Site https://contoso.sharepoint.com/sites/x https://graph.microsoft.com/v1.0/sites/root.json done'; Shown = 'Site https://{site} https://graph.microsoft.com/v1.0/sites/root.json done' }
+        @{ Why = 'a document name that holds a number like a status (M143 R1-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Fortune 500 customers.xlsx was read'; Shown = 'Read https://{site} was read' }
+        @{ Why = 'a document name that holds 500 in its middle (M143 R1-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Top 500 Acquisition Targets.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name that holds 401 (M143 R1-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/HR/Form 401 k rollover.pdf today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name after Shared Documents that holds 450 (M143 R1-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Shared Documents/Layoffs 450 people.xlsx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a sentence''s end before a file name, which stays (M143 R1-2)'; Text = 'Site https://contoso.sharepoint.com/sites/x was not read. Run Resume-PostureRun -Path <run folder> and see run.json'; Shown = 'Site https://{site} was not read. Run Resume-PostureRun -Path <run folder> and see run.json' }
+        @{ Why = 'a clause''s end before a file name, which stays (M143 R1-2)'; Text = 'Site https://contoso.sharepoint.com/sites/x could not be read, so check the file errors.json'; Shown = 'Site https://{site} could not be read, so check the file errors.json' }
+        @{ Why = 'an address in quotes, a quoted file name after it, which stays (M143 R1-2)'; Text = "Site 'https://contoso.sharepoint.com/sites/a' to 'b.docx' moved"; Shown = "Site 'https://{site}' to 'b.docx' moved" }
+        @{ Why = 'a document name with a full stop on a word (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/HR/Acme Inc. merger terms.pdf today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name with a comma (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/HR/Offer letter, John Smith.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name with a comma and a year (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Board Minutes, March 2026.pdf today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name that holds code and a number like a status (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Area code 415 clients.xlsx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name that holds code 401 (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Tax code 401 k summary.pdf today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a list name with a comma (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Customer list, EMEA.csv today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name with a comma on its second word (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Q3 Plan, final.docx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'a document name with a status word on its second word (M143 R2-1)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Plans/Budget error 500 fix.xlsx today'; Shown = 'Read https://{site} today' }
+        @{ Why = 'an address in single quotes with a plural''s apostrophe before a name with a comma (M143 R2-1)'; Text = "Site 'https://contoso.sharepoint.com/sites/Directors' Smith, John.docx' refused"; Shown = "Site 'https://{site}' refused" }
+        @{ Why = 'a last part with spaces and no extension, whose later words stay: they cannot be told from prose (M143 item 4)'; Text = 'Read https://contoso.sharepoint.com/sites/x/Board notes today'; Shown = 'Read https://{site} notes today' }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ T = $Text } { param($T) ConvertTo-PostureSupportText -Text $T -Name 'Contoso' -LocalName ([ordered]@{}) } | Should -BeExactly $Shown
     }
@@ -416,6 +437,37 @@ Describe 'Export-PostureDiagnostics' {
         $got.first | Should -Be 0
         $got.second | Should -Be 0
         Should -Invoke -ModuleName TenantKeep.Posture Get-Command -ParameterFilter { $Name -eq 'scutil' } -Times $(if ($IsMacOS) { 1 } else { 0 }) -Exactly
+    }
+
+    # M143: scutil is a program of its own, and running it set $LASTEXITCODE in the caller's session. A stand-in that
+    # answers with an exit code of 0 shows both: the name is read on that code, and the caller's 42 is put back.
+    It 'leaves the caller''s $LASTEXITCODE as it was after reading the Mac''s names, set or not' -Skip:(-not $IsMacOS) {
+        $fake = Join-Path $TestDrive 'scutil'
+        Set-Content -LiteralPath $fake -Value "#!/bin/sh`necho Qzv-Box`nexit 0"
+        & chmod +x $fake
+        $before = Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        $beforeValue = $(if ($before) { $before.Value })
+        try {
+            foreach ($start in 42, $null) {
+                if ($null -ne $start) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $start } else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+                $got = InModuleScope TenantKeep.Posture -Parameters @{ Fake = $fake } {
+                    param($Fake)
+                    $saved = $script:PostureMacMachineName
+                    try {
+                        $script:PostureMacMachineName = $null
+                        Mock Get-Command { [pscustomobject]@{ Source = $Fake } } -ParameterFilter { $Name -eq 'scutil' }
+                        Get-PostureMacMachineName
+                    }
+                    finally { $script:PostureMacMachineName = $saved }
+                }
+                $got['LocalHostName'] | Should -Be 'Qzv-Box' -Because 'the name is read on scutil''s own exit code'
+                if ($null -ne $start) { (Get-Variable -Name LASTEXITCODE -Scope Global).Value | Should -Be 42 }
+                else { Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue | Should -BeNullOrEmpty }
+            }
+        }
+        finally {
+            if ($before) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $beforeValue } else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+        }
     }
 
     It 'ends Host Application at the header''s own Process ID, past a command that holds one and a line of asterisks (M140 R3-4)' {
