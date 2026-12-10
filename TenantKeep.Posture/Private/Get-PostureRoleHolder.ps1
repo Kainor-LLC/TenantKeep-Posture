@@ -183,10 +183,10 @@ function Get-PostureRoleHolderGap {
         "; $($odd.Count) of them say how in a word TenantKeep does not know ($(@($odd | ForEach-Object { "'$($_.held)' for $($_.role)" } | Select-Object -Unique -First 5) -join ', '))"
     }
     $parts = @(
-        $(if ($members.Count -gt 0 -and $Holder.source -eq 'assignments') { "$($members.Count) group(s) hold $what and this evidence is from before their members were read ($(& $names $members))" })
-        $(if ($members.Count -gt 0 -and $Holder.source -ne 'assignments') { "the members of $($members.Count) group(s) that hold $what were not read ($(& $names $members))" })
-        $(if ($eligible.Count -gt 0) { "who can join $($eligible.Count) group(s) that hold $what through PIM for Groups was not read ($(& $names $eligible))" })
-        $(if ($incomplete -gt 0) { "$incomplete row(s) of 04-role-holders.json do not say who holds which role, or how$(& $heldSaid)" })
+        $(if ($members.Count -gt 0 -and $Holder.source -eq 'assignments') { "$(Format-PostureCount $members.Count "group holds $what and this evidence is from before its members were read" "groups hold $what and this evidence is from before their members were read") ($(& $names $members))" })
+        $(if ($members.Count -gt 0 -and $Holder.source -ne 'assignments') { "the members of $(Format-PostureCount $members.Count 'group that holds' 'groups that hold') $what were not read ($(& $names $members))" })
+        $(if ($eligible.Count -gt 0) { "who can join $(Format-PostureCount $eligible.Count 'group that holds' 'groups that hold') $what through PIM for Groups was not read ($(& $names $eligible))" })
+        $(if ($incomplete -gt 0) { "$(Format-PostureCount $incomplete 'row of 04-role-holders.json does' 'rows of 04-role-holders.json do') not say who holds which role, or how$(& $heldSaid)" })
     ) | Where-Object { $_ }
     return (@($parts) -join '; ')
 }

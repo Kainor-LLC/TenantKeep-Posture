@@ -388,6 +388,6 @@ Describe 'The reads behind them' {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $f } { param($F) $null = Invoke-PostureIntuneCollection -Folder $F -TenantId 't' 3>$null 6>$null }
         @(& $script:Rows $f '09-intune-role-groups' | ForEach-Object { "$($_.Id): $($_.Roles)" }) | Should -Be @('kept: Help Desk Operator', 'open: Application Manager; Help Desk Operator')
         @($script:Asked | Where-Object { $_ -match 'isManagementRestricted' }).Count | Should -Be 2
-        & $script:Errors $f | Should -Match 'Intune role groups :: 1 Intune role assignment\(s\) came back without their member groups'
+        & $script:Errors $f | Should -Match 'Intune role groups :: 1 Intune role assignment came back without its member groups'
     }
 }

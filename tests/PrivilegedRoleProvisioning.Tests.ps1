@@ -135,7 +135,7 @@ Describe 'Global Administrators against the holders of narrower privileged roles
         # Failing, and the unread group holds a narrower role: its people could even the count.
         $active = @($script:Balanced) + @((& $script:Assign 'Global Administrator' 'Assigned' 'bg2'), (& $script:Assign 'User Administrator' 'Assigned' 'Helpers' 'group'))
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-narrow' $active $script:BalancedEligible -GroupsNotRead 'Helpers')
-        $f.notEvaluated['ID-057'] | Should -Match '^3 Global Administrators and 2 holders of a narrower role among the role holders that were read, but the members of 1 group\(s\) that hold a role were not read \(Helpers\)'
+        $f.notEvaluated['ID-057'] | Should -Match '^3 Global Administrators and 2 holders of a narrower role among the role holders that were read, but the members of 1 group that holds a role were not read \(Helpers\)'
         # Passing, and the unread group holds Global Administrator.
         $active = @($script:Balanced) + @((& $script:Assign 'Global Administrator' 'Assigned' 'Tier0' 'group'))
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-ga' $active $script:BalancedEligible -GroupsNotRead 'Tier0')
@@ -148,7 +148,7 @@ Describe 'Global Administrators against the holders of narrower privileged roles
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-fail' $active $script:BalancedEligible -GroupsNotRead 'Tier0')
         $f.notEvaluated.Contains('ID-057') | Should -BeFalse
         $f.facts.globalAdminsBeyondRatio | Should -Be 1
-        $f.notes['ID-057'] | Should -Match '^Judged on the role holders that were read; the members of 1 group\(s\) that hold Global Administrator were not read \(Tier0\)'
+        $f.notes['ID-057'] | Should -Match '^Judged on the role holders that were read; the members of 1 group that holds Global Administrator were not read \(Tier0\)'
         # Passing, and the unread group holds a narrower role only.
         $active = @($script:Balanced) + @((& $script:Assign 'User Administrator' 'Assigned' 'Helpers' 'group'))
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-pass' $active $script:BalancedEligible -GroupsNotRead 'Helpers')
@@ -184,7 +184,7 @@ Describe 'Global Administrators against the holders of narrower privileged roles
         $rows = @(Get-Content -Raw -LiteralPath (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
         $rows[0].Remove('Role')
         ConvertTo-Json -InputObject $rows -Depth 10 | Set-Content -LiteralPath (Join-Path $dir '04-role-holders.json')
-        (& $script:Facts $dir).notEvaluated['ID-057'] | Should -Match '1 row\(s\) of 04-role-holders.json do not say who holds which role'
+        (& $script:Facts $dir).notEvaluated['ID-057'] | Should -Match '1 row of 04-role-holders.json does not say who holds which role'
         $dir = & $script:Tenant 'ratio-threshold' $script:Balanced $script:BalancedEligible
         (& $script:Facts $dir @{ maxGlobalAdminRatio = 'one' }).notEvaluated['ID-057'] | Should -Match '^The threshold maxGlobalAdminRatio is set to ''one'''
         (& $script:Facts $dir @{ maxGlobalAdminRatio = 'Infinity' }).notEvaluated['ID-057'] | Should -Match '^The threshold maxGlobalAdminRatio is set to ''Infinity'', which is not a finite number'

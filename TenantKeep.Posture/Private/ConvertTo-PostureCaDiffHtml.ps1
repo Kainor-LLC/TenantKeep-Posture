@@ -47,7 +47,7 @@ function ConvertTo-PostureCaDiffHtml {
     & $w '<section id="risk"><h2>Risk-relevant changes</h2>'
     if (@($d.risk).Count -eq 0) { & $w '<p>None.</p>' }
     else {
-        & $w "<div class=`"notice`"><strong>$(@($d.risk).Count) change(s) need a look.</strong></div>"
+        & $w "<div class=`"notice`"><strong>$(Format-PostureCount @($d.risk).Count 'change needs' 'changes need') a look.</strong></div>"
         & $w '<table class="risk"><thead><tr><th>Rule</th><th>Subject</th><th>Detail</th></tr></thead><tbody>'
         foreach ($x in @($d.risk)) { & $w "<tr><td>$(& $h $x.rule)</td><td>$(& $h $x.subject)</td><td>$(& $h $x.detail)</td></tr>" }
         & $w '</tbody></table>'

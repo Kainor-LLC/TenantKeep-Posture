@@ -1298,7 +1298,7 @@ Describe 'Invoke-PostureCollection' {
             $env:TKP_TEST_ROLEGROUP = 'spdenied'
             try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'rolegroup-sp') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
             finally { Remove-Item Env:TKP_TEST_ROLEGROUP -ErrorAction SilentlyContinue }
-            @($r.Errors | Where-Object { $_ -like 'Role group service principals ::*service principals among the members of 1 group(s) that hold a role could not be read*' }).Count | Should -Be 1
+            @($r.Errors | Where-Object { $_ -like 'Role group service principals ::*service principals among the members of 1 group that holds a role could not be read*' }).Count | Should -Be 1
             @($r.Errors | Where-Object { $_ -like 'Role holders ::*' }).Count | Should -Be 0 -Because 'the people were read'
             $s = Get-Content -Raw (Join-Path $r.Folder '04-role-holders-service-principals-summary.json') | ConvertFrom-Json
             @($s.ServicePrincipalGroupsNotRead) | Should -Be @('Tier 0 Admins')
@@ -1423,13 +1423,13 @@ Describe 'Invoke-PostureCollection' {
             @($s.GroupsNotRead) | Should -Be @('Tier 0 Admins')
             $s.GroupsRead | Should -Be 0
             @(Get-Content -Raw (Join-Path $r.Folder '04-role-holders.json') | ConvertFrom-Json).Count | Should -Be 4 -Because 'the people the assignments name are still written'
-            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group(s) that hold a role could not be read*' }).Count | Should -Be 1
+            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group that holds a role could not be read*' }).Count | Should -Be 1
 
             # The checks that count administrators say what they could not see.
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain auth, identity -PassThru
             $by = @{}; foreach ($x in $run.results) { $by[$x.id] = $x }
             $by['AU-008'].status | Should -Be 'fail' -Because 'Admin Two has nothing registered, whatever the group holds'
-            $by['AU-008'].reason | Should -Match 'the members of 1 group\(s\) that hold a role were not read \(Tier 0 Admins\)'
+            $by['AU-008'].reason | Should -Match 'the members of 1 group that holds a role were not read \(Tier 0 Admins\)'
             $by['ID-003'].status | Should -Be 'fail' -Because 'Admin Two is synced'
             $by['ID-003'].reason | Should -Match 'Judged on the role holders that were read'
             $by['ID-001'].status | Should -Be 'pass' -Because 'the group holds Security Administrator, not Global Administrator: the count is whole'
@@ -1806,20 +1806,20 @@ Describe 'Invoke-PostureCollection' {
             try {
                 $folder = Join-Path $script:Root 'failed-since'
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -WarningVariable first -WarningAction SilentlyContinue 6>$null
-                $said = @($first | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' })
+                $said = @($first | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' })
                 $said.Count | Should -Be 1
-                $said[0] | Should -Match '^\d+ step\(s\) failed; see '
+                $said[0] | Should -Match '^\d+ steps? failed; see '
                 $before = @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count
 
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Intune -SkipCaSnapshot -WarningVariable second -WarningAction SilentlyContinue 6>$null
                 @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count | Should -Be $before -Because 'the Intune collection has no failure of its own here'
-                @($second | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' }) | Should -BeNullOrEmpty -Because 'the failures in errors.txt are the earlier collection''s'
+                @($second | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' }) | Should -BeNullOrEmpty -Because 'the failures in errors.txt are the earlier collection''s'
 
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -WarningVariable third -WarningAction SilentlyContinue 6>$null
                 $after = @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count
-                $said = @($third | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' })
+                $said = @($third | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' })
                 $said.Count | Should -Be 1
-                $said[0] | Should -Match "^$($after - $before) more step\(s\) failed since this collection began \($after in the run\); see "
+                $said[0] | Should -Match "^$($after - $before) more steps? failed since this collection began \($after in the run\); see "
             }
             finally { $env:TKP_TEST_PIM = 'ok' }
         }
@@ -1850,7 +1850,7 @@ Describe 'Invoke-PostureCollection' {
     Context 'scope check' {
         It 'refuses without the core scopes' {
             Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; Scopes = @('User.Read') } }
-            { Invoke-PostureCollection -OutRoot $script:Root } | Should -Throw '*missing scope(s)*'
+            { Invoke-PostureCollection -OutRoot $script:Root } | Should -Throw '*missing scope*'
         }
     }
 }

@@ -202,7 +202,7 @@ function Get-PostureChartData {
             segment  = @($t.get_Keys() | ForEach-Object { @{ label = $_; value = $t[$_]; tone = $compTone[$_] } })
             takeaway = $(
                 if ($noShare -or $known -le 0) { & $compWords 'device' 0 0 $all }
-                else { "$(& $pct1 $t['Compliant'] $known)% of the $(& $fmt $known) device$(& $s $known) with a known compliance state $(if ($known -eq 1) { 'is' } else { 'are' }) compliant; $rest $(if ($rest -eq 1) { 'is' } else { 'are' }) not.$(if ($t['Not known']) { " $($t['Not known']) $(if ($t['Not known'] -eq 1) { 'has' } else { 'have' }) no known state." })$(if ($unsaid) { " $unsaid row(s) of the summary do not say how many." })" }
+                else { "$(& $pct1 $t['Compliant'] $known)% of the $(& $fmt $known) device$(& $s $known) with a known compliance state $(if ($known -eq 1) { 'is' } else { 'are' }) compliant; $rest $(if ($rest -eq 1) { 'is' } else { 'are' }) not.$(if ($t['Not known']) { " $($t['Not known']) $(if ($t['Not known'] -eq 1) { 'has' } else { 'have' }) no known state." })$(if ($unsaid) { " $(Format-PostureCount $unsaid 'row of the summary does' 'rows of the summary do') not say how many." })" }
             )
         }
     }
@@ -301,7 +301,7 @@ function Get-PostureChartData {
         $age = $md.age
         $out.checkIn = [ordered]@{
             item     = @($age.get_Keys() | ForEach-Object { & $item $_ $age[$_] $(if ($_ -eq 'Over 90 days') { 'err' } elseif ($_ -eq '31 to 90 days') { 'warn' } else { 'c1' }) }) + @(if ($md.noSync) { & $unk 'Not reported' $md.noSync })
-            takeaway = "$($age['Over 90 days'] + $age['31 to 90 days']) managed device(s) had not checked in for a month or more when they were read$(if ($md.noSync) { "; $($md.noSync) did not say" })."
+            takeaway = "$(Format-PostureCount ($age['Over 90 days'] + $age['31 to 90 days']) 'managed device had not checked in for a month or more when it was' 'managed devices had not checked in for a month or more when they were') read$(if ($md.noSync) { "; $($md.noSync) did not say" })."
         }
     }
     # Microsoft Secure Score: where the points are by category, and the actions worth most (Microsoft's links).
@@ -354,7 +354,7 @@ function Get-PostureChartData {
         }
         $noStatus = @(@($azSummary) | Where-Object { $_ -and -not [string](& $v $_ 'Status') }).Count
         $segments = @($(& $item 'High' $sev.High 'err'), $(& $item 'Medium' $sev.Medium 'warn'), $(& $item 'Low' $sev.Low 'c1')) + @(if ($sev['Severity not said'] -or $null -eq $sev['Severity not said']) { & $unk 'Severity not said' $sev['Severity not said'] })
-        $out.azureRecommendations = [ordered]@{ segment = $segments; takeaway = "$(if ($null -eq $sev.High) { 'How many high-severity recommendations are open in Defender for Cloud was not read' } else { "$($sev.High) high-severity recommendation(s) open in Defender for Cloud" })$(if ($noStatus) { "; $noStatus row(s) do not say whether the recommendation is open" })." }
+        $out.azureRecommendations = [ordered]@{ segment = $segments; takeaway = "$(if ($null -eq $sev.High) { 'How many high-severity recommendations are open in Defender for Cloud was not read' } else { "$(Format-PostureCount $sev.High 'high-severity recommendation' 'high-severity recommendations') open in Defender for Cloud" })$(if ($noStatus) { "; $(Format-PostureCount $noStatus 'row does' 'rows do') not say whether the recommendation is open" })." }
     }
     $azTop = & $load 'az-02-assessments-top'
     if ($null -ne $azTop -and @($azTop | Where-Object { $_ }).Count) { $out.azureTopRecommendations = [ordered]@{ rows = @(@($azTop) | Where-Object { $_ } | Select-Object -First 10 | ForEach-Object { [ordered]@{ title = [string](& $v $_ 'Recommendation'); severity = [string](& $v $_ 'Severity'); affected = (& $num $_ 'Affected') } }) } }
@@ -369,7 +369,7 @@ function Get-PostureChartData {
         $out.networkProfiles = [ordered]@{
             rows     = @(
                 [ordered]@{ label = 'Microsoft 365 traffic'; on = (& $flag 'microsoftProfileEnabled'); detail = 'compliant network check and tenant restrictions' }
-                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = $(if ($null -eq $web) { 'web filtering policies not read' } else { "$([int]$web) web filtering policy(ies)" }) }
+                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = $(if ($null -eq $web) { 'web filtering policies not read' } else { Format-PostureCount ([int]$web) 'web filtering policy' 'web filtering policies' }) }
                 [ordered]@{ label = 'Private apps'; on = (& $flag 'privateProfileEnabled'); detail = 'Private Access in place of a VPN' }
                 [ordered]@{ label = 'Original source address'; on = (& $flag 'signalingEnabled'); detail = 'Conditional Access sees the real IP' }
             )
@@ -466,7 +466,7 @@ function Get-PostureChartData {
             $rowsOut.Add([ordered]@{ label = 'Groups that came from AD'; segment = @((& $item 'Managed in AD' (Get-PostureNumber $hy 'syncedGroups') 'c3'), (& $item 'Moved from AD to Entra' (Get-PostureNumber $hy 'groupsManagedInEntraFromAd') 'c2')) })
         }
         $inAd = Get-PostureNumber $hy 'syncedGroups'; $access = Get-PostureNumber $hy 'syncedAccessGroups'
-        $out.identitySource = [ordered]@{ rows = @($rowsOut); takeaway = $(if ($access -gt 0) { "$access group(s) still managed in AD decide cloud access." } elseif ($null -eq $inAd) { 'How many groups are still managed in AD was not read.' } else { "$inAd group(s) are still managed in AD." }) }
+        $out.identitySource = [ordered]@{ rows = @($rowsOut); takeaway = $(if ($access -gt 0) { "$(Format-PostureCount $access 'group still managed in AD decides' 'groups still managed in AD decide') cloud access." } elseif ($null -eq $inAd) { 'How many groups are still managed in AD was not read.' } else { "$(Format-PostureCount $inAd 'group is' 'groups are') still managed in AD." }) }
     }
     # Macs a partner MDM manages, as Entra sees them (DEV-022, DEV-023).
     if ($dv -and $dv.Contains('macPartnerExpected') -and $dv['macPartnerExpected'] -and [int](Get-PostureNumber $dv 'macsInEntra') -gt 0) {
@@ -555,7 +555,7 @@ function Get-PostureChartData {
         $anyRisk = $rl.high + $rl.medium + $rl.low + $rl.other
         $out.riskyUsers = [ordered]@{
             item     = @((& $item 'high' (& $seen $rl.high) 'err'), (& $item 'medium' (& $seen $rl.medium) 'warn'), (& $item 'low' (& $seen $rl.low) 'c1')) + @(if ($rl.other) { & $unk 'level not said' $rl.other })
-            takeaway = $(if ($partRisk -and -not $rl.high) { 'The list of risky users was read in part, and nobody in that part is at high risk.' } elseif ($partRisk) { "At least $($rl.high) user(s) at high risk in Identity Protection: the list was read in part." } elseif (-not $anyRisk) { 'No user is at risk in Identity Protection.' } else { "$($rl.high) user(s) at high risk in Identity Protection.$(if ($rl.other) { " The level of $($rl.other) is not said." })" })
+            takeaway = $(if ($partRisk -and -not $rl.high) { 'The list of risky users was read in part, and nobody in that part is at high risk.' } elseif ($partRisk) { "At least $(Format-PostureCount $rl.high 'user' 'users') at high risk in Identity Protection: the list was read in part." } elseif (-not $anyRisk) { 'No user is at risk in Identity Protection.' } else { "$(Format-PostureCount $rl.high 'user' 'users') at high risk in Identity Protection.$(if ($rl.other) { " The level of $($rl.other) is not said." })" })
         }
     }
     # Sites, a row at a time: sharing level per site, and label against sharing level for the grid further down.
@@ -583,11 +583,11 @@ function Get-PostureChartData {
     # So it is when the list itself was read in part.
     $partSites = 'spo-sites' -in $inPart
     $sharingTakeaway = $(
-        if ($partSites -and $anyone) { "At least $anyone site(s) allow Anyone links; the site list was read in part." }
+        if ($partSites -and $anyone) { "At least $(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links; the site list was read in part." }
         elseif ($partSites) { 'The site list was read in part, and no site in that part is known to allow Anyone links.' }
-        elseif (-not $unread) { "$anyone site(s) allow Anyone links." }
+        elseif (-not $unread) { "$(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links." }
         elseif ($unread -eq ($sc.get_Values() | Measure-Object -Sum).Sum) { 'The sharing level of the sites was not read, so how many allow Anyone links is not known.' }
-        else { "At least $anyone site(s) allow Anyone links; the sharing level of $unread site(s) was not read." }
+        else { "At least $(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links; the sharing level of $(Format-PostureCount $unread 'site' 'sites') was not read." }
     )
     # OneDrive sites are left out of the counts: a list of nothing else says nothing about sites.
     if ($sc.get_Count()) {
@@ -608,7 +608,7 @@ function Get-PostureChartData {
         $incidents = & $num $iw 'Incidents'
         $out.incidentsWeekly = [ordered]@{
             point    = @($wk | ForEach-Object { $start = [string](& $v $_ 'WeekStart'); [ordered]@{ label = $(if ($start.Length -gt 5) { $start.Substring(5) } else { $start }); value = (& $weekValue $_ 'Total'); second = (& $weekValue $_ 'High') } })
-            takeaway = $(if ($null -eq $incidents) { "Incidents created in the last 90 days, by week$(if ($lost) { "; $lost week$(& $s $lost) $(if ($lost -eq 1) { 'was' } else { 'were' }) not read, so there is no total" })." } else { "$incidents incident(s) in the last 90 days, $(if ($noHigh) { 'at least ' })$high of them high severity." })
+            takeaway = $(if ($null -eq $incidents) { "Incidents created in the last 90 days, by week$(if ($lost) { "; $lost week$(& $s $lost) $(if ($lost -eq 1) { 'was' } else { 'were' }) not read, so there is no total" })." } else { "$(Format-PostureCount $incidents 'incident' 'incidents') in the last 90 days, $(if ($noHigh) { 'at least ' })$high of them high severity." })
         }
     }
     # Sensitivity against exposure: sites by label (rows) and sharing level (columns). Labelled content open to
@@ -618,13 +618,13 @@ function Get-PostureChartData {
         if ($rowsSeen.get_Count()) {
             $labelledAnyone = [int](@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | ForEach-Object { if ($cells.ContainsKey("$_|Anyone")) { $cells["$_|Anyone"] } else { 0 } }) + 0 | Measure-Object -Sum).Sum
             $unlabelled = [int](@($levels | ForEach-Object { if ($cells.ContainsKey("No label|$_")) { $cells["No label|$_"] } else { 0 } }) | Measure-Object -Sum).Sum
-            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$labelledAnyone labelled site(s) allow Anyone links; $unlabelled site(s) carry no label.$(if ($unread) { ' Sites whose sharing level was not read are left out.' })" }
+            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$(Format-PostureCount $labelledAnyone 'labelled site allows' 'labelled sites allow') Anyone links; $(Format-PostureCount $unlabelled 'site carries' 'sites carry') no label.$(if ($unread) { ' Sites whose sharing level was not read are left out.' })" }
         }
     }
     # The most exposed sites, from the SharePoint Advanced Management report when one has been imported.
     $dag = & $load 'spo-dag-site-permissions'
     if ($dag -and @(& $v $dag 'top').Count) {
-        $out.topExposed = [ordered]@{ sites = @(& $v $dag 'top' | Where-Object { $_ } | Select-Object -First 15 | ForEach-Object { [ordered]@{ name = [string]$(if (& $v $_ 'name') { & $v $_ 'name' } else { & $v $_ 'url' }); anyone = (& $num $_ 'anyone'); org = (& $num $_ 'org'); eeeu = (& $num $_ 'eeeu'); everyone = (& $num $_ 'everyone') } }); takeaway = "$(if ($null -eq (& $num $dag 'exposedSites')) { 'Sites' } else { "$(& $num $dag 'exposedSites') site(s)" }) shared with Anyone links, organisation-wide links or Everyone; the most exposed first." }
+        $out.topExposed = [ordered]@{ sites = @(& $v $dag 'top' | Where-Object { $_ } | Select-Object -First 15 | ForEach-Object { [ordered]@{ name = [string]$(if (& $v $_ 'name') { & $v $_ 'name' } else { & $v $_ 'url' }); anyone = (& $num $_ 'anyone'); org = (& $num $_ 'org'); eeeu = (& $num $_ 'eeeu'); everyone = (& $num $_ 'everyone') } }); takeaway = "$(if ($null -eq (& $num $dag 'exposedSites')) { 'Sites' } else { Format-PostureCount (& $num $dag 'exposedSites') 'site' 'sites' }) shared with Anyone links, organisation-wide links or Everyone; the most exposed first." }
     }
     if ($notDrawn.Count) { $out.notDrawn = $notDrawn.ToArray() }
     return $out

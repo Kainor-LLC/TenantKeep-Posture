@@ -178,7 +178,7 @@ function Get-PostureAgentFinding {
         $gaps = @($(if ($rolePart.Count -gt 0) { "$($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part" }),
             # Without an agent in the tenant nobody eligible can be one.
             $(if ($who.Count -gt 0) { Get-PostureEligibleGap -Evidence $Evidence -OrgProfile $OrgProfile }),
-            $(if ($unsure.Count -gt 0) { "$(if ($Privilege.source -eq 'definitions') { '04-role-privilege.json does not say' } else { '04-role-privilege.json was not collected, so it is not known' }) whether $($unsure.Count) role(s) agents hold are privileged ($(@($unsure | Sort-Object | Select-Object -First 5) -join ', '))" })) | Where-Object { $_ }
+            $(if ($unsure.Count -gt 0) { "$(if ($Privilege.source -eq 'definitions') { '04-role-privilege.json does not say' } else { '04-role-privilege.json was not collected, so it is not known' }) whether $(Format-PostureCount $unsure.Count 'role agents hold is' 'roles agents hold are') privileged ($(@($unsure | Sort-Object | Select-Object -First 5) -join ', '))" })) | Where-Object { $_ }
         if (@($gaps).Count -gt 0 -and $held.Count -eq 0 -and $null -ne $facts.agentsWithPrivilegedRoles) {
             $facts.agentsWithPrivilegedRoles = $null
             $notEvaluated['ID-051'] = "No agent holds a privileged role among the role holders that were read, but $(@($gaps) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
@@ -207,20 +207,20 @@ function Get-PostureAgentFinding {
         else {
             $all = @($blueprints | Where-Object { [int](Get-PostureValue $_ 'InheritAllScopes') + [int](Get-PostureValue $_ 'InheritAllRoles') -gt 0 })
             $facts.agentBlueprintsPassingOnEverything = $(if (Test-PostureRowValue $blueprints 'InheritAllScopes', 'InheritAllRoles') { $all.Count } else { $null })
-            $affected.agentBlueprintsPassingOnEverything = @($all | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "passes on everything it holds on $([int](Get-PostureValue $_ 'InheritAllScopes')) API(s) as delegated permissions and on $([int](Get-PostureValue $_ 'InheritAllRoles')) as application permissions" } })
+            $affected.agentBlueprintsPassingOnEverything = @($all | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "passes on everything it holds on $(Format-PostureCount ([int](Get-PostureValue $_ 'InheritAllScopes')) 'API' 'APIs') as delegated permissions and on $([int](Get-PostureValue $_ 'InheritAllRoles')) as application permissions" } })
         }
 
         # ID-055: a redirect address with a wildcard, or plain http to another machine.
         $unsafe = @($blueprints | Where-Object { [int](Get-PostureValue $_ 'WildcardRedirects') + [int](Get-PostureValue $_ 'HttpRedirects') -gt 0 })
         $facts.agentBlueprintsWithUnsafeRedirects = $(if (Test-PostureRowValue $blueprints 'WildcardRedirects', 'HttpRedirects') { $unsafe.Count } else { $null })
-        $affected.agentBlueprintsWithUnsafeRedirects = @($unsafe | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "$([int](Get-PostureValue $_ 'WildcardRedirects')) redirect address(es) with a wildcard, $([int](Get-PostureValue $_ 'HttpRedirects')) over plain http" } })
+        $affected.agentBlueprintsWithUnsafeRedirects = @($unsafe | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "$(Format-PostureCount ([int](Get-PostureValue $_ 'WildcardRedirects')) 'redirect address' 'redirect addresses') with a wildcard, $([int](Get-PostureValue $_ 'HttpRedirects')) over plain http" } })
 
         # ID-056: credentials on a blueprint: none expired, none valid for longer than the threshold, no more working
         # secrets than the threshold, and no secret kept beside a federated credential.
         $problems = [System.Collections.Generic.List[object]]::new(); $unknownFederated = 0
         foreach ($b in $blueprints) {
             $why = [System.Collections.Generic.List[string]]::new()
-            if ([int](Get-PostureValue $b 'ExpiredCredentials') -gt 0) { $why.Add("$([int](Get-PostureValue $b 'ExpiredCredentials')) expired credential(s)") }
+            if ([int](Get-PostureValue $b 'ExpiredCredentials') -gt 0) { $why.Add("$(Format-PostureCount ([int](Get-PostureValue $b 'ExpiredCredentials')) 'expired credential' 'expired credentials')") }
             if ([int](Get-PostureValue $b 'LongestCredentialDays') -gt [int]$t.maxAgentCredentialDays) { $why.Add("a credential valid for $([int](Get-PostureValue $b 'LongestCredentialDays')) days") }
             if ([int](Get-PostureValue $b 'ActiveSecrets') -gt [int]$t.maxAgentActiveSecrets) { $why.Add("$([int](Get-PostureValue $b 'ActiveSecrets')) working secrets") }
             if ([int](Get-PostureValue $b 'ActiveSecrets') -gt 0) {
@@ -237,7 +237,7 @@ function Get-PostureAgentFinding {
         }
         elseif ($problems.Count -eq 0 -and $unknownFederated -gt 0) {
             $facts.agentBlueprintsWithCredentialProblems = $null
-            $notEvaluated['ID-056'] = "Whether $unknownFederated agent blueprint(s) with a working secret also have a federated credential could not be read; nothing else is wrong with their credentials."
+            $notEvaluated['ID-056'] = "Whether $(Format-PostureCount $unknownFederated 'agent blueprint with a working secret also has a federated credential could not be read; nothing else is wrong with its credentials' 'agent blueprints with a working secret also have a federated credential could not be read; nothing else is wrong with their credentials')."
         }
         else { $facts.agentBlueprintsWithCredentialProblems = $problems.Count; $affected.agentBlueprintsWithCredentialProblems = $problems.ToArray() }
     }
@@ -246,7 +246,7 @@ function Get-PostureAgentFinding {
     if ($null -ne $principals) {
         $open = @($principals | Where-Object { [int](Get-PostureValue $_ 'EnabledAppRoles') -gt 0 -and (Get-PostureValue $_ 'AppRoleAssignmentRequired') -eq $false })
         $facts.agentBlueprintsOpenToAnyCaller = $(if (Test-PostureRowValue $principals 'EnabledAppRoles', 'AppRoleAssignmentRequired') { $open.Count } else { $null })
-        $affected.agentBlueprintsOpenToAnyCaller = @($open | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "exposes $([int](Get-PostureValue $_ 'EnabledAppRoles')) application role(s) and does not require assignment" } })
+        $affected.agentBlueprintsOpenToAnyCaller = @($open | ForEach-Object { [ordered]@{ name = (& $name $_); detail = "exposes $(Format-PostureCount ([int](Get-PostureValue $_ 'EnabledAppRoles')) 'application role' 'application roles') and does not require assignment" } })
     }
 
     return @{ facts = $facts; affected = $affected; notEvaluated = $notEvaluated }

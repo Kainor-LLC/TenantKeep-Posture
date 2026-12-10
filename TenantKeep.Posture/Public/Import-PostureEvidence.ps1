@@ -185,7 +185,7 @@ function Import-PostureEvidence {
         }
 
         $label = @{ sharepoint = 'SharePoint admin read'; ad = 'Active Directory' }[$kind]
-        if ($PSCmdlet.ShouldProcess($layout.root, "Import $($copy.Count) $label file(s)")) {
+        if ($PSCmdlet.ShouldProcess($layout.root, "Import $(Format-PostureCount $copy.Count "$label file" "$label files")")) {
             # One collection per folder (Enter-PostureRunLock): shared with Start-PostureRun when it is the caller. Never
             # forced: -Force here is about the files, and an import that took a live run's lock would end it for that run.
             $runLock = Enter-PostureRunLock -Folder $layout.root -Command 'Import-PostureEvidence'

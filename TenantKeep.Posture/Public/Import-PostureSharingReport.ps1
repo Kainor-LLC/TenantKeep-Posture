@@ -67,7 +67,7 @@ function Import-PostureSharingReport {
         }
     }
     if ($filed.Count -eq 0) { return }
-    Write-Host "Filed $($filed.Count) report(s) in $imports"
+    Write-Host "Filed $(Format-PostureCount $filed.Count 'report' 'reports') in $imports"
 
     $run = Find-PostureRunFolder -Client $folder -TenantId $tenant -OutRoot $OutRoot
     $summary = $null

@@ -487,7 +487,7 @@ Describe 'Choosing with a price file' {
         $out.a.advice.recommended.title | Should -Be 'Move to Microsoft 365 E5' -Because 'half a comparison is not used'
         $out.record['mode'] | Should -Be 'function'
         $out.record['withoutPrice'] | Should -Contain 'Microsoft 365 E5'
-        $out.record['why'] | Should -Match 'have no price'
+        $out.record['why'] | Should -Be '1 licence in the comparison has no price'
     }
 
     It 'does not ask for the price of a licence that cannot be part of any combination' {
@@ -850,7 +850,7 @@ process.stdout.write(adviceNotice({ functionOnly: true }) + '|' + adviceNotice({
             Remove-Item -LiteralPath $file
         }
         # What the person running the report is told, and what the logs keep.
-        ($said -join "`n") | Should -Match 'Licence prices: licenses\.csv, checked \d{4}-\d\d-\d\d \(3 day\(s\) ago\), US USD, one-year term billed monthly; \d+ licence\(s\) priced\.'
+        ($said -join "`n") | Should -Match 'Licence prices: licenses\.csv, checked \d{4}-\d\d-\d\d \(3 days ago\), US USD, one-year term billed monthly; \d+ licences priced\.'
         ($said -join "`n") | Should -Match 'The licence recommendation was chosen with these prices\.'
         ($said -join "`n") | Should -Not -Match $script:Sentinel
         $basis = Get-Content -Raw ($files | Where-Object Name -EQ 'licensing-basis.json' | Select-Object -First 1).FullName | ConvertFrom-Json

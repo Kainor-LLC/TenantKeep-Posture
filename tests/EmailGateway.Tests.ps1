@@ -40,7 +40,7 @@ Describe 'Mail DNS records whose lookup failed' {
         & $script:Dns $d @((& $script:Row 'contoso.example'), (& $script:Row 'fabrikam.example' @{ DMARC = ''; LookupFailed = 'DMARC' }))
         $by = & $script:Checks $d
         $by['EM-013'].status | Should -Be 'notEvaluated' -Because 'an empty DMARC from a lookup that timed out used to read as "no DMARC record"'
-        $by['EM-013'].reason | Should -Match 'DNS lookup failed for 1 domain\(s\) \(fabrikam\.example\)'
+        $by['EM-013'].reason | Should -Match 'DNS lookup failed for 1 domain \(fabrikam\.example\)'
         $by['EM-014'].status | Should -Be 'pass' -Because 'the SPF lookups all answered'
         $by['EM-015'].status | Should -Be 'pass'
     }

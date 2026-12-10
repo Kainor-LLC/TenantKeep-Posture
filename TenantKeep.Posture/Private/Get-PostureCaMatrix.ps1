@@ -31,7 +31,7 @@ function Get-PostureCaMatrix {
 
     $keys = if ($Column) { @($Column) } else { @($definitions.Keys) }
     $unknown = @($keys | Where-Object { -not $definitions.Contains($_) })
-    if ($unknown.Count -gt 0) { throw "Unknown matrix column(s): $($unknown -join ', '). Known: $($definitions.Keys -join ', ')" }
+    if ($unknown.Count -gt 0) { throw "Unknown matrix $(if ($unknown.Count -eq 1) { 'column' } else { 'columns' }): $($unknown -join ', '). Known: $($definitions.Keys -join ', ')" }
 
     $rows = foreach ($p in $Policy) {
         $control = Get-PostureCaControlLabel -Policy $p

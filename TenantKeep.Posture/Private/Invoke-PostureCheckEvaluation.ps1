@@ -484,14 +484,14 @@ function Invoke-PostureCheckEvaluation {
                     $result.affected = $remaining
                     if ($remaining.Count -eq 0 -and $unlisted -eq 0 -and (-not $notJudged -or $coveredEverywhere)) {
                         $result.status = 'acceptedRisk'; $result.exception = $objectLevel
-                        $result.reason = "Accepted risk for $($excepted.Count) object(s): $(@($objectLevel | ForEach-Object { "$($_.object): $($_.justification)" }) -join '; ')."
+                        $result.reason = "Accepted risk for $(Format-PostureCount $excepted.Count 'object' 'objects'): $(@($objectLevel | ForEach-Object { "$($_.object): $($_.justification)" }) -join '; ')."
                     }
-                    else { $result.reason = (@($result.reason, "$($excepted.Count) object(s) accepted by exception; $($remaining.Count + $unlisted) remain.") | Where-Object { $_ }) -join ' ' }
+                    else { $result.reason = (@($result.reason, "$(Format-PostureCount $excepted.Count 'object' 'objects') accepted by exception; $($remaining.Count + $unlisted) $(if ($remaining.Count + $unlisted -eq 1) { 'remains' } else { 'remain' }).") | Where-Object { $_ }) -join ' ' }
                 }
             }
         }
         if ($expiredOnes.Count -gt 0 -and $result.status -ne 'acceptedRisk') {
-            $result.reason = (@($result.reason, "$($expiredOnes.Count) expired exception(s) ignored.") | Where-Object { $_ }) -join ' '
+            $result.reason = (@($result.reason, "$(Format-PostureCount $expiredOnes.Count 'expired exception' 'expired exceptions') ignored.") | Where-Object { $_ }) -join ' '
         }
         # Objects accepted by exception leave the list and the count alike.
         $result.affectedListed = @($result.affected).Count

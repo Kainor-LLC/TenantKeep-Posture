@@ -223,7 +223,7 @@ function Export-PostureCaSnapshot {
         }
         $files.Add((Write-PostureEvidence -Folder $folder -Name 'metadata' -InputObject $metadata))
 
-        if ($errorCount -gt 0) { Write-Warning "$errorCount step(s) failed; see $errorsPath" }
+        if ($errorCount -gt 0) { Write-Warning "$(Format-PostureCount $errorCount 'step' 'steps') failed; see $errorsPath" }
 
         if ($PassThru) {
             return [pscustomobject]@{

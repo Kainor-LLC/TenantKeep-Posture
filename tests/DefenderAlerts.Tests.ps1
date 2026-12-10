@@ -99,7 +99,7 @@ Describe 'The open Defender alerts' {
         $s.HighNotTriagedUnknown | Should -Be $Unknown
         $r = & $script:Endpoint $dir
         if ($Expected -gt 0) { $r.facts.defenderHighAlertsNotTriaged | Should -Be $Expected }
-        elseif ($Unknown -gt 0) { $r.facts.defenderHighAlertsNotTriaged | Should -BeNullOrEmpty; $r.notEvaluated['EP-038'] | Should -Match '1 open alert\(s\) did not say' }
+        elseif ($Unknown -gt 0) { $r.facts.defenderHighAlertsNotTriaged | Should -BeNullOrEmpty; $r.notEvaluated['EP-038'] | Should -Match '1 open alert did not say' }
         else { $r.facts.defenderHighAlertsNotTriaged | Should -Be 0; $r.notEvaluated.ContainsKey('EP-038') | Should -BeFalse }
     }
 
@@ -126,7 +126,7 @@ Describe 'The open Defender alerts' {
         $s.EndpointActionsUnknown | Should -Be $Unknown
         $r = & $script:Endpoint $dir
         if ($Expected -gt 0) { $r.facts.defenderEndpointActionsStuck | Should -Be $Expected }
-        elseif ($Unknown -gt 0) { $r.facts.defenderEndpointActionsStuck | Should -BeNullOrEmpty; $r.notEvaluated['EP-037'] | Should -Match '1 open alert\(s\) did not say' }
+        elseif ($Unknown -gt 0) { $r.facts.defenderEndpointActionsStuck | Should -BeNullOrEmpty; $r.notEvaluated['EP-037'] | Should -Match '1 open alert did not say' }
         else { $r.facts.defenderEndpointActionsStuck | Should -Be 0 }
     }
 
@@ -212,7 +212,7 @@ Describe 'Defender for Identity sensors (HY-036)' {
         # folder it made: a name anywhere else in the reason still fails it.
         $r = & $script:Hybrid @((& $script:Sensor @{ ServiceStatus = 'starting' }), (& $script:Sensor @{ DisplayName = 'DC02' } @('HealthStatus'))) -Folder 'hy-dc01-dc02-corp.contoso'
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match '^2 sensor\(s\) are updating, starting or do not say how they are\. '
+        $r.reason | Should -Match '^2 sensors are updating, starting or do not say how they are\. '
         $r.reason.Replace("-Path '$script:HybridDir'", '-Path {run}') | Should -Not -Match 'DC01|DC02|corp\.contoso' -Because 'a share copy keeps the reason as it is'
     }
 

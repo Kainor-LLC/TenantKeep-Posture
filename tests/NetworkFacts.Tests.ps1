@@ -186,7 +186,7 @@ Describe 'Global Secure Access configuration (catalog 2026.11.3)' {
         @($by['NET-010'].affected).name | Should -Be @('ca-old')
         @($by['NET-010'].affected)[0].detail | Should -Match '^expires in (29|30) days$'
         $by['NET-011'].status | Should -Be 'fail'
-        @($by['NET-011'].affected)[0].detail | Should -Match '^2 bypass rule\(s\), last changed \d+ days ago$'
+        @($by['NET-011'].affected)[0].detail | Should -Match '^2 bypass rules, last changed \d+ days ago$'
         $files['gsa-06-tls-inspection'].Policies[0].BypassRules = 0
         (& $script:Judge $files)['NET-011'].status | Should -Be 'notEvaluated' -Because 'there is nothing to review'
         $files['gsa-06-tls-inspection'].CertificatesRead = $false

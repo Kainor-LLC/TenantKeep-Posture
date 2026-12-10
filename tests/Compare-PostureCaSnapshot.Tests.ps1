@@ -40,7 +40,7 @@ Describe 'Compare-PostureCaSnapshot' {
 
         It 'puts risk-relevant changes first in Markdown' {
             $script:Md.IndexOf('## Risk-relevant changes') | Should -BeLessThan $script:Md.IndexOf('## Summary')
-            $script:Md | Should -Match '\*\*9 change\(s\) need a look\.\*\*'
+            $script:Md | Should -Match '\*\*9 changes need a look\.\*\*'
             $script:Md | Should -Match '\| breakGlassExclusionRemoved \| CA-001-Admins-Require phishing-resistant MFA \|'
             $script:Md | Should -Match '\| stateWeakened \| CA-002-Users-Require MFA for all cloud apps \| Moved from enabled to disabled'
         }
@@ -156,7 +156,7 @@ Describe 'Compare-PostureCaSnapshot' {
     Context 'exit behaviour' {
         It 'throws after writing the report with -FailOnRiskRelevantChange' {
             $dir = Join-Path $script:Root 'fail'
-            { Compare-PostureCaSnapshot -Before $script:Fx.Before -After $script:Fx.After -OutputPath $dir -FailOnRiskRelevantChange -WarningAction SilentlyContinue } | Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+            { Compare-PostureCaSnapshot -Before $script:Fx.Before -After $script:Fx.After -OutputPath $dir -FailOnRiskRelevantChange -WarningAction SilentlyContinue } | Should -Throw '*9 risk-relevant Conditional Access changes*'
             Join-Path $dir 'ca-changes.md' | Should -Exist
             Join-Path $dir 'ca-changes.html' | Should -Exist
         }

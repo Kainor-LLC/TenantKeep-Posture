@@ -249,7 +249,7 @@ a file is missing:
 ## After granting the identity's Graph roles
 
 The sandbox caches the managed identity's token. A job that lands in a sandbox whose token was issued before the
-grant fails at the scope check with "Graph session is missing scope(s)" even though the roles are in place, while
+grant fails at the scope check with "Graph session is missing scope" (or "scopes") even though the roles are in place, while
 a job in a fresh sandbox succeeds. Seen on the dev account on 2026-10-14: job 1 after the grant completed, job 2
 failed on the stale token, with the download of the previous run working in both. The cached token expires on
 its own (managed identity tokens live up to 24 hours), so leave the nightly schedule alone rather than restarting

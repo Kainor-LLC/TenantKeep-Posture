@@ -398,7 +398,7 @@ Describe 'Export-PostureCaSnapshot' {
 
         It 'refuses a session missing Policy.Read.All and names the gap' {
             Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; Scopes = @('Directory.Read.All', 'Group.Read.All') } }
-            { Export-PostureCaSnapshot -OutRoot $script:OutRoot } | Should -Throw '*missing scope(s): Policy.Read.All*'
+            { Export-PostureCaSnapshot -OutRoot $script:OutRoot } | Should -Throw '*missing scope: Policy.Read.All*'
             Should -Invoke -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -Times 0 -Exactly -Scope It
         }
     }

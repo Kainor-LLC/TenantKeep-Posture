@@ -363,7 +363,7 @@ function Get-PostureLicenseAdvice {
 
     if ($null -ne $Record) {
         $Record['mode'] = $(if ($groups.Count -eq 0) { 'none' } elseif ($usePrice) { 'priced' } else { 'function' })
-        $Record['why'] = $(if ($groups.Count -eq 0) { 'the goals are covered; nothing to choose' } elseif ($usePrice) { 'every licence in the comparison has a price' } elseif ($null -eq $Price -or $Price.get_Count() -eq 0) { 'no price file' } else { "$($withoutPrice.Count) licence(s) in the comparison have no price" })
+        $Record['why'] = $(if ($groups.Count -eq 0) { 'the goals are covered; nothing to choose' } elseif ($usePrice) { 'every licence in the comparison has a price' } elseif ($null -eq $Price -or $Price.get_Count() -eq 0) { 'no price file' } else { Format-PostureCount $withoutPrice.Count 'licence in the comparison has no price' 'licences in the comparison have no price' })
         $Record['withoutPrice'] = @($withoutPrice)
         $Record['combinations'] = $made.Count
     }

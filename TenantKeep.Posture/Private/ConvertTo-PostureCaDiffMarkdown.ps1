@@ -45,7 +45,7 @@ function ConvertTo-PostureCaDiffMarkdown {
     & $line
     if (@($d.risk).Count -eq 0) { & $line 'None.'; & $line }
     else {
-        & $line "**$(@($d.risk).Count) change(s) need a look.**"
+        & $line "**$(Format-PostureCount @($d.risk).Count 'change needs' 'changes need') a look.**"
         & $line
         & $table @('Rule', 'Subject', 'Detail') @($d.risk | ForEach-Object { , @($_.rule, $_.subject, $_.detail) })
     }

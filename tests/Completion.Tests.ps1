@@ -430,10 +430,10 @@ Describe 'What a run still lacks' {
         ) | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content $errors
         $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match '2 step\(s\) could not be read\. Each row says why\. None of them is fixed by collecting again'
+        $html | Should -Match '2 steps could not be read\. Each row says why\. None of them is fixed by collecting again'
         $html | Should -Not -Match 'id="cmd-resume"'
         $html | Should -Match 'Run Health</a> says why for each; none of them is fixed by collecting again'
-        (Get-Content -Raw (@($r.Files) -like '*.md')[0]) | Should -Match '2 step\(s\) could not be read\. None of them is fixed by collecting again'
+        (Get-Content -Raw (@($r.Files) -like '*.md')[0]) | Should -Match '2 steps could not be read\. None of them is fixed by collecting again'
 
         Add-Content $errors (@{ collector = 'Entra'; step = 'Risky users'; message = 'Response status code does not indicate success: Forbidden (Forbidden).' } | ConvertTo-Json -Compress)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }

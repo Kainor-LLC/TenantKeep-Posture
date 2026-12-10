@@ -136,7 +136,7 @@ Describe 'Chart numbers when the evidence does not say' {
         $rows[2].'MTA-STS' | Should -Be 'not read' -Because 'a record the row does not carry was not read'
         $rep = New-PostureReport -Evidence $ev -OutputPath (Join-Path $TestDrive 'mail-out') -PassThru 6>$null
         $html = Get-Content -Raw ($rep.Files | Where-Object { $_ -like '*report.html' })
-        $html | Should -Match '1 of 3 custom domain\(s\) short of DKIM on, SPF hard fail and DMARC at quarantine or reject; 2 not fully read\.'
+        $html | Should -Match '1 of 3 custom domains short of DKIM on, SPF hard fail and DMARC at quarantine or reject; 2 not fully read\.'
         $row = [regex]::Match($html, '<tr><th scope="row">a\.example</th>.*?</tr>').Value
         $row | Should -Not -Match 't-err'
         ([regex]::Matches($row, 'sg-cell t-unk')).Count | Should -Be 3
@@ -172,7 +172,7 @@ Describe 'Chart numbers when the evidence does not say' {
         & $script:Say $d.encryption.segment | Should -Be @('Encrypted=1/ok', 'Not encrypted=1/err', 'Not reported=1/unk')
         $d.encryption.takeaway | Should -Be '50% of the 2 managed devices that say are encrypted; 1 does not say.'
         & $script:Say $d.checkIn.item | Should -Be @('Last 7 days=1/c1', '8 to 30 days=0/c1', '31 to 90 days=0/warn', 'Over 90 days=1/err', 'Not reported=1/unk') -Because 'a report built later says the same'
-        $d.checkIn.takeaway | Should -Be '1 managed device(s) had not checked in for a month or more when they were read; 1 did not say.'
+        $d.checkIn.takeaway | Should -Be '1 managed device had not checked in for a month or more when it was read; 1 did not say.'
         ($d.tiles | Where-Object label -eq 'Managed devices').sub | Should -Be '50% compliant' -Because 'the headline divides by the devices with a known state, and one page has one number'
         $d.devices.takeaway | Should -Be '50% of the 2 managed devices with a known compliance state are compliant; 1 has no known state. 1 is personally owned; 1 does not say who owns it.'
     }
@@ -417,9 +417,9 @@ Describe 'Chart numbers when the evidence does not say' {
         $d.siteSharing.takeaway | Should -Be 'The site list was read in part, and no site in that part is known to allow Anyone links.'
         $d = & $script:Data @{ '11-risky-users' = '[ { "RiskLevel": "high" } ]'; 'spo-sites' = '[ { "SharingCapability": "ExternalUserAndGuestSharing" } ]' }
         $d.riskyUsers.item[0].value | Should -Be 1
-        $d.riskyUsers.takeaway | Should -Be 'At least 1 user(s) at high risk in Identity Protection: the list was read in part.'
+        $d.riskyUsers.takeaway | Should -Be 'At least 1 user at high risk in Identity Protection: the list was read in part.'
         $d.siteSharing.anyone | Should -Be 'at least 1'
-        $d.siteSharing.takeaway | Should -Be 'At least 1 site(s) allow Anyone links; the site list was read in part.'
+        $d.siteSharing.takeaway | Should -Be 'At least 1 site allows Anyone links; the site list was read in part.'
     }
 
     It 'fills the sharing headline from the sites, and never with a zero nobody read' {
@@ -436,7 +436,7 @@ Describe 'Chart numbers when the evidence does not say' {
         $html = Get-Content -Raw ($rep.Files | Where-Object { $_ -like '*report.html' })
         $html | Should -Match '<div class="n">1</div><div class="l">Sites Allowing Anyone Links</div>'
         $view = [regex]::Match($html, '<section class="view" id="exposure">.*?</section>', 'Singleline').Value
-        $view | Should -Match '1 site\(s\) allow Anyone links\.'
+        $view | Should -Match '1 site allows Anyone links\.'
         $view | Should -Match 'Not collected, or with nothing in it: .*; guests \(06-users-guests\.json, the Entra collector\)'
         $view | Should -Not -Match 'come from the SharePoint and Teams collectors, not collected yet'
     }

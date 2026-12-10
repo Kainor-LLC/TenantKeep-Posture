@@ -312,10 +312,10 @@ Describe 'The Azure subscription list refused' {
         @($rh.notAttemptedAfterFailure | ForEach-Object { $_.step }) | Should -Be $script:PerSubscription
         @($rh.notAttemptedAfterFailure | ForEach-Object { $_.reason } | Sort-Object -Unique) | Should -Be @('Not attempted: the subscription list was not read.')
         $html = Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.html')[0]
-        $html | Should -Match '9 step\(s\) were not attempted, because a step they read from failed\.'
+        $html | Should -Match '9 steps were not attempted, because a step they read from failed\.'
         $html | Should -Match '<td>Azure</td><td>Defender for Cloud plans</td><td>Not attempted: the subscription list was not read\.</td>'
         $html | Should -Not -Match 'because the sign-in they depend on had ended'
-        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match 'Not attempted, because a step they read from failed: 9 step\(s\)\.'
+        Get-Content -Raw -LiteralPath (@($script:NoListReport.Files) -like '*.md')[0] | Should -Match 'Not attempted, because a step they read from failed: 9 steps\.'
         $azure = @($script:NoListReport.Report.results | Where-Object { $_.domain -eq 'azure' })
         $azure.Count | Should -BeGreaterThan 0
         @($azure | Where-Object { $_.status -in 'pass', 'fail' }) | Should -BeNullOrEmpty

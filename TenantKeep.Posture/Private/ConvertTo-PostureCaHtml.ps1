@@ -86,7 +86,7 @@ function ConvertTo-PostureCaHtml {
     }
     & $w '</div>'
     if (@($d.snapshot.errors).Count -gt 0) {
-        & $w "<div class=`"notice`"><strong>Snapshot errors.</strong> $(@($d.snapshot.errors).Count) collection step(s) failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete.</div>"
+        & $w "<div class=`"notice`"><strong>Snapshot errors.</strong> $(Format-PostureCount @($d.snapshot.errors).Count 'collection step' 'collection steps') failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete.</div>"
     }
     & $w '</section>'
 

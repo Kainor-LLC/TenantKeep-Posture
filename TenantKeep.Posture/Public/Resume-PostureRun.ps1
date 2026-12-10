@@ -139,7 +139,7 @@ function Resume-PostureRun {
     }
     if ($again.Count -eq 0) {
         $left = @($failures | Where-Object { [string]$_['cause'] -notin $retryable })
-        Write-Host "Nothing to collect again in $(Split-Path $folder -Leaf)$(if ($left.Count) { ": the $($left.Count) remaining failure(s) need a licence or role the tenant does not have, or are not set up there, which a second attempt would not change. After granting one, name its domain with -Collector" })."
+        Write-Host "Nothing to collect again in $(Split-Path $folder -Leaf)$(if ($left.Count) { ": the $(Format-PostureCount $left.Count 'remaining failure needs a licence or role the tenant does not have, or is not set up there' 'remaining failures need a licence or role the tenant does not have, or are not set up there'), which a second attempt would not change. After granting one, name its domain with -Collector" })."
         return
     }
     foreach ($c in $again) { Write-Host "Collecting $c again: $($why[$c])" }

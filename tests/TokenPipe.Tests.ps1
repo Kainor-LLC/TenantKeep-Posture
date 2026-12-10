@@ -119,9 +119,13 @@ Describe 'Stopping a token service the stop message did not reach' {
                 # The stop message does not land (here: it carries a secret the service refuses, and the service
                 # goes on listening), and the wait gives up at once.
                 Mock Wait-Job { }
-                Mock Remove-Job { }
+                # The service ends within about a second of its copy being marked ended, so under load it can have
+                # ended before Stop looks at the job, and then Stop removes it, which is right. What must never
+                # happen is the removal of a job still running: the mock records each job's state as it is removed.
+                $script:TokenPipeRemoved = [System.Collections.Generic.List[string]]::new()
+                Mock Remove-Job { foreach ($j in $Job) { $script:TokenPipeRemoved.Add([string]$j.State) } }
                 Stop-PostureTokenServer -Server @{ pipe = $server.pipe; secret = 'not-the-secret'; job = $server.job; session = $server.session } -Confirm:$false
-                Should -Invoke Remove-Job -Times 0 -Exactly
+                @($script:TokenPipeRemoved | Where-Object { $_ -notin 'Completed', 'Failed' }) | Should -BeNullOrEmpty -Because 'only a job that has ended may be removed'
                 $server.session['refreshToken'] | Should -BeNullOrEmpty
                 $server.session['tokens'].get_Count() | Should -Be 0
                 # Nobody connects again: the service sees the mark and ends by itself.

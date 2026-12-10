@@ -385,7 +385,7 @@ Describe 'The per-device files, streamed once per evaluation of the endpoint dom
         $files['09-intune-managed-devices'] = @(@($script:DeviceFiles['09-intune-managed-devices']) + @(, [ordered]@{ DeviceName = 'pc4'; AzureAdDeviceId = 'aad4' }))
         $dir = & $script:ThreeUnknown $files
         $r = InModuleScope TenantKeep.Posture -Parameters @{ Dir = $dir } { param($Dir) Get-PostureEndpointFact -Evidence $Dir }
-        $r.notEvaluated['EP-019'] | Should -Match '^1 row\(s\) of 09-intune-managed-devices do not say'
+        $r.notEvaluated['EP-019'] | Should -Match '^1 row of 09-intune-managed-devices does not say'
         $r.facts.Contains('mdeOnboardedPct') | Should -BeFalse
         $all = @(@($r.alternatives.results) + @($r.alternatives.sources | ForEach-Object { $_.results }))
         $all.Count | Should -Be 8

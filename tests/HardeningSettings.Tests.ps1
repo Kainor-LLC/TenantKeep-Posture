@@ -546,7 +546,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $loose = & $script:Spam @{ BulkThreshold = 7; HighConfidenceSpamAction = 'MoveToJmf'; MarkAsSpamNdrBackscatter = 'On' }
         $r = (& $script:Judge 'email' (& $script:SpamFiles $loose))['EM-034']
         $r.status | Should -Be 'fail'
-        $r.affected[0].detail | Should -Be 'bulk threshold 7 (limit 6); high-confidence spam: MoveToJmf; 1 advanced spam filter option(s) on'
+        $r.affected[0].detail | Should -Be 'bulk threshold 7 (limit 6); high-confidence spam: MoveToJmf; 1 advanced spam filter option on'
     }
 
     It 'EM-034 judges no other policy where a preset is known to cover everyone' {
@@ -589,7 +589,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         foreach ($case in @(
                 @(@{ HighConfidencePhishAction = 'Redirect' }, 'high-confidence phishing: Redirect'), @(@{ HighConfidencePhishQuarantineTag = 'DefaultFullAccessPolicy' }, 'high-confidence phishing held under DefaultFullAccessPolicy'),
                 @(@{ PhishZapEnabled = $false }, 'zero-hour auto purge off for phishing'), @(@{ SpamZapEnabled = $false }, 'zero-hour auto purge off for spam'),
-                @(@{ AllowedSenders = @('a@partner.example') }, '1 allowed sender(s)'), @(@{ AllowedSenderDomains = @('partner.example', 'other.example') }, '2 allowed sender domain(s)'),
+                @(@{ AllowedSenders = @('a@partner.example') }, '1 allowed sender'), @(@{ AllowedSenderDomains = @('partner.example', 'other.example') }, '2 allowed sender domains'),
                 @(@{ InlineSafetyTipsEnabled = $false }, 'safety tips off'), @(@{ MarkAsSpamBulkMail = 'Off' }, 'bulk mail is not marked as spam'), @(@{ PhishSpamAction = 'MoveToJmf' }, 'phishing: MoveToJmf'))) {
             $r = (& $script:Judge 'email' (& $script:SpamFiles (& $script:Spam $case[0])))['EM-034']
             $r.status | Should -Be 'fail' -Because $case[1]
@@ -637,7 +637,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $weak = & $script:Phish @{ PhishThresholdLevel = 1; TargetedUserProtectionAction = 'NoAction'; ExcludedDomains = @('partner.example') }
         $r = (& $script:Judge 'email' (& $script:PhishFiles $weak))['EM-036']
         $r.status | Should -Be 'fail'
-        $r.affected[0].detail | Should -Be 'phishing threshold 1 (at least 3); impersonated people: NoAction; 1 trusted domain(s) skip impersonation protection'
+        $r.affected[0].detail | Should -Be 'phishing threshold 1 (at least 3); impersonated people: NoAction; 1 trusted domain skips impersonation protection'
         (& $script:Judge 'email' (& $script:PhishFiles $weak $true))['EM-036'].status | Should -Be 'pass' -Because 'the preset covers everyone'
         $files = & $script:PhishFiles $weak; $files.Remove('exo-04-preset-rules-mdo')
         $half = & $script:Judge 'email' $files

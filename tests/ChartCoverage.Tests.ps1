@@ -368,7 +368,7 @@ Describe 'What lapses next' {
         $card | Should -Match '>not all read</text>' -Because 'no SAML certificate seen to have expired is not none'
         $card | Should -Match '>none read in 180 days</text>'
         $card | Should -Match 'SAML signing certificates none read'
-        $card | Should -Match 'At least 1 application credential\(s\) have no date\.'
+        $card | Should -Match 'At least 1 application credential has no date\.'
         $r.md | Should -Match '\| at least 2 in the month \| Application secrets and certificates \|'
         # No credential seen without a date is not none either, and a summary that does not say is not a full one.
         $f['10-app-registrations-summary'] = '{ "Applications": 5, "Credentials": 2, "Expired": 0, "Undated": 0, "Later": 0, "DueByDay": { "2026-11-20": 2 } }'

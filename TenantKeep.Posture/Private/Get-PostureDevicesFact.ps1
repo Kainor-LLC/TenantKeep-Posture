@@ -104,7 +104,7 @@ function Get-PostureDevicesFact {
         }
     }
     if (-not $haveEntra) { & $missing @('DEV-002', 'DEV-003', 'DEV-005') '08-entra-devices' }
-    elseif ($e.vague -gt 0) { foreach ($id in 'DEV-002', 'DEV-003', 'DEV-005', 'DEV-020', 'DEV-023') { $notEvaluated[$id] = "$($e.vague) row(s) of 08-entra-devices do not say whether the device is on, stale, what it runs or how it is joined. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
+    elseif ($e.vague -gt 0) { foreach ($id in 'DEV-002', 'DEV-003', 'DEV-005', 'DEV-020', 'DEV-023') { $notEvaluated[$id] = "$(Format-PostureCount $e.vague 'row of 08-entra-devices does' 'rows of 08-entra-devices do') not say whether the device is on, stale, what it runs or how it is joined. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         $facts.entraDevices = $e.enabled
         $facts.entraJoined = $e.entraJoined; $facts.hybridJoined = $e.hybridJoined; $facts.registered = $e.registered
@@ -119,7 +119,7 @@ function Get-PostureDevicesFact {
         # joined, from none of them to all.
         elseif ($e.unsaid -gt 0 -and $null -ne $t.maxHybridJoinedPct -and $null -ne ($t.maxHybridJoinedPct -as [double])) {
             $max = $t.maxHybridJoinedPct -as [double]
-            $say = "$($e.unsaid) device(s) in 08-entra-devices do not say how they are joined"
+            $say = "$(Format-PostureCount $e.unsaid 'device in 08-entra-devices does not say how it is joined' 'devices in 08-entra-devices do not say how they are joined')"
             if ($facts.hybridJoinedPct -gt $max) { $partialOf['DEV-003'] = @{ note = "$say, and the share is over the target whichever of them are hybrid joined."; noAnswer = "$say." } }
             elseif ((& $pct ($e.hybridJoined + $e.unsaid) $judged) -gt $max) { $notEvaluated['DEV-003'] = "$say, so the share of hybrid joined devices could be on either side of the target. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         }
@@ -138,7 +138,7 @@ function Get-PostureDevicesFact {
                 # The same for the recovery keys: the share is lowest when only the devices without a key are joined to
                 # Entra, and highest when only those with one are. With none known to be joined there is no share at all.
                 $min = $(if ($null -ne $t.minBitLockerEscrowedPct) { $t.minBitLockerEscrowedPct -as [double] })
-                $say = "$unsaidWindows Windows device(s) in 08-entra-devices do not say how they are joined"
+                $say = "$(Format-PostureCount $unsaidWindows 'Windows device in 08-entra-devices does not say how it is joined' 'Windows devices in 08-entra-devices do not say how they are joined')"
                 $over = { param([int] $Keyed, [int] $All) $All -gt 0 -and $null -ne $min -and (& $pct $Keyed $All) -ge $min }
                 if ($e.windows -eq 0 -or ((& $over $e.escrowed ($e.windows + $e.unsaidNoKey)) -ne (& $over ($e.escrowed + $e.unsaidKeyed) ($e.windows + $e.unsaidKeyed)))) { $notEvaluated['DEV-005'] = "$say, so which of them have to have a recovery key in Entra is not known, and the answer could be either. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
                 elseif (-not (& $over $e.escrowed $e.windows)) { $partialOf['DEV-005'] = @{ note = "Judged on the devices that say how they are joined; $say, and the share is under the limit whichever of them are joined to Entra."; noAnswer = "$say." } }
@@ -200,7 +200,7 @@ function Get-PostureDevicesFact {
         if ($os -eq 'macOS' -and [string](& $v $row 'ManagementAgent') -eq 'jamf') { $i.partnerMacs++ }
     }
     if (-not $haveManaged) { & $missing @('DEV-001', 'DEV-004', 'DEV-006', 'DEV-007', 'DEV-014', 'DEV-019', 'DEV-021') '09-intune-managed-devices' }
-    elseif ($i.vague -gt 0) { foreach ($id in 'DEV-001', 'DEV-004', 'DEV-006', 'DEV-007', 'DEV-014', 'DEV-019', 'DEV-020', 'DEV-021', 'DEV-022', 'DEV-023', 'DEV-027') { $notEvaluated[$id] = "$($i.vague) row(s) of 09-intune-managed-devices do not say what the device runs, whether it is compliant, what manages it, or the setting this check reads. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
+    elseif ($i.vague -gt 0) { foreach ($id in 'DEV-001', 'DEV-004', 'DEV-006', 'DEV-007', 'DEV-014', 'DEV-019', 'DEV-020', 'DEV-021', 'DEV-022', 'DEV-023', 'DEV-027') { $notEvaluated[$id] = "$(Format-PostureCount $i.vague 'row of 09-intune-managed-devices does' 'rows of 09-intune-managed-devices do') not say what the device runs, whether it is compliant, what manages it, or the setting this check reads. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
     else {
         $facts.managedDevices = $i.total
         $facts.intuneCompliancePct = $(if ($i.known -gt 0) { & $pct $i.compliant $i.known } else { $null })
@@ -272,7 +272,7 @@ function Get-PostureDevicesFact {
         if (-not $haveAd) {
             $noAd = 'ad-06-computers.json was not collected, so the workstations in Active Directory that Entra does not know were not counted'
             $runAd = 'Run Get-ADBaseline.ps1 (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence. A tenant with no Active Directory says so in its profile (identityModel).'
-            $seen = "$($adOnly.Count) of $($hybridActive.count) hybrid-joined Windows device(s) in use have no cloud management"
+            $seen = "$($adOnly.Count) of $(Format-PostureCount $hybridActive.count 'hybrid-joined Windows device' 'hybrid-joined Windows devices') in use $(if ($adOnly.Count -eq 1) { 'has' } else { 'have' }) no cloud management"
             if ($inUseCount -eq 0) { if (-not $notEvaluated.Contains('DEV-020')) { $notEvaluated['DEV-020'] = "$seen, but $noAd. $runAd" } }
             else { $partialOf['DEV-020'] = @{ note = "Judged on the devices Entra knows: $noAd."; noAnswer = "$seen, which is within the limit, but $noAd. $runAd" } }
         }
@@ -280,7 +280,7 @@ function Get-PostureDevicesFact {
         # joined. The share is lowest when only the managed ones are, highest when only the ones nothing manages are.
         $unsaidNote = $null
         if ($hybridActive.unsaid -gt 0 -and -not $notEvaluated.Contains('DEV-020')) {
-            $say = "$($hybridActive.unsaid) Windows device(s) in use in 08-entra-devices do not say how they are joined"
+            $say = "$(Format-PostureCount $hybridActive.unsaid 'Windows device in use in 08-entra-devices does not say how it is joined' 'Windows devices in use in 08-entra-devices do not say how they are joined')"
             $max = $t.maxAdOnlyWindowsPct -as [double]
             $unmanaged = @($hybridActive.unsaidUnmanaged | Where-Object { -not $inIntune.Contains($_) }).Count
             $lowest = $(if (($inUseCount + $hybridActive.unsaid - $unmanaged) -gt 0) { & $pct $adOnlyCount ($inUseCount + $hybridActive.unsaid - $unmanaged) } else { 0 })
@@ -289,7 +289,7 @@ function Get-PostureDevicesFact {
             elseif ($null -eq $max -or $highest -gt $max) { $notEvaluated['DEV-020'] = "$say, so which of them are hybrid joined is not known, and the share of devices only Active Directory manages could be on either side of the limit. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         }
         # Judged on the computers whose rows can say: a gap among them fails, and none is no answer.
-        if ($haveAd -and $ad.vague -gt 0) { $partialOf['DEV-020'] = @{ note = "Judged on the computers in Active Directory whose rows say what they are; $($ad.vague) do not."; noAnswer = "$($ad.vague) row(s) of ad-06-computers do not say whether the computer is a server or a domain controller, what it runs, or whether it signed in lately, so the devices only Active Directory manages are not all known. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." } }
+        if ($haveAd -and $ad.vague -gt 0) { $partialOf['DEV-020'] = @{ note = "Judged on the computers in Active Directory whose rows say what they are; $($ad.vague) do not."; noAnswer = "$(Format-PostureCount $ad.vague 'row of ad-06-computers does' 'rows of ad-06-computers do') not say whether the computer is a server or a domain controller, what it runs, or whether it signed in lately, so the devices only Active Directory manages are not all known. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." } }
         if ($unsaidNote) {
             if ($partialOf.ContainsKey('DEV-020')) { $partialOf['DEV-020'].note = "$($partialOf['DEV-020'].note) $unsaidNote" } else { $partialOf['DEV-020'] = @{ note = $unsaidNote; noAnswer = $unsaidNote } }
         }
@@ -318,7 +318,7 @@ function Get-PostureDevicesFact {
         $unsynced = @($vppRows | Where-Object { (& $syncOf $_) -eq 'late' })
         $syncUnsaid = @($vppRows | Where-Object { (& $syncOf $_) -eq 'unsaid' }).Count
         $facts.vppTokensNotSyncing = $(if ($null -eq $vpp -or ($unsynced.Count -eq 0 -and $syncUnsaid -gt 0)) { $null } else { $unsynced.Count })
-        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $($facts.applePushCertDays) day(s)"; moduleLabel = $true } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }) +
+        $affected.appleExpiry = @(@($(if ($facts.applePushCertPresent -and $facts.applePushCertDays -lt [int]$t.minAppleCertDays) { [ordered]@{ name = 'Apple push certificate'; detail = "expires in $(Format-PostureCount $facts.applePushCertDays 'day' 'days')"; moduleLabel = $true } })) + @($soon | ForEach-Object { [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = "expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'ExpirationDateTime')).ToString('yyyy-MM-dd'))" } }) +
             @($unsynced | ForEach-Object { $last = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'LastSyncDateTime'); [ordered]@{ name = "VPP token $((Get-PostureValue $_ 'OrganizationName'))"; detail = $(if ($last) { "last synced $($last.ToString('yyyy-MM-dd'))" } else { 'has never synced' }) } }))
     }
 
@@ -911,7 +911,7 @@ function Get-PostureDevicesFact {
         $facts.intuneRoleGroupsUnprotected = $openGroups.Count
         $affected.intuneRoleGroupsUnprotected = @($openGroups | Sort-Object { $_.name })
         if ($unknownGroups -gt 0) {
-            $said = "whether $unknownGroups group(s) that hold an Intune role are protected is not known, as 09-intune-role-groups.json does not say"
+            $said = "whether $(Format-PostureCount $unknownGroups 'group that holds an Intune role is' 'groups that hold an Intune role are') protected is not known, as 09-intune-role-groups.json does not say"
             $partialOf['DEV-047'] = @{ note = "Judged on the groups that were read; $said."; noAnswer = "No group that was read is unprotected, but $said. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
         }
     }
@@ -932,7 +932,7 @@ function Get-PostureDevicesFact {
         $tags = & $load '09-intune-scope-tags'
         $facts.intuneScopeTags = $(if ($null -ne $tags) { @($tags | Where-Object { $_ -and (Get-PostureValue $_ 'IsBuiltIn') -ne $true }).Count } else { $null })
         $scopeWords = @{ allDevices = 'every device'; allLicensedUsers = 'every user'; allDevicesAndLicensedUsers = 'every device and every user' }
-        $affected.intuneRolesOrgWide = @($orgWide | ForEach-Object { [ordered]@{ name = "$([string](Get-PostureValue $_ 'DisplayName')) ($([string](Get-PostureValue $_ 'RoleName')))"; detail = "over $($scopeWords[[string](Get-PostureValue $_ 'ScopeType')]); $([int](Get-PostureValue $_ 'MemberGroups')) member group(s)" } })
+        $affected.intuneRolesOrgWide = @($orgWide | ForEach-Object { [ordered]@{ name = "$([string](Get-PostureValue $_ 'DisplayName')) ($([string](Get-PostureValue $_ 'RoleName')))"; detail = "over $($scopeWords[[string](Get-PostureValue $_ 'ScopeType')]); $(Format-PostureCount ([int](Get-PostureValue $_ 'MemberGroups')) 'member group' 'member groups')" } })
     }
 
     # DEV-024: the on-premises certificate connectors (SCEP through NDES, PKCS). One Intune calls inactive, or one

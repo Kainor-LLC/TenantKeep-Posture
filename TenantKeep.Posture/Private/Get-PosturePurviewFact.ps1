@@ -158,9 +158,9 @@ function Get-PosturePurviewFact {
             $labelsSaid = Test-PostureRowPresent $global 'Labels'
             if ($labelsSaid -and $unique.Count -gt $maxGlobal) { $facts.globalLabelsPublished = $unique.Count }
             elseif (-not $labelsSaid) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "A label policy published to everyone does not say which labels it publishes. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
-            elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$($unsure.Count) enabled label policy(ies) do not say where they are published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
+            elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$(Format-PostureCount $unsure.Count 'enabled label policy does not say where it is' 'enabled label policies do not say where they are') published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
             else { $facts.globalLabelsPublished = $unique.Count }
-            $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(@(& $list (Get-PostureValue $_ 'Labels')).Count) label(s)" } })
+            $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(Format-PostureCount @(& $list (Get-PostureValue $_ 'Labels')).Count 'label' 'labels')" } })
         }
         $sites = & $load 'spo-sites-summary'
         $facts.labeledSites = $(if ($null -ne $sites) { Get-PostureNumber $sites 'Labeled' } else { $null })
@@ -299,7 +299,7 @@ function Get-PosturePurviewFact {
         if ($unblocked.Count -gt 0 -and $unsaid.Count -gt 0) {
             $facts.dlpSensitiveTypesUnblocked = $null
             if (@(& $rows $dlpRules | Where-Object { Test-PostureValuePresent $_ 'SensitiveInformationTypes' }).Count -eq 0) { $notEvaluated['PV-014'] = "pv-02-dlp-rules.json was collected before TenantKeep read which sensitive information types a rule looks for. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
-            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types are not blocked by a rule that says what it looks for, but $($unsaid.Count) blocking rule(s) of an enforced DLP policy do not say which types they look for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types $(if ($unblocked.Count -eq 1) { 'is' } else { 'are' }) not blocked by a rule that says what it looks for, but $(Format-PostureCount $unsaid.Count 'blocking rule of an enforced DLP policy does not say which types it looks' 'blocking rules of an enforced DLP policy do not say which types they look') for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
         }
     }
 

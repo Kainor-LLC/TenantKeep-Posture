@@ -57,7 +57,7 @@ function Get-PostureNetworkFact {
         $said = @($Rows | Where-Object { $null -ne (& $v $_ 'NestedGroups') })
         $nested = @($said | Where-Object { (Get-PostureNumber $_ 'NestedGroups') -gt 0 })
         $facts[$Fact] = $nested.Count
-        $affected[$Fact] = @($nested | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "$((& $v $_ 'NestedGroups')) assigned group(s) with another group inside" } })
+        $affected[$Fact] = @($nested | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "$(Format-PostureCount (& $v $_ 'NestedGroups') 'assigned group' 'assigned groups') with another group inside" } })
         if ($said.Count -lt @($Rows).Count) {
             $short = "$(@($Rows).Count - $said.Count) of $(@($Rows).Count) $What do not say whether a group assigned to them holds another group ($File.json)"
             $partial[$Id] = @{ note = "Judged on the others; $short."; noAnswer = "$short. $again" }
@@ -316,7 +316,7 @@ function Get-PostureNetworkFact {
             $undated = @($withBypass | Where-Object { $null -eq (& $age $_) })
             $facts.tlsBypassRules = [int](@($withBypass | ForEach-Object { [int](& $v $_ 'BypassRules') }) + 0 | Measure-Object -Sum).Sum
             $facts.tlsBypassPoliciesStale = $(if ($stale.Count -gt 0) { $stale.Count } elseif ($undated.Count -gt 0) { $null } else { 0 })
-            $affected.tlsBypassPoliciesStale = @($stale | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "$([int](& $v $_ 'BypassRules')) bypass rule(s), last changed $(& $age $_) days ago" } })
+            $affected.tlsBypassPoliciesStale = @($stale | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = "$(Format-PostureCount ([int](& $v $_ 'BypassRules')) 'bypass rule' 'bypass rules'), last changed $(& $age $_) days ago" } })
             if ($withBypass.Count -eq 0) { $notEvaluated['NET-011'] = 'No TLS inspection policy has a bypass rule of its own.' }
             elseif ($null -eq $facts.tlsBypassPoliciesStale) { $notEvaluated['NET-011'] = "When the TLS inspection policies were last changed could not be read. $again" }
         }
@@ -333,7 +333,7 @@ function Get-PostureNetworkFact {
         $caeUnknown = @($caeAnswers | Where-Object { $null -eq $_.off }).Count
         $facts.policiesDisablingCae = $(if ($caeOff.Count -eq 0 -and $caeUnknown -gt 0) { $null } else { $caeOff.Count })
         $affected.policiesDisablingCae = @($caeOff | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = 'turns continuous access evaluation off' } })
-        if ($caeOff.Count -eq 0 -and $caeUnknown -gt 0) { $notEvaluated['NET-019'] = "$caeUnknown row(s) of gsa-08-conditional-access.json do not say whether the policy turns continuous access evaluation off. $again" }
+        if ($caeOff.Count -eq 0 -and $caeUnknown -gt 0) { $notEvaluated['NET-019'] = "$(Format-PostureCount $caeUnknown 'row of gsa-08-conditional-access.json does' 'rows of gsa-08-conditional-access.json do') not say whether the policy turns continuous access evaluation off. $again" }
     }
 
     # ---- Conditional Access and the network: the compliant network (NET-018), Private Access applications (NET-021) ----
@@ -386,7 +386,7 @@ function Get-PostureNetworkFact {
         $facts[$Fact] = $(if ($bare.Count -gt 0 -or $open.Count -eq 0) { $bare.Count } else { $null })
         $affected[$Fact] = @($bare | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'Name'); detail = $Detail } })
         if ($open.Count -eq 0) { return }
-        $said = "$($open.Count) application(s) have only a policy that asks some for $What, or one the snapshot does not settle (by $($why -join ', ')): $(@($open | Select-Object -First 5) -join ', ')$(if ($open.Count -gt 5) { " and $($open.Count - 5) more" })."
+        $said = "$(Format-PostureCount $open.Count 'application has' 'applications have') only a policy that asks some for $What, or one the snapshot does not settle (by $($why -join ', ')): $(@($open | Select-Object -First 5) -join ', ')$(if ($open.Count -gt 5) { " and $($open.Count - 5) more" })."
         if ($bare.Count -gt 0) { $notes[$Id] = (@($notes[$Id], "Not counted: $said") | Where-Object { $_ }) -join ' ' }
         else { $notEvaluated[$Id] = "$said Whether that covers everyone who reaches them is not in the evidence. A policy for all users settles it." }
     }
@@ -486,7 +486,7 @@ function Get-PostureNetworkFact {
         # Remote Desktop to a host published on a run of ports wide enough to hold 88 and 389: a domain controller or not.
         $dcMaybe = @($onRows | Where-Object { (Get-PostureNumber $_ 'DomainControllerRdp') -le 0 -and (Get-PostureNumber $_ 'MaybeDomainControllerRdp') -gt 0 })
         $notTold = @(
-            if ($dcMaybe.Count -gt 0) { "$($dcMaybe.Count) application(s) take Remote Desktop to a host that is published on a run of ports that would include a domain controller's (88 and 389), so whether it is one cannot be told: $(@($dcMaybe | Select-Object -First 5 | ForEach-Object { [string](& $v $_ 'Name') }) -join ', ')$(if ($dcMaybe.Count -gt 5) { " and $($dcMaybe.Count - 5) more" }). Publishing only the ports the host uses settles it." }
+            if ($dcMaybe.Count -gt 0) { "$(Format-PostureCount $dcMaybe.Count 'application takes' 'applications take') Remote Desktop to a host that is published on a run of ports that would include a domain controller's (88 and 389), so whether it is one cannot be told: $(@($dcMaybe | Select-Object -First 5 | ForEach-Object { [string](& $v $_ 'Name') }) -join ', ')$(if ($dcMaybe.Count -gt 5) { " and $($dcMaybe.Count - 5) more" }). Publishing only the ports the host uses settles it." }
             if ($dcSilent -gt 0) { "Whether $dcSilent of $($onRows.Count) applications take Remote Desktop to a domain controller is not known (gsa-10-private-app-segments.json). $again" }
         ) -join ' '
         if ($dcApps.Count -eq 0) {

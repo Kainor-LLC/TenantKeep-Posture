@@ -107,8 +107,8 @@ Describe 'Get-PostureRoleHolder' {
         @($h.unread | ForEach-Object { "$($_.name)|$($_.missing)" }) | Should -Be @('SG-Tier0-Admins|members')
         InModuleScope TenantKeep.Posture -Parameters @{ H = $h } {
             param($H)
-            Get-PostureRoleHolderGap -Holder $H | Should -Be '1 group(s) hold a role and this evidence is from before their members were read (SG-Tier0-Admins)'
-            Get-PostureRoleHolderGap -Holder $H -Role 'Global Administrator' -Standing | Should -Match '1 group\(s\) hold Global Administrator'
+            Get-PostureRoleHolderGap -Holder $H | Should -Be '1 group holds a role and this evidence is from before its members were read (SG-Tier0-Admins)'
+            Get-PostureRoleHolderGap -Holder $H -Role 'Global Administrator' -Standing | Should -Match '1 group holds Global Administrator'
             Get-PostureRoleHolderGap -Holder $H -Role 'Exchange Administrator' | Should -BeNullOrEmpty -Because 'the unopened group does not hold that role'
         }
     }
@@ -218,13 +218,13 @@ Describe 'A group that holds a role and was not opened' {
             $r = $script:T.by['AU-008']
             $r.status | Should -Be 'fail'
             @($r.affected | ForEach-Object { $_.name }) | Should -Be @('erin.eligible@contoso.example')
-            $r.reason | Should -Be 'Judged on the 4 administrators that were read; 1 group(s) hold a role and this evidence is from before their members were read (SG-Tier0-Admins).'
+            $r.reason | Should -Be 'Judged on the 4 administrators that were read; 1 group holds a role and this evidence is from before its members were read (SG-Tier0-Admins).'
         }
 
         It 'has no count of Global Administrators: two and an eligible one were seen and the group''s people are unknown (ID-001)' {
             $r = $script:T.by['ID-001']
             $r.status | Should -Be 'notEvaluated' -Because 'three would pass, and the group could hold twenty more'
-            $r.reason | Should -Match '^3 Global Administrators among the role holders that were read, but 1 group\(s\) hold Global Administrator'
+            $r.reason | Should -Match '^3 Global Administrators among the role holders that were read, but 1 group holds Global Administrator'
             $r.reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Entra"
         }
 
@@ -250,7 +250,7 @@ Describe 'A group that holds a role and was not opened' {
     It 'fails ID-001 on a floor that is already over the limit' {
         $t = & $script:Checks (& $script:Tenant 'old-many' -NoHolders -ExtraGlobalAdmins 5)
         $t.by['ID-001'].status | Should -Be 'fail'
-        $t.by['ID-001'].reason | Should -Match '^At least 8: 1 group\(s\) hold Global Administrator'
+        $t.by['ID-001'].reason | Should -Match '^At least 8: 1 group holds Global Administrator'
     }
 
     It 'takes no group as read from a summary that does not carry the list (<_>)' -ForEach 'GroupsNotRead', 'EligibleMembersNotRead' {
@@ -323,13 +323,13 @@ Describe 'A group that holds a role and was not opened' {
 
     It 'says so in the collector''s own words when it could not open the group' {
         $t = & $script:Checks (& $script:Tenant 'denied' -GroupsNotRead 'SG-Tier0-Admins')
-        $t.by['AU-008'].reason | Should -Be 'Judged on the 4 administrators that were read; the members of 1 group(s) that hold a role were not read (SG-Tier0-Admins).'
+        $t.by['AU-008'].reason | Should -Be 'Judged on the 4 administrators that were read; the members of 1 group that holds a role were not read (SG-Tier0-Admins).'
         $t.by['ID-001'].status | Should -Be 'notEvaluated'
     }
 
     It 'treats who can join a group as unknown for who is an administrator, not for who holds the role today' {
         $t = & $script:Checks (& $script:Tenant 'pim-denied' -EligibleNotRead 'SG-Tier0-Admins')
-        $t.by['AU-008'].reason | Should -Match 'who can join 1 group\(s\) that hold a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
+        $t.by['AU-008'].reason | Should -Match 'who can join 1 group that holds a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
         $t.by['ID-001'].status | Should -Be 'fail' -Because 'five were seen, and who can join the group can only add'
         $t.by['ID-001'].reason | Should -Match '^At least 5: who can join 1 group'
         $t.by['ID-002'].reason | Should -Not -Match 'who can join' -Because 'it asks who holds the role today'

@@ -75,7 +75,7 @@ function ConvertTo-PostureReportMarkdown {
         $cp = $r.copilot
         & $line '### Copilot readiness'
         & $line
-        if ($cp.blocked) { & $line "**Blocked.** $(@($cp.blockedBy).Count) hard gate(s) not passed: $(@($cp.blockedBy | ForEach-Object { "$(& $esc $_.code) $(& $esc $_.title) ($(& $esc $_.status))" }) -join '; ')." }
+        if ($cp.blocked) { & $line "**Blocked.** $(Format-PostureCount @($cp.blockedBy).Count 'hard gate' 'hard gates') not passed: $(@($cp.blockedBy | ForEach-Object { "$(& $esc $_.code) $(& $esc $_.title) ($(& $esc $_.status))" }) -join '; ')." }
         else { & $line "**Readiness $(& $esc (& $num $cp.readinessPct '%')).** $(& $esc $cp.standing)" }
         & $line
         & $table @('Gate', 'Hard', 'Status', 'Title') @($cp.gates | ForEach-Object { , @($_.code, $(if ($_.hard) { 'yes' } else { '' }), $_.status, $_.title) })
@@ -101,7 +101,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line "## Trend since $(& $fmtDate $tr.previousCheckedUtc)"
         & $line
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
-        & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))); checks judged: $(& $esc $tr.coverageBefore.text) before, $(& $esc $tr.coverageAfter.text) now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
+        & $line "Score $(& $esc (& $num $tr.scoreBefore)) to $(& $esc (& $num $tr.scoreAfter)) ($(& $esc (& $signed $tr.scoreDelta))); checks judged: $(& $esc $tr.coverageBefore.text) before, $(& $esc $tr.coverageAfter.text) now. $(Format-PostureCount @($tr.newFailures).Count 'check' 'checks') started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved."
         & $line
         if ($tr.Contains('tierNote') -and $tr.tierNote) { & $line (& $esc $tr.tierNote); & $line }
         if ($tr.catalogChanged) { & $line "The check catalog changed between these runs ($(& $esc $tr.catalogBefore) to $(& $esc $tr.catalogAfter)), so the two scores are not measured the same way. $(& $esc (@($tr.catalogNotes) -join ' '))"; & $line }
@@ -345,7 +345,7 @@ function ConvertTo-PostureReportMarkdown {
     if (-not $r.ca -and $caMissing.Count) { & $line "The Conditional Access snapshot in this run is incomplete: $(& $esc ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; $(& $code $(if ($r.Contains('caResume')) { $r.caResume } else { Get-PostureResumeCommand -Collector Entra })) takes the snapshot again."; & $line }
     elseif (-not $r.ca) { & $line 'No Conditional Access snapshot in the evidence folder.'; & $line }
     else {
-        & $line "$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation is in ca-document.html next to the snapshot."
+        & $line "$(Format-PostureCount @($r.ca.policies).Count 'policy' 'policies'), $(Format-PostureCount $r.ca.flagCount 'health flag' 'health flags'). The full documentation is in ca-document.html next to the snapshot."
         & $line
         $cols = @($r.ca.matrix.columns)
         & $table (@('Policy') + @($cols | ForEach-Object { $_.label })) @($r.ca.matrix.rows | ForEach-Object { $row = $_; , (@($row.name) + @($cols | ForEach-Object { $row.cells[$_.key] })) })
@@ -398,15 +398,15 @@ function ConvertTo-PostureReportMarkdown {
     if ($rh -and @($rh.failures).Count -gt 0) {
         & $line '### Run health'
         & $line
-        if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { & $line "$(@($rh.failures).Count) step(s) could not be read. After granting a role, collect only what failed: $(& $code $rh.resume)" }
-        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $line "$(@($rh.failures).Count) step(s) could not be read. None of them is fixed by collecting again the same way: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how." }
-        else { & $line "$(@($rh.failures).Count) step(s) could not be read. None of them is fixed by collecting again: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in." }
+        if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. After granting a role, collect only what failed: $(& $code $rh.resume)" }
+        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. None of them is fixed by collecting again the same way: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how." }
+        else { & $line "$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. None of them is fixed by collecting again: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in." }
         & $line
         & $table @('Domain', 'Step', 'Why', 'What to do') @($rh.failures | ForEach-Object { , @($_.collector, $_.step, $_.causeLabel, $_.advice) })
         $approve = @($rh.failures | Where-Object { $_.Contains('approve') -and $_.approve } | ForEach-Object { [string]$_.approve } | Select-Object -Unique)
         if ($approve.Count -gt 0) { & $line; & $line "A Global Administrator approves the TenantKeep app again here: $(& $url $approve[0])" }
         if ($rh.Contains('notAttemptedAfterFailure') -and @($rh.notAttemptedAfterFailure).Count) {
-            & $line; & $line "Not attempted, because a step they read from failed: $(@($rh.notAttemptedAfterFailure).Count) step(s). They are read when it is."; & $line
+            & $line; & $line "Not attempted, because a step they read from failed: $(Format-PostureCount @($rh.notAttemptedAfterFailure).Count 'step. It is' 'steps. They are') read when it is."; & $line
             & $table @('Domain', 'Step not attempted', 'Why') @(foreach ($x in $rh.notAttemptedAfterFailure) { , @($x.collector, $x.step, $x.reason) })
         }
     }
@@ -425,7 +425,7 @@ function ConvertTo-PostureReportMarkdown {
         & $line
         if (@($rh.notFinished).Count) { & $line "Did not finish: $(& $esc (@($rh.notFinished) -join ', ')). Collect only what is missing, into the same run: $(& $code $rh.resume)"; & $line }
         if (@($rh.stoppedIn).Count) { & $table @('Domain', 'Step that started and never finished') @(foreach ($x in $rh.stoppedIn) { , @($x.collector, $x.step) }) }
-        if ($rh.Contains('notAttempted') -and @($rh.notAttempted).Count) { & $line "Not attempted, because the sign-in had ended: $(@($rh.notAttempted).Count) step(s)."; & $line; & $table @('Domain', 'Step not attempted') @(foreach ($x in $rh.notAttempted) { , @($x.collector, $x.step) }) }
+        if ($rh.Contains('notAttempted') -and @($rh.notAttempted).Count) { & $line "Not attempted, because the sign-in had ended: $(Format-PostureCount @($rh.notAttempted).Count 'step' 'steps')."; & $line; & $table @('Domain', 'Step not attempted') @(foreach ($x in $rh.notAttempted) { , @($x.collector, $x.step) }) }
         if (@($rh.stale).Count) { & $line 'Files left from an earlier attempt, not read:'; & $line; & $table @('File', 'Domain', 'Step') @(foreach ($x in $rh.stale) { , @($x.file, $x.collector, $x.step) }) }
         if (@($rh.cutShort).Count) { $names = @($rh.cutShort | ForEach-Object { & $code $_ }) -join ', '; & $line "Files that were not finished, never read: $names"; & $line }
     }
@@ -442,7 +442,7 @@ function ConvertTo-PostureReportMarkdown {
     if ($rh -and $rh.Contains('passReasons') -and @($rh.passReasons).Count) {
         & $line '### Passed, with a reason'
         & $line
-        & $line "$(@($rh.passReasons).Count) check(s) pass and say something about how they were judged. Read it before relying on the pass."
+        & $line "$(Format-PostureCount @($rh.passReasons).Count 'check passes and says something about how it was' 'checks pass and say something about how they were') judged. Read it before relying on the pass."
         & $line
         & $table @('Check', 'Title', 'Why') @(foreach ($x in $rh.passReasons) { , @($x.id, $x.title, $x.reason) })
     }

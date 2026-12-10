@@ -374,7 +374,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $r = $run.results | Where-Object id -eq 'TS-001'
             $r.status | Should -Be 'fail'
             @($r.affected | ForEach-Object { $_.name }) | Should -Be @('alpha', 'gamma') -Because 'beta is excepted and the gamma exception expired'
-            $r.reason | Should -Match '1 object\(s\) accepted by exception; 2 remain\. 1 expired exception\(s\) ignored\.'
+            $r.reason | Should -Match '1 object accepted by exception; 2 remain\. 1 expired exception ignored\.'
         }
     }
 
@@ -401,7 +401,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $r = (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Exception $one -Evidence $Ev -FactProvider $capped).results | Where-Object id -eq 'TS-001'
             $r.affectedCount | Should -Be 1199
             $r.affectedListed | Should -Be 2
-            $r.reason | Should -Match '1 object\(s\) accepted by exception; 1199 remain'
+            $r.reason | Should -Match '1 object accepted by exception; 1199 remain'
 
             # Every listed object accepted is not every object accepted: 1,197 were never listed.
             $all = @('alpha', 'beta', 'gamma' | ForEach-Object { [ordered]@{ check = 'TS-001'; object = $_; justification = 'ok'; owner = 'o'; approver = 'a'; expires = [datetime]'2099-01-01'; expired = $false } })

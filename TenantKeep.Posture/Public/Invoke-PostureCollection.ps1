@@ -346,7 +346,7 @@ function Invoke-PostureCollection {
             $endedSignIn = Get-PostureEndedSignIn -Collector $Name
             if ($endedSignIn) {
                 $left = $script:PostureStepsSkipped - $skipped0
-                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm')) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $left step(s) of $Name were not attempted. $(Get-PostureResumeCommand) carries on after a new sign-in."
+                $message = "The sign-in ended at $($endedSignIn.utc.ToString('HH:mm')) UTC: $(([string]$endedSignIn.reason).TrimEnd('.')). $(Format-PostureCount $left "step of $Name was" "steps of $Name were") not attempted. $(Get-PostureResumeCommand) carries on after a new sign-in."
                 # The console and errors.txt name the folder; what a later report reads keeps {run} (Invoke-PostureStep).
                 $shown = Resolve-PostureResumeCommand -Text $message -Folder $folder
                 Write-Warning "${Name}: $shown"
@@ -414,8 +414,8 @@ function Invoke-PostureCollection {
         # errors.txt is the run's, and a run is often several collections into one folder: say how many failed since
         # this one began, and nothing when none did, so an earlier collector's failures are not read as this one's.
         $failedSince = $errors.Count - $errorsAtStart
-        if ($failedSince -gt 0 -and $errorsAtStart -eq 0) { Write-Warning "$failedSince step(s) failed; see $errorsPath" }
-        elseif ($failedSince -gt 0) { Write-Warning "$failedSince more step(s) failed since this collection began ($($errors.Count) in the run); see $errorsPath" }
+        if ($failedSince -gt 0 -and $errorsAtStart -eq 0) { Write-Warning "$(Format-PostureCount $failedSince 'step' 'steps') failed; see $errorsPath" }
+        elseif ($failedSince -gt 0) { Write-Warning "$(Format-PostureCount $failedSince 'more step' 'more steps') failed since this collection began ($($errors.Count) in the run); see $errorsPath" }
 
         if ($PassThru) {
             return [pscustomobject]@{ Folder = $folder; Collectors = @($manifest['collectors']); Files = $files.ToArray(); Errors = $errors; Manifest = $manifest }

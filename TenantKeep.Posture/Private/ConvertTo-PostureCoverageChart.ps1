@@ -169,7 +169,7 @@ function Get-PostureLapseNote {
     param([Parameter(Mandatory)] [System.Collections.IDictionary] $Chart)
     $said = @(
         $(if (@($Chart.undated).Count) { "Date not known: $(@($Chart.undated | ForEach-Object { "$($_.kind) $($_.label)" }) -join '; ')." })
-        $(if ($null -eq $Chart.undatedCredentials) { 'How many application credentials have no date was not read.' } elseif ($Chart.undatedCredentials) { "$(if ($Chart.undatedAtLeast) { 'At least ' })$($Chart.undatedCredentials) application credential(s) have no date." } elseif ($Chart.undatedAtLeast) { 'Whether other application credentials have no date was not read.' })
+        $(if ($null -eq $Chart.undatedCredentials) { 'How many application credentials have no date was not read.' } elseif ($Chart.undatedCredentials) { "$(if ($Chart.undatedAtLeast) { 'At least ' })$(Format-PostureCount $Chart.undatedCredentials 'application credential has' 'application credentials have') no date." } elseif ($Chart.undatedAtLeast) { 'Whether other application credentials have no date was not read.' })
         $(if (@($Chart.items).Count -gt 40) { 'The table shows the first forty.' })
         'A shape stands for a kind; the colour says how soon, and grey is a date that is not a lapse.'
     ) | Where-Object { $_ }

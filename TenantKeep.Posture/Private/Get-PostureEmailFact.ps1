@@ -483,7 +483,7 @@ function Get-PostureEmailFact {
         $trKnown = & $carry (& $rows $tr) 'State' -Present 'SetSCL'
         $facts.sclBypassRules = & $either $trKnown $bypass.Count
         $facts.sclBypassRulesUnscoped = & $either ($unscoped.Count -gt 0 -or ($trKnown -and $ruleUnsaid -eq 0)) $unscoped.Count
-        if ($null -eq $facts.sclBypassRulesUnscoped -and $trKnown) { $notEvaluated['EM-010'] = "$ruleUnsaid rule(s) in exo-03-transport-rules.json skip filtering and do not carry every header condition (runs before 0.4.1 did not read them). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+        if ($null -eq $facts.sclBypassRulesUnscoped -and $trKnown) { $notEvaluated['EM-010'] = "$(Format-PostureCount $ruleUnsaid 'rule in exo-03-transport-rules.json skips filtering and does not carry' 'rules in exo-03-transport-rules.json skip filtering and do not carry') every header condition (runs before 0.4.1 did not read them). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         $affected.sclBypassRulesUnscoped = @($unscoped | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "SCL -1 with no sender IP range and no Authentication-Results condition (from scope $((Get-PostureValue $_ 'FromScope')))" } })
     }
 
@@ -526,7 +526,7 @@ function Get-PostureEmailFact {
             $users = @(Get-PostureValue $c 'EFUsers' | Where-Object { $_ }).Count
             $set = $(if ((Get-PostureValue $c 'EFSkipLastIP') -eq $true -or @(Get-PostureValue $c 'EFSkipIPs' | Where-Object { $_ }).Count -gt 0) { $true } elseif ((Test-PostureRowValue @($c) 'EFSkipLastIP') -and (Test-PostureValuePresent $c 'EFSkipIPs')) { $false } else { $null })
             $test = Get-PostureFlag $c 'EFTestMode'
-            $why = $(if ($set -eq $false) { 'Enhanced Filtering is off' } elseif ($test -eq $true) { 'Enhanced Filtering is in test mode' } elseif ($users -gt 0) { "Enhanced Filtering is on for $users recipient address(es) only" } else { '' })
+            $why = $(if ($set -eq $false) { 'Enhanced Filtering is off' } elseif ($test -eq $true) { 'Enhanced Filtering is in test mode' } elseif ($users -gt 0) { "Enhanced Filtering is on for $(Format-PostureCount $users 'recipient address' 'recipient addresses') only" } else { '' })
             if ($why -and [string](Get-PostureValue $c 'ConnectorType') -eq 'OnPremises') { $why += '. Turn it on here only if internet mail arrives through your on-premises servers; otherwise create a partner connector for the gateway' }
             if ($why) { $efGaps.Add([ordered]@{ name = [string](Get-PostureValue $c 'Name'); detail = "$why, senders $(@(Get-PostureValue $c 'SenderIPAddresses') -join ' ')" }) }
             elseif ($null -eq $set -or $null -eq $test -or -not (Test-PostureValuePresent $c 'EFUsers')) { $efUnsaid++ }
@@ -684,7 +684,7 @@ function Get-PostureEmailFact {
         # A gap that was seen fails the check. With none seen and some domains unanswered, there is no answer yet.
         foreach ($pair in @(@('EM-013', 'DMARC', $dmarcGaps.Count, 'DMARC'), @('EM-014', 'SPF', $spfGaps.Count, 'SPF'), @('EM-015', 'STS', $stsGaps.Count, 'MTA-STS and TLS-RPT'))) {
             $unknownDomains = @($dnsUnknown[$pair[1]])
-            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $($unknownDomains.Count) domain(s) ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so their $($pair[3]) records are unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $(Format-PostureCount $unknownDomains.Count 'domain' 'domains') ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so their $($pair[3]) records are unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         }
         $facts.dnsLookupsFailed = @($dnsRows | Where-Object { [string](& $v $_ 'LookupFailed') }).Count
         $facts.dnsDomains = $dnsRows.Count
@@ -739,7 +739,7 @@ function Get-PostureEmailFact {
             elseif ($to -and $to -notmatch '@' -and -not $inside.Contains($to)) { $unresolved.Add("$upn to $to") }
             elseif ($smtp -and $smtp -notmatch '@') { $unresolved.Add("$upn to $smtp") }
         }
-        $notSaid = @(@($(if ($mbxCount.noForward -gt 0) { "$($mbxCount.noForward) mailbox row(s) do not carry the forwarding addresses" }), $(if ($unresolved.Count -gt 0) { "$($unresolved.Count) forward(s) name a recipient that is not one of the mailboxes, which may be a contact outside the organisation: $(@($unresolved | Select-Object -First 5) -join ', ')" })) | Where-Object { $_ })
+        $notSaid = @(@($(if ($mbxCount.noForward -gt 0) { "$(Format-PostureCount $mbxCount.noForward 'mailbox row does' 'mailbox rows do') not carry the forwarding addresses" }), $(if ($unresolved.Count -gt 0) { "$(Format-PostureCount $unresolved.Count 'forward names' 'forwards name') a recipient that is not one of the mailboxes, which may be a contact outside the organisation: $(@($unresolved | Select-Object -First 5) -join ', ')" })) | Where-Object { $_ })
         if ($fwd.Count -gt 0 -or $notSaid.Count -eq 0) { $facts.mailboxesForwardingExternally = $fwd.Count }
         if ($notSaid.Count -gt 0 -and $fwd.Count -gt 0) { $notes['EM-016'] = "Judged on the forwards whose destination is known; $($notSaid -join '; ')." }
         elseif ($notSaid.Count -gt 0) { $notEvaluated['EM-016'] = "No mailbox is known to forward outside the organisation, but $($notSaid -join '; '). Check those recipients in the Exchange admin center." }
@@ -751,7 +751,7 @@ function Get-PostureEmailFact {
         $accounts = Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value @($shared | ForEach-Object { [string](Get-PostureValue $_ 'ExternalDirectoryObjectId') })
         if ($null -eq $accounts) { $notEvaluated['EM-018'] = '06-users.json was not collected (Entra collector); the shared mailbox sign-in state needs it.' }
         elseif (-not (Test-PostureRowValue $shared 'ExternalDirectoryObjectId')) { $notEvaluated['EM-018'] = 'A shared mailbox in exo-09-mailboxes.json does not say which account it is, so whether that account can sign in is not known.' }
-        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$($mbxCount.noKind) row(s) of exo-09-mailboxes.json do not say what kind of mailbox they are, so which are shared is not known." }
+        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$(Format-PostureCount $mbxCount.noKind 'row of exo-09-mailboxes.json does' 'rows of exo-09-mailboxes.json do') not say what kind of mailbox they are, so which are shared is not known." }
         else {
             $signIn = @($shared | Where-Object { $id = [string](Get-PostureValue $_ 'ExternalDirectoryObjectId'); $id -and $accounts.ContainsKey($id) -and [string](Get-PostureValue $accounts[$id] 'AccountEnabled') -eq 'True' })
             $facts.sharedMailboxesSignInEnabled = $signIn.Count
@@ -902,7 +902,7 @@ function Get-PostureEmailFact {
             $onMs = [int](& $v $mbxSum 'OnMicrosoftPrimary')
             $unsaid = $(if (Test-PostureValuePresent $mbxSum 'PrimaryNotSaid') { & $v $mbxSum 'PrimaryNotSaid' } else { $null })
             if ($onMs -eq 0 -and ($null -eq $unsaid -or "$unsaid" -eq '')) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but exo-09-mailboxes-summary.json does not say how many mailboxes did not give their primary address. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
-            elseif ($onMs -eq 0 -and [int]$unsaid -gt 0) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but $unsaid mailbox row(s) do not say their primary address." }
+            elseif ($onMs -eq 0 -and [int]$unsaid -gt 0) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but $(Format-PostureCount $unsaid 'mailbox row does not say its' 'mailbox rows do not say their') primary address." }
             else {
                 $facts.onMicrosoftMailUse = $onMs
                 $affected.onMicrosoftMailUse = @(@(& $v $mbxSum 'OnMicrosoftPrimaryListed') | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PrimarySmtpAddress'); detail = "$([string](& $v $_ 'RecipientTypeDetails')) with its primary address on onmicrosoft.com" } })
@@ -1002,11 +1002,11 @@ function Get-PostureEmailFact {
                 if ((& $v $p 'PhishZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for phishing') }
                 if ((& $v $p 'SpamZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for spam') }
                 $allowedHere = @(& $v $p 'AllowedSenders' | Where-Object { $_ }).Count; $allowedDomainsHere = @(& $v $p 'AllowedSenderDomains' | Where-Object { $_ }).Count
-                if ($allowedHere -gt 0) { $issues.Add("$allowedHere allowed sender(s)") }
-                if ($allowedDomainsHere -gt 0) { $issues.Add("$allowedDomainsHere allowed sender domain(s)") }
+                if ($allowedHere -gt 0) { $issues.Add((Format-PostureCount $allowedHere 'allowed sender' 'allowed senders')) }
+                if ($allowedDomainsHere -gt 0) { $issues.Add((Format-PostureCount $allowedDomainsHere 'allowed sender domain' 'allowed sender domains')) }
                 if ((& $v $p 'InlineSafetyTipsEnabled') -ne $true) { $issues.Add('safety tips off') }
                 $asfOn = @($asf | Where-Object { [string](& $v $p $_) -eq 'On' })
-                if ($asfOn.Count -gt 0) { $issues.Add("$($asfOn.Count) advanced spam filter option(s) on") }
+                if ($asfOn.Count -gt 0) { $issues.Add("$(Format-PostureCount $asfOn.Count 'advanced spam filter option' 'advanced spam filter options') on") }
                 if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
             }
             $tagUnknown = @($spam | Where-Object { $null -eq (& $adminOnly ([string](& $v $_ 'HighConfidencePhishQuarantineTag'))) }).Count -gt 0
@@ -1072,8 +1072,8 @@ function Get-PostureEmailFact {
                     $act = [string](& $v $p 'TargetedDomainProtectionAction')
                     if (((& $v $p 'EnableTargetedDomainsProtection') -eq $true -or (& $v $p 'EnableOrganizationDomainsProtection') -eq $true) -and $act -and $act -ne 'Quarantine') { $issues.Add("impersonated domains: $act") }
                     $trustedSenders = @(& $v $p 'ExcludedSenders' | Where-Object { $_ }).Count; $trustedDomains = @(& $v $p 'ExcludedDomains' | Where-Object { $_ }).Count
-                    if ($trustedSenders -gt 0) { $issues.Add("$trustedSenders trusted sender(s) skip impersonation protection") }
-                    if ($trustedDomains -gt 0) { $issues.Add("$trustedDomains trusted domain(s) skip impersonation protection") }
+                    if ($trustedSenders -gt 0) { $issues.Add("$(Format-PostureCount $trustedSenders 'trusted sender skips' 'trusted senders skip') impersonation protection") }
+                    if ($trustedDomains -gt 0) { $issues.Add("$(Format-PostureCount $trustedDomains 'trusted domain skips' 'trusted domains skip') impersonation protection") }
                     if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
                 }
                 $facts.antiPhishImpersonationActionGaps = @($impGaps2).Count

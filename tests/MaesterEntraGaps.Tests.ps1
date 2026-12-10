@@ -236,7 +236,7 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
     It 'has no answer when a group that holds a privileged role was not opened, unless a stale holder was found' {
         $people = @($script:Recent) + @(@{ who = 'tom'; role = 'Global Administrator'; held = 'Group'; group = 'Tier0' })
         $f = & $script:Facts (& $script:Tenant 'stale-unread' $people -GroupsNotRead 'Tier0')
-        $f.notEvaluated['ID-059'] | Should -Match 'the members of 1 group\(s\) that hold a role were not read \(Tier0\)'
+        $f.notEvaluated['ID-059'] | Should -Match 'the members of 1 group that holds a role were not read \(Tier0\)'
         $people += @{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200 }
         $f = & $script:Facts (& $script:Tenant 'stale-unread-fail' $people -GroupsNotRead 'Tier0')
         $f.facts.privilegedHoldersStale | Should -Be 1

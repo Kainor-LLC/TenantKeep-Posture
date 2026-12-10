@@ -68,7 +68,7 @@ function New-PosturePrivateFolder {
     }
     if ($failed.Count -gt 0) {
         foreach ($f in $failed) { $null = $script:PostureFolderProtectionFailures.Add($f) }
-        $more = $(if ($failed.Count -gt 1) { " $($failed.Count - 1) more folder(s) in the same place have the same problem." } else { '' })
+        $more = $(if ($failed.Count -gt 1) { " $(Format-PostureCount ($failed.Count - 1) 'more folder in the same place has' 'more folders in the same place have') the same problem." } else { '' })
         Write-Warning "The folder $($failed[0]) could not be made readable by its owner only, so it has the permissions of the folder above it. The run carries on. Keep it on a disk only you can read (docs/evidence-handling.md).$more"
     }
     return $out.ToArray()

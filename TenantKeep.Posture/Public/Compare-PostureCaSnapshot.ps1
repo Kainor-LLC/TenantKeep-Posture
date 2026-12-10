@@ -120,7 +120,7 @@ function Compare-PostureCaSnapshot {
     }
 
     $riskCount = @($diff.risk).Count
-    if ($riskCount -gt 0) { Write-Warning "$riskCount risk-relevant change(s). See $($written -join ', ')" }
+    if ($riskCount -gt 0) { Write-Warning "$(Format-PostureCount $riskCount 'risk-relevant change' 'risk-relevant changes'). See $($written -join ', ')" }
 
     $result = [pscustomobject]@{
         Files                  = $written.ToArray()
@@ -130,7 +130,7 @@ function Compare-PostureCaSnapshot {
         HasRiskRelevantChanges = ($riskCount -gt 0)
     }
     if ($FailOnRiskRelevantChange -and $riskCount -gt 0) {
-        throw "$riskCount risk-relevant Conditional Access change(s) between $($beforeSnap.Path) and $($afterSnap.Path): $(@($diff.risk | ForEach-Object { "$($_.rule) ($($_.subject))" }) -join '; '). Report: $($written -join ', ')"
+        throw "$(Format-PostureCount $riskCount 'risk-relevant Conditional Access change' 'risk-relevant Conditional Access changes') between $($beforeSnap.Path) and $($afterSnap.Path): $(@($diff.risk | ForEach-Object { "$($_.rule) ($($_.subject))" }) -join '; '). Report: $($written -join ', ')"
     }
     if ($PassThru) { return $result }
     return $written.ToArray()

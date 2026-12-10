@@ -79,8 +79,9 @@ function Get-PostureOperationsFact {
             # read was billed for it. The verdict says what it rests on, and what it cannot see.
             $facts.m365BackupEnabled = $false
             $facts.m365BackupWorkloadsProtected = 0
+            $subscriptionsRead = [int](& $v $mb 'SubscriptionsRead')
             $partial['OP-008'] = @{
-                note     = "None of the $([int](& $v $mb 'SubscriptionsRead')) Azure subscription(s) this run read was billed for Microsoft 365 Backup in the last 30 days, and Backup is paid for no other way. A subscription the account cannot see is not counted."
+                note     = "$(if ($subscriptionsRead -eq 1) { 'The one Azure subscription this run read was not billed' } else { "None of the $subscriptionsRead Azure subscriptions this run read was billed" }) for Microsoft 365 Backup in the last 30 days, and Backup is paid for no other way. A subscription the account cannot see is not counted."
                 noAnswer = 'The Azure subscriptions this run read do not say whether Microsoft 365 Backup is on.'
             }
         }
@@ -118,7 +119,7 @@ function Get-PostureOperationsFact {
         $unread = @($days | Where-Object { $null -eq $_.date -or $null -eq $_.score -or $null -eq $_.max -or $_.max -le 0 })
         $points = @($days | Where-Object { $_ -notin $unread } | ForEach-Object { [ordered]@{ date = $_.date; pct = [Math]::Round(100.0 * $_.score / $_.max, 1) } } | Sort-Object { $_.date })
         $facts.secureScoreHistoryDays = $points.Count
-        if ($points.Count -lt 7) { $notEvaluated['OP-009'] = "Secure Score has $($points.Count) day(s) of history in this run; a week is needed to say whether it has fallen." }
+        if ($points.Count -lt 7) { $notEvaluated['OP-009'] = "Secure Score has $(Format-PostureCount $points.Count 'day' 'days') of history in this run; a week is needed to say whether it has fallen." }
         else {
             $peak = @($points | Sort-Object { $_.pct } -Descending)[0]
             $facts.secureScorePeakPct = $peak.pct
@@ -164,7 +165,7 @@ function Get-PostureOperationsFact {
         $stateWords = @{ Warning = 'in its grace period'; Suspended = 'suspended'; LockedOut = 'locked out' }
         $affected.subscriptionsPastTerm = @($pastTerm | ForEach-Object {
                 $next = ConvertTo-PostureUtcDateTime (& $v $_ 'NextLifecycleDateTime')
-                [ordered]@{ name = [string](& $v $_ 'SkuPartNumber'); detail = "$($stateWords[[string](& $v $_ 'Status')]), $([int](& $v $_ 'TotalLicenses')) licence(s)$(if ($next) { "; next change $($next.ToString('yyyy-MM-dd'))" })" }
+                [ordered]@{ name = [string](& $v $_ 'SkuPartNumber'); detail = "$($stateWords[[string](& $v $_ 'Status')]), $(Format-PostureCount ([int](& $v $_ 'TotalLicenses')) 'licence' 'licences')$(if ($next) { "; next change $($next.ToString('yyyy-MM-dd'))" })" }
             })
     }
 
@@ -220,10 +221,10 @@ function Get-PostureOperationsFact {
             $expires = & $v $x 'SigningCertificateExpiry'
             if ($expires) { & $add 'Federation signing certificate' ([string](& $v $x 'Domain')) $expires } else { $unread++ }
         }
-        if ($unread -gt 0) { $unreadDates += "the signing certificate of $unread federated domain(s) could not be read" }
+        if ($unread -gt 0) { $unreadDates += "the signing certificate of $(Format-PostureCount $unread 'federated domain' 'federated domains') could not be read" }
     }
-    if ($null -ne $sps -and $sps.samlExpiryUnknown -gt 0) { $unreadDates += "$($sps.samlExpiryUnknown) SAML application(s) do not say when their signing certificate ends" }
-    if ($apps.unknown -gt 0) { $unreadDates += "$($apps.unknown) application registration(s) do not say when their next credential ends" }
+    if ($null -ne $sps -and $sps.samlExpiryUnknown -gt 0) { $unreadDates += "$(Format-PostureCount $sps.samlExpiryUnknown 'SAML application does not say when its' 'SAML applications do not say when their') signing certificate ends" }
+    if ($apps.unknown -gt 0) { $unreadDates += "$(Format-PostureCount $apps.unknown 'application registration does not say when its' 'application registrations do not say when their') next credential ends" }
     if ($unreadDates.Count -gt 0) {
         $what = $unreadDates -join ', and '
         $partial['OP-006'] = @{
@@ -237,7 +238,7 @@ function Get-PostureOperationsFact {
     $soon = @($sorted | Where-Object { $_.days -le [int]$t.expiryWarningDays })
     $facts.expiringWithinWarning = $soon.Count
     $facts.expiryCalendar = @($sorted | Select-Object -First 50)
-    $affected.expiringWithinWarning = @($soon | ForEach-Object { [ordered]@{ name = "$($_.kind): $($_.name)"; detail = $(if ($_.days -lt 0) { "expired $(-$_.days) day(s) ago$($_.note)" } else { "expires in $($_.days) day(s)" }) } })
+    $affected.expiringWithinWarning = @($soon | ForEach-Object { [ordered]@{ name = "$($_.kind): $($_.name)"; detail = $(if ($_.days -lt 0) { "expired $(Format-PostureCount (-$_.days) 'day' 'days') ago$($_.note)" } else { "expires in $(Format-PostureCount $_.days 'day' 'days')" }) } })
     if ($sources -eq 0) { $notEvaluated['OP-006'] = 'None of the expiry sources were collected (app registrations, service principals, Apple certificates and tokens, subscriptions, federation settings).' }
 
     # Message Center (OP-011): the posts with a date to act by that falls inside the warning window. Each is
@@ -247,7 +248,7 @@ function Get-PostureOperationsFact {
     else {
         $due = @(& $rows $posts | ForEach-Object {
                 $by = ConvertTo-PostureUtcDateTime (& $v $_ 'ActionRequiredByDateTime')
-                if ($by) { $days = [int][Math]::Floor(($by - $AsOf).TotalDays); if ($days -ge 0 -and $days -le [int]$t.messageCenterWarningDays) { [ordered]@{ name = "$([string](& $v $_ 'Id')): $([string](& $v $_ 'Title'))"; detail = "act by $($by.ToString('yyyy-MM-dd')), in $days day(s)$(if ([string](& $v $_ 'Services')) { "; $(([string](& $v $_ 'Services')) -replace ';', ', ')" })"; days = $days } } }
+                if ($by) { $days = [int][Math]::Floor(($by - $AsOf).TotalDays); if ($days -ge 0 -and $days -le [int]$t.messageCenterWarningDays) { [ordered]@{ name = "$([string](& $v $_ 'Id')): $([string](& $v $_ 'Title'))"; detail = "act by $($by.ToString('yyyy-MM-dd')), in $(Format-PostureCount $days 'day' 'days')$(if ([string](& $v $_ 'Services')) { "; $(([string](& $v $_ 'Services')) -replace ';', ', ')" })"; days = $days } } }
             } | Sort-Object { $_.days })
         # A post with no date to act by asks for nothing by a day: Graph leaves actionRequiredByDateTime empty then.
         # A post that does not carry the property at all cannot say.

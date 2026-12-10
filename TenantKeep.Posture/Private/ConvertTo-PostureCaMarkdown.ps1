@@ -48,7 +48,7 @@ function ConvertTo-PostureCaMarkdown {
     & $line
     & $table -Headers @('Policies', 'Enabled', 'Report-only', 'Disabled', 'Errors', 'Warnings', 'Info') -Rows @(, @($s.total, $s.enabled, $s.reportOnly, $s.disabled, $s.flagsError, $s.flagsWarning, $s.flagsInfo))
     if (@($d.snapshot.errors).Count -gt 0) {
-        & $line "**Snapshot errors.** $(@($d.snapshot.errors).Count) collection step(s) failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete."
+        & $line "**Snapshot errors.** $(Format-PostureCount @($d.snapshot.errors).Count 'collection step' 'collection steps') failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete."
         & $line
     }
 

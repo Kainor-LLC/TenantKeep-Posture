@@ -152,7 +152,7 @@ Describe 'Why a step failed' {
         }
         $r = New-PostureReport -Evidence $ev -PassThru
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match '1 step\(s\) could not be read'
+        $html | Should -Match '1 step could not be read'
         $html | Should -Match '<section class="view" id="health">'
         $html | Should -Match 'Give the account that runs the assessment one of: Security Reader, Global Reader'
         $html | Should -Match ([regex]::Escape([System.Net.WebUtility]::HtmlEncode("Resume-PostureRun -Path '$ev'")))

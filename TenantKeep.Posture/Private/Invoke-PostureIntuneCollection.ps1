@@ -697,7 +697,7 @@ function Invoke-PostureIntuneCollection {
         foreach ($row in $read.rows) { $row['Roles'] = @($roleMembers.groups[[string]$row['Id']]) -join '; ' }
         & $save $read.rows '09-intune-role-groups' $true
         if ($read.refused.Count -gt 0) { throw "Whether a group is protected could not be read for $($read.refused.Count) of the $($groupIds.Count) groups that hold an Intune role: $($read.refused[0].status) $($read.refused[0].error)" }
-        if ($roleMembers.unsaid -gt 0) { throw "$($roleMembers.unsaid) Intune role assignment(s) came back without their member groups." }
+        if ($roleMembers.unsaid -gt 0) { throw "$(Format-PostureCount $roleMembers.unsaid 'Intune role assignment came back without its member groups' 'Intune role assignments came back without their member groups')." }
     } | Out-Null
     Invoke-PostureStep -Label 'Intune scope tags' -Folder $Folder -Script {
         $tags = & $get 'deviceManagement/roleScopeTags' 'beta'

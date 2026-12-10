@@ -300,11 +300,11 @@ Describe 'The expiry calendar and credentials that lapsed long ago (OP-006)' {
         $far = @{ DisplayName = 'Far'; AppId = 'a'; Secrets = 1; Certs = 0; EarliestExpiry = $script:Later; NextExpiry = $script:Later; LatestExpiry = $script:Later; ExpiredCredentials = 0 }
         $r = (& $script:Judge 'operations' @{ '10-app-registrations' = @($far, @{ DisplayName = 'Unsent'; AppId = 'b' }); '10-service-principals' = @() })['OP-006']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match '1 application registration\(s\) do not say when their next credential ends'
+        $r.reason | Should -Match '1 application registration does not say when its next credential ends'
         $saml = @{ DisplayName = 'Payroll'; AppId = 'p'; PreferredSingleSignOnMode = 'saml' }
         $r = (& $script:Judge 'operations' @{ '10-app-registrations' = @($far); '10-service-principals' = @($saml) })['OP-006']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match '1 SAML application\(s\) do not say when their signing certificate ends'
+        $r.reason | Should -Match '1 SAML application does not say when its signing certificate ends'
         (& $script:Judge 'operations' @{ '10-app-registrations' = @($far); '10-service-principals' = @(@{ DisplayName = 'Other'; AppId = 'o'; PreferredSingleSignOnMode = $null }, ($saml + @{ SamlCertExpiry = $null })) })['OP-006'].status | Should -Be 'pass' -Because 'one has no SAML sign-in and the other has no certificate'
     }
     It 'fails on what is near its date and says it is at least that many' {

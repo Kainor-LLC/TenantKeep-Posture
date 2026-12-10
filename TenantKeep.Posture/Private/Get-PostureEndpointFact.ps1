@@ -1412,7 +1412,7 @@ function Get-PostureEndpointFact {
         })
     if (-not $haveDef) { & $defMissing @('EP-019', 'EP-020') 'def-01-devices' }
     elseif (& $cutShort 'def-01-devices-summary') { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = & $shortReason 'def-01-devices-summary' } }
-    elseif ($mde.vague -gt 0) { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = "$($mde.vague) row(s) of def-01-devices do not say whether the device is onboarded, which Entra device it is, or how its sensor is. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
+    elseif ($mde.vague -gt 0) { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = "$(Format-PostureCount $mde.vague 'row of def-01-devices does' 'rows of def-01-devices do') not say whether the device is onboarded, which Entra device it is, or how its sensor is. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
     else {
         $facts.mdeDevices = $mde.n
         $facts.mdeOnboarded = $mde.onboarded
@@ -1437,7 +1437,7 @@ function Get-PostureEndpointFact {
                 $fleet.notOnboarded++
                 if ($notOnboarded.Count -lt 500) { $notOnboarded.Add([ordered]@{ name = [string](Get-PostureValue $_row 'DeviceName'); detail = "$((Get-PostureValue $_row 'OperatingSystem')), Intune-managed, no onboarded Defender record in the last $windowDays days" }) }
             })
-        if ($haveManaged -and $fleet.vague -gt 0) { $notEvaluated['EP-019'] = "$($fleet.vague) row(s) of 09-intune-managed-devices do not say what the device runs or which Entra device it is." }
+        if ($haveManaged -and $fleet.vague -gt 0) { $notEvaluated['EP-019'] = "$(Format-PostureCount $fleet.vague 'row of 09-intune-managed-devices does' 'rows of 09-intune-managed-devices do') not say what the device runs or which Entra device it is." }
         elseif ($haveManaged) {
             $facts.mdeFleet = $fleet.n
             $facts.mdeOnboardedPct = $(if ($fleet.n -gt 0) { [Math]::Round(100.0 * ($fleet.n - $fleet.notOnboarded) / $fleet.n, 1) } else { $null })
@@ -1471,7 +1471,7 @@ function Get-PostureEndpointFact {
         })
     if (-not $haveAv) { & $defMissing @('EP-021') 'def-02-av-state' }
     elseif (& $cutShort 'def-02-av-state-summary') { $notEvaluated['EP-021'] = & $shortReason 'def-02-av-state-summary' }
-    elseif ($avState.vague -gt 0) { $notEvaluated['EP-021'] = "$($avState.vague) row(s) of def-02-av-state do not say the antivirus mode or whether its signatures are up to date." }
+    elseif ($avState.vague -gt 0) { $notEvaluated['EP-021'] = "$(Format-PostureCount $avState.vague 'row of def-02-av-state does' 'rows of def-02-av-state do') not say the antivirus mode or whether its signatures are up to date." }
     else {
         $facts.avDevicesReporting = $avState.n
         $facts.avNotActive = $avState.notActive
@@ -1576,9 +1576,9 @@ function Get-PostureEndpointFact {
     # Exposure management (EP-041 to EP-043 and EP-056, Maester's MT.1087, MT.1089, MT.1085 and MT.1086): each row is a finding, and an answer
     # with no rows is none, where the keys its query reads are there. A file without its rows says nothing.
     foreach ($set in @(
-            @{ id = 'EP-041'; file = 'def-09-exposed-devices'; fact = 'devicesExposedAndExploitable'; affected = { param($r) $cves = @(@(& $v $r 'CveList') | Where-Object { $_ }); $ports = @(@(& $v $r 'PublicOpenPortList') | Where-Object { $_ }); [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "$($cves.Count) exploitable CVE(s)$(if ($cves.Count) { ": $(@($cves | Select-Object -First 5) -join ', ')" })$(if ($ports.Count) { "; reached from the internet on port $(@($ports | Select-Object -First 5) -join ', ')" })" } } }
-            @{ id = 'EP-042'; file = 'def-10-critical-credentials'; fact = 'criticalCredentialsUnguarded'; affected = { param($r) [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "Credential Guard is not fully on; $((& $v $r 'CriticalUsers')) critical account(s) can be reached from it" } } }
-            @{ id = 'EP-043'; file = 'def-08-critical-asset-approvals'; fact = 'criticalAssetApprovalsPending'; affected = { param($r) [ordered]@{ name = [string](& $v $r 'Classification'); detail = "$((& $v $r 'PendingApproval')) asset(s) wait for a decision" } } }
+            @{ id = 'EP-041'; file = 'def-09-exposed-devices'; fact = 'devicesExposedAndExploitable'; affected = { param($r) $cves = @(@(& $v $r 'CveList') | Where-Object { $_ }); $ports = @(@(& $v $r 'PublicOpenPortList') | Where-Object { $_ }); [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "$(Format-PostureCount $cves.Count 'exploitable CVE' 'exploitable CVEs')$(if ($cves.Count) { ": $(@($cves | Select-Object -First 5) -join ', ')" })$(if ($ports.Count) { "; reached from the internet on port $(@($ports | Select-Object -First 5) -join ', ')" })" } } }
+            @{ id = 'EP-042'; file = 'def-10-critical-credentials'; fact = 'criticalCredentialsUnguarded'; affected = { param($r) [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "Credential Guard is not fully on; $(Format-PostureCount (& $v $r 'CriticalUsers') 'critical account' 'critical accounts') can be reached from it" } } }
+            @{ id = 'EP-043'; file = 'def-08-critical-asset-approvals'; fact = 'criticalAssetApprovalsPending'; affected = { param($r) [ordered]@{ name = [string](& $v $r 'Classification'); detail = "$(Format-PostureCount (& $v $r 'PendingApproval') 'asset waits' 'assets wait') for a decision" } } }
             @{ id = 'EP-056'; file = 'def-15-shared-credentials'; fact = 'devicesSharingCriticalCredentials'; affected = { param($r) $c = Get-PostureNumber $r 'CriticalUsers'; $o = Get-PostureNumber $r 'OtherUsers'; [ordered]@{ name = [string](& $v $r 'DeviceName'); detail = "$c $(if ($c -eq 1) { 'account' } else { 'accounts' }) of the highest criticality and $o other $(if ($o -eq 1) { 'account' } else { 'accounts' }) can be reached from it" } } }
         )) {
         $exposure = & $load $set.file
@@ -1618,10 +1618,10 @@ function Get-PostureEndpointFact {
             if ($said -contains 'true') { continue }
             if ($said -contains 'false') { $without.Add($r) } else { $silent++ }
         }
-        if ($without.Count -eq 0 -and $silent -gt 0) { $facts.criticalCredentialsWithoutTpm = $null; $notEvaluated['EP-057'] = "$silent device(s) from which a critical account can be reached do not say whether they have a TPM (a Mac has none to report), and none says it has no TPM." }
+        if ($without.Count -eq 0 -and $silent -gt 0) { $facts.criticalCredentialsWithoutTpm = $null; $notEvaluated['EP-057'] = "$(Format-PostureCount $silent 'device from which a critical account can be reached does not say whether it has' 'devices from which a critical account can be reached do not say whether they have') a TPM (a Mac has none to report), and none says it has no TPM." }
         elseif ($null -ne $unproven) { $facts.criticalCredentialsWithoutTpm = $null; $notEvaluated['EP-057'] = $unproven }
         else { $facts.criticalCredentialsWithoutTpm = $without.Count }
-        $affected.criticalCredentialsWithoutTpm = @($without | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DeviceName'); detail = "Defender reports no TPM in use; $((& $v $_ 'CriticalUsers')) critical account(s) can be reached from it" } } | Sort-Object { $_.name })
+        $affected.criticalCredentialsWithoutTpm = @($without | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DeviceName'); detail = "Defender reports no TPM in use; $(Format-PostureCount (& $v $_ 'CriticalUsers') 'critical account' 'critical accounts') can be reached from it" } } | Sort-Object { $_.name })
         $affectedCounts.criticalCredentialsWithoutTpm = $without.Count
     }
 
@@ -1649,7 +1649,7 @@ function Get-PostureEndpointFact {
         $facts.discoveredDevicesNotOnboarded = $seen.open
         if ($seen.open -eq 0 -and ($seen.unsaid -gt 0 -or $seen.onboarded -eq 0)) {
             $facts.discoveredDevicesNotOnboarded = $null
-            $notEvaluated['EP-055'] = $(if ($seen.onboarded -eq 0) { 'Defender lists no onboarded device, and onboarded devices are what discovers the others (EP-019 says which devices are missing).' } else { "$($seen.unsaid) group(s) of devices in def-14-discovered-devices.json do not say how many they are, whether they can be onboarded, are excluded or are transient." })
+            $notEvaluated['EP-055'] = $(if ($seen.onboarded -eq 0) { 'Defender lists no onboarded device, and onboarded devices are what discovers the others (EP-019 says which devices are missing).' } else { "$(Format-PostureCount $seen.unsaid 'group of devices in def-14-discovered-devices.json does' 'groups of devices in def-14-discovered-devices.json do') not say how many they are, whether they can be onboarded, are excluded or are transient." })
         }
         $affected.discoveredDevicesNotOnboarded = @($openKinds.get_Keys() | Sort-Object | ForEach-Object { [ordered]@{ name = $_; detail = "$($openKinds[$_]) $(if ($openKinds[$_] -eq 1) { 'device that can be onboarded and is not' } else { 'devices that can be onboarded and are not' })" } })
     }
@@ -1661,10 +1661,10 @@ function Get-PostureEndpointFact {
     # What became of what Defender found, counted at collection. A finding stands whatever else was not said; none found
     # with alerts or incidents that did not say what decides is no answer.
     $settled = {
-        param([string] $Id, $Found, $Unknown, [string] $What, [string] $Of = 'open alert(s)')
+        param([string] $Id, $Found, $Unknown, [string] $WhatOne, [string] $WhatMany, [string] $One = 'open alert', [string] $Many = 'open alerts')
         if ($null -eq $Found -or $Found -gt 0) { return $Found }
         if ($null -eq $Unknown) { return $null }
-        if ($Unknown -gt 0) { $notEvaluated[$Id] = "$Unknown $Of did not say $What, and none of the others is at fault."; return $null }
+        if ($Unknown -gt 0) { $notEvaluated[$Id] = "$(Format-PostureCount $Unknown "$One did not say $WhatOne" "$Many did not say $WhatMany"), and none of the others is at fault."; return $null }
         return 0
     }
     $countsMissing = { param([string] $File, [string] $Scope, [string] $Product) "$File.json was not collected: the Defender collector reads it (needs $Scope, $Product, and Security Reader or Global Reader). Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." }
@@ -1672,7 +1672,7 @@ function Get-PostureEndpointFact {
     # EP-054 (Zero Trust 41041): the open mail incidents.
     $mailIncidents = & $load 'def-13-mail-incidents'
     if ($null -eq $mailIncidents) { $notEvaluated['EP-054'] = & $countsMissing 'def-13-mail-incidents' 'SecurityIncident.Read.All' 'Defender for Office 365 Plan 2' }
-    else { $facts.mailIncidentsStale = & $settled 'EP-054' (Get-PostureNumber $mailIncidents 'Stale') (Get-PostureNumber $mailIncidents 'Unknown') 'which service raised them, who has them, or when they last changed' 'open incident(s)' }
+    else { $facts.mailIncidentsStale = & $settled 'EP-054' (Get-PostureNumber $mailIncidents 'Stale') (Get-PostureNumber $mailIncidents 'Unknown') 'which service raised it, who has it, or when it last changed' 'which service raised them, who has them, or when they last changed' 'open incident' 'open incidents' }
 
     # EP-052 and EP-053 (Zero Trust 41019 and 41022): the alerts of Defender for Identity.
     $identityAlerts = & $load 'def-12-identity-alerts'
@@ -1681,7 +1681,7 @@ function Get-PostureEndpointFact {
         $raised = Get-PostureNumber $identityAlerts 'Raised'; $openAlerts = Get-PostureNumber $identityAlerts 'Open'
         $running = Get-PostureNumber $identityAlerts 'CompromisedInProgress'
         $left = Get-PostureNumber $identityAlerts 'CompromisedNotRemediated'
-        $facts.compromisedAccountsNotRemediated = & $settled 'EP-052' $left (Get-PostureNumber $identityAlerts 'CompromisedUnknown') 'which account is compromised or what was done about it'
+        $facts.compromisedAccountsNotRemediated = & $settled 'EP-052' $left (Get-PostureNumber $identityAlerts 'CompromisedUnknown') 'which account is compromised or what was done about it' 'which account is compromised or what was done about it'
         if ($left -gt 0) {
             $overDay = Get-PostureNumber $identityAlerts 'CompromisedOverDay'; $ageUnsaid = Get-PostureNumber $identityAlerts 'CompromisedAgeUnknown'
             $ages = @(
@@ -1692,7 +1692,7 @@ function Get-PostureEndpointFact {
         }
         if ($facts.compromisedAccountsNotRemediated -eq 0) {
             if ($null -eq $running -or $null -eq $raised -or $null -eq $openAlerts) { $facts.compromisedAccountsNotRemediated = $null }
-            elseif ($running -gt 0) { $facts.compromisedAccountsNotRemediated = $null; $notEvaluated['EP-052'] = "The remediation of the compromised accounts of $running open alert(s) has not finished, and no other open alert names one nothing was done about. Run again when it has." }
+            elseif ($running -gt 0) { $facts.compromisedAccountsNotRemediated = $null; $notEvaluated['EP-052'] = "The remediation of the compromised accounts of $(Format-PostureCount $running 'open alert' 'open alerts') has not finished, and no other open alert names one nothing was done about. Run again when it has." }
             elseif ($raised -eq 0 -and $openAlerts -eq 0) {
                 # No alert at all is an answer where Defender for Identity is known to be watching: a sensor that runs.
                 $watching = @(@(& $load '13-mdi-sensors') | Where-Object { $_ -and [string](& $v $_ 'ServiceStatus') -eq 'running' }).Count -gt 0
@@ -1755,11 +1755,11 @@ function Get-PostureEndpointFact {
             }
         }
         $facts.defenderAlertsOpen = Get-PostureNumber $alerts 'Open'
-        $facts.defenderHighAlertsNotTriaged = & $settled 'EP-038' (Get-PostureNumber $alerts 'HighNotTriaged') (Get-PostureNumber $alerts 'HighNotTriagedUnknown') 'how severe they are, when they were raised, or whether somebody has them'
+        $facts.defenderHighAlertsNotTriaged = & $settled 'EP-038' (Get-PostureNumber $alerts 'HighNotTriaged') (Get-PostureNumber $alerts 'HighNotTriagedUnknown') 'how severe it is, when it was raised, or whether somebody has it' 'how severe they are, when they were raised, or whether somebody has them'
         $affected.defenderHighAlertsNotTriaged = @(& $told 'highNotTriaged' 'high-severity alert' 'high-severity alerts')
         $waitingFound = Get-PostureNumber $alerts 'EndpointActionsWaiting'; $unfinishedFound = Get-PostureNumber $alerts 'EndpointActionsUnfinished'
         $stuck = $(if ($waitingFound -gt 0 -or $unfinishedFound -gt 0) { [long]$waitingFound + [long]$unfinishedFound } elseif ($null -eq $waitingFound -or $null -eq $unfinishedFound) { $null } else { 0 })
-        $facts.defenderEndpointActionsStuck = & $settled 'EP-037' $stuck (Get-PostureNumber $alerts 'EndpointActionsUnknown') 'which service raised them, where their investigation stands, how severe they are, or when they changed'
+        $facts.defenderEndpointActionsStuck = & $settled 'EP-037' $stuck (Get-PostureNumber $alerts 'EndpointActionsUnknown') 'which service raised it, where its investigation stands, how severe it is, or when it changed' 'which service raised them, where their investigation stands, how severe they are, or when they changed'
         $affected.defenderEndpointActionsStuck = @(@(& $told 'actionWaiting' 'alert whose investigation waits for approval' 'alerts whose investigation waits for approval') + @(& $told 'actionUnfinished' 'alert whose investigation failed or stopped part way' 'alerts whose investigation failed or stopped part way'))
     }
 

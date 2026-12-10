@@ -190,7 +190,7 @@ Describe 'Report charts' {
             $d = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache; Get-PostureChartData -Evidence $Ev }
             @($d.sensitivityExposure.rows) | Should -Be @('Highly Confidential', 'No label')
             $d.sensitivityExposure.cells['Highly Confidential|Anyone'] | Should -Be 1
-            $d.sensitivityExposure.takeaway | Should -Be '1 labelled site(s) allow Anyone links; 1 site(s) carry no label.' -Because 'OneDrive is left out'
+            $d.sensitivityExposure.takeaway | Should -Be '1 labelled site allows Anyone links; 1 site carries no label.' -Because 'OneDrive is left out'
             $d.topExposed.sites[0].name | Should -Be 'Board Papers'
             $d.topExposed.sites[1].name | Should -Be 'https://contoso.sharepoint.com/sites/x' -Because 'a site without a name shows its address'
             $red = InModuleScope TenantKeep.Posture -Parameters @{ D = $d } { param($D) (ConvertTo-PostureRedactedReport -Report @{ charts = $D; results = @(); catalogText = @{}; admins = @(); tenantId = $null; tenantName = $null; clientName = $null }).report }
@@ -213,7 +213,7 @@ Describe 'Report charts' {
             finally { Remove-Item -LiteralPath $ev -Recurse -Force }
         }
         $read = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "Disabled" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "ExternalUserSharingOnly" } ]'
-        $read.siteSharing.takeaway | Should -Be '0 site(s) allow Anyone links.' -Because 'every site was read and none allows Anyone links'
+        $read.siteSharing.takeaway | Should -Be '0 sites allow Anyone links.' -Because 'every site was read and none allows Anyone links'
 
         $notRead = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" }, { "Title": "OD", "IsOneDrive": true, "SharingCapability": "ExternalUserAndGuestSharing" } ]'
         $notRead.siteSharing.takeaway | Should -Not -Match '\b0 site' -Because 'a count of 0 would read as a fact'
@@ -222,9 +222,9 @@ Describe 'Report charts' {
         $notRead.Contains('sensitivityExposure') | Should -BeFalse -Because 'no site has a sharing level to place on the grid'
 
         $part = & $chart '[ { "Title": "Board", "SensitivityLabel": "", "SharingCapability": "ExternalUserAndGuestSharing" }, { "Title": "Team", "SensitivityLabel": "", "SharingCapability": "" } ]'
-        $part.siteSharing.takeaway | Should -Be 'At least 1 site(s) allow Anyone links; the sharing level of 1 site(s) was not read.'
+        $part.siteSharing.takeaway | Should -Be 'At least 1 site allows Anyone links; the sharing level of 1 site was not read.'
         @($part.siteSharing.item | ForEach-Object { "$($_.label)=$($_.value)" }) | Should -Be @('Anyone=1', 'Not read=1')
-        $part.sensitivityExposure.takeaway | Should -Be '0 labelled site(s) allow Anyone links; 1 site(s) carry no label. Sites whose sharing level was not read are left out.'
+        $part.sensitivityExposure.takeaway | Should -Be '0 labelled sites allow Anyone links; 1 site carries no label. Sites whose sharing level was not read are left out.'
     }
 }
 

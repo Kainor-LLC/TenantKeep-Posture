@@ -209,7 +209,7 @@ function Get-PostureExperienceFact {
     }
     if (-not $read) { & $missing @('UX-009', 'UX-010') '06-users' 'Entra' }
     elseif ($state.hasMail -eq $false) { & $before @('UX-009', 'UX-010', 'UX-020') '06-users' 'Entra' }
-    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$($state.vague) row(s) of 06-users.json do not say who the account is, what kind it is, or its email address. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
+    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$(Format-PostureCount $state.vague 'row of 06-users.json does' 'rows of 06-users.json do') not say who the account is, what kind it is, or its email address. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         $facts.upnEmailMismatches = $state.upnCount; $affected.upnEmailMismatches = @($upn); $affectedCounts.upnEmailMismatches = $state.upnCount
         $facts.lastFirstDisplayNames = $state.nameCount; $affected.lastFirstDisplayNames = @($lastFirst); $affectedCounts.lastFirstDisplayNames = $state.nameCount
