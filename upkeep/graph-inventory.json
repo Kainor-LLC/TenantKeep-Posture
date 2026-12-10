@@ -425,6 +425,36 @@
       ]
     },
     {
+      "path": "deviceManagement/intents/{id}/assignments",
+      "version": "beta",
+      "method": "GET",
+      "select": [],
+      "expand": [],
+      "files": [
+        "Invoke-PostureIntuneCollection.ps1"
+      ]
+    },
+    {
+      "path": "deviceManagement/intents/{id}/settings",
+      "version": "beta",
+      "method": "GET",
+      "select": [],
+      "expand": [],
+      "files": [
+        "Invoke-PostureIntuneCollection.ps1"
+      ]
+    },
+    {
+      "path": "deviceManagement/intents",
+      "version": "beta",
+      "method": "GET",
+      "select": [],
+      "expand": [],
+      "files": [
+        "Invoke-PostureIntuneCollection.ps1"
+      ]
+    },
+    {
       "path": "deviceManagement/intuneBrandingProfiles",
       "version": "beta",
       "method": "GET",
@@ -530,6 +560,16 @@
     },
     {
       "path": "deviceManagement/roleScopeTags",
+      "version": "beta",
+      "method": "GET",
+      "select": [],
+      "expand": [],
+      "files": [
+        "Invoke-PostureIntuneCollection.ps1"
+      ]
+    },
+    {
+      "path": "deviceManagement/templates",
       "version": "beta",
       "method": "GET",
       "select": [],

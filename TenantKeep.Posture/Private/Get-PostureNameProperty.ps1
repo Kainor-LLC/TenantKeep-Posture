@@ -45,6 +45,7 @@ CredentialName ErrorMessage Expression Issuer Subject
 App CustomResourceScope RecipientAdministrativeUnitScope RecipientGroupScope RecipientOrganizationalUnitScope
 IdentityId IdentityName
 ScopeName ScopeIdentity
+IntentName valueJson
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -276,4 +277,5 @@ MinimumRequiredAppVersion MinimumRequiredOsVersion MobileThreatDefenseRemediatio
 PeriodOfflineBeforeWipeIsEnforced SaveAsBlocked ScreenCaptureBlocked SimplePinBlocked
 Identities IdentitiesWithCredentials
 PartnerUnresponsivenessThresholdInDays
+IntentId TemplateType TemplateSubtype
 '@), [System.StringComparer]::OrdinalIgnoreCase)

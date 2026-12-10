@@ -1047,6 +1047,19 @@
       "licence": "Microsoft Intune Plan 1"
     },
     {
+      "collector": "Intune",
+      "match": "^Intune template intents$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "DeviceManagementConfiguration.Read.All"
+      ],
+      "licence": "Microsoft Intune Plan 1",
+      "note": "Graph beta: the security baselines and endpoint security profiles made from templates (deviceManagement/intents), their templates, assignments and settings, for EP-008. Only the attack surface reduction settings are written."
+    },
+    {
       "collector": "Entra",
       "match": "^Global Secure Access application segments$",
       "roles": [

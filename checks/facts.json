@@ -30,6 +30,7 @@
     "asrRulesNotConfigured": "ASR rules not configured",
     "asrRulesOff": "ASR rules off",
     "asrRulesUncertain": "ASR rules set by policies that disagree, or to a value not read",
+    "asrRulesWarn": "ASR rules in warn",
     "asrStandardRulesWarn": "Standard Protection ASR rules in warn",
     "asrepRoastableAccounts": "Accounts without Kerberos pre-authentication",
     "attackSimulationsInWindow": "Attack simulations in the window",

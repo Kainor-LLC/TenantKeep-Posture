@@ -494,6 +494,87 @@ function Invoke-PostureIntuneCollection {
     Invoke-PostureStep -Label 'Config profile settings' -Folder $Folder -DependsOn @{ 'Intune config profiles (templates)' = 'the configuration profiles were not read' } -Script { & $save (& $scalarRows $templates) '09-intune-config-profile-settings' $true } | Out-Null
     Invoke-PostureStep -Label 'Compliance policy settings' -Folder $Folder -DependsOn @{ 'Intune compliance policies' = 'the compliance policies were not read' } -Script { & $save (& $scalarRows $compliance) '09-intune-compliance-policy-settings' $true } | Out-Null
 
+    Invoke-PostureStep -Label 'Intune template intents' -Folder $Folder -Script {
+        # The security baselines and endpoint security profiles made from templates before the settings catalog (the
+        # older Defender for Endpoint baseline among them) are intents: deviceManagement/intents, Graph beta only, under
+        # DeviceManagementConfiguration.Read.All (deviceManagementIntent, deviceManagementTemplate,
+        # deviceManagementSettingInstance and deviceManagementIntentAssignment, learn.microsoft.com, ms.date 2024-08-01,
+        # read 2026-12-08). Intune merges their attack surface reduction rules with the others, so EP-008 reads them.
+        # An intent says only its templateId; the template's templateType (securityBaseline,
+        # advancedThreatProtectionSecurityBaseline, securityTemplate, ...) and templateSubtype (attackSurfaceReduction,
+        # antivirus, ...) come from the template list. Whether that list holds a deprecated template an intent was made
+        # from is (verify): an intent whose template is not in it leaves both out. Whom an intent reaches is read from
+        # intents/{id}/assignments, batched, and its settings from intents/{id}/settings, for every intent that may reach
+        # somebody. Each setting is a definitionId and a valueJson, and a string setting adds its value. Only the settings
+        # of the legacy Endpoint protection profile's ASR rules are written: definitionId
+        # deviceConfiguration--windows10EndpointProtectionConfiguration_ and the property's name, as intents exported
+        # from tenants show it (Microsoft's pages do not list the definition ids: verify on a tenant), with the value in
+        # the same words (block, enable, auditMode, warn, disable, userDefined); ids are matched whatever their case. SettingCount says how many settings were
+        # read, so an intent whose settings were read and hold no rule is told from one whose settings were not read.
+        $asrSetting = '^deviceConfiguration--windows10EndpointProtectionConfiguration_defender(AdobeReaderLaunchChildProcess|AdvancedRansomewareProtectionType|BlockPersistenceThroughWmiType|EmailContentExecution(Type)?|OfficeAppsExecutableContentCreationOrLaunch(Type)?|OfficeAppsLaunchChildProcess(Type)?|OfficeAppsOtherProcessInjection(Type)?|OfficeCommunicationAppsLaunchChildProcess|OfficeMacroCodeAllowWin32Imports(Type)?|PreventCredentialStealingType|ProcessCreation(Type)?|ScriptDownloadedPayloadExecution(Type)?|ScriptObfuscatedMacroCode(Type)?|UntrustedExecutable(Type)?|UntrustedUSBProcess(Type)?)$'
+        # Any other setting of that Defender family is kept only when its value is one of the rule state words, so that
+        # a rule under an id not listed above is seen rather than taken for one the intent does not set.
+        $defenderSetting = '^deviceConfiguration--windows10EndpointProtectionConfiguration_defender'
+        $stateWords = @('block', 'enable', 'auditMode', 'warn', 'disable', 'userDefined')
+        $templateById = @{}
+        foreach ($t in @(& $get 'deviceManagement/templates' 'beta' | Where-Object { $_ -and (& $v $_ 'id') })) { $templateById[[string](& $v $t 'id')] = $t }
+        $intents = @(& $get 'deviceManagement/intents' 'beta' | Where-Object { $_ -and (& $v $_ 'id') })
+        $refused = [System.Collections.Generic.List[string]]::new()
+        $intentStream = Open-PostureEvidenceStream -Folder $Folder -Name '09-intune-intents' -Csv -Confirm:$false
+        $settingStream = Open-PostureEvidenceStream -Folder $Folder -Name '09-intune-intent-settings' -Csv -Confirm:$false
+        try {
+            # Twenty intents at a time: their assignments, then the settings of those that may reach somebody.
+            for ($start = 0; $start -lt $intents.Count; $start += 20) {
+                $chunk = @($intents[$start..([Math]::Min($start + 20, $intents.Count) - 1)])
+                $assignmentAnswers = @(Invoke-PostureGraphBatch -Url @($chunk | ForEach-Object { "deviceManagement/intents/$(& $v $_ 'id')/assignments" }) -ApiVersion 'beta' -Label 'Intune template intents')
+                $withAssignments = @(for ($n = 0; $n -lt $chunk.Count; $n++) {
+                        $raw = $chunk[$n]; $answer = $assignmentAnswers[$n]
+                        # The intent with its assignments, as a policy read with $expand=assignments is, for $reaching and
+                        # $targetsOf; refused, it has none, so whom it reaches is not known.
+                        $copy = [ordered]@{}; foreach ($k in @($raw.get_Keys())) { $copy[$k] = $raw[$k] }
+                        if ($answer.status -ge 400 -or $answer.status -eq 0) { $refused.Add("$(& $v $raw 'displayName') (assignments): $($answer.status) $($answer.error)") }
+                        else { $copy['assignments'] = @(& $v $answer.body 'value' | Where-Object { $_ }) }
+                        $copy
+                    })
+                $toRead = @($withAssignments | Where-Object { (& $reaching $_) -ne 0 })
+                $settingAnswers = @(Invoke-PostureGraphBatch -Url @($toRead | ForEach-Object { "deviceManagement/intents/$(& $v $_ 'id')/settings" }) -ApiVersion 'beta' -Label 'Intune template intents')
+                $readCount = @{}
+                for ($n = 0; $n -lt $toRead.Count; $n++) {
+                    $raw = $toRead[$n]; $answer = $settingAnswers[$n]
+                    if ($answer.status -ge 400 -or $answer.status -eq 0) { $refused.Add("$(& $v $raw 'displayName') (settings): $($answer.status) $($answer.error)"); continue }
+                    $found = @(& $v $answer.body 'value' | Where-Object { $_ })
+                    $readCount[[string](& $v $raw 'id')] = $found.Count
+                    foreach ($s in @($found | Where-Object { [string](& $v $_ 'definitionId') -imatch $defenderSetting })) {
+                        # The value as a word: a string setting's value, or its valueJson when that is a JSON string. Held
+                        # to the plain text rule; anything else is written with no value, which EP-008 does not read.
+                        $said = $(if ((& $v $s 'value') -is [string]) { [string](& $v $s 'value') } else { $j = [string](& $v $s 'valueJson'); if ($j -cmatch '^"([A-Za-z0-9_.:@ -]*)"$') { $Matches[1] } })
+                        # A rule this knows, whatever the case of its id; or another Defender setting whose value is a rule
+                        # state, which may be a rule under an id this does not know (EP-008 names the intent then).
+                        if ([string](& $v $s 'definitionId') -inotmatch $asrSetting -and $said -notin $stateWords) { continue }
+                        Add-PostureEvidenceRow -Stream $settingStream -Row ([ordered]@{ IntentId = [string](& $v $raw 'id'); IntentName = (& $given $raw 'displayName'); DefinitionId = [string](& $v $s 'definitionId'); Value = $(if ($said -and (& $plainText $said)) { $said } else { $null }) })
+                    }
+                }
+                foreach ($i in $withAssignments) {
+                    $intentId = [string](& $v $i 'id')
+                    $template = $(if ($templateById.ContainsKey([string](& $v $i 'templateId'))) { $templateById[[string](& $v $i 'templateId')] } else { $null })
+                    Add-PostureEvidenceRow -Stream $intentStream -Row ([ordered]@{
+                            Id = $intentId; DisplayName = (& $given $i 'displayName'); TemplateId = (& $given $i 'templateId')
+                            TemplateDisplayName = $(if ($template) { & $given $template 'displayName' } else { $script:PostureNotReturned })
+                            TemplateType = $(if ($template) { & $given $template 'templateType' } else { $script:PostureNotReturned })
+                            TemplateSubtype = $(if ($template) { & $given $template 'templateSubtype' } else { $script:PostureNotReturned })
+                            IsAssigned = (& $given $i 'isAssigned'); LastModifiedDateTime = (& $given $i 'lastModifiedDateTime')
+                            Assignments = (& $assignedCount $i); Targets = (& $targetsOf $i)
+                            SettingCount = $(if ($readCount.ContainsKey($intentId)) { $readCount[$intentId] } else { $script:PostureNotReturned })
+                        })
+                }
+            }
+            $files.Add((Close-PostureEvidenceStream -Stream $intentStream))
+            $files.Add((Close-PostureEvidenceStream -Stream $settingStream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $intentStream -Confirm:$false; Stop-PostureEvidenceStream -Stream $settingStream -Confirm:$false; throw }
+        if ($refused.Count -gt 0) { throw "$($refused.Count) reads of the template intents were refused: $($refused[0])" }
+    } | Out-Null
+
     Invoke-PostureStep -Label 'Windows Hello for Business' -Folder $Folder -DependsOn @{ 'Enrollment restrictions' = 'the enrollment configurations were not read' } -Script {
         # ReadAs is the kind the read looked for: runs before 0.4.1 looked for one Graph does not have, found none whatever
         # the tenant has, and do not say it (EP-012).

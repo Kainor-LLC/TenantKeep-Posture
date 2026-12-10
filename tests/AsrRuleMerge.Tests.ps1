@@ -36,16 +36,18 @@ BeforeAll {
         }
     }
     # EP-008 judged on the policies given and nothing else.
-    # -Legacy adds Endpoint protection profiles ($script:Legacy); -Leave names files not to write, as a run that did not
-    # collect them.
+    # -Legacy adds Endpoint protection profiles ($script:Legacy); -Intents adds template intents ($script:Intent);
+    # -Leave names files not to write, as a run that did not collect them.
     $script:Judge = {
-        param([object[]] $Policies, [hashtable] $Thresholds = @{}, [object[]] $Legacy = @(), [string[]] $Leave = @())
+        param([object[]] $Policies, [hashtable] $Thresholds = @{}, [object[]] $Legacy = @(), [string[]] $Leave = @(), [object[]] $Intents = @())
         $files = [ordered]@{
             '09-intune-config-profiles-settings-catalog' = @($Policies | ForEach-Object { $_.policy })
             '09-intune-policy-settings'                  = @($Policies | ForEach-Object { $_.settings })
             '09-intune-unassigned-policy-settings'       = @()
             '09-intune-config-profiles-templates'        = @($Legacy | ForEach-Object { $_.profile } | Where-Object { $_ })
             '09-intune-config-profile-settings'          = @($Legacy | ForEach-Object { $_.settings })
+            '09-intune-intents'                          = @($Intents | ForEach-Object { $_.intent })
+            '09-intune-intent-settings'                  = @($Intents | ForEach-Object { $_.settings })
         }
         foreach ($name in $Leave) { $files.Remove($name) }
         $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
@@ -75,6 +77,27 @@ BeforeAll {
         @{
             profile  = $profileRow
             settings = @($script:LegacyProperties | Where-Object { $_ -notin $Drop } | ForEach-Object { [ordered]@{ PolicyId = $Id; PolicyName = $Name; Type = 'windows10EndpointProtectionConfiguration'; Setting = $_; Value = $(if ($Set.ContainsKey($_)) { $Set[$_] } else { 'userDefined' }) } })
+        }
+    }
+    # A template intent (Graph beta deviceManagement/intents) as the collector writes it: its row in 09-intune-intents
+    # and a row in 09-intune-intent-settings for each ASR setting it carries, every one userDefined unless $Set says
+    # otherwise. A setting's definition id is the legacy profile's property behind
+    # deviceConfiguration--windows10EndpointProtectionConfiguration_, as exported intents show it (verify on a tenant).
+    # -Type and -Subtype are the template's templateType and templateSubtype; the default is the older Defender for
+    # Endpoint baseline. -Reach as for $script:Legacy. -NotRead leaves SettingCount out and writes no settings, as for
+    # an intent whose settings were not read; -Drop leaves settings out; -Extra adds settings of other properties (the
+    # collector keeps one of the Defender family whose value is a rule state word), each with its value.
+    $script:Intent = {
+        param([string] $Id, [string] $Name, [hashtable] $Set = @{}, [string] $Reach = 'group', [string] $Type = 'advancedThreatProtectionSecurityBaseline', [string] $Subtype = 'none', [switch] $NotRead, [string[]] $Drop = @(), [hashtable] $Extra = @{})
+        $props = @(@($script:LegacyProperties | Where-Object { $_ -notin $Drop }) + @($Extra.Keys))
+        foreach ($k in $Extra.Keys) { $Set[$k] = $Extra[$k] }
+        $row = [ordered]@{ Id = $Id; DisplayName = $Name; TemplateId = "tpl-$Id"; TemplateDisplayName = 'Microsoft Defender for Endpoint baseline'; TemplateType = $Type; TemplateSubtype = $Subtype }
+        if ($Reach -eq 'group') { $row.Assignments = 1; $row.Targets = @('group') }
+        elseif ($Reach -eq 'cm') { $row.Assignments = 1; $row.Targets = @('configurationManagerCollection') }
+        if (-not $NotRead) { $row.SettingCount = $props.Count + 3 }
+        @{
+            intent   = $row
+            settings = @(if (-not $NotRead) { $props | ForEach-Object { [ordered]@{ IntentId = $Id; IntentName = $Name; DefinitionId = "deviceConfiguration--windows10EndpointProtectionConfiguration_$_"; Value = $(if ($Set.ContainsKey($_)) { $Set[$_] } else { 'userDefined' }) } } })
         }
     }
     $script:Rest = @($script:AsrRules | Where-Object { $_ -ne $script:Rule })
@@ -443,5 +466,339 @@ Describe 'The reason for legacy profiles of unknown reach (EP-008)' {
         $r = & $script:Judge @((& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules), (& $script:AsrPolicy 'asr-2' 'ASR pilot' @($script:Rule) @{ $script:Rule = 'warn' })) -Legacy @(, (& $script:Legacy 'ep-1' 'Exploit Guard' @{ defenderProcessCreationType = 'block' } 'unknown'))
         $r.status | Should -Be 'notEvaluated' -Because $r.reason
         $r.reason | Should -Not -Match 'the answer turns on it'
+    }
+}
+
+# The older security baselines (the Defender for Endpoint baseline among them) and the endpoint security profiles made
+# from templates before the settings catalog are Graph's deviceManagement/intents (beta). Intune merges their rules with
+# the others, as it does a legacy Endpoint protection profile's.
+Describe 'A security baseline or endpoint security profile made from a template (EP-008)' {
+    It 'fails when an assigned Defender for Endpoint baseline sets a Standard Protection rule off that a settings catalog policy blocks' {
+        $rule = 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem'
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' @{ defenderPreventCredentialStealingType = 'disable' }))
+        $r.status | Should -Be 'fail' -Because "the baseline's rule is merged with the endpoint security ones, and a conflict is held back ($($r.reason))"
+        @($r.affected.name) | Should -Be @($rule)
+        [string]@($r.affected)[0].detail | Should -Match 'off in MDE baseline 2020'
+    }
+
+    It 'fails when the baseline sets that rule to warn, which this check does not accept for it' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' @($script:AsrRules | Where-Object { $_ -ne 'blockpersistencethroughwmieventsubscription' }))) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' @{ defenderBlockPersistenceThroughWmiType = 'warn' }))
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected.name) | Should -Be @('blockpersistencethroughwmieventsubscription')
+    }
+
+    It 'passes when it blocks, by either property, the one rule the settings catalog does not set' {
+        foreach ($set in @{ defenderScriptObfuscatedMacroCodeType = 'block' }, @{ defenderScriptObfuscatedMacroCode = 'enable' }) {
+            $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:Rest)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' $set))
+            $r.status | Should -Be 'pass' -Because "the rule is merged from the baseline ($($r.reason))"
+        }
+    }
+
+    It 'fails when a baseline assigned to a Configuration Manager collection alone sets off a rule the settings catalog blocks' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' @{ defenderScriptObfuscatedMacroCodeType = 'disable' } 'cm'))
+        $r.status | Should -Be 'fail' -Because "the devices of the collection get the rule off ($($r.reason))"
+    }
+
+    It 'has no answer when a baseline that does not say whom it reaches sets off a rule the settings catalog blocks, and names it' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' @{ defenderScriptObfuscatedMacroCodeType = 'disable' } 'unknown'))
+        $r.status | Should -Be 'notEvaluated' -Because "it passes if the baseline reaches nobody and fails if it reaches somebody ($($r.reason))"
+        $r.reason | Should -Match 'MDE baseline 2020'
+        $r.reason | Should -Match '09-intune-intents\.json'
+    }
+
+    It 'has no answer on a value it does not read beside block' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' @{ defenderScriptObfuscatedMacroCodeType = 'quarantine' }))
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'MDE baseline 2020 sets it to a value TenantKeep does not read'
+    }
+
+    It 'passes beside a baseline that leaves every rule userDefined' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020'))
+        $r.status | Should -Be 'pass' -Because "userDefined sets nothing ($($r.reason))"
+    }
+}
+
+Describe 'A template intent whose rules are not read (EP-008)' {
+    It 'has no answer when a Defender for Endpoint baseline''s settings were not read, and names it' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -NotRead))
+        $r.status | Should -Be 'notEvaluated' -Because "the baseline could set a rule off ($($r.reason))"
+        $r.reason | Should -Match 'MDE baseline 2020'
+    }
+
+    It 'has no answer when a Defender for Endpoint baseline carries no rule TenantKeep knows, as when Microsoft names them otherwise' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Drop $script:LegacyProperties))
+        $r.status | Should -Be 'notEvaluated' -Because "a baseline of that kind sets the rules, so none found is none read ($($r.reason))"
+        $r.reason | Should -Match 'MDE baseline 2020'
+    }
+
+    It 'has no answer when an intent of a template TenantKeep does not know was not read' {
+        $intent = & $script:Intent 'in-1' 'Old profile' -NotRead
+        $intent.intent.Remove('TemplateType'); $intent.intent.Remove('TemplateSubtype')
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, $intent)
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'Old profile'
+    }
+
+    It 'passes beside an antivirus profile made from a template, whose settings carry no rule' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'Antivirus (template)' -Type 'securityTemplate' -Subtype 'antivirus' -NotRead))
+        $r.status | Should -Be 'pass' -Because "an antivirus profile sets no attack surface reduction rule ($($r.reason))"
+    }
+
+    It 'keeps the fail of a rule that is off when a baseline was not read' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules @{ $script:Rule = 'off' })) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -NotRead))
+        $r.status | Should -Be 'fail' -Because "an intent can add a state to a rule, never take off away ($($r.reason))"
+    }
+
+    It 'has no answer when the intents were not collected and the settings catalog alone would pass' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Leave '09-intune-intents', '09-intune-intent-settings'
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match '09-intune-intents'
+    }
+
+    It 'has no answer when the intents were collected and their settings were not, beside a baseline' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020')) -Leave '09-intune-intent-settings'
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'MDE baseline 2020'
+    }
+
+    It 'keeps the fail of a rule that is off when the intents were not collected' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules @{ $script:Rule = 'off' })) -Leave '09-intune-intents', '09-intune-intent-settings'
+        $r.status | Should -Be 'fail' -Because $r.reason
+    }
+}
+
+Describe 'The Intune collector reads the template intents (EP-008)' {
+    BeforeAll {
+        Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 'tenant-guid'; Account = 'reader@contoso.example'; AuthType = 'Delegated'; Scopes = @('Policy.Read.All', 'Directory.Read.All', 'DeviceManagementConfiguration.Read.All', 'DeviceManagementManagedDevices.Read.All', 'DeviceManagementApps.Read.All', 'DeviceManagementServiceConfig.Read.All', 'DeviceManagementRBAC.Read.All') } }
+        Mock -ModuleName TenantKeep.Posture Start-Transcript { }
+        Mock -ModuleName TenantKeep.Posture Stop-Transcript { }
+        Mock -ModuleName TenantKeep.Posture Test-PostureAzureSession { $false }
+        . (Join-Path $PSScriptRoot 'Fixtures' 'GraphFixture.ps1')
+        $script:IntentBase = $script:GraphRoute
+        $script:IntentAsked = [System.Collections.Generic.List[string]]::new()
+        # Two intents: an older Defender for Endpoint baseline assigned to a group, with an ASR rule, a setting that is no
+        # rule and a rule Graph sends only as valueJson; and one assigned to nobody, whose settings are not read. The
+        # fixture's route is wrapped, so that the requests it answers inside a $batch reach these answers too.
+        $script:GraphRoute = {
+            param([string] $Uri, $Body)
+            $script:IntentAsked.Add([string]$Uri)
+            $path = [uri]::UnescapeDataString(([uri]$Uri).PathAndQuery) -replace '^/(v1\.0|beta)/', ''
+            if ($path -match '^deviceManagement/(templates|intents)' -and $Uri -notmatch '/beta/') { throw 'The intents are read on beta.' }
+            switch -Regex ($path) {
+                '^deviceManagement/templates' { return @{ value = @(@{ id = 'tpl-mde'; displayName = 'Microsoft Defender for Endpoint baseline'; templateType = 'advancedThreatProtectionSecurityBaseline'; templateSubtype = 'none'; platformType = 'windows10AndLater' }) } }
+                '^deviceManagement/intents/in-1/assignments' { return @{ value = @(@{ id = 'a1'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) } }
+                '^deviceManagement/intents/in-2/assignments' { return @{ value = @() } }
+                '^deviceManagement/intents/in-1/settings' {
+                    $settings = @(
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's1'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType'; valueJson = '"block"'; value = 'block' },
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's2'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderScanType'; valueJson = '"quick"'; value = 'quick' },
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementSettingInstance'; id = 's3'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType'; valueJson = '"auditMode"' },
+                        @{ '@odata.type' = '#microsoft.graph.deviceManagementStringSettingInstance'; id = 's4'; definitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType'; valueJson = '"block"'; value = 'block' }
+                    )
+                    return @{ value = $settings }
+                }
+                '^deviceManagement/intents/in-2/settings' { throw 'The settings of an intent assigned to nobody are not read.' }
+                '^deviceManagement/intents' { return @{ value = @(@{ id = 'in-1'; displayName = 'MDE baseline 2020'; templateId = 'tpl-mde'; isAssigned = $true; lastModifiedDateTime = '2026-06-01T00:00:00Z' }, @{ id = 'in-2'; displayName = 'Draft baseline'; templateId = 'tpl-gone'; isAssigned = $false }) } }
+            }
+            & $script:IntentBase $Uri $Body
+        }
+        Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest { & $script:GraphRoute $Uri $PesterBoundParameters['Body'] }
+        $script:IntentRun = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'intents') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+        $script:ReadIntent = { param([string] $Name) @(Get-Content -Raw -LiteralPath (Join-Path $script:IntentRun.Folder "$Name.json") | ConvertFrom-Json -AsHashtable) }
+    }
+
+    AfterAll { $script:GraphRoute = $script:IntentBase }
+
+    It 'writes each intent with its template''s kind, whom it reaches and how many settings were read, on beta' {
+        $rows = & $script:ReadIntent '09-intune-intents'
+        $mde = @($rows | Where-Object { $_.Id -eq 'in-1' })[0]
+        $mde.TemplateType | Should -Be 'advancedThreatProtectionSecurityBaseline'
+        $mde.TemplateSubtype | Should -Be 'none'
+        $mde.TemplateDisplayName | Should -Be 'Microsoft Defender for Endpoint baseline'
+        $mde.Assignments | Should -Be 1
+        @($mde.Targets) | Should -Be @('group')
+        $mde.SettingCount | Should -Be 4
+        $draft = @($rows | Where-Object { $_.Id -eq 'in-2' })[0]
+        $draft.Assignments | Should -Be 0
+        $draft.Contains('SettingCount') | Should -BeFalse -Because 'the settings of an intent assigned to nobody are not read'
+        $draft.Contains('TemplateType') | Should -BeFalse -Because 'its template is not in the list, so its kind is not known'
+        Test-Path -LiteralPath (Join-Path $script:IntentRun.Folder '09-intune-intents.csv') | Should -BeTrue
+        @($script:IntentAsked | Where-Object { $_ -match 'deviceManagement/intents' -and $_ -notmatch '/beta/' }) | Should -BeNullOrEmpty
+    }
+
+    It 'keeps only the attack surface reduction settings, and a Defender setting whose value is a rule state, with their values, from value or valueJson' {
+        $rows = & $script:ReadIntent '09-intune-intent-settings'
+        @($rows.DefinitionId | Sort-Object) | Should -Be @('deviceConfiguration--windows10EndpointProtectionConfiguration_defenderBlockSomethingNewType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType', 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType')
+        @($rows | Where-Object { $_.DefinitionId -like '*LaunchChildProcessType' })[0].Value | Should -Be 'block'
+        @($rows | Where-Object { $_.DefinitionId -like '*CredentialStealingType' })[0].Value | Should -Be 'auditMode'
+        @($rows)[0].IntentId | Should -Be 'in-1'
+        @($rows)[0].IntentName | Should -Be 'MDE baseline 2020'
+    }
+}
+
+Describe 'The ASR chart where a settings catalog policy does not say whom it reaches (EP-008)' {
+    It 'draws no firm count when EP-008 has no answer because of such a policy' {
+        # Every rule but one blocked by a policy known to reach a group; the last blocked only by a policy whose row does
+        # not say its targets. At best it reaches somebody and the check passes; at worst the rule is not configured.
+        $unknown = & $script:AsrPolicy 'asr-2' 'ASR pilot' @($script:Rule)
+        $unknown.policy.Remove('Targets')
+        $r = & $script:Judge @((& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:Rest), $unknown)
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $chart = InModuleScope TenantKeep.Posture -Parameters @{ Evidence = $script:LastEvidence } {
+            param($Evidence)
+            Clear-PostureEvidenceCache -Confirm:$false
+            $endpoint = (Get-PostureEndpointFact -Evidence $Evidence -OrgProfile @{ platforms = @('windows') }).facts
+            Get-PostureChartData -Evidence $Evidence -DomainFacts @{ endpoint = $endpoint }
+        }
+        $by = @{}; foreach ($s in $chart.asr.segment) { $by[[string]$s.label] = $s.value }
+        $by['Not configured'] | Should -BeNullOrEmpty -Because 'whether the last rule is configured turns on whom that policy reaches'
+        $chart.asr.takeaway | Should -Match 'read in part'
+    }
+}
+
+Describe 'The ASR chart beside a rule in warn (EP-008)' {
+    BeforeAll {
+        $script:ChartOf = {
+            InModuleScope TenantKeep.Posture -Parameters @{ Evidence = $script:LastEvidence } {
+                param($Evidence)
+                Clear-PostureEvidenceCache -Confirm:$false
+                $endpoint = (Get-PostureEndpointFact -Evidence $Evidence -OrgProfile @{ platforms = @('windows') }).facts
+                Get-PostureChartData -Evidence $Evidence -DomainFacts @{ endpoint = $endpoint }
+            }
+        }
+        $script:SegmentsOf = { param($Chart) $by = [ordered]@{}; foreach ($s in $Chart.asr.segment) { $by[[string]$s.label] = $s }; $by }
+    }
+
+    It 'counts a Standard Protection rule in warn, which EP-008 fails, under Warn and not under Block' {
+        $rule = 'blockpersistencethroughwmieventsubscription'
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules @{ $rule = 'warn' }))
+        $r.status | Should -Be 'fail' -Because $r.reason
+        $chart = & $script:ChartOf
+        $by = & $script:SegmentsOf $chart
+        $by['Block'].value | Should -Be 18
+        $by['Warn'].value | Should -Be 1
+        $by['Warn'].tone | Should -Be 'warn'
+        $by['Not configured'].value | Should -Be 0
+        $chart.asr.takeaway | Should -Not -Match '^19 '
+        $chart.asr.takeaway | Should -Match '^18 attack surface reduction rules block'
+        $chart.asr.takeaway | Should -Match '1 only warns'
+    }
+
+    It 'counts a rule in warn that EP-008 accepts under Warn too' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules @{ blockwin32apicallsfromofficemacros = 'warn' }))
+        $r.status | Should -Be 'pass' -Because $r.reason
+        $by = & $script:SegmentsOf (& $script:ChartOf)
+        $by['Block'].value | Should -Be 18
+        $by['Warn'].value | Should -Be 1
+    }
+
+    It 'draws facts from a run before asrRulesWarn as it did, with warn under Block' {
+        $old = [ordered]@{ asrRulesKnown = 19; asrRulesBlock = 17; asrRulesAudit = 1; asrRulesOff = 0; asrRulesNotConfigured = 1; asrRulesUncertain = 0 }
+        $chart = InModuleScope TenantKeep.Posture -Parameters @{ Facts = $old; Evidence = $script:LastEvidence } { param($Facts, $Evidence) Get-PostureChartData -Evidence $Evidence -DomainFacts @{ endpoint = $Facts } }
+        @($chart.asr.segment.label) | Should -Not -Contain 'Warn'
+        $chart.asr.takeaway | Should -Match '^17 attack surface reduction rules block; 2 do not\.'
+    }
+}
+
+Describe 'A fail every way agrees on, with a legacy profile of unknown reach (EP-008)' {
+    It 'publishes no firm count of uncertain rules, and names the profile beside the rule it sets' {
+        # Two rules no policy known to reach anybody sets: the profile blocks one, so the check fails whoever it reaches,
+        # on the other; whether the first is configured turns on its reach.
+        $other = 'blockrebootingmachineinsafemode'
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' @($script:Rest | Where-Object { $_ -ne $other }))) -Legacy @(, (& $script:Legacy 'ep-1' 'Exploit Guard' @{ defenderScriptObfuscatedMacroCodeType = 'block' } 'unknown'))
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | Where-Object { $_.name -eq $other })[0].detail | Should -Be 'not configured'
+        $detail = [string]@($r.affected | Where-Object { $_.name -eq $script:Rule })[0].detail
+        $detail | Should -Not -Be 'not configured'
+        $detail | Should -Match 'Exploit Guard'
+        $facts = InModuleScope TenantKeep.Posture -Parameters @{ Evidence = $script:LastEvidence } {
+            param($Evidence)
+            Clear-PostureEvidenceCache -Confirm:$false
+            (Get-PostureEndpointFact -Evidence $Evidence -OrgProfile @{ platforms = @('windows') }).facts
+        }
+        $facts['asrRulesUncertain'] | Should -BeNullOrEmpty -Because 'the counts differ with whom the profile reaches'
+    }
+}
+
+Describe 'Round 2 of step M123 (EP-008)' {
+    BeforeAll {
+        $script:FactsOfLast = {
+            InModuleScope TenantKeep.Posture -Parameters @{ Evidence = $script:LastEvidence } {
+                param($Evidence)
+                Clear-PostureEvidenceCache -Confirm:$false
+                (Get-PostureEndpointFact -Evidence $Evidence -OrgProfile @{ platforms = @('windows') }).facts
+            }
+        }
+    }
+
+    It 'keeps a fail every way agrees on when a settings catalog policy does not say whom it reaches, with its rows' {
+        # Ten rules blocked by a policy known to reach a group, three more by one whose row does not say its targets,
+        # six set by nobody: nine unset at worst, six at best, so the check fails either way.
+        $ten = @($script:AsrRules | Select-Object -First 10)
+        $three = @($script:AsrRules | Select-Object -Skip 10 -First 3)
+        $unknown = & $script:AsrPolicy 'asr-2' 'ASR pilot' $three
+        $unknown.policy.Remove('Targets')
+        $r = & $script:Judge @((& $script:AsrPolicy 'asr-1' 'ASR baseline' $ten), $unknown)
+        $r.status | Should -Be 'fail' -Because $r.reason
+        $r.reason | Should -Not -Match 'Data missing'
+        @($r.affected).Count | Should -Be 9
+        $facts = & $script:FactsOfLast
+        $facts['asrRulesNotConfigured'] | Should -Be 9 -Because 'a rule is unset in every way'
+        $facts['asrRulesUncertain'] | Should -BeNullOrEmpty -Because 'the counts differ with whom the policy reaches'
+    }
+
+    It 'maps a rule whose id differs in case, and fails on it' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Drop 'defenderPreventCredentialStealingType' -Extra @{ defenderPreventCredentialStealingtype = 'disable' }))
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected.name) | Should -Be @('blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem')
+    }
+
+    It 'has no answer when an intent sets a rule state under an id TenantKeep does not know, and names it' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Extra @{ defenderBlockSomethingNewType = 'disable' }))
+        $r.status | Should -Be 'notEvaluated' -Because "the unknown setting could be a rule set off ($($r.reason))"
+        $r.reason | Should -Match 'MDE baseline 2020'
+    }
+
+    It 'passes beside network protection, controlled folder access and the scan type, which take those words and are no rule' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'MDE baseline 2020' -Extra @{ defenderNetworkProtectionType = 'enable'; defenderGuardMyFoldersType = 'auditMode'; defenderScanType = 'userDefined'; defenderPotentiallyUnwantedAppAction = 'enable' }))
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'has no answer on a Windows security baseline whose settings hold no rule it knows' {
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules)) -Intents @(, (& $script:Intent 'in-1' 'Windows baseline 2019' -Type 'securityBaseline' -Drop $script:LegacyProperties))
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'Windows baseline 2019'
+    }
+
+    It 'keeps the fail and gives no firm count of uncertain rules when the intents or the legacy profiles were not read' {
+        foreach ($case in @{ leave = @('09-intune-intents', '09-intune-intent-settings') }, @{ leave = @('09-intune-config-profile-settings') }) {
+            $leave = [string[]]$case.leave
+            $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' $script:AsrRules @{ $script:Rule = 'off' })) -Leave $leave
+            $r.status | Should -Be 'fail' -Because $r.reason
+            (& $script:FactsOfLast)['asrRulesUncertain'] | Should -BeNullOrEmpty -Because "$($leave -join ', ') not read could configure a rule"
+        }
+    }
+
+    It 'calls one profile that sets a rule through both its properties it, not they' {
+        $other = 'blockrebootingmachineinsafemode'
+        $r = & $script:Judge @(, (& $script:AsrPolicy 'asr-1' 'ASR baseline' @($script:Rest | Where-Object { $_ -ne $other }))) -Legacy @(, (& $script:Legacy 'ep-1' 'Exploit Guard' @{ defenderScriptObfuscatedMacroCode = 'enable'; defenderScriptObfuscatedMacroCodeType = 'auditMode' } 'unknown'))
+        $r.status | Should -Be 'fail' -Because $r.reason
+        [string]@($r.affected | Where-Object { $_.name -eq $script:Rule })[0].detail | Should -Match 'whom it reaches is not known'
+    }
+
+    It 'counts a Standard Protection rule that policies set to block and warn once, under Warn, and fails on it' {
+        $rule = 'blockpersistencethroughwmieventsubscription'
+        $r = & $script:Pair 'warn' $rule
+        $r.status | Should -Be 'fail' -Because "warn alone fails on that rule ($($r.reason))"
+        $facts = & $script:FactsOfLast
+        $facts['asrStandardRulesWarn'] | Should -Be 1
+        $facts['asrRulesWarn'] | Should -Be 1
+        $facts['asrRulesUncertain'] | Should -Be 0
+        $facts['asrRulesBlock'] | Should -Be 18
+        $chart = InModuleScope TenantKeep.Posture -Parameters @{ Facts = $facts; Evidence = $script:LastEvidence } { param($Facts, $Evidence) Get-PostureChartData -Evidence $Evidence -DomainFacts @{ endpoint = $Facts } }
+        $by = @{}; foreach ($seg in $chart.asr.segment) { $by[[string]$seg.label] = $seg.value }
+        $by['Warn'] | Should -Be 1
+        $by['Not certain'] | Should -Be 0
+        $by['Not configured'] | Should -Be 0 -Because 'the rule is counted once, under Warn'
     }
 }

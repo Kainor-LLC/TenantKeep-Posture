@@ -375,11 +375,15 @@
         "09-intune-config-profiles-settings-catalog.json",
         "09-intune-policy-settings.json",
         "09-intune-config-profile-settings.json",
-        "09-intune-config-profiles-templates.json"
+        "09-intune-config-profiles-templates.json",
+        "09-intune-intents.json",
+        "09-intune-intent-settings.json"
       ],
       "evidenceOptional": [
         "09-intune-config-profile-settings.json",
-        "09-intune-config-profiles-templates.json"
+        "09-intune-config-profiles-templates.json",
+        "09-intune-intents.json",
+        "09-intune-intent-settings.json"
       ],
       "pass": "facts.asrRulesOff == 0 && facts.asrRulesNotConfigured == 0 && facts.asrStandardRulesWarn == 0 && facts.asrRulesAudit <= thresholds.maxAsrRulesAudit",
       "affected": "facts.asrRulesNotBlocking",
@@ -396,7 +400,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/attack-surface-reduction-rules-reference",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/attackSurfaceReduction",
-      "narrative": "ASR rules stop the techniques phishing payloads use: Office spawning processes, scripts launching downloaded executables, credential theft from LSASS. Audit mode generates events and stops nothing. On a device that gets two policies setting a rule to different states, Intune applies neither, whichever is stronger. Which devices the policies share is not in the policy data, so such a rule fails when one of its states would fail on its own and otherwise leaves the check without an answer. The rules of a legacy Endpoint protection profile (Microsoft Defender Exploit Guard) are merged with the endpoint security ones, and so is a state set by a policy assigned only to Configuration Manager collections, though only a policy that reaches users or devices in Intune makes a rule count as configured. A rule whose value TenantKeep does not read has no answer. The effective state per device is a later collector; this is the policy.",
+      "narrative": "ASR rules stop the techniques phishing payloads use: Office spawning processes, scripts launching downloaded executables, credential theft from LSASS. Audit mode generates events and stops nothing. On a device that gets two policies setting a rule to different states, Intune applies neither, whichever is stronger. Which devices the policies share is not in the policy data, so such a rule fails when one of its states would fail on its own and otherwise leaves the check without an answer. The rules of a legacy Endpoint protection profile (Microsoft Defender Exploit Guard) are merged with the endpoint security ones, and so are those of a security baseline or endpoint security profile made from a template (the older Defender for Endpoint baseline among them), and so is a state set by a policy assigned only to Configuration Manager collections, though only a policy that reaches users or devices in Intune makes a rule count as configured. A rule whose value TenantKeep does not read has no answer. The effective state per device is a later collector; this is the policy.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",

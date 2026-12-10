@@ -603,8 +603,70 @@ function Get-PostureEndpointFact {
                                 if ($legacyState.ContainsKey($said)) { $legacyState[$said] } else { 'unread' }
                             }
                         })
-                    foreach ($s in @($states | Select-Object -Unique)) { $asrEntries.Add(@{ rule = $rule; state = $s; policy = $profileName; role = $role; key = $profileId }) }
+                    foreach ($s in @($states | Select-Object -Unique)) { $asrEntries.Add(@{ rule = $rule; state = $s; policy = $profileName; role = $role; key = $profileId; kind = 'legacy' }) }
                 }
+            }
+        }
+        # The security baselines and endpoint security profiles made from templates (Graph beta deviceManagement/intents,
+        # 09-intune-intents and 09-intune-intent-settings), the older Defender for Endpoint baseline among them. Intune
+        # merges their rules with the others. Their ASR settings carry the legacy profile's properties, with the same
+        # values, behind deviceConfiguration--windows10EndpointProtectionConfiguration_ (as exported intents show them;
+        # Microsoft's pages do not list the definition ids, verify on a tenant), so they are read as a legacy profile's
+        # are, and whom an intent reaches as a settings catalog policy's is. A rule an intent has no setting for is one
+        # it does not set. An intent whose settings were not read (no SettingCount, or the settings file not
+        # collected), of a kind that can set ASR rules, is not read: a template TenantKeep does not know, a security
+        # baseline (Windows, Defender for Endpoint, Windows 365), or an endpoint security profile of the attack surface
+        # reduction kind or of no kind. So is a Windows or Defender for Endpoint security baseline, or an attack surface
+        # reduction rules profile, whose settings hold no rule TenantKeep knows: each carries the rules ((verify) for the
+        # Windows baseline in every version), so none found means their ids were not recognised. So is an intent with a
+        # setting that holds a rule state under an id this does not know. Ids are matched whatever their case. The
+        # antivirus, firewall and other endpoint security profiles carry no ASR rule.
+        $intentPrefix = 'deviceConfiguration--windows10EndpointProtectionConfiguration_'
+        # The collector also keeps any other setting of that prefix's Defender family whose value is a rule state word
+        # (block, enable, auditMode, warn, disable, userDefined), so a rule under an id this does not know is seen. These
+        # properties of windows10EndpointProtectionConfiguration (Graph beta metadata, read 2026-12-09) take such a word
+        # and are no ASR rule: controlled folder access, network protection, potentially unwanted apps, the scan type.
+        $intentNotRule = @('defenderGuardMyFoldersType', 'defenderNetworkProtectionType', 'defenderPotentiallyUnwantedAppAction', 'defenderScanType')
+        $intentList = & $load '09-intune-intents'
+        $intentSettings = & $load '09-intune-intent-settings'
+        # Why the intents could not be read, or nothing; and the intents whose rules were not read.
+        $intentUnread = $null
+        $intentNotRead = [System.Collections.Generic.List[string]]::new()
+        if ($null -eq $intentList) { $intentUnread = "09-intune-intents.json was not collected, so the rules a security baseline or endpoint security profile made from a template (the older Defender for Endpoint baseline among them) sets are not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        elseif (-not (Test-PostureRowValue @(& $rows $intentList) 'Id')) { $intentUnread = "A row of 09-intune-intents.json does not say its id, so the rules that security baseline or endpoint security profile sets are not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        elseif ($null -ne $intentSettings -and -not (Test-PostureRowValue @(& $rows $intentSettings) 'IntentId', 'DefinitionId')) { $intentUnread = "A row of 09-intune-intent-settings.json does not say its intent or its setting, so it could be a rule a security baseline or endpoint security profile made from a template sets. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        else {
+            $intentRows = @(& $rows $intentSettings)
+            $ruleProps = @($legacyRule.get_Values() | Select-Object -Unique)
+            foreach ($intent in @(& $rows $intentList)) {
+                $intentId = [string](Get-PostureValue $intent 'Id')
+                $role = switch (Get-PostureIntuneReach -Policy $intent) { 'reaches' { 'credit' } 'cmOnly' { 'penalty' } 'unknown' { 'open' } default { $null } }
+                if (-not $role) { continue }
+                $intentName = & $asrPolicyName ([string](Get-PostureValue $intent 'DisplayName')) $intentId
+                $kind = [string](Get-PostureValue $intent 'TemplateType'); $subKind = [string](Get-PostureValue $intent 'TemplateSubtype')
+                $asrProfile = $kind -eq 'securityTemplate' -and $subKind -eq 'attackSurfaceReduction'
+                $mayCarry = -not $kind -or $kind -in 'securityBaseline', 'advancedThreatProtectionSecurityBaseline', 'cloudPC' -or ($kind -eq 'securityTemplate' -and $subKind -in '', 'none', 'attackSurfaceReduction')
+                $mustCarry = $kind -in 'advancedThreatProtectionSecurityBaseline', 'securityBaseline' -or ($asrProfile -and [string](Get-PostureValue $intent 'TemplateDisplayName') -match '(?i)attack surface reduction rules')
+                if ($null -eq $intentSettings -or -not (Test-PostureRowValue @($intent) 'SettingCount')) { if ($mayCarry) { $intentNotRead.Add($intentName) }; continue }
+                $mine = @($intentRows | Where-Object { [string](Get-PostureValue $_ 'IntentId') -eq $intentId })
+                $carried = 0
+                foreach ($rule in $ruleProps) {
+                    $definitions = @($legacyRule.get_Keys() | Where-Object { $legacyRule[$_] -eq $rule } | ForEach-Object { "$intentPrefix$_" })
+                    $values = @($mine | Where-Object { [string](Get-PostureValue $_ 'DefinitionId') -in $definitions })
+                    if ($values.Count -eq 0) { continue }
+                    $carried++
+                    $states = @(foreach ($row in $values) {
+                            $said = [string](Get-PostureValue $row 'Value')
+                            if ($said -ceq 'userDefined') { continue }
+                            if ($legacyState.ContainsKey($said)) { $legacyState[$said] } else { 'unread' }
+                        })
+                    foreach ($s in @($states | Select-Object -Unique)) { $asrEntries.Add(@{ rule = $rule; state = $s; policy = $intentName; role = $role; key = "intent:$intentId"; kind = 'intent' }) }
+                }
+                # A setting of the Defender family that holds a rule state and is neither a rule this reads nor one of the
+                # properties of that type that are no rule: a rule under an id TenantKeep does not know, whose state is
+                # not read.
+                $strange = @($mine | Where-Object { $prop = ([string](Get-PostureValue $_ 'DefinitionId')) -ireplace "^$([regex]::Escape($intentPrefix))", ''; $prop -notin $legacyRule.get_Keys() -and $prop -notin $intentNotRule })
+                if (($carried -eq 0 -and $mustCarry) -or $strange.Count -gt 0) { $intentNotRead.Add($intentName) }
             }
         }
 
@@ -650,12 +712,16 @@ function Get-PostureEndpointFact {
             $f = [ordered]@{}
             $f.asrRulesKnown = $asrRules.Count
             # A rule whose state is not certain is counted where its weakest state fails it (audit, off), and otherwise
-            # in asrRulesUncertain, never under block.
-            $f.asrRulesBlock = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -in @('block', 'warn') -and -not $uncertain.Contains($_) }).Count
+            # in asrRulesUncertain, never under block. Warn has a count of its own (since 2026-12-09; before, it
+            # was counted under block): a user can go on past it.
+            $f.asrRulesBlock = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'block' -and -not $uncertain.Contains($_) }).Count
+            # A rule of the Standard Protection baseline whose weakest state is warn fails on that state alone, as audit and
+            # off do, so it is counted there (under warn) and not as uncertain: each rule is counted once.
+            $f.asrRulesWarn = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'warn' -and (-not $uncertain.Contains($_) -or $_ -in $standardRules) }).Count
             $f.asrRulesAudit = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'audit' }).Count
             $f.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
             $f.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) -and -not $uncertain.Contains($_) }).Count
-            $f.asrRulesUncertain = @($asrRules | Where-Object { $uncertain.Contains($_) -and -not ($state.ContainsKey($_) -and $state[$_] -in @('audit', 'off')) }).Count
+            $f.asrRulesUncertain = @($asrRules | Where-Object { $uncertain.Contains($_) -and -not ($state.ContainsKey($_) -and ($state[$_] -in @('audit', 'off') -or ($state[$_] -eq 'warn' -and $_ -in $standardRules))) }).Count
             # Warn lets a user go on past the block. It is accepted for most rules, but not for the three rules of
             # Microsoft's Standard Protection baseline (vulnerable signed drivers, credential stealing from LSASS,
             # persistence through WMI event subscription), which Maester's MT.1178 asks to be in block or audit and ranks
@@ -670,16 +736,28 @@ function Get-PostureEndpointFact {
             @{ facts = $f; uncertain = $uncertain; unreadRules = $unreadRules; readRules = $readRules; firm = $firm; passes = $passes; affected = $list }
         }
 
-        # A legacy profile whose reach is not known is worked out each way: reaching somebody, reaching a Configuration
-        # Manager collection alone, and reaching nobody. Up to four such profiles, every combination; the answer stands
-        # when every one gives it. Past four, a fail stands only on a rule none of them sets. The counts published are
-        # those without the profiles, which is one of the ways, so no count rests on a guess about whom they reach; with
-        # the ways apart, the check and the chart have no answer.
+        # A legacy profile or a template intent whose reach is not known is worked out each way: reaching somebody,
+        # reaching a Configuration Manager collection alone, and reaching nobody. Up to four such profiles, every
+        # combination; the answer stands when every one gives it. Past four, a fail stands only on a rule none of them
+        # sets. The counts published are those without the profiles, which is one of the ways, so no count rests on a
+        # guess about whom they reach; with the ways apart, the check and the chart have no answer. With the ways agreed
+        # on a fail and their counts apart, asrRulesUncertain has no answer, so the chart says it was read in part.
         $asrKnown = @($asrEntries | Where-Object { $_.role -ne 'open' })
         $asrOpen = @($asrEntries | Where-Object { $_.role -eq 'open' -and $_.rule -in $asrRules })
         $openKeys = @($asrOpen | ForEach-Object { $_.key } | Sort-Object -Unique)
-        $openNames = @($asrOpen | ForEach-Object { $_.policy } | Sort-Object -Unique)
         $asrOpenReason = $null
+        $asrCountsApart = $false
+        # The counts EP-008 publishes, for telling whether two ways count the rules alike.
+        $asrCountKeys = @('asrRulesBlock', 'asrRulesWarn', 'asrRulesAudit', 'asrRulesOff', 'asrRulesNotConfigured', 'asrRulesUncertain', 'asrStandardRulesWarn')
+        $countsAlike = {
+            param($A, $B)
+            foreach ($k in $asrCountKeys) {
+                $x = $(if ($A -and $A.Contains($k)) { $A[$k] }); $y = $(if ($B -and $B.Contains($k)) { $B[$k] })
+                if ($null -eq $x -or $null -eq $y) { if ($null -ne $x -or $null -ne $y) { return $false } }
+                elseif ($x -ne $y) { return $false }
+            }
+            $true
+        }
         if ($openKeys.Count -eq 0) { $asr = & $judgeAsr $asrKnown }
         else {
             $ways = @('credit', 'penalty', 'none')
@@ -693,6 +771,7 @@ function Get-PostureEndpointFact {
                 $asr = & $judgeAsr $asrKnown
                 $answers = @($results | ForEach-Object { $_.passes })
                 $settled = @($answers | Where-Object { $_ -eq $false }).Count -eq $answers.Count -or @($answers | Where-Object { $_ -eq $true }).Count -eq $answers.Count
+                $asrCountsApart = @($results | Where-Object { -not (& $countsAlike $_.facts $asr.facts) }).Count -gt 0
                 # Every way with no answer: the check has none whoever the profiles reach.
                 $turns = $(if (@($answers | Where-Object { $null -ne $_ }).Count -eq 0) { '' } else { ', and the answer turns on it' })
             }
@@ -700,14 +779,37 @@ function Get-PostureEndpointFact {
                 $asr = & $judgeAsr $asrKnown
                 $touched = @($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique)
                 $settled = @($asr.affected | Where-Object { $_.name -notin $touched -and -not $asr.uncertain.Contains($_.name) -and $_.detail -ne 'audit' }).Count -gt 0
+                # The ways are not each worked out, so the counts may be apart.
+                $asrCountsApart = $true
                 $turns = ', and the answer may turn on it'
             }
             if (-not $settled) {
-                $profiles = $(if ($openNames.Count -eq 1) { "the legacy Endpoint protection profile $($openNames[0]) reaches" } else { "the legacy Endpoint protection profiles $($openNames -join ', ') reach" })
-                $asrOpenReason = "Whom $profiles is not in 09-intune-config-profiles-templates.json$($turns): $(@($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique) -join ', ') $(if (@($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique).Count -eq 1) { 'is' } else { 'are' }) set there. Check the assignments in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+                # Named by kind: the legacy profiles' reach is read from the template profile list, the intents' from theirs.
+                $legacyNames = @($asrOpen | Where-Object { $_.kind -eq 'legacy' } | ForEach-Object { $_.policy } | Sort-Object -Unique)
+                $intentNames = @($asrOpen | Where-Object { $_.kind -eq 'intent' } | ForEach-Object { $_.policy } | Sort-Object -Unique)
+                $named = @(
+                    if ($legacyNames.Count -eq 1) { "the legacy Endpoint protection profile $($legacyNames[0])" } elseif ($legacyNames.Count -gt 1) { "the legacy Endpoint protection profiles $($legacyNames -join ', ')" }
+                    if ($intentNames.Count -eq 1) { "the template profile $($intentNames[0])" } elseif ($intentNames.Count -gt 1) { "the template profiles $($intentNames -join ', ')" }
+                )
+                $lists = @($(if ($legacyNames.Count -gt 0) { '09-intune-config-profiles-templates.json' }), $(if ($intentNames.Count -gt 0) { '09-intune-intents.json' }) | Where-Object { $_ })
+                $touchedRules = @($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique)
+                $asrOpenReason = "Whom $($named -join ' and ') $(if ($legacyNames.Count + $intentNames.Count -eq 1) { 'reaches' } else { 'reach' }) is not in $($lists -join ' or ')$($turns): $($touchedRules -join ', ') $(if ($touchedRules.Count -eq 1) { 'is' } else { 'are' }) set there. Check the assignments in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+            }
+            # A rule the policies known to reach somebody leave unset, set by a profile whose reach is not known, is
+            # listed with that profile, not as not configured.
+            $openSaid = @{}; $openBy = @{}
+            foreach ($e in $asrOpen) {
+                if (-not $openSaid.ContainsKey($e.rule)) { $openSaid[$e.rule] = [System.Collections.Generic.List[string]]::new(); $openBy[$e.rule] = [System.Collections.Generic.HashSet[string]]::new() }
+                $null = $openBy[$e.rule].Add([string]$e.key)
+                $phrase = $(if ($e.state -eq 'unread') { "$($e.policy) sets it to a value TenantKeep does not read" } else { "$($e.policy) sets it to $($e.state)" })
+                if (-not $openSaid[$e.rule].Contains($phrase)) { $openSaid[$e.rule].Add($phrase) }
+            }
+            foreach ($row in @($asr.affected)) {
+                if ($row.detail -eq 'not configured' -and $openSaid.ContainsKey($row.name)) { $row.detail = "not configured by a policy known to reach anybody; $(@($openSaid[$row.name] | Sort-Object) -join '; '), and whom $(if ($openBy[$row.name].Count -eq 1) { 'it reaches' } else { 'they reach' }) is not known" }
             }
         }
         foreach ($k in @($asr.facts.Keys)) { $facts[$k] = $asr.facts[$k] }
+        if ($asrCountsApart) { $facts.asrRulesUncertain = $null }
         $asrUncertain = $asr.uncertain
         # A rule judged at its weakest state, which would pass on its own, or one with only a value not read, gives
         # the check no answer: a fail on another rule stands, and a pass is none. When nothing else fails, the reason
@@ -736,7 +838,19 @@ function Get-PostureEndpointFact {
         if ($asrOpenReason) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($asrOpenReason); if (-not $asrCause) { $asrCause = 'unknownReach' } }
         # The legacy profiles not read: a profile can add a state to a rule, never take one away, so a fail on a rule
         # off, warn on a Standard Protection rule or audit beyond the threshold stands; any other answer is none.
+        # Beside a fail that stands, the counts are still not known: a profile not read could configure a rule.
         if ($legacyUnread -and -not $asr.firm) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($legacyUnread) }
+        elseif ($legacyUnread) { $facts.asrRulesUncertain = $null }
+        if (($intentUnread -or $intentNotRead.Count -gt 0) -and $asr.firm) { $facts.asrRulesUncertain = $null }
+        # The template intents not read, by the same rule.
+        if (($intentUnread -or $intentNotRead.Count -gt 0) -and -not $asr.firm) {
+            $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null
+            if ($intentUnread) { $asrWhy.Add($intentUnread) }
+            if ($intentNotRead.Count -gt 0) {
+                $notReadNames = @($intentNotRead | Sort-Object -Unique)
+                $asrWhy.Add("The attack surface reduction rules that $(if ($notReadNames.Count -eq 1) { "the security baseline or endpoint security profile $($notReadNames[0]), made from a template, sets are" } else { "the security baselines or endpoint security profiles $($notReadNames -join ', '), made from templates, set are" }) not known: $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) settings are not in 09-intune-intent-settings.json, or they do not name the rules as TenantKeep knows them. Check $(if ($notReadNames.Count -eq 1) { 'its' } else { 'their' }) rules in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune)).")
+            }
+        }
         if ($asrWhy.Count -gt 0) { $notEvaluated['EP-008'] = $asrWhy -join ' '; if ($asrCause) { $causes['EP-008'] = $asrCause } }
         $affected.asrRulesNotBlocking = $asr.affected
         $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
@@ -1637,6 +1751,16 @@ function Get-PostureEndpointFact {
         }
         if ($strayRows.Count -gt 0) { $sources.Add(@{ key = ':rows'; kind = 'rows'; name = ''; count = $strayRows.Count }) }
         $bothWays = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -DeviceState $carried })
+        # The ASR counts (EP-008) leave such a policy out, as the other facts do. Where it moves them, at best or at
+        # worst, whether the rules it sets are configured or certain is not known, and the chart says it read them in
+        # part rather than draw one of the ways as firm counts.
+        # asrRulesNotConfigured loses its value only where the answer turns on it: a rule unset in the main facts and in
+        # every way is a fail whoever the policy reaches, which the check keeps (the engine sees every way fail).
+        if ($facts.Contains('asrRulesKnown') -and @($bothWays | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and $_['available'] -and (& $countsAlike $_['facts'] $facts)) }).Count -gt 0) {
+            $unsetEverywhere = $facts.asrRulesNotConfigured -gt 0 -and @($bothWays | Where-Object { -not ($_ -is [System.Collections.IDictionary] -and $_['available'] -and $_['facts'].Contains('asrRulesNotConfigured') -and $_['facts']['asrRulesNotConfigured'] -gt 0) }).Count -eq 0
+            $facts.asrRulesUncertain = $null
+            if (-not $unsetEverywhere) { $facts.asrRulesNotConfigured = $null }
+        }
         if ($sources.Count -eq 1) { $sources[0].results = $bothWays }
         elseif ($sources.Count -le 8) { foreach ($source in $sources) { $source.results = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -OnlyUnknown $source.key -DeviceState $carried }) } }
         $said = Get-PostureUnknownReachText -Sources @($sources)

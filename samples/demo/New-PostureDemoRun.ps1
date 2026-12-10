@@ -725,6 +725,17 @@ Write-Demo '09-intune-config-profiles-settings-catalog' (@($profiles | ForEach-O
     ))
 # No unassigned policy carries device control or Disable Local Admin Merge (EP-048, EP-049).
 Write-Demo '09-intune-unassigned-policy-settings' @()
+# An older Defender for Endpoint baseline made from a template (an intent), still assigned: it blocks Office apps
+# creating child processes, as the attack surface reduction policy does, and leaves credential stealing to the device.
+# The collector keeps only an intent's ASR settings (EP-008).
+Write-Demo '09-intune-intents' @(
+    [ordered]@{ Id = 'in-mde-2020'; DisplayName = 'Defender for Endpoint baseline (2020)'; TemplateId = 'tpl-mde-6'; TemplateDisplayName = 'Microsoft Defender for Endpoint baseline'; TemplateType = 'advancedThreatProtectionSecurityBaseline'; TemplateSubtype = 'none'; IsAssigned = $true; LastModifiedDateTime = Get-DemoDate 400; Assignments = 1; Targets = @('group'); SettingCount = 212 }
+)
+Write-Demo '09-intune-intent-settings' @(
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType'; Value = 'block' }
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcess'; Value = 'enable' }
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType'; Value = 'userDefined' }
+)
 # The two update rings whose settings 09-intune-config-profile-settings holds. The collector reads both policy lists on
 # beta and says so beside each (Invoke-PostureIntuneCollection).
 Write-Demo '09-intune-config-profiles-templates' @(
