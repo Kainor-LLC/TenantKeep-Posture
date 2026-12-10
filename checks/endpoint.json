@@ -379,6 +379,7 @@
       "affected": "facts.asrRulesNotBlocking",
       "remediation": [
         "Assign an attack surface reduction policy that sets every rule to block. Warn is accepted where Microsoft offers it, except for the three rules of Microsoft's Standard Protection baseline: abuse of exploited vulnerable signed drivers, credential stealing from LSASS, and persistence through WMI event subscription.",
+        "Where the result names assigned policies that set a rule differently, make them agree on block: assigning one more policy that blocks it does not help, since Intune applies none of the states in conflict.",
         "Record a dated plan as an exception for each rule still in audit, and raise the threshold in the profile while it runs."
       ],
       "effort": "M",
@@ -389,7 +390,7 @@
       },
       "learn": "https://learn.microsoft.com/defender-endpoint/attack-surface-reduction-rules-reference",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/attackSurfaceReduction",
-      "narrative": "ASR rules stop the techniques phishing payloads use: Office spawning processes, scripts launching downloaded executables, credential theft from LSASS. Audit mode generates events and stops nothing. The effective state per device is a later collector; this is the policy.",
+      "narrative": "ASR rules stop the techniques phishing payloads use: Office spawning processes, scripts launching downloaded executables, credential theft from LSASS. Audit mode generates events and stops nothing. On a device that gets two policies setting a rule to different states, Intune applies neither, whichever is stronger. Which devices the policies share is not in the policy data, so such a rule fails when one of its states would fail on its own and otherwise leaves the check without an answer. The effective state per device is a later collector; this is the policy.",
       "frameworks": {
         "nist-csf-2": "PR.PS-01",
         "iso27001": "A.8.7",
