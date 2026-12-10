@@ -23,7 +23,11 @@ function Get-PostureEndpointFact {
         (-UnknownReachAs Credit: its settings count toward what a check asks for, and nothing it turns off counts) and
         at worst (-UnknownReachAs Penalty: what it turns off counts, and nothing it sets counts toward a check). An
         answer stands only where all three agree (Invoke-PostureCheckEvaluation): a fail when even the best case
-        fails, a pass when even the worst case passes.
+        fails, a pass when even the worst case passes. Each such policy, and the setting rows that name no policy in
+        the list as one group, is worked out on its own as well (-OnlyUnknown, every other one left out as the
+        provider's own facts leave it), so that a check names only the policies that bear on it. Those passes
+        do not stream the per-device files again (-DeviceState): what they give does not turn on whom a policy reaches,
+        so the facts the first pass found from them are carried into each.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -32,7 +36,9 @@ function Get-PostureEndpointFact {
         [Parameter()] [System.Collections.IDictionary] $OrgProfile = @{},
         [Parameter()] [System.Collections.IDictionary] $Thresholds = @{},
         [Parameter()] [datetime] $AsOf = [datetime]::UtcNow,
-        [Parameter(DontShow)] [ValidateSet('Credit', 'Penalty')] [string] $UnknownReachAs
+        [Parameter(DontShow)] [ValidateSet('Credit', 'Penalty')] [string] $UnknownReachAs,
+        [Parameter(DontShow)] [string] $OnlyUnknown,
+        [Parameter(DontShow)] [System.Collections.IDictionary] $DeviceState
     )
 
     $ErrorActionPreference = 'Stop'
@@ -67,7 +73,16 @@ function Get-PostureEndpointFact {
     # collection get it.
     # An unknown policy is left out here. The alternatives (at the end) count it toward what a check asks for only
     # (-UnknownReachAs Credit, the best case) or toward what turns a protection off only (Penalty, the worst case).
-    $reachOf = { param($Policy) Get-PostureIntuneReach -Policy $Policy }
+    # With -OnlyUnknown (a policy's id, ':noid' for the policies with none, or ':rows' for the setting rows that name no
+    # policy in the list), -UnknownReachAs counts that one source alone: every other unknown one is held, left out as
+    # the provider's own facts leave it.
+    $holding = $PSBoundParameters.ContainsKey('OnlyUnknown')
+    $sourceOf = { param($Policy) $policyId = [string](Get-PostureValue $Policy 'Id'); if ($policyId) { $policyId } else { ':noid' } }
+    $reachOf = {
+        param($Policy)
+        $reach = Get-PostureIntuneReach -Policy $Policy
+        if ($reach -eq 'unknown' -and $holding -and (& $sourceOf $Policy) -ne $OnlyUnknown) { 'held' } else { $reach }
+    }
     $policyById = @{}; $reachById = @{}
     foreach ($p in @(& $rows $catalog)) { $policyId = [string](Get-PostureValue $p 'Id'); $policyById[$policyId] = $p; if ($policyId) { $reachById[$policyId] = & $reachOf $p } }
     # Whether a policy's settings count, in this run, toward what a check asks for ($creditIn) and toward what turns a
@@ -75,7 +90,7 @@ function Get-PostureEndpointFact {
     $creditIn = { param([string] $Reach) $Reach -eq 'reaches' -or ($Reach -eq 'unknown' -and $UnknownReachAs -eq 'Credit') }
     $penaltyIn = { param([string] $Reach) $Reach -in 'reaches', 'cmOnly' -or ($Reach -eq 'unknown' -and $UnknownReachAs -eq 'Penalty') }
     # A setting row: its policy's reach, unknown when it names no policy in the list.
-    $rowReach = { param($Row) $rowPolicy = [string](Get-PostureValue $Row 'PolicyId'); if ($rowPolicy -and $reachById.ContainsKey($rowPolicy)) { $reachById[$rowPolicy] } else { 'unknown' } }
+    $rowReach = { param($Row) $rowPolicy = [string](Get-PostureValue $Row 'PolicyId'); if ($rowPolicy -and $reachById.ContainsKey($rowPolicy)) { $reachById[$rowPolicy] } elseif ($holding -and $OnlyUnknown -ne ':rows') { 'held' } else { 'unknown' } }
     $unknownPolicies = @(& $rows $catalog | Where-Object { (& $reachOf $_) -eq 'unknown' })
     $assigned = @(& $rows $catalog | Where-Object { & $creditIn (& $reachOf $_) })
     $creditedPolicies = $assigned.Count
@@ -143,7 +158,7 @@ function Get-PostureEndpointFact {
     if ($epmHeld -eq $false) { $notApplicable['EP-050'] = 'No enabled subscription includes Endpoint Privilege Management (the Intune-EPM service plan).' }
     elseif ($null -eq $epmHeld) { $notEvaluated['EP-050'] = "Whether the tenant holds Endpoint Privilege Management is not known: $epmUnknown" }
     $epm = @(& $rows $catalog | Where-Object { [string](Get-PostureValue $_ 'TemplateFamily') -eq 'endpointSecurityEndpointPrivilegeManagement' })
-    $epmKnown = (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily') -and (Test-PostureRowValue $epm 'TemplateDisplayName') -and -not @($epm | Where-Object { (& $reachOf $_) -eq 'unknown' -and $UnknownReachAs -ne 'Credit' }).Count
+    $epmKnown = (Test-PostureRowPresent @(& $rows $catalog) 'TemplateFamily') -and (Test-PostureRowValue $epm 'TemplateDisplayName') -and -not @($epm | Where-Object { $epmReach = & $reachOf $_; ($epmReach -eq 'unknown' -and $UnknownReachAs -ne 'Credit') -or $epmReach -eq 'held' }).Count
     $epmOf = { param([string] $Kind) if (@($epm | Where-Object { [string](Get-PostureValue $_ 'TemplateDisplayName') -match $Kind -and (& $creditIn (& $reachOf $_)) }).Count -gt 0) { $true } elseif ($epmKnown) { $false } else { $null } }
     $facts.epmSettingsAssigned = & $epmOf '(?i)elevation settings'
     $facts.epmRulesAssigned = & $epmOf '(?i)elevation rules'
@@ -228,16 +243,12 @@ function Get-PostureEndpointFact {
         if ($null -eq $drafts) { & $missing @('EP-048', 'EP-049') '09-intune-unassigned-policy-settings' }
         elseif (-not $everyKnown) { foreach ($id in 'EP-048', 'EP-049') { $notEvaluated[$id] = "A settings catalog policy does not say its id, or a setting does not say its policy. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } }
         else {
-            # Whom a policy reaches: a group, all users or all devices is somebody, with a filter or without; an excluded
-            # group or a Configuration Manager collection alone is nobody, as Microsoft's test counts. null is not known.
+            # Whom a policy reaches, from its targets alone (Get-PostureIntuneReach -TargetsOnly): a group, all users or
+            # all devices is somebody, with a filter or without; an excluded group or a Configuration Manager collection
+            # alone is nobody, as Microsoft's test counts. null is not known.
             $reaches = {
                 param([string] $PolicyId)
-                $row = $policyById[$PolicyId]
-                if ($null -eq $row -or -not (Test-PostureRowValue @($row) 'Targets')) { return $null }
-                $kinds = @(@(Get-PostureValue $row 'Targets') | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\+filter$', '' })
-                if (@($kinds | Where-Object { $_ -in 'group', 'allUsers', 'allDevices' }).Count -gt 0) { return $true }
-                if (@($kinds | Where-Object { $_ -notin 'groupExcluded', 'configurationManagerCollection' }).Count -gt 0) { return $null }
-                $false
+                switch (Get-PostureIntuneReach -Policy $policyById[$PolicyId] -TargetsOnly) { 'reaches' { $true } 'unknown' { $null } default { $false } }
             }
             $nameOf = { param([string] $PolicyId) $said = [string](Get-PostureValue $policyById[$PolicyId] 'Name'); if ($said) { $said } else { $PolicyId } }
             $storageIds = @($bothRows | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match '^(device_vendor_msft_defender_configuration_devicecontrol|device_vendor_msft_policy_config_(admx_removablestorage_|storage_removable))' } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyId') } | Sort-Object -Unique)
@@ -963,29 +974,35 @@ function Get-PostureEndpointFact {
     # Defender's device list a row at a time: the onboarded devices by their Entra device id, and the sensors that
     # are not healthy (the states of Defender's machine healthStatus, NoSensorDataImpairedCommunication being both
     # faults; that hunting writes them the same way is verify). The list has a row per device and is never loaded whole.
+    # The per-device files (def-01-devices, 09-intune-managed-devices, def-02-av-state) are streamed once per
+    # evaluation. A pass that works out the alternatives (-DeviceState) reads none of them and takes what the first
+    # pass found from them: the facts, lists, counts and rulings this part adds, whatever it adds here in their place.
+    $beforeDevices = @{}
+    $deviceParts = [ordered]@{ facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated }
+    foreach ($part in @($deviceParts.get_Keys())) { $beforeDevices[$part] = @($deviceParts[$part].get_Keys()) }
     $mde = @{ n = 0; onboarded = 0; unhealthy = 0; vague = 0 }
     $byAad = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $unhealthy = [System.Collections.Generic.List[object]]::new()
-    $haveDef = Read-PostureEvidenceRow -Folder $Evidence -Name 'def-01-devices' -OnRow {
-        param($x)
-        $mde.n++
-        # A device that does not say whether it is onboarded, which Entra device it is, or how its sensor is, cannot say.
-        # AadDeviceId there and empty (null, or an empty CSV cell) is a device Entra does not know: Defender keeps the
-        # Entra device id only for a device registered or joined there (verify on the DeviceInfo table's page). An
-        # onboarded device reports how its sensor is, so for one that is onboarded an empty sensor state cannot say.
-        if (-not (Test-PostureRowValue $x 'OnboardingStatus') -or -not (Test-PostureRowPresent $x 'AadDeviceId', 'SensorHealthState')) { $mde.vague++; return }
-        if ([string](& $v $x 'OnboardingStatus') -ne 'Onboarded') { return }
-        if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
-        # A sensor state Defender does not document (Active, Inactive, ImpairedCommunication, NoSensorData,
-        # NoSensorDataImpairedCommunication, Unknown; verify the list on the DeviceInfo table's page) cannot say the sensor is healthy.
-        if ([string](& $v $x 'SensorHealthState') -notin 'Active', 'Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication', 'Unknown') { $mde.vague++; return }
-        $mde.onboarded++
-        $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
-        if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {
-            $mde.unhealthy++
-            if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState'), last seen $([string](& $v $x 'LastSeen'))" }) }
-        }
-    }
+    $haveDef = $null -eq $DeviceState -and (Read-PostureEvidenceRow -Folder $Evidence -Name 'def-01-devices' -OnRow {
+            param($x)
+            $mde.n++
+            # A device that does not say whether it is onboarded, which Entra device it is, or how its sensor is, cannot say.
+            # AadDeviceId there and empty (null, or an empty CSV cell) is a device Entra does not know: Defender keeps the
+            # Entra device id only for a device registered or joined there (verify on the DeviceInfo table's page). An
+            # onboarded device reports how its sensor is, so for one that is onboarded an empty sensor state cannot say.
+            if (-not (Test-PostureRowValue $x 'OnboardingStatus') -or -not (Test-PostureRowPresent $x 'AadDeviceId', 'SensorHealthState')) { $mde.vague++; return }
+            if ([string](& $v $x 'OnboardingStatus') -ne 'Onboarded') { return }
+            if (-not (Test-PostureRowValue $x 'SensorHealthState')) { $mde.vague++; return }
+            # A sensor state Defender does not document (Active, Inactive, ImpairedCommunication, NoSensorData,
+            # NoSensorDataImpairedCommunication, Unknown; verify the list on the DeviceInfo table's page) cannot say the sensor is healthy.
+            if ([string](& $v $x 'SensorHealthState') -notin 'Active', 'Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication', 'Unknown') { $mde.vague++; return }
+            $mde.onboarded++
+            $k = [string](& $v $x 'AadDeviceId'); if ($k) { $null = $byAad.Add($k) }
+            if ([string](& $v $x 'SensorHealthState') -in @('Inactive', 'ImpairedCommunication', 'NoSensorData', 'NoSensorDataImpairedCommunication')) {
+                $mde.unhealthy++
+                if ($unhealthy.Count -lt 500) { $unhealthy.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "$(& $v $x 'OSPlatform'), sensor $(& $v $x 'SensorHealthState'), last seen $([string](& $v $x 'LastSeen'))" }) }
+            }
+        })
     if (-not $haveDef) { & $defMissing @('EP-019', 'EP-020') 'def-01-devices' }
     elseif (& $cutShort 'def-01-devices-summary') { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = & $shortReason 'def-01-devices-summary' } }
     elseif ($mde.vague -gt 0) { foreach ($id in 'EP-019', 'EP-020') { $notEvaluated[$id] = "$($mde.vague) row(s) of def-01-devices do not say whether the device is onboarded, which Entra device it is, or how its sensor is. Collect Defender again ($(Get-PostureResumeCommand -Collector Defender))." } }
@@ -1000,19 +1017,19 @@ function Get-PostureEndpointFact {
         $defSummary = & $load 'def-01-devices-summary'
         $windowSaid = $(if ($null -ne $defSummary) { Get-PostureValue $defSummary 'WindowDays' })
         $windowDays = $(if ($null -ne $windowSaid -and $null -ne ($windowSaid -as [int])) { $windowSaid -as [int] } else { 7 })
-        $haveManaged = Read-PostureEvidenceRow -Folder $Evidence -Name '09-intune-managed-devices' -OnRow {
-            param($_row)
-            # AzureAdDeviceId there and empty is a device Intune manages that has no Entra device record, so it has no
-            # Defender record to match (Graph: azureADDeviceId is the device's id in Entra; verify that it is empty
-            # for a device that is not registered). Not there at all cannot say.
-            if (-not (Test-PostureRowValue $_row 'OperatingSystem') -or -not (Test-PostureRowPresent $_row 'AzureAdDeviceId')) { $fleet.vague++; return }
-            if ([string](Get-PostureValue $_row 'OperatingSystem') -notin @('Windows', 'macOS', 'Linux')) { return }
-            $fleet.n++
-            $aad = [string](Get-PostureValue $_row 'AzureAdDeviceId')
-            if ($aad -and $byAad.Contains($aad)) { return }
-            $fleet.notOnboarded++
-            if ($notOnboarded.Count -lt 500) { $notOnboarded.Add([ordered]@{ name = [string](Get-PostureValue $_row 'DeviceName'); detail = "$((Get-PostureValue $_row 'OperatingSystem')), Intune-managed, no onboarded Defender record in the last $windowDays days" }) }
-        }
+        $haveManaged = $null -eq $DeviceState -and (Read-PostureEvidenceRow -Folder $Evidence -Name '09-intune-managed-devices' -OnRow {
+                param($_row)
+                # AzureAdDeviceId there and empty is a device Intune manages that has no Entra device record, so it has no
+                # Defender record to match (Graph: azureADDeviceId is the device's id in Entra; verify that it is empty
+                # for a device that is not registered). Not there at all cannot say.
+                if (-not (Test-PostureRowValue $_row 'OperatingSystem') -or -not (Test-PostureRowPresent $_row 'AzureAdDeviceId')) { $fleet.vague++; return }
+                if ([string](Get-PostureValue $_row 'OperatingSystem') -notin @('Windows', 'macOS', 'Linux')) { return }
+                $fleet.n++
+                $aad = [string](Get-PostureValue $_row 'AzureAdDeviceId')
+                if ($aad -and $byAad.Contains($aad)) { return }
+                $fleet.notOnboarded++
+                if ($notOnboarded.Count -lt 500) { $notOnboarded.Add([ordered]@{ name = [string](Get-PostureValue $_row 'DeviceName'); detail = "$((Get-PostureValue $_row 'OperatingSystem')), Intune-managed, no onboarded Defender record in the last $windowDays days" }) }
+            })
         if ($haveManaged -and $fleet.vague -gt 0) { $notEvaluated['EP-019'] = "$($fleet.vague) row(s) of 09-intune-managed-devices do not say what the device runs or which Entra device it is." }
         elseif ($haveManaged) {
             $facts.mdeFleet = $fleet.n
@@ -1029,22 +1046,22 @@ function Get-PostureEndpointFact {
 
     # Antivirus state, a row at a time. (verify) AvMode: 0 active, 1 passive, 2 disabled, 4 EDR block mode
     $avState = @{ n = 0; notActive = 0; noMode = 0; phones = 0; signatureOld = 0; vague = 0 }; $avNotActive = [System.Collections.Generic.List[object]]::new()
-    $haveAv = Read-PostureEvidenceRow -Folder $Evidence -Name 'def-02-av-state' -OnRow {
-        param($x)
-        $avState.n++
-        # The mode is empty for a device that did not report one; a row without the mode or the signature state cannot say.
-        if (-not (Test-PostureRowPresent $x 'AvMode', 'AvIsSignatureUpToDate')) { $avState.vague++; return }
-        $mode = [string](& $v $x 'AvMode')
-        # A phone has no Defender Antivirus mode to report, so it is not one that is missing. Whether macOS and Linux
-        # always report one is (verify): an empty one there is not known to be active.
-        if ($mode -eq '' -and [string](& $v $x 'OSPlatform') -match '^(?i)(ios|ipados|android)') { $avState.phones++ }
-        elseif ($mode -eq '') { $avState.noMode++ }
-        elseif ($mode -ne '0') {
-            $avState.notActive++
-            if ($avNotActive.Count -lt 500) { $avNotActive.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "antivirus mode $mode ($(switch ($mode) { '1' { 'passive' } '2' { 'disabled' } '4' { 'EDR block mode' } default { 'unknown' } }))" }) }
-        }
-        if ([string](& $v $x 'AvIsSignatureUpToDate') -eq 'false') { $avState.signatureOld++ }
-    }
+    $haveAv = $null -eq $DeviceState -and (Read-PostureEvidenceRow -Folder $Evidence -Name 'def-02-av-state' -OnRow {
+            param($x)
+            $avState.n++
+            # The mode is empty for a device that did not report one; a row without the mode or the signature state cannot say.
+            if (-not (Test-PostureRowPresent $x 'AvMode', 'AvIsSignatureUpToDate')) { $avState.vague++; return }
+            $mode = [string](& $v $x 'AvMode')
+            # A phone has no Defender Antivirus mode to report, so it is not one that is missing. Whether macOS and Linux
+            # always report one is (verify): an empty one there is not known to be active.
+            if ($mode -eq '' -and [string](& $v $x 'OSPlatform') -match '^(?i)(ios|ipados|android)') { $avState.phones++ }
+            elseif ($mode -eq '') { $avState.noMode++ }
+            elseif ($mode -ne '0') {
+                $avState.notActive++
+                if ($avNotActive.Count -lt 500) { $avNotActive.Add([ordered]@{ name = [string](& $v $x 'DeviceName'); detail = "antivirus mode $mode ($(switch ($mode) { '1' { 'passive' } '2' { 'disabled' } '4' { 'EDR block mode' } default { 'unknown' } }))" }) }
+            }
+            if ([string](& $v $x 'AvIsSignatureUpToDate') -eq 'false') { $avState.signatureOld++ }
+        })
     if (-not $haveAv) { & $defMissing @('EP-021') 'def-02-av-state' }
     elseif (& $cutShort 'def-02-av-state-summary') { $notEvaluated['EP-021'] = & $shortReason 'def-02-av-state-summary' }
     elseif ($avState.vague -gt 0) { $notEvaluated['EP-021'] = "$($avState.vague) row(s) of def-02-av-state do not say the antivirus mode or whether its signatures are up to date." }
@@ -1059,6 +1076,17 @@ function Get-PostureEndpointFact {
         }
         $affected.avNotActive = @($avNotActive); $affectedCounts.avNotActive = $avState.notActive
         $facts.avSignatureOutOfDate = $avState.signatureOld
+    }
+
+    $carried = @{}
+    foreach ($part in @($deviceParts.get_Keys())) {
+        $into = $deviceParts[$part]
+        $added = @($into.get_Keys() | Where-Object { $_ -notin $beforeDevices[$part] })
+        if ($DeviceState) {
+            foreach ($k in $added) { $into.Remove($k) }
+            $from = $DeviceState[$part]; foreach ($k in @($from.get_Keys())) { $into[$k] = $from[$k] }
+        }
+        else { $carried[$part] = @{}; foreach ($k in $added) { $carried[$part][$k] = $into[$k] } }
     }
 
     $cfg = & $load 'def-03-secure-config'
@@ -1319,20 +1347,30 @@ function Get-PostureEndpointFact {
     $catalogIds = @(@('EP-001', 'EP-034', 'EP-035', 'EP-050') + @($settingIds | Where-Object { $_ -notin 'EP-048', 'EP-049' }))
     $strayRows = @(& $rows $settings | Where-Object { $rowPolicy = [string](Get-PostureValue $_ 'PolicyId'); -not ($rowPolicy -and $reachById.ContainsKey($rowPolicy)) })
     if (-not $UnknownReachAs -and ($unknownPolicies.Count -gt 0 -or $strayRows.Count -gt 0)) {
-        $named = @($unknownPolicies | Select-Object -First 5 | ForEach-Object { $policyName = [string](Get-PostureValue $_ 'Name'); if ($policyName) { $policyName } else { [string](Get-PostureValue $_ 'Id') } })
-        $more = $(if ($unknownPolicies.Count -gt 5) { " and $($unknownPolicies.Count - 5) more" } else { '' })
-        $parts = @(
-            $(if ($unknownPolicies.Count -gt 0) { "$($unknownPolicies.Count) settings catalog $(if ($unknownPolicies.Count -eq 1) { 'policy' } else { 'policies' }) in 09-intune-config-profiles-settings-catalog.json $(if ($unknownPolicies.Count -eq 1) { 'does' } else { 'do' }) not say whom $(if ($unknownPolicies.Count -eq 1) { 'it reaches' } else { 'they reach' }), in the count of assignments or the kinds of targets ($($named -join ', ')$more)" })
-            $(if ($strayRows.Count -gt 0) { "$($strayRows.Count) $(if ($strayRows.Count -eq 1) { 'row' } else { 'rows' }) of 09-intune-policy-settings.json name no policy in that list" })
-        ) | Where-Object { $_ }
-        $said = $parts -join ', and '
+        # The sources: each policy whose reach is not known (those with no id together), and the rows that name no
+        # policy in the list together. Each is worked out alone, twice, so that a check names only those that bear on
+        # it (Get-PostureAlternativeSource). One source is the alternatives themselves. Past eight, each would cost two
+        # more passes over the evidence, so they are taken as one source, and every one of them is named.
+        $unknownName = { param($Policy) $policyName = [string](Get-PostureValue $Policy 'Name'); if ($policyName) { $policyName } else { [string](Get-PostureValue $Policy 'Id') } }
+        $sources = [System.Collections.Generic.List[object]]::new()
+        foreach ($key in @($unknownPolicies | ForEach-Object { & $sourceOf $_ } | Select-Object -Unique)) {
+            $mine = @($unknownPolicies | Where-Object { (& $sourceOf $_) -eq $key })
+            $sources.Add(@{ key = $key; kind = 'policy'; name = (@($mine | ForEach-Object { & $unknownName $_ }) -join ', '); count = $mine.Count })
+        }
+        if ($strayRows.Count -gt 0) { $sources.Add(@{ key = ':rows'; kind = 'rows'; name = ''; count = $strayRows.Count }) }
+        $bothWays = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -DeviceState $carried })
+        if ($sources.Count -eq 1) { $sources[0].results = $bothWays }
+        elseif ($sources.Count -le 8) { foreach ($source in $sources) { $source.results = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case -OnlyUnknown $source.key -DeviceState $carried }) } }
+        $said = Get-PostureUnknownReachText -Sources @($sources)
         $alternatives = @{
-            reason    = "$said, and the answer turns on whether $(if (($unknownPolicies.Count + $strayRows.Count) -eq 1) { 'it reaches' } else { 'they reach' }) anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check the policy's assignments in Intune."
-            notJudged = "Not judged: $said. The check fails whether or not $(if (($unknownPolicies.Count + $strayRows.Count) -eq 1) { 'it reaches' } else { 'they reach' }) anybody."
-            results   = @(foreach ($case in 'Credit', 'Penalty') { Get-PostureEndpointFact -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds -AsOf $AsOf -UnknownReachAs $case })
+            reason    = $said.reason
+            notJudged = $said.notJudged
+            results   = $bothWays
             # Only the checks that read the settings catalog: the others keep their answers and their exceptions.
             checks    = $catalogIds
         }
+        if ($sources.Count -le 8) { $alternatives.sources = @($sources); $alternatives.describe = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources } }
+        $said = $said.said
         if ($creditedPolicies -eq 0 -or ($null -ne $settings -and $creditedRows -eq 0)) {
             foreach ($id in $catalogIds) {
                 $partial[$id] = @{ note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."; noAnswer = "No answer: $said, and no other policy or setting is known to reach anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }

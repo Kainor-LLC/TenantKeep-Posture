@@ -113,7 +113,8 @@ Describe 'More user experience checks' {
             authenticationMethodConfigurations = @(@{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; authenticationMode = 'push' }) })
         }
         & $script:Write $d '02-auth-system-preferred' @{ State = 'disabled' }
-        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'win'; Assignments = 1 }, @{ Id = 'ios'; Assignments = 1 })
+        # Whom each policy reaches, from its count and the kinds of its targets (IntuneReachRollout.Tests.ps1).
+        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'win'; Assignments = 1; Targets = @('group') }, @{ Id = 'ios'; Assignments = 1; Targets = @('group') })
         & $script:Write $d '09-intune-policy-settings' @(
             @{ PolicyId = 'win'; PolicyName = 'Windows sign-in'; SettingDefinitionId = 'device_vendor_msft_policy_config_authentication_allowaadpasswordreset'; Value = 'device_vendor_msft_policy_config_authentication_allowaadpasswordreset_1' }
             @{ PolicyId = 'ios'; PolicyName = 'iOS SSO'; SettingDefinitionId = 'com.apple.extensiblesso_com.apple.extensiblesso_extensionidentifier'; Value = 'com.microsoft.azureauthenticator.ssoextension' }

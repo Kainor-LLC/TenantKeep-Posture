@@ -481,25 +481,33 @@ function Get-PostureDevicesFact {
         $facts.endpointSecurityFamiliesAssigned = $(if ($catalogKnown) { $present.Count } else { $null })
         $affected.endpointSecurityFamiliesMissing = @(& $missingOf $present)
         $facts.lapsPoliciesAssigned = $(if (-not $catalogKnown) { $null } else { @(& $lapsIn $assigned).Count })
-        # A policy that does not say whom it reaches, of a type no policy known to reach anybody gives, or the LAPS
-        # policy where none is known to reach anybody: DEV-010 and DEV-011 are worked out again with it counted (the
+        # A policy that does not say whom it reaches: DEV-010 and DEV-011 are worked out again with it counted (the
         # best case). The facts above, which leave it out, are the worst case. An answer stands only where both agree.
-        $presentBest = @(& $presentIn @($assigned + $unsure))
-        $decides = @($unsure | Where-Object { $p = $_; @($families.Keys | Where-Object { $_ -notin $present -and [string](Get-PostureValue $p 'TemplateFamily') -like "$($families[$_])*" }).Count -gt 0 -or ($facts.lapsPoliciesAssigned -eq 0 -and @(& $lapsIn @($p)).Count -gt 0) })
-        if ($catalogKnown -and $decides.Count -gt 0) {
-            $named = @($decides | Select-Object -First 5 | ForEach-Object { $policyName = [string](Get-PostureValue $_ 'Name'); if ($policyName) { $policyName } else { [string](Get-PostureValue $_ 'Id') } })
-            $more = $(if ($decides.Count -gt 5) { " and $($decides.Count - 5) more" } else { '' })
-            $said = "$($decides.Count) settings catalog $(if ($decides.Count -eq 1) { 'policy' } else { 'policies' }) in 09-intune-config-profiles-settings-catalog.json $(if ($decides.Count -eq 1) { 'does' } else { 'do' }) not say whom $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }), in the count of assignments or the kinds of targets ($($named -join ', ')$more)"
-            $best = [ordered]@{}; foreach ($k in @($facts.get_Keys())) { $best[$k] = $facts[$k] }
-            $best.endpointSecurityFamiliesAssigned = $presentBest.Count
-            $best.lapsPoliciesAssigned = @(& $lapsIn @($assigned + $unsure)).Count
+        # Each such policy is a source of its own, worked out alone, so that a check names only the policies that bear
+        # on it (Get-PostureAlternativeSource): a firewall policy has no bearing on LAPS.
+        $counted = {
+            param([object[]] $Extra)
+            $presentWith = @(& $presentIn @($assigned + $Extra))
+            $with = [ordered]@{}; foreach ($k in @($facts.get_Keys())) { $with[$k] = $facts[$k] }
+            $with.endpointSecurityFamiliesAssigned = $presentWith.Count
+            $with.lapsPoliciesAssigned = @(& $lapsIn @($assigned + $Extra)).Count
+            @(
+                @{ facts = $with; affected = @{ endpointSecurityFamiliesMissing = @(& $missingOf $presentWith) }; notEvaluated = @{} }
+                @{ facts = $facts; affected = @{ endpointSecurityFamiliesMissing = $affected.endpointSecurityFamiliesMissing }; notEvaluated = @{} }
+            )
+        }
+        if ($catalogKnown -and $unsure.Count -gt 0) {
+            $sources = @(foreach ($p in $unsure) {
+                    $policyName = [string](Get-PostureValue $p 'Name')
+                    @{ name = $(if ($policyName) { $policyName } else { [string](Get-PostureValue $p 'Id') }); kind = 'policy'; results = @(& $counted @($p)) }
+                })
+            $said = Get-PostureUnknownReachText -Sources $sources
             $catalogAlternatives = @{
-                reason    = "$said, and the answer turns on whether $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }) anybody. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check the policy's assignments in Intune."
-                notJudged = "Not judged: $said. The check fails whether or not $(if ($decides.Count -eq 1) { 'it reaches' } else { 'they reach' }) anybody."
-                results   = @(
-                    @{ facts = $best; affected = @{ endpointSecurityFamiliesMissing = @(& $missingOf $presentBest) }; notEvaluated = @{} }
-                    @{ facts = $facts; affected = @{ endpointSecurityFamiliesMissing = $affected.endpointSecurityFamiliesMissing }; notEvaluated = @{} }
-                )
+                reason    = $said.reason
+                notJudged = $said.notJudged
+                results   = @(& $counted $unsure)
+                sources   = $sources
+                describe  = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources }
                 checks    = @('DEV-010', 'DEV-011')
             }
         }

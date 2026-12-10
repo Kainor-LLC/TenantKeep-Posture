@@ -69,6 +69,12 @@ function Invoke-PostureCheckEvaluation {
         A provider whose unknown rows bear on some of its checks only names them in alternatives.checks; every other
         check of the domain is judged on the provider's own facts alone, with no notJudged sentence. With no list,
         the alternatives bear on every check of the domain.
+        A provider with several unknown rows can say which of them bear on each check: alternatives.sources lists
+        each row (or group of rows) as @{ name; results }, its results worked out with that one counted each way and
+        the rest left out, and alternatives.describe is a script block that takes the sources that bear on a check
+        and returns @{ reason; notJudged } naming them alone. A source bears on a check when counting it changes a
+        fact the check's pass expression reads, the list the check names as affected, or whether the check is ruled
+        out. A check no source bears on is judged on the provider's own facts, with no notJudged sentence.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -294,6 +300,17 @@ function Invoke-PostureCheckEvaluation {
         # The rows the provider does not know (alternatives) bear on the checks it names in alternatives.checks, and on
         # every check of the domain when it names none.
         $alt = $(if ($df.Contains('alternatives') -and $df['alternatives'] -and (-not $df['alternatives'].Contains('checks') -or @($df['alternatives']['checks']) -contains $id)) { $df['alternatives'] } else { $null })
+        # Of the unknown rows, those that bear on this check (alternatives.sources), and the sentences that name them.
+        if ($alt -and $alt.Contains('sources') -and $alt['sources'] -and $alt.Contains('describe') -and $alt['describe'] -is [scriptblock]) {
+            $bearing = @(Get-PostureAlternativeSource -Check $c -Facts $df -Sources @($alt['sources']) -Combined @($alt['results']))
+            if ($bearing.Count -eq 0) { $alt = $null }
+            else {
+                $said = & $alt['describe'] $bearing
+                $narrowed = @{}; foreach ($k in @($alt.Keys)) { $narrowed[$k] = $alt[$k] }
+                $narrowed['reason'] = [string]$said['reason']; $narrowed['notJudged'] = [string]$said['notJudged']
+                $alt = $narrowed
+            }
+        }
         $result.evidence = @(@($c['evidence']) + @($df['evidence']) | Select-Object -Unique)
         # A provider that sees the tenant does not hold what the check needs, whatever the profile lists.
         if ($df.Contains('notLicensed') -and $df['notLicensed'] -and $df['notLicensed'].Contains($id)) {

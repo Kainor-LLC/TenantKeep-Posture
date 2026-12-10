@@ -184,7 +184,9 @@ Describe 'Settings catalog policies judged one by one (EP-030, EP-048)' {
         $settings = @((& $script:ScSetting 'a' '_0'), (& $script:ScSetting 'u' '_1'))
         $by = & $script:Catalog $policies $settings
         $by['EP-030'].status | Should -Be 'fail' -Because "policy a, known to reach somebody, sets No ($($by['EP-030'].reason))"
-        $by['EP-030'].reason | Should -Match 'Not judged'
+        # Policy u sets Yes, so counting it either way changes neither the answer nor the policies listed: the fail
+        # names it as not judged only where it bears on EP-030 (IntuneReachRollout.Tests.ps1).
+        $by['EP-030'].reason | Should -Not -Match 'Policy u'
         $by = & $script:Catalog $policies $settings -Exceptions @(, (& $script:Accept 'EP-030' 'Policy a'))
         $by['EP-030'].status | Should -Be 'acceptedRisk' -Because "the only policy that sets No in any case is the one accepted ($($by['EP-030'].reason))"
         $by = & $script:Catalog $policies @((& $script:ScSetting 'a' '_0'), (& $script:ScSetting 'u' '_0')) -Exceptions @(, (& $script:Accept 'EP-030' 'Policy a'))

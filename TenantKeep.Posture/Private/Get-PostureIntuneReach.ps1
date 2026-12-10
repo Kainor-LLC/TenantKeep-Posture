@@ -19,24 +19,34 @@ function Get-PostureIntuneReach {
         that reaches or is cmOnly, because the devices of the collection get it. (verify) Microsoft uses a collection
         as the target of the endpoint security policies for devices Configuration Manager manages (tenant attach).
         A provider leaves an unknown policy out of its own facts and works them out again with it counted each way.
+
+        -TargetsOnly reads the kinds of targets alone, for the checks that ask whether a policy reaches anybody whatever
+        its count says (EP-048, EP-049, as Microsoft's tests 41051 and 41119 count): no target, or excluded groups
+        alone, is none; and a kind the collector does not know is unknown, as there is no count to say it was counted.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)] [AllowNull()] [object] $Policy
+        [Parameter(Mandatory)] [AllowNull()] [object] $Policy,
+        [Parameter()] [switch] $TargetsOnly
     )
 
     $ErrorActionPreference = 'Stop'
-    if ($null -eq $Policy -or -not (Test-PostureRowValue @($Policy) 'Assignments')) { return 'unknown' }
-    $n = 0
-    if (-not [int]::TryParse([string](Get-PostureValue $Policy 'Assignments'), [ref]$n) -or $n -lt 0) { return 'unknown' }
-    if ($n -eq 0) { return 'none' }
+    if ($null -eq $Policy) { return 'unknown' }
+    if (-not $TargetsOnly) {
+        if (-not (Test-PostureRowValue @($Policy) 'Assignments')) { return 'unknown' }
+        $n = 0
+        if (-not [int]::TryParse([string](Get-PostureValue $Policy 'Assignments'), [ref]$n) -or $n -lt 0) { return 'unknown' }
+        if ($n -eq 0) { return 'none' }
+    }
     if (-not (Test-PostureRowValue @($Policy) 'Targets')) { return 'unknown' }
     $kinds = @(@(Get-PostureValue $Policy 'Targets') | Where-Object { $_ } | ForEach-Object { ([string]$_) -replace '\+filter$', '' })
     if (@($kinds | Where-Object { $_ -in 'group', 'allUsers', 'allDevices' }).Count -gt 0) { return 'reaches' }
     $other = @($kinds | Where-Object { $_ -notin 'groupExcluded', 'configurationManagerCollection' })
-    if ($kinds -contains 'configurationManagerCollection') { return $(if ($other.Count -gt 0) { 'unknown' } else { 'cmOnly' }) }
-    # Counted, with no kind that reaches: one the collector does not know reaches, as it counted it; with none, the
-    # count and the targets disagree.
-    $(if ($other.Count -gt 0) { 'reaches' } else { 'unknown' })
+    # A kind the collector does not know: beside a collection, whether it reaches somebody beyond the collection is
+    # not known; alone, it reaches, as the collector counted it, but from the targets alone that is not known.
+    if ($other.Count -gt 0) { return $(if ($TargetsOnly -or $kinds -contains 'configurationManagerCollection') { 'unknown' } else { 'reaches' }) }
+    if ($kinds -contains 'configurationManagerCollection') { return 'cmOnly' }
+    # No kind that reaches. From the targets alone that is nobody; counted, the count and the targets disagree.
+    $(if ($TargetsOnly) { 'none' } else { 'unknown' })
 }
