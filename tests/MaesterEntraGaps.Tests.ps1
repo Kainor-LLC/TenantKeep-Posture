@@ -316,6 +316,24 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         }
     }
 
+    It 'sends the admin to collect again beside M365A5 only when the subscriptions were not read whole' {
+        # Read whole and empty: collecting again reads the same list, so only the profile can say. Not collected:
+        # collecting again is the remedy too. The resume command names the run's folder, so its ending is a pattern.
+        $lead = [regex]::Escape('Whether the tenant has Entra ID P1 is not known: ')
+        $says = [regex]::Escape(', and the profile lists M365A5, a suite whose features this report does not list, without P1 beside it. Without P1 security defaults are needed; with it Conditional Access takes their place. ')
+        foreach ($case in @(
+                @{ Name = 'empty'; Skus = @(); Sku = [regex]::Escape('01-subscribed-skus.json was read and lists no subscription'); Then = [regex]::Escape('List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).') }
+                @{ Name = 'missing'; Skus = $null; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+            $dir = & $script:Defaults "sd-unresolved-ending-$($case.Name)" @{ isEnabled = $false } $case.Skus
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value '{ "licenses": ["M365A5"] }'
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -MatchExactly ('^' + $lead + $case.Sku + $says + $case.Then + '$') -Because "the subscriptions were $($case.Name)"
+        }
+    }
+
     It 'takes E3 or E5 alone in a profile written by hand for no answer, since each also names an Office 365 suite without Entra ID P1' {
         foreach ($token in 'E3', 'E5') {
             # Security defaults off, and the subscriptions not collected or listing none (read in part: below).
@@ -435,6 +453,59 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -BeExactly "Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus.json carries AAD_PREMIUM_GOV, a plan of Entra ID P1 or P2 under a name this report does not list (as a government cloud does), so it cannot show whether the tenant has P1, and the profile cannot say whether the tenant holds it: $Why. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
         $r.reason | Should -Not -Match 'the profile does not list it'
+    }
+
+    # A detected profile records in licensesUnknown what the subscriptions it was made from could not show. Any token
+    # there that brings Entra ID P1 (P1, P2, BusinessPremium, a suite name such as M365E5 through what it brings) leaves
+    # P1 not known, as the licence gate and the AI brief read it, and the reason names the tokens recorded, never P1 for
+    # a token that is not P1. Read whole and empty, collecting again reads the same list, so only the profile is named;
+    # not collected, collecting again is the remedy too, as for any other reason ID-060 has no answer.
+    It 'has no answer when a detected profile records <Token> as not known, beside subscriptions that show no Entra ID P1' -ForEach @(
+        @{ Token = 'BusinessPremium' }
+        @{ Token = 'P2' }
+        @{ Token = 'P1' }
+        @{ Token = 'M365E5' }
+    ) {
+        $json = '{ "licenses": ["MDO1"], "licensesUnknown": { "' + $Token + '": ["UNLISTED_PART"] } }'
+        # The resume command names the run's folder, filled in when the run is judged, so the tail is a pattern.
+        foreach ($case in @(
+                @{ Name = 'empty'; Skus = @(); Says = '01-subscribed-skus.json was read and lists no subscription'; Then = [regex]::Escape('List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).') }
+                @{ Name = 'missing'; Skus = $null; Says = '01-subscribed-skus.json was not collected or was read in part'; Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+            $dir = & $script:Defaults "sd-unknown-$Token-$($case.Name)" @{ isEnabled = $false } $case.Skus
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value $json
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+            $r.status | Should -Be 'notEvaluated' -Because "$Token brings Entra ID P1 and the profile could not show it ($($case.Name) subscriptions)"
+            $r.reason | Should -MatchExactly ('^' + [regex]::Escape("Whether the tenant has Entra ID P1 is not known: $($case.Says), and the profile cannot say whether the tenant holds it: it records $Token as one the subscriptions it was made from could not show. Without P1 security defaults are needed; with it Conditional Access takes their place. ") + $case.Then + '$')
+        }
+    }
+
+    It 'names every token that brings Entra ID P1 in a detected profile''s licensesUnknown, and only those, as a list in words' -ForEach @(
+        @{ Unknown = '"P2": ["UNLISTED_A"], "BusinessPremium": ["UNLISTED_B"], "Intune": ["UNLISTED_C"]'; Names = 'BusinessPremium and P2' }
+        @{ Unknown = '"P2": ["UNLISTED_A"], "BusinessPremium": ["UNLISTED_B"], "EntraSuite": ["UNLISTED_D"], "Intune": ["UNLISTED_C"]'; Names = 'BusinessPremium, EntraSuite and P2' }
+    ) {
+        $dir = & $script:Defaults "sd-unknown-several-$($Names.Length)" @{ isEnabled = $false } @()
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value ('{ "licenses": ["MDO1"], "licensesUnknown": { ' + $Unknown + ' } }')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match "it records $Names as ones the subscriptions it was made from could not show\."
+        $r.reason | Should -Not -Match 'Intune'
+    }
+
+    It 'still judges ID-060 when a detected profile''s licensesUnknown holds only tokens that do not bring Entra ID P1 (<Unknown>)' -ForEach @(
+        @{ Unknown = '"Intune": ["UNLISTED_PART"], "MDE2": ["UNLISTED_OTHER"]'; Why = 'neither Intune nor MDE2 brings Entra ID P1' }
+        @{ Unknown = '"E5": ["UNLISTED_PART"]'; Why = 'E5 alone may be Office 365 E5, which has no Entra ID P1, so it is not read as Microsoft 365 E5' }
+    ) {
+        foreach ($on in $true, $false) {
+            $dir = & $script:Defaults "sd-unknown-other-$($Unknown.Length)-$on" @{ isEnabled = $on } @()
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value ('{ "licenses": ["MDO1"], "licensesUnknown": { ' + $Unknown + ' } }')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'ID-060' })[0].status | Should -Be $(if ($on) { 'pass' } else { 'fail' }) -Because "$Why, and the profile lists no licence that does"
+        }
     }
 
     It 'still says the profile does not list Entra ID P1 when the profile can show it, beside subscriptions that cannot' {
