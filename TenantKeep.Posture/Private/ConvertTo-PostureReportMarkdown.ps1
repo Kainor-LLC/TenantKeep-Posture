@@ -180,10 +180,15 @@ function ConvertTo-PostureReportMarkdown {
             & $table @('What', 'How many', 'What it counts') @($ch.signInsFirst.tiles | ForEach-Object { , @($_.label, $_.value, $_.text) })
         }
         if ($ch.Contains('secureScore') -and $ch.secureScore.takeaway) { & $line '### Microsoft Secure Score'; & $line; & $line (& $esc $ch.secureScore.takeaway); & $line }
-        $said = { param($c) if ($c.state -eq 'blank') { '' } elseif ($c.state -eq 'unread' -or -not $c.text) { 'not read' } else { $c.text } }
+        # A cell's words, where it has any: a blank cell, and others, can come without a text.
+        $said = { param($c) $words = $(if ($c -is [System.Collections.IDictionary] -and $c.Contains('text')) { [string]$c['text'] } else { '' }); if ($c.state -eq 'blank') { '' } elseif ($c.state -eq 'unread' -or -not $words) { 'not read' } else { $words } }
         if ($ch.Contains('intuneCoverage')) {
             & $line '### Intune coverage by platform'; & $line; & $line (& $esc $ch.intuneCoverage.takeaway); & $line
             & $table @('Platform', 'Devices', 'Compliant', 'Compliance policy', 'Device risk', 'Wi-Fi', 'Updates', 'Enrolment') @($ch.intuneCoverage.rows | ForEach-Object { $x = $_.cells; , @($_.label, (& $said $x.Devices), (& $said $x.Compliance), (& $said $x.Policy), (& $said $x.Risk), (& $said $x.WiFi), (& $said $x.Updates), (& $said $x.Enrolment)) })
+        }
+        if ($ch.Contains('appProtection')) {
+            & $line '### App protection by platform'; & $line; & $line (& $esc $ch.appProtection.takeaway); & $line
+            & $table @('Platform', 'PIN', 'Data', 'Launch', 'Threat level', 'MTD connector', 'Play Integrity') @($ch.appProtection.rows | ForEach-Object { $x = $_.cells; , @($_.label, (& $said $x.Pin), (& $said $x.Data), (& $said $x.Launch), (& $said $x.Threat), (& $said $x.Mtd), (& $said $x.PlayIntegrity)) })
         }
         if ($ch.Contains('defenderPlans')) {
             & $line '### Defender plans'; & $line; & $line (& $esc "$($ch.defenderPlans.takeaway) $($ch.defenderPlans.note)"); & $line

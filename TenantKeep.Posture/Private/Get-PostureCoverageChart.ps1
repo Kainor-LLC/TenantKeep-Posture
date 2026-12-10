@@ -62,6 +62,13 @@ function Get-PostureIntuneCoverageChart {
         elseif ($closed -eq $false) { if ($Key -ne 'windows' -and $byod -eq 'mdm') { & $cell 'none' 'Personal allowed by the profile' $check } else { & $cell 'off' 'Personal open' $check } }
         else { & $cell 'unread' '' $check }
     }
+    # The compliance policy (DEV-028 to DEV-032) and update cells (EP-014) count a policy assigned on its Assignments
+    # alone, not by Get-PostureIntuneReach as the settings catalog checks do: Microsoft documents assigning compliance
+    # policies, update rings and feature update profiles to groups only (learn.microsoft.com create-compliance-policy,
+    # ms.date 2026-07-02, and windows-10-update-rings, ms.date 2026-11-11, read 2026-12-08), and a Configuration Manager
+    # collection as the target only of the endpoint security profiles for tenant attached devices (tenant-attach
+    # endpoint-security-get-started). Graph's assignment schema accepts configurationManagerCollectionAssignmentTarget
+    # for any policy; whether Intune would take one on a compliance policy or an update ring is (verify).
     $rings = Get-PostureNumber $EndpointFact 'updateRingsAssigned'; $feature = Get-PostureFlag $EndpointFact 'featureUpdateProfileAssigned'
     $updates = $(
         if ($null -eq $rings -or $null -eq $feature) { & $cell 'unread' '' 'EP-014' }
@@ -114,6 +121,78 @@ function Get-PostureIntuneCoverageChart {
     $gap = @($rows | Where-Object { $x = $_; @('Policy', 'Risk', 'WiFi', 'Updates', 'Enrolment' | Where-Object { $x.cells[$_].state -eq 'off' }).Count }).Count
     $dark = @($rows | ForEach-Object { $x = $_; 'Policy', 'Risk', 'WiFi', 'Updates', 'Enrolment' | Where-Object { $x.cells[$_].state -eq 'unread' } }).Count
     $takeaway = "$gap of $($rows.Count) rows lack a policy somewhere.$(if ($dark) { " $dark cell$(if ($dark -ne 1) { 's' }) could not be read." }) An empty cell is one no check judges."
+    return @{ missing = $null; chart = [ordered]@{ rows = $rows; takeaway = $takeaway } }
+}
+
+function Get-PostureAppProtectionChart {
+    <#
+    .SYNOPSIS
+        iOS against Android for the app protection checks (EP-058 to EP-066): the PIN, data protection, conditional
+        launch, the device threat level, the mobile threat defense connector, and on Android Google's Play Integrity
+        check.
+    .DESCRIPTION
+        Every cell is a fact the endpoint provider already worked out for its check; a fact with no value is a cell
+        nobody read, never off. EP-061 and EP-065 each judge two facts, the threat level and the connector, so they
+        have a cell for each. -CheckStatus holds the answer of each check where the report model has it: a cell whose
+        check has no answer (notEvaluated) is not read whatever its fact says, one whose check does not apply is
+        blank, and one whose check another product covers (coveredBy) is none unless its fact holds, so the takeaway
+        counts it neither short nor unread. A platform the profile does not name is left out, as its checks do not apply; a profile that names no
+        platforms leaves every cell unread, as the provider then gives these checks no answer. Counts and states only.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string] $Evidence,
+        [System.Collections.IDictionary] $EndpointFact = @{},
+        [System.Collections.IDictionary] $OrgProfile = @{},
+        [System.Collections.IDictionary] $CheckStatus = @{}
+    )
+
+    $ErrorActionPreference = 'Stop'
+    $plan = @(
+        @{ label = 'iOS'; key = 'ios'; cells = [ordered]@{ Pin = @('appProtectionPinIos', 'EP-058'); Data = @('appProtectionDataIos', 'EP-059'); Launch = @('appProtectionLaunchIos', 'EP-060'); Threat = @('appProtectionThreatIos', 'EP-061'); Mtd = @('mtdConnectorIos', 'EP-061'); PlayIntegrity = $null } }
+        @{ label = 'Android'; key = 'android'; cells = [ordered]@{ Pin = @('appProtectionPinAndroid', 'EP-062'); Data = @('appProtectionDataAndroid', 'EP-063'); Launch = @('appProtectionLaunchAndroid', 'EP-064'); Threat = @('appProtectionThreatAndroid', 'EP-065'); Mtd = @('mtdConnectorAndroid', 'EP-065'); PlayIntegrity = @('appProtectionPlayIntegrity', 'EP-066') } }
+    )
+    # The connector facts are set whenever the provider runs; only a fact of the policies themselves means they were read.
+    $policyFacts = @($plan | ForEach-Object { $c = $_.cells; @($c.get_Keys() | Where-Object { $_ -ne 'Mtd' -and $c[$_] } | ForEach-Object { $c[$_][0] }) })
+    if (@($policyFacts | Where-Object { $EndpointFact.Contains($_) }).Count -eq 0) {
+        $why = Get-PostureNotCollected -Evidence $Evidence -File '09-intune-app-protection-settings', '09-intune-app-protection-threat', '09-intune-app-protection-device-conditions' -Collector 'the Intune collector'
+        return @{ chart = $null; missing = $(if ($why) { $why } else { 'the app protection checks have no answer in this run; Run Health and the checks say why.' }) }
+    }
+    $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+    $words = @{ Mtd = @('Connected', 'None connected') }
+    $rows = @(foreach ($p in $plan) {
+            # As the engine reads applicableWhen: a profile that names platforms, but not this one, makes its checks not apply.
+            if ($platforms.Count -and $p.key -notin $platforms) { continue }
+            $cells = [ordered]@{}
+            foreach ($col in @($p.cells.get_Keys())) {
+                $spec = $p.cells[$col]
+                if (-not $spec) { $cells[$col] = @{ state = 'blank' }; continue }
+                $check = $spec[1]
+                $status = $(if ($CheckStatus.Contains($check)) { [string]$CheckStatus[$check] } else { '' })
+                $said = $(if ($words.ContainsKey($col)) { $words[$col] } else { @('Met', 'Falls short') })
+                $flag = Get-PostureFlag $EndpointFact $spec[0]
+                $cells[$col] = $(
+                    if ($status -eq 'notApplicable') { @{ state = 'blank' } }
+                    # Covered by another product: neither short nor unread. What is there is still drawn as there, and
+                    # Set-PostureChartCovered names the product on the rest.
+                    elseif ($status -eq 'coveredBy' -and -not ($flag -eq $true -and $platforms.Count)) { @{ state = 'none'; text = 'Covered by another product'; check = $check } }
+                    elseif ($status -eq 'notEvaluated' -or $platforms.Count -eq 0 -or $null -eq $flag) { @{ state = 'unread'; text = ''; check = $check } }
+                    elseif ($flag) { @{ state = 'on'; text = $said[0]; check = $check } }
+                    else { @{ state = 'off'; text = $said[1]; check = $check } }
+                )
+            }
+            # A row whose every check does not apply is judged by nobody.
+            if (@($cells.get_Values() | Where-Object { $_.state -ne 'blank' }).Count -eq 0) { continue }
+            [ordered]@{ label = $p.label; cells = $cells }
+        })
+    # Neither phone platform in use: nothing waits to be collected, so the chart is not named among those not drawn.
+    if ($rows.Count -eq 0) { return @{ chart = $null; missing = $null } }
+    $states = @($rows | ForEach-Object { $_.cells.get_Values() | ForEach-Object { $_.state } })
+    $judged = @($states | Where-Object { $_ -in 'on', 'off' }).Count
+    $short = @($states | Where-Object { $_ -eq 'off' }).Count
+    $dark = @($states | Where-Object { $_ -eq 'unread' }).Count
+    $takeaway = "$short of $judged judged cell$(if ($judged -ne 1) { 's' }) fall short.$(if ($dark) { " Read in part: $dark cell$(if ($dark -ne 1) { 's were' } else { ' was' }) not read." })"
     return @{ missing = $null; chart = [ordered]@{ rows = $rows; takeaway = $takeaway } }
 }
 

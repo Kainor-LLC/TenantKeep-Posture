@@ -13,7 +13,8 @@ function Get-PostureChartData {
         A number the evidence does not carry is $null, never 0: the helpers draw it as not read, with the tone unk, and
         a share over a list says how many of the list do not say. Ages are measured from the collection, so a report
         built later says the same. -Threshold holds the limits the checks judged by (the keys of each result's
-        thresholds), so a colour here and the check agree.
+        thresholds), so a colour here and the check agree. -CheckStatus holds each check's answer by id (status), for
+        the charts whose cells are each one check's answer, so a cell is not read where its check has no answer.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -22,7 +23,8 @@ function Get-PostureChartData {
         [object[]] $Admin = @(),
         [System.Collections.IDictionary] $DomainFacts = @{},
         [System.Collections.IDictionary] $Threshold = @{},
-        [System.Collections.IDictionary] $OrgProfile = @{}
+        [System.Collections.IDictionary] $OrgProfile = @{},
+        [System.Collections.IDictionary] $CheckStatus = @{}
     )
 
     $ErrorActionPreference = 'Stop'
@@ -55,6 +57,7 @@ function Get-PostureChartData {
     & $take 'privilegedAccess' 'Privileged Access' (Get-PosturePrivilegedAccessChart -Evidence $Evidence -IdentityFact $(if ($DomainFacts.Contains('identity')) { $DomainFacts['identity'] } else { @{} }) -Threshold $Threshold -PartName $inPart)
     $factsOf = { param([string] $Domain) if ($DomainFacts.Contains($Domain) -and $DomainFacts[$Domain]) { $DomainFacts[$Domain] } else { @{} } }
     & $take 'intuneCoverage' 'Intune Coverage by Platform' (Get-PostureIntuneCoverageChart -Evidence $Evidence -DeviceFact (& $factsOf 'devices') -EndpointFact (& $factsOf 'endpoint') -OrgProfile $OrgProfile)
+    & $take 'appProtection' 'App Protection by Platform' (Get-PostureAppProtectionChart -Evidence $Evidence -EndpointFact (& $factsOf 'endpoint') -OrgProfile $OrgProfile -CheckStatus $CheckStatus)
     & $take 'defenderPlans' 'Defender Plans Against What They Protect' (Get-PostureDefenderPlanChart -Evidence $Evidence -AzureFact (& $factsOf 'azure'))
     & $take 'dataProtection' 'Data Protection by Workload' (Get-PostureDataProtectionChart -Evidence $Evidence -PartName $inPart)
     & $take 'lapses' 'What Lapses Next' (Get-PostureLapseChart -Evidence $Evidence -AsOf $asOf -PartName $inPart)

@@ -15,6 +15,20 @@ function ConvertTo-PostureIntuneCoverageCard {
     return ConvertTo-PostureChartCard -Class 'wide' -Title 'Intune Coverage by Platform' -Takeaway $Chart.takeaway -ViewAllDomain 'devices' -Body $grid
 }
 
+function ConvertTo-PostureAppProtectionCard {
+    <#
+    .SYNOPSIS
+        App protection as a grid: iOS against Android, a column for each part the checks judge.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [System.Collections.IDictionary] $Chart)
+    $grid = ConvertTo-PostureStateGrid -Name 'App protection by platform' -RowHeader 'Platform' -Column 'PIN', 'Data', 'Launch', 'Threat Level', 'MTD Connector', 'Play Integrity' -Row @($Chart.rows | ForEach-Object {
+            @{ label = $_.label; cells = @{ PIN = $_.cells.Pin; Data = $_.cells.Data; Launch = $_.cells.Launch; 'Threat Level' = $_.cells.Threat; 'MTD Connector' = $_.cells.Mtd; 'Play Integrity' = $_.cells.PlayIntegrity } }
+        })
+    return ConvertTo-PostureChartCard -Class 'wide' -Title 'App Protection by Platform' -Takeaway $Chart.takeaway -ViewAllDomain 'endpoint' -Body $grid
+}
+
 function ConvertTo-PostureDefenderPlanCard {
     <#
     .SYNOPSIS

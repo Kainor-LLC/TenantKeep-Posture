@@ -262,6 +262,7 @@ function ConvertTo-PostureReportHtml {
         $most = $(if ($top.Count) { '<p class="hint">Devices with it, for the vulnerabilities on the most devices</p>' + (ConvertTo-PostureRankedBarChart -Name 'Devices by critical vulnerability' -KeepOrder -Item $top) } else { '' })
         $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Critical Vulnerabilities' -Takeaway $ch.vulnerabilities.takeaway -ViewAllDomain 'endpoint' -Body ((ConvertTo-PostureTileRow -Tile @($ch.vulnerabilities.item)) + $most)
     }
+    if ($ch.Contains('appProtection')) { $areas.Endpoint += ConvertTo-PostureAppProtectionCard -Chart $ch.appProtection }
     if ($ch.Contains('incidentsWeekly')) { $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Defender Incidents per Week' -Takeaway $ch.incidentsWeekly.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureLineChart -Name 'Defender incidents per week' -SeriesName 'All incidents' -SecondName 'High severity' -Point @($ch.incidentsWeekly.point)) }
     $mailSec = @($(if ($r.Contains('inventory')) { $r.inventory | Where-Object { $_.key -eq 'mail-domains' -and $_.total -gt 0 } }))
     if ($mailSec.Count) {

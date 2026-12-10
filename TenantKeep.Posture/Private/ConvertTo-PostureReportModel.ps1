@@ -718,7 +718,10 @@ function ConvertTo-PostureReportModel {
     # The limits the checks judged by, the profile's and the baseline's included, so a chart's colour and the check agree.
     $chartLimits = @{}
     foreach ($x in @($results | Where-Object { $_.id -in 'HY-014', 'HY-028', 'ID-027', 'ID-061' -and $_.Contains('thresholds') -and $_['thresholds'] })) { foreach ($k in @($x['thresholds'].get_Keys())) { $chartLimits[$k] = $x['thresholds'][$k] } }
-    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Threshold $chartLimits -OrgProfile $OrgProfile -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
+    # Each check's answer, for the charts whose cells are each one check's answer.
+    $checkStatus = @{}
+    foreach ($x in @($results | Where-Object { $_ })) { $checkStatus[[string]$x.id] = [string]$x.status }
+    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -CheckStatus $checkStatus -Threshold $chartLimits -OrgProfile $OrgProfile -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
     if ($fullTier) { $standing = @(Get-PostureReferenceStanding -Catalog $Catalog -Result @($results)); if ($standing.Count) { $charts['references'] = $standing } }
     Set-PostureChartCovered -Chart $charts -Result @($results)
     if ($charts.Contains('secureScoreActions') -and $charts['secureScoreActions'].Contains('all')) {
