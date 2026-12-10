@@ -574,6 +574,9 @@ function ConvertTo-PostureReportModel {
         failures = @($failures | Sort-Object { $causeOrder[[string]$_['cause']] }, { [string]$_['collector'] }, { [string]$_['step'] } | ForEach-Object {
                 [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence -OwnClientId $ownMainClientId -TenantId ([string]$tenantId)); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
                     support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex)
+                    # The block the copy made to share shows instead (ConvertTo-PostureRedactedReport): the same, with the
+                    # run's folder and those above it written by what they are.
+                    supportShared = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex -RunFolder $runLayout.root)
                 }
             })
         byCause  = [ordered]@{}

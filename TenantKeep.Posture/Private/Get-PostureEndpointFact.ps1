@@ -1507,7 +1507,26 @@ function Get-PostureEndpointFact {
         $facts.asrEffectiveConfigs = $asr.Count
         $asrBelow = @($asr | Where-Object { [double](Get-PostureValue $_ 'CompliantPct') -lt [double]$t.minEffectivePct })
         $facts.asrEffectiveBelowTarget = $asrBelow.Count
-        $affected.asrEffectiveBelowTarget = @($asrBelow | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'ConfigurationName'); detail = "$((Get-PostureValue $_ 'Compliant')) of $((Get-PostureValue $_ 'Devices')) devices compliant ($((Get-PostureValue $_ 'CompliantPct'))%)" } })
+        # Microsoft's names for the attack surface reduction rules, as its rules reference writes them, and the one the
+        # demo and a live tenant's assessment write without "(lsass.exe)" (verify: that the assessment names every rule
+        # so). A configuration named so is listed by this text, the same in every tenant, and marked moduleLabel, so a
+        # copy made to share keeps it (tests/ShareCopyPolicyName.Tests.ps1); one of any other name is the evidence's.
+        $asrRuleTitles = @(
+            'Block abuse of exploited vulnerable signed drivers', 'Block Adobe Reader from creating child processes', 'Block all Office applications from creating child processes'
+            'Block credential stealing from the Windows local security authority subsystem (lsass.exe)', 'Block credential stealing from the Windows local security authority subsystem'
+            'Block executable content from email client and webmail', 'Block executable files from running unless they meet a prevalence, age, or trusted list criterion'
+            'Block execution of potentially obfuscated scripts', 'Block JavaScript or VBScript from launching downloaded executable content'
+            'Block Office applications from creating executable content', 'Block Office applications from injecting code into other processes'
+            'Block Office communication application from creating child processes', 'Block persistence through WMI event subscription'
+            'Block process creations originating from PSExec and WMI commands', 'Block rebooting machine in Safe Mode', 'Block untrusted and unsigned processes that run from USB'
+            'Block use of copied or impersonated system tools', 'Block Webshell creation for Servers', 'Block Win32 API calls from Office macros', 'Use advanced protection against ransomware'
+        )
+        $affected.asrEffectiveBelowTarget = @($asrBelow | ForEach-Object {
+                $said = [string](Get-PostureValue $_ 'ConfigurationName')
+                $detail = "$((Get-PostureValue $_ 'Compliant')) of $((Get-PostureValue $_ 'Devices')) devices compliant ($((Get-PostureValue $_ 'CompliantPct'))%)"
+                $title = @($asrRuleTitles | Where-Object { $_ -eq $said })
+                if ($title.Count -eq 1) { [ordered]@{ name = $title[0]; detail = $detail; moduleLabel = $true } } else { [ordered]@{ name = $said; detail = $detail } }
+            })
         $core = @($c | Where-Object { [string](Get-PostureValue $_ 'ConfigurationName') -match '(?i)tamper protection|real-time protection|cloud-delivered protection|network protection' })
         $facts.defenderCoreConfigs = $core.Count
         $coreBelow = @($core | Where-Object { [double](Get-PostureValue $_ 'CompliantPct') -lt [double]$t.minEffectivePct })

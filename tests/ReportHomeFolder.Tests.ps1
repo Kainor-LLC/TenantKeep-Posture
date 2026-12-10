@@ -139,7 +139,9 @@ Describe 'The home folder in every file a report is handed on as' {
             @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/ai-brief.md' }, @{ File = 'share/findings.json' }
         ) {
             foreach ($s in $script:Spelled) { $script:Out[$File].Contains($s) | Should -BeFalse -Because "$s in $File names the operator's account" }
-            ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~'
+            # The copy made to share names no folder of this machine: the command says <run folder> there (M135).
+            if ($File -like 'share/*') { ($script:Out[$File] -match 'Resume-PostureRun -Path (<|&lt;|\\u003c)run folder(>|&gt;|\\u003e)') | Should -BeTrue -Because 'the command is there, with <run folder> for the folder' }
+            else { ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~' }
         }
 
         It 'is no {run} and no home folder in the block for support, the message or the collection errors' {
@@ -154,7 +156,8 @@ Describe 'The home folder in every file a report is handed on as' {
             foreach ($f in 'findings.json', 'share/findings.json') {
                 $doc = $script:Out[$f] | ConvertFrom-Json -AsHashtable -Depth 30
                 @($doc['notEvaluated']).Count | Should -BeGreaterThan 0
-                @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*Resume-PostureRun -Path '$(Join-Path '~' 'tenantkeep' 'evidence' 'run-03')'*" }).Count | Should -BeGreaterThan 0
+                $command = $(if ($f -like 'share/*') { 'Resume-PostureRun -Path <run folder>' } else { "Resume-PostureRun -Path '$(Join-Path '~' 'tenantkeep' 'evidence' 'run-03')'" })
+                @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*$command*" }).Count | Should -BeGreaterThan 0 -Because "$f says $command"
             }
         }
     }
@@ -224,7 +227,9 @@ Describe 'A run collected under another home folder' {
         [regex]::Match($script:Out[$File], '.{0,80}elsewhere[\\/]+alice.{0,80}').Value | Should -BeNullOrEmpty
         [regex]::Match($script:Out[$File], '.{0,80}tenantkeep[\\/]+evidence[\\/]+run-05.{0,40}').Value | Should -BeNullOrEmpty
         ($script:Out[$File] -match 'Resume-PostureRun -Path (\{|&#123;|\\\{)run') | Should -BeFalse -Because 'no command is left unfilled'
-        ($script:Out[$File] -match "copied[\\/]+run-05") | Should -BeTrue -Because 'the command names the folder the run is in'
+        # The private copy names the folder the run is in; the copy made to share names none of this machine's (M135).
+        if ($File -like 'share/*') { ($script:Out[$File] -match 'Resume-PostureRun -Path (<|&lt;|\\u003c)run folder(>|&gt;|\\u003e)') | Should -BeTrue -Because 'the command says <run folder>' }
+        else { ($script:Out[$File] -match "copied[\\/]+run-05") | Should -BeTrue -Because 'the command names the folder the run is in' }
     }
 
     It 'points the collection errors, a reason on part of the data and the skipped piece at the folder the run is in' {

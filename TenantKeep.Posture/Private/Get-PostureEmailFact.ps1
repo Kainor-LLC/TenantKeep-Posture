@@ -1133,17 +1133,20 @@ function Get-PostureEmailFact {
     else {
         $one = { param($Rows, [string] $Name) if (@($Rows).Count -eq 1) { Get-PostureFlag @($Rows)[0] $Name } else { $null } }
         $slRowsAll = @(& $rows $sl); $zapRows = @(& $rows $teamsZap); $gRows = @(& $rows $g | Select-Object -First 1)
+        # Each part with the row it is listed by. The parts the module names are marked moduleLabel, so a copy made to
+        # share keeps their names; a policy is named by the tenant, and its row is not.
+        $zapDetail = 'zero-hour auto purge is off for Teams messages'
         $parts = @(
-            @{ name = 'Safe Attachments for SharePoint, OneDrive and Teams'; on = (& $one $gRows 'EnableATPForSPOTeamsODB'); detail = 'off in the global settings' }
-            @{ name = $(if ($zapRows.Count -eq 1) { & $nameOf $zapRows[0] } else { 'Teams protection policy' }); on = (& $one $zapRows 'ZapEnabled'); detail = 'zero-hour auto purge is off for Teams messages' }
-            foreach ($p in $slRowsAll) { @{ name = (& $nameOf $p); on = (Get-PostureFlag $p 'EnableSafeLinksForTeams'); detail = 'Safe Links is off for Teams in this policy' } }
-            @{ name = 'User reported settings'; on = (& $one @(& $rows $reporting) 'ReportChatMessageEnabled'); detail = 'what people report in Teams is not sent to Microsoft' }
+            @{ on = (& $one $gRows 'EnableATPForSPOTeamsODB'); row = [ordered]@{ name = 'Safe Attachments for SharePoint, OneDrive and Teams'; detail = 'off in the global settings'; moduleLabel = $true } }
+            @{ on = (& $one $zapRows 'ZapEnabled'); row = $(if ($zapRows.Count -eq 1) { [ordered]@{ name = (& $nameOf $zapRows[0]); detail = $zapDetail } } else { [ordered]@{ name = 'Teams protection policy'; detail = $zapDetail; moduleLabel = $true } }) }
+            foreach ($p in $slRowsAll) { @{ on = (Get-PostureFlag $p 'EnableSafeLinksForTeams'); row = [ordered]@{ name = (& $nameOf $p); detail = 'Safe Links is off for Teams in this policy' } } }
+            @{ on = (& $one @(& $rows $reporting) 'ReportChatMessageEnabled'); row = [ordered]@{ name = 'User reported settings'; detail = 'what people report in Teams is not sent to Microsoft'; moduleLabel = $true } }
         )
         $teamsOff = @($parts | Where-Object { $_.on -eq $false })
         $teamsKnown = @($parts | Where-Object { $null -eq $_.on }).Count -eq 0 -and (& $carry $slRowsAll 'IsBuiltInProtection') -and @($slRowsAll | Where-Object { (Get-PostureFlag $_ 'IsBuiltInProtection') -eq $true }).Count -gt 0
         $facts.teamsProtectionGaps = & $either ($teamsOff.Count -gt 0 -or $teamsKnown) $teamsOff.Count
         if ($null -eq $facts.teamsProtectionGaps) { $notEvaluated['EM-049'] = "Whether every part of Teams protection is on is not known: the Safe Links policies, the Teams protection policy, the global settings or the user reported settings do not say. $again" }
-        $affected.teamsProtectionGaps = @($teamsOff | ForEach-Object { [ordered]@{ name = $_.name; detail = $_.detail } })
+        $affected.teamsProtectionGaps = @($teamsOff | ForEach-Object { $_.row })
     }
 
     # EM-047 (Maester MT.1041): the roles that let people install Outlook add-ins, on the policy named Default Role

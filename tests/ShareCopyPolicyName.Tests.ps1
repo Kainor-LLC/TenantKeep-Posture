@@ -29,6 +29,19 @@ BeforeAll {
             if ($Rename.ContainsKey([string]$row['Id'])) { $row['Name'] = $Rename[[string]$row['Id']] }
         }
         ConvertTo-Json -InputObject $rows -Depth 20 | Set-Content -LiteralPath $file
+        # M135: EM-049 fails on its two parts the module names and on a Safe Links policy the tenant named, and EP-022
+        # on an ASR configuration whose name is none of Microsoft's rules beside the demo's two that are.
+        $edit = {
+            param([string] $Name, [scriptblock] $Change)
+            $at = Join-Path $evidence "$Name.json"
+            $doc = Get-Content -Raw -LiteralPath $at | ConvertFrom-Json -AsHashtable -Depth 20
+            $doc = & $Change $doc
+            ConvertTo-Json -InputObject $doc -Depth 20 | Set-Content -LiteralPath $at
+        }
+        & $edit 'exo-05-mdo-global' { param($d) $d['EnableATPForSPOTeamsODB'] = $false; $d }
+        & $edit 'exo-13-report-submission' { param($d) foreach ($r in @($d)) { $r['ReportChatMessageEnabled'] = $false }; , @($d) }
+        & $edit 'exo-05-mdo-safelinks' { param($d) foreach ($r in @($d)) { if ($r['Name'] -eq 'Standard Preset Security Policy') { $r['Name'] = 'Qzv links for chat'; $r['EnableSafeLinksForTeams'] = $false } }; , @($d) }
+        & $edit 'def-03-secure-config' { param($d) $extra = [ordered]@{}; foreach ($k in @($d)[0].get_Keys()) { $extra[$k] = @($d)[0][$k] }; $extra['ConfigurationId'] = 'scid-9999'; $extra['ConfigurationName'] = 'Qzv hardening rule'; $extra['Subcategory'] = 'Attack Surface Reduction'; $extra['Compliant'] = 0; $extra['CompliantPct'] = 0; , @(@($d) + $extra) }
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $out = Join-Path $TestDrive "$Label-out"
         $null = New-PostureReport -Evidence $evidence -Client (Join-Path $to 'client') -OutputPath $out -Redact 6>$null 3>$null
@@ -154,29 +167,57 @@ Describe 'EP-001''s rows, named in the module''s own words, in a copy made to sh
     }
 
     # The redactor keeps the name of a row marked moduleLabel whole. So only a name the module wrote itself may carry
-    # the mark: a string in the provider's code, or one drawn from a list of such strings, each looked at here.
+    # the mark: a string in the provider's code, or one drawn from a list of such strings, each looked at here. How
+    # many rows of each file draw their name is pinned too (M135, review R1-1 of M130): a new one fails here until it
+    # is looked at and counted, though it draws its name by an expression already listed.
     It 'are marked only where the provider wrote the name itself' {
         $drawn = @{
-            'Get-PostureEndpointFact.ps1'  = '$_[0]', '$_.label', '$Label'
-            'Get-PostureDevicesFact.ps1'   = , '$_'
-            'Get-PostureCaFact.ps1'        = , '$_'
-            'Get-PosturePurviewFact.ps1'   = , '$_'
+            'Get-PostureEndpointFact.ps1' = @{ by = '$_[0]', '$_.label', '$Label', '$title[0]'; rows = 6 }
+            'Get-PostureDevicesFact.ps1'  = @{ by = , '$_'; rows = 1 }
+            'Get-PostureCaFact.ps1'       = @{ by = , '$_'; rows = 1 }
+            'Get-PosturePurviewFact.ps1'  = @{ by = , '$_'; rows = 1 }
         }
         $marked = 0
+        $drawnRows = @{}
         $wrong = @(foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture') -Recurse -File -Filter '*.ps1') {
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
                 foreach ($table in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true)) {
-                    $keys = @($table.KeyValuePairs | ForEach-Object { [string]$_.Item1.Extent.Text })
-                    if ('moduleLabel' -notin $keys) { continue }
+                    # By the key's value, so a quoted key ('moduleLabel' = $true) is found as well as a bare one.
+                    $keyOf = { param($Pair) $(if ($Pair.Item1 -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $Pair.Item1.Value } else { $Pair.Item1.Extent.Text }) }
+                    $flag = @($table.KeyValuePairs | Where-Object { (& $keyOf $_) -eq 'moduleLabel' })
+                    if ($flag.Count -eq 0) { continue }
                     $marked++
-                    $pair = @($table.KeyValuePairs | Where-Object { [string]$_.Item1.Extent.Text -eq 'name' })
+                    if ($flag[0].Item2.Extent.Text -ne '$true') { "$($file.Name):$($table.Extent.StartLineNumber) moduleLabel is not `$true: $($table.Extent.Text)"; continue }
+                    $pair = @($table.KeyValuePairs | Where-Object { (& $keyOf $_) -eq 'name' })
                     $value = $(if ($pair.Count -eq 1) { $pair[0].Item2.GetPureExpression() })
                     $literal = $value -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $value.StringConstantType -eq 'SingleQuoted'
-                    if (-not $literal -and -not ($value -and $drawn.ContainsKey($file.Name) -and $value.Extent.Text -in $drawn[$file.Name])) { "$($file.Name):$($table.Extent.StartLineNumber) $($table.Extent.Text)" }
+                    if ($literal) { continue }
+                    if ($value -and $drawn.ContainsKey($file.Name) -and $value.Extent.Text -in $drawn[$file.Name].by) { $drawnRows[$file.Name] = 1 + [int]$drawnRows[$file.Name]; continue }
+                    "$($file.Name):$($table.Extent.StartLineNumber) $($table.Extent.Text)"
                 }
             })
         $marked | Should -BeGreaterThan 20
         $wrong | Should -BeNullOrEmpty -Because 'a row named from the evidence is the tenant''s, and its name must be hidden'
+        foreach ($file in $drawn.get_Keys()) { [int]$drawnRows[$file] | Should -Be $drawn[$file].rows -Because "the rows of $file that draw their name from a list are each looked at" }
+    }
+
+    # Nor is the mark put on a row afterwards ($row.moduleLabel = $true, $row['moduleLabel'] = ..., Add-Member,
+    # .Add('moduleLabel', ...)), where the test above cannot see what the row is named: the word is a key of a table
+    # written out, or the redactor reading it, and nothing else in the module.
+    It 'is set nowhere but in a table written out with the row''s name' {
+        $elsewhere = @(foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture') -Recurse -File -Include '*.ps1', '*.psm1') {
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+                $said = $ast.FindAll({ param($n) ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and $n.Value -match '(?i)moduleLabel' }, $true)
+                foreach ($n in $said) {
+                    $parent = $n.Parent
+                    if ($parent -is [System.Management.Automation.Language.HashtableAst] -and @($parent.KeyValuePairs | Where-Object { [object]::ReferenceEquals($_.Item1, $n) }).Count -eq 1) { continue }
+                    # The redactor reads it ($Node['moduleLabel']), on the right of a comparison, never on the left of an assignment.
+                    $assigned = $false; $up = $n; while ($up) { if ($up -is [System.Management.Automation.Language.AssignmentStatementAst] -and $up.Left.Extent.StartOffset -le $n.Extent.StartOffset -and $n.Extent.EndOffset -le $up.Left.Extent.EndOffset) { $assigned = $true }; $up = $up.Parent }
+                    if ($file.Name -eq 'ConvertTo-PostureRedactedReport.ps1' -and $parent -is [System.Management.Automation.Language.IndexExpressionAst] -and -not $assigned) { continue }
+                    "$($file.Name):$($n.Extent.StartLineNumber) $($parent.Extent.Text)"
+                }
+            })
+        $elsewhere | Should -BeNullOrEmpty -Because 'a mark set after the row is made can name the row from the evidence'
     }
 
     It 'are marked, in the run, only on names the module''s code holds' {
@@ -204,5 +245,63 @@ Describe 'EP-001''s rows, named in the module''s own words, in a copy made to sh
                 $share | Should -Not -Match ([regex]::Escape("<td>$name</td>")) -Because "the inventory of $file does not name the policy $name"
             }
         }
+    }
+}
+
+# M135: a row named in Microsoft's fixed words or the module's, beside rows named by the tenant in the same list. The
+# first kind is written as text in the copy made to share; the second keeps its placeholder.
+Describe 'Rows named by the module beside rows named by the tenant, in a copy made to share' {
+    BeforeAll {
+        $script:RowOf = { param([string] $Id) [regex]::Match([System.IO.File]::ReadAllText((Join-Path $script:Named.Share 'report.md')), "(?m)^\| $Id \|[^\n]*$").Value }
+        $script:SampleOf = { param([string] $Id) @(@((Get-Content -Raw -LiteralPath (Join-Path $script:Named.Share 'findings.json') | ConvertFrom-Json).findings | Where-Object { $_.id -eq $Id })[0].affectedSample | ForEach-Object { [string]$_.name }) }
+    }
+
+    It 'writes EP-022''s ASR rules by Microsoft''s names, and hides a configuration of another name' {
+        $names = & $script:SampleOf 'EP-022'
+        $names | Should -Contain 'Block Win32 API calls from Office macros'
+        $names | Should -Contain 'Block process creations originating from PSExec and WMI commands'
+        @($names | Where-Object { $_ -match 'Qzv' }) | Should -BeNullOrEmpty -Because 'a configuration name that is none of Microsoft''s rules is not marked'
+        @($names | Where-Object { $_ -match '^object-\d{3}$' }).Count | Should -Be 1 -Because 'the configuration of another name is still listed, by its placeholder'
+        (& $script:RowOf 'EP-022') | Should -Match 'Block Win32 API calls from Office macros'
+    }
+
+    It 'writes EM-049''s parts the module names as text, and the tenant''s Safe Links policy by its placeholder' {
+        $names = & $script:SampleOf 'EM-049'
+        $names | Should -Contain 'Safe Attachments for SharePoint, OneDrive and Teams'
+        $names | Should -Contain 'User reported settings'
+        @($names | Where-Object { $_ -match 'Qzv' }) | Should -BeNullOrEmpty
+        @($names | Where-Object { $_ -match '^(policy|object)-\d{3}$' }).Count | Should -Be 1 -Because 'the tenant''s Safe Links policy is listed by its placeholder'
+    }
+
+    It 'marks only the module''s parts of EM-049 in checks.json' {
+        $results = (Get-Content -Raw -LiteralPath (Join-Path $script:Named.Out 'checks.json') | ConvertFrom-Json -AsHashtable).results
+        $rows = @(@($results | Where-Object { $_['id'] -eq 'EM-049' })[0]['affected'])
+        @($rows | Where-Object { $_['moduleLabel'] -eq $true } | ForEach-Object { [string]$_['name'] } | Sort-Object) | Should -BeExactly @('Safe Attachments for SharePoint, OneDrive and Teams', 'User reported settings')
+        @($rows | Where-Object { [string]$_['name'] -eq 'Qzv links for chat' }).Count | Should -Be 1
+        @($rows | Where-Object { [string]$_['name'] -eq 'Qzv links for chat' -and $_.Contains('moduleLabel') }).Count | Should -Be 0
+    }
+}
+
+# M135, review R1-5 of M130: a provider that put an evidence row into affected whole would carry a moduleLabel the
+# evidence file holds, and a hand-edited file can hold one. The redactor keeps a marked name only where it is text the
+# module's own code holds, so a mark from anywhere else hides nothing less.
+Describe 'A row marked moduleLabel with a name the module does not hold' {
+    It 'is hidden in the copy made to share, and one the module holds stays' {
+        $made = InModuleScope TenantKeep.Posture {
+            ConvertTo-PostureRedactedReport -Report ([ordered]@{
+                    charts = $null; catalogText = @{}; admins = @(); appendix = @{}
+                    results = @([ordered]@{
+                            id = 'XX-001'; status = 'fail'; title = 'A check'
+                            affected = @(
+                                [ordered]@{ name = 'Qzv Alice Person'; detail = 'from a file someone edited'; moduleLabel = $true }
+                                [ordered]@{ name = 'Windows baseline'; detail = 'not assigned'; moduleLabel = $true }
+                            )
+                        })
+                })
+        }
+        $rows = @($made.report['results'][0]['affected'])
+        $rows[0]['name'] | Should -Match '^object-\d{3}$' -Because 'the name is in no code of the module'
+        $rows[1]['name'] | Should -BeExactly 'Windows baseline' -Because 'EP-001 writes it in its own code'
+        @($made.key | Where-Object Value -EQ 'Qzv Alice Person').Count | Should -Be 1
     }
 }

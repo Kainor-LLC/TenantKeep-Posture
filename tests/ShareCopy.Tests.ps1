@@ -647,7 +647,8 @@ Describe 'A copy made to share' {
         }
         $said = ConvertTo-Json -InputObject $made.report -Depth 10
         $said | Should -Not -Match 'zqkdom|clients/count|Wren|Ada|Old printer'
-        $made.report['appendix']['profile'] | Should -Be '/work/clients/Tenant/profile.json'
+        # The client folder is written by what it is, the folders above it left out (M135).
+        $made.report['appendix']['profile'] | Should -Be '<the client folder>/profile.json'
         $made.report['appendix']['exceptions'][0]['check'] | Should -Be 'XX-001'
     }
 

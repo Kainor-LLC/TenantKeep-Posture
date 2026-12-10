@@ -13,6 +13,33 @@ $script:PostureShapePattern = [regex]::new(@(
         '(?<ip>(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.]))'
         '(?<ip>(?<![\w:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,6}(?::[0-9a-f]{1,4}){1,6}|(?:[0-9a-f]{1,4}:){2,7}:)(?![\w:]))'
     ) -join '|', 'IgnoreCase, CultureInvariant, Compiled')
+# The module's own text, read on first use (Get-PostureModuleText).
+$script:PostureModuleText = $null
+
+function Get-PostureModuleText {
+    <#
+    .SYNOPSIS
+        The text the module's own code holds as constants (single-quoted, or double-quoted with nothing put in it), read
+        once from its files: the names a row marked moduleLabel may keep in a copy made to share.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Generic.HashSet[string]])]
+    param()
+
+    if ($null -eq $script:PostureModuleText) {
+        $held = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $script:ModuleRoot 'Private'), (Join-Path $script:ModuleRoot 'Public') -File -Filter '*.ps1') {
+            $tokens = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$null)
+            foreach ($t in $tokens) {
+                if ($t -is [System.Management.Automation.Language.StringExpandableToken] -and @($t.NestedTokens).Count -gt 0) { continue }
+                if ($t -is [System.Management.Automation.Language.StringToken]) { $null = $held.Add($t.Value) }
+            }
+        }
+        $script:PostureModuleText = $held
+    }
+    return , $script:PostureModuleText
+}
 
 function ConvertTo-PostureRedactedReport {
     <#
@@ -31,6 +58,11 @@ function ConvertTo-PostureRedactedReport {
         found by their shape. The text of the shipped catalog is left as it is: those parts of the model are not
         searched, and neither are the parts the module fills with its own words (a status, a label, a step's name),
         nor the name of an affected row the provider marks as written in its own words (moduleLabel).
+
+        The folders of this machine the report names (the run's, the client's, the profile's and the earlier run's, and
+        the folders above the run's and the client's) are written by what they are, <run folder>, <the client folder>
+        and <a folder of this machine>, and a command that collects again names <run folder> for its folder: the folders
+        above them can name the account. Any other folder a message names stays (Hide-PostureLocalFolder).
 
         A name with no letter in it is a number too: Test-PostureNumberPlace says where it stays. Who accepted a risk and why is
         left out wherever it is said. Where a sentence holds a word that is also a name, the word is hidden: a group called Keys takes Keys out of
@@ -93,6 +125,33 @@ function ConvertTo-PostureRedactedReport {
 
     $clientPart = $(if ($clientLeaf) { [regex]::new("(?<=[\\/])$([regex]::Escape($clientLeaf))(?=[\\/'`"]|$)", 'IgnoreCase') })
 
+    # The folders of this machine the report names: the run's, the client's, the profile's and the earlier run's, and
+    # the folders above the run's and the client's. A path names those too, which can name the account (a run outside
+    # the home folder keeps its whole path), so in the copy each is written by what it is (Hide-PostureLocalFolder). A
+    # command that collects again names <run folder> for any folder, as the support text does; the reader fills in
+    # their own.
+    $sessionPath = $ExecutionContext.SessionState.Path
+    $rooted = { param([string] $Path) if ($Path -and [System.IO.Path]::IsPathRooted($Path)) { $sessionPath.GetUnresolvedProviderPathFromPSPath($Path).TrimEnd('\', '/') } }
+    $evidenceAt = $(if ($Evidence) { $Evidence } else { & $rooted ([string](Get-PostureValue $Report 'appendix.evidence')) })
+    $profileAt = & $rooted ([string](Get-PostureValue $Report 'appendix.profile'))
+    $runAt = $(if ($evidenceAt) { (Get-PostureRunLayout -Folder $evidenceAt).root })
+    $clientAt = $(if ($ClientFolder) { $sessionPath.GetUnresolvedProviderPathFromPSPath($ClientFolder).TrimEnd('\', '/') })
+    $local = [ordered]@{}
+    foreach ($pair in @(
+            @{ at = $runAt; as = '<run folder>' }
+            @{ at = $clientAt; as = '<the client folder>' }
+            @{ at = $(if ($profileAt) { Split-Path -Parent $profileAt }); as = '<the profile''s folder>' }
+            @{ at = (& $rooted ([string](Get-PostureValue $Report 'trend.previousEvidence'))); as = '<the earlier run''s folder>' })) {
+        $at = [string]$pair.at
+        if ($at -and $at -notmatch '^[A-Za-z]:$' -and -not $local.Contains($at)) { $local[$at] = $pair.as }
+    }
+    $localAbove = @($runAt, $clientAt | Where-Object { $_ })
+    $hidePath = {
+        param([string] $Value)
+        if (-not $Value -or ($Value.IndexOfAny([char[]]'/\') -lt 0 -and -not $Value.Contains('Resume-PostureRun'))) { return $Value }
+        Hide-PostureLocalFolder -Text (ConvertTo-PostureUnresolvedCommand -Text $Value -As '<run folder>') -Folder $local -Above $localAbove
+    }
+
     $placeholder = {
         param([string] $Value, [string] $Kind)
         if ($Kind -eq 'keep') { return $Value }
@@ -115,8 +174,10 @@ function ConvertTo-PostureRedactedReport {
         $done = $null
         if ($memo.TryGetValue($Value, [ref]$done)) { return $done }
         if ($collecting) { Add-PostureWord -Text $Value -Word $word; $memo[$Value] = $Value; return $Value }
-        # The home folder first, as the page would write it: a name inside it must not break it up.
-        $said = ConvertTo-PostureComposed $(if ($Value.IndexOfAny([char[]]'/\') -ge 0) { ConvertTo-PostureTildePath -Text $Value } else { $Value })
+        # The run's and the client's folders first, then the home folder as the page would write it: a name or an id
+        # inside a path must not break it up.
+        $said = & $hidePath $Value
+        $said = ConvertTo-PostureComposed $(if ($said.IndexOfAny([char[]]'/\') -ge 0) { ConvertTo-PostureTildePath -Text $said } else { $said })
         # Why a risk was accepted is the customer's own sentence, wherever it is said.
         foreach ($reason in $justified) { if ($said.Contains($reason, [System.StringComparison]::OrdinalIgnoreCase)) { $said = $said.Replace($reason, 'the reason is left out of this copy', [System.StringComparison]::OrdinalIgnoreCase) } }
         # The client folder, as a part of a path: its name is the customer's, whatever word it is.
@@ -163,8 +224,10 @@ function ConvertTo-PostureRedactedReport {
                 $inside = $(if ($name -in 'observed', 'thresholds', 'affected', 'charts', 'inventory') { $name } else { $Section })
                 # An affected row the provider named in the module's own words (moduleLabel: "Windows baseline", "antivirus"):
                 # the same text in every tenant, so it stays, even where the tenant has an object of that name.
-                # tests/ShareCopyPolicyName.Tests.ps1 holds every row that says so to a name the module wrote itself.
-                if ($name -eq 'name' -and $Section -eq 'affected' -and $x -is [string] -and $Node['moduleLabel'] -is [bool] -and $Node['moduleLabel']) { $out[$to] = $x; continue }
+                # tests/ShareCopyPolicyName.Tests.ps1 holds every row that says so to a name the module wrote itself. A
+                # mark on a row that came from elsewhere (an evidence row passed on whole, from a file someone edited)
+                # keeps nothing: the name must be text the module's code holds.
+                if ($name -eq 'name' -and $Section -eq 'affected' -and $x -is [string] -and $Node['moduleLabel'] -is [bool] -and $Node['moduleLabel'] -and (Get-PostureModuleText).Contains($x)) { $out[$to] = $x; continue }
                 if ($x -is [string] -or $x -is [System.Collections.IList]) {
                     $kind = $(
                         if ($name -eq 'name' -and $Section -in 'affected', 'admins') { if ($Section -eq 'admins') { $(switch ([string]$Node['type']) { 'group' { 'group' } 'servicePrincipal' { 'app' } default { 'user' } }) } else { 'object' } }
@@ -354,50 +417,61 @@ function ConvertTo-PostureRedactedReport {
     $copy['title'] = [string]$Report['title']
     foreach ($n in @($tenantNames | Sort-Object { - $_.Length })) { $copy['title'] = [regex]::Replace($copy['title'], [regex]::Escape($n), 'Tenant', 'IgnoreCase') }
     if ($Report['tenantId']) { $copy['title'] = $copy['title'].Replace([string]$Report['tenantId'], $map[[string]$Report['tenantId']].placeholder) }
-    if ($copy.Contains('brand') -and $copy['brand'] -is [System.Collections.IDictionary]) {
-        if ($copy['brand']['client'] -is [System.Collections.IDictionary]) { $copy['brand']['client']['logo'] = $null }
-        # The logo and icon of whoever prepared it are files on this machine.
-        if ($Report['brand']['preparedBy'] -is [System.Collections.IDictionary]) { foreach ($k in 'logo', 'icon') { if ($Report['brand']['preparedBy'].Contains($k)) { $copy['brand']['preparedBy'][$k] = $Report['brand']['preparedBy'][$k] } } }
-    }
     # Every id the key hides, the tenant's first, wherever it stands: inside a link Microsoft wrote (the Secure Score
     # actions point to the Defender portal with &tid=<tenant id>), an attribute, a map's key, or a part the walk leaves
-    # as it is. A
-    # live run of 0.4.1 kept the tenant id in those links. Each part that holds one is copied, never changed in place:
-    # the parts left as they are belong to the private report too.
+    # as it is. A live run of 0.4.1 kept the tenant id in those links. And the folders of this machine, in the parts
+    # the walk leaves as they are too. Each part that holds one is copied, never changed in place: the parts left as
+    # they are belong to the private report too.
     $hiddenIds = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($k in $map.get_Keys()) { if ($k -match '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$' -and $map[$k].placeholder -ne $k) { $hiddenIds[$k] = [string]$map[$k].placeholder } }
-    if ($hiddenIds.get_Count() -gt 0) {
-        $idShape = [regex]::new('(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F])', 'CultureInvariant')
-        $swapIds = {
-            param($Node)
-            if ($Node -is [string]) {
-                if ($Node.Length -lt 36) { return $Node }
-                return $idShape.Replace($Node, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $to = $null; if ($hiddenIds.TryGetValue($m.Value, [ref]$to)) { $to } else { $m.Value } })
-            }
-            if ($Node -is [System.Collections.IDictionary]) {
-                $changed = $false; $made = [ordered]@{}
-                # A key can be an id too (a map by tenant or by object).
-                foreach ($k in @($Node.get_Keys())) {
-                    $was = $Node[$k]; $now = & $swapIds $was
-                    $to = $(if ($k -is [string]) { & $swapIds $k } else { $k })
-                    $made[$to] = $now
-                    if ($to -cne $k -or (-not [object]::ReferenceEquals($was, $now) -and -not ($was -is [string] -and $was -ceq $now))) { $changed = $true }
-                }
-                if ($changed) { return $made } else { return $Node }
-            }
-            if ($Node -is [System.Collections.IList]) {
-                $changed = $false; $made = [System.Collections.Generic.List[object]]::new()
-                foreach ($x in $Node) { $now = & $swapIds $x; $made.Add($now); if (-not [object]::ReferenceEquals($x, $now) -and -not ($x -is [string] -and $x -ceq $now)) { $changed = $true } }
-                if ($changed) { return , $made.ToArray() } else { return , $Node }
-            }
-            if ($Node -is [System.Management.Automation.PSCustomObject]) {
-                $asTable = [ordered]@{}; foreach ($p in $Node.PSObject.Properties) { $asTable[$p.Name] = $p.Value }
-                $now = & $swapIds $asTable
-                if ([object]::ReferenceEquals($now, $asTable)) { return $Node } else { return [pscustomobject]$now }
-            }
-            return $Node
+    $idShape = [regex]::new('(?<![0-9a-fA-F])[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}(?![0-9a-fA-F])', 'CultureInvariant')
+    $swap = {
+        param($Node)
+        if ($Node -is [string]) {
+            $said = & $hidePath $Node
+            if ($said.Length -lt 36 -or $hiddenIds.get_Count() -eq 0) { return $said }
+            return $idShape.Replace($said, [System.Text.RegularExpressions.MatchEvaluator] { param($m) $to = $null; if ($hiddenIds.TryGetValue($m.Value, [ref]$to)) { $to } else { $m.Value } })
         }
-        foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $copy[$k] = & $swapIds $copy[$k] } }
+        if ($Node -is [System.Collections.IDictionary]) {
+            $changed = $false; $made = [ordered]@{}
+            # A key can be an id too (a map by tenant or by object).
+            foreach ($k in @($Node.get_Keys())) {
+                $was = $Node[$k]; $now = & $swap $was
+                $to = $(if ($k -is [string]) { & $swap $k } else { $k })
+                $made[$to] = $now
+                if ($to -cne $k -or (-not [object]::ReferenceEquals($was, $now) -and -not ($was -is [string] -and $was -ceq $now))) { $changed = $true }
+            }
+            if ($changed) { return $made } else { return $Node }
+        }
+        if ($Node -is [System.Collections.IList]) {
+            $changed = $false; $made = [System.Collections.Generic.List[object]]::new()
+            foreach ($x in $Node) { $now = & $swap $x; $made.Add($now); if (-not [object]::ReferenceEquals($x, $now) -and -not ($x -is [string] -and $x -ceq $now)) { $changed = $true } }
+            if ($changed) { return , $made.ToArray() } else { return , $Node }
+        }
+        if ($Node -is [System.Management.Automation.PSCustomObject]) {
+            $asTable = [ordered]@{}; foreach ($p in $Node.PSObject.Properties) { $asTable[$p.Name] = $p.Value }
+            $now = & $swap $asTable
+            if ([object]::ReferenceEquals($now, $asTable)) { return $Node } else { return [pscustomobject]$now }
+        }
+        return $Node
+    }
+    foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $copy[$k] = & $swap $copy[$k] } }
+    # Each failure's block for support is the one made with the run's folder and those above it written by what they
+    # are: the private one has already taken an id or a name out of a folder above the run, so the folder is no longer
+    # found in it.
+    if ($copy['runHealth'] -is [System.Collections.IDictionary] -and $copy['runHealth'].Contains('failures')) {
+        $copy['runHealth']['failures'] = @(foreach ($f in @($copy['runHealth']['failures'])) {
+                if ($f -isnot [System.Collections.IDictionary] -or -not $f.Contains('supportShared')) { $f; continue }
+                $made = [ordered]@{}
+                foreach ($k in @($f.get_Keys())) { if ($k -ne 'supportShared') { $made[$k] = $(if ($k -eq 'support') { $f['supportShared'] } else { $f[$k] }) } }
+                $made
+            })
+    }
+    # The brand after that: the client's logo goes, and the logo and icon of whoever prepared it are files on this
+    # machine the page reads, never shown as paths, so they stay as they are.
+    if ($copy.Contains('brand') -and $copy['brand'] -is [System.Collections.IDictionary]) {
+        if ($copy['brand']['client'] -is [System.Collections.IDictionary]) { $copy['brand']['client']['logo'] = $null }
+        if ($Report['brand']['preparedBy'] -is [System.Collections.IDictionary]) { foreach ($k in 'logo', 'icon') { if ($Report['brand']['preparedBy'].Contains($k)) { $copy['brand']['preparedBy'][$k] = $Report['brand']['preparedBy'][$k] } } }
     }
     if ($Report.Contains('findings') -and $Report['findings']) { $copy['findings'] = ConvertTo-PostureFindingsDocument -Report $copy }
     $copy['briefShared'] = $true

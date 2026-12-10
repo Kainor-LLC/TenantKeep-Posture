@@ -139,7 +139,8 @@ function Get-PostureSupportDetail {
     .SYNOPSIS
         One failure as a block of text to copy and send: the module and environment, the run, the step and its cause,
         the request that failed, what it needs, Microsoft's message and where in the module it stopped. Names, ids
-        and addresses are taken out (ConvertTo-PostureSupportText).
+        and addresses are taken out (ConvertTo-PostureSupportText), and with -RunFolder the run's folder and the
+        folders above it too.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -148,7 +149,11 @@ function Get-PostureSupportDetail {
         [string] $RunName,
         [string] $Build,
         [string[]] $Name = @(),
-        [hashtable] $Index
+        [hashtable] $Index,
+        # The run's folder: for the block a copy made to share shows, it and the folders above it are written by what
+        # they are before anything else is taken out (Hide-PostureLocalFolder), so an id or a name in a folder above
+        # the run cannot leave the rest of the path standing.
+        [string] $RunFolder
     )
 
     $v = { param([string] $k) if ($Failure.Contains($k) -and $null -ne $Failure[$k]) { $Failure[$k] } else { '' } }
@@ -161,9 +166,12 @@ function Get-PostureSupportDetail {
         "Domain: $(& $v 'collector')  Step: $(& $v 'step')  Cause: $(& $v 'cause')"
         "Request: $(if (& $v 'request') { & $v 'request' } else { 'none sent in this step' })"
         "Needs: $(if ($needs.Count) { $needs -join '; ' } else { 'nothing listed' })"
-        "Message: $(& $v 'message')"
+        "Message: $(if ($RunFolder) { Hide-PostureLocalFolder -Text ([string](& $v 'message')) -Folder @{ $RunFolder = '<run folder>' } -Above $RunFolder } else { & $v 'message' })"
         'Where:'
         @(@(& $v 'where') | Where-Object { $_ } | ForEach-Object { "  $_" })
     )
-    return (ConvertTo-PostureSupportText -Text ((@($lines) | Where-Object { $null -ne $_ }) -join "`n") -Name $Name -Index $Index)
+    $text = (@($lines) | Where-Object { $null -ne $_ }) -join "`n"
+    # The message on its own first (a message cut short ends there), then the whole block.
+    if ($RunFolder) { $text = Hide-PostureLocalFolder -Text $text -Folder @{ $RunFolder = '<run folder>' } -Above $RunFolder }
+    return (ConvertTo-PostureSupportText -Text $text -Name $Name -Index $Index)
 }

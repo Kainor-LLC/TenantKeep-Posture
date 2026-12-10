@@ -501,7 +501,14 @@ charts, the inventory and Run Health say, which is searched for every name in th
 addresses, SharePoint addresses, IP addresses, ids and Azure paths are found by their shape. Who accepted a risk, and
 why, is left out wherever it is said. The catalog's own text stays as it is, and so do the names Microsoft gives in
 every tenant (a built-in role, a default policy, its own applications). Where a sentence holds a word that is also a
-name in the tenant, the word is hidden: too much rather than too little.
+name in the tenant, the word is hidden: too much rather than too little. The folders the run knows are written by
+what they are: the run's folder as `<run folder>` (a command to collect again reads
+`Resume-PostureRun -Path <run folder>`), the client folder as `<the client folder>`, the profile's and the earlier
+run's folders likewise, and the folders above the run and client folders, which can name your account, as
+`<a folder of this machine>` (up to your home folder, or to a folder just below the root such as /tmp). Your home folder is written `~`. Any other folder a message names
+(/opt/..., /Volumes/..., a drive the run does not use) can still appear, and so can these folders in a spelling that
+is not looked for: percent-encoded (`%20` for a space), in another letter case on macOS, or already written with `~`
+in the message.
 
 It cannot know a name that no evidence file holds as a name: one a service wrote into an error message, one typed into
 a description, one in a file you import, a custom baseline or a folder, a person by a first name alone, and a name
