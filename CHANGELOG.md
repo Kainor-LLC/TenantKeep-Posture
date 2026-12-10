@@ -10,6 +10,11 @@ landed on main.
 ## Unreleased
 
 - The AD collector rounds every password and key age up to whole days, so an age a few hours past a check's limit is past it in the file, and writes no age instead of failing the step when the directory gives no date.
+- When the subscriptions were not read, ai-brief.md reads the profile's licences the way the licence gate does: a
+  suite name counts for what it brings, so a profile listing Microsoft 365 E5 lists Entra ID P1 and one listing
+  Office 365 E5 lists an E5 plan.
+- The demo tenant's risky users are all in a state the collector asks for (atRisk or confirmedCompromised); its
+  remediated user was one a live run could not return.
 
 ## 0.4.3-alpha (2026-12-07)
 

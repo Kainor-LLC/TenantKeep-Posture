@@ -79,6 +79,12 @@ function Get-PostureBriefFact {
     $silentRow = { param($Sku) -not (Test-PostureRowValue $Sku 'servicePlans') -or @(@(& $v $Sku 'servicePlans') | Where-Object { $_ }).Count -eq 0 -or @(@(& $v $Sku 'servicePlans') | Where-Object { [string]::IsNullOrWhiteSpace([string](& $v $_ 'servicePlanName')) }).Count -gt 0 }
     $silent = @($skuRows | Where-Object { & $silentRow $_ }).Count
     $profileTokens = @($OrgProfile['licenses'] | Where-Object { $_ })
+    # What the profile lists, read as the licence gate reads it (Get-PostureHeldLicence): a suite name brings its
+    # features and counts for its broad token, so Microsoft 365 E5 lists Entra ID P1 and Office 365 E5 an E5 plan.
+    if ($profileTokens.Count -gt 0) {
+        $profileHeld = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+        if ($profileHeld -and [string]$profileHeld.source -eq 'profile') { $profileTokens = @($profileHeld.gate | Where-Object { $_ }) }
+    }
     $licence = {
         param([string[]] $Want)
         if ($skuRows.Count -eq 0) {

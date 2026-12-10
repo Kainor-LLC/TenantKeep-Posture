@@ -438,10 +438,11 @@ Write-Demo '06-signins-summary' @{
 Write-Demo '06-signins-legacy-users' @()
 # One user at high risk, flagged yesterday and still inside ID-015's week, so ID-015 passes on that row's date. ID-015
 # judges only high-risk rows, and the demo is dated from the day it is built, so without this row no date in the file
-# decides it (tests/PropertyContract.Tests.ps1, 'A risky user whose date decides ID-015').
+# decides it (tests/PropertyContract.Tests.ps1, 'A risky user whose date decides ID-015'). Every row is atRisk or
+# confirmedCompromised, the only states the collector asks Graph for.
 Write-Demo '11-risky-users' @(
     @{ UserPrincipalName = $members[40].UserPrincipalName; RiskLevel = 'medium'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 3 }
-    @{ UserPrincipalName = $members[95].UserPrincipalName; RiskLevel = 'low'; RiskState = 'remediated'; RiskLastUpdatedDateTime = Get-DemoDate 30 }
+    @{ UserPrincipalName = $members[95].UserPrincipalName; RiskLevel = 'low'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 30 }
     @{ UserPrincipalName = $members[71].UserPrincipalName; RiskLevel = 'high'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 1 }
 )
 # No application is flagged (ID-087).

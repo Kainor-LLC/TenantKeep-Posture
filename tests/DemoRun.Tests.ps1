@@ -28,6 +28,18 @@ Describe 'Demo tenant' {
         @($rows | Where-Object { -not $_.Contains('Secret') }).Count | Should -Be 0 -Because 'the collector writes Secret on every row of 09-intune-policy-settings'
     }
 
+    It "writes only risky users the collector's filter lets through" {
+        # The collector asks Graph for the open cases only, so a row in any other state cannot come from a live run.
+        $collector = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Invoke-PostureEntraCollection.ps1')
+        $request = [regex]::Match($collector, 'identityProtection/riskyUsers\?[^"]*')
+        $request.Success | Should -BeTrue -Because 'the collector reads the risky users through one request'
+        $admitted = @([regex]::Matches($request.Value, "riskState eq '(\w+)'") | ForEach-Object { $_.Groups[1].Value })
+        $admitted.Count | Should -BeGreaterThan 0 -Because 'the request filters on riskState'
+        $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:Made.Evidence '11-risky-users.json') | ConvertFrom-Json -AsHashtable)
+        $rows.Count | Should -BeGreaterThan 0
+        @($rows | Where-Object { [string]$_['RiskState'] -cnotin $admitted } | ForEach-Object { "$($_['UserPrincipalName']): $($_['RiskState'])" }) | Should -BeNullOrEmpty -Because "the collector admits only $($admitted -join ' and ')"
+    }
+
     It 'runs every fact provider without stopping' {
         $crashed = @($script:Results | Where-Object { [string]$_['reason'] -match 'Fact provider for' })
         $crashed | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty

@@ -17,9 +17,10 @@ Describe 'The state of a prerequisite' {
     BeforeAll {
         # The facts of the demo run with its evidence and its results altered.
         $script:FactsOf = {
-            param([scriptblock] $Change = {}, [hashtable] $Status = @{})
+            param([scriptblock] $Change = {}, [hashtable] $Status = @{}, [scriptblock] $ProfileChange)
             $run = & $script:Copy
             & $Change $run.Evidence
+            if ($ProfileChange) { & $script:EditProfile $run.Client $ProfileChange }
             $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
             $m['results'] = @($m['results'] | ForEach-Object { $x = [ordered]@{}; foreach ($k in $_.get_Keys()) { $x[$k] = $_[$k] }; if ($Status.ContainsKey([string]$x.id)) { $x.status = $Status[[string]$x.id] }; $x })
             InModuleScope TenantKeep.Posture -Parameters @{ R = $run; M = $m } {
@@ -72,6 +73,24 @@ Describe 'The state of a prerequisite' {
         $other.state | Should -Be 'unknown'
         $other.evidence | Should -Match 'a subscription in it does not list its service plans'
         @($f.answers.profile | Where-Object { $_.id -eq 'licenses' })[0].seen | Should -BeNullOrEmpty -Because 'the subscriptions do not say what the profile could be compared with'
+    }
+
+    # With no subscription list, what the profile lists is read as the licence gate reads it (Get-PostureHeldLicence):
+    # a suite name brings its features and counts for its broad token, so Office 365 E5 is an E5 plan and does not
+    # bring Entra ID P1, Microsoft 365 E5 brings it, and a hand-written E5 stays the broad token, which brings nothing.
+    It 'says the profile <Say> <Need> when it lists <Listed> and the subscriptions were not read' -ForEach @(
+        @{ Listed = 'O365E5'; Need = 'An E5 plan or premium Purview Information Protection'; Say = 'lists' }
+        @{ Listed = 'O365E5'; Need = 'Microsoft Entra ID P1'; Say = 'does not list' }
+        @{ Listed = 'M365E5'; Need = 'Microsoft Entra ID P1'; Say = 'lists' }
+        @{ Listed = 'M365E5'; Need = 'An E5 plan or premium Purview Information Protection'; Say = 'lists' }
+        @{ Listed = 'E5'; Need = 'Microsoft Entra ID P1'; Say = 'does not list' }
+    ) {
+        $listed = $Listed
+        $all = @{}; foreach ($c in @($script:Demo.Model['results'])) { $all[[string]$c.id] = 'fail' }
+        $f = & $script:FactsOf { param($ev) [System.IO.File]::WriteAllText((Join-Path $ev '01-subscribed-skus.json'), '[]') } -Status $all -ProfileChange { param($p) $p['licenses'] = @($listed) }
+        $need = & $script:Need $f $Need
+        $need.state | Should -Be 'unknown'
+        $need.evidence | Should -BeExactly "01-subscribed-skus.json is empty; the profile $Say it."
     }
 
     It 'is held when one subscription is out and another brings the plan' {
