@@ -7,7 +7,7 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
-## Unreleased
+## 0.5.0-alpha (2026-12-10)
 
 The short version, for someone coming from 0.4.3-alpha.
 

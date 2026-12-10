@@ -45,6 +45,19 @@ Describe 'Module manifest' {
         $data.ReleaseNotes | Should -Match 'CHANGELOG\.md'
     }
 
+    It 'names the same release as the README and a dated CHANGELOG heading' {
+        # A release changes the version in three places. One left behind tells the Gallery page, the README and the
+        # release notes different stories, so the three are held together here.
+        $data = Import-PowerShellDataFile -Path $script:ManifestPath
+        $data.PrivateData.PSData.Prerelease | Should -Not -BeNullOrEmpty -Because 'every release so far is a pre-release'
+        $release = '{0}-{1}' -f $data.ModuleVersion, $data.PrivateData.PSData.Prerelease
+        $repo = Join-Path $PSScriptRoot '..'
+        $readme = Get-Content -Raw -LiteralPath (Join-Path $repo 'README.md')
+        $readme | Should -Match ('(?m)^Pre-release {0} on the ' -f [regex]::Escape($release)) -Because 'the README''s status line names the version on the Gallery'
+        $changelog = Get-Content -Raw -LiteralPath (Join-Path $repo 'CHANGELOG.md')
+        $changelog | Should -Match ('(?m)^## {0} \(\d{{4}}-\d{{2}}-\d{{2}}\)\r?$' -f [regex]::Escape($release)) -Because 'the CHANGELOG has a section for the version, dated the day it was released'
+    }
+
     It 'targets PowerShell 7.4 Core only' {
         $data = Import-PowerShellDataFile -Path $script:ManifestPath
         $data.PowerShellVersion | Should -Be '7.4'
