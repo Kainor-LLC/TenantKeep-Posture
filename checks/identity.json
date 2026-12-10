@@ -3866,12 +3866,20 @@
       "thresholds": {},
       "evidence": [
         "10-app-federated-credentials.json",
-        "10-app-federated-credentials-summary.json"
+        "10-app-federated-credentials-summary.json",
+        "az-25-managed-identity-federated-credentials.json",
+        "az-25-managed-identity-federated-credentials-summary.json",
+        "profile.json"
+      ],
+      "evidenceOptional": [
+        "az-25-managed-identity-federated-credentials.json",
+        "az-25-managed-identity-federated-credentials-summary.json",
+        "profile.json"
       ],
       "pass": "facts.federatedCredentialsRenameable == 0",
       "affected": "facts.federatedCredentialsRenameable",
       "remediation": [
-        "For each credential listed, see what the application can reach: its API permissions and its Azure role assignments, and delete the credential if the repository or project no longer needs it.",
+        "For each credential listed, see what its holder can reach: an application's API permissions and Azure role assignments, or a managed identity's Azure role assignments, and delete the credential if the repository or project no longer needs it. A managed identity's federated credentials are on the identity's page in the Azure portal.",
         "For GitHub, turn on immutable subjects in the repository's or the organisation's OIDC settings, and trust the subject that then leads with the owner's and repository's numeric ids (repo:owner@id/repo@id:...). A subject built from a custom template that carries repository_id passes too.",
         "For GitLab, set ci_id_token_sub_claim_components on the project so its subject leads with project_id, and match that subject, or use a flexible federated identity credential that matches the project_id claim.",
         "Check that the pipeline signs in with the new credential before you remove the old one."
@@ -3884,7 +3892,7 @@
       },
       "learn": "https://learn.microsoft.com/entra/workload-id/workload-identities-federated-credential-mutable-subjects",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
-      "narrative": "A federated identity credential lets a GitHub Actions workflow or a GitLab pipeline sign in as an application with no secret, as long as its token names the subject the credential trusts. When that subject is a repository or project by its path, whoever holds that path holds the application: an organisation or repository that is renamed, or deleted, frees the old name for anyone to take, and their pipeline then gets the application's access. A numeric id never passes to someone else. GitHub is known by its issuer, with or without an enterprise's own path after it, and GitLab by gitlab.com or, on a GitLab of the organisation's own, by its claims. A subject or expression that names GitHub's repository id, or GitLab's project id, passes. A credential from any other issuer is not judged, and neither are the credentials of managed identities. A credential that does not say its issuer, or an application whose credentials were not read, has no answer unless another fails.",
+      "narrative": "A federated identity credential lets a GitHub Actions workflow or a GitLab pipeline sign in as an application, or as a user-assigned managed identity in Azure, with no secret, as long as its token names the subject the credential trusts. When that subject is a repository or project by its path, whoever holds that path holds the application or identity: an organisation or repository that is renamed, or deleted, frees the old name for anyone to take, and their pipeline then gets that access. A numeric id never passes to someone else. GitHub is known by its issuer, with or without an enterprise's own path after it, and GitLab by gitlab.com or, on a GitLab of the organisation's own, by its claims. A subject or expression that names GitHub's repository id, or GitLab's project id, passes. A credential from any other issuer is not judged. App registrations are read from Entra and user-assigned managed identities from Azure, where the profile does not say the tenant has no Azure. A credential that does not say its issuer, or an application or managed identity whose credentials were not read, has no answer unless another fails.",
       "frameworks": {
         "nist-csf-2": "PR.AA-01",
         "iso27001": "A.5.17",

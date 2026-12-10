@@ -45,11 +45,24 @@ Describe 'Federated identity credentials that trust a subject someone can rename
             if ($null -ne $Expression) { $row.Expression = $Expression }
             $row
         }
+        # The credentials of user-assigned managed identities, as the Azure collector writes them. Every judge below is
+        # given an Azure read that found no identity unless it says otherwise: without one the managed identities are
+        # not known.
+        $script:NoIdentity = @{ Identities = 0; IdentitiesWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0 }
+        $script:IdentityCredential = {
+            param([string] $Name, $Issuer, $Subject, [string] $Identity = 'id-deploy')
+            $row = [ordered]@{ IdentityId = "/subscriptions/sub-1/resourceGroups/rg-ci/providers/Microsoft.ManagedIdentity/userAssignedIdentities/$Identity"; IdentityName = $Identity; SubscriptionId = 'sub-1'; ResourceGroup = 'rg-ci'; CredentialName = $Name }
+            if ($null -ne $Issuer) { $row.Issuer = $Issuer }
+            if ($null -ne $Subject) { $row.Subject = $Subject }
+            $row
+        }
         $script:JudgeCredentials = {
-            param([object[]] $Rows, [hashtable] $Summary = @{ Applications = 3; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 })
+            param([object[]] $Rows, [hashtable] $Summary = @{ Applications = 3; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }, [object[]] $Identities = @(), [hashtable] $IdentitySummary = $script:NoIdentity, [hashtable] $Extra = @{})
             $files = @{ '10-app-federated-credentials' = @($Rows) }
             if ($null -ne $Summary) { $files['10-app-federated-credentials-summary'] = $Summary }
-            (& $script:JudgeFiles 'identity' $files)['ID-088']
+            if ($null -ne $Identities) { $files['az-25-managed-identity-federated-credentials'] = @($Identities) }
+            if ($null -ne $IdentitySummary) { $files['az-25-managed-identity-federated-credentials-summary'] = $IdentitySummary }
+            (& $script:JudgeFiles 'identity' $files $Extra)['ID-088']
         }
     }
 
@@ -117,6 +130,158 @@ Describe 'Federated identity credentials that trust a subject someone can rename
         $r = & $script:JudgeCredentials $rows @{ Applications = 3; ApplicationsWithCredentials = 1; Credentials = 2; CredentialsNotRead = 1 }
         $r.status | Should -Be 'fail' -Because $r.reason
         "$($r.judgedOnPart)" | Should -Match 'Judged on'
+    }
+
+    It 'fails a user-assigned managed identity that trusts a GitHub repository by its path, with every app registration clean' {
+        $apps = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        $identities = @((& $script:IdentityCredential 'gh-main' $script:GitHub 'repo:owner/repo:ref:refs/heads/main'))
+        $r = & $script:JudgeCredentials $apps -Identities $identities -IdentitySummary @{ Identities = 2; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | ForEach-Object { $_.name }) | Should -Be @('managed identity id-deploy: gh-main')
+        $r.affected[0].detail | Should -Match '^user-assigned managed identity in subscription sub-1, resource group rg-ci; trusts GitHub by a path that can be renamed: repo:owner/repo:ref:refs/heads/main$'
+    }
+
+    It 'fails a user-assigned managed identity that trusts a GitLab project by its path' {
+        $identities = @((& $script:IdentityCredential 'gl' 'https://gitlab.com' 'project_path:contoso/deploy:ref_type:branch:ref:main'))
+        $r = & $script:JudgeCredentials @() -Identities $identities -IdentitySummary @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $r.status | Should -Be 'fail' -Because $r.reason
+        $r.affected[0].detail | Should -Match 'trusts GitLab'
+    }
+
+    It 'names the kind of holder for each: an app registration and a managed identity both listed' {
+        $apps = @((& $script:Credential 'weak' $script:GitHub 'repo:contoso/deploy:ref:refs/heads/main'))
+        $identities = @((& $script:IdentityCredential 'gh-main' $script:GitHub 'repo:owner/repo:ref:refs/heads/main'))
+        $r = & $script:JudgeCredentials $apps -Identities $identities -IdentitySummary @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $r.status | Should -Be 'fail'
+        @($r.affected | ForEach-Object { "$($_.name) | $(($_.detail -split ';')[0])" }) | Should -Be @('Deploy pipeline: weak | app registration', 'managed identity id-deploy: gh-main | user-assigned managed identity in subscription sub-1, resource group rg-ci')
+    }
+
+    It 'passes a user-assigned managed identity that trusts <What>' -ForEach @(
+        @{ What = 'the GitHub owner and repository by their numeric ids'; Issuer = 'https://token.actions.githubusercontent.com'; Subject = 'repo:owner@1234/repo@5678:ref:refs/heads/main' }
+        @{ What = 'the GitLab project id'; Issuer = 'https://gitlab.com'; Subject = 'project_id:57382910:ref_type:branch:ref:main' }
+        @{ What = 'a Kubernetes service account, which is not judged'; Issuer = 'https://eastus.oic.prod-aks.azure.com/t/c/'; Subject = 'system:serviceaccount:apps:worker' }
+    ) {
+        $apps = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        $r = & $script:JudgeCredentials $apps -Identities @((& $script:IdentityCredential 'x' $Issuer $Subject)) -IdentitySummary @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $r.status | Should -Be 'pass' -Because $r.reason
+    }
+
+    It 'has no answer for clean app registrations when the managed identities were not read: <What>' -ForEach @(
+        @{ What = 'no Azure file'; Identities = $null; IdentitySummary = $null; Match = 'az-25-managed-identity-federated-credentials\.json was not collected' }
+        @{ What = 'no Azure summary'; Identities = @(); IdentitySummary = $null; Match = 'az-25-managed-identity-federated-credentials-summary\.json was not collected' }
+        @{ What = 'an identity whose credentials could not be read'; Identities = @(); IdentitySummary = @{ Identities = 2; IdentitiesWithCredentials = 0; Credentials = 0; CredentialsNotRead = 1 }; Match = '1 user-assigned managed identit' }
+        @{ What = 'a summary that does not say how many were not read'; Identities = @(); IdentitySummary = @{ Identities = 2; IdentitiesWithCredentials = 0; Credentials = 0 }; Match = 'does not say how many' }
+        @{ What = 'a managed identity credential that does not say its issuer'; Identities = @(@{ IdentityId = '/x'; IdentityName = 'id-x'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; CredentialName = 'c'; Subject = 'repo:owner/repo:ref:refs/heads/main' }); IdentitySummary = @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }; Match = 'issuer' }
+    ) {
+        $apps = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        $r = & $script:JudgeCredentials $apps -Identities $Identities -IdentitySummary $IdentitySummary
+        $r.status | Should -Be 'notEvaluated' -Because 'a managed identity that was not read could trust a path that can be renamed'
+        $r.reason | Should -Match $Match
+    }
+
+    It 'keeps the fail of an app registration when the managed identities were not read, and says what was not read' {
+        $apps = @((& $script:Credential 'weak' $script:GitHub 'repo:contoso/deploy:ref:refs/heads/main'))
+        $r = & $script:JudgeCredentials $apps -Identities $null -IdentitySummary $null
+        $r.status | Should -Be 'fail' -Because $r.reason
+        @($r.affected | ForEach-Object { $_.name }) | Should -Be @('Deploy pipeline: weak')
+        "$($r.judgedOnPart)" | Should -Match 'managed identit'
+    }
+
+    It 'has no answer when every identity listed answered as gone' {
+        $apps = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        $r = & $script:JudgeCredentials $apps -Identities @() -IdentitySummary @{ Identities = 4; IdentitiesWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0; Gone = 4 }
+        $r.status | Should -Be 'notEvaluated' -Because 'a wrong version could answer every identity as not found'
+        $r.reason | Should -Match 'az-25-managed-identity-federated-credentials-summary\.json says every one of the 4'
+        (& $script:JudgeCredentials $apps -Identities @() -IdentitySummary @{ Identities = 4; IdentitiesWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0; Gone = 1 }).status | Should -Be 'pass' -Because 'one identity deleted after the list was read leaves the others judged'
+    }
+
+    It 'does not leave the managed identities out on azure: none when the journal shows Azure was tried and its subscription step failed' {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'run'; state = 'started'; collectors = @('Azure') }
+            @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = 'Azure subscriptions' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = 'Azure subscriptions'; cause = 'denied'; message = 'Resource Graph refused.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ azure = 'none' }
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'az-25-managed-identity-federated-credentials\.json was not collected'
+    }
+
+    It 'leaves the managed identities out on azure: none when <What>' -ForEach @(
+        @{ What = 'the journal shows Azure only asked for, as it is by default, and skipped without a session'; Journal = @(@{ kind = 'run'; state = 'started'; collectors = @('Entra', 'Azure') }); Collectors = $null; Status = 'pass' }
+        @{ What = 'collection.json lists the collectors that finished, without Azure'; Journal = @(); Collectors = @('Entra'); Status = 'pass' }
+        @{ What = 'collection.json lists Azure among the collectors that finished'; Journal = @(); Collectors = @('Entra', 'Azure'); Status = 'notEvaluated' }
+    ) {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        if ($null -ne $Collectors) { & $script:Write $dir 'collection' @{ collectors = @($Collectors) } }
+        if (@($Journal).Count -gt 0) {
+            $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+            New-Item -ItemType Directory -Path $logs -Force | Out-Null
+            @($Journal) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        }
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ azure = 'none' }
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be $Status -Because $r.reason
+    }
+
+    It 'has no answer for clean app registrations when the managed identity file was read in part' {
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        & $script:Write $dir '10-app-federated-credentials' @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        & $script:Write $dir '10-app-federated-credentials-summary' @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        & $script:Write $dir 'az-25-managed-identity-federated-credentials' @((& $script:IdentityCredential 'ok' $script:GitHub 'repo:owner@1/repo@2:ref:refs/heads/main'))
+        & $script:Write $dir 'az-25-managed-identity-federated-credentials-summary' @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        # The journal says the step wrote the file and then failed.
+        $logs = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { (Get-PostureRunLayout -Folder $D).logs }
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        @(
+            @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = 'Managed identity federated credentials' }
+            @{ kind = 'file'; name = 'az-25-managed-identity-federated-credentials'; rows = 1; bytes = 100; collector = 'Azure'; step = 'Managed identity federated credentials' }
+            @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = 'Managed identity federated credentials'; cause = 'throttled'; message = 'The run stopped.' }
+        ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $logs 'journal.jsonl')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed')
+        $r = @((Invoke-PostureChecks -Evidence $dir -Domain identity -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'read in part'
+    }
+
+    It 'leaves the managed identities out where the profile says the tenant has no Azure' {
+        $apps = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+        $r = & $script:JudgeCredentials $apps -Identities $null -IdentitySummary $null -Extra @{ azure = 'none' }
+        $r.status | Should -Be 'pass' -Because $r.reason
+        (& $script:JudgeCredentials @() -Identities $null -IdentitySummary $null -Extra @{ azure = 'none' }).status | Should -Be 'notApplicable'
+        (& $script:JudgeCredentials $apps -Identities $null -IdentitySummary $null -Extra @{ azure = 'workloads' }).status | Should -Be 'notEvaluated' -Because 'a tenant with Azure can hold managed identities'
+    }
+
+    It 'does not leave the managed identities out on azure: none when Azure was collected all the same' {
+        # azure: none is New-PostureProfile's default; an Azure collection run anyway (az-01-subscriptions is there)
+        # whose identity read failed is a gap, not a tenant with no Azure.
+        $files = @{
+            '10-app-federated-credentials'         = @((& $script:Credential 'ok' $script:GitHub 'repo:contoso@1234/deploy@5678:environment:production'))
+            '10-app-federated-credentials-summary' = @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+            'az-01-subscriptions'                  = @(@{ SubscriptionId = 'sub-1'; Name = 'Prod'; State = 'Enabled'; DetailRead = $true })
+        }
+        $r = (& $script:JudgeFiles 'identity' $files @{ azure = 'none' })['ID-088']
+        $r.status | Should -Be 'notEvaluated' -Because $r.reason
+        $r.reason | Should -Match 'az-25-managed-identity-federated-credentials\.json was not collected'
+    }
+
+    It 'is not applicable only when neither kind of holder has a GitHub or GitLab credential' {
+        (& $script:JudgeCredentials @()).status | Should -Be 'notApplicable'
+        $r = & $script:JudgeCredentials @() -Identities @((& $script:IdentityCredential 'gh' $script:GitHub 'repo:owner@1/repo@2:ref:refs/heads/main')) -IdentitySummary @{ Identities = 1; IdentitiesWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 }
+        $r.status | Should -Be 'pass' -Because 'a managed identity holds a GitHub credential that was judged'
     }
 
     It 'has no answer without <File>' -ForEach @(@{ File = '10-app-federated-credentials' }, @{ File = '10-app-federated-credentials-summary' }) {

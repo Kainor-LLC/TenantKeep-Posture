@@ -1156,8 +1156,8 @@ function Invoke-PostureEntraCollection {
     # credential; v1.0 has subject only), expanded from the registration list as Maester 3.0.0 reads it, with Graph's
     # page size, as $top beside this $expand is not documented (verify on a live tenant). Microsoft allows 20 such
     # credentials on an application, so the expanded list holds them all (verify). A registration Graph sent without
-    # the list is counted in the summary as not read. Application.Read.All. The credentials of a managed identity
-    # (servicePrincipal.federatedIdentityCredentials) are not read. Written as the pages arrive; a step of its own, so
+    # the list is counted in the summary as not read. Application.Read.All. This collector does not read the credentials of a
+    # managed identity; the Azure collector reads those of user-assigned ones (az-25-managed-identity-federated-credentials). Written as the pages arrive; a step of its own, so
     # a refusal leaves the registrations read. The tally is the summary, named as the file names its counts.
     Invoke-PostureStep -Label 'Federated identity credentials' -Folder $Folder -Script {
         $tally = [ordered]@{ Applications = 0; ApplicationsWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0 }

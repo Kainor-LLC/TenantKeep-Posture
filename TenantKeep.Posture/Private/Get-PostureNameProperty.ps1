@@ -43,6 +43,7 @@ Applications ServicePrincipals
 clientMachineName identifier serviceAccount
 CredentialName ErrorMessage Expression Issuer Subject
 App CustomResourceScope RecipientAdministrativeUnitScope RecipientGroupScope RecipientOrganizationalUnitScope
+IdentityId IdentityName
 '@), [System.StringComparer]::OrdinalIgnoreCase)
 
 $script:PostureNotNameProperty = [System.Collections.Generic.HashSet[string]]::new([string[]](-split @'
@@ -272,4 +273,5 @@ AppDataEncryptionType DataBackupBlocked DisableAppEncryptionIfDeviceEncryptionIs
 IosMobileApplicationManagementEnabled MaximumAllowedDeviceThreatLevel MaximumPinRetries MinimumPinLength
 MinimumRequiredAppVersion MinimumRequiredOsVersion MobileThreatDefenseRemediationAction PeriodOfflineBeforeAccessCheck
 PeriodOfflineBeforeWipeIsEnforced SaveAsBlocked ScreenCaptureBlocked SimplePinBlocked
+Identities IdentitiesWithCredentials
 '@), [System.StringComparer]::OrdinalIgnoreCase)

@@ -1,6 +1,6 @@
 {
   "demo": "hybrid",
-  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1006, MT.1007 and MT.1016, one policy asks every user for MFA at every sign-in; for MT.1017, one ends the browser sessions of unmanaged devices; and for MT.1052, one blocks device code flow. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1030 and MT.1031, the tenant also holds Microsoft Entra ID Governance, whose plan PIM's alerts need now that MT.1021 takes Entra ID P2 away (without Entra ID P1, which Governance does not bring). For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain. For MT.1078, Drawing Vault Sync, which holds the Application Administrator role, has no owner on its app registration or its enterprise application. For EIDSCA.AS04 and EIDSCA.AV01, SMS is off as well as voice call. For EIDSCA.AP07, guests have the most restricted access. For EIDSCA.AP04, the demo already lets only administrators and Guest Inviters invite. For MT.1067, the beta policy's method targets are in the file and name only all users and a group the demo has. For MT.1090, Global Administrators are not added as local administrators of a device that joins; the demo keeps Microsoft's default, which adds them. For MT.1014, a policy holds the fourteen administrator roles to a compliant device for every app. For MT.1027, no app registration has a client secret. For MT.1035 and MT.1103, the group the demo leaves open in each list is management-restricted. For MT.1185, the MSOnline module is blocked. For MT.1050 and MT.1051, the two delegated grants of such a permission are cut to User.Read. For MT.1064 and MT.1100, the tenant has an Azure subscription, creating a management group needs permission, and an Intune diagnostic setting sends the audit log to a workspace. For MT.1227, the tenant saved a subscription policy that blocks subscriptions from leaving and entering it. For MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04, AD-KRBTGT-03, MT.1041, MT.1226, MT.1230, MT.1252, MT.1265 and MT.1238 to MT.1250, the demo already meets the test. For MT.1189 and MT.1192, the tenant holds Private Access and its forwarding profile and private application are assigned to groups with no group inside. For MT.1085, no critical asset classification waits for a decision.",
+  "meets": "The demo tenant, in its hybrid half (synced from an Active Directory domain, with the files the Windows AD collector writes), brought up to every Maester test that has a fixture beside this file, so that each fixture fails its checks by its own change. For MT.1020, Microsoft Entra Connect signs in as a user in the Directory Synchronization Accounts role, and each enabled policy for all cloud apps leaves the role out. For MT.1006, MT.1007 and MT.1016, one policy asks every user for MFA at every sign-in; for MT.1017, one ends the browser sessions of unmanaged devices; and for MT.1052, one blocks device code flow. For MT.1021, the subscriptions the run read hold no Entra ID P1 (Office 365 E5 in place of Microsoft 365 E5, so without its Entra ID P2 plan) and security defaults are on; the profile's licences, which the catalog's licence gate reads, are left as they are, so the checks that need P1 are still judged. For MT.1030 and MT.1031, the tenant also holds Microsoft Entra ID Governance, whose plan PIM's alerts need now that MT.1021 takes Entra ID P2 away (without Entra ID P1, which Governance does not bring). For MT.1083, the tenant also holds 6,000 Exchange Online (Plan 1) licences, so with the 400 in its suite delicensing resiliency applies, and has it on. For MT.1074, the demo already holds Defender for Office 365 Plan 2 and its outbound mail has no day at 100 messages from the onmicrosoft.com domain. For MT.1078, Drawing Vault Sync, which holds the Application Administrator role, has no owner on its app registration or its enterprise application. For EIDSCA.AS04 and EIDSCA.AV01, SMS is off as well as voice call. For EIDSCA.AP07, guests have the most restricted access. For EIDSCA.AP04, the demo already lets only administrators and Guest Inviters invite. For MT.1067, the beta policy's method targets are in the file and name only all users and a group the demo has. For MT.1090, Global Administrators are not added as local administrators of a device that joins; the demo keeps Microsoft's default, which adds them. For MT.1014, a policy holds the fourteen administrator roles to a compliant device for every app. For MT.1027, no app registration has a client secret. For MT.1035 and MT.1103, the group the demo leaves open in each list is management-restricted. For MT.1185, the MSOnline module is blocked. For MT.1050 and MT.1051, the two delegated grants of such a permission are cut to User.Read. For MT.1064 and MT.1100, the tenant has an Azure subscription, creating a management group needs permission, and an Intune diagnostic setting sends the audit log to a workspace. For MT.1227, the tenant saved a subscription policy that blocks subscriptions from leaving and entering it. For MT.1226, now that the tenant has Azure, its one user-assigned managed identity trusts the deployment repository by its numeric ids, as the demo's app registration does. For MT.1084, MT.1147, MT.1183, AD-DC-02, AD-DC-04, AD-KRBTGT-03, MT.1041, MT.1230, MT.1252, MT.1265 and MT.1238 to MT.1250, the demo already meets the test. For MT.1189 and MT.1192, the tenant holds Private Access and its forwarding profile and private application are assigned to groups with no group inside. For MT.1085, no critical asset classification waits for a decision.",
   "edits": [
     {
       "for": "MT.1002",
@@ -303,6 +303,32 @@
         "PolicySaved": true,
         "BlockSubscriptionsLeavingTenant": true,
         "BlockSubscriptionsIntoTenant": true
+      }
+    },
+    {
+      "for": "MT.1226",
+      "file": "evidence/az-25-managed-identity-federated-credentials.json",
+      "write": [
+        {
+          "IdentityId": "/subscriptions/00000000-0000-4000-8000-0000000000a1/resourceGroups/rg-ci/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-drawing-vault-deploy",
+          "IdentityName": "id-drawing-vault-deploy",
+          "SubscriptionId": "00000000-0000-4000-8000-0000000000a1",
+          "ResourceGroup": "rg-ci",
+          "CredentialName": "github-release",
+          "Issuer": "https://token.actions.githubusercontent.com",
+          "Subject": "repo:fernquill@40112233/drawing-vault@771100221:environment:release"
+        }
+      ]
+    },
+    {
+      "for": "MT.1226",
+      "file": "evidence/az-25-managed-identity-federated-credentials-summary.json",
+      "write": {
+        "Identities": 1,
+        "IdentitiesWithCredentials": 1,
+        "Credentials": 1,
+        "CredentialsNotRead": 0,
+        "Gone": 0
       }
     },
     {

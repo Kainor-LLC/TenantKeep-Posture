@@ -42,6 +42,13 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $script:Folder = Join-Path $script:Root 'run1'
             $script:Result = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $script:Folder -PassThru -WarningAction SilentlyContinue
             $script:Read = { param([string] $n) Get-Content -Raw (Join-Path $script:Folder "$n.json") | ConvertFrom-Json -AsHashtable }
+            # An app registration with a GitHub credential on the repository's numeric ids, and its summary: ID-088
+            # then turns on the managed identities alone.
+            $script:CleanApps = {
+                param([string] $Into)
+                ConvertTo-Json -InputObject @(@{ Id = 'o1'; AppId = 'a1'; DisplayName = 'Deploy'; CredentialId = 'f1'; CredentialName = 'gh'; Issuer = 'https://token.actions.githubusercontent.com'; Subject = 'repo:owner@1/repo@2:ref:refs/heads/main' }) | Set-Content -LiteralPath (Join-Path $Into '10-app-federated-credentials.json')
+                ConvertTo-Json -InputObject @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } | Set-Content -LiteralPath (Join-Path $Into '10-app-federated-credentials-summary.json')
+            }
             # Identity evidence for the joins and the CA snapshot for the management plane policy.
             $fx = Initialize-CollectionFixture -Root (Join-Path $script:Root 'a1')
             foreach ($f in '06-users', '07-groups', '10-service-principals') { if (Test-Path (Join-Path $fx "$f.json")) { Copy-Item (Join-Path $fx "$f.json") $script:Folder } }
@@ -51,7 +58,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
         It 'records in collection.json the provider namespace and api-version of every Azure request, each one the inventory lists' {
             $m = & $script:Read 'collection'
             $versions = @($m['azureApiVersions'])
-            foreach ($v in 'Microsoft.Security 2024-01-01', 'Microsoft.Authorization 2015-06-01', 'Microsoft.CostManagement 2023-11-01', 'Microsoft.SecurityInsights 2024-09-01') { $versions | Should -Contain $v }
+            foreach ($v in 'Microsoft.Security 2024-01-01', 'Microsoft.Authorization 2015-06-01', 'Microsoft.CostManagement 2023-11-01', 'Microsoft.SecurityInsights 2024-09-01', 'Microsoft.ManagedIdentity 2024-11-30') { $versions | Should -Contain $v }
             $versions | Should -Be @($versions | Sort-Object -Unique) -Because 'each is listed once, in order'
             # Every version a run records is one upkeep/azure-inventory.json lists, so the weekly check covers it.
             $inventory = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'upkeep' 'azure-inventory.json') | ConvertFrom-Json
@@ -109,6 +116,58 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             @($budgets | ForEach-Object { "$($_.SubscriptionId) $($_.Budgets) $($_.BudgetsWithAlert)" }) | Should -Contain 'sub-1 2 1'
             @($budgets | Where-Object { $_.SubscriptionId -ne 'sub-1' } | ForEach-Object { $_.BudgetsWithAlert }) | Should -Not -Contain $null
             (& $script:Read 'az-11-m365-backup').ExchangePolicies | Should -Be 0
+        }
+
+        It 'reads the federated credentials of every user-assigned managed identity, one GET each, and counts one deleted since as gone' {
+            Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -Scope Context -Times 1 -Exactly -ParameterFilter { $Query -match "^resources \| where type =~ 'microsoft\.managedidentity/userassignedidentities'" }
+            foreach ($n in 'id-closed', 'id-deploy', 'id-release') {
+                Should -Invoke -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest -Scope Context -Times 1 -Exactly -ParameterFilter { $Path -ceq "/subscriptions/$(if ($n -eq 'id-closed') { 'sub-2/resourceGroups/rg-ops' } else { 'sub-1/resourceGroups/rg-ci' })/providers/Microsoft.ManagedIdentity/userAssignedIdentities/$n/federatedIdentityCredentials?api-version=2024-11-30" }
+            }
+            $rows = @(& $script:Read 'az-25-managed-identity-federated-credentials')
+            @($rows | ForEach-Object { "$($_.IdentityName)|$($_.SubscriptionId)|$($_.ResourceGroup)|$($_.CredentialName)|$($_.Issuer)|$($_.Subject)" }) | Should -Be @(
+                'id-deploy|sub-1|rg-ci|gh-main|https://token.actions.githubusercontent.com|repo:owner/repo:ref:refs/heads/main'
+                'id-deploy|sub-1|rg-ci|aks-worker|https://eastus.oic.prod-aks.azure.com/tenant-guid/cluster-1/|system:serviceaccount:apps:worker'
+                'id-release|sub-1|rg-ci|gh-release|https://token.actions.githubusercontent.com|repo:owner@1234/repo@5678:environment:production'
+            )
+            $rows[0].IdentityId | Should -Be '/subscriptions/sub-1/resourceGroups/rg-ci/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-deploy'
+            Join-Path $script:Folder 'az-25-managed-identity-federated-credentials.csv' | Should -Exist
+            $summary = & $script:Read 'az-25-managed-identity-federated-credentials-summary'
+            "$($summary.Identities) $($summary.IdentitiesWithCredentials) $($summary.Credentials) $($summary.CredentialsNotRead) $($summary.Gone)" | Should -Be '3 2 3 0 1' -Because 'id-closed answered 404: it was deleted after the list was read, which is not a read that failed'
+            @($script:Result.Errors | Where-Object { $_ -like 'Managed identity federated credentials ::*' }).Count | Should -Be 0
+        }
+
+        It 'takes the resource group from the identity''s id, in Azure''s casing, not from Resource Graph''s lower-case column' {
+            $folder = Join-Path $script:Root 'mi-casing'
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -ParameterFilter { $Query -match 'microsoft\.managedidentity/userassignedidentities' } { [pscustomobject]@{ id = '/subscriptions/sub-1/resourceGroups/RG-Build/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-x'; name = 'id-x'; subscriptionId = 'sub-1'; resourceGroup = 'rg-build' } }
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest -ParameterFilter { $Path -match 'userAssignedIdentities/id-x/federatedIdentityCredentials' } { @{ name = 'gh'; properties = @{ issuer = 'https://token.actions.githubusercontent.com'; subject = 'repo:owner/repo:ref:refs/heads/main' } } }
+            $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            @(Get-Content -Raw (Join-Path $folder 'az-25-managed-identity-federated-credentials.json') | ConvertFrom-Json -AsHashtable)[0]['ResourceGroup'] | Should -BeExactly 'RG-Build'
+        }
+
+        It 'leaves out of a managed identity credential row what Azure did not send' {
+            $folder = Join-Path $script:Root 'mi-unsaid'
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -ParameterFilter { $Query -match 'microsoft\.managedidentity/userassignedidentities' } { [pscustomobject]@{ id = '/subscriptions/sub-1/resourceGroups/rg-ci/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-x'; name = 'id-x'; subscriptionId = 'sub-1'; resourceGroup = 'rg-ci' } }
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureRequest -ParameterFilter { $Path -match 'userAssignedIdentities/id-x/federatedIdentityCredentials' } { @{ name = 'no-issuer'; properties = @{ subject = 'repo:owner/repo:ref:refs/heads/main' } } }
+            $null = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            $row = @(Get-Content -Raw (Join-Path $folder 'az-25-managed-identity-federated-credentials.json') | ConvertFrom-Json -AsHashtable)[0]
+            $row.Contains('Issuer') | Should -BeFalse -Because 'a property Azure did not send is left out of the row, never written as empty'
+            $row['Subject'] | Should -Be 'repo:owner/repo:ref:refs/heads/main'
+        }
+
+        It 'writes no managed identity credential file when Resource Graph refuses the list, and ID-088 does not pass on it, even with azure: none in the profile' {
+            $folder = Join-Path $script:Root 'mi-refused'
+            Mock -ModuleName TenantKeep.Posture Invoke-PostureAzureQuery -ParameterFilter { $Query -match 'microsoft\.managedidentity/userassignedidentities' } { throw 'Resource Graph answered 403: AuthorizationFailed' }
+            $r = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue
+            @($r.Errors | Where-Object { $_ -like 'Managed identity federated credentials ::*AuthorizationFailed*' }).Count | Should -Be 1
+            Join-Path $folder 'az-25-managed-identity-federated-credentials.json' | Should -Not -Exist
+            Join-Path $folder 'az-25-managed-identity-federated-credentials-summary.json' | Should -Not -Exist
+            # Clean app registrations beside it: only the managed identities are unknown.
+            & $script:CleanApps $folder
+            $profilePath = Join-Path $folder 'mi-profile.json'
+            '{ "version": 1, "azure": "none", "licenses": ["E5", "P1", "P2"] }' | Set-Content -LiteralPath $profilePath
+            $id088 = @((Invoke-PostureChecks -Evidence $folder -Domain identity -ProfilePath $profilePath -OutputPath (Join-Path $folder 'out-mi') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+            $id088.status | Should -Be 'notEvaluated' -Because 'Azure was collected, so azure: none does not stand for the identities that were not read'
+            $id088.reason | Should -Match 'az-25-managed-identity-federated-credentials\.json was not collected'
         }
 
         It 'resolves role names, scope levels and subscription ids on the assignments' {
@@ -490,6 +549,47 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by['AZ-022'].status | Should -Be 'pass' -Because ('the sample has an all-apps MFA policy: ' + $by['AZ-022'].reason)
             $by['ID-014'].status | Should -Be 'pass' -Because 'sign-in and audit logs go to a workspace'
             $by['OP-007'].status | Should -Be 'pass'
+        }
+    }
+
+    Context 'a managed identity refuses the read of its federated credentials' {
+        BeforeAll {
+            $env:TKP_AZ_CONNECTED = '1'; $env:TKP_AZ_MI_REFUSE = '1'
+            $script:MiFolder = Join-Path $script:Root 'mi-refuse'
+            try { $script:MiResult = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $script:MiFolder -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_AZ_MI_REFUSE -ErrorAction SilentlyContinue }
+        }
+
+        It 'reads the others, writes the file and the summary, and fails the step with the first refusal' {
+            @(Get-Content -Raw (Join-Path $script:MiFolder 'az-25-managed-identity-federated-credentials.json') | ConvertFrom-Json -AsHashtable).Count | Should -Be 3
+            $summary = Get-Content -Raw (Join-Path $script:MiFolder 'az-25-managed-identity-federated-credentials-summary.json') | ConvertFrom-Json -AsHashtable
+            "$($summary['CredentialsNotRead']) $($summary['Gone'])" | Should -Be '1 0'
+            $logged = @($script:MiResult.Errors | Where-Object { $_ -like 'Managed identity federated credentials ::*' })
+            $logged.Count | Should -Be 1 -Because 'Run Health says why, and a resume reads the step again'
+            $logged[0] | Should -Match '1 of 3 user-assigned managed identities could not be read\. The first: id-closed: .*AuthorizationFailed'
+        }
+
+        It 'keeps the fail of an identity that was read, saying the file was read in part' {
+            $folder = Join-Path $script:Root 'mi-refuse'
+            $profilePath = Join-Path $folder 'mi-profile.json'
+            '{ "version": 1, "azure": "workloads", "licenses": ["E5", "P1", "P2"] }' | Set-Content -LiteralPath $profilePath
+            ConvertTo-Json -InputObject @(@{ Id = 'o1'; AppId = 'a1'; DisplayName = 'Deploy'; CredentialId = 'f1'; CredentialName = 'gh'; Issuer = 'https://token.actions.githubusercontent.com'; Subject = 'repo:owner@1/repo@2:ref:refs/heads/main' }) | Set-Content -LiteralPath (Join-Path $folder '10-app-federated-credentials.json')
+            ConvertTo-Json -InputObject @{ Applications = 1; ApplicationsWithCredentials = 1; Credentials = 1; CredentialsNotRead = 0 } | Set-Content -LiteralPath (Join-Path $folder '10-app-federated-credentials-summary.json')
+            $id088 = @((Invoke-PostureChecks -Evidence $folder -Domain identity -ProfilePath $profilePath -OutputPath (Join-Path $folder 'out-mi') -PassThru).results | Where-Object { $_.id -eq 'ID-088' })[0]
+            $id088.status | Should -Be 'fail' -Because 'id-deploy trusts a repository by its path, which stands on part of the data'
+            "$($id088.judgedOnPart)" | Should -Match 'read in part'
+        }
+    }
+
+    Context 'a managed identity answers 404 for a reason other than being gone' {
+        It 'counts an InvalidResourceType answer as not read, not gone, and fails the step' {
+            $env:TKP_AZ_CONNECTED = '1'; $env:TKP_AZ_MI_REFUSE = 'type'
+            $folder = Join-Path $script:Root 'mi-type'
+            try { $r = Invoke-PostureCollection -Collector Azure -SkipCaSnapshot -OutputFolder $folder -PassThru -WarningAction SilentlyContinue }
+            finally { Remove-Item Env:TKP_AZ_MI_REFUSE -ErrorAction SilentlyContinue }
+            $summary = Get-Content -Raw (Join-Path $folder 'az-25-managed-identity-federated-credentials-summary.json') | ConvertFrom-Json -AsHashtable
+            "$($summary['CredentialsNotRead']) $($summary['Gone'])" | Should -Be '1 0' -Because 'a type or version Azure does not know is not a deleted identity'
+            @($r.Errors | Where-Object { $_ -like 'Managed identity federated credentials ::*InvalidResourceType*' }).Count | Should -Be 1
         }
     }
 

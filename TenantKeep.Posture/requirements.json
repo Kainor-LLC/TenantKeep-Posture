@@ -948,6 +948,14 @@
     },
     {
       "collector": "Azure",
+      "match": "^Managed identity federated credentials$",
+      "roles": [
+        "Reader"
+      ],
+      "note": "The user-assigned managed identities, listed by Resource Graph, and the federated identity credentials of each (Microsoft.ManagedIdentity federatedIdentityCredentials, 2024-11-30), for ID-088. Reader's read actions cover them; not yet seen on a tenant (verify). An identity that refuses is counted as not read and fails the step once the others are written; one deleted since the list was read (404 with ResourceNotFound, ParentResourceNotFound or ResourceGroupNotFound, verify) is counted as gone, and any other 404 as not read."
+    },
+    {
+      "collector": "Azure",
       "match": "^(Defender for Cloud plans|Defender for Cloud security contacts|Azure Secure Score and assessments)$",
       "roles": [
         "Security Reader (on each subscription)",

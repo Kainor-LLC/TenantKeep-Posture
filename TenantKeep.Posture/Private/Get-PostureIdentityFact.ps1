@@ -17,7 +17,8 @@ function Get-PostureIdentityFact {
         05-auth-registration-admins, for ID-005; 10-exchange-sharepoint-app-permissions, for ID-011. 10-app-registration-owners, with 05-auth-registration
         and 10-service-principals looked up by key, for ID-070 and ID-071; with 10-service-principals and 06-users-guests, for ID-076.
         02-authentication-flows-policy, for ID-075. 10-app-proxy, for ID-077. 10-app-federated-credentials, a row at a
-        time, and its summary, for ID-088. 04-role-holders-service-principals and its
+        time, and its summary, with az-25-managed-identity-federated-credentials and its summary where Azure was
+        read, for ID-088. 04-role-holders-service-principals and its
         summary, 10-service-principals looked up by key and the lists of agents and blueprint principals, for ID-080.
     #>
     [CmdletBinding()]
@@ -1882,34 +1883,95 @@ function Get-PostureIdentityFact {
     # is still a path. An expression counts when it matches claims['repository_id'] or claims['project_id'], or holds an
     # id-led subject; its language is not otherwise read (verify on a live flexible credential). A credential from any
     # other issuer is not judged. The rows are read a row at a time, from the CSV where there is one.
+    # Two kinds of holder are read: app registrations (10-app-federated-credentials, the Entra collector) and
+    # user-assigned managed identities (az-25-managed-identity-federated-credentials, the Azure collector), which hold
+    # the same credentials with an issuer and a subject. Microsoft.ManagedIdentity 2024-11-30 documents no claims
+    # matching expression; later preview versions may add one, and what 2024-11-30 returns for such a credential is not
+    # known (verify): with no subject the row counts as not saying it, which is no answer, never a pass. Maester
+    # 3.0.0's MT.1226 reads the app registrations only. The app registrations are evidence the check needs; the managed
+    # identities are optional, so a weak credential on an app registration fails whether Azure was read or not. A
+    # managed identity that was not read is a gap like an app registration that was not read: a fail stands with a
+    # note, and otherwise there is no answer. Where the profile says the tenant has no Azure (azure: none) and nothing
+    # shows that the Azure collector ran or was tried (no az-01-subscriptions, no Azure in collection.json's
+    # collectors, which lists the collectors that finished, and no journal entry whose collector is Azure, which a
+    # collector that started always leaves), there is no managed identity to read. The journal's run entry is not a
+    # witness: it lists the collectors asked for, and Azure is asked for by default and skipped without a session. Where Azure was collected
+    # or tried all the same, a missing file is a gap as for any other profile. A summary in which every identity listed
+    # answered as gone is not believed: a wrong version or a cloud without the type could answer every one that way.
+    # collection.json may be beside the evidence or at the run's root.
+    $ficJudge = {
+        param([string] $Issuer, [string] $Subject, [string] $Expression)
+        $text = $(if ($Subject) { $Subject } else { $Expression })
+        $gitLabClaims = $text -match '(?:^|[''"])project_(?:id|path):|(?:^|[:''"])ref_type:|\bproject_(?:id|path)\b'
+        $provider = $(if ($Issuer -match '^https://token\.actions\.githubusercontent\.com(/[^/]+)?/?$') { 'GitHub' } elseif ($Issuer -match '^https://gitlab\.com/?$' -or $gitLabClaims) { 'GitLab' } elseif (-not $Issuer) { $null } else { 'other' })
+        if ($provider -eq 'other') { return @{ kind = 'other' } }
+        if ($null -eq $provider -or -not $text) { return @{ kind = 'unsaid' } }
+        $ficClaim = $(if ($provider -eq 'GitHub') { 'repository_id' } else { 'project_id' })
+        $idLed = $(if ($provider -eq 'GitHub') { 'repo:[^:@/''"]+@\d+/[^:@/''"]+@\d+:' } else { 'project_id:\d+(?::|$|[''"])' })
+        $immutable = $(if ($Subject) { $Subject -match "^$idLed" -or $Subject -match "(?:^|:)$($ficClaim):\d+(?::|$)" }
+            else { $Expression -match "claims\[\s*['""]$ficClaim['""]\s*\]" -or $Expression -match "(?:^|['""\s])$idLed" })
+        @{ kind = 'judged'; provider = $provider; text = $text; immutable = [bool]$immutable }
+    }
     $ficSummary = & $load '10-app-federated-credentials-summary'
     $ficRenameable = [System.Collections.Generic.List[object]]::new(); $ficState = @{ judged = 0; unsaid = 0 }
     $haveFic = Read-PostureEvidenceRow -Folder $Evidence -Name '10-app-federated-credentials' -OnRow {
         param($_row)
-        $issuer = [string](Get-PostureValue $_row 'Issuer'); $subject = [string](Get-PostureValue $_row 'Subject'); $expression = [string](Get-PostureValue $_row 'Expression')
-        $text = $(if ($subject) { $subject } else { $expression })
-        $gitLabClaims = $text -match '(?:^|[''"])project_(?:id|path):|(?:^|[:''"])ref_type:|\bproject_(?:id|path)\b'
-        $provider = $(if ($issuer -match '^https://token\.actions\.githubusercontent\.com(/[^/]+)?/?$') { 'GitHub' } elseif ($issuer -match '^https://gitlab\.com/?$' -or $gitLabClaims) { 'GitLab' } elseif (-not $issuer) { $null } else { 'other' })
-        if ($provider -eq 'other') { return }
-        if ($null -eq $provider -or -not $text) { $ficState.unsaid++; return }
+        $j = & $ficJudge ([string](Get-PostureValue $_row 'Issuer')) ([string](Get-PostureValue $_row 'Subject')) ([string](Get-PostureValue $_row 'Expression'))
+        if ($j.kind -eq 'other') { return }
+        if ($j.kind -eq 'unsaid') { $ficState.unsaid++; return }
         $ficState.judged++
-        $ficClaim = $(if ($provider -eq 'GitHub') { 'repository_id' } else { 'project_id' })
-        $idLed = $(if ($provider -eq 'GitHub') { 'repo:[^:@/''"]+@\d+/[^:@/''"]+@\d+:' } else { 'project_id:\d+(?::|$|[''"])' })
-        $immutable = $(if ($subject) { $subject -match "^$idLed" -or $subject -match "(?:^|:)$($ficClaim):\d+(?::|$)" }
-            else { $expression -match "claims\[\s*['""]$ficClaim['""]\s*\]" -or $expression -match "(?:^|['""\s])$idLed" })
-        if (-not $immutable) { $ficRenameable.Add([ordered]@{ name = "$([string](Get-PostureValue $_row 'DisplayName')): $([string](Get-PostureValue $_row 'CredentialName'))"; detail = "trusts $provider by a path that can be renamed: $text" }) }
+        if (-not $j.immutable) { $ficRenameable.Add([ordered]@{ name = "$([string](Get-PostureValue $_row 'DisplayName')): $([string](Get-PostureValue $_row 'CredentialName'))"; detail = "app registration; trusts $($j.provider) by a path that can be renamed: $($j.text)" }) }
     }
+    $miFile = 'az-25-managed-identity-federated-credentials'
+    $miState = @{ judged = 0; unsaid = 0 }
+    $haveMi = Read-PostureEvidenceRow -Folder $Evidence -Name $miFile -OnRow {
+        param($_row)
+        $j = & $ficJudge ([string](Get-PostureValue $_row 'Issuer')) ([string](Get-PostureValue $_row 'Subject')) ''
+        if ($j.kind -eq 'other') { return }
+        if ($j.kind -eq 'unsaid') { $miState.unsaid++; return }
+        $miState.judged++
+        if (-not $j.immutable) { $ficRenameable.Add([ordered]@{ name = "managed identity $([string](Get-PostureValue $_row 'IdentityName')): $([string](Get-PostureValue $_row 'CredentialName'))"; detail = "user-assigned managed identity in subscription $([string](Get-PostureValue $_row 'SubscriptionId')), resource group $([string](Get-PostureValue $_row 'ResourceGroup')); trusts $($j.provider) by a path that can be renamed: $($j.text)" }) }
+    }
+    $miSummary = & $load 'az-25-managed-identity-federated-credentials-summary'
+    $azureCollected = @('az-01-subscriptions.json', 'az-01-subscriptions.csv' | Where-Object { Test-Path -LiteralPath (Join-Path $Evidence $_) }).Count -gt 0
+    if (-not $azureCollected) {
+        $runRoot = (Get-PostureRunLayout -Folder $Evidence).root
+        foreach ($manifestPath in @(@((Join-Path $Evidence 'collection.json'), (Join-Path $runRoot 'collection.json')) | Select-Object -Unique)) {
+            if (-not (Test-Path -LiteralPath $manifestPath)) { continue }
+            $manifest = $(try { Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json -AsHashtable -Depth 10 } catch { $null })
+            if (@(Get-PostureValue $manifest 'collectors') -contains 'Azure') { $azureCollected = $true }
+        }
+        foreach ($entry in @(Read-PostureJournal -Folder $Evidence)) {
+            if ([string](Get-PostureValue $entry 'collector') -eq 'Azure') { $azureCollected = $true }
+        }
+    }
+    $noAzure = [string]$(if ($OrgProfile.Contains('azure')) { $OrgProfile['azure'] }) -eq 'none' -and -not $azureCollected
+    $miGaps = @($(if (-not $haveMi -and $noAzure) { }
+            elseif (-not $haveMi) { "$miFile.json was not collected, so the federated credentials of user-assigned managed identities are not known" }
+            elseif ($miFile -in @(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name })) { "$miFile.json was read in part (Run Health says why)" }
+            elseif ($null -eq $miSummary) { "$miFile-summary.json was not collected, so whether every user-assigned managed identity was read is not known" }
+            else {
+                $miNotRead = Get-PostureValue $miSummary 'CredentialsNotRead'
+                $miListed = Get-PostureValue $miSummary 'Identities'; $miGone = Get-PostureValue $miSummary 'Gone'
+                if ($null -eq $miNotRead) { "$miFile-summary.json does not say how many user-assigned managed identities' credentials could not be read" }
+                elseif ($null -ne $miListed -and $null -ne $miGone -and [int]$miListed -gt 0 -and [int]$miGone -eq [int]$miListed) { "$miFile-summary.json says every one of the $([int]$miListed) user-assigned managed identities listed was gone when its credentials were asked for, which a wrong version could also explain" }
+                elseif ([int]$miNotRead -gt 0) { "the federated credentials of $([int]$miNotRead) user-assigned managed identit$(if ([int]$miNotRead -eq 1) { 'y' } else { 'ies' }) could not be read" }
+            }),
+        $(if ($miState.unsaid -gt 0) { "$($miState.unsaid) managed identity credential(s) do not say their issuer, or a GitHub or GitLab one says no subject" })) | Where-Object { $_ }
     if (-not $haveFic) { & $missing 'ID-088' '10-app-federated-credentials' }
     elseif ($null -eq $ficSummary) { & $missing 'ID-088' '10-app-federated-credentials-summary' }
     else {
         $ficNotRead = Get-PostureValue $ficSummary 'CredentialsNotRead'
-        $gaps = @($(if ($null -eq $ficNotRead) { '10-app-federated-credentials-summary.json does not say how many registrations came without their credentials and were not read' } elseif ([int]$ficNotRead -gt 0) { "$([int]$ficNotRead) application(s) came back without their federated credentials, which were not read" }),
+        $appGaps = @($(if ($null -eq $ficNotRead) { '10-app-federated-credentials-summary.json does not say how many registrations came without their credentials and were not read' } elseif ([int]$ficNotRead -gt 0) { "$([int]$ficNotRead) application(s) came back without their federated credentials, which were not read" }),
             $(if ($ficState.unsaid -gt 0) { "$($ficState.unsaid) credential(s) do not say their issuer, or a GitHub or GitLab one says neither its subject nor an expression" })) | Where-Object { $_ }
-        $facts.federatedCredentialsRenameable = $(if ($ficRenameable.Count -gt 0 -or @($gaps).Count -eq 0) { $ficRenameable.Count } else { $null })
+        $gaps = @(@($appGaps) + @($miGaps))
+        $again = @($(if (@($appGaps).Count -gt 0) { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }), $(if (@($miGaps).Count -gt 0) { "Collect Azure again; Run Health says why a read failed ($(Get-PostureResumeCommand -Collector Azure))." })) -join ' '
+        $facts.federatedCredentialsRenameable = $(if ($ficRenameable.Count -gt 0 -or $gaps.Count -eq 0) { $ficRenameable.Count } else { $null })
         $affected.federatedCredentialsRenameable = @($ficRenameable | Sort-Object { $_.name })
-        if (@($gaps).Count -gt 0 -and $ficRenameable.Count -eq 0) { $notEvaluated['ID-088'] = "Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: $(@($gaps) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
-        elseif (@($gaps).Count -gt 0) { $notes['ID-088'] = "Judged on the credentials that could be read; $(@($gaps) -join '; ')." }
-        elseif ($ficState.judged -eq 0) { $notApplicable['ID-088'] = 'No application has a federated identity credential for GitHub Actions or GitLab.' }
+        if ($gaps.Count -gt 0 -and $ficRenameable.Count -eq 0) { $notEvaluated['ID-088'] = "Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: $($gaps -join '; '). $again" }
+        elseif ($gaps.Count -gt 0) { $notes['ID-088'] = "Judged on the credentials that could be read; $($gaps -join '; ')." }
+        elseif ($ficState.judged + $miState.judged -eq 0) { $notApplicable['ID-088'] = $(if ($noAzure -and -not $haveMi) { 'No app registration has a federated identity credential for GitHub Actions or GitLab, and the profile says the tenant has no Azure, so it has no user-assigned managed identity.' } else { 'No app registration or user-assigned managed identity has a federated identity credential for GitHub Actions or GitLab.' }) }
+        elseif ($noAzure -and -not $haveMi) { $reasons['ID-088'] = 'Judged on the app registrations: the profile says the tenant has no Azure (azure: none), so no user-assigned managed identity was read.' }
     }
 
     # ID-075 (Zero Trust 21823): guests cannot make their own account through a self-service sign-up user flow.
