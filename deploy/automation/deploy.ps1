@@ -90,6 +90,18 @@ function Invoke-Az {
     foreach ($note in $notes) { if ($note.Trim()) { Write-Host $note } }
     return $out
 }
+function Format-UtcTime {
+    # A time az gave back, for the console: ISO 8601 in UTC. az is taken to return ISO 8601 text here (verify: not
+    # seen live), which ConvertFrom-Json turns into a DateTime, which a string writes in the invariant culture's US
+    # order ("12/10/2027 01:02:03"), and one with an offset in this machine's zone. Anything else is written as it came.
+    param($Value)
+    if ($Value -is [System.DateTimeOffset]) { $Value = $Value.UtcDateTime }
+    if ($Value -is [datetime]) {
+        $utc = $(if ($Value.Kind -eq [System.DateTimeKind]::Local) { $Value.ToUniversalTime() } else { [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) })
+        return $utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    }
+    [string]$Value
+}
 
 $account = Invoke-Az account show -o json | ConvertFrom-Json
 Write-Host "Subscription $($account.name) ($($account.id)), tenant $($account.tenantId), user $($account.user.name)"
@@ -114,7 +126,7 @@ $automationAccount = $o.automationAccountName.value
 $storageAccount = $o.storageAccountName.value
 $runbookName = $o.runbookName.value
 $runtimeEnv = $o.runtimeEnvironmentName.value
-Write-Host "Automation account $automationAccount, identity $($o.automationPrincipalId.value), storage $storageAccount, first run $($o.firstRunUtc.value)"
+Write-Host "Automation account $automationAccount, identity $($o.automationPrincipalId.value), storage $storageAccount, first run $(Format-UtcTime $o.firstRunUtc.value)"
 
 $subId = $account.id
 $aaPath = "/subscriptions/$subId/resourceGroups/$ResourceGroup/providers/Microsoft.Automation/automationAccounts/$automationAccount"
@@ -145,14 +157,14 @@ if (-not $SkipModuleImport) {
     if (Test-Path $zip) { Remove-Item $zip -Force }
     # Automation expects the module folder at the zip root (module.psd1 directly inside).
     Compress-Archive -Path (Join-Path $staged '*') -DestinationPath $zip
-    $blobName = "TenantKeep.Posture-$version-$((Get-Date).ToString('yyyyMMddHHmm')).zip"
+    $blobName = "TenantKeep.Posture-$version-$((Get-Date).ToString('yyyyMMddHHmm', [cultureinfo]::InvariantCulture)).zip"
     # The deployer's blob role comes from the same deployment; RBAC can take a minute or two to propagate.
     $attempt = 0
     while ($true) {
         try { $null = Invoke-Az storage blob upload --account-name $storageAccount --container-name modules --name $blobName --file $zip --auth-mode login --overwrite true -o none; break }
         catch { if (++$attempt -ge 8) { throw }; Write-Host "Waiting for blob data access to propagate ($attempt)"; Start-Sleep -Seconds 20 }
     }
-    $expiry = (Get-Date).ToUniversalTime().AddHours(2).ToString('yyyy-MM-ddTHH:mmZ')
+    $expiry = (Get-Date).ToUniversalTime().AddHours(2).ToString('yyyy-MM-ddTHH:mmZ', [cultureinfo]::InvariantCulture)
     $sas = (Invoke-Az storage blob generate-sas --account-name $storageAccount --container-name modules --name $blobName --permissions r --expiry $expiry --auth-mode login --as-user --full-uri -o tsv) | Select-Object -Last 1
     $sas = [string]$sas
     $sas = $sas.Trim('"')
@@ -235,7 +247,7 @@ if ($IncludePosture) {
 # 6. Wait for the imports. Automation has failed a good import on its side (a 500 or a timeout while storing the content)
 # and passed the same import on the next try, so a failed import is sent again, twice at most.
 if ($imports.Count -gt 0) {
-    Write-Host "Waiting for $($imports.Count) package import(s) in $runtimeEnv (up to $ImportWaitMinutes minutes)"
+    Write-Host "Waiting for $($imports.Count) package $(if ($imports.Count -eq 1) { 'import' } else { 'imports' }) in $runtimeEnv (up to $ImportWaitMinutes minutes)"
     $deadline = (Get-Date).AddMinutes($ImportWaitMinutes)
     while (@($imports | Where-Object State -EQ 'Importing').Count -gt 0 -and (Get-Date) -lt $deadline) {
         Start-Sleep -Seconds 20

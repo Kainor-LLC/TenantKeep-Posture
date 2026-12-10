@@ -16,7 +16,7 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "Leaving the accounts out of a policy means having Conditional Access, which comes with it."
+          "why": "Leaving the emergency access accounts out of every sign-in policy needs Conditional Access, which comes with Microsoft Entra ID P1."
         }
       ],
       "after": []
@@ -45,7 +45,7 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "The sign-in rules are Conditional Access policies, which come with it."
+          "why": "Sign-in rules are Conditional Access policies, which come with it."
         }
       ],
       "after": []
@@ -261,7 +261,7 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "The policies are Conditional Access, which comes with it."
+          "why": "Conditional Access policies, which this work keeps in order, come with it."
         },
         {
           "license": [
@@ -288,7 +288,7 @@
     {
       "id": "PJ-008",
       "name": "Apps and consent",
-      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator or a grant that undoes its mailbox scope, and app credentials, owners, redirect addresses and assignments are kept current.",
+      "what": "People cannot grant apps access on their own, a workflow takes their requests, no app holds a path to Global Administrator or a grant that undoes its mailbox scope, an app with a mail permission reaches only the mailboxes a policy gives it, and app credentials, owners, redirect addresses and assignments are kept current.",
       "checks": [
         "ID-008",
         "ID-009",
@@ -319,7 +319,8 @@
         "ID-086",
         "GV-018",
         "ID-088",
-        "EM-050"
+        "EM-050",
+        "EM-051"
       ],
       "needs": [
         {
@@ -508,14 +509,14 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "The sign-in and audit log categories can be sent on with it."
+          "why": "Entra's sign-in and audit log categories can be sent on with it."
         },
         {
           "license": [
             "Intune"
           ],
           "name": "Microsoft Intune Plan 1",
-          "why": "The audit logs are those of Intune."
+          "why": "Intune's own audit logs are among the logs to keep."
         },
         {
           "service": "An Azure subscription",
@@ -523,7 +524,7 @@
             "DEV-048",
             "ID-073"
           ],
-          "why": "The logs are sent to a workspace, a storage account or an event hub, which live in one."
+          "why": "Sign-in, audit and Intune logs are sent on to a Log Analytics workspace, a storage account or an event hub, and each of those lives in an Azure subscription."
         }
       ],
       "after": []
@@ -583,7 +584,7 @@
             "Intune"
           ],
           "name": "Microsoft Intune Plan 1",
-          "why": "The certificates, tokens and connections are those of Intune."
+          "why": "The certificates, tokens and connections that expire and need an owner are those of Intune."
         },
         {
           "license": [
@@ -721,7 +722,7 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "The sign-in rules are Conditional Access policies, which come with it."
+          "why": "Sign-in rules are Conditional Access policies, which come with it."
         },
         {
           "license": [
@@ -729,7 +730,7 @@
             "Intune"
           ],
           "name": "Microsoft Entra ID P1 or Microsoft Intune Plan 1",
-          "why": "The check is judged with either. The policy itself is Conditional Access, which comes with P1, and whether a device is compliant is for Intune to say."
+          "why": "The check on compliant devices is judged with either. The policy itself is Conditional Access, which comes with P1, and whether a device is compliant is for Intune to say."
         },
         {
           "license": [
@@ -816,7 +817,7 @@
             "Intune"
           ],
           "name": "Microsoft Intune Plan 1",
-          "why": "The profiles and policies reach devices through Intune."
+          "why": "Hardening profiles and policies reach devices through Intune."
         },
         {
           "license": [
@@ -924,14 +925,14 @@
             "MDEBusiness"
           ],
           "name": "Microsoft Defender for Endpoint (Plan 1 or 2) or Defender for Business",
-          "why": "The rules are part of Defender for Endpoint and Defender for Business."
+          "why": "Attack surface reduction rules are part of Defender for Endpoint and Defender for Business."
         },
         {
           "license": [
             "MDE2"
           ],
           "name": "Microsoft Defender for Endpoint Plan 2",
-          "why": "Which devices really enforce each rule is read with Plan 2."
+          "why": "Which devices really enforce each attack surface reduction rule is read with Plan 2."
         }
       ],
       "after": []
@@ -971,14 +972,23 @@
     {
       "id": "PJ-023",
       "name": "Work apps on phones",
-      "what": "App protection for work apps on phones, checked again often, with jailbroken and rooted devices and disabled accounts blocked.",
+      "what": "App protection for work apps on phones: a strong PIN, work data kept in managed apps and encrypted, minimum versions, limited offline access and the device threat level acted on, checked again often, with jailbroken and rooted devices and disabled accounts blocked.",
       "checks": [
         "EP-018",
         "EP-046",
         "UX-018",
         "EP-039",
         "EP-040",
-        "EP-051"
+        "EP-051",
+        "EP-058",
+        "EP-059",
+        "EP-060",
+        "EP-061",
+        "EP-062",
+        "EP-063",
+        "EP-064",
+        "EP-065",
+        "EP-066"
       ],
       "needs": [
         {
@@ -1694,7 +1704,7 @@
             "Intune"
           ],
           "name": "Microsoft Intune Plan 1",
-          "why": "These settings reach devices through Intune."
+          "why": "Settings for new computers, OneDrive sign-in, the Company Portal and update restarts reach devices through Intune."
         }
       ],
       "after": [
@@ -1859,7 +1869,7 @@
             "P1"
           ],
           "name": "Microsoft Entra ID P1",
-          "why": "The sign-in rules are Conditional Access policies, which come with it."
+          "why": "Sign-in rules are Conditional Access policies, which come with it."
         },
         {
           "license": [
@@ -1959,14 +1969,14 @@
             "MDCA"
           ],
           "name": "Any Defender product: for Endpoint, Business, Office 365, Identity or Cloud Apps",
-          "why": "The alerts come from whichever of these you have."
+          "why": "Defender alerts come from whichever of these you have."
         },
         {
           "license": [
             "MDI"
           ],
           "name": "Microsoft Defender for Identity",
-          "why": "The alerts on accounts come from Defender for Identity."
+          "why": "Alerts on accounts come from Defender for Identity."
         },
         {
           "license": [

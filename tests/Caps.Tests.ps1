@@ -580,6 +580,6 @@ Describe 'Network resources at the cap of 200 diagnostic reads' {
         $files['az-20-network-diagnostics'][0].LogsToDestination = $false
         $by = & $script:Judge 'azure' $files '{ "version": 1, "azure": "workloads", "licenses": ["E5"] }'
         $by['AZ-037'].status | Should -Be 'fail'
-        $by['AZ-037'].reason | Should -Match '30 more resource\(s\) were not read'
+        $by['AZ-037'].reason | Should -Match '30 more resources were not read'
     }
 }

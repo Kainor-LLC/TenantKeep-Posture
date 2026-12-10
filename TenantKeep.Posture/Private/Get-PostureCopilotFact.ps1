@@ -75,8 +75,9 @@ function Get-PostureCopilotFact {
     if ($dated.Count -eq 0) {
         $where = $(if ($importFolder) { $importFolder } else { 'the client folder (no profile.json path known)' })
         $get = "In the SharePoint admin center, open Reports, Data access governance, run Site permissions across your organization for SharePoint, download the CSV and add it with Import-PostureSharingReport, or save it into $where."
-        $notEvaluated['CP-003'] = $(if ($reports.Count) { $written = @($reports | ForEach-Object { [string]$_.reportDateText } | Where-Object { $_ } | Select-Object -First 1); "The site permissions report in $where $(if ($written.Count) { "has the Report Date '$($written[0])', which is ahead of today or can be read more than one way or not at all" } else { 'has no Report Date' }), so how old it is cannot be told. $get" } elseif ($csvFiles.Count) { "None of the $($csvFiles.Count) CSV file(s) in $where is a site permissions report of the SharePoint sites. $get" } else { "No site permissions report found. $get" })
-        $notEvaluated['CP-017'] = "Deployed-ahead cannot be dated without the oversharing baseline (see C3); Copilot status in the profile is '$([string]$(if ($OrgProfile.Contains('copilot')) { $OrgProfile['copilot'] }))'."
+        $notEvaluated['CP-003'] = $(if ($reports.Count) { $written = @($reports | ForEach-Object { [string]$_.reportDateText } | Where-Object { $_ } | Select-Object -First 1); "The site permissions report in $where $(if ($written.Count) { "has the Report Date '$($written[0])', which is ahead of today or can be read more than one way or not at all" } else { 'has no Report Date' }), so how old it is cannot be told. $get" } elseif ($csvFiles.Count) { "$(if ($csvFiles.Count -eq 1) { "The CSV file in $where is not" } else { "None of the $($csvFiles.Count) CSV files in $where is" }) a site permissions report of the SharePoint sites. $get" } else { "No site permissions report found. $get" })
+        $copilotSaid = [string]$(if ($OrgProfile.Contains('copilot')) { $OrgProfile['copilot'] })
+        $notEvaluated['CP-017'] = "Whether Copilot was deployed ahead of the oversharing baseline cannot be told without a dated baseline: Microsoft's site permissions report of the SharePoint sites, which is not here or has no date that can be read (CP-003 says how to add it). $(if ($copilotSaid) { "The profile gives Copilot's status as '$copilotSaid'." } else { 'The profile does not give Copilot''s status.' })"
     }
     else {
         $newest = [datetime]$dated[0].reportDate
@@ -155,7 +156,7 @@ function Get-PostureCopilotFact {
         # Get-SpoBaseline.ps1 says when it did not read every site on its own, which is where a site's label comes from.
         elseif ((Get-PostureFlag $siteSummary 'SiteDetailsRead') -eq $false) { $notEvaluated['CP-007'] = 'The site list does not carry every site''s sensitivity label: Get-SpoBaseline.ps1 ran with -SkipSiteDetails, or a site could not be read on its own (errors.txt names it). The sites carrying the top-tier label are not known.' }
         elseif (-not $labelsKnown -or -not (Test-PostureRowValue $encrypting 'Priority', 'Guid', 'DisplayName') -or -not (Test-PostureRowPresent $l 'EncryptionEnabled')) { $notEvaluated['CP-007'] = 'A label in pv-01-sensitivity-labels.json does not say whether it is turned off, whether it encrypts, its id or its priority, so the top tier is not known.' }
-        elseif ($top.Count -eq 0) { $notEvaluated['CP-007'] = 'No encrypting sensitivity label defines a top tier yet (C6).' }
+        elseif ($top.Count -eq 0) { $notEvaluated['CP-007'] = 'No sensitivity label that encrypts was found, so there is no top tier to look for on the sites. CP-006 asks for one.' }
         else {
             # A row at a time: only the sites carrying the top-tier label are kept.
             $topSites = [System.Collections.Generic.List[object]]::new()

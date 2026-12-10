@@ -138,6 +138,10 @@ function Get-PostureJournalState {
         collectors that finished, and for every evidence file the step that wrote it last and when in the order.
         A step's attempt and attemptMessage say how its latest attempt ended (started, done, failed, or skipped
         because a step it reads from failed); a skip for an ended sign-in is no attempt and leaves them as they were.
+        An attempt that ended "unreached" (this sign-in could not reach the source, nothing was read, and
+        Invoke-PostureStep found an earlier read to keep) puts back the attempt before it, done, with what it wrote:
+        its files stay current. unreached then holds when that attempt was made, its message and when the kept read
+        was made (readUtc); before holds the done attempt a new attempt could fall back on.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -152,15 +156,33 @@ function Get-PostureJournalState {
         switch ([string]$e['kind']) {
             'step' {
                 $key = "$([string]$e['collector'])|$([string]$e['step'])"
-                if (-not $state.steps.ContainsKey($key)) { $state.steps[$key] = @{ collector = [string]$e['collector']; step = [string]$e['step']; state = $null; started = -1; cause = $null; message = $null; doneUtc = $null; key = $null; attempt = $null; attemptMessage = $null; files = [System.Collections.Generic.List[object]]::new() } }
+                if (-not $state.steps.ContainsKey($key)) { $state.steps[$key] = @{ collector = [string]$e['collector']; step = [string]$e['step']; state = $null; started = -1; cause = $null; message = $null; doneUtc = $null; key = $null; attempt = $null; attemptMessage = $null; files = [System.Collections.Generic.List[object]]::new(); before = $null; unreached = $null } }
                 $s = $state.steps[$key]
                 # A step that was kept (done in an earlier attempt, its files as it left them) is still done, when it was done.
                 if ([string]$e['state'] -eq 'kept') { continue }
+                # This sign-in could not reach the source and the attempt read nothing: the done attempt before it is
+                # put back whole, so its files are not left from an earlier attempt. Without one to put back (a
+                # journal edited, or two processes at the step), it is the failure it would otherwise have been.
+                if ([string]$e['state'] -eq 'unreached') {
+                    $b = $s.before
+                    if ($b -and $s.state -eq 'started' -and $s.files.Count -eq 0) {
+                        $s.state = 'done'; $s.started = $b.started; $s.doneUtc = $b.doneUtc; $s.key = $b.key; $s.files = $b.files
+                        $s.attempt = 'done'; $s.attemptMessage = $null; $s.cause = $null; $s.message = $null
+                        $s.unreached = @{ timeUtc = [string]$e['timeUtc']; message = [string]$e['message']; readUtc = $b.doneUtc }
+                        continue
+                    }
+                    $e['state'] = 'failed'
+                }
+                $wasDone = $s.attempt -eq 'done'
                 $s.state = [string]$e['state']
                 # A step not attempted because an earlier step it reads from failed is an attempt that wrote
                 # nothing: what an attempt before it wrote is left from then, as when a step runs and writes nothing.
                 $attempt = $s.state -eq 'started' -or ($s.state -eq 'skipped' -and [string]$e['cause'] -eq 'dependency')
-                if ($attempt) { $s.started = $i; $s.cause = $null; $s.message = $null; $s.doneUtc = $null; $s.key = $null; $s.attempt = $s.state; $s.attemptMessage = $null; $s.files = [System.Collections.Generic.List[object]]::new() }
+                if ($attempt) {
+                    $s.before = $(if ($wasDone) { @{ started = $s.started; doneUtc = $s.doneUtc; key = $s.key; files = $s.files } } else { $null })
+                    $s.unreached = $null
+                    $s.started = $i; $s.cause = $null; $s.message = $null; $s.doneUtc = $null; $s.key = $null; $s.attempt = $s.state; $s.attemptMessage = $null; $s.files = [System.Collections.Generic.List[object]]::new()
+                }
                 if ($s.state -in 'failed', 'skipped') { $s.cause = [string]$e['cause']; $s.message = [string]$e['message'] }
                 elseif ($s.state -eq 'done') { $s.doneUtc = [string]$e['timeUtc']; $s.key = [string]$e['key'] }
                 # How the latest attempt ended, apart from the latest entry: a step skipped because the sign-in had
@@ -262,6 +284,44 @@ function Get-PostureKeptStep {
     # The last record of each name: a step may write a file twice.
     $latest = [ordered]@{}
     foreach ($f in $step.files) { $latest[[string]$f.name] = $f }
+    foreach ($f in $latest.get_Values()) {
+        $item = Get-Item -LiteralPath (Join-Path $layout.evidence "$([string]$f.name).json") -ErrorAction SilentlyContinue
+        if (-not $item -or $item.Length -ne [long]$f.bytes) { return $null }
+    }
+    return @{ step = $Label; doneUtc = $done; files = @($latest.get_Values()) }
+}
+
+function Get-PostureEarlierRead {
+    <#
+    .SYNOPSIS
+        The read of a step made earlier in this run that its attempt now running can fall back on: when it finished
+        and what it wrote, or nothing.
+    .DESCRIPTION
+        Asked by Invoke-PostureStep when an attempt fails because this sign-in cannot reach the source at all
+        (Test-PostureSignInModeError). There is one to fall back on when all of this holds:
+          - a collection is running into this folder, and its journal says the step's attempt before this one
+            finished (Get-PostureJournalState, before);
+          - the attempt now running has written nothing;
+          - every file the earlier attempt wrote is still there, the length it was when written.
+        Unlike Get-PostureKeptStep there is no limit on its age: the choice is between that read and no answer, and
+        Run Health says when it was made.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [string] $Folder,
+        [Parameter(Mandatory)] [string] $Label
+    )
+
+    if (-not $script:PostureJournalFolder) { return $null }
+    $layout = Get-PostureRunLayout -Folder $Folder
+    if ($layout.evidence -ne (Get-PostureRunLayout -Folder $script:PostureJournalFolder).evidence) { return $null }
+    $step = (Get-PostureJournalState -Folder $Folder).steps["$([string]$script:PostureCurrentCollector)|$Label"]
+    if (-not $step -or $step.state -ne 'started' -or -not $step.before -or $step.files.Count -gt 0) { return $null }
+    $done = [datetime]::MinValue
+    if (-not [datetime]::TryParse([string]$step.before.doneUtc, [cultureinfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor [System.Globalization.DateTimeStyles]::AssumeUniversal, [ref]$done)) { return $null }
+    $latest = [ordered]@{}
+    foreach ($f in $step.before.files) { $latest[[string]$f.name] = $f }
     foreach ($f in $latest.get_Values()) {
         $item = Get-Item -LiteralPath (Join-Path $layout.evidence "$([string]$f.name).json") -ErrorAction SilentlyContinue
         if (-not $item -or $item.Length -ne [long]$f.bytes) { return $null }

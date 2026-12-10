@@ -1,0 +1,16 @@
+{
+  "item": "MT.1244",
+  "breaks": "The only Android app protection policy allows simple PINs.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "SimplePinBlocked"
+      ],
+      "set": false
+    }
+  ]
+}

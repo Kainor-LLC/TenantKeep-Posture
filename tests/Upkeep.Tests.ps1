@@ -167,7 +167,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
     BeforeAll {
         # What the stand-ins answer, from a global function, because they are called from inside build.ps1, where
         # $script: is build.ps1's own.
-        $standIn = @{ Fail = @(); ChildExit = 0; Schemas = $script:Schemas; Tested = $script:Tested; AttackPin = $script:AttackPin; Fixtures = $script:UpkeepFixtures; Releases = @{}; Gallery = @{}; Pins = $script:ReferencePins; AuthPackage = $script:AuthPackage; DefaultAuthPackage = $script:AuthPackage }
+        $standIn = @{ Fail = @(); ChildExit = 0; Schemas = $script:Schemas; Tested = $script:Tested; AttackPin = $script:AttackPin; Fixtures = $script:UpkeepFixtures; Releases = @{}; Gallery = @{}; Pins = $script:ReferencePins; AuthPackage = $script:AuthPackage; DefaultAuthPackage = $script:AuthPackage; AuthPackages = @{}; Newest = @{} }
         Set-Item -Path function:global:Get-TkpUpkeepStandIn -Value { $standIn }.GetNewClosure()
     }
     AfterAll { Remove-Item -Path Function:\Get-TkpUpkeepStandIn -ErrorAction SilentlyContinue }
@@ -177,6 +177,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         (Get-TkpUpkeepStandIn).Releases = @{}
         (Get-TkpUpkeepStandIn).Gallery = @{}
         (Get-TkpUpkeepStandIn).AuthPackage = (Get-TkpUpkeepStandIn).DefaultAuthPackage
+        (Get-TkpUpkeepStandIn).AuthPackages = @{}
+        (Get-TkpUpkeepStandIn).Newest = @{}
         Mock Invoke-WebRequest {
             $s = Get-TkpUpkeepStandIn
             $what = $(switch -Wildcard ($Uri) { '*licensing.csv' { 'Licensing list' } '*clean_v10_metadata*' { 'Graph v1.0' } '*clean_beta_metadata*' { 'Graph beta' } '*learn.microsoft.com*' { 'Learn links' } '*powershellgallery.com/api/v2/Packages*' { 'Gallery' } '*powershellgallery.com/api/v2/package/*' { 'Graph package' } '*permissions-reference.md' { 'Permissions' } default { 'other' } })
@@ -184,7 +186,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
             if ($what -eq 'Graph v1.0') { Copy-Item (Join-Path $s.Schemas 'v1.0.xml') $OutFile; return }
             if ($what -eq 'Graph beta') { Copy-Item (Join-Path $s.Schemas 'beta.xml') $OutFile; return }
             if ($what -eq 'Permissions') { Copy-Item (Join-Path $s.Fixtures 'permissions-reference.md') $OutFile; return }
-            if ($what -eq 'Graph package') { Copy-Item $s.AuthPackage $OutFile; return }
+            # The package of the version asked for when the test gives one, otherwise the default.
+            if ($what -eq 'Graph package') { $v = ($Uri -split '/')[-1]; Copy-Item $(if ($s.AuthPackages.ContainsKey($v)) { $s.AuthPackages[$v] } else { $s.AuthPackage }) $OutFile; return }
             if ($what -eq 'Gallery') {
                 # The vendored entry, as the module and version asked for, listing the commands the test gives, or
                 # by default every cmdlet the made-up inventory names for that module.
@@ -220,7 +223,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         Mock Find-Module {
             $s = Get-TkpUpkeepStandIn
             if ($s.Fail -contains 'Module versions') { throw 'Unable to resolve package source https://www.powershellgallery.com/api/v2' }
-            [pscustomobject]@{ Version = $s.Tested[[string]$Name] }
+            # The newest version the test gives, otherwise the one the collectors were tested with.
+            [pscustomobject]@{ Version = $(if ($s.Newest.ContainsKey([string]$Name)) { $s.Newest[[string]$Name] } else { $s.Tested[[string]$Name] }) }
         }
         # The child build that rebuilds bundles.json from the downloaded list: it leaves the copy as it was, and ends
         # with the exit code the test asks for.
@@ -235,8 +239,8 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
         $md | Should -Match 'Nothing has gone stale: every source was checked\.'
         # What cannot be checked from here is said, as information, and does not keep the issue open.
-        $md | Should -Match '(?m)^- 1 ExchangeOnlineManagement cmdlet\(s\) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: Get-AntiPhishPolicy\.$'
-        $md | Should -Match '(?m)^- 1 ActiveDirectory cmdlet\(s\) ship with Windows \(RSAT or a server role\), not the PowerShell Gallery, so nothing here can check them: Get-ADUser\.$'
+        $md | Should -Match '(?m)^- 1 ExchangeOnlineManagement cmdlet comes from the service when a session opens and is not listed on the Gallery, so it can only be checked live: Get-AntiPhishPolicy\.$'
+        $md | Should -Match '(?m)^- 1 ActiveDirectory cmdlet ships with Windows \(RSAT or a server role\), not the PowerShell Gallery, so nothing here can check it: Get-ADUser\.$'
         Should -Invoke Find-Module -ParameterFilter { $Name -eq 'ActiveDirectory' } -Times 0 -Exactly -Scope It -Because 'a module that ships with Windows is not looked up on the Gallery'
         $md | Should -Match '(?m)^- Not checked: Microsoft\.BusinessAppPlatform 2023-06-01 is not a Resource Manager API \(the Power Platform admin API\)\.$'
         $md | Should -Match '(?m)^- Not checked: Office 365 SharePoint Online AllSites\.FullControl \(app-sharepoint\.json\)\. Microsoft publishes no machine-readable list'
@@ -262,7 +266,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4'
         @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
         $run.Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
-        $run.Failure | Should -BeLike 'Upkeep could not check 10 source(s): Licensing list (*'
+        $run.Failure | Should -BeLike 'Upkeep could not check 10 sources: Licensing list (*'
     }
 
     It 'opens the issue and fails the run, naming the source, when one source fails and nothing is found' {
@@ -275,7 +279,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $run = Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent)
         @($run.Calls | Where-Object { $_ -like 'issue close*' }).Count | Should -Be 0
         $run.Calls | Should -Contain 'issue create --title Weekly upkeep --label upkeep --body-file out/upkeep.md'
-        $run.Failure | Should -BeLike 'Upkeep could not check 1 source(s): Graph schema (*Graph beta*'
+        $run.Failure | Should -BeLike 'Upkeep could not check 1 source: Graph schema (*Graph beta*'
     }
 
     It 'counts a licensing rebuild that failed as the licensing list not checked, never as no change' {
@@ -321,7 +325,7 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $doc | ConvertTo-Json -Depth 6 | Set-Content $file
         $out = Invoke-UpkeepTask -Root $root
         $md = Get-Content -Raw (Join-Path $out 'upkeep.md')
-        $md | Should -Match '(?m)^1 thing\(s\) to look at:$'
+        $md | Should -Match '(?m)^1 thing to look at:$'
         $md | Should -Match '- \[ \] Graph beta has no networkAccess/deployments: microsoft\.graph\.networkaccess\.networkAccessRoot has no deployments\.'
         (Invoke-UpkeepWorkflow -Folder (Split-Path $out -Parent) -Existing '4').Calls | Should -Contain 'issue edit 4 --body-file out/upkeep.md'
     }
@@ -356,6 +360,42 @@ Describe 'Each source checked, failed or skipped, and the issue' {
         $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
         $graph = @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).sources | Where-Object name -EQ 'Graph AuthType values')[0]
         "$($graph.state): $($graph.detail)" | Should -Be 'failed: no assembly under the package defines Microsoft.Graph.PowerShell.Authentication.AuthenticationType'
+    }
+
+    It 'reports an AuthType value of the Graph SDK version the module is tested with, apart from the newest, and reads one package when they are the same' {
+        $graphVersion = $script:Tested['Microsoft.Graph.Authentication']
+        $where = 'Get-PostureGraphAuthType (TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1)'
+        # The newest matches the module's list; the tested version has a value the list lacks and lacks one it has.
+        (Get-TkpUpkeepStandIn).Newest = @{ 'Microsoft.Graph.Authentication' = '9.9.0' }
+        (Get-TkpUpkeepStandIn).AuthPackages = @{ $graphVersion = Build-AuthTypePackage -Value (@($script:AuthTypes | Where-Object { $_ -ne 'EnvironmentVariable' }) + 'FederatedToken') }
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        $status = Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json
+        @($status.findings | Where-Object { $_ -like '*AuthType*' }) | Should -Be @(
+            "Microsoft.Graph.Authentication $graphVersion, the version the module is tested with (Get-PostureModuleRequirement), has the AuthType value FederatedToken, which the module does not know. Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission."
+            "Microsoft.Graph.Authentication $graphVersion, the version the module is tested with (Get-PostureModuleRequirement), does not have the AuthType value EnvironmentVariable, which the module reads. Remove it from $where, or move the tested version to one that has it."
+        )
+        @($status.sources | Where-Object name -EQ 'Graph AuthType values')[0].state | Should -Be 'checked'
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -eq 'https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/9.9.0' } -Exactly -Times 1 -Scope It
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -eq "https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/$graphVersion" } -Exactly -Times 1 -Scope It
+
+        # The newest is the tested version: one download, and one finding in the newest's words.
+        (Get-TkpUpkeepStandIn).Newest = @{}
+        (Get-TkpUpkeepStandIn).AuthPackages = @{ $graphVersion = Build-AuthTypePackage -Value (@($script:AuthTypes) + 'FederatedToken') }
+        $out = Invoke-UpkeepTask -Root (Copy-UpkeepTree)
+        @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).findings | Where-Object { $_ -like '*AuthType*' }) | Should -Be @("Microsoft.Graph.Authentication $graphVersion has the AuthType value FederatedToken, which the module does not know; it lists those of $graphVersion. Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission.")
+        Should -Invoke Invoke-WebRequest -ParameterFilter { $Uri -like 'https://www.powershellgallery.com/api/v2/package/Microsoft.Graph.Authentication/*' } -Exactly -Times 3 -Scope It -Because 'two versions in the first run, and the one version of the second run downloaded once'
+    }
+
+    It 'fails the Graph AuthType source, naming why, when the module lists no tested version of the Graph SDK' {
+        $root = Copy-UpkeepTree
+        $file = Join-Path $root 'TenantKeep.Posture' 'Private' 'Get-PostureModuleRequirement.ps1'
+        $text = Get-Content -Raw -LiteralPath $file
+        $text | Should -Match "name = 'Microsoft\.Graph\.Authentication'; tested = '"
+        # The row stays, with its tested version blank.
+        Set-Content -LiteralPath $file -Value ($text -replace "(name = 'Microsoft\.Graph\.Authentication'; tested = ')[^']+'", '$1''')
+        $out = Invoke-UpkeepTask -Root $root
+        $graph = @((Get-Content -Raw (Join-Path $out 'upkeep.json') | ConvertFrom-Json).sources | Where-Object name -EQ 'Graph AuthType values')[0]
+        "$($graph.state): $($graph.detail)" | Should -Be 'failed: no tested version of Microsoft.Graph.Authentication found in Get-PostureModuleRequirement.ps1'
     }
 
     It 'reports a reference with a newer release than its pin, and fails when GitHub does not answer' {
@@ -494,14 +534,14 @@ Describe 'The Learn links under a rate limit' {
         }
         $r = Invoke-LinkCheck
         $r.Findings | Should -Be @('Learn link gone (410) for ID-006: https://learn.microsoft.com/page-6')
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-3 (503, then 404)'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 links gave no usable answer after a retry, the first: https://learn.microsoft.com/page-3 (503, then 404)'
     }
 
     It 'fails the source as rate limited, with no dead links reported, when the links stay refused for the rate' {
         (Get-TkpLearnStandIn).Answer = { param($Uri, $n) 429, 0 }
         $r = Invoke-LinkCheck
         $r.Findings | Should -BeNullOrEmpty
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: rate limited by learn.microsoft.com: 5 link(s) still answered 429 after a wait, and 3 of 8 were not asked once 5 in a row had. Run it again later.'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: rate limited by learn.microsoft.com: 5 links still answered 429 after a wait, and 3 of 8 were not asked once 5 in a row had. Run it again later.'
         Should -Invoke Start-Sleep -ParameterFilter { $Seconds -eq 30 } -Times 5 -Exactly -Scope It -Because 'a 429 with no Retry-After waits half a minute before the second try'
     }
 
@@ -509,7 +549,7 @@ Describe 'The Learn links under a rate limit' {
         (Get-TkpLearnStandIn).Answer = { param($Uri, $n) if ($Uri -like '*page-4') { 503, 0 } else { 200, 0 } }
         $r = Invoke-LinkCheck
         $r.Findings | Should -BeNullOrEmpty
-        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 link(s) gave no usable answer after a retry, the first: https://learn.microsoft.com/page-4 (503)'
+        "$($r.Source.state): $($r.Source.detail)" | Should -Be 'failed: 1 of 8 links gave no usable answer after a retry, the first: https://learn.microsoft.com/page-4 (503)'
     }
 }
 

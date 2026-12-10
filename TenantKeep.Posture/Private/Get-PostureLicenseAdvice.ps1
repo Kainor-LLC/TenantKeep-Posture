@@ -110,7 +110,9 @@ function Get-PostureLicenseAdvice {
     $heldBundles = @($data.bundles | Where-Object { [string]$_.sku -in $OwnedSku })
     $heldSuites = @($heldBundles | Where-Object { $_.kind -eq 'suite' -and -not (& $isCompanion $_) })
     $heldCompanions = @($heldBundles | Where-Object { $_.kind -eq 'suite' -and (& $isCompanion $_) })
-    $heldAddons = @($heldBundles | Where-Object { $_.kind -eq 'addon' })
+    # An add-on that brings no feature compared here (Defender for Business servers) is neither kept nor replaced by
+    # a move, and its price is no credit against one: a suite does not take its place. templates/licensing.js agrees.
+    $heldAddons = @($heldBundles | Where-Object { $_.kind -eq 'addon' -and @($_.features).Count -gt 0 })
     $mainSuite = $null
     foreach ($b in $heldSuites) { if ($null -eq $mainSuite -or @($b.features).Count -gt @($mainSuite.features).Count) { $mainSuite = $b } }
     # A suite with requiresBase (the suites without Teams) is a move only for a tenant on one of its bases.
@@ -131,7 +133,9 @@ function Get-PostureLicenseAdvice {
             $reach = @($data.bundles | Where-Object { $_.kind -eq 'addon' -and (& $fits $_) -and (& $onBase $_ $bases) -and @($_.features | Where-Object { $wanted.Contains([string]$_) }).Count -gt 0 })
             foreach ($b in $reach) { foreach ($x in @($b.features)) { $f = $data.features[[string]$x]; if ($f.Contains('requires')) { foreach ($r in @($f.requires)) { $null = $wanted.Add([string]$r) } } } }
         } while ($wanted.Count -gt $before)
-        $inPlay = @(@($reach) + @($candidateSuites) + @($heldBundles) | Where-Object { $_ })
+        # A held add-on that brings no feature compared here (Defender for Business servers) is left out: its price
+        # enters no sum (above), so a price file that lacks it can still compare by price.
+        $inPlay = @(@($reach) + @($candidateSuites) + @($heldBundles | Where-Object { $_.kind -ne 'addon' -or @($_.features).Count -gt 0 }) | Where-Object { $_ })
         $withoutPrice = @($inPlay | Where-Object { -not $Price.Contains([string]$_.sku) -or $null -eq $Price[[string]$_.sku] } | ForEach-Object { [string]$_.name } | Select-Object -Unique)
         $usePrice = ($withoutPrice.Count -eq 0)
     }
@@ -363,7 +367,7 @@ function Get-PostureLicenseAdvice {
 
     if ($null -ne $Record) {
         $Record['mode'] = $(if ($groups.Count -eq 0) { 'none' } elseif ($usePrice) { 'priced' } else { 'function' })
-        $Record['why'] = $(if ($groups.Count -eq 0) { 'the goals are covered; nothing to choose' } elseif ($usePrice) { 'every licence in the comparison has a price' } elseif ($null -eq $Price -or $Price.get_Count() -eq 0) { 'no price file' } else { "$($withoutPrice.Count) licence(s) in the comparison have no price" })
+        $Record['why'] = $(if ($groups.Count -eq 0) { 'the goals are covered; nothing to choose' } elseif ($usePrice) { 'every licence in the comparison has a price' } elseif ($null -eq $Price -or $Price.get_Count() -eq 0) { 'no price file' } else { Format-PostureCount $withoutPrice.Count 'licence in the comparison has no price' 'licences in the comparison have no price' })
         $Record['withoutPrice'] = @($withoutPrice)
         $Record['combinations'] = $made.Count
     }

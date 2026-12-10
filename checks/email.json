@@ -2340,16 +2340,18 @@
         "exo-08-app-role-assignments.json",
         "10-graph-app-permissions.json",
         "10-service-principals.json",
-        "10-exchange-sharepoint-app-permissions.json"
+        "10-exchange-sharepoint-app-permissions.json",
+        "exo-08-app-access-policies.json"
       ],
       "evidenceOptional": [
-        "10-exchange-sharepoint-app-permissions.json"
+        "10-exchange-sharepoint-app-permissions.json",
+        "exo-08-app-access-policies.json"
       ],
       "evidencePartial": "findingsStand",
       "pass": "facts.appRbacScopesUndone == 0",
       "affected": "facts.appRbacScopesUndone",
       "remediation": [
-        "For each app listed, see first whether an application access policy limits it (Get-ApplicationAccessPolicy in Exchange Online PowerShell; the check does not read them). One that limits the app's Entra grant to a group means the grant does not reach every mailbox. Move the app to RBAC for Applications alone all the same, with the steps below.",
+        "Don't add an application access policy to take an app off the list: Microsoft replaces those policies with RBAC for Applications, and the check counts one only for the Microsoft Graph mail, calendar, contacts and mailbox settings permissions. Move the app to RBAC for Applications alone, with the steps below.",
         "Keep the app's Exchange assignment and remove the permission named in Entra: Enterprise applications, the app, Security, Permissions, Admin consent, Revoke permission.",
         "Where the permission is full_access_as_app on Office 365 Exchange Online, remove it the same way and, if the app uses EWS, assign it Application EWS.AccessAsApp with the same scope in Exchange.",
         "Check the app still reaches the mailboxes in its scope with Test-ServicePrincipalAuthorization -Identity <app id>, and remove an application access policy kept for the same app once RBAC for Applications does its job."
@@ -2362,7 +2364,7 @@
       },
       "learn": "https://learn.microsoft.com/exchange/permissions-exo/application-rbac",
       "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
-      "narrative": "RBAC for Applications in Exchange Online gives an app a permission such as Mail.Read for some mailboxes only: those in a management scope, an administrative unit or a group. A permission granted to the same app in Entra adds to it and reaches every mailbox unless an application access policy limits it, so the scope limits nothing while the Exchange assignment still reads as if it did. The check fails an app whose scoped role overlaps a permission it holds in Entra for every mailbox: the same one, one that includes it (Mail.ReadWrite beside a scoped Mail.Read), or one it includes (Mail.Read beside a scoped Mail.ReadWrite, which lets the app read every mailbox). On Office 365 Exchange Online it counts full_access_as_app, which opens every mailbox through EWS; that API's other permissions are not counted until Exchange Online is seen to honour them for mailbox data. Maester's test fails only the first two, reads Microsoft Graph alone, and takes off its list an app whose Entra grant an application access policy limits. This check does not read those policies, which Microsoft replaces with RBAC for Applications, so such an app is listed too, and its detail says a policy could limit the grant.",
+      "narrative": "RBAC for Applications in Exchange Online gives an app a permission such as Mail.Read for some mailboxes only: those in a management scope, an administrative unit or a group. A permission granted to the same app in Entra adds to it and reaches every mailbox unless an application access policy limits it, so the scope limits nothing while the Exchange assignment still reads as if it did. The check fails an app whose scoped role overlaps a permission it holds in Entra for every mailbox: the same one, one that includes it (Mail.ReadWrite beside a scoped Mail.Read), or one it includes (Mail.Read beside a scoped Mail.ReadWrite, which lets the app read every mailbox). On Office 365 Exchange Online it counts full_access_as_app, which opens every mailbox through EWS; that API's other permissions are not counted until Exchange Online is seen to honour them for mailbox data. Maester's test fails only the first two, reads Microsoft Graph alone, and takes off its list an app whose Entra grant an application access policy limits. This check reads those policies too (Get-ApplicationAccessPolicy). One that restricts the app to a group takes its Microsoft Graph mail, calendar, contacts and mailbox settings permissions off the list; one that only denies it a group leaves the app reaching every other mailbox, so it stays listed. A policy does not take full_access_as_app off, since Microsoft's pages disagree on whether a policy limits EWS, nor a permission outside that list. A policy that names every app instead of one is not counted either, since Microsoft says nothing on how it is applied, and the app's detail says so; Maester counts it. Without the policies, a grant a policy could limit has no answer.",
       "frameworks": {
         "nist-csf-2": "PR.AA-05",
         "iso27001": "A.8.3",
@@ -2382,6 +2384,62 @@
         "Application EWS.AccessAsApp",
         "Test-ServicePrincipalAuthorization -Identity <app id>",
         "Get-ApplicationAccessPolicy"
+      ]
+    },
+    {
+      "id": "EM-051",
+      "domain": "email",
+      "title": "Every app with a mail, calendar or contacts permission in Entra is restricted by an application access policy",
+      "severityDefault": "Medium",
+      "license": [],
+      "applicableWhen": {},
+      "coveredBy": [],
+      "thresholds": {},
+      "evidence": [
+        "10-graph-app-permissions.json",
+        "exo-08-app-access-policies.json",
+        "10-service-principals.json",
+        "exo-08-app-role-assignments.json"
+      ],
+      "evidenceOptional": [
+        "exo-08-app-role-assignments.json"
+      ],
+      "evidencePartial": "findingsStand",
+      "pass": "facts.mailAppsUnrestricted == 0",
+      "affected": "facts.mailAppsUnrestricted",
+      "remediation": [
+        "For each app listed, decide which mailboxes it needs. Microsoft replaces application access policies with RBAC for Applications and advises against new ones, so move the app there where you can: in Exchange, assign it the application role it needs with a scope that holds only those mailboxes.",
+        "Then remove the Microsoft Graph permission named in Entra: Enterprise applications, the app, Security, Permissions, Admin consent, Revoke permission. An app with no such permission in Entra is off the list, and EM-050 checks it holds nothing in Entra that undoes its scope.",
+        "For an app that stays on application access policies for now, restrict it to a mail-enabled security group that holds only the mailboxes it needs: New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId <group> -AccessRight RestrictAccess. A policy that only denies the app a group, or one that names every app instead of this one, does not take it off the list.",
+        "Check the result with Test-ApplicationAccessPolicy -Identity <mailbox> -AppId <app id> for a mailbox inside the group and one outside it."
+      ],
+      "effort": "M",
+      "category": "fix",
+      "userImpact": {
+        "level": "low",
+        "text": "Nobody who signs in notices. An app that reads or sends mail for mailboxes outside the ones it is given stops reaching them."
+      },
+      "learn": "https://learn.microsoft.com/exchange/permissions-exo/application-rbac",
+      "deepLink": "https://entra.microsoft.com/#view/Microsoft_AAD_IAM/StartboardApplicationsMenuBlade/~/AppAppsPreview",
+      "narrative": "A Microsoft Graph application permission to mail, mailbox settings, calendars or contacts, granted in Entra, lets the app reach every mailbox in the organisation. An Exchange application access policy that restricts the app to a group is what limits such a grant. The check fails an app that holds one of those eleven permissions (Mail.Read, Mail.ReadBasic, Mail.ReadBasic.All, Mail.ReadWrite, Mail.Send, MailboxSettings.Read, MailboxSettings.ReadWrite, Calendars.Read, Calendars.ReadWrite, Contacts.Read and Contacts.ReadWrite) without a RestrictAccess policy for its own application id, as Maester's test does. A policy that only denies the app a group leaves it every other mailbox, and a policy that names every app instead of one is not counted. An app scoped by Exchange RBAC for Applications, which Microsoft recommends in place of these policies, fails too while it still holds the permission in Entra, since the two add together; its detail says so, and the fix there is to remove the permission in Entra rather than add a policy.",
+      "frameworks": {
+        "nist-csf-2": "PR.AA-05",
+        "iso27001": "A.8.3",
+        "cmmc": "AC.L2-3.1.5",
+        "cisa-scuba": ""
+      },
+      "references": {
+        "maester": [
+          "MT.1058"
+        ]
+      },
+      "attack": [
+        "T1114.002"
+      ],
+      "code": [
+        "New-ApplicationAccessPolicy -AppId <app id> -PolicyScopeGroupId <group> -AccessRight RestrictAccess",
+        "Test-ApplicationAccessPolicy -Identity <mailbox> -AppId <app id>",
+        "RestrictAccess"
       ]
     }
   ]

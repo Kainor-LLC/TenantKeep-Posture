@@ -57,7 +57,7 @@ function Get-PostureGovernanceFact {
     $facts.inactiveMemberPct = $(if ($null -eq $facts.enabledMembersUnused -or $null -eq $facts.enabledMembers) { $null } elseif ($facts.enabledMembers -le 0) { 0 } else { [Math]::Ceiling(1000.0 * $facts.enabledMembersUnused / $facts.enabledMembers) / 10 })
     if ($null -eq $facts.inactiveMemberPct) { $notEvaluated['GV-001'] = "06-users-summary.json was collected before TenantKeep counted the enabled members and those who never signed in. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     $undatedMembers = Get-PostureNumber $users 'EnabledMembersUndated'
-    if (($null -eq $undatedMembers -or $undatedMembers -gt 0) -and $null -ne $facts.inactiveMemberPct -and $facts.inactiveMemberPct -le [double]$t.maxInactiveMemberPct) { $notEvaluated['GV-001'] = "$(if ($null -eq $undatedMembers) { 'An unknown number of' } else { $undatedMembers }) enabled member(s) never signed in and the users list does not say when the account was made. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+    if (($null -eq $undatedMembers -or $undatedMembers -gt 0) -and $null -ne $facts.inactiveMemberPct -and $facts.inactiveMemberPct -le [double]$t.maxInactiveMemberPct) { $notEvaluated['GV-001'] = "$(if ($null -eq $undatedMembers) { 'An unknown number of enabled members' } else { Format-PostureCount $undatedMembers 'enabled member' 'enabled members' }) never signed in and the users list does not say when the account was made. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
     # Not said is not available: inactive members are only counted when the summary says sign-in activity was read.
     if ((& $v $users 'SignInActivityAvailable') -ne $true) { $notEvaluated['GV-001'] = 'Sign-in activity was not collected (AuditLog.Read.All), or the users summary does not say whether it was; inactive members cannot be counted.' }
     $facts.staleDays = & $v $users 'StaleDays'
@@ -167,7 +167,7 @@ function Get-PostureGovernanceFact {
         $facts.guestsWithoutSponsor = $(if ($sponsor.none -gt 0 -or $sponsor.unknown -eq 0) { $sponsor.none } else { $null })
         $affected.guestsWithoutSponsor = @($unsponsored); $affectedCounts.guestsWithoutSponsor = $sponsor.none
         if ($sponsor.unknown -gt 0) {
-            $said = "$($sponsor.unknown) guest(s) came back without their sponsors (06-guest-sponsors.json)"
+            $said = "$(Format-PostureCount $sponsor.unknown 'guest' 'guests') came back without their sponsors (06-guest-sponsors.json)"
             if ($sponsor.none -eq 0) { $notEvaluated['GV-022'] = "$said. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } else { $notes['GV-022'] = "Judged on the others; $said." }
         }
     }
@@ -186,7 +186,7 @@ function Get-PostureGovernanceFact {
             bare = Get-PostureNumber $p 'StagesWithoutApprover'; noId = Get-PostureNumber $p 'WithoutId'; gone = Get-PostureNumber $p 'PeopleGone'; off = Get-PostureNumber $p 'PeopleOff'
             lostGroups = Get-PostureNumber $p 'GroupsGone'; hollow = Get-PostureNumber $p 'GroupsEmpty'; unread = Get-PostureNumber $p 'NotRead'; steps = Get-PostureNumber $p 'Stages'
         }
-        if ($n.lostGroups -gt 0) { $gonePlaces.Add([ordered]@{ name = $name; detail = "$($n.lostGroups) approver group(s) no longer exist" }) }
+        if ($n.lostGroups -gt 0) { $gonePlaces.Add([ordered]@{ name = $name; detail = (Format-PostureCount $n.lostGroups 'approver group no longer exists' 'approver groups no longer exist') }) }
         elseif ($null -eq $n.lostGroups -or $null -eq $n.unread -or $n.unread -gt 0) { $brokenState.goneUnknown++ }
         # Only a policy that asks for approval is held up by its approvers.
         $required = Get-PostureValue $p 'ApprovalRequired'
@@ -194,12 +194,12 @@ function Get-PostureGovernanceFact {
         if ($required -is [bool]) { $brokenState.required++ }
         $why = @(
             $(if ($n.steps -eq 0 -and $null -ne $n.steps) { 'approval is required and no stage is set' })
-            $(if ($n.bare -gt 0) { "$($n.bare) stage(s) with no approver" })
-            $(if ($n.noId -gt 0) { "$($n.noId) approver(s) with no id" })
-            $(if ($n.gone -gt 0) { "$($n.gone) approver(s) no longer exist" })
-            $(if ($n.off -gt 0) { "$($n.off) approver(s) with a disabled account" })
-            $(if ($n.lostGroups -gt 0) { "$($n.lostGroups) approver group(s) no longer exist" })
-            $(if ($n.hollow -gt 0) { "$($n.hollow) approver group(s) with no members" })
+            $(if ($n.bare -gt 0) { Format-PostureCount $n.bare 'stage with no approver' 'stages with no approver' })
+            $(if ($n.noId -gt 0) { Format-PostureCount $n.noId 'approver with no id' 'approvers with no id' })
+            $(if ($n.gone -gt 0) { Format-PostureCount $n.gone 'approver no longer exists' 'approvers no longer exist' })
+            $(if ($n.off -gt 0) { Format-PostureCount $n.off 'approver with a disabled account' 'approvers with a disabled account' })
+            $(if ($n.lostGroups -gt 0) { Format-PostureCount $n.lostGroups 'approver group no longer exists' 'approver groups no longer exist' })
+            $(if ($n.hollow -gt 0) { Format-PostureCount $n.hollow 'approver group with no members' 'approver groups with no members' })
         ) | Where-Object { $_ }
         if (@($why).Count -gt 0 -and $required -is [bool]) { $broken.Add([ordered]@{ name = $name; detail = (@($why) -join ', ') }); return }
         if ($required -isnot [bool] -or @($n.get_Values() | Where-Object { $null -eq $_ }).Count -gt 0 -or $n.unread -gt 0) { $brokenState.unknown++ }
@@ -232,7 +232,7 @@ function Get-PostureGovernanceFact {
                     $there = Get-PostureValue $r 'GroupExists'
                     if ($there -eq $false) { $gone++ } elseif ($there -ne $true) { $open = $true }
                 }
-                if ($gone -gt 0) { $gonePlaces.Add([ordered]@{ name = [string](Get-PostureValue $o 'Name'); detail = "the $($set.kind) names $gone group(s) that no longer exist" }) }
+                if ($gone -gt 0) { $gonePlaces.Add([ordered]@{ name = [string](Get-PostureValue $o 'Name'); detail = "the $($set.kind) names $(Format-PostureCount $gone 'group that no longer exists' 'groups that no longer exist')" }) }
                 elseif ($open) { $goneUnknown++ }
             }
         }
@@ -254,7 +254,7 @@ function Get-PostureGovernanceFact {
                 $origin = [string](Get-PostureValue $r 'OriginId')
                 if (-not $origin -or $used.Contains($origin)) { continue }
                 if ($vague) { $unusedUnknown.Add([string](Get-PostureValue $c 'Name')) }
-                else { $unused.Add([ordered]@{ name = "$([string](Get-PostureValue $c 'Name')): $([string](Get-PostureValue $r 'DisplayName'))"; detail = "in the catalog, in none of its $($own.Count) access package(s)" }) }
+                else { $unused.Add([ordered]@{ name = "$([string](Get-PostureValue $c 'Name')): $([string](Get-PostureValue $r 'DisplayName'))"; detail = "in the catalog, in none of its $(Format-PostureCount $own.Count 'access package' 'access packages')" }) }
             }
             if ($vague) { $unusedUnknown.Add([string](Get-PostureValue $c 'Name')) }
         }
@@ -276,7 +276,7 @@ function Get-PostureGovernanceFact {
             $affected.accessPackageGroupsGone = @($gonePlaces | Sort-Object { $_.name })
             $open = $goneUnknown + $brokenState.goneUnknown
             if ($open -gt 0) {
-                $said = "$open access package(s), catalog(s) or polic$(if ($open -eq 1) { 'y' } else { 'ies' }) could not be read whole (gov-02-catalog-resources.json and gov-02-package-approvers.json)"
+                $said = "$(Format-PostureCount $open 'access package, catalog or policy' 'access packages, catalogs or policies') could not be read whole (gov-02-catalog-resources.json and gov-02-package-approvers.json)"
                 $partial['GV-015'] = @{ note = "Judged on the others; $said."; noAnswer = "$said. $again" }
             }
         }
@@ -337,7 +337,7 @@ function Get-PostureGovernanceFact {
         $facts.dynamicGroupsProcessingFailed = $dynamicFailed.Count
         $affected.dynamicGroupsProcessingFailed = @($dynamicFailed | Sort-Object { $_.name })
         if ($dynamicState.unsaid -gt 0) {
-            $said = "$($dynamicState.unsaid) dynamic group(s) in 07-groups-dynamic-status.json do not say whether their processing is on, or have it on and came back without a status"
+            $said = "$(Format-PostureCount $dynamicState.unsaid 'dynamic group in 07-groups-dynamic-status.json does not say whether its processing is on, or has it on and came back' 'dynamic groups in 07-groups-dynamic-status.json do not say whether their processing is on, or have it on and came back') without a status"
             $partial['GV-023'] = @{ note = "Judged on the groups that say. $said."; noAnswer = "$said, so whether their membership still follows their rule is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         }
         elseif ($dynamicState.on -eq 0) { $notApplicable['GV-023'] = 'No dynamic group has its rule processing on.' }
@@ -367,7 +367,7 @@ function Get-PostureGovernanceFact {
         $pimRows = & $load 'gov-04-pim-groups'
         $roleHolders = Get-PostureRoleHolder -Folder $Evidence
         if ($assignable.vague -eq 0 -and $assignable.n -eq 0) { $facts.roleGroupsWithoutPim = 0 }
-        elseif ($assignable.vague -gt 0) { $notEvaluated['GV-006'] = "07-groups does not say of $($assignable.vague) group(s) whether they can be assigned a role. $again" }
+        elseif ($assignable.vague -gt 0) { $notEvaluated['GV-006'] = "07-groups does not say of $(Format-PostureCount $assignable.vague 'group whether it' 'groups whether they') can be assigned a role. $again" }
         elseif ($null -eq $pimRows) { & $missing @('GV-006') 'gov-04-pim-groups' 'PrivilegedEligibilitySchedule.Read.AzureADGroup' }
         elseif ($roleHolders.source -ne 'holders') { $notEvaluated['GV-006'] = "04-role-holders.json was not collected, so which groups give people a role is not known. $again" }
         else {
@@ -386,13 +386,13 @@ function Get-PostureGovernanceFact {
             $underPim = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             foreach ($r in @(& $rows $pimRows | Where-Object { [string](Get-PostureValue $_ 'AccessId') -eq 'member' })) { $null = $underPim.Add([string](Get-PostureValue $r 'GroupId')) }
             $bare = @($giving.get_Keys() | Where-Object { -not $underPim.Contains($_) })
-            $affected.roleGroupsWithoutPim = @($bare | ForEach-Object { [ordered]@{ name = $(if ($giving[$_].name) { $giving[$_].name } else { $_ }); detail = "gives $($giving[$_].people.Count) member(s) $(@($giving[$_].roles) -join ', ') for good, and nobody is eligible for its membership" } })
+            $affected.roleGroupsWithoutPim = @($bare | ForEach-Object { [ordered]@{ name = $(if ($giving[$_].name) { $giving[$_].name } else { $_ }); detail = "gives $(Format-PostureCount $giving[$_].people.Count 'member' 'members') $(@($giving[$_].roles) -join ', ') for good, and nobody is eligible for its membership" } })
             $facts.roleGroupsWithoutPim = $bare.Count
             # A group not asked about, or a row that does not say its group, could be the one that answers; a group whose
             # members were not read, or whose name a row leaves out, could be one more without PIM.
             $unsaid = (Test-PostureRowValue @(& $rows $pimRows) 'GroupId', 'AccessId') -eq $false
-            $memberGap = @(@(Get-PostureRoleHolderGap -Holder $roleHolders -Standing) + @($(if ($nameless -gt 0) { "$nameless row(s) of 04-role-holders.json do not say which group gives the role" })) | Where-Object { $_ }) -join '; '
-            if ($bare.Count -gt 0 -and $groupsRead -lt $assignable.n) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "No PIM for Groups on $($bare.Count) group(s) that give a role, among the $groupsRead role-assignable groups that were read; the other $($assignable.n - $groupsRead) were not read. $again" }
+            $memberGap = @(@(Get-PostureRoleHolderGap -Holder $roleHolders -Standing) + @($(if ($nameless -gt 0) { "$(Format-PostureCount $nameless 'row of 04-role-holders.json does not' 'rows of 04-role-holders.json do not') say which group gives the role" })) | Where-Object { $_ }) -join '; '
+            if ($bare.Count -gt 0 -and $groupsRead -lt $assignable.n) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "No PIM for Groups on $(Format-PostureCount $bare.Count 'group that gives' 'groups that give') a role, among the $groupsRead role-assignable groups that were read; the other $(Format-PostureCount ($assignable.n - $groupsRead) 'was' 'were') not read. $again" }
             elseif ($bare.Count -gt 0 -and $unsaid) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "A row of gov-04-pim-groups.json does not say which group it is for, or whether it is for membership. $again" }
             elseif ($bare.Count -gt 0 -and $memberGap) { $notes['GV-006'] = "Judged on the groups that were read; $memberGap." }
             elseif ($memberGap) { $facts.roleGroupsWithoutPim = $null; $notEvaluated['GV-006'] = "No group without PIM among those that were read, but $memberGap. $again" }
@@ -427,13 +427,13 @@ function Get-PostureGovernanceFact {
             $row = $(if ($null -ne $provisioning -and $id -and $provisioning.ContainsKey($id)) { $provisioning[$id] })
             $jobs = Get-PostureNumber $row 'Jobs'; $wide = Get-PostureNumber $row 'UnscopedJobs'
             if ($jobs -eq 0 -and $null -ne $jobs) { $unscoped.Add([ordered]@{ name = [string](Get-PostureValue $app 'DisplayName'); detail = 'asks for no assignment and has no provisioning job' }) }
-            elseif ($wide -gt 0) { $unscoped.Add([ordered]@{ name = [string](Get-PostureValue $app 'DisplayName'); detail = "asks for no assignment; $wide provisioning job(s) without a scope" }) }
+            elseif ($wide -gt 0) { $unscoped.Add([ordered]@{ name = [string](Get-PostureValue $app 'DisplayName'); detail = "asks for no assignment; $(Format-PostureCount $wide 'provisioning job' 'provisioning jobs') without a scope" }) }
             elseif ($null -eq $jobs -or $null -eq $wide) { $provisioningUnknown++ }
         }
         $facts.ssoAppsOpenToAll = $(if ($unscoped.Count -gt 0 -or ($provisioningUnknown -eq 0 -and $sps.openSsoUnknown -eq 0)) { $unscoped.Count } else { $null })
         $affected.ssoAppsOpenToAll = @($unscoped | Sort-Object { $_.name })
-        $ssoGap = @($(if ($provisioningUnknown -gt 0) { "the provisioning of $provisioningUnknown application(s) with single sign-on that ask for no assignment was not read (10-app-provisioning.json; needs Synchronization.Read.All)" }),
-            $(if ($sps.openSsoUnknown -gt 0) { "$($sps.openSsoUnknown) service principal(s) do not say whether they have single sign-on, are on or ask for an assignment" })) | Where-Object { $_ }
+        $ssoGap = @($(if ($provisioningUnknown -gt 0) { "the provisioning of $(Format-PostureCount $provisioningUnknown 'application with single sign-on that asks' 'applications with single sign-on that ask') for no assignment was not read (10-app-provisioning.json; needs Synchronization.Read.All)" }),
+            $(if ($sps.openSsoUnknown -gt 0) { "$(Format-PostureCount $sps.openSsoUnknown 'service principal does not say whether it has single sign-on, is on or asks' 'service principals do not say whether they have single sign-on, are on or ask') for an assignment" })) | Where-Object { $_ }
         if (@($ssoGap).Count -gt 0 -and $unscoped.Count -eq 0) { $notEvaluated['GV-018'] = "None is open to all among the applications that were read, but $(@($ssoGap) -join '; '). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif (@($ssoGap).Count -gt 0) { $notes['GV-018'] = "Judged on the applications that were read; $(@($ssoGap) -join '; ')." }
         $byMode = @{}
@@ -450,7 +450,7 @@ function Get-PostureGovernanceFact {
         # Only applications signed in through SAML: every service principal can carry a Verify key, including first-party and retired apps.
         $expiring = @($apps | Where-Object { [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' -and (Get-PostureValue $_ 'SamlCertExpiry') } | Where-Object { $d = ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'SamlCertExpiry'); $d -and $d -lt $warn })
         $facts.samlCertsExpiringSoon = $(if ($ssoKnown -and (Test-PostureRowPresent @($apps | Where-Object { [string](Get-PostureValue $_ 'PreferredSingleSignOnMode') -eq 'saml' }) 'SamlCertExpiry')) { $expiring.Count } else { $null })
-        $affected.samlCertsExpiringSoon = @($expiring | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "SAML signing certificate expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'SamlCertExpiry')).ToString('yyyy-MM-dd'))" } })
+        $affected.samlCertsExpiringSoon = @($expiring | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'DisplayName'); detail = "SAML signing certificate expires $((ConvertTo-PostureUtcDateTime (Get-PostureValue $_ 'SamlCertExpiry')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } })
 
         if (@($apps | Where-Object { $_.Contains('OwnerCount') }).Count -eq 0 -and $apps.Count -gt 0) { $notEvaluated['GV-010'] = "10-service-principals.json does not say how many owners any application has: it predates the owner count, or Graph sent the service principals without their owners. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif (-not $listed -or @($apps | Where-Object { $null -eq (Get-PostureNumber $_ 'OwnerCount') }).Count -gt 0) { $notEvaluated['GV-010'] = "A service principal in 10-service-principals.json does not say whether it is an enterprise app, whether it is on, or how many owners it has, as a number (Graph may have sent it without its owners). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }

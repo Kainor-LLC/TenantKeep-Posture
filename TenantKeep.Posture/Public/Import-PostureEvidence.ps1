@@ -185,7 +185,7 @@ function Import-PostureEvidence {
         }
 
         $label = @{ sharepoint = 'SharePoint admin read'; ad = 'Active Directory' }[$kind]
-        if ($PSCmdlet.ShouldProcess($layout.root, "Import $($copy.Count) $label file(s)")) {
+        if ($PSCmdlet.ShouldProcess($layout.root, "Import $(Format-PostureCount $copy.Count "$label file" "$label files")")) {
             # One collection per folder (Enter-PostureRunLock): shared with Start-PostureRun when it is the caller. Never
             # forced: -Force here is about the files, and an import that took a live run's lock would end it for that run.
             $runLock = Enter-PostureRunLock -Folder $layout.root -Command 'Import-PostureEvidence'
@@ -198,7 +198,10 @@ function Import-PostureEvidence {
             $record = [ordered]@{
                 kind = $kind; label = $label; source = $source; importedUtc = [datetime]::UtcNow.ToString('o'); checked = $(if ($bundle) { 'sha256' } else { 'names only' })
                 collector = $(if ($bundle -and $bundle.Contains('collector')) { [string]$bundle['collector'] } else { '' })
-                collectedUtc = $(if ($bundle -and $bundle.Contains('collectedUtc')) { [string]$bundle['collectedUtc'] } else { '' })
+                # ISO 8601 in UTC, as bundle.json has it: ConvertFrom-Json made it a DateTime, which [string] wrote in US
+                # order ("11/20/2026 15:00:00") before 2026-12-10. Records of that form stay in older logs, and the report
+                # reads both (Format-PostureUtcTime). Text that is not a time is kept as it came.
+                collectedUtc = $(if ($bundle -and $bundle.Contains('collectedUtc')) { [string](Format-PostureUtcTime $bundle['collectedUtc']) } else { '' })
                 account = $(if ($bundle -and $bundle.Contains('account')) { [string]$bundle['account'] } else { '' })
                 files = @($copy); unchanged = @($same); tenantCheck = $tenantCheck
             }

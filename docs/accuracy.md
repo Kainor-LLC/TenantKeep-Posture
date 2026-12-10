@@ -12,6 +12,7 @@ This page says, for every check the product ships, which automated test proves w
 
 - [`tests/References.Tests.ps1`](../tests/References.Tests.ps1), with its cases in [`tests/ReferenceViolations.Tests.ps1`](../tests/ReferenceViolations.Tests.ps1), [`tests/ReferenceViolationsSecond.Tests.ps1`](../tests/ReferenceViolationsSecond.Tests.ps1) and [`tests/ReferenceViolationsThird.Tests.ps1`](../tests/ReferenceViolationsThird.Tests.ps1) and the fixtures in [`tests/Fixtures/reference-violations/`](../tests/Fixtures/reference-violations/): for an item of CISA SCuBA, Maester or Microsoft's Zero Trust Assessment that a check covers, a fixture breaks the item on purpose in the demo tenant's evidence, and every check that names the item must fail. Each fixture starts from a base that brings the demo up to every item, and every check a fixture judges must pass on that base. That gives the first two columns.
 - [`tests/EvidenceDegradation.Tests.ps1`](../tests/EvidenceDegradation.Tests.ps1): over the demo tenant with its Active Directory half and made-up Azure files, every evidence file is taken away in turn, and then marked as read in part (written by a step that then failed). A check that was judged and needs the file must lose its answer when it is gone; when it is read in part, no check that needs it may pass, and one that does not say its findings stand (`evidencePartial: "findingsStand"`) must have no answer. No fail may ever turn into a pass. That gives the third and fifth columns. Those columns rest on the run over every file, which CI's property-contract job and the release workflow make (`-FullEvidence`, which sets `TKP_EVIDENCE_FULL=1`); by default, in the gate, the pre-push hook and CI's test matrix, the test takes a fixed sample instead: for each domain the file the most of its checks need, the two subscription lists and a list read a row at a time (on the demo tenant, which writes no CSV, that list is read through its JSON).
+- [`tests/PartialReadFixture.Tests.ps1`](../tests/PartialReadFixture.Tests.ps1): the same read-in-part and missing-file rules for a check the demo tenant leaves with no answer, on evidence written for it: each file it needs is marked read in part, a fail stands only where its findings stand, and it never passes; and each is taken away, and the check has no answer. It lists no check with an any-of group. The checks on its two lists count in the File gone and Read in part columns too.
 - [`tests/PropertyContract.Tests.ps1`](../tests/PropertyContract.Tests.ps1): every property a check reads is changed and then taken out of every row of its file, and a check that depends on it must then have no answer, or only a fail that says it was judged on part of the data; it may never pass. A read whose caller marks it `-AbsentIsAnswer`, because the property not being there is itself the answer, is exempt, and so are the seven reads on the test's written list where an empty CSV cell is Microsoft's answer of no value. The test lists the checks it must find depending on a property and fails when one drops out. That gives the fourth column. It runs in its own CI job (`TKP_PROPERTY_CONTRACT=1`).
 - [`tests/FailedReads.Tests.ps1`](../tests/FailedReads.Tests.ps1): each collector is run with reads refused, and no file a failed read wrote may be taken as whole. It also holds the read-in-part rule on the cloud-only demo, and that a check whose findings stand keeps a fail there. It is not counted separately below.
 - [`tests/EvidenceContract.Tests.ps1`](../tests/EvidenceContract.Tests.ps1) and [`tests/EvidenceContractSecond.Tests.ps1`](../tests/EvidenceContractSecond.Tests.ps1): the same missing-file rule on the demo's hybrid half without Azure, and that a file a check does not name never changes its answer.
@@ -19,7 +20,7 @@ This page says, for every check the product ships, which automated test proves w
 To run them again:
 
 ```powershell
-./build.ps1 -Task Test -FullEvidence -TestPath tests/References.Tests.ps1, tests/ReferenceViolations.Tests.ps1, tests/ReferenceViolationsSecond.Tests.ps1, tests/ReferenceViolationsThird.Tests.ps1, tests/EvidenceDegradation.Tests.ps1, tests/FailedReads.Tests.ps1, tests/PropertyContract.Tests.ps1
+./build.ps1 -Task Test -FullEvidence -TestPath tests/References.Tests.ps1, tests/ReferenceViolations.Tests.ps1, tests/ReferenceViolationsSecond.Tests.ps1, tests/ReferenceViolationsThird.Tests.ps1, tests/EvidenceDegradation.Tests.ps1, tests/PartialReadFixture.Tests.ps1, tests/FailedReads.Tests.ps1, tests/PropertyContract.Tests.ps1
 ./build.ps1 -Task Accuracy   # writes this page again
 ```
 
@@ -38,15 +39,15 @@ The report's score is a weighted pass rate over the checks that were judged. A c
 
 | Proof | Checks |
 |---|---|
-| Checks shipped | 572 |
-| Fails on a violation fixture | 264 |
-| Passes on the compliant base of a fixture | 264 |
-| No answer when a file it needs is missing: every file | 477 |
+| Checks shipped | 582 |
+| Fails on a violation fixture | 274 |
+| Passes on the compliant base of a fixture | 274 |
+| No answer when a file it needs is missing: every file | 487 |
 | No answer when a file it needs is missing: some files (an any-of group not taken whole) | 8 |
 | Needs no evidence file (judged from optional files or the profile) | 12 |
-| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 431 |
-| Read in part: no answer | 463 |
-| Read in part: findings stand, never passes | 22 |
+| No answer, or only a fail judged on part of the data, when a property it reads is missing; never a pass | 440 |
+| Read in part: no answer | 472 |
+| Read in part: findings stand, never passes | 23 |
 
 ## Every check
 
@@ -138,7 +139,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | ID-085 | PIM finds no role assigned outside it | Maester MT.1031 | yes | yes | yes | no answer |
 | ID-086 | App registrations use safe redirect addresses | no | no | yes | yes | no answer |
 | ID-087 | No risky workload identity left unaddressed | no | no | no | yes | no |
-| ID-088 | No GitHub or GitLab trust on a repository path that can be renamed | Maester MT.1226 | yes | yes | yes | no answer |
+| ID-088 | No GitHub or GitLab trust on a repository path that can be renamed | Maester MT.1226 | yes | no | yes | no |
 
 ### Authentication methods (17)
 
@@ -262,7 +263,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | DEV-049 | iOS compliance asks for a strong passcode and a screen lock within five minutes | no | no | yes | yes | no answer |
 | DEV-050 | iOS compliance sets a minimum iOS version | Maester MT.1230 | yes | yes | yes | no answer |
 
-### Endpoint security (55)
+### Endpoint security (64)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -273,7 +274,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-005 | Defender Antivirus policy assigned: real-time, cloud, PUA, sample submission, scheduled scan | Zero Trust 24575 | yes | yes | yes | no answer |
 | EP-006 | Tamper protection on | no | no | yes | yes | no answer |
 | EP-007 | Network protection in block mode | no | no | yes | yes | no answer |
-| EP-008 | Attack surface reduction rules: every rule blocking, none off | Zero Trust 24574 | yes | yes | no | no answer |
+| EP-008 | Attack surface reduction rules: every rule blocking, none off | Maester MT.1178, Zero Trust 24574 | yes | yes | no | no answer |
 | EP-009 | No ASR-only exclusions, or each documented | no | no | yes | no | never passes |
 | EP-010 | SmartScreen on in the shell, override blocked | no | no | yes | no | no answer |
 | EP-011 | Office macros from the internet blocked | no | no | yes | no | no answer |
@@ -321,8 +322,17 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EP-055 | No discovered device that can be onboarded is left without Defender | no | no | yes | yes | no answer |
 | EP-056 | No device holds critical and ordinary credentials together | Maester MT.1086 | yes | yes | no | no answer |
 | EP-057 | Devices with critical credentials have a TPM | no | no | yes | no | no answer |
+| EP-058 | iOS work apps ask for a strong PIN | Maester MT.1238 | yes | yes | yes | no answer |
+| EP-059 | iOS work apps keep organization data in managed apps, encrypted | Maester MT.1239, Maester MT.1240 | yes | yes | yes | no answer |
+| EP-060 | iOS work apps set minimum versions and limit offline access | Maester MT.1241, Maester MT.1242 | yes | yes | yes | no answer |
+| EP-061 | iOS work apps act on the device threat level | Maester MT.1243 | yes | yes | yes | no answer |
+| EP-062 | Android work apps ask for a strong PIN | Maester MT.1244 | yes | yes | yes | no answer |
+| EP-063 | Android work apps keep organization data in managed apps, encrypted and out of screenshots | Maester MT.1245, Maester MT.1246, Maester MT.1250 | yes | yes | yes | no answer |
+| EP-064 | Android work apps set minimum versions and limit offline access | Maester MT.1247, Maester MT.1248 | yes | yes | yes | no answer |
+| EP-065 | Android work apps act on the device threat level | Maester MT.1249 | yes | yes | yes | no answer |
+| EP-066 | Android work apps refuse devices that fail Google's Play Integrity check | Maester MT.1251 | yes | yes | yes | no answer |
 
-### Email security (50)
+### Email security (51)
 
 | ID | Check | Violation | Compliant | File gone | Property gone | Read in part |
 |---|---|---|---|---|---|---|
@@ -366,7 +376,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EM-038 | No mail flow rule skips Safe Attachments or Safe Links | no | no | yes | no | no answer |
 | EM-039 | No individual senders on the anti-spam allowed list | no | no | yes | yes | no answer |
 | EM-040 | Remote domains do not allow automatic forwarding | SCuBA MS.EXO.1.1v2 | yes | yes | yes | no answer |
-| EM-041 | Anti-malware policies do not notify internal senders | Maester ORCA.110 | yes | yes | yes | no answer |
+| EM-041 | Anti-malware policies do not notify internal senders | Maester ORCA.110 | yes | yes | no | no answer |
 | EM-042 | Modern authentication is on for Exchange Online | Maester MT.1044 | yes | yes | yes | no answer |
 | EM-043 | Delicensing resiliency is on (more than 5,000 Exchange licences) | Maester MT.1083 | yes | no | yes | no |
 | EM-044 | Mail does not go out from the onmicrosoft.com domain | Maester MT.1074 | yes | partly | yes | no answer |
@@ -376,6 +386,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | EM-048 | Impersonation protection for partner domains | SCuBA MS.SECURITYSUITE.2.3v1 | yes | yes | yes | no answer |
 | EM-049 | Every part of Teams protection is on | Zero Trust 41114 | yes | yes | yes | no answer |
 | EM-050 | No app limited to some mailboxes holds the same access to every mailbox | Maester MT.1252 | yes | yes | yes | never passes |
+| EM-051 | Every app with a mail, calendar or contacts permission in Entra is restricted by an application access policy | Maester MT.1058 | yes | yes | yes | never passes |
 
 ### Data protection (27)
 
@@ -603,7 +614,7 @@ Columns: **Violation** names the reference items whose fixture the check fails o
 | AZ-001 | Management group hierarchy, no subscription at the tenant root | no | no | yes | yes | no answer |
 | AZ-002 | Microsoft cloud security benchmark assigned on every subscription | no | no | yes | yes | no answer |
 | AZ-003 | Defender for Cloud plans on where the resource types exist | no | no | yes | yes | never passes |
-| AZ-004 | Defender CSPM enabled | no | no | no | yes | no |
+| AZ-004 | Defender CSPM enabled | no | no | yes | yes | no answer |
 | AZ-005 | Security contact with alert notifications on every subscription | no | no | yes | yes | never passes |
 | AZ-006 | Activity log exported from every subscription | no | no | yes | yes | never passes |
 | AZ-007 | Delete locks on Key Vaults and Recovery Services vaults | no | no | yes | no | no answer |
@@ -716,9 +727,9 @@ ID-004, ID-005, ID-007, ID-010, ID-011, ID-013, ID-015, ID-016, ID-023, ID-024, 
 
 ### Not shown losing its answer when a file it needs is gone (75)
 
-Not judged in the tenant EvidenceDegradation.Tests.ps1 uses (not applicable there, covered by another product, or a file it needs is not in it), or every file it can judge on has another beside it, so taking one file away shows nothing for these.
+Not judged in the tenant EvidenceDegradation.Tests.ps1 uses (not applicable there, covered by another product, or a file it needs is not in it), or every file it can judge on has another beside it, so taking one file away shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.
 
-ID-005, ID-014, ID-060, ID-087, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-004, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
+ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
 
 ### Shown for some of its files only (8)
 
@@ -726,14 +737,14 @@ An any-of group of these checks has two or more files in the tenant, and the gro
 
 ID-004, ID-012, ID-059, ID-062, AU-017, DEV-023, EM-021, EM-044
 
-### Not on the property list (141)
+### Not on the property list (142)
 
 PropertyContract.Tests.ps1 does not find these depending on a property of a file in its tenant.
 
-ID-010, ID-019, ID-022, ID-028, ID-029, ID-032, ID-038, ID-039, ID-051, ID-052, ID-064, ID-073, AU-007, CA-026, CA-027, DEV-001, DEV-004, DEV-007, DEV-008, DEV-010, DEV-014, DEV-018, DEV-019, DEV-021, DEV-022, DEV-023, DEV-024, DEV-025, DEV-032, DEV-036, EP-001, EP-008, EP-009, EP-010, EP-011, EP-012, EP-013, EP-017, EP-026, EP-030, EP-032, EP-049, EP-056, EP-057, EM-010, EM-011, EM-013, EM-015, EM-021, EM-024, EM-033, EM-038, PV-003, PV-005, PV-007, PV-008, PV-009, PV-015, CL-006, CL-007, CL-015, CL-018, CP-002, CP-003, CP-008, CP-009, CP-010, CP-013, CP-014, CP-015, CP-016, CP-017, GV-005, GV-007, GV-008, GV-011, OP-001, OP-002, OP-003, OP-004, OP-006, OP-007, OP-008, UX-001, UX-002, UX-004, UX-005, UX-007, UX-010, UX-014, UX-015, UX-019, UX-023, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-007, AZ-013, AZ-015, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-024, AZ-025, AZ-030, AZ-042, AZ-057, HY-010, HY-019, HY-021, HY-034, HY-035
+ID-010, ID-019, ID-022, ID-028, ID-029, ID-032, ID-038, ID-039, ID-051, ID-052, ID-064, ID-073, AU-007, CA-026, CA-027, DEV-001, DEV-004, DEV-007, DEV-008, DEV-010, DEV-014, DEV-018, DEV-019, DEV-021, DEV-022, DEV-023, DEV-024, DEV-025, DEV-032, DEV-036, EP-001, EP-008, EP-009, EP-010, EP-011, EP-012, EP-013, EP-017, EP-026, EP-030, EP-032, EP-049, EP-056, EP-057, EM-010, EM-011, EM-013, EM-015, EM-021, EM-024, EM-033, EM-038, EM-041, PV-003, PV-005, PV-007, PV-008, PV-009, PV-015, CL-006, CL-007, CL-015, CL-018, CP-002, CP-003, CP-008, CP-009, CP-010, CP-013, CP-014, CP-015, CP-016, CP-017, GV-005, GV-007, GV-008, GV-011, OP-001, OP-002, OP-003, OP-004, OP-006, OP-007, OP-008, UX-001, UX-002, UX-004, UX-005, UX-007, UX-010, UX-014, UX-015, UX-019, UX-023, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-007, AZ-013, AZ-015, AZ-017, AZ-018, AZ-019, AZ-020, AZ-021, AZ-024, AZ-025, AZ-030, AZ-042, AZ-057, HY-010, HY-019, HY-021, HY-034, HY-035
 
 ### Not shown on a file read in part (75)
 
-Not judged in the tenant EvidenceDegradation.Tests.ps1 uses, or every file it can judge on has another beside it, so marking one file read in part shows nothing for these.
+Not judged in the tenant EvidenceDegradation.Tests.ps1 uses, or every file it can judge on has another beside it, so marking one file read in part shows nothing for these, and PartialReadFixture.Tests.ps1 has no fixture for them.
 
-ID-005, ID-014, ID-060, ID-087, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-004, AZ-021, AZ-028, AZ-047, AZ-055, HY-028
+ID-005, ID-014, ID-060, ID-087, ID-088, AU-008, AU-010, CA-026, CA-027, CA-033, DEV-014, DEV-022, DEV-032, EP-025, EP-038, EP-049, EP-053, EP-054, EM-025, EM-043, CL-001, CL-002, CL-003, CL-004, CL-005, CL-006, CL-008, CL-014, CL-016, CL-017, CL-021, CL-022, CL-025, CL-026, CL-029, CP-004, CP-005, GV-005, OP-008, UX-008, NET-001, NET-002, NET-003, NET-004, NET-005, NET-006, NET-007, NET-008, NET-009, NET-010, NET-011, NET-012, NET-013, NET-014, NET-015, NET-016, NET-017, NET-018, NET-019, NET-020, NET-021, NET-022, NET-023, NET-024, NET-025, NET-026, NET-027, NET-028, NET-029, NET-030, AZ-021, AZ-028, AZ-047, AZ-055, HY-028

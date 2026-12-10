@@ -157,7 +157,7 @@ try {
             $pfx = [Convert]::FromBase64String([string]$secret.value)
             $purviewCertificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx, [string]$null, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
             Connect-IPPSSession -Certificate $purviewCertificate -AppId $purviewAppId -Organization $organization -ShowBanner:$false
-            $purviewOpen = $true; Write-Output "Purview session open (certificate $($purviewCertificate.Thumbprint.Substring(0, 8))..., expires $($purviewCertificate.NotAfter.ToString('yyyy-MM-dd')))"
+            $purviewOpen = $true; Write-Output "Purview session open (certificate $($purviewCertificate.Thumbprint.Substring(0, 8))..., expires $($purviewCertificate.NotAfter.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)))"
         }
         catch { $skipped['Purview'] = $_.Exception.Message; Write-Output "Purview sign-in failed; skipped: $($_.Exception.Message)" }
     }
@@ -284,7 +284,7 @@ try {
     # machine (every file against the collector's bundle.json, the forest's sign-in names against the tenant's domains).
     $hybrid = Join-Path $client 'hybrid'
     if (@(Get-ChildItem -Path $hybrid -Filter 'ad-*' -File -ErrorAction SilentlyContinue).Count -gt 0) {
-        try { $imported = Import-PostureEvidence -Path $hybrid -Run $folder -NoReport -Force:$false -Confirm:$false; Write-Output "hybrid: $(@($imported.Files).Count + @($imported.Unchanged).Count) Active Directory file(s) in the run ($($imported.Checked); $($imported.TenantCheck))" }
+        try { $imported = Import-PostureEvidence -Path $hybrid -Run $folder -NoReport -Force:$false -Confirm:$false; $adFiles = @($imported.Files).Count + @($imported.Unchanged).Count; Write-Output "hybrid: $adFiles Active Directory $(if ($adFiles -eq 1) { 'file' } else { 'files' }) in the run ($($imported.Checked); $($imported.TenantCheck))" }
         catch { $skipped['Hybrid'] = $_.Exception.Message; Write-Output "hybrid evidence not used: $($_.Exception.Message)" }
     }
 

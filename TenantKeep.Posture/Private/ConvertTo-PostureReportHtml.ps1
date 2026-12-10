@@ -15,7 +15,7 @@ function ConvertTo-PostureReportHtml {
     $sb = [System.Text.StringBuilder]::new()
     $w = { param([string] $Text = '') $null = $sb.AppendLine($Text) }
     $h = { param([object] $Text) [System.Net.WebUtility]::HtmlEncode([string]$Text) }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $num = { param($x, [string] $suffix = '') if ($null -eq $x) { 'not collected yet' } else { "$x$suffix" } }
     $statusLabel = @{ pass = 'Pass'; fail = 'Fail'; notEvaluated = 'Not evaluated'; notApplicable = 'Not applicable'; acceptedRisk = 'Accepted risk'; coveredBy = 'Covered by' }
     $frameworkLabel = [ordered]@{ 'nist-csf-2' = 'NIST CSF 2.0'; iso27001 = 'ISO 27001:2022'; cmmc = 'CMMC 2.0 and NIST 800-171'; 'cisa-scuba' = 'CISA SCuBA'; hipaa = 'HIPAA'; pci = 'PCI DSS'; soc2 = 'SOC 2'; 'nist-800-171' = 'NIST 800-171' }
@@ -89,7 +89,7 @@ function ConvertTo-PostureReportHtml {
         & $w "<div class=`"banner warn`">Licence: $(& $h $(if ($r.licence.reason) { $r.licence.reason } else { 'not licensed' })) To try every domain for 30 days, <a href=`"$(& $h $trialLink)`" target=`"_blank`" rel=`"noopener`">request a trial</a>.</div>"
     }
     elseif ($r.licence -and $r.licence.Contains('trial') -and $r.licence.trial) {
-        $ends = $(try { (ConvertTo-PostureUtcDateTime $r.licence.expiresUtc).ToString('yyyy-MM-dd') } catch { [string]$r.licence.expiresUtc })
+        $ends = $(try { (ConvertTo-PostureUtcDateTime $r.licence.expiresUtc).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } catch { [string]$r.licence.expiresUtc })
         & $w "<div class=`"banner warn`">Trial licence for $(& $h $r.licence.customer), ends $(& $h $ends). <a href=`"https://tenantkeep.app/#pricing`" target=`"_blank`" rel=`"noopener`">Licences</a>.</div>"
     }
     & $w "<div class=`"meta`">Prepared by $(& $h $prepared). Tenant $(if ($r.tenantName) { & $h "$($r.tenantName) " })<code>$(& $h $r.tenantId)</code>. Evidence collected $(& $fmtDate $r.collectedUtc). Generated $(& $fmtDate $r.generatedUtc) with TenantKeep.Posture $(& $h $r.appendix.moduleVersion), catalog $(& $h $r.appendix.catalogVersion), baseline $(& $h $r.appendix.baseline).$(if ($r.licence -and $r.licence.licensed) { " Licensed to $(& $h $r.licence.customer), $(& $h $r.licence.tier) tier, until $(& $fmtDate $r.licence.expiresUtc)." })$(if ($r.build) { " $(& $h $r.build.detail)" })</div>"
@@ -110,7 +110,7 @@ function ConvertTo-PostureReportHtml {
     }
     if ($rh -and @($rh.failures).Count -gt 0) {
         $parts = @($rh.byCause.Keys | ForEach-Object { "$($rh.byCause[$_]) $($_.ToLowerInvariant())" }) -join ', '
-        & $w "<div class=`"banner warn`"><strong>$(@($rh.failures).Count) step(s) could not be read</strong> ($(& $h $parts)). The checks that depend on them say not evaluated. <a href=`"#health`">Run Health</a> says why for each$(if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { ', what to grant, and how to collect just those again' } elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { '; none of them is fixed by collecting again the same way, and a row that can be read another way says how' } else { '; none of them is fixed by collecting again' }).</div>"
+        & $w "<div class=`"banner warn`"><strong>$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read</strong> ($(& $h $parts)). The checks that depend on $(if (@($rh.failures).Count -eq 1) { 'it' } else { 'them' }) say not evaluated. <a href=`"#health`">Run Health</a> says why$(if (@($rh.failures).Count -ne 1) { ' for each' })$(if (@($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count -gt 0) { ", what to grant, and how to collect just $(if (@($rh.failures).Count -eq 1) { 'that step' } else { 'those' }) again" } elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { "; $(if (@($rh.failures).Count -eq 1) { 'it is not' } else { 'none of them is' }) fixed by collecting again the same way, and a row that can be read another way says how" } else { "; $(if (@($rh.failures).Count -eq 1) { 'it is not' } else { 'none of them is' }) fixed by collecting again" }).</div>"
     }
     # What the assessment still lacks, each piece with who can add it and how. The rows are data (the completion
     # block of checks/catalog.json through Get-PostureCompletion); nothing here knows a check or a collector.
@@ -152,7 +152,7 @@ function ConvertTo-PostureReportHtml {
     $sevOpen = @('Critical', 'High', 'Medium', 'Low' | ForEach-Object { $sv = $_; [ordered]@{ label = $sv; value = @($r.results | Where-Object { $_.status -eq 'fail' -and $_.severity -eq $sv }).Count; tone = @{ Critical = 'err'; High = 'warn'; Medium = 'c1'; Low = 'na' }[$sv] } })
     $storyCards += ConvertTo-PostureChartCard -Title 'Open Findings by Severity' -Takeaway "$(@($sevOpen)[0].value) critical and $(@($sevOpen)[1].value) high findings are open." -Body (ConvertTo-PostureRankedBarChart -Name 'Open findings by severity' -KeepOrder -Item $sevOpen) -ViewAllLabel 'Go to Recommendations'
     if ($st.Contains('funnel') -and $st.funnel) { $storyCards += ConvertTo-PostureChartCard -Title 'Attack Path: Phishing to Admin' -Takeaway $st.funnel.takeaway -ViewAllDomain 'auth' -Body (ConvertTo-PostureRankedBarChart -Name 'Attack path' -KeepOrder -Item @($steps = @($st.funnel.steps); for ($i = 0; $i -lt $steps.Count; $i++) { [ordered]@{ label = $steps[$i].label; value = $steps[$i].value; tone = $(if ($i -eq 0) { 'c1' } elseif ($i -eq $steps.Count - 1) { 'err' } else { 'warn' }) } })) }
-    if ($st.Contains('ledger') -and $st.ledger) { $storyCards += ConvertTo-PostureChartCard -Title 'Accepted Risks by Expiry' -Takeaway "$($st.ledger.total) accepted risk(s); $($st.ledger.buckets['Expired']) expired and $($st.ledger.buckets['Within 30 days']) expire within 30 days." -Body (ConvertTo-PostureRankedBarChart -Name 'Accepted risks by expiry' -KeepOrder -Item @($st.ledger.buckets.Keys | ForEach-Object { [ordered]@{ label = $_; value = $st.ledger.buckets[$_]; tone = $(if ($_ -eq 'Expired') { 'err' } elseif ($_ -eq 'Within 30 days') { 'warn' } else { 'c1' }) } })) }
+    if ($st.Contains('ledger') -and $st.ledger) { $storyCards += ConvertTo-PostureChartCard -Title 'Accepted Risks by Expiry' -Takeaway "$(Format-PostureCount $st.ledger.total 'accepted risk' 'accepted risks'); $($st.ledger.buckets['Expired']) expired and $(Format-PostureCount $st.ledger.buckets['Within 30 days'] 'expires' 'expire') within 30 days." -Body (ConvertTo-PostureRankedBarChart -Name 'Accepted risks by expiry' -KeepOrder -Item @($st.ledger.buckets.Keys | ForEach-Object { [ordered]@{ label = $_; value = $st.ledger.buckets[$_]; tone = $(if ($_ -eq 'Expired') { 'err' } elseif ($_ -eq 'Within 30 days') { 'warn' } else { 'c1' }) } })) }
     & $w ('<div class="charts story">' + ($storyCards -join '') + '</div>')
     # Outcomes a board asks about, each a score with its trend across runs.
     if ($st.Contains('outcomes') -and @($st.outcomes).Count) {
@@ -262,6 +262,7 @@ function ConvertTo-PostureReportHtml {
         $most = $(if ($top.Count) { '<p class="hint">Devices with it, for the vulnerabilities on the most devices</p>' + (ConvertTo-PostureRankedBarChart -Name 'Devices by critical vulnerability' -KeepOrder -Item $top) } else { '' })
         $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Critical Vulnerabilities' -Takeaway $ch.vulnerabilities.takeaway -ViewAllDomain 'endpoint' -Body ((ConvertTo-PostureTileRow -Tile @($ch.vulnerabilities.item)) + $most)
     }
+    if ($ch.Contains('appProtection')) { $areas.Endpoint += ConvertTo-PostureAppProtectionCard -Chart $ch.appProtection }
     if ($ch.Contains('incidentsWeekly')) { $areas.Endpoint += ConvertTo-PostureChartCard -Title 'Defender Incidents per Week' -Takeaway $ch.incidentsWeekly.takeaway -ViewAllDomain 'endpoint' -Body (ConvertTo-PostureLineChart -Name 'Defender incidents per week' -SeriesName 'All incidents' -SecondName 'High severity' -Point @($ch.incidentsWeekly.point)) }
     $mailSec = @($(if ($r.Contains('inventory')) { $r.inventory | Where-Object { $_.key -eq 'mail-domains' -and $_.total -gt 0 } }))
     if ($mailSec.Count) {
@@ -273,7 +274,7 @@ function ConvertTo-PostureReportHtml {
         $short = { param($row) ($row.DMARC -notin 'reject', 'quarantine', 'not read') -or ($row.DKIM -notin 'on', 'not read') -or ($row.SPF -ne 'not read' -and $row.SPF -notlike 'hard fail*') }
         $gaps = @($custom | Where-Object { & $short $_ }).Count
         $blank = @($custom | Where-Object { 'not read' -in @($_.DKIM, $_.SPF, $_.DMARC) }).Count
-        $areas.Email += ConvertTo-PostureChartCard -Class 'wide' -Title 'Email Authentication by Domain' -Takeaway "$gaps of $($custom.Count) custom domain(s) short of DKIM on, SPF hard fail and DMARC at quarantine or reject$(if ($blank) { "; $blank not fully read" })." -ViewAllDomain 'email' -Body $grid
+        $areas.Email += ConvertTo-PostureChartCard -Class 'wide' -Title 'Email Authentication by Domain' -Takeaway "$gaps of $(Format-PostureCount $custom.Count 'custom domain' 'custom domains') short of DKIM on, SPF hard fail and DMARC at quarantine or reject$(if ($blank) { "; $blank not fully read" })." -ViewAllDomain 'email' -Body $grid
     }
     $areas.'Collaboration and Data' += & $rank 'Sites by Sharing Level' 'siteSharing' 'collaboration' -Keep
     if ($ch.Contains('dataProtection')) { $areas.'Collaboration and Data' += ConvertTo-PostureDataProtectionCard -Chart $ch.dataProtection }
@@ -430,7 +431,7 @@ function ConvertTo-PostureReportHtml {
         $tr = $r.trend
         $signed = { param($d) if ($null -eq $d) { 'n/a' } elseif ($d -ge 0) { "+$d" } else { "$d" } }
         & $w "<section class=`"view`" id=`"trend`"><h2>Trend since $(& $h (& $fmtDate $tr.previousCheckedUtc))</h2>"
-        & $w "<p><strong>Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter)</strong> ($(& $signed $tr.scoreDelta)); checks judged: $(& $h $tr.coverageBefore.text) before, <span class=`"coverage`" data-coverage-for=`"trend`">$(& $h $tr.coverageAfter.text)</span> now. $(@($tr.newFailures).Count) check(s) started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved.</p>$(& $partialOf $tr.coverageAfter 'trend')"
+        & $w "<p><strong>Score $(& $num $tr.scoreBefore) to $(& $num $tr.scoreAfter)</strong> ($(& $signed $tr.scoreDelta)); checks judged: $(& $h $tr.coverageBefore.text) before, <span class=`"coverage`" data-coverage-for=`"trend`">$(& $h $tr.coverageAfter.text)</span> now. $(Format-PostureCount @($tr.newFailures).Count 'check' 'checks') started failing, $(@($tr.resolved).Count) resolved, $(@($tr.affectedMoved).Count) moved.</p>$(& $partialOf $tr.coverageAfter 'trend')"
         if ($tr.Contains('tierNote') -and $tr.tierNote) { & $w "<p class=`"hint`">$(& $h $tr.tierNote)</p>" }
         if ($tr.catalogChanged) { & $w "<p class=`"hint`">The check catalog changed between these runs ($(& $h $tr.catalogBefore) to $(& $h $tr.catalogAfter)), so the two scores are not measured the same way. $(& $h (@($tr.catalogNotes) -join ' '))</p>" }
         foreach ($pair in @(@('Started failing', $tr.newFailures), @('Resolved', $tr.resolved))) {
@@ -463,7 +464,7 @@ function ConvertTo-PostureReportHtml {
     if ($r.copilot -and $r.copilot.present) {
         $cp = $r.copilot
         & $w '<section class="view" id="copilot"><h2>Copilot Readiness</h2>'
-        if ($cp.blocked) { & $w "<p class=`"banner blocked`"><strong>Blocked.</strong> $(@($cp.blockedBy).Count) hard gate(s) not passed: $(& $h (@($cp.blockedBy | ForEach-Object { "$($_.code) $($_.title) ($($statusLabel[$_.status]))" }) -join '; ')).</p>" }
+        if ($cp.blocked) { & $w "<p class=`"banner blocked`"><strong>Blocked.</strong> $(Format-PostureCount @($cp.blockedBy).Count 'hard gate' 'hard gates') not passed: $(& $h (@($cp.blockedBy | ForEach-Object { "$($_.code) $($_.title) ($($statusLabel[$_.status]))" }) -join '; ')).</p>" }
         else { & $w "<p class=`"banner ready`"><strong>Readiness $(& $num $cp.readinessPct '%').</strong> $(& $h $cp.standing)</p>" }
         & $w '<table><thead><tr><th>Gate</th><th>Hard Gate</th><th>Status</th><th>Title</th><th>Affected</th></tr></thead><tbody>'
         foreach ($g in $cp.gates) { & $w "<tr class=`"st-$($g.status)`" data-check=`"$(& $h $g.id)`"><td>$(& $h $g.code)</td><td>$(if ($g.hard) { 'Yes' })</td><td><span class=`"status $(& $h $g.status)`">$(& $h $statusLabel[$g.status])</span></td><td>$(& $h $g.title)</td><td>$(if ($g.affectedCount -gt 0) { $g.affectedCount })</td></tr>" }
@@ -478,7 +479,7 @@ function ConvertTo-PostureReportHtml {
     if (-not $r.ca -and $caMissing.Count) { & $w "<p class=`"na-panel`">The Conditional Access snapshot in this run is incomplete: $(& $h ($caMissing -join ', ')) $(if ($caMissing.Count -eq 1) { 'is' } else { 'are' }) missing, so its pages are left out. Run Health says which read failed; <code>$(& $h $(if ($r.Contains('caResume')) { $r.caResume } else { Get-PostureResumeCommand -Collector Entra }))</code> takes the snapshot again.</p>" }
     elseif (-not $r.ca) { & $w '<p class="na-panel">No Conditional Access snapshot in the evidence folder.</p>' }
     else {
-        & $w "<p>$(@($r.ca.policies).Count) policies, $($r.ca.flagCount) health flag(s). The full documentation with a page per policy is <code>ca-document.html</code> next to the snapshot.</p>"
+        & $w "<p>$(Format-PostureCount @($r.ca.policies).Count 'policy' 'policies'), $(Format-PostureCount $r.ca.flagCount 'health flag' 'health flags'). The full documentation with a page per policy is <code>ca-document.html</code> next to the snapshot.</p>"
         $cols = @($r.ca.matrix.columns)
         & $w ('<div class="scroll"><table class="matrix"><thead><tr><th>Policy</th>' + (@($cols | ForEach-Object { "<th>$(& $h $_.label)</th>" }) -join '') + '</tr></thead><tbody>')
         foreach ($row in $r.ca.matrix.rows) {
@@ -502,7 +503,7 @@ function ConvertTo-PostureReportHtml {
     $allRecs = @($r.recommendations.Values | ForEach-Object { $_ })
     $fixes = @($allRecs | Where-Object { $_.category -ne 'improve' }).Count
     & $w '<section class="view" id="recommendations"><h2>Recommendations</h2>'
-    & $w "<p class=`"lede`">$fixes finding(s) to fix and $($allRecs.Count - $fixes) improvement(s), most urgent first. Within each priority the quick fixes come first, then what affects the most. Each card has the steps, the portal page and the Microsoft Learn article.</p>"
+    & $w "<p class=`"lede`">$(Format-PostureCount $fixes 'finding' 'findings') to fix and $(Format-PostureCount ($allRecs.Count - $fixes) 'improvement' 'improvements'), most urgent first. Within each priority the quick fixes come first, then what affects the most. Each card has the steps, the portal page and the Microsoft Learn article.</p>"
     # Do today: quick fixes users will barely notice, the place to start.
     if ($r.Contains('doToday') -and @($r.doToday).Count -gt 0) {
         # Ten at most: a list for one day. The rest carry the same chips on their cards.
@@ -824,16 +825,24 @@ function ConvertTo-PostureReportHtml {
     $staleFiles = @($(if ($rh -and $rh.Contains('stale')) { $rh.stale })); $cutShort = @($(if ($rh -and $rh.Contains('cutShort')) { $rh.cutShort }))
     $notAttempted = @($(if ($rh -and $rh.Contains('notAttempted')) { $rh.notAttempted }))
     $interrupted = ($stopped.Count + $unfinished.Count + $staleFiles.Count + $cutShort.Count + $notAttempted.Count) -gt 0
+    # A later attempt this sign-in could not reach: the read made earlier in the run stands, and is what the checks read.
+    $keptEarlier = @($(if ($rh -and $rh.Contains('keptEarlier')) { $rh.keptEarlier }))
+    if ($keptEarlier.Count) {
+        & $w "<h3>Kept From an Earlier Read</h3><p>$(Format-PostureCount $keptEarlier.Count 'step was' 'steps were') tried again with a sign-in that cannot read $(if ($keptEarlier.Count -eq 1) { 'it' } else { 'them' }). The read made earlier in this run is kept, and the checks are judged on it:</p>"
+        & $w '<table><thead><tr><th>Domain</th><th>Step</th><th>Read</th><th>Tried Again</th><th>Why Not Read Again</th></tr></thead><tbody>'
+        foreach ($x in $keptEarlier) { & $w "<tr><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td><td>$(& $h (& $fmtDate $x.readUtc))</td><td>$(& $h (& $fmtDate $x.triedUtc))</td><td>$(& $h $x.message)</td></tr>" }
+        & $w '</tbody></table>'
+    }
     if ($interrupted) {
         & $w '<h3>Where the Collection Stopped</h3>'
-        if ($unfinished.Count) { & $w "<p class=`"banner warn`"><strong>$($unfinished.Count) domain(s) did not finish: $(& $h ($unfinished -join ', ')).</strong> The process stopped before the end. Their checks say not evaluated. This collects only what is missing, into the same run:</p><div class=`"cmd`"><code id=`"cmd-resume-stopped`">$(& $h $rh.resume)</code><button type=`"button`" data-copy=`"cmd-resume-stopped`">Copy</button></div>" }
+        if ($unfinished.Count) { & $w "<p class=`"banner warn`"><strong>$(Format-PostureCount $unfinished.Count 'domain' 'domains') did not finish: $(& $h ($unfinished -join ', ')).</strong> The process stopped before the end. $(if ($unfinished.Count -eq 1) { 'Its' } else { 'Their' }) checks say not evaluated. This collects only what is missing, into the same run:</p><div class=`"cmd`"><code id=`"cmd-resume-stopped`">$(& $h $rh.resume)</code><button type=`"button`" data-copy=`"cmd-resume-stopped`">Copy</button></div>" }
         if ($stopped.Count) {
             & $w '<p>Steps that started and never finished:</p><table><thead><tr><th>Domain</th><th>Step</th></tr></thead><tbody>'
             foreach ($x in $stopped) { & $w "<tr><td>$(& $h $(if ($x.collector) { $x.collector } else { 'Run' }))</td><td>$(& $h $x.step)</td></tr>" }
             & $w '</tbody></table>'
         }
         if ($notAttempted.Count) {
-            & $w "<p>$($notAttempted.Count) step(s) were not attempted, because the sign-in they depend on had ended:</p><table><thead><tr><th>Domain</th><th>Step</th></tr></thead><tbody>"
+            & $w "<p>$(Format-PostureCount $notAttempted.Count 'step was not attempted, because the sign-in it depends' 'steps were not attempted, because the sign-in they depend') on had ended:</p><table><thead><tr><th>Domain</th><th>Step</th></tr></thead><tbody>"
             foreach ($x in $notAttempted) { & $w "<tr><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td></tr>" }
             & $w '</tbody></table>'
         }
@@ -842,7 +851,7 @@ function ConvertTo-PostureReportHtml {
             foreach ($x in $staleFiles) { & $w "<tr><td><code>$(& $h $x.file)</code></td><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td></tr>" }
             & $w '</tbody></table>'
         }
-        if ($cutShort.Count) { & $w "<p>$($cutShort.Count) file(s) were not finished and are never read: $(@($cutShort | ForEach-Object { '<code>' + (& $h $_) + '</code>' }) -join ', '). Collecting the domain again within a day carries on a long list from where it stopped; otherwise the list is read again.</p>" }
+        if ($cutShort.Count) { & $w "<p>$(Format-PostureCount $cutShort.Count 'file was not finished and is' 'files were not finished and are') never read: $(@($cutShort | ForEach-Object { '<code>' + (& $h $_) + '</code>' }) -join ', '). Collecting the domain again within a day carries on a long list from where it stopped; otherwise the list is read again.</p>" }
     }
     # With the licences not known the banner above says what to do about them, which can be to collect again, so the
     # sentence does not say there is nothing to collect.
@@ -853,11 +862,11 @@ function ConvertTo-PostureReportHtml {
         # tenant does not have, or a read Microsoft does not give the sign-in, says the same the second time.
         $canRetry = @($rh.failures | Where-Object { [string]$_.cause -in 'permission', 'token', 'throttled', 'network', 'module', 'unknown' }).Count
         if ($canRetry -gt 0) {
-            & $w "<p>$(@($rh.failures).Count) step(s) could not be read. Each row says why and what to do. After granting a role, collect only what failed, into the same run, then refresh this page:</p>"
+            & $w "<p>$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. Each row says why and what to do. After granting a role, collect only what failed, into the same run, then refresh this page:</p>"
             & $w "<div class=`"cmd`"><code id=`"cmd-resume`">$(& $h $rh.resume)</code><button type=`"button`" data-copy=`"cmd-resume`">Copy</button></div>"
         }
-        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $w "<p>$(@($rh.failures).Count) step(s) could not be read. Each row says why. None of them is fixed by collecting again the same way: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how.</p>" }
-        else { & $w "<p>$(@($rh.failures).Count) step(s) could not be read. Each row says why. None of them is fixed by collecting again: each waits for a licence the tenant does not have, or for a read Microsoft does not give this sign-in.</p>" }
+        elseif (@($rh.failures | Where-Object { $_.Contains('otherWay') -and $_.otherWay }).Count -gt 0) { & $w "<p>$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. $(if (@($rh.failures).Count -eq 1) { 'The row says why. It is not fixed by collecting again the same way: it waits' } else { 'Each row says why. None of them is fixed by collecting again the same way: each waits' }) for a licence the tenant does not have, or for a read Microsoft does not give this sign-in. A row that can be read another way says how.</p>" }
+        else { & $w "<p>$(Format-PostureCount @($rh.failures).Count 'step' 'steps') could not be read. $(if (@($rh.failures).Count -eq 1) { 'The row says why. It is not fixed by collecting again: it waits' } else { 'Each row says why. None of them is fixed by collecting again: each waits' }) for a licence the tenant does not have, or for a read Microsoft does not give this sign-in.</p>" }
         & $w '<table><thead><tr><th>Domain</th><th>Step</th><th>Why</th><th>What To Do</th></tr></thead><tbody>'
         foreach ($f in $rh.failures) {
             & $w "<tr class=`"cause-$(& $h $f.cause)`"><td>$(& $h $(if ($f.collector) { $f.collector } else { 'Run' }))</td><td>$(& $h $f.step)</td><td><span class=`"status fail`">$(& $h $f.causeLabel)</span></td><td>$(& $h $f.advice)$(if ($f.Contains('approve') -and [string]$f.approve -match '^https://login\.microsoftonline\.com/') { ' <a href="' + (& $h $f.approve) + '" target="_blank" rel="noopener">Approve the app again</a>' })<details class=`"tech`"><summary>The message</summary><code>$(& $h $f.message)</code></details></td></tr>"
@@ -866,7 +875,7 @@ function ConvertTo-PostureReportHtml {
         # Steps that read what a failed step returns were not attempted: they say so here, and never as read.
         $after = @($(if ($rh.Contains('notAttemptedAfterFailure')) { $rh.notAttemptedAfterFailure }))
         if ($after.Count) {
-            & $w "<p>$($after.Count) step(s) were not attempted, because a step they read from failed. They are read when it is:</p><table><thead><tr><th>Domain</th><th>Step</th><th>Why</th></tr></thead><tbody>"
+            & $w "<p>$(Format-PostureCount $after.Count 'step was not attempted, because a step it reads from failed. It is' 'steps were not attempted, because a step they read from failed. They are') read when it is:</p><table><thead><tr><th>Domain</th><th>Step</th><th>Why</th></tr></thead><tbody>"
             foreach ($x in $after) { & $w "<tr><td>$(& $h $x.collector)</td><td>$(& $h $x.step)</td><td>$(& $h $x.reason)</td></tr>" }
             & $w '</tbody></table>'
         }
@@ -884,13 +893,13 @@ function ConvertTo-PostureReportHtml {
         }
     }
     if ($rh -and $rh.Contains('judgedOnPart') -and @($rh.judgedOnPart).Count) {
-        & $w "<h3>Judged on Part of the Data</h3><p>$(@($rh.judgedOnPart).Count) check(s) have an answer from part of what the tenant holds: a sample, a list with a ceiling, or the part that could be read. Each says how much. A check that passed on part of the data and could have failed on the rest says not evaluated instead and is not in this list.</p>"
+        & $w "<h3>Judged on Part of the Data</h3><p>$(Format-PostureCount @($rh.judgedOnPart).Count 'check has' 'checks have') an answer from part of what the tenant holds: a sample, a list with a ceiling, or the part that could be read. Each says how much. A check that passed on part of the data and could have failed on the rest says not evaluated instead and is not in this list.</p>"
         & $w '<table><thead><tr><th>Check</th><th>Title</th><th>Status</th><th>How Much Was Read</th></tr></thead><tbody>'
         foreach ($x in $rh.judgedOnPart) { & $w "<tr data-check=`"$(& $h $x.id)`"><td><code>$(& $h $x.id)</code></td><td>$(& $h $x.title)</td><td><span class=`"status $(& $h $x.status)`">$(if ($x.status -eq 'pass') { 'Pass' } else { 'Fail' })</span></td><td>$(& $h $x.note)</td></tr>" }
         & $w '</tbody></table>'
     }
     if ($rh -and $rh.Contains('passReasons') -and @($rh.passReasons).Count) {
-        & $w "<h3>Passed, With a Reason</h3><p>$(@($rh.passReasons).Count) check(s) pass and say something about how they were judged. Read it before relying on the pass.</p>"
+        & $w "<h3>Passed, With a Reason</h3><p>$(Format-PostureCount @($rh.passReasons).Count 'check passes and says something about how it was' 'checks pass and say something about how they were') judged. Read it before relying on the pass.</p>"
         & $w '<table><thead><tr><th>Check</th><th>Title</th><th>Why</th></tr></thead><tbody>'
         foreach ($x in $rh.passReasons) { & $w "<tr data-check=`"$(& $h $x.id)`"><td><code>$(& $h $x.id)</code></td><td>$(& $h $x.title)</td><td>$(& $h $x.reason)</td></tr>" }
         & $w '</tbody></table>'
@@ -898,7 +907,7 @@ function ConvertTo-PostureReportHtml {
     if ($rh -and $rh.Contains('calls') -and $rh.calls) {
         $cs = $rh.calls
         & $w '<h3>What This Run Did</h3>'
-        if (@($cs.unexpected).Count) { & $w ('<p class="banner blocked"><strong>' + @($cs.unexpected).Count + ' call(s) were not reads.</strong> This should never happen; the module allows reads only. Listed below and in ' + (& $h $cs.file) + '.</p>') }
+        if (@($cs.unexpected).Count) { & $w ('<p class="banner blocked"><strong>' + (Format-PostureCount @($cs.unexpected).Count 'call was not a read' 'calls were not reads') + '.</strong> This should never happen; the module allows reads only. Listed below and in ' + (& $h $cs.file) + '.</p>') }
         else { & $w ('<p class="banner ready"><strong>Every one of the ' + (& $num $cs.total) + ' requests was a read.</strong> GET requests, Get- commands and queries only; nothing was written to the tenant. Each is counted in ' + (& $h $cs.file) + ' in the run folder, with ids and accounts replaced by placeholders.</p>') }
         & $w '<table><thead><tr><th>Service</th><th>Requests</th><th>Different Calls</th><th>Most Frequent</th></tr></thead><tbody>'
         foreach ($s in $cs.services) { & $w ("<tr><td>$(& $h $s.label)</td><td>$(& $num $s.requests)</td><td>$($s.targets)</td><td class=`"tech`">" + (@($s.top | Select-Object -First 4 | ForEach-Object { (& $h "$($_.method) $($_.target)") + " ($(& $num $_.count))" }) -join '<br>') + '</td></tr>') }
@@ -915,7 +924,7 @@ function ConvertTo-PostureReportHtml {
         if ($open.Count -eq 0) { & $w '<p>Microsoft reported no open incident or advisory for this tenant.</p>' }
         else {
             $incidents = @($open | Where-Object { $_.kind -eq 'incident' }).Count
-            & $w "<p>Microsoft had $incidents incident(s) and $($open.Count - $incidents) advisory(ies) open for this tenant. They are Microsoft's to fix and no check is judged by them; they are listed because an incident on the day can explain a step that failed.</p>"
+            & $w "<p>Microsoft had $(Format-PostureCount $incidents 'incident' 'incidents') and $(Format-PostureCount ($open.Count - $incidents) 'advisory' 'advisories') open for this tenant. $(if ($open.Count -eq 1) { "It is Microsoft's to fix and no check is judged by it; it is listed" } else { "They are Microsoft's to fix and no check is judged by them; they are listed" }) because an incident on the day can explain a step that failed.</p>"
             & $w '<table><thead><tr><th>Service</th><th>Kind</th><th>What</th><th>Status</th></tr></thead><tbody>'
             foreach ($x in $open) { & $w "<tr><td>$(& $h $x.service)</td><td>$(& $h $(if ($x.kind -eq 'incident') { 'Incident' } else { 'Advisory' }))</td><td><code>$(& $h $x.id)</code> $(& $h $x.title)</td><td>$(& $h $x.status)</td></tr>" }
             & $w '</tbody></table>'
@@ -955,7 +964,7 @@ function ConvertTo-PostureReportHtml {
     }
     & $w '<h3>Exceptions</h3>'
     if (@($a.exceptions).Count -eq 0) { & $w '<p>None.</p>' }
-    else { & $w '<table><thead><tr><th>Check</th><th>Object</th><th>Justification</th><th>Owner</th><th>Approver</th><th>Expires</th></tr></thead><tbody>'; foreach ($e in $a.exceptions) { & $w "<tr><td>$(& $h $e.check)</td><td>$(& $h $e.object)</td><td>$(& $h $e.justification)</td><td>$(& $h $e.owner)</td><td>$(& $h $e.approver)</td><td>$(if ($e.expires) { $e.expires.ToString('yyyy-MM-dd') })$(if ($e.expired) { ' (expired)' })</td></tr>" }; & $w '</tbody></table>' }
+    else { & $w '<table><thead><tr><th>Check</th><th>Object</th><th>Justification</th><th>Owner</th><th>Approver</th><th>Expires</th></tr></thead><tbody>'; foreach ($e in $a.exceptions) { & $w "<tr><td>$(& $h $e.check)</td><td>$(& $h $e.object)</td><td>$(& $h $e.justification)</td><td>$(& $h $e.owner)</td><td>$(& $h $e.approver)</td><td>$(if ($e.expires) { $e.expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) })$(if ($e.expired) { ' (expired)' })</td></tr>" }; & $w '</tbody></table>' }
     & $w '<h3>Checks Not Evaluated</h3>'
     if (@($a.notEvaluated).Count -eq 0) { & $w '<p>None.</p>' }
     else { & $w '<table><thead><tr><th>Check</th><th>Title</th><th>Status</th><th>Why</th></tr></thead><tbody>'; foreach ($n in $a.notEvaluated) { & $w "<tr data-check=`"$(& $h $n.id)`"><td><code>$(& $h $n.id)</code></td><td>$(& $h $n.title)</td><td>$(& $h $statusLabel[$n.status])</td><td>$(& $h $n.reason)</td></tr>" }; & $w '</tbody></table>' }

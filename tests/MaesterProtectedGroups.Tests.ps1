@@ -259,7 +259,7 @@ Describe 'Application permissions with a path to Global Administrator (ID-078 MT
         $r = (& $script:Apps @() @((& $script:Grant 'Directory.ReadWrite.All' 'Principal' 'u1'), (& $script:Grant 'Directory.ReadWrite.All' 'Principal' 'u2')))['ID-079']
         @($r.affected).Count | Should -Be 1
         $r.affected[0].name | Should -Be 'Graph Explorer: Directory.ReadWrite.All'
-        $r.affected[0].detail | Should -Be 'delegated, for 2 user(s)'
+        $r.affected[0].detail | Should -Be 'delegated, for 2 users'
     }
 
     It 'has no answer when a grant does not say its scope or a permission has no name, and a finding stands' {
@@ -269,7 +269,7 @@ Describe 'Application permissions with a path to Global Administrator (ID-078 MT
         (& $script:Apps @(, $p))['ID-079'].status | Should -Be 'notEvaluated'
         $by = & $script:Apps @(, (& $script:Perm 'Directory.ReadWrite.All')) @(, $g)
         $by['ID-079'].status | Should -Be 'fail'
-        $by['ID-079'].judgedOnPart | Should -Match 'do not say what they grant'
+        $by['ID-079'].judgedOnPart | Should -Match '1 delegated grant does not say what it grants'
         $by['ID-078'].status | Should -Be 'notEvaluated'
     }
 
@@ -388,6 +388,6 @@ Describe 'The reads behind them' {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $f } { param($F) $null = Invoke-PostureIntuneCollection -Folder $F -TenantId 't' 3>$null 6>$null }
         @(& $script:Rows $f '09-intune-role-groups' | ForEach-Object { "$($_.Id): $($_.Roles)" }) | Should -Be @('kept: Help Desk Operator', 'open: Application Manager; Help Desk Operator')
         @($script:Asked | Where-Object { $_ -match 'isManagementRestricted' }).Count | Should -Be 2
-        & $script:Errors $f | Should -Match 'Intune role groups :: 1 Intune role assignment\(s\) came back without their member groups'
+        & $script:Errors $f | Should -Match 'Intune role groups :: 1 Intune role assignment came back without its member groups'
     }
 }

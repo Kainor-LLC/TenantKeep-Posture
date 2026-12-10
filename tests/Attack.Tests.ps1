@@ -225,7 +225,9 @@ Describe 'Mappings from the whole pinned release' {
         @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') -and $_.noAttack -match 'attack\.json' } | ForEach-Object { $_.id }) | Should -BeNullOrEmpty
     }
 
-    It 'leaves 131 checks with a reason' {
-        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') }).Count | Should -Be 131
+    It 'leaves 140 checks with a reason' {
+        # 131, and from M98 the eight app protection checks EP-058 to EP-065, and from M107 EP-066: what each stops
+        # happens to work data on the phone, which ATT&CK's Mobile matrix covers and the pinned Enterprise release does not.
+        @($script:Catalog.checks | Where-Object { $_.Contains('noAttack') }).Count | Should -Be 140
     }
 }

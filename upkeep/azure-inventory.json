@@ -127,6 +127,17 @@
       ]
     },
     {
+      "namespace": "Microsoft.ManagedIdentity",
+      "version": "2024-11-30",
+      "arm": true,
+      "paths": [
+        "{id}/federatedIdentityCredentials"
+      ],
+      "files": [
+        "Invoke-PostureAzureCollection.ps1"
+      ]
+    },
+    {
       "namespace": "Microsoft.Management",
       "version": "2020-05-01",
       "arm": true,
@@ -283,6 +294,12 @@
       "text": "$($id)?api-version=2023-09-01",
       "namespace": "Microsoft.OperationalInsights",
       "reason": "The Sentinel configuration step reads the workspace itself; $id is the workspace's resource id from Resource Graph (properties.workspaceResourceId of the SecurityInsights solution)."
+    },
+    {
+      "file": "Invoke-PostureAzureCollection.ps1",
+      "text": "$id/federatedIdentityCredentials?api-version=2024-11-30",
+      "namespace": "Microsoft.ManagedIdentity",
+      "reason": "The federated identity credentials of a user-assigned managed identity; $id is the identity's resource id from Resource Graph (microsoft.managedidentity/userassignedidentities)."
     },
     {
       "file": "Invoke-PostureAzureCollection.ps1",

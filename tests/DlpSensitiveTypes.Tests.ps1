@@ -136,7 +136,7 @@ Describe 'Credit card numbers, ITINs and Social Security numbers blocked by DLP 
         $rules = @((& $script:Rule 'Cards' 'PII' @($script:Card)), (& $script:Rule 'Unsaid' 'PII' @() -NoTypes))
         $r = & $script:Judge @((& $script:Policy 'PII')) $rules
         $r.status | Should -Be 'notEvaluated' -Because 'the rule that does not say could be the one that blocks ITINs and SSNs'
-        $r.reason | Should -Match '^2 of the 3 sensitive information types are not blocked by a rule that says what it looks for, but 1 blocking rule\(s\) of an enforced DLP policy do not say which types they look for \(Unsaid\)'
+        $r.reason | Should -Match '^2 of the 3 sensitive information types are not blocked by a rule that says what it looks for, but 1 blocking rule of an enforced DLP policy does not say which types it looks for \(Unsaid\)'
         # A rule that does not say its types and could not count anyway (it reports only) leaves the fail as it is.
         $rules = @((& $script:Rule 'Cards' 'PII' @($script:Card)), (& $script:Rule 'Unsaid' 'PII' @() -NoTypes -Block $false))
         (& $script:Judge @((& $script:Policy 'PII')) $rules).status | Should -Be 'fail'

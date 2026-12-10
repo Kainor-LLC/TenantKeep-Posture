@@ -75,7 +75,7 @@ Describe 'Public references the catalog is measured against' {
             $maester.version | Should -Be '3.0.0'
             foreach ($family in 'eidsca', 'orca', 'maester', 'xspm', 'ad') { @($catalog.references['maester']['families']) | Should -Contain $family }
             $maester.counts.total | Should -Be 653 -Because 'every family of Maester 3.0.0 except its CIS, CISA, ASD and DISA tests: the 617 of 2.3.0 and the 36 that 3.0.0 adds'
-            $maester.counts.covered | Should -Be 226 -Because 'change this number and the changelog says why'
+            $maester.counts.covered | Should -Be 241 -Because 'change this number and the changelog says why'
             @($maester.items | Where-Object { $_.reason -eq 'outOfScope' -and $_.id -like 'AZDO.*' }).Count | Should -Be 46 -Because 'Azure DevOps is the one product in Maester this report does not cover'
             @($maester.items | Where-Object { $_.id -eq 'AD-KRBTGT-01' })[0].checks | Should -Be @('HY-014')
             @($maester.items | Where-Object { $_.id -like 'AD-*' -and $_.reason -eq 'outOfScope' }).Count | Should -BeGreaterThan 200 -Because 'most of the Active Directory tests read a figure for a person to look at and judge nothing'
@@ -102,7 +102,7 @@ Describe 'Public references the catalog is measured against' {
             foreach ($id in 'MT.1060', 'MT.1224') { $item[$id].reason | Should -Be 'outOfScope' }
             $item['MT.1224'].note | Should -Match 'CA-011'
             # A real gap no check judges yet: planned, and the note says it is a candidate and what is not read.
-            $candidates = @('EIDSCA.AP15', 'MT.1225', 'MT.1259') + @(1238..1250 | ForEach-Object { "MT.$_" })
+            $candidates = @('EIDSCA.AP15', 'MT.1225', 'MT.1259')
             foreach ($id in $candidates) {
                 $item[$id].checks.Count | Should -Be 0
                 $item[$id].reason | Should -Be 'planned'
@@ -110,8 +110,12 @@ Describe 'Public references the catalog is measured against' {
             }
             # Five candidates with a check of their own since 2026-12-07.
             foreach ($pair in @('MT.1226', 'ID-088'), @('MT.1227', 'AZ-060'), @('MT.1230', 'DEV-050'), @('MT.1252', 'EM-050'), @('MT.1265', 'GV-023')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
+            # The app protection settings of MT.1238 to MT.1250, a check for each section of the policy on each platform.
+            # MT.1251, Play Integrity on Android, has a check of its own (EP-066) that applies only where the profile names
+            # Android: EP-051 judges every phone platform in the profile together, so it could pass where Android is not named.
+            foreach ($pair in @('MT.1238', 'EP-058'), @('MT.1239', 'EP-059'), @('MT.1240', 'EP-059'), @('MT.1241', 'EP-060'), @('MT.1242', 'EP-060'), @('MT.1243', 'EP-061'), @('MT.1244', 'EP-062'), @('MT.1245', 'EP-063'), @('MT.1246', 'EP-063'), @('MT.1247', 'EP-064'), @('MT.1248', 'EP-064'), @('MT.1249', 'EP-065'), @('MT.1250', 'EP-063'), @('MT.1251', 'EP-066')) { $item[$pair[0]].checks | Should -Be @($pair[1]) }
             # Near a check that holds a different bar: planned, and the note names the check.
-            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1229', 'DEV-049'), @('MT.1231', 'DEV-015'), @('MT.1251', 'EP-051'), @('MT.1260', 'ID-015')) {
+            foreach ($pair in @('EIDSCA.CR05', 'ID-009'), @('MT.1229', 'DEV-049'), @('MT.1231', 'DEV-015'), @('MT.1260', 'ID-015')) {
                 $item[$pair[0]].checks.Count | Should -Be 0 -Because "$($pair[1]) does not fail every tenant $($pair[0]) fails"
                 $item[$pair[0]].reason | Should -Be 'planned'
                 $item[$pair[0]].note | Should -Match $pair[1]
@@ -215,7 +219,6 @@ Describe 'Public references the catalog is measured against' {
             'ORCA.226' = 'Get-SafeLinksRule'; 'ORCA.227' = 'Get-SafeAttachmentRule'
             'MT.1099' = 'dataProcessorServiceForWindowsFeaturesOnboarding'
             'MT.1080' = 'does not make this query'
-            'MT.1058' = 'Get-ApplicationAccessPolicy'
         }
         InModuleScope TenantKeep.Posture -Parameters @{ Needs = $needs } {
             param($Needs)
@@ -231,8 +234,21 @@ Describe 'Public references the catalog is measured against' {
         $collectors = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private'
         $read = @(Get-ChildItem -LiteralPath $collectors -Filter 'Invoke-Posture*Collection.ps1')
         $read.Count | Should -BeGreaterThan 5
-        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'Get-ApplicationAccessPolicy', 'dataProcessorServiceForWindowsFeaturesOnboarding') {
+        foreach ($name in 'Get-SafeLinksRule', 'Get-SafeAttachmentRule', 'dataProcessorServiceForWindowsFeaturesOnboarding') {
             @($read | Select-String -SimpleMatch $name).Count | Should -Be 0 -Because "a collector that reads $name makes its Maester test due a check"
+        }
+    }
+
+    It 'covers MT.1058 with EM-051 now that the Exchange collector reads the application access policies' {
+        # The read came for EM-050. EM-051 holds Maester's bar: a RestrictAccess policy for the app's own id, so an app
+        # scoped by RBAC for Applications alone fails both (decided 2026-12-08), and the item is no longer planned.
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private') -Filter 'Invoke-PostureExchangeCollection.ps1' | Select-String -SimpleMatch 'Get-ApplicationAccessPolicy').Count | Should -BeGreaterThan 0
+        InModuleScope TenantKeep.Posture {
+            $doc = (Import-PostureCheckCatalog).references['maester']
+            $doc['notCovered'].get_Keys() | Should -Not -Contain 'MT.1058'
+            $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
+            $item = @($maester.items | Where-Object { $_.id -eq 'MT.1058' })[0]
+            $item.checks | Should -Be @('EM-051')
         }
     }
 
@@ -371,8 +387,8 @@ Describe 'Public references the catalog is measured against' {
     It 'files the Maester tests that fail a tenant without the platform or licence as out of scope, and keeps the readings that differ planned' {
         # Decision M6: these checks are not applicable, by design, on a tenant without Windows devices, Mac enrolment or
         # Copilot, where Maester still fails the test, so a check filed under one could not fail every tenant it fails.
-        # Decisions M7 and M8: the checks planned for MT.1058, ORCA.226 and ORCA.227 accept more than Maester does,
-        # so the tests stay planned and their notes say what.
+        # Decisions M7 and M8: the checks planned for ORCA.226 and ORCA.227 accept more than Maester does, so the tests
+        # stay planned and their notes say what. MT.1058 left the list when EM-051 took Maester's bar (2026-12-08).
         InModuleScope TenantKeep.Posture {
             $maester = @(Get-PostureReferenceCoverage -Catalog (Import-PostureCheckCatalog) | Where-Object { $_.name -eq 'maester' })[0]
             $item = @{}
@@ -383,8 +399,7 @@ Describe 'Public references the catalog is measured against' {
                 $item[$id].note | Should -Match ([regex]::Escape($gate[$id])) -Because "the note on $id names what the check needs"
                 $item[$id].note | Should -Match 'not applicable'
             }
-            $item['MT.1058'].reason | Should -Be 'planned'
-            $item['MT.1058'].note | Should -Match 'RBAC for Applications'
+            $item['MT.1058'].checks | Should -Be @('EM-051')
             foreach ($id in 'ORCA.226', 'ORCA.227') {
                 $item[$id].reason | Should -Be 'planned'
                 $item[$id].note | Should -Match 'built-in protection policy' -Because "EM-002's reading counts it, and Maester's does not ($id)"

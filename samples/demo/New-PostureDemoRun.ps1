@@ -438,10 +438,11 @@ Write-Demo '06-signins-summary' @{
 Write-Demo '06-signins-legacy-users' @()
 # One user at high risk, flagged yesterday and still inside ID-015's week, so ID-015 passes on that row's date. ID-015
 # judges only high-risk rows, and the demo is dated from the day it is built, so without this row no date in the file
-# decides it (tests/PropertyContract.Tests.ps1, 'A risky user whose date decides ID-015').
+# decides it (tests/PropertyContract.Tests.ps1, 'A risky user whose date decides ID-015'). Every row is atRisk or
+# confirmedCompromised, the only states the collector asks Graph for.
 Write-Demo '11-risky-users' @(
     @{ UserPrincipalName = $members[40].UserPrincipalName; RiskLevel = 'medium'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 3 }
-    @{ UserPrincipalName = $members[95].UserPrincipalName; RiskLevel = 'low'; RiskState = 'remediated'; RiskLastUpdatedDateTime = Get-DemoDate 30 }
+    @{ UserPrincipalName = $members[95].UserPrincipalName; RiskLevel = 'low'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 30 }
     @{ UserPrincipalName = $members[71].UserPrincipalName; RiskLevel = 'high'; RiskState = 'atRisk'; RiskLastUpdatedDateTime = Get-DemoDate 1 }
 )
 # No application is flagged (ID-087).
@@ -665,7 +666,7 @@ Write-Demo '09-intune-role-groups' @(
 )
 Write-Demo '09-intune-scope-tags' @(@{ Id = '0'; DisplayName = 'Default'; IsBuiltIn = $true }, @{ Id = '1'; DisplayName = 'Mac'; IsBuiltIn = $false })
 Write-Demo '09-intune-approval-policies' @()
-Write-Demo '09-intune-mde-connector' @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = Get-DemoDate 0.1; DaysSinceLastHeartbeat = 0; WindowsDeviceBlockedOnMissingPartnerData = $false; WindowsEnabled = $true; MacEnabled = $true; LinuxEnabled = $null; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
+Write-Demo '09-intune-mde-connector' @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = Get-DemoDate 0.1; DaysSinceLastHeartbeat = 0; PartnerUnresponsivenessThresholdInDays = 7; WindowsDeviceBlockedOnMissingPartnerData = $false; WindowsEnabled = $true; MacEnabled = $true; LinuxEnabled = $null; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false; IosMobileApplicationManagementEnabled = $true; AndroidMobileApplicationManagementEnabled = $true }
 Write-Demo '09-intune-device-cleanup' @{ Enabled = $true; DeviceInactivityBeforeRetirementInDays = 90; Rules = @(@{ Id = 'r1'; DisplayName = 'All platforms'; PlatformType = 'all'; DeviceInactivityBeforeRetirementInDays = 90 }) }
 Write-Demo '09-intune-settings' @{ SecureByDefault = $true }
 Write-Demo '09-intune-comanagement' @{ CoManagedDevices = 0; Workloads = @() }
@@ -720,10 +721,26 @@ Write-Demo '09-intune-config-profiles-settings-catalog' (@($profiles | ForEach-O
         # Removable storage (EP-048) and Endpoint Privilege Management (EP-050), each assigned.
         @{ Id = 'sc-usb'; Name = 'Windows - Removable storage'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 1; CreatedDateTime = Get-DemoDate 300; LastModifiedDateTime = Get-DemoDate 90; Assignments = 1; Targets = @('group') }
         @{ Id = 'sc-epm-set'; Name = 'Windows - Elevation settings'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation settings policy'; SettingCount = 3; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 60; Assignments = 1; Targets = @('group') }
+        # A policy left from the Configuration Manager days: one target is a collection and the other a kind the
+        # collector does not know, so whom it reaches is not known (Get-PostureIntuneReach). It adds an exclusion from
+        # the attack surface reduction rules, which leaves EP-009 with no answer, and turns removable drive scanning on,
+        # which cannot save EP-026: the AI brief shows a cause group and a Rows not judged line.
+        @{ Id = 'sc-comgmt'; Name = 'Windows - Co-management leftovers'; Platforms = 'windows10'; Technologies = 'mdm'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 2; CreatedDateTime = Get-DemoDate 900; LastModifiedDateTime = Get-DemoDate 400; Assignments = 2; Targets = @('configurationManagerCollection', 'unknown') }
         @{ Id = 'sc-epm-rules'; Name = 'Windows - Elevation rules'; Platforms = 'windows10'; Technologies = 'endpointPrivilegeManagement'; TemplateFamily = 'endpointSecurityEndpointPrivilegeManagement'; TemplateDisplayName = 'Elevation rules policy'; SettingCount = 4; CreatedDateTime = Get-DemoDate 120; LastModifiedDateTime = Get-DemoDate 30; Assignments = 1; Targets = @('group') }
     ))
 # No unassigned policy carries device control or Disable Local Admin Merge (EP-048, EP-049).
 Write-Demo '09-intune-unassigned-policy-settings' @()
+# An older Defender for Endpoint baseline made from a template (an intent), still assigned: it blocks Office apps
+# creating child processes, as the attack surface reduction policy does, and leaves credential stealing to the device.
+# The collector keeps only an intent's ASR settings (EP-008).
+Write-Demo '09-intune-intents' @(
+    [ordered]@{ Id = 'in-mde-2020'; DisplayName = 'Defender for Endpoint baseline (2020)'; TemplateId = 'tpl-mde-6'; TemplateDisplayName = 'Microsoft Defender for Endpoint baseline'; TemplateType = 'advancedThreatProtectionSecurityBaseline'; TemplateSubtype = 'none'; IsAssigned = $true; LastModifiedDateTime = Get-DemoDate 400; Assignments = 1; Targets = @('group'); SettingCount = 212 }
+)
+Write-Demo '09-intune-intent-settings' @(
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcessType'; Value = 'block' }
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderOfficeAppsLaunchChildProcess'; Value = 'enable' }
+    [ordered]@{ IntentId = 'in-mde-2020'; IntentName = 'Defender for Endpoint baseline (2020)'; DefinitionId = 'deviceConfiguration--windows10EndpointProtectionConfiguration_defenderPreventCredentialStealingType'; Value = 'userDefined' }
+)
 # The two update rings whose settings 09-intune-config-profile-settings holds. The collector reads both policy lists on
 # beta and says so beside each (Invoke-PostureIntuneCollection).
 Write-Demo '09-intune-config-profiles-templates' @(
@@ -785,6 +802,9 @@ $settings = @(
 $asrMode = @{ blockwin32apicallsfromofficemacros = 'audit'; blockprocesscreationsfrompsexecandwmicommands = 'audit' }
 $settings += @($asrIds | ForEach-Object { & $set 'sc-asr' "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$_" "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_$($_)_$(if ($asrMode.ContainsKey($_)) { $asrMode[$_] } else { 'block' })" })
 $settings += [ordered]@{ PolicyId = 'sc-usb'; PolicyName = 'Windows - Removable storage'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'windows10'; SettingDefinitionId = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess'; Value = 'device_vendor_msft_policy_config_storage_removablediskdenywriteaccess_1'; Secret = $false }
+$coMgmt = { param([string] $Id, [string] $Value) [ordered]@{ PolicyId = 'sc-comgmt'; PolicyName = 'Windows - Co-management leftovers'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'windows10'; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
+$settings += (& $coMgmt 'device_vendor_msft_policy_config_defender_attacksurfacereductiononlyexclusions' 'C:\Tools\PlotServer\plotsrv.exe')
+$settings += (& $coMgmt 'device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning' 'device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning_1')
 Write-Demo '09-intune-policy-settings' $settings
 Write-Demo '09-intune-apps' @(@{ DisplayName = 'Microsoft 365 Apps for enterprise'; Type = 'officeSuiteApp'; Assignments = 1 }, @{ DisplayName = 'Company Portal'; Type = 'iosStoreApp'; Assignments = 1 }, @{ DisplayName = 'AutoCAD 2026'; Type = 'win32LobApp'; Assignments = 1 })
 Write-Demo '09-intune-app-protection-policies' @(
@@ -800,6 +820,16 @@ Write-Demo '09-intune-app-protection-access' @(
 Write-Demo '09-intune-app-protection-device-conditions' @(
     @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block' }
     @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; DeviceComplianceRequired = $true; AppActionIfDeviceComplianceRequired = 'block'; RequiredAndroidSafetyNetDeviceAttestationType = 'basicIntegrityAndDeviceCertification'; AppActionIfAndroidSafetyNetDeviceAttestationFailed = 'block' }
+)
+# A strong PIN, work data kept in managed apps and encrypted, minimum versions and offline limits (EP-058 to EP-060,
+# EP-062 to EP-064), and a block above a Low device threat level (EP-061, EP-065).
+Write-Demo '09-intune-app-protection-settings' @(
+    @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; PinRequired = $true; SimplePinBlocked = $true; MinimumPinLength = 6; MaximumPinRetries = 5; AllowedOutboundDataTransferDestinations = 'managedApps'; AllowedOutboundClipboardSharingLevel = 'managedAppsWithPasteIn'; SaveAsBlocked = $true; DataBackupBlocked = $true; MinimumRequiredOsVersion = '17.6'; MinimumRequiredAppVersion = '4.2400.0'; PeriodOfflineBeforeAccessCheck = 'PT12H'; PeriodOfflineBeforeWipeIsEnforced = 'P90D'; AppDataEncryptionType = 'whenDeviceLocked' }
+    @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; PinRequired = $true; SimplePinBlocked = $true; MinimumPinLength = 6; MaximumPinRetries = 5; AllowedOutboundDataTransferDestinations = 'managedApps'; AllowedOutboundClipboardSharingLevel = 'managedAppsWithPasteIn'; SaveAsBlocked = $true; DataBackupBlocked = $true; MinimumRequiredOsVersion = '13.0'; MinimumRequiredAppVersion = '4.2400.0'; PeriodOfflineBeforeAccessCheck = 'PT12H'; PeriodOfflineBeforeWipeIsEnforced = 'P90D'; EncryptAppData = $true; DisableAppEncryptionIfDeviceEncryptionIsEnabled = $false; ScreenCaptureBlocked = $true }
+)
+Write-Demo '09-intune-app-protection-threat' @(
+    @{ Id = 'app-ios'; DisplayName = 'iOS - Protect work data'; Platform = 'ios'; IsAssigned = $true; MaximumAllowedDeviceThreatLevel = 'low'; MobileThreatDefenseRemediationAction = 'block' }
+    @{ Id = 'app-and'; DisplayName = 'Android - Protect work data'; Platform = 'android'; IsAssigned = $true; MaximumAllowedDeviceThreatLevel = 'low'; MobileThreatDefenseRemediationAction = 'block' }
 )
 
 # --- Defender ----------------------------------------------------------------------------------------------------------------
@@ -884,7 +914,7 @@ Write-Demo 'exo-04-eop-connection-filter' @($base + @{ IPAllowList = @(); IPBloc
 # The advanced spam filter options, all off as Microsoft ships them.
 $asfOff = @{}; foreach ($k in 'IncreaseScoreWithImageLinks', 'IncreaseScoreWithNumericIps', 'IncreaseScoreWithRedirectToOtherPort', 'IncreaseScoreWithBizOrInfoUrls', 'MarkAsSpamEmptyMessages', 'MarkAsSpamJavaScriptInHtml', 'MarkAsSpamFramesInHtml', 'MarkAsSpamObjectTagsInHtml', 'MarkAsSpamEmbedTagsInHtml', 'MarkAsSpamFormTagsInHtml', 'MarkAsSpamWebBugsInHtml', 'MarkAsSpamSensitiveWordList', 'MarkAsSpamFromAddressAuthFail', 'MarkAsSpamNdrBackscatter', 'MarkAsSpamSpfRecordHardFail') { $asfOff[$k] = 'Off' }
 Write-Demo 'exo-04-eop-content-filter' @($base + $asfOff + @{ Name = 'Default'; BulkThreshold = 7; SpamAction = 'MoveToJmf'; HighConfidenceSpamAction = 'Quarantine'; PhishSpamAction = 'Quarantine'; HighConfidencePhishAction = 'Quarantine'; BulkSpamAction = 'MoveToJmf'; ZapEnabled = $true; SpamZapEnabled = $true; PhishZapEnabled = $true; AllowedSenders = @(); AllowedSenderDomains = @(); BlockedSenders = @(); BlockedSenderDomains = @(); QuarantineRetentionPeriod = 30; InlineSafetyTipsEnabled = $true; MarkAsSpamBulkMail = 'On'; SpamQuarantineTag = 'DefaultFullAccessPolicy'; HighConfidenceSpamQuarantineTag = 'DefaultFullAccessWithNotificationPolicy'; PhishQuarantineTag = 'DefaultFullAccessWithNotificationPolicy'; HighConfidencePhishQuarantineTag = 'AdminOnlyAccessPolicy'; BulkQuarantineTag = 'DefaultFullAccessPolicy' })
-Write-Demo 'exo-04-eop-malware' @($base + @{ EnableFileFilter = $true; FileTypeAction = 'Reject'; ZapEnabled = $true; EnableInternalSenderNotifications = $false; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = "security@$domain"; QuarantineTag = 'AdminOnlyAccessPolicy' })
+Write-Demo 'exo-04-eop-malware' @($base + @{ EnableFileFilter = $true; FileTypeAction = 'Reject'; ZapEnabled = $true; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = "security@$domain"; QuarantineTag = 'AdminOnlyAccessPolicy' })
 Write-Demo 'exo-04-outbound-spam' @($base + @{ Enabled = $true; AutoForwardingMode = 'Off'; RecipientLimitExternalPerHour = '500'; RecipientLimitInternalPerHour = '1000'; RecipientLimitPerDay = '1000'; ActionWhenThresholdReached = 'BlockUser'; NotifyOutboundSpam = $true; NotifyOutboundSpamRecipients = @("security@$domain"); BccSuspiciousOutboundMail = $false })
 # No custom anti-phishing policy, so no rule: the default policy protects the partner domains (EM-048).
 Write-Demo 'exo-04-antiphish-rules' @()
@@ -937,6 +967,8 @@ Write-Demo 'exo-08-role-assignment-policies' @(@{ Name = 'Default Role Assignmen
 Write-Demo 'exo-08-app-role-assignments' @(
     [ordered]@{ Name = 'Timesheet Export calendars'; Role = 'Application Calendars.Read'; App = (& $spId (Get-DemoId 'f7000000' 2)); RoleAssigneeName = 'Timesheet Export'; RoleAssigneeType = 'ServicePrincipal'; Enabled = $true; CustomResourceScope = 'Project managers'; RecipientAdministrativeUnitScope = $null; RecipientGroupScope = $null; RecipientOrganizationalUnitScope = $null }
 )
+# No application access policy: Fernquill limits its apps by RBAC for Applications alone (EM-050).
+Write-Demo 'exo-08-app-access-policies' @()
 
 # --- SharePoint, OneDrive, Teams ---------------------------------------------------------------------------------------------------
 $sites = [System.Collections.Generic.List[object]]::new()

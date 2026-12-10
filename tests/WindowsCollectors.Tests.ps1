@@ -130,14 +130,14 @@ Describe 'The AD collector writes CSV columns from the row keys' {
 
 Describe 'The AD collector''s steps, run with stand-in directory commands' {
     BeforeAll {
-        # A step as the script has it, with Save-Evidence, Invoke-Step and the two date helpers, in a PowerShell of its
+        # A step as the script has it, with Save-Evidence, Invoke-Step and the three date helpers, in a PowerShell of its
         # own. The directory commands are functions of the test's. Every value is made up.
         $script:RunStep = {
             param([string] $Step, [string] $StandIns, [string] $Label)
             $dir = Join-Path $script:Root "step-$Label"
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             $functions = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Save-Evidence', 'Invoke-Step' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
-            $helpers = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$fileTime', '$iso' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
+            $helpers = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -in '$fileTime', '$iso', '$ageDays' }, $true) | ForEach-Object { $_.Extent.Text }) -join "`n"
             $call = @($script:AdAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Invoke-Step' -and $n.CommandElements[1].Extent.Text.Trim("'") -eq $Step }, $true))
             $call.Count | Should -Be 1 -Because "the collector has a step named $Step"
             $script = @"
@@ -222,14 +222,34 @@ function Get-CimInstance {
         $none['KrbtgtUserAccountControl'] | Should -Be $null
     }
 
-    It 'writes the krbtgt password age rounded up, so a password just past 180 days is past it in the file' {
-        # The step's clock is 2026-11-20 08:00 UTC. HY-014 fails an age above 180 days, as Maester's AD-KRBTGT-01 does
-        # on the exact age: 180 days and 6 or 12 hours must not read as 180.
-        $stand = 'function Get-ADUser { param($Identity, $Properties) $d = [datetime]::new(2026, 11, 20, 8, 0, 0, [System.DateTimeKind]::Utc).AddDays(-AGE); if ($Identity -eq "krbtgt") { [pscustomobject]@{ PasswordLastSet = $d; userAccountControl = 514 } } else { [pscustomobject]@{ Enabled = $false; SamAccountName = "x"; PasswordLastSet = $d; LastLogonTimestamp = $null } } }'
-        foreach ($case in @(@('180.25', 181), @('180.5', 181), @('180', 180), @('179.9', 180))) {
-            $dir = & $script:RunStep 'krbtgt and built-in accounts' $stand.Replace('AGE', $case[0]) "krbtgt-age-$($case[0])"
-            (& $script:Json $dir 'ad-04-builtin-accounts')['KrbtgtPasswordAgeDays'] | Should -Be $case[1] -Because "a password set $($case[0]) days ago is $($case[1]) days old rounded up"
+    It 'writes <Field> in <File> rounded up to whole days, and null with no error when the date is missing' -ForEach @(
+        @{ Field = 'PasswordAgeDays'; File = 'ad-03-admin-accounts'; Step = 'Admin accounts'; StandIn = 'function Get-ADGroupMember { param($Identity, [switch] $Recursive) }; function Get-ADUser { param($LDAPFilter, $Properties) [pscustomobject]@{ SamAccountName = "adm"; Name = "adm"; Enabled = $true; PasswordLastSet = DATE; ServicePrincipalName = $null; AccountNotDelegated = $false; DistinguishedName = "CN=adm"; mail = $null; LastLogonTimestamp = $null; PasswordNeverExpires = $false; SmartcardLogonRequired = $false } }' }
+        @{ Field = 'KrbtgtPasswordAgeDays'; File = 'ad-04-builtin-accounts'; Step = 'krbtgt and built-in accounts'; StandIn = 'function Get-ADUser { param($Identity, $Properties) if ($Identity -eq "krbtgt") { [pscustomobject]@{ PasswordLastSet = DATE; userAccountControl = 514 } } else { [pscustomobject]@{ Enabled = $false; SamAccountName = "x"; PasswordLastSet = [datetime]::new(2026, 11, 10, 8, 0, 0, [System.DateTimeKind]::Utc); LastLogonTimestamp = $null } } }' }
+        @{ Field = 'BuiltinAdministratorPasswordAgeDays'; File = 'ad-04-builtin-accounts'; Step = 'krbtgt and built-in accounts'; StandIn = 'function Get-ADUser { param($Identity, $Properties) if ($Identity -eq "krbtgt") { [pscustomobject]@{ PasswordLastSet = [datetime]::new(2026, 11, 10, 8, 0, 0, [System.DateTimeKind]::Utc); userAccountControl = 514 } } else { [pscustomobject]@{ Enabled = $false; SamAccountName = "x"; PasswordLastSet = DATE; LastLogonTimestamp = $null } } }' }
+        @{ Field = 'PasswordAgeDays'; File = 'ad-05-kerberoastable'; Step = 'Kerberoastable and AS-REP roastable accounts'; StandIn = 'function Get-ADServiceAccount { param($Filter) }; function Get-ADUser { param($LDAPFilter, $Properties) if ($LDAPFilter -like "*servicePrincipalName*") { [pscustomobject]@{ SamAccountName = "svc"; Enabled = $true; ServicePrincipalName = @("http/app"); PasswordLastSet = DATE; "msDS-SupportedEncryptionTypes" = 24; adminCount = $null } } }' }
+        @{ Field = 'SeamlessSsoKeyAgeDays'; File = 'ad-10-entra-accounts'; Step = 'Entra hybrid accounts'; StandIn = 'function Get-ADComputer { param($LDAPFilter, $Properties) if ($LDAPFilter -match "AZUREADSSOACC") { [pscustomobject]@{ Name = "AZUREADSSOACC"; PasswordLastSet = DATE } } }' }
+    ) {
+        # The step's clock is 2026-11-20 08:00 UTC. The checks that read these ages hold them to a limit
+        # (Get-PostureHybridFact, thresholds in checks/hybrid.json): HY-013 an admin account's PasswordAgeDays in
+        # ad-03-admin-accounts over maxAdminPasswordAgeDays (365); HY-014 KrbtgtPasswordAgeDays over maxKrbtgtAgeDays
+        # (180), which is Maester's AD-KRBTGT-01 and Secure Score's AATP_BuiltinKrbtgtAccountWithOldPassword; HY-028
+        # SeamlessSsoKeyAgeDays over maxSsoKeyAgeDays (30), Secure Score's AATP_AzureSsoAccountOldPasswords. HY-018
+        # only shows the PasswordAgeDays of ad-05-kerberoastable beside each account, and no check reads
+        # BuiltinAdministratorPasswordAgeDays yet. So a part day counts as a day: [int] alone rounds 180.25 down to 180
+        # and puts an age past the limit under it.
+        foreach ($case in @(@('180.25', 181), @('180.5', 181), @('180', 180), @('179.9', 180), @('0.1', 1))) {
+            $date = "[datetime]::new(2026, 11, 20, 8, 0, 0, [System.DateTimeKind]::Utc).AddDays(-$($case[0]))"
+            $dir = & $script:RunStep $Step $StandIn.Replace('DATE', $date) "age-$File-$Field-$($case[0])"
+            $row = @(& $script:Json $dir $File)[0]
+            $row[$Field] | Should -Be $case[1] -Because "a date $($case[0]) days ago is $($case[1]) days old rounded up"
+            @(& $script:Errors $dir).Count | Should -Be 0
         }
+        $dir = & $script:RunStep $Step $StandIn.Replace('DATE', '$null') "age-$File-$Field-none"
+        Join-Path $dir "$File.json" | Should -Exist -Because 'a missing date is no reason to lose the step'
+        $row = @(& $script:Json $dir $File)[0]
+        $row.ContainsKey($Field) | Should -BeTrue
+        $row[$Field] | Should -Be $null -Because 'an age with no date is unknown, not zero'
+        @(& $script:Errors $dir).Count | Should -Be 0
     }
 }
 

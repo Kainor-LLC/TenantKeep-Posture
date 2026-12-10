@@ -468,7 +468,7 @@ function Set-PostureChartCovered {
     # The rows of the grids and the plans: each cell, and each plan, names the check behind it. What is there is still there.
     $productOf = @{}
     foreach ($r in @($Result | Where-Object { $_ -and $_.status -eq 'coveredBy' })) { $who = $(if ($r.Contains('coveredBy')) { [string]$r['coveredBy'] } else { '' }); $productOf[[string]$r.id] = $(if ($who -match ':') { @($who -split ':', 2)[1] } elseif ($who) { $who } else { 'another product' }) }
-    foreach ($k in 'intuneCoverage', 'dataProtection') {
+    foreach ($k in 'intuneCoverage', 'appProtection', 'dataProtection') {
         if (-not $Chart.Contains($k)) { continue }
         foreach ($cell in @($Chart[$k].rows | ForEach-Object { $_.cells.get_Values() })) { if ($cell.Contains('check') -and $cell.check -and $productOf.ContainsKey([string]$cell.check) -and $cell.state -ne 'on') { $cell.state = 'none'; $cell.text = "Covered by $($productOf[[string]$cell.check])" } }
     }

@@ -15,7 +15,7 @@ function New-PostureEvidenceFolder {
 
     $ErrorActionPreference = 'Stop'
 
-    $stamp = $Timestamp.ToString('yyyyMMdd-HHmm')
+    $stamp = $Timestamp.ToString('yyyyMMdd-HHmm', [cultureinfo]::InvariantCulture)
     # A full provider path: ~ and relative roots are expanded here, because the evidence writer uses .NET file APIs that know neither.
     $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutRoot)
     $folder = Join-Path $root $(if ($Suffix) { "$stamp-$Suffix" } else { $stamp })

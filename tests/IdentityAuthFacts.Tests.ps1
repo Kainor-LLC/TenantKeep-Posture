@@ -63,6 +63,13 @@ Describe 'Get-PostureIdentityFact' {
         }
     }
 
+    It 'writes when a high-privilege permission was granted as the evidence has it, in UTC' {
+        # Before 2026-12-09 the date came out as "01/01/2025 00:00:00", the invariant culture's US order with no zone.
+        InModuleScope TenantKeep.Posture {
+            @($script:Id.affected.highPrivilegeAppPermissions | Where-Object { $_.name -like 'Backup Tool:*' })[0].detail | Should -Match ' granted 2025-01-01T00:00:00Z$'
+        }
+    }
+
     It 'uses the profile break-glass list and marks missing files' {
         InModuleScope TenantKeep.Posture -Parameters @{ E = $script:Ev; AsOf = $script:AsOf; Root = $script:Root } {
             $p = Import-PostureProfile; $p.breakGlass = @('admin1@contoso.example')
@@ -291,7 +298,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         $holders[1].Remove('Synced'); $files['04-role-holders'] = $holders; $eligible[0].Remove('PrincipalSynced'); $files['04-role-assignments-pim-eligible'] = $eligible
         $dir = & $script:Folder 'id003-unsaid' $files
         $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
-        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+        $f.notEvaluated['ID-003'] | Should -Match 'but 1 row does not say'
     }
 
     It 'ID-003 on a cloud-only tenant: a sync flag Graph sent empty is not synced, and one it did not send is taken from the admin''s user row' {
@@ -324,7 +331,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
 
         # Neither says: no answer.
         $f = & $script:IdFacts (& $script:Folder 'id003-nowhere' (& $files 'absent' 'absent')) @{}
-        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+        $f.notEvaluated['ID-003'] | Should -Match 'but 1 row does not say'
 
         # The engine, without 06-users-admins: judged when the role rows say, and no answer naming the file when they do not.
         $check = {
@@ -608,6 +615,24 @@ Describe 'AU-017 reads the groups the authentication methods name as Maester rea
         (& $script:Au017 (& $script:GroupsDir 'none' @() @())).status | Should -Be 'pass' -Because 'the beta policy names no group at all'
     }
 
+    # M148: Graph's beta policy lists the Password method with no includeTargets, by design: Microsoft documents
+    # passwordAuthenticationMethodConfiguration with excludeTargets alone, applying tenant-wide. The collector writes
+    # it as the method alone. That names no group, so it is no gap.
+    It 'reads the Password method, which Microsoft documents without targets, as naming no group' {
+        $everyone = @('Fido2', 'MicrosoftAuthenticator', 'Sms', 'TemporaryAccessPass', 'HardwareOath', 'SoftwareOath', 'Voice') | ForEach-Object { & $script:Target $_ 'all_users' }
+        $r = & $script:Au017 (& $script:GroupsDir 'password' @(@{ targetType = 'group'; id = 'all_users' }) @(@($everyone) + @([ordered]@{ Method = 'Password' }) + @(& $script:Target 'Email' 'all_users')))
+        $r.status | Should -Be 'pass' -Because "the Password method has no targets to name a group with ($($r.reason))"
+        # Beside a group that is gone it fails as before, with nothing said of the Password method.
+        $r = & $script:Au017 (& $script:GroupsDir 'password-gone' @() @((& $script:Target 'Fido2' $script:Gone), [ordered]@{ Method = 'Password' }))
+        $r.status | Should -Be 'fail'
+        [string]$r.reason | Should -Not -Match 'does not say which group'
+        # Another method without targets is still no answer, and the reason does not promise that collecting again helps.
+        $r = & $script:Au017 (& $script:GroupsDir 'other-no-targets' @() @((& $script:Target 'Fido2' $script:Kept), [ordered]@{ Method = 'Email' }))
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'does not say which group'
+        $r.reason | Should -Not -Match 'Collect Entra again'
+    }
+
     It 'fails a group that no longer exists, in a method only the beta policy lists' {
         $r = & $script:Au017 (& $script:GroupsDir 'gone-beta' @(@{ targetType = 'group'; id = $script:Kept }) @((& $script:Target 'Fido2' $script:Kept), (& $script:Target 'QRCodePin' $script:Gone)))
         $r.status | Should -Be 'fail' -Because 'Maester reads the beta policy, which carries methods the v1.0 one does not'
@@ -727,5 +752,63 @@ Describe 'AU-017 reads the groups the authentication methods name as Maester rea
 
     It 'has no answer without the group list' {
         (& $script:Au017 (& $script:GroupsDir 'no-groups' @() @(& $script:Target 'Fido2' $script:Gone) -Groups $null)).status | Should -Be 'notEvaluated'
+    }
+}
+
+# Before 2026-12-09 the identity reasons wrote every count with "(s)", as in "1 row(s) of 11-risky-users.json do not say".
+Describe 'Identity reasons say one or several, with the verb that agrees' {
+    BeforeAll {
+        # A folder with only the files given, and the identity provider's answer on it.
+        $script:AgreeFacts = {
+            param([string] $Name, [hashtable] $Files)
+            $folder = Join-Path $script:Root "agree-$Name"; New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            foreach ($k in $Files.get_Keys()) { ConvertTo-Json -Depth 5 -InputObject $Files[$k] | Set-Content -LiteralPath (Join-Path $folder "$k.json") }
+            InModuleScope TenantKeep.Posture -Parameters @{ E = $folder; AsOf = $script:AsOf } { param($E, $AsOf) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureIdentityFact -Evidence $E -AsOf $AsOf }
+        }
+    }
+
+    It 'ID-015 says one row or two do not say how risky' {
+        $vague = { param([string] $Upn) [ordered]@{ UserPrincipalName = $Upn; RiskLevel = 'high' } }
+        (& $script:AgreeFacts 'risk-one' @{ '11-risky-users' = @(& $vague 'a@contoso.example') }).notEvaluated['ID-015'] | Should -Match 'but 1 row of 11-risky-users\.json does not say how risky'
+        (& $script:AgreeFacts 'risk-two' @{ '11-risky-users' = @((& $vague 'a@contoso.example'), (& $vague 'b@contoso.example')) }).notEvaluated['ID-015'] | Should -Match 'but 2 rows of 11-risky-users\.json do not say how risky'
+    }
+
+    It 'ID-043 and ID-010 name one secret and one expired credential, or several' {
+        $app = { param([string] $Name, [int] $N) [ordered]@{ AppId = $Name; DisplayName = $Name; Secrets = $N; ExpiredCredentials = $N; LongestCertDays = 30; EarliestExpiry = '2020-01-01T00:00:00Z' } }
+        $f = & $script:AgreeFacts 'secrets' @{ '10-app-registrations' = @((& $app 'One' 1), (& $app 'Two' 2)) }
+        @($f.affected.appsWithSecrets | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('One: 1 client secret', 'Two: 2 client secrets')
+        @($f.affected.appCredentialProblems | Where-Object { $_.detail -like '*expired*' } | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('One: 1 expired credential', 'Two: 2 expired credentials')
+    }
+
+    It 'ID-016 says one sign-in or several, and no number where the row does not say' {
+        $f = & $script:AgreeFacts 'legacy' @{
+            '06-signins-summary'      = @{ LegacySignIns = 4; LegacyUsers = 3; Days = 30 }
+            '06-signins-legacy-users' = @(
+                [ordered]@{ UserPrincipalName = 'one@contoso.example'; SignIns = 1; ClientApps = 'IMAP4'; LastSignIn = '2026-10-01T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'three@contoso.example'; SignIns = 3; ClientApps = 'IMAP4;POP3'; LastSignIn = '2026-10-02T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'unsaid@contoso.example'; ClientApps = 'SMTP'; LastSignIn = '2026-10-03T00:00:00Z' }
+            )
+        }
+        @($f.affected.legacySignInUsers | ForEach-Object { $_.detail -replace ', last .*$' }) | Should -Be @('1 sign-in over IMAP4', '3 sign-ins over IMAP4, POP3', 'sign-ins over SMTP')
+    }
+
+    It 'ID-016 writes a count that is not a number as it came, and the last sign-in in UTC as the evidence has it' {
+        # Before 2026-12-09 a SignIns that was not a number stopped the provider, and LastSignIn came out as
+        # "10/01/2026 00:00:00", the date ConvertFrom-Json had made of it written in the invariant culture's US order.
+        $f = & $script:AgreeFacts 'legacy-raw' @{
+            '06-signins-summary'      = @{ LegacySignIns = 4; LegacyUsers = 3; Days = 30 }
+            '06-signins-legacy-users' = @(
+                [ordered]@{ UserPrincipalName = 'one@contoso.example'; SignIns = 1; ClientApps = 'IMAP4'; LastSignIn = '2026-10-01T08:30:00Z' }
+                [ordered]@{ UserPrincipalName = 'odd@contoso.example'; SignIns = 'several'; ClientApps = 'POP3'; LastSignIn = '2026-10-02T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'undated@contoso.example'; SignIns = 2; ClientApps = 'SMTP' }
+                [ordered]@{ UserPrincipalName = 'garbled@contoso.example'; SignIns = 2; ClientApps = 'SMTP'; LastSignIn = 'yesterday' }
+            )
+        }
+        @($f.affected.legacySignInUsers | ForEach-Object { $_.detail }) | Should -Be @(
+            '1 sign-in over IMAP4, last 2026-10-01T08:30:00Z'
+            'several sign-ins over POP3, last 2026-10-02T00:00:00Z'
+            '2 sign-ins over SMTP'
+            '2 sign-ins over SMTP, last yesterday'
+        )
     }
 }

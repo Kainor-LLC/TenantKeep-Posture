@@ -57,7 +57,7 @@ Describe 'Get-PostureOperationsFact' {
         InModuleScope TenantKeep.Posture -Parameters @{ E = $d; P = $script:ProfilePath; AsOf = $script:AsOf } {
             $r = Get-PostureOperationsFact -Evidence $E -OrgProfile (Import-PostureProfile -Path $P) -Thresholds @{} -AsOf $AsOf
             @($r.facts.expiryCalendar | ForEach-Object { $_.name }) | Should -Be @('Payroll SAML')
-            $r.partial['OP-006'].note | Should -Match '1 SAML application\(s\) do not say when their signing certificate ends'
+            $r.partial['OP-006'].note | Should -Match '1 SAML application does not say when its signing certificate ends'
         }
     }
 

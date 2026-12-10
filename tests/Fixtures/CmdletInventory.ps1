@@ -199,11 +199,11 @@ function Test-CmdletInventoryGallery {
     if ($live.Count) {
         $byModule = @($live | Group-Object { [string]$_['module'] } | Sort-Object Name)
         foreach ($m in $byModule) {
-            $notes.Add("$($m.Count) $($m.Name) cmdlet(s) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
+            $notes.Add("$($m.Count) $($m.Name) $(if ($m.Count -eq 1) { 'cmdlet comes from the service when a session opens and is not listed on the Gallery, so it can' } else { 'cmdlets come from the service when a session opens and are not listed on the Gallery, so they can' }) only be checked live: $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
         }
     }
     foreach ($m in @($windows | Group-Object { [string]$_['module'] } | Sort-Object Name)) {
-        $notes.Add("$($m.Count) $($m.Name) cmdlet(s) ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them: $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
+        $notes.Add("$($m.Count) $($m.Name) $(if ($m.Count -eq 1) { 'cmdlet ships with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check it' } else { 'cmdlets ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them' }): $(@($m.Group | ForEach-Object { [string]$_['name'] } | Sort-Object -CaseSensitive) -join ', ').")
     }
     @{ Findings = @($findings); Notes = @($notes) }
 }

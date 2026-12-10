@@ -125,7 +125,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
         }
         $r.status | Should -Be $Expect -Because $r.reason
         if ($Expect -eq 'notApplicable') { $r.reason | Should -Be 'Requires P2.' }
-        # Since 2026-12-04 (Connor: "Missing licence data gives notEvaluated for licence-gated checks"): a list that
+        # Since 2026-12-04 (decided that day: "Missing licence data gives notEvaluated for licence-gated checks"): a list that
         # was not read whole leaves the licences unknown, and a check that needs one has no answer.
         if ($Expect -eq 'notEvaluated') { $r.reason | Should -BeLike 'Licences not known:*' }
     }
@@ -217,10 +217,15 @@ Describe 'Invoke-PostureCheckEvaluation' {
     }
 
     # R1-2: the subscriptions cannot show SAM (no service plan is known for it), nor a suite token while an enabled
-    # subscription's part number is one the report does not know. No check is gated on those.
+    # subscription's part number is one the report does not know. No check is gated on those. M148: except an add-on
+    # (Entra Suite) every licence of which needs a feature whose service plan no subscription carries: an add-on is
+    # sold under its own part number, never without those plans (verify: bundle-list.json marks Entra Suite's plans
+    # verify). A suite stays not known.
     It 'says which licences the subscriptions cannot show: <Case>' -ForEach @(
         @{ Case = 'SAM, always, and no suite token for known part numbers'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'O365_BUSINESS_ESSENTIALS'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5', 'EntraSuite') }
-        @{ Case = 'the suite tokens beside an education suite the report does not know'; Skus = @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium', 'EntraSuite'); Can = @('P2', 'Intune') }
+        @{ Case = 'the suite tokens beside an education suite the report does not know, whose plans could make them'; Skus = @(@{ skuPartNumber = 'M365EDU_A5_FACULTY_UNLISTED'; capabilityStatus = 'Enabled'; servicePlans = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'INTUNE_EDU', 'MDE_LITE', 'MDE_SMB', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'MIP_S_CLP1', 'MIP_S_CLP2', 'COMMUNICATIONS_DLP', 'M365_ADVANCED_AUDITING', 'EQUIVIO_ANALYTICS', 'MICROSOFT_COMMUNICATION_COMPLIANCE', 'INFORMATION_BARRIERS' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium'); Can = @('P2', 'Intune', 'EntraSuite') }
+        @{ Case = 'the suite tokens beside an education suite the report does not know, whatever its plans, and no add-on whose plans none carries'; Skus = @(@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium'); Can = @('P2', 'Intune', 'EntraSuite') }
+        @{ Case = 'an add-on the report does not know beside Business Premium'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @('AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }), (@{ skuPartNumber = 'UNLISTED_SERVER_ADDON'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'UNLISTED_SERVER_PLAN'; provisioningStatus = 'Success' }) })); Cannot = @('SAM', 'E3', 'E5', 'M365E5', 'O365E5'); Can = @('EntraSuite', 'BusinessPremium') }
         @{ Case = 'no suite token for an unknown part number that is suspended'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'M365EDU_A3_FACULTY'; capabilityStatus = 'Suspended'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_ENTERPRISE'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5') }
     ) {
         $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
@@ -274,6 +279,96 @@ Describe 'Invoke-PostureCheckEvaluation' {
         $by['ID-002'].status | Should -Be 'notApplicable' -Because 'Entra ID P2 comes from a service plan, which the subscriptions do show'
     }
 
+    # M148: an add-on the report does not know beside Business Premium left Entra Suite unknown, so the Global Secure
+    # Access checks, which need Internet Access or Entra Suite, had no answer instead of not applying. The plans say
+    # no subscription carries Internet Access, so no licence there can be Entra Suite. A profile made from those
+    # subscriptions recorded Entra Suite as not known; the subscriptions read whole now settle it.
+    It 'gates the Global Secure Access checks out beside an add-on the report does not know, from the subscriptions or a profile made from them' {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $plans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
+        ConvertTo-Json -InputObject @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $plans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }), (@{ skuPartNumber = 'UNLISTED_SERVER_ADDON'; capabilityStatus = 'Enabled'; servicePlans = @(& $plans 'UNLISTED_SERVER_PLAN') })) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $judge = {
+            param([string] $Folder, [string] $ProfilePath)
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $splat = @{ Evidence = $Folder; Domain = 'network'; OutputPath = (Join-Path $Folder 'out'); PassThru = $true }
+            if ($ProfilePath) { $splat.ProfilePath = $ProfilePath }
+            $by = @{}; foreach ($r in (Invoke-PostureChecks @splat 6>$null 3>$null).results) { $by[[string]$r.id] = $r }
+            $by
+        }
+        $plain = & $judge $ev ''
+        $plain['NET-001'].status | Should -Be 'notApplicable' -Because "no subscription carries Internet Access, so none is Entra Suite ($($plain['NET-001'].reason))"
+        $plain['NET-001'].reason | Should -Be 'Requires InternetAccess or EntraSuite.'
+        $made = Join-Path $ev 'profile-detected.json'
+        '{ "version": 1, "licenses": ["BusinessPremium", "P1", "Intune", "MDE1", "MDEBusiness", "MDO1", "IP1"], "licensesUnknown": { "SAM": [], "E3": ["UNLISTED_SERVER_ADDON"], "E5": ["UNLISTED_SERVER_ADDON"], "EntraSuite": ["UNLISTED_SERVER_ADDON"] } }' | Set-Content -LiteralPath $made
+        $byProfile = & $judge $ev $made
+        $byProfile['NET-001'].status | Should -Be 'notApplicable' -Because "the subscriptions read whole show Entra Suite is not held ($($byProfile['NET-001'].reason))"
+        # Without the subscriptions the profile's record stands: not known, so not gated.
+        $bare = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $bare | Out-Null
+        (& $judge $bare $made)['NET-001'].status | Should -Not -Be 'notApplicable' -Because 'nothing settles what the profile records as not known'
+        # A token the subscriptions show is held stays not known: the profile does not list it, and the profile is not read as saying it is missing.
+        $held = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } {
+            param($Ev)
+            Clear-PostureEvidenceCache -Confirm:$false
+            Get-PostureHeldLicence -Evidence $Ev -OrgProfile @{ present = $true; licenses = @('P1'); licensesUnknown = @{ BusinessPremium = @('UNLISTED_SERVER_ADDON'); EntraSuite = @('UNLISTED_SERVER_ADDON'); E3 = @('UNLISTED_SERVER_ADDON') } }
+        }
+        @($held.cannotShow) | Should -Contain 'BusinessPremium'
+        @($held.cannotShow) | Should -Contain 'E3' -Because 'the subscriptions cannot show E3 either'
+        @($held.cannotShow) | Should -Not -Contain 'EntraSuite'
+    }
+
+    # M149: the rule above rules Entra Suite out only where no subscription could carry the plans it brings. A part
+    # number the report does not know that carries them under a name with a suffix (a government cloud's), or carries
+    # the plans of the step-up add-on without P2, leaves Entra Suite not known, and the Global Secure Access checks
+    # still apply. That an add-on is never sold without those plans is not confirmed by Microsoft (verify).
+    It 'leaves Entra Suite not known beside an unknown part number that may carry its plans: <Case>' -ForEach @(
+        @{ Case = 'the plans under a government suffix'; Plans = @('Entra_Identity_Governance_GOV', 'Entra_Premium_Internet_Access_GOV', 'Entra_Premium_Private_Access_GOV', 'AAD_PREMIUM_P2_GOV') }
+        @{ Case = 'the step-up add-on''s plans without P2'; Plans = @('Entra_Identity_Governance', 'Entra_Premium_Internet_Access', 'Entra_Premium_Private_Access') }
+    ) {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $toPlans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
+        ConvertTo-Json -InputObject @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }), (@{ skuPartNumber = 'UNLISTED_ENTRA_PART'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans $Plans) })) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $l = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureSubscriptionLicence -Evidence $Ev }
+        @($l.cannotShow) | Should -Contain 'EntraSuite' -Because 'the unknown part number may be Entra Suite'
+        # The cannotShow assertion above carries the test: in both cases NET-001 would apply anyway, since the
+        # Internet Access plan is carried or under a suffix. This shows the end a customer sees.
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $net = @((Invoke-PostureChecks -Evidence $ev -Domain network -OutputPath (Join-Path $ev 'out') -PassThru 6>$null 3>$null).results | Where-Object { $_.id -eq 'NET-001' })[0]
+        $net.status | Should -Not -Be 'notApplicable' -Because "a licence that may be held does not gate a check out ($($net.reason))"
+    }
+
+    # M152: a live tenant's subscriptions held Defender_for_Business_servers, which Microsoft's licensing CSV of
+    # 2026-12-10 does not list. As a part number the report did not know, it left E3, E5 and the E5 suite names not
+    # known, and Business Premium only where the tenant did not hold it, so PV-001 and others had no answer. It is a
+    # known add-on now, and its plans (seen on that tenant) bring no feature token: Defender for Business server
+    # onboarding is nothing E5 or Entra Suite brings.
+    It 'knows Defender for Business servers beside Business Premium, and takes no licence token from it' {
+        $toPlans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
+        $spb = @{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }
+        $servers = @{ skuPartNumber = 'Defender_for_Business_servers'; skuId = 'd26c9494-887c-4de2-96be-37a71243e6f8'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans 'MDE_SMB_CO', 'M365_LIGHTHOUSE_PARTNER_PLAN1', 'M365_LIGHTHOUSE_CUSTOMER_PLAN1', 'Intune_Defender') }
+        $read = {
+            param([object[]] $Skus)
+            $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $ev | Out-Null
+            ConvertTo-Json -InputObject @($Skus) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+            InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureSubscriptionLicence -Evidence $Ev }
+        }
+        $both = & $read @($spb, $servers)
+        foreach ($t in 'E3', 'E5', 'M365E5', 'O365E5', 'M365A5', 'M365G5', 'BusinessPremium', 'EntraSuite', 'IntuneSuite', 'Copilot') { @($both.cannotShow) | Should -Not -Contain $t -Because "Defender_for_Business_servers is a part number the report knows, so it leaves $t settled" }
+        @($both.cannotShow) | Should -Be @('SAM')
+        @($both.held | Sort-Object) | Should -Be @((& $read @($spb)).held | Sort-Object) -Because 'the add-on brings no licence token beside Business Premium'
+        @((& $read @($servers)).held) | Should -BeNullOrEmpty -Because 'its plans are server onboarding, Lighthouse and Intune for Defender, none a feature the catalog gates on'
+        InModuleScope TenantKeep.Posture {
+            $b = @((Get-PostureLicensingData).bundles | Where-Object { [string]$_.sku -eq 'Defender_for_Business_servers' })
+            $b.Count | Should -Be 1
+            $b[0].kind | Should -Be 'addon'
+            @($b[0].features) | Should -BeNullOrEmpty
+            $b[0].Contains('token') | Should -BeFalse
+        }
+    }
+
     It 'takes the profile''s licences over the subscriptions, and counts a check gated on a licence as not applicable' {
         $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $ev | Out-Null
@@ -293,7 +388,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
             $run = Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:Profile -Evidence $Ev -FactProvider $script:Provider
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
-            # Not applicable since 2026-12-01 (Connor: "not applicable I guess"): the tenant does not hold what it needs.
+            # Not applicable since 2026-12-01, as decided that day: the tenant does not hold what it needs.
             $by['TS-002'].status | Should -Be 'notApplicable'
             $by['TS-002'].reason | Should -Be 'Requires P2.'
             $by['TS-003'].status | Should -Be 'notApplicable'
@@ -374,7 +469,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $r = $run.results | Where-Object id -eq 'TS-001'
             $r.status | Should -Be 'fail'
             @($r.affected | ForEach-Object { $_.name }) | Should -Be @('alpha', 'gamma') -Because 'beta is excepted and the gamma exception expired'
-            $r.reason | Should -Match '1 object\(s\) accepted by exception; 2 remain\. 1 expired exception\(s\) ignored\.'
+            $r.reason | Should -Match '1 object accepted by exception; 2 remain\. 1 expired exception ignored\.'
         }
     }
 
@@ -401,7 +496,7 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $r = (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Exception $one -Evidence $Ev -FactProvider $capped).results | Where-Object id -eq 'TS-001'
             $r.affectedCount | Should -Be 1199
             $r.affectedListed | Should -Be 2
-            $r.reason | Should -Match '1 object\(s\) accepted by exception; 1199 remain'
+            $r.reason | Should -Match '1 object accepted by exception; 1199 remain'
 
             # Every listed object accepted is not every object accepted: 1,197 were never listed.
             $all = @('alpha', 'beta', 'gamma' | ForEach-Object { [ordered]@{ check = 'TS-001'; object = $_; justification = 'ok'; owner = 'o'; approver = 'a'; expires = [datetime]'2099-01-01'; expired = $false } })
@@ -534,6 +629,38 @@ Describe 'Invoke-PostureCheckEvaluation' {
             $plain = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = $why; results = @(@{ facts = @{ count = 4; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
             $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $plain).results | Where-Object { $_.id -eq 'TS-001' })[0]
             $r.reason | Should -Match 'not judged'
+        }
+    }
+
+    It 'carries the Not judged sentence and the cause of a no answer as fields of their own, for the AI brief' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Ev = $script:Evidence } {
+            $left = 'Not judged: policy p-9, whom it reaches is not known.'
+            # A fail that stands: the sentence is in the reason, as before, and in notJudged alone.
+            $odd = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @(@{ name = 'alpha' }) }; alternatives = @{ reason = 'r'; notJudged = $left; cause = 'unknownReach'; results = @(@{ facts = @{ count = 4; enabled = $true } }) }; evidence = @('provider.json') } }.GetNewClosure() }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $odd).results) { $by[$r.id] = $r }
+            $by['TS-001'].status | Should -Be 'fail'
+            $by['TS-001'].notJudged | Should -Be $left
+            $by['TS-001'].reason | Should -Match ([regex]::Escape($left))
+            $by['TS-001'].cause | Should -BeNullOrEmpty -Because 'a fail has an answer'
+            # The answer turns on the row: no answer, with the provider's cause.
+            $turns = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 3; enabled = $true }; affected = @{ items = @() }; alternatives = @{ reason = 'r'; cause = 'unknownReach'; results = @(@{ facts = @{ count = 1; enabled = $true } }) }; evidence = @('provider.json') } } }
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $turns).results | Where-Object { $_.id -eq 'TS-001' })[0]
+            $r.status | Should -Be 'notEvaluated'
+            $r.cause | Should -Be 'unknownReach'
+            # A provider's own no answer, with the cause it names in causes; one it names no cause for has none.
+            $own = @{ test = { param($Evidence, $OrgProfile, $Thresholds) @{ facts = @{ count = 1; enabled = $true }; affected = @{ items = @() }; notEvaluated = @{ 'TS-001' = 'Rules disagree.'; 'TS-006' = 'Not read.' }; causes = @{ 'TS-001' = 'asrSettings' }; partial = @{ 'TS-002' = @{ note = 'n'; noAnswer = 'a'; cause = 'unknownReach' } }; evidence = @('provider.json') } } }
+            $by = @{}; foreach ($r in (Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:HoldsP2 -Evidence $Ev -FactProvider $own).results) { $by[$r.id] = $r }
+            $by['TS-001'].cause | Should -Be 'asrSettings'
+            $by['TS-006'].status | Should -Be 'notEvaluated'
+            $by['TS-006'].cause | Should -BeNullOrEmpty
+            $by['TS-002'].status | Should -Be 'notEvaluated' -Because 'a pass judged on part of the data is no answer'
+            $by['TS-002'].cause | Should -Be 'unknownReach'
+            # Licences not known: one cause, whichever licence the check needs.
+            $r = @((Invoke-PostureCheckEvaluation -Catalog $script:Catalog -Baseline $script:Std -OrgProfile $script:NoProfile -Evidence $Ev -FactProvider $own).results | Where-Object { $_.id -eq 'TS-002' })[0]
+            $r.reason | Should -BeLike 'Licences not known: *'
+            $r.cause | Should -Be 'licencesUnknown'
+            # The sentences that name policies whose reach is not known say which cause they are.
+            (Get-PostureUnknownReachText -Sources @(@{ name = 'Policy a'; kind = 'policy' })).cause | Should -Be 'unknownReach'
         }
     }
 

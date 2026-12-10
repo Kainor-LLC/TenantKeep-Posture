@@ -61,7 +61,8 @@ BeforeAll {
         $script:Launched.Add($p)
         $p
     }
-    $script:Log = { param([string] $Control) ConvertTo-PlainText (@('out.log', 'err.log' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n") }
+    # resume.json is where a resume's harness writes the error it caught, which neither log holds.
+    $script:Log = { param([string] $Control) ConvertTo-PlainText (@('out.log', 'err.log', 'resume.json' | ForEach-Object { $f = Join-Path $Control $_; if (Test-Path -LiteralPath $f) { Get-Content -Raw -LiteralPath $f } }) -join "`n") }
     # Waits for a condition to hold, checking ten times a second. A process that ends first, or a condition that does
     # not hold in five minutes, fails the test with what the process printed. The file takes under a minute on a quiet
     # machine and about three beside the rest of the suite; the limits leave room for a slower runner.
@@ -258,9 +259,12 @@ BeforeAll {
     $script:ResumeControlB = Join-Path $script:Root 'ctl-b-resume'
     $resumeB = & $script:Start $script:ResumeControlB @('-Mode', 'Resume', '-Folder', $script:RunB)
 
-    foreach ($run in @(@($reference, $refControl, 'The unkilled run'), @($resumeA, $script:ResumeControlA, 'The resume of A'), @($resumeB, $script:ResumeControlB, 'The resume of B'))) {
+    # The resume of A is refused by the run lock if a process of the killed run was still listed when it started:
+    # its failure names them, beside the error resume.json holds.
+    $aliveNote = $(if ($script:AliveA.Count) { " Processes of run A not exited after the kill: $($script:AliveA -join ', ')." } else { ' Both processes of run A had exited after the kill.' })
+    foreach ($run in @(@($reference, $refControl, 'The unkilled run', ''), @($resumeA, $script:ResumeControlA, 'The resume of A', $aliveNote), @($resumeB, $script:ResumeControlB, 'The resume of B', ''))) {
         $exit = & $script:WaitExit $run[0] $run[1]
-        if ($exit -ne 0) { throw "$($run[2]) failed (exit $exit).`n$(& $script:Log $run[1])" }
+        if ($exit -ne 0) { throw "$($run[2]) failed (exit $exit).$($run[3])`n$(& $script:Log $run[1])" }
     }
     $script:ResumedA = Get-Content -Raw -LiteralPath (Join-Path $script:ResumeControlA 'resume.json') | ConvertFrom-Json -AsHashtable
     $script:ResumedB = Get-Content -Raw -LiteralPath (Join-Path $script:ResumeControlB 'resume.json') | ConvertFrom-Json -AsHashtable

@@ -389,8 +389,8 @@ function Invoke-PostureEntraCollection {
                 GroupsHoldingRoles = $groups.get_Count(); GroupsRead = $groups.get_Count() - $notRead.Count; GroupsNotRead = @($notRead); EligibleMembersNotRead = @($eligibleNotRead)
             }) '04-role-holders-summary'
         # Both files are written; the step still counts as failed so Run Health shows what was not read.
-        if ($notRead.Count -gt 0) { throw "The members of $($notRead.Count) group(s) that hold a role could not be read, so the people who hold it through them are unknown: $firstError" }
-        if ($eligibleNotRead.Count -gt 0) { throw "Who can join $($eligibleNotRead.Count) group(s) that hold a role through PIM for Groups could not be read: $firstError" }
+        if ($notRead.Count -gt 0) { throw "The members of $(Format-PostureCount $notRead.Count 'group that holds a role could not be read, so who holds the role through that group is' 'groups that hold a role could not be read, so who holds a role through those groups is') unknown: $firstError" }
+        if ($eligibleNotRead.Count -gt 0) { throw "Who can join $(Format-PostureCount $eligibleNotRead.Count 'group that holds' 'groups that hold') a role through PIM for Groups could not be read: $firstError" }
     } | Out-Null
 
     # The service principals among the members of each group that holds a role (nested groups included), one row per
@@ -423,7 +423,7 @@ function Invoke-PostureEntraCollection {
         }
         & $save $spRows.ToArray() '04-role-holders-service-principals'
         & $saveOne ([ordered]@{ GroupsHoldingRoles = $read.get_Count(); GroupsRead = $read.get_Count() - $spNotRead.Count; ServicePrincipalGroupsNotRead = @($spNotRead | Sort-Object -Unique) }) '04-role-holders-service-principals-summary'
-        if ($spNotRead.Count -gt 0) { throw "The service principals among the members of $($spNotRead.Count) group(s) that hold a role could not be read: $firstError" }
+        if ($spNotRead.Count -gt 0) { throw "The service principals among the members of $(Format-PostureCount $spNotRead.Count 'group that holds' 'groups that hold') a role could not be read: $firstError" }
     } | Out-Null
 
     # ---------- 4b. PIM role management policies (ID-006) ----------
@@ -978,7 +978,7 @@ function Invoke-PostureEntraCollection {
             })
         & $save $rows '07-groups-memberof' $true
         if ($refused.Count -gt 0) { throw "The priority could not be read for $($refused.Count) of $($memberOf.Count) groups with a memberOf rule: $($refused[0].status) $($refused[0].error)" }
-        if ($noRule.n -gt 0) { throw "$($noRule.n) dynamic group(s) came back without a membership rule, so whether they use memberOf is not known." }
+        if ($noRule.n -gt 0) { throw "$(Format-PostureCount $noRule.n 'dynamic group came back without a membership rule, so whether it uses' 'dynamic groups came back without a membership rule, so whether they use') memberOf is not known." }
     } | Out-Null
 
     # Whether each dynamic group's rule processing failed (GV-023, Maester MT.1265). membershipRuleProcessingStatus is on
@@ -1156,8 +1156,8 @@ function Invoke-PostureEntraCollection {
     # credential; v1.0 has subject only), expanded from the registration list as Maester 3.0.0 reads it, with Graph's
     # page size, as $top beside this $expand is not documented (verify on a live tenant). Microsoft allows 20 such
     # credentials on an application, so the expanded list holds them all (verify). A registration Graph sent without
-    # the list is counted in the summary as not read. Application.Read.All. The credentials of a managed identity
-    # (servicePrincipal.federatedIdentityCredentials) are not read. Written as the pages arrive; a step of its own, so
+    # the list is counted in the summary as not read. Application.Read.All. This collector does not read the credentials of a
+    # managed identity; the Azure collector reads those of user-assigned ones (az-25-managed-identity-federated-credentials). Written as the pages arrive; a step of its own, so
     # a refusal leaves the registrations read. The tally is the summary, named as the file names its counts.
     Invoke-PostureStep -Label 'Federated identity credentials' -Folder $Folder -Script {
         $tally = [ordered]@{ Applications = 0; ApplicationsWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0 }
@@ -1286,7 +1286,7 @@ function Invoke-PostureEntraCollection {
             }
         }
         & $save $rows.ToArray() '10-app-provisioning' $true
-        if ($failures.Count -gt 0) { throw "The provisioning of $($failures.Count) application(s) or job(s) could not be read: $($failures[0])" }
+        if ($failures.Count -gt 0) { throw "The provisioning of $(Format-PostureCount $failures.Count 'application or job' 'applications or jobs') could not be read: $($failures[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Application Proxy applications' -Folder $Folder -Script {
         # How each application published through Application Proxy checks people before it lets them through (ID-077).
@@ -1370,7 +1370,7 @@ function Invoke-PostureEntraCollection {
         } | Out-Null
     }
     Invoke-PostureStep -Label 'Risk detections' -Folder $Folder -Script {
-        $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        $since = $AsOf.AddDays(-$RiskDetectionDays).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
         $null = & $streamed "identityProtection/riskDetections?`$filter=activityDateTime ge $since&`$top=500" "11-risk-detections-$($RiskDetectionDays)d" { [ordered]@{ UserPrincipalName = (& $given $_ 'userPrincipalName'); RiskEventType = (& $given $_ 'riskEventType'); RiskLevel = (& $given $_ 'riskLevel'); RiskState = (& $given $_ 'riskState'); RiskDetail = (& $given $_ 'riskDetail'); DetectionTimingType = (& $given $_ 'detectionTimingType'); ActivityDateTime = (& $given $_ 'activityDateTime'); IPAddress = (& $given $_ 'ipAddress'); Country = (& $given $_ 'location.countryOrRegion') } }
     } | Out-Null
 
@@ -1520,7 +1520,7 @@ function Invoke-PostureEntraCollection {
                     StagesWithoutApprover = $c.bare; PeopleAndGroups = $c.named; WithoutId = $c.noId; PeopleGone = $c.gone; PeopleOff = $c.off; GroupsGone = $c.groupsGone; GroupsEmpty = $c.groupsEmpty; NotRead = $c.notRead
                 }
             }) 'gov-02-package-approvers' $true
-        if ($unread.n -gt 0) { throw "$($unread.n) approver(s) named by the access package policies could not be read." }
+        if ($unread.n -gt 0) { throw "$(Format-PostureCount $unread.n 'approver' 'approvers') named by the access package policies could not be read." }
     } | Out-Null
     Invoke-PostureStep -Label 'Access package resources' -Folder $Folder -DependsOn @{ 'Access packages' = 'the access packages were not read' } -Script {
         # What each catalog holds and what each access package hands out (GV-015, GV-017), and whether each group among
@@ -1562,7 +1562,7 @@ function Invoke-PostureEntraCollection {
         $unread = 0
         foreach ($r in $every) { $there = $groupIs[[string](& $v $r 'OriginId')].there; if ($null -eq $there) { $unread++ }; $r.GroupExists = $there }
         & $saveOne ([ordered]@{ SharePointSitesListed = -not (Test-PostureAppOnlySignIn -AuthType ([string](& $v $context 'AuthType'))); Packages = $packageRows; Catalogs = $catalogRows }) 'gov-02-catalog-resources'
-        if ($refused.Count -gt 0 -or $unread -gt 0) { throw "What $($refused.Count) access package(s) or catalog(s) hold, or whether a group in them exists ($unread), could not be read$(if ($refused.Count -gt 0) { ": $($refused[0].status) $($refused[0].error)" })." }
+        if ($refused.Count -gt 0 -or $unread -gt 0) { throw "What $(Format-PostureCount $refused.Count 'access package or catalog holds' 'access packages or catalogs hold'), or whether a group in them exists ($unread), could not be read$(if ($refused.Count -gt 0) { ": $($refused[0].status) $($refused[0].error)" })." }
     } | Out-Null
     Invoke-PostureStep -Label 'Lifecycle workflows' -Folder $Folder -Script {
         # LifecycleWorkflows.Read.All (Entra ID Governance). A tenant without that licence answers Forbidden (Kainor, 2026-10-23);

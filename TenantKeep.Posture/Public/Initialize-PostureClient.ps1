@@ -128,7 +128,7 @@ function Initialize-PostureClient {
     $statusArgs = @{ Path = $(if (Test-Path -LiteralPath $licenceTarget) { $licenceTarget } else { [System.IO.Path]::Combine($Path, 'no-licence') }) }
     if ($shownFor) { $statusArgs.TenantId = $shownFor }
     $status = Get-PostureLicense @statusArgs
-    $tierLine = $(if ($status.Valid) { "$($status.Tier) tier for $($status.Customer), expires $(([datetime]$status.ExpiresUtc).ToString('yyyy-MM-dd'))" } else { 'no licence: the Conditional Access domain runs without one, everything else needs the Full tier (https://tenantkeep.app/licensing/)' })
+    $tierLine = $(if ($status.Valid) { "$($status.Tier) tier for $($status.Customer), expires $(([datetime]$status.ExpiresUtc).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { 'no licence: the Conditional Access domain runs without one, everything else needs the Full tier (https://tenantkeep.app/licensing/)' })
     $next = "Start-PostureRun -Client '$Path'$(if ($TenantId) { " -TenantId $TenantId" })"
     if ($PassThru) {
         return [pscustomobject]@{ Path = $Path; TenantId = $TenantId; ClientName = $ClientName; Licence = $status; Next = $next }

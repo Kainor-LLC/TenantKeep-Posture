@@ -8,7 +8,8 @@ function Get-PostureEmailFact {
         simulation, ARC, internal sender malware notices, modern authentication, delicensing resiliency, mail
         from the onmicrosoft.com domain, exceptions to the built-in protection rule, the Tenant Allow/Block List's
         allow entries, Outlook add-ins people install themselves, impersonation protection for partner domains,
-        Teams protection, and apps limited to some mailboxes by RBAC for Applications that hold the same access to all.
+        Teams protection, apps limited to some mailboxes by RBAC for Applications that hold the same access to all, and
+        apps with a mail permission in Entra that no application access policy restricts.
     .DESCRIPTION
         Thresholds read: minDmarcPolicy (quarantine or reject), spfRequireHardFail, maxDaysSinceSimulation,
         fileFilterTypes.
@@ -16,8 +17,8 @@ function Get-PostureEmailFact {
         list read whole decides alone, by the SAFEDOCS service plan; otherwise a profile without E5 leaves it not
         known) and partnerDomains (EM-048).
         Also read: 01-subscribed-skus, as Maester reads it, for EM-043 (more than 5,000 Exchange licences) and EM-044
-        (Defender for Office 365 Plan 2); and for EM-050 the Entra collector's 10-graph-app-permissions,
-        10-exchange-sharepoint-app-permissions and 10-service-principals (a row at a time, by id).
+        (Defender for Office 365 Plan 2); and for EM-050 and EM-051 the Entra collector's 10-graph-app-permissions,
+        10-exchange-sharepoint-app-permissions (EM-050 only) and 10-service-principals (a row at a time, by id).
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -313,12 +314,21 @@ function Get-PostureEmailFact {
     # how it is turned off there, is not known (verify on a tenant that has one). Every
     # policy is judged, presets and policies whose rule is off included, because the rules are not collected: stricter
     # than ORCA, which judges only the policies that apply. A policy that does not carry the setting cannot say.
+    # Exchange Online sends no EnableInternalSenderNotifications at all (Get-MalwareFilterPolicy on a live tenant,
+    # 2026-12-10, with the admin notices and the rest of the policy there), as Microsoft's page for the parameter says
+    # ("available only in on-premises Exchange", read 2026-12-10). So with no policy carrying it the notice is not one
+    # the tenant can set, and the check does not apply: -AbsentIsAnswer, which tests/PropertyContract.Tests.ps1 names.
+    # Some policies with it and some without is a shape not seen, and stays no answer.
     if ($null -eq $mw) { & $missing @('EM-041') 'exo-04-eop-malware' }
     else {
         $mwAll = @(& $rows $mw)
         $notifying = @($mwAll | Where-Object { (Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq $true -or [string](Get-PostureValue $_ 'EnableInternalSenderNotifications') -eq 'True' })
         $facts.malwarePoliciesNotifyingInternalSenders = & $either (& $carry $mwAll 'EnableInternalSenderNotifications') $notifying.Count
         $affected.malwarePoliciesNotifyingInternalSenders = @($notifying | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = 'tells internal senders when their message held malware' } })
+        if ($mwAll.Count -gt 0 -and @($mwAll | Where-Object { Test-PostureValuePresent $_ 'EnableInternalSenderNotifications' -AbsentIsAnswer }).Count -eq 0) {
+            $facts.malwarePoliciesNotifyingInternalSenders = $null
+            $notApplicable['EM-041'] = 'No anti-malware policy carries the notice to internal senders: Exchange Online does not return that setting, and Microsoft documents its parameter, EnableInternalSenderNotifications, for on-premises Exchange only, so there is nothing here to turn off.'
+        }
     }
 
     # EM-046 (Zero Trust 41040): an allow entry of the Tenant Allow/Block List that an administrator made (the Tenant
@@ -335,7 +345,7 @@ function Get-PostureEmailFact {
             if (-not $action -or -not $kind -or $null -eq $hasNote -or -not (Test-PostureRowPresent @($e) 'ExpirationDate')) { $allowUnsure++; continue }
             $changed = $null
             try { $changed = ConvertTo-PostureUtcDateTime (Get-PostureValue $e 'LastModifiedDateTime') } catch { $changed = $null }
-            $openAllows.Add([ordered]@{ name = [string](Get-PostureValue $e 'Value'); detail = "$([string](Get-PostureValue $e 'ListType')) allow entry, no end date and no note$(if ($changed) { ", last changed $($changed.ToString('yyyy-MM-dd'))" })" })
+            $openAllows.Add([ordered]@{ name = [string](Get-PostureValue $e 'Value'); detail = "$([string](Get-PostureValue $e 'ListType')) allow entry, no end date and no note$(if ($changed) { ", last changed $($changed.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })" })
         }
         $facts.allowEntriesWithoutEndOrNote = & $either ($openAllows.Count -gt 0 -or $allowUnsure -eq 0) $openAllows.Count
         $affected.allowEntriesWithoutEndOrNote = @($openAllows | Select-Object -First 500)
@@ -482,7 +492,7 @@ function Get-PostureEmailFact {
         $trKnown = & $carry (& $rows $tr) 'State' -Present 'SetSCL'
         $facts.sclBypassRules = & $either $trKnown $bypass.Count
         $facts.sclBypassRulesUnscoped = & $either ($unscoped.Count -gt 0 -or ($trKnown -and $ruleUnsaid -eq 0)) $unscoped.Count
-        if ($null -eq $facts.sclBypassRulesUnscoped -and $trKnown) { $notEvaluated['EM-010'] = "$ruleUnsaid rule(s) in exo-03-transport-rules.json skip filtering and do not carry every header condition (runs before 0.4.1 did not read them). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+        if ($null -eq $facts.sclBypassRulesUnscoped -and $trKnown) { $notEvaluated['EM-010'] = "$(Format-PostureCount $ruleUnsaid 'rule in exo-03-transport-rules.json skips filtering and does not carry' 'rules in exo-03-transport-rules.json skip filtering and do not carry') every header condition (runs before 0.4.1 did not read them). Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         $affected.sclBypassRulesUnscoped = @($unscoped | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "SCL -1 with no sender IP range and no Authentication-Results condition (from scope $((Get-PostureValue $_ 'FromScope')))" } })
     }
 
@@ -525,7 +535,7 @@ function Get-PostureEmailFact {
             $users = @(Get-PostureValue $c 'EFUsers' | Where-Object { $_ }).Count
             $set = $(if ((Get-PostureValue $c 'EFSkipLastIP') -eq $true -or @(Get-PostureValue $c 'EFSkipIPs' | Where-Object { $_ }).Count -gt 0) { $true } elseif ((Test-PostureRowValue @($c) 'EFSkipLastIP') -and (Test-PostureValuePresent $c 'EFSkipIPs')) { $false } else { $null })
             $test = Get-PostureFlag $c 'EFTestMode'
-            $why = $(if ($set -eq $false) { 'Enhanced Filtering is off' } elseif ($test -eq $true) { 'Enhanced Filtering is in test mode' } elseif ($users -gt 0) { "Enhanced Filtering is on for $users recipient address(es) only" } else { '' })
+            $why = $(if ($set -eq $false) { 'Enhanced Filtering is off' } elseif ($test -eq $true) { 'Enhanced Filtering is in test mode' } elseif ($users -gt 0) { "Enhanced Filtering is on for $(Format-PostureCount $users 'recipient address' 'recipient addresses') only" } else { '' })
             if ($why -and [string](Get-PostureValue $c 'ConnectorType') -eq 'OnPremises') { $why += '. Turn it on here only if internet mail arrives through your on-premises servers; otherwise create a partner connector for the gateway' }
             if ($why) { $efGaps.Add([ordered]@{ name = [string](Get-PostureValue $c 'Name'); detail = "$why, senders $(@(Get-PostureValue $c 'SenderIPAddresses') -join ' ')" }) }
             elseif ($null -eq $set -or $null -eq $test -or -not (Test-PostureValuePresent $c 'EFUsers')) { $efUnsaid++ }
@@ -534,7 +544,7 @@ function Get-PostureEmailFact {
         # domains at Microsoft, the others may have their mailboxes in another system altogether: not known.
         $mxHere = @(& $rows $mxRows | Where-Object { [string](& $v $_ 'MX') }).Count - $mxElsewhere.Count
         if ($facts.mxPointsElsewhere -and $fronting.Count -eq 0 -and $mxHere -gt 0) { $efUnsaid++ }
-        elseif ($facts.mxPointsElsewhere -and $fronting.Count -eq 0) { $efGaps.Add([ordered]@{ name = 'No inbound connector'; detail = 'the MX points to another mail system, and no enabled connector accepts its mail (sender domains *), so Enhanced Filtering is on nowhere' }) }
+        elseif ($facts.mxPointsElsewhere -and $fronting.Count -eq 0) { $efGaps.Add([ordered]@{ moduleLabel = $true; name = 'No inbound connector'; detail = 'the MX points to another mail system, and no enabled connector accepts its mail (sender domains *), so Enhanced Filtering is on nowhere' }) }
         $efKnown = $icKnown -and (& $carry @(& $rows $ic | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }) 'SenderDomains')
         $facts.gatewayConnectorsWithoutEnhancedFiltering = & $either ($efKnown -and ($efGaps.Count -gt 0 -or $efUnsaid -eq 0)) $efGaps.Count
         $affected.gatewayConnectorsWithoutEnhancedFiltering = $efGaps.ToArray()
@@ -683,7 +693,7 @@ function Get-PostureEmailFact {
         # A gap that was seen fails the check. With none seen and some domains unanswered, there is no answer yet.
         foreach ($pair in @(@('EM-013', 'DMARC', $dmarcGaps.Count, 'DMARC'), @('EM-014', 'SPF', $spfGaps.Count, 'SPF'), @('EM-015', 'STS', $stsGaps.Count, 'MTA-STS and TLS-RPT'))) {
             $unknownDomains = @($dnsUnknown[$pair[1]])
-            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $($unknownDomains.Count) domain(s) ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so their $($pair[3]) records are unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
+            if ($unknownDomains.Count -gt 0 -and $pair[2] -eq 0) { $notEvaluated[$pair[0]] = "The DNS lookup failed for $(Format-PostureCount $unknownDomains.Count 'domain' 'domains') ($(@($unknownDomains | Select-Object -First 5) -join ', ')), so $(if ($unknownDomains.Count -eq 1) { "its $($pair[3]) record is" } else { "their $($pair[3]) records are" }) unknown; no gap was found on the others. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
         }
         $facts.dnsLookupsFailed = @($dnsRows | Where-Object { [string](& $v $_ 'LookupFailed') }).Count
         $facts.dnsDomains = $dnsRows.Count
@@ -738,7 +748,7 @@ function Get-PostureEmailFact {
             elseif ($to -and $to -notmatch '@' -and -not $inside.Contains($to)) { $unresolved.Add("$upn to $to") }
             elseif ($smtp -and $smtp -notmatch '@') { $unresolved.Add("$upn to $smtp") }
         }
-        $notSaid = @(@($(if ($mbxCount.noForward -gt 0) { "$($mbxCount.noForward) mailbox row(s) do not carry the forwarding addresses" }), $(if ($unresolved.Count -gt 0) { "$($unresolved.Count) forward(s) name a recipient that is not one of the mailboxes, which may be a contact outside the organisation: $(@($unresolved | Select-Object -First 5) -join ', ')" })) | Where-Object { $_ })
+        $notSaid = @(@($(if ($mbxCount.noForward -gt 0) { "$(Format-PostureCount $mbxCount.noForward 'mailbox row does' 'mailbox rows do') not carry the forwarding addresses" }), $(if ($unresolved.Count -gt 0) { "$(Format-PostureCount $unresolved.Count 'forward names' 'forwards name') a recipient that is not one of the mailboxes, which may be a contact outside the organisation: $(@($unresolved | Select-Object -First 5) -join ', ')" })) | Where-Object { $_ })
         if ($fwd.Count -gt 0 -or $notSaid.Count -eq 0) { $facts.mailboxesForwardingExternally = $fwd.Count }
         if ($notSaid.Count -gt 0 -and $fwd.Count -gt 0) { $notes['EM-016'] = "Judged on the forwards whose destination is known; $($notSaid -join '; ')." }
         elseif ($notSaid.Count -gt 0) { $notEvaluated['EM-016'] = "No mailbox is known to forward outside the organisation, but $($notSaid -join '; '). Check those recipients in the Exchange admin center." }
@@ -750,7 +760,7 @@ function Get-PostureEmailFact {
         $accounts = Find-PostureEvidenceRow -Folder $Evidence -Name '06-users' -Key 'Id' -Value @($shared | ForEach-Object { [string](Get-PostureValue $_ 'ExternalDirectoryObjectId') })
         if ($null -eq $accounts) { $notEvaluated['EM-018'] = '06-users.json was not collected (Entra collector); the shared mailbox sign-in state needs it.' }
         elseif (-not (Test-PostureRowValue $shared 'ExternalDirectoryObjectId')) { $notEvaluated['EM-018'] = 'A shared mailbox in exo-09-mailboxes.json does not say which account it is, so whether that account can sign in is not known.' }
-        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$($mbxCount.noKind) row(s) of exo-09-mailboxes.json do not say what kind of mailbox they are, so which are shared is not known." }
+        elseif ($mbxCount.noKind -gt 0) { $notEvaluated['EM-018'] = "$(Format-PostureCount $mbxCount.noKind 'row of exo-09-mailboxes.json does not say what kind of mailbox it is' 'rows of exo-09-mailboxes.json do not say what kind of mailbox they are'), so which are shared is not known." }
         else {
             $signIn = @($shared | Where-Object { $id = [string](Get-PostureValue $_ 'ExternalDirectoryObjectId'); $id -and $accounts.ContainsKey($id) -and [string](Get-PostureValue $accounts[$id] 'AccountEnabled') -eq 'True' })
             $facts.sharedMailboxesSignInEnabled = $signIn.Count
@@ -890,7 +900,7 @@ function Get-PostureEmailFact {
         else {
             $heavy = @(@(& $v $out 'Rows') | Where-Object { $_ })
             $facts.onMicrosoftMailUse = $heavy.Count
-            $affected.onMicrosoftMailUse = @($heavy | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Day'); [ordered]@{ name = [string](& $v $_ 'SenderMailFromDomain'); detail = "$([string](& $v $_ 'Count')) messages out on $(if ($day) { $day.ToString('yyyy-MM-dd') } else { [string](& $v $_ 'Day') })" } })
+            $affected.onMicrosoftMailUse = @($heavy | ForEach-Object { $day = ConvertTo-PostureUtcDateTime (& $v $_ 'Day'); [ordered]@{ name = [string](& $v $_ 'SenderMailFromDomain'); detail = "$([string](& $v $_ 'Count')) messages out on $(if ($day) { $day.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { [string](& $v $_ 'Day') })" } })
             $reasons['EM-044'] = "Judged on the outbound mail of the last $([string](& $v $out 'Days')) days (advanced hunting), as the tenant holds Defender for Office 365 Plan 2: a day on which an onmicrosoft.com domain sent $([string](& $v $out 'Threshold')) messages or more counts."
         }
     }
@@ -901,7 +911,7 @@ function Get-PostureEmailFact {
             $onMs = [int](& $v $mbxSum 'OnMicrosoftPrimary')
             $unsaid = $(if (Test-PostureValuePresent $mbxSum 'PrimaryNotSaid') { & $v $mbxSum 'PrimaryNotSaid' } else { $null })
             if ($onMs -eq 0 -and ($null -eq $unsaid -or "$unsaid" -eq '')) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but exo-09-mailboxes-summary.json does not say how many mailboxes did not give their primary address. Collect Exchange again ($(Get-PostureResumeCommand -Collector Exchange))." }
-            elseif ($onMs -eq 0 -and [int]$unsaid -gt 0) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but $unsaid mailbox row(s) do not say their primary address." }
+            elseif ($onMs -eq 0 -and [int]$unsaid -gt 0) { $notEvaluated['EM-044'] = "No mailbox is known to use an onmicrosoft.com primary address, but $(Format-PostureCount $unsaid 'mailbox row does not say its' 'mailbox rows do not say their') primary address." }
             else {
                 $facts.onMicrosoftMailUse = $onMs
                 $affected.onMicrosoftMailUse = @(@(& $v $mbxSum 'OnMicrosoftPrimaryListed') | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PrimarySmtpAddress'); detail = "$([string](& $v $_ 'RecipientTypeDetails')) with its primary address on onmicrosoft.com" } })
@@ -1001,11 +1011,11 @@ function Get-PostureEmailFact {
                 if ((& $v $p 'PhishZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for phishing') }
                 if ((& $v $p 'SpamZapEnabled') -ne $true) { $issues.Add('zero-hour auto purge off for spam') }
                 $allowedHere = @(& $v $p 'AllowedSenders' | Where-Object { $_ }).Count; $allowedDomainsHere = @(& $v $p 'AllowedSenderDomains' | Where-Object { $_ }).Count
-                if ($allowedHere -gt 0) { $issues.Add("$allowedHere allowed sender(s)") }
-                if ($allowedDomainsHere -gt 0) { $issues.Add("$allowedDomainsHere allowed sender domain(s)") }
+                if ($allowedHere -gt 0) { $issues.Add((Format-PostureCount $allowedHere 'allowed sender' 'allowed senders')) }
+                if ($allowedDomainsHere -gt 0) { $issues.Add((Format-PostureCount $allowedDomainsHere 'allowed sender domain' 'allowed sender domains')) }
                 if ((& $v $p 'InlineSafetyTipsEnabled') -ne $true) { $issues.Add('safety tips off') }
                 $asfOn = @($asf | Where-Object { [string](& $v $p $_) -eq 'On' })
-                if ($asfOn.Count -gt 0) { $issues.Add("$($asfOn.Count) advanced spam filter option(s) on") }
+                if ($asfOn.Count -gt 0) { $issues.Add("$(Format-PostureCount $asfOn.Count 'advanced spam filter option' 'advanced spam filter options') on") }
                 if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
             }
             $tagUnknown = @($spam | Where-Object { $null -eq (& $adminOnly ([string](& $v $_ 'HighConfidencePhishQuarantineTag'))) }).Count -gt 0
@@ -1071,8 +1081,8 @@ function Get-PostureEmailFact {
                     $act = [string](& $v $p 'TargetedDomainProtectionAction')
                     if (((& $v $p 'EnableTargetedDomainsProtection') -eq $true -or (& $v $p 'EnableOrganizationDomainsProtection') -eq $true) -and $act -and $act -ne 'Quarantine') { $issues.Add("impersonated domains: $act") }
                     $trustedSenders = @(& $v $p 'ExcludedSenders' | Where-Object { $_ }).Count; $trustedDomains = @(& $v $p 'ExcludedDomains' | Where-Object { $_ }).Count
-                    if ($trustedSenders -gt 0) { $issues.Add("$trustedSenders trusted sender(s) skip impersonation protection") }
-                    if ($trustedDomains -gt 0) { $issues.Add("$trustedDomains trusted domain(s) skip impersonation protection") }
+                    if ($trustedSenders -gt 0) { $issues.Add("$(Format-PostureCount $trustedSenders 'trusted sender skips' 'trusted senders skip') impersonation protection") }
+                    if ($trustedDomains -gt 0) { $issues.Add("$(Format-PostureCount $trustedDomains 'trusted domain skips' 'trusted domains skip') impersonation protection") }
                     if ($issues.Count -gt 0) { [ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') } }
                 }
                 $facts.antiPhishImpersonationActionGaps = @($impGaps2).Count
@@ -1095,7 +1105,7 @@ function Get-PostureEmailFact {
     else {
         $saAll = @(& $rows $sa)
         $saGaps = [System.Collections.Generic.List[object]]::new()
-        if (@($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -eq $true }).Count -eq 0) { $saGaps.Add([ordered]@{ name = 'Built-in protection'; detail = 'the built-in protection policy, which covers everyone no other policy does, is not there' }) }
+        if (@($saAll | Where-Object { (& $v $_ 'IsBuiltInProtection') -eq $true }).Count -eq 0) { $saGaps.Add([ordered]@{ name = 'Built-in protection'; detail = 'the built-in protection policy, which covers everyone no other policy does, is not there'; moduleLabel = $true }) }
         foreach ($p in $saAll) {
             if ((& $v $p 'Enable') -ne $true) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = 'the policy is off' }); continue }
             $tag = [string](& $v $p 'QuarantineTag')
@@ -1103,7 +1113,7 @@ function Get-PostureEmailFact {
             if ($issues.Count -gt 0) { $saGaps.Add([ordered]@{ name = (& $nameOf $p); detail = ($issues -join '; ') }) }
         }
         $global = @(& $rows $g | Select-Object -First 1)
-        if ($global.Count -gt 0 -and (& $v $global[0] 'EnableSafeDocs') -eq $true -and (& $v $global[0] 'AllowSafeDocsOpen') -eq $true) { $saGaps.Add([ordered]@{ name = 'Safe Documents'; detail = 'people can leave Protected View for a file Safe Documents flagged' }) }
+        if ($global.Count -gt 0 -and (& $v $global[0] 'EnableSafeDocs') -eq $true -and (& $v $global[0] 'AllowSafeDocsOpen') -eq $true) { $saGaps.Add([ordered]@{ name = 'Safe Documents'; detail = 'people can leave Protected View for a file Safe Documents flagged'; moduleLabel = $true }) }
         $saTagUnknown = @($saAll | Where-Object { (& $v $_ 'Enable') -eq $true -and $null -eq (& $adminOnly ([string](& $v $_ 'QuarantineTag'))) }).Count -gt 0
         $facts.safeAttachmentGaps = & $either ($saGaps.Count -gt 0 -or -not $saTagUnknown) $saGaps.Count
         if ($null -eq $facts.safeAttachmentGaps) { $notEvaluated['EM-037'] = "What the quarantine policy of a Safe Attachments policy allows is not known: exo-05-quarantine-policies.json was not collected or does not say. $again" }
@@ -1132,17 +1142,20 @@ function Get-PostureEmailFact {
     else {
         $one = { param($Rows, [string] $Name) if (@($Rows).Count -eq 1) { Get-PostureFlag @($Rows)[0] $Name } else { $null } }
         $slRowsAll = @(& $rows $sl); $zapRows = @(& $rows $teamsZap); $gRows = @(& $rows $g | Select-Object -First 1)
+        # Each part with the row it is listed by. The parts the module names are marked moduleLabel, so a copy made to
+        # share keeps their names; a policy is named by the tenant, and its row is not.
+        $zapDetail = 'zero-hour auto purge is off for Teams messages'
         $parts = @(
-            @{ name = 'Safe Attachments for SharePoint, OneDrive and Teams'; on = (& $one $gRows 'EnableATPForSPOTeamsODB'); detail = 'off in the global settings' }
-            @{ name = $(if ($zapRows.Count -eq 1) { & $nameOf $zapRows[0] } else { 'Teams protection policy' }); on = (& $one $zapRows 'ZapEnabled'); detail = 'zero-hour auto purge is off for Teams messages' }
-            foreach ($p in $slRowsAll) { @{ name = (& $nameOf $p); on = (Get-PostureFlag $p 'EnableSafeLinksForTeams'); detail = 'Safe Links is off for Teams in this policy' } }
-            @{ name = 'User reported settings'; on = (& $one @(& $rows $reporting) 'ReportChatMessageEnabled'); detail = 'what people report in Teams is not sent to Microsoft' }
+            @{ on = (& $one $gRows 'EnableATPForSPOTeamsODB'); row = [ordered]@{ name = 'Safe Attachments for SharePoint, OneDrive and Teams'; detail = 'off in the global settings'; moduleLabel = $true } }
+            @{ on = (& $one $zapRows 'ZapEnabled'); row = $(if ($zapRows.Count -eq 1) { [ordered]@{ name = (& $nameOf $zapRows[0]); detail = $zapDetail } } else { [ordered]@{ name = 'Teams protection policy'; detail = $zapDetail; moduleLabel = $true } }) }
+            foreach ($p in $slRowsAll) { @{ on = (Get-PostureFlag $p 'EnableSafeLinksForTeams'); row = [ordered]@{ name = (& $nameOf $p); detail = 'Safe Links is off for Teams in this policy' } } }
+            @{ on = (& $one @(& $rows $reporting) 'ReportChatMessageEnabled'); row = [ordered]@{ name = 'User reported settings'; detail = 'what people report in Teams is not sent to Microsoft'; moduleLabel = $true } }
         )
         $teamsOff = @($parts | Where-Object { $_.on -eq $false })
         $teamsKnown = @($parts | Where-Object { $null -eq $_.on }).Count -eq 0 -and (& $carry $slRowsAll 'IsBuiltInProtection') -and @($slRowsAll | Where-Object { (Get-PostureFlag $_ 'IsBuiltInProtection') -eq $true }).Count -gt 0
         $facts.teamsProtectionGaps = & $either ($teamsOff.Count -gt 0 -or $teamsKnown) $teamsOff.Count
         if ($null -eq $facts.teamsProtectionGaps) { $notEvaluated['EM-049'] = "Whether every part of Teams protection is on is not known: the Safe Links policies, the Teams protection policy, the global settings or the user reported settings do not say. $again" }
-        $affected.teamsProtectionGaps = @($teamsOff | ForEach-Object { [ordered]@{ name = $_.name; detail = $_.detail } })
+        $affected.teamsProtectionGaps = @($teamsOff | ForEach-Object { $_.row })
     }
 
     # EM-047 (Maester MT.1041): the roles that let people install Outlook add-ins, on the policy named Default Role
@@ -1235,7 +1248,7 @@ function Get-PostureEmailFact {
         $affected.partnerDomainGaps = @($(if ($facts.partnerDomainsProtected -eq $false) {
                     $wide = @($answersByPolicy | Where-Object { $_.covers -eq $true })
                     foreach ($x in @($answersByPolicy | Where-Object { $_.byDomain })) { [ordered]@{ name = $x.policy; detail = "left out: its preset rule names domains, so it is not taken to cover everyone$(if ($x.issues) { "; $($x.issues)" })" } }
-                    if ($wide.Count -gt 0) { $wide | ForEach-Object { [ordered]@{ name = $_.policy; detail = $_.issues } } } else { [ordered]@{ name = 'Anti-phishing policies'; detail = 'none covers everyone' } }
+                    if ($wide.Count -gt 0) { $wide | ForEach-Object { [ordered]@{ name = $_.policy; detail = $_.issues } } } else { [ordered]@{ name = 'Anti-phishing policies'; detail = 'none covers everyone'; moduleLabel = $true } }
                 }))
     }
 
@@ -1247,14 +1260,55 @@ function Get-PostureEmailFact {
     # than Maester in three ways: a tenant-wide grant fails whether it includes the scoped permission (Mail.ReadWrite
     # beside a scoped Mail.Read, which Maester fails) or is included in it (Mail.Read beside a scoped Mail.ReadWrite: the
     # app reads every mailbox, which the scope means it may not); Office 365 Exchange Online's full_access_as_app counts
-    # too, overlapping every role (it opens every mailbox through EWS); and an Exchange application access policy that
-    # limits the Entra grant is not read, so it does not take the app off the list as it does in Maester: Microsoft moves
-    # those policies to RBAC for Applications, which replaces them (verify). Since the policies are not read, the detail
-    # says the grant holds in Entra and could be limited by one, not that it reaches every mailbox. Exchange Online's
-    # other application permissions (Mail.Read and the like on that API) are not counted: whether Exchange Online still
-    # honours them for mailbox data has not been seen (verify), and until it is they are no evidence the scope is undone.
+    # too, overlapping every role (it opens every mailbox through EWS); and an Exchange application access policy takes
+    # a grant off the list only where Microsoft plainly says a policy limits it. Exchange Online's other application
+    # permissions (Mail.Read and the like on that API) are not counted: whether Exchange Online still honours them for
+    # mailbox data has not been seen (verify), and until it is they are no evidence the scope is undone.
+    # The application access policies (exo-08-app-access-policies): Microsoft's page on RBAC for Applications says they
+    # limit only the grants in Entra, and New-ApplicationAccessPolicy gives the order: a DenyAccess policy keeps the app
+    # from its group's members, and any RestrictAccess policy for the app leaves it only the members of the groups those
+    # name. So a RestrictAccess policy for the app's application id means the grant no longer reaches every mailbox, and
+    # a DenyAccess policy alone leaves every other mailbox reached. A policy limits the Graph mail, calendar, contacts and
+    # mailbox settings permissions: the list Maester 3.0.0 reads ($policySupportedPermissions, the reference this check is
+    # filed under), and the one Microsoft's Graph page on limiting mailbox access gave (read 2026-12-07 in its 2022 copy,
+    # since that page now leads to RBAC for Applications). That page also named full_access_as_app, and
+    # New-ApplicationAccessPolicy names EWS, but Get-ApplicationAccessPolicy says the feature applies only to Microsoft
+    # Graph: with Microsoft's pages at odds, full_access_as_app is not taken as limited (verify). A policy for every app
+    # (an app id of *) is not counted either, though Maester counts it: New-ApplicationAccessPolicy allows it in one
+    # sentence, with nothing on how it is applied (verify). The detail then says such a policy was not counted, rather
+    # than that none limits the app. Without the policies, a grant a policy could limit has no answer; one it cannot
+    # still fails.
     $appRbac = & $load 'exo-08-app-role-assignments'
     $graphGrants = & $load '10-graph-app-permissions'
+    # The application access policies by application id, read once for EM-050 and EM-051: the groups each app is
+    # restricted to or denied, the apps a policy names without saying which of the two it does, and whether a policy
+    # does not say which app it is for. A file read in part is still parsed, so that a restriction found in it counts;
+    # $aapWhy says the rest is not known.
+    $aap = & $load 'exo-08-app-access-policies'
+    $aapWhy = $(if ($null -eq $aap) { 'exo-08-app-access-policies.json was not collected' } elseif (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq 'exo-08-app-access-policies' }).Count -gt 0) { 'exo-08-app-access-policies.json was read in part' })
+    $restricted = @{}; $denied = @{}; $rightUnsaid = @{}; $noApp = $false
+    foreach ($p in @(& $rows $aap)) {
+        $ids = @(@(Get-PostureValue $p 'AppId') | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } | ForEach-Object { ([string]$_).ToLowerInvariant() })
+        if ($ids.Count -eq 0) { $noApp = $true; continue }
+        $right = Get-PostureText $p 'AccessRight'
+        $group = $(if (Get-PostureText $p 'ScopeName') { Get-PostureText $p 'ScopeName' } elseif (Get-PostureText $p 'ScopeIdentity') { Get-PostureText $p 'ScopeIdentity' } else { 'a group' })
+        $into = $(if ($right -eq 'RestrictAccess') { $restricted } elseif ($right -eq 'DenyAccess') { $denied } else { $rightUnsaid })
+        foreach ($id in $ids) { if (-not $into.ContainsKey($id)) { $into[$id] = [System.Collections.Generic.List[string]]::new() }; $into[$id].Add($group) }
+    }
+    # The permissions a policy limits, as Microsoft's Graph page listed them and Maester 3.0.0 reads them (the comment above).
+    $policyLimits = 'Mail.Read', 'Mail.ReadBasic', 'Mail.ReadBasic.All', 'Mail.ReadWrite', 'Mail.Send', 'MailboxSettings.Read', 'MailboxSettings.ReadWrite', 'Calendars.Read', 'Calendars.ReadWrite', 'Contacts.Read', 'Contacts.ReadWrite'
+    # Why an app no policy is counted as limiting is listed: its own deny, or none for it, and a policy for every app
+    # (*), restrict or deny, which neither check counts. Said so, rather than that no policy limits the app.
+    $notLimitedBecause = {
+        param([string] $AppId)
+        $own = $(if ($AppId -and $denied.ContainsKey($AppId.ToLowerInvariant())) { @($denied[$AppId.ToLowerInvariant()] | Sort-Object -Unique) -join ', ' })
+        $allRestrict = $restricted.ContainsKey('*'); $allDeny = $denied.ContainsKey('*')
+        $said = $(if ($own) { "its application access policy only denies it the mailboxes in $own" } elseif ($allRestrict -or $allDeny) { 'no application access policy names it' } else { 'no application access policy limits it' })
+        if ($allRestrict -and $allDeny) { $said += ', and a policy and a deny policy for every app (*) are not counted' }
+        elseif ($allRestrict) { $said += ', and a policy for every app (*) is not counted' }
+        elseif ($allDeny) { $said += ', and a deny policy for every app (*) is not counted as limiting it' }
+        $said
+    }
     if ($null -eq $appRbac) { & $missing @('EM-050') 'exo-08-app-role-assignments' }
     elseif ($null -eq $graphGrants) { $notEvaluated['EM-050'] = "10-graph-app-permissions.json was not collected, so which applications hold a Microsoft Graph permission for every mailbox is not known (Invoke-PostureCollection -Collector Entra; check errors.txt)." }
     else {
@@ -1336,9 +1390,25 @@ function Get-PostureEmailFact {
             $scoped = $(if ($byLower.ContainsKey($j.role.ToLowerInvariant())) { $byLower[$j.role.ToLowerInvariant()] } else { @($j.role -replace '(?i)^Application ', '') })
             $hits = @(foreach ($g in @($(if ($held.ContainsKey($spId.ToLowerInvariant())) { $held[$spId.ToLowerInvariant()] }))) {
                     $wide = $(if ($g.api -eq 'Office 365 Exchange Online') { $true } else { @($scoped | Where-Object { & $overlaps $_ $g.permission }).Count -gt 0 })
-                    if ($wide) { "$($g.permission) on $($g.api)" }
+                    if ($wide) { @{ text = "$($g.permission) on $($g.api)"; limitable = ($g.api -eq 'Microsoft Graph' -and $g.permission -in $policyLimits) } }
                 })
-            if ($hits.Count -gt 0) { $undone.Add([ordered]@{ name = "$($name): $($j.role)"; detail = "scoped to $($j.scope), and holds $(@($hits | Sort-Object -Unique) -join ', ') in Entra, for every mailbox unless an application access policy limits it (not read)" }) }
+            if ($hits.Count -eq 0) { continue }
+            # Whether a policy restricts the app: yes, no, or not known (and why).
+            $appId = Get-PostureText $sp 'AppId'
+            $limited = $null; $why = $aapWhy
+            if (-not $aapWhy) {
+                if ($noApp) { $why = 'an application access policy in exo-08-app-access-policies.json does not say which app it is for' }
+                elseif (-not $appId) { if ($restricted.get_Count() -eq 0 -and $rightUnsaid.get_Count() -eq 0) { $limited = $false } else { $why = "the service principal of $name in 10-service-principals.json does not say its application id, which application access policies name" } }
+                elseif ($restricted.ContainsKey($appId.ToLowerInvariant())) { $limited = $true }
+                elseif ($rightUnsaid.ContainsKey($appId.ToLowerInvariant())) { $why = "an application access policy for $name does not say whether it restricts or denies" }
+                else { $limited = $false }
+            }
+            $shown = @($hits | Where-Object { $limited -eq $false -or -not $_.limitable } | ForEach-Object { $_.text } | Sort-Object -Unique)
+            $open = @($hits | Where-Object { $null -eq $limited -and $_.limitable } | ForEach-Object { $_.text } | Sort-Object -Unique)
+            if ($open.Count -gt 0) { $unknown.Add("whether an application access policy limits $name's $($open -join ', ') is not known: $why") }
+            if ($shown.Count -eq 0) { continue }
+            $because = $(if ($limited -ne $false) { 'an application access policy is not counted as limiting these' } else { & $notLimitedBecause $appId })
+            $undone.Add([ordered]@{ name = "$($name): $($j.role)"; detail = "scoped to $($j.scope), and holds $($shown -join ', ') in Entra, for every mailbox; $because" })
         }
         # A grant that could not be read matters only where there is a scope it could undo.
         $gaps = @(@($unknown) + @($(if ($judged.Count -gt 0) { $grantGaps | Sort-Object -Unique })))
@@ -1350,6 +1420,82 @@ function Get-PostureEmailFact {
         elseif ($gaps.Count -gt 0) { $facts.appRbacScopesUndone = $null; $notEvaluated['EM-050'] = "No scoped app holds an overlapping permission for every mailbox among what could be read, but $($gaps -join '; '). Collect Exchange and Entra again ($(Get-PostureResumeCommand -Collector Exchange), $(Get-PostureResumeCommand -Collector Entra))." }
         elseif ($judged.Count -eq 0) { $facts.appRbacScopesUndone = $null; $notApplicable['EM-050'] = 'No app has an Exchange RBAC for Applications assignment that is on and limited to some mailboxes, so there is no scope a grant in Entra could undo.' }
         else { $facts.appRbacScopesUndone = 0 }
+    }
+
+    # EM-051 (Maester MT.1058): every app granted a Microsoft Graph mail, mailbox settings, calendar or contacts
+    # application permission in Entra, which reaches every mailbox, has an Exchange application access policy that
+    # restricts it. As Maester 3.0.0 reads it (Test-MtSpExchangeAppAccessPolicy): the eleven permissions of
+    # $policyLimits, held by any service principal, and a RestrictAccess policy whose application id is the app's own.
+    # A DenyAccess policy alone leaves every other mailbox reached, and Maester stopped counting it in 3.0; a policy
+    # for every app (*) does not match the app's id in Maester's test either. An app scoped by Exchange RBAC for
+    # Applications still holds the grant in Entra, which adds to the Exchange scope, so Maester fails it and so does
+    # this check (decided 2026-12-08); its detail names the assignment and says Microsoft recommends RBAC for
+    # Applications, where the fix is to remove the grant in Entra. The assignments only add to the detail. The grants
+    # and the policies are the ones EM-050 reads above.
+    if ($null -eq $graphGrants) { $notEvaluated['EM-051'] = "10-graph-app-permissions.json was not collected, so which applications hold a Microsoft Graph mail permission for every mailbox is not known (Invoke-PostureCollection -Collector Entra; check errors.txt)." }
+    else {
+        # Mail permissions by service principal, keyed in lower case, with the id as the file gives it.
+        $mailHeld = @{}; $mailIds = @{}; $mailNames = @{}; $mailGaps = [System.Collections.Generic.List[string]]::new()
+        foreach ($g in @(& $rows $graphGrants)) {
+            $who = Get-PostureText $g 'PrincipalId'; $what = Get-PostureText $g 'Permission'
+            if (-not $who -or -not $what) { $mailGaps.Add('a grant in 10-graph-app-permissions.json does not say who holds it, or what'); continue }
+            if ($what -notin $policyLimits) { continue }
+            $key = $who.ToLowerInvariant()
+            if (-not $mailHeld.ContainsKey($key)) { $mailHeld[$key] = [System.Collections.Generic.List[string]]::new(); $mailIds[$key] = $who; $mailNames[$key] = Get-PostureText $g 'PrincipalDisplayName' }
+            $mailHeld[$key].Add($what)
+        }
+        # Exchange RBAC for Applications assignments that are on and limited to some mailboxes, by the app they name (its
+        # service principal's object id or its application id): words for the detail only. One with no scope already
+        # reaches every mailbox in Exchange and limits nothing, so it is not named.
+        $rbacFor = @{}
+        foreach ($a in @(& $rows $appRbac)) {
+            $role = Get-PostureText $a 'Role'; $app = Get-PostureText $a 'App'
+            if (-not $role -or -not $app -or $role -notlike 'Application *' -or (Get-PostureFlag $a 'Enabled') -eq $false) { continue }
+            $scope = @('CustomResourceScope', 'RecipientAdministrativeUnitScope', 'RecipientGroupScope', 'RecipientOrganizationalUnitScope' | ForEach-Object { Get-PostureText $a $_ } | Where-Object { $_ } | Select-Object -First 1)
+            if ($scope.Count -eq 0) { continue }
+            $words = "$role, scoped to $($scope[0])"
+            $k = $app.ToLowerInvariant()
+            if (-not $rbacFor.ContainsKey($k)) { $rbacFor[$k] = [System.Collections.Generic.List[string]]::new() }
+            $rbacFor[$k].Add($words)
+        }
+        $mailSps = $(if ($mailHeld.get_Count() -gt 0) { Find-PostureEvidenceRow -Folder $Evidence -Name '10-service-principals' -Key 'Id' -Value @($mailIds.get_Values()) } else { @{} })
+        $unrestricted = [System.Collections.Generic.List[object]]::new(); $mailUnknown = [System.Collections.Generic.List[string]]::new()
+        foreach ($key in @($mailHeld.get_Keys())) {
+            $sp = $(if ($mailSps -and $mailSps.ContainsKey($mailIds[$key])) { $mailSps[$mailIds[$key]] })
+            $appId = $(if ($sp) { Get-PostureText $sp 'AppId' })
+            $name = $(if ($sp -and (Get-PostureText $sp 'DisplayName')) { Get-PostureText $sp 'DisplayName' } elseif ($mailNames[$key]) { $mailNames[$key] } else { $mailIds[$key] })
+            # Restricted, not restricted, or not known (and why). Without the app's id, only a tenant whose policies
+            # restrict no app at all, and leave none unsaid, can be judged.
+            $limited = $null; $why = $null
+            if ($appId -and $restricted.ContainsKey($appId.ToLowerInvariant())) { $limited = $true }
+            elseif ($aapWhy) { $why = $aapWhy }
+            elseif ($noApp) { $why = 'an application access policy in exo-08-app-access-policies.json does not say which app it is for' }
+            elseif (-not $appId) {
+                if (@($restricted.get_Keys() | Where-Object { $_ -ne '*' }).Count -eq 0 -and $rightUnsaid.get_Count() -eq 0) { $limited = $false }
+                elseif (-not $sp) { $why = "the service principal of $name is not among those in 10-service-principals.json, so its application id, which application access policies name, is not known" }
+                else { $why = "the service principal of $name in 10-service-principals.json does not say its application id, which application access policies name" }
+            }
+            elseif ($rightUnsaid.ContainsKey($appId.ToLowerInvariant())) { $why = "an application access policy for $name does not say whether it restricts or denies" }
+            else { $limited = $false }
+            if ($null -eq $limited) { $mailUnknown.Add("whether an application access policy restricts $name is not known: $why"); continue }
+            if ($limited) { continue }
+            $perms = @($mailHeld[$key] | Sort-Object -Unique)
+            $detail = "holds $($perms -join ', ') on Microsoft Graph in Entra, for every mailbox; $(& $notLimitedBecause $appId)"
+            $scopes = @(@($mailIds[$key], $appId) | Where-Object { $_ } | ForEach-Object { $_.ToLowerInvariant() } | Where-Object { $rbacFor.ContainsKey($_) } | ForEach-Object { $rbacFor[$_] } | Sort-Object -Unique)
+            if ($scopes.Count -gt 0) { $detail += ". It is also scoped by Exchange RBAC for Applications ($($scopes -join '; ')), which Microsoft recommends in place of an application access policy, but the grant in Entra adds to that scope: where the Exchange role covers what the app needs, remove the permission in Entra rather than add a policy" }
+            $unrestricted.Add([ordered]@{ name = $name; detail = $detail })
+        }
+        # Grants read in part: an app found stays listed, but finding none says nothing of the grants not read.
+        if (@(Get-PosturePartialEvidence -Folder $Evidence | Where-Object { [string]$_.name -eq '10-graph-app-permissions' }).Count -gt 0) { $mailGaps.Add('10-graph-app-permissions.json was read in part, so an app with a mail permission may be among the grants not read') }
+        $mailGapsAll = @(@($mailUnknown) + @($mailGaps | Sort-Object -Unique))
+        $affected.mailAppsUnrestricted = @($unrestricted | Sort-Object { $_.name })
+        if ($unrestricted.Count -gt 0) {
+            $facts.mailAppsUnrestricted = $unrestricted.Count
+            if ($mailGapsAll.Count -gt 0) { $notes['EM-051'] = "Judged on the grants and policies that could be read; $($mailGapsAll -join '; ')." }
+        }
+        elseif ($mailGapsAll.Count -gt 0) { $facts.mailAppsUnrestricted = $null; $notEvaluated['EM-051'] = "No app with a mail permission is left without a restricting policy among what could be read, but $($mailGapsAll -join '; '). Collect Exchange and Entra again ($(Get-PostureResumeCommand -Collector Exchange), $(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($mailHeld.get_Count() -eq 0) { $facts.mailAppsUnrestricted = $null; $notApplicable['EM-051'] = 'No app holds a Microsoft Graph mail, mailbox settings, calendar or contacts application permission, so there is no grant an application access policy would restrict.' }
+        else { $facts.mailAppsUnrestricted = 0 }
     }
 
     # A threshold that picks a reading, set to one the provider does not know, leaves its check with no answer.

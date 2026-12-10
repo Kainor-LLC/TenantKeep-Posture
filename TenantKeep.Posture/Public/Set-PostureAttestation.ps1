@@ -46,7 +46,7 @@ function Set-PostureAttestation {
 
     $keys = @((Import-PostureCheckCatalog).checks | ForEach-Object { $i = Get-PostureValue $_ 'input'; if ($i -and [string](Get-PostureValue $i 'kind') -eq 'attestation') { [string](Get-PostureValue $i 'key') } } | Sort-Object -Unique)
     if ($Key -notin $keys) { throw "$Key is not an attestation any check asks for. Known keys: $($keys -join ', ')." }
-    if ($Date.Date -gt [datetime]::UtcNow.Date) { throw "The review date $($Date.ToString('yyyy-MM-dd')) is in the future." }
+    if ($Date.Date -gt [datetime]::UtcNow.Date) { throw "The review date $($Date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) is in the future." }
 
     $folder = Resolve-PostureClientFolder -Client $Client -TenantId $TenantId
     $path = Join-Path $folder 'profile.json'
@@ -54,16 +54,16 @@ function Set-PostureAttestation {
     # The module's reader: a date elsewhere in the profile stays the text it was when the file is written back.
     $doc = ConvertFrom-PostureJson -Json (Get-Content -Raw -LiteralPath $path) -Depth 20
     if (-not ($doc.Contains('attestations') -and $doc['attestations'] -is [System.Collections.IDictionary])) { $doc['attestations'] = [ordered]@{} }
-    $value = $Date.ToString('yyyy-MM-dd') + 'T00:00:00Z'
+    $value = $Date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) + 'T00:00:00Z'
     $doc['attestations'][$Key] = $value
-    $doc['updatedUtc'] = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
-    if (-not $PSCmdlet.ShouldProcess($path, "Record $Key as $($Date.ToString('yyyy-MM-dd'))")) { return }
+    $doc['updatedUtc'] = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    if (-not $PSCmdlet.ShouldProcess($path, "Record $Key as $($Date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))")) { return }
     Save-PostureJsonFile -Path $path -InputObject $doc -Confirm:$false
-    Write-Host "Recorded $Key = $($Date.ToString('yyyy-MM-dd')) in $path"
+    Write-Host "Recorded $Key = $($Date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) in $path"
     $run = Find-PostureRunFolder -Client $folder -TenantId $TenantId -OutRoot $OutRoot
     if ($run -and -not $NoReport) {
         $report = Update-PostureRunReport -Run $run -Client $folder -Confirm:$false
         Write-Host "Report rebuilt: $report (refresh the page)"
     }
-    [pscustomobject]@{ Key = $Key; Date = $Date.ToString('yyyy-MM-dd'); Profile = $path }
+    [pscustomobject]@{ Key = $Key; Date = $Date.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); Profile = $path }
 }

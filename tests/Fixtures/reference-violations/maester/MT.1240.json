@@ -1,0 +1,16 @@
+{
+  "item": "MT.1240",
+  "breaks": "The only iOS app protection policy leaves encryption to the device.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "AppDataEncryptionType"
+      ],
+      "set": "useDeviceSettings"
+    }
+  ]
+}

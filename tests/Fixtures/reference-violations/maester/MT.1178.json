@@ -1,0 +1,16 @@
+{
+  "item": "MT.1178",
+  "breaks": "The rule against persistence through WMI event subscription, one of the three rules of Microsoft's Standard Protection baseline, is set to warn, which Maester ranks below audit.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "SettingDefinitionId": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockpersistencethroughwmieventsubscription"
+        },
+        "Value"
+      ],
+      "set": "device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockpersistencethroughwmieventsubscription_warn"
+    }
+  ]
+}

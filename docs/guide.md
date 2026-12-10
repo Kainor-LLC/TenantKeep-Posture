@@ -78,9 +78,10 @@ What you need:
   the Teams apps check (CL-014) goes by. The Teams module reads them with a token no permission of the TenantKeep
   app provides. `Start-PostureRun -TeamsAppSignIn` lets the module sign in by itself as the same admin: a
   browser window on Windows, a device code elsewhere, because the Teams module has no browser sign-in outside
-  Windows. It asks when the run reaches Teams, near its end, so stay for it. Many tenants block device code sign-in
-  with Conditional Access, and should: there the code is refused (seen on macOS, 2026-11-22), the run says so once,
-  and the two reads can be collected from Windows instead. Without the switch Run Health lists those two steps as
+  Windows. It asks when the run reaches Teams, near its end, so stay for it. Where the tenant allows device code
+  sign-in the code is accepted and the two reads are made (seen on macOS, 2026-12-10). Many tenants block device code
+  sign-in with Conditional Access, and should: there the code is refused (seen on macOS, 2026-11-22), the run says so
+  once, and the two reads can be collected from Windows instead. Without the switch Run Health lists those two steps as
   needing the Teams sign-in, with the command that reads them, and the check has no answer. The browser sign-in on Windows has not been run live yet (verify).
 - While it runs: a progress bar shows the domain and step under way, the time so far and the time left (estimated
   from this tenant's last run; rough on the first), with a second bar for Exchange and Purview. The computer is kept
@@ -399,7 +400,10 @@ folder. A domain is collected again whole, since later steps use what earlier on
 A run that stopped part way (the machine slept, the window was closed, the process was killed) resumes the same
 way: the run's journal says which domains finished, and only the one it stopped in and the ones after it are
 collected. Run Health says where it stopped. A file left from an earlier attempt, whose step ran again and could
-not write it, is not read: the checks that need it say not evaluated.
+not write it, is not read: the checks that need it say not evaluated. One exception: a step that the later attempt's
+sign-in cannot reach at all, and that read nothing, such as the two Teams app reads in a resume without
+`-TeamsAppSignIn`. The read made earlier in the run is kept, and Run Health lists it under Kept From an Earlier Read
+with the time it was made.
 
 A long run can outlast its sign-in. Admin accounts often have a Conditional Access sign-in frequency of a few hours,
 and past it Microsoft refuses every renewal until the admin signs in again. The run says so before the long reads
@@ -431,15 +435,24 @@ warning; a lock from another machine is taken over once its heartbeat is ten min
 When a failure needs someone else to look at it, Run Health has a Copy for Support button on each failure (and one
 for all of them): a block of text with the module, PowerShell and OS versions, the step and its cause, the request it
 was making, Microsoft's message and where in the module it stopped, with names, addresses and ids taken out by
-pattern; read it before sending. For the
-whole run's logs at once:
+pattern; read it before sending. The block writes the folders of this machine the same way in the report, in its
+copy made to share and in the diagnostics zip (the copy made to share also replaces the tenant's names, as everywhere
+in it): the run's folder as `<run folder>`, the client folder as `<the client folder>`, the folders above them as
+`<a folder of this machine>` (up to your home folder, which is written `~`), and a script outside the module and your
+home folder by its file name, since a folder above it can name your account, as is any other data, log or settings
+file there (`/opt/<account>-data/x.json` is `x.json`, and so is `/reports/<account>/x.json`); a versioned Graph path, one
+that starts with a Graph name in camel case (`/deviceManagement/...`), an Azure path and a web address stay as they are. For
+the whole run's logs at once:
 
 ```powershell
 Export-PostureDiagnostics -Run ~/tenantkeep/evidence/20261120-0957
 ```
 
 It writes `share/diagnostics-<stamp>.zip` in the run folder: summary.txt with every failure, plus errors, run plan,
-call ledger, collection record and transcript, each redacted the same way. No evidence, report, checks or redaction
+call ledger, collection record and transcript, each redacted the same way; the transcript's header says `{user}`,
+`{machine}` and `{command}` for the account, the computer and the command line that started PowerShell, and those
+names, with the ones PowerShell runs as (and on a Mac its computer name, such as `Jane's MacBook Pro`), are written
+`{user}` and `{machine}` wherever they stand as words, in every file and in the Copy for Support blocks. No evidence, report, checks or redaction
 key goes in. Read summary.txt before sending; the redaction is by pattern and by the names the run's evidence holds.
 
 ## 8d. For tools and AI
@@ -448,19 +461,45 @@ findings.json at the top of the run is the assessment as one document: a summary
 (severity, then how many objects it affects) with what was found, why it matters, how to fix it, the portal and Learn
 links, the licence it needs and up to 25 affected objects, plus accepted risks, what could not be evaluated, and the
 passing checks that carry a reason (`passedWithReason`: id, title and reason, empty when there are none, such as
-ID-002's heads-up on permanent readers). `schemaVersion` is 3 since each score's coverage was added (`summary.scoreCoverage` and each domain's `coverage`); version 2 added that list and the plan's `requires`, and nothing earlier changed.
+ID-002's heads-up on permanent readers). `schemaVersion` is 4 since `generatedUtc` and `collectedUtc` became ISO 8601 in UTC (`2026-11-20T15:00:00Z`), as findings.csv's Checked column did, where version 3 wrote them in US order with no zone; no key was added or removed. Version 3 added each score's coverage (`summary.scoreCoverage` and each domain's `coverage`), version 2 added that list and the plan's `requires`, and nothing earlier changed.
 Its "about" field explains the shape to whoever reads it. report.md starts with the same ranked list, and report.html
 carries the same JSON, so any of the three can be handed to an AI model.
 
 ai-brief.md is the file to give an AI that should plan the work. It is one Markdown file, written for that from the
 same findings: instructions to the AI (ask first, mark assumptions, change nothing); the questions to confirm, which
 the run generates from every prerequisite it could not settle (a licence, a role, a permission, a service, hardware, an
-earlier project), every profile answer that is empty or that the evidence contradicts, every read that failed and every
-assumption the plan makes; the environment as known, each fact with its basis; the target by domain; the path, with
-each project's prerequisites and findings (what was found, fix steps, effort, user impact, licence, guidance); and a
-small JSON block of the ids. Long lists are counts with the file that holds them, so a large tenant's brief stays a
-file an AI can read. Where it would pass 400 KB, the fix steps of the lowest severities are left to findings.json and
-the brief says so; one that is still larger says that too. It is written for every report (`-Format` without `Brief` leaves it out); the module sends it
+earlier project), every profile answer that is empty, that the evidence contradicts or shows more than, a goal id or
+product the profile leaves unclear, a target nobody set, every read that failed or collection not made, every no answer
+whose cause someone can look up in an admin center (whom an Intune policy reaches, attack surface reduction rules
+policies set differently or to a value TenantKeep does not read, a mobile threat defense connector that does not say
+it is on and reporting, a Conditional Access policy or an Azure subscription in a state TenantKeep does not know), and
+every assumption the plan makes; the environment as known, each fact with its basis; the
+target by domain; the path, with each project's prerequisites and findings (what was found, fix steps, effort, user
+impact, licence, guidance); and a small JSON block of the ids. The instructions add a rule for each cause of a no
+answer the run has: what to ask, and what a policy assigned only to Configuration Manager collections counts for.
+Where a check under an Intune cause says to collect Intune again, the question and the rule say that comes first. A
+profile's `azure: none` is also what it holds before anyone is asked, so it is never taken as an answer: with no
+subscription listed, the brief asks whether that none is right, in one question with the Azure collection still to make.
+The Azure collection is asked once, in the first question about Azure, and says so when `az-01-subscriptions.json` was
+read although the run plan skipped Azure. The profile does not record whether anyone answered, so a profile answer
+equal to what `New-PostureProfile` writes when nobody does (platforms windows, identity cloud-only, phones mam, outside
+work governed, Copilot none, Azure none) has the basis "the profile's value, which is also its default before anyone
+is asked", never "said by the customer".
+
+The path ends with "No answer yet, and how to get one": the checks with a cause above are listed once under it, each
+with its own reason, and the rest are grouped by their reason. When the tenant's licences are not known, the brief
+says so once, in the environment's Licences part ("Cannot say which checks apply", with the fix), and lists each
+check that waits with the licence it needs; that part also names the licences the profile lists that no subscription
+carries. Not collected names the files left from an earlier attempt and the steps the run stopped in, beside the reads
+that failed or were not attempted. A failing check whose answer stands whatever the rows TenantKeep could not judge
+are has a "Rows not judged" line under it, whole, and its affected count says it leaves those rows out: the rows not
+judged may be affected too. The JSON block's `schemaVersion` is 2 since it added the ids under each cause
+(`noAnswerCauses`) and the findings with rows not judged (`notJudged`); nothing in version 1 changed.
+
+What is cut: a finding's text at 400 characters, a reason under No answer yet at 1,000, and other values at 500;
+findings.json holds them whole. The Rows not judged line is not cut. Long lists are counts with the file that holds
+them, so a large tenant's brief stays a file an AI can read. Where it would pass 400 KB, the fix steps of the lowest
+severities are left to findings.json and the brief says so; one that is still larger says that too. It is written for every report (`-Format` without `Brief` leaves it out); the module sends it
 nowhere. It is not in the diagnostics zip. Give an AI service outside the organisation share/ai-brief.md, not this one. The product
 names in it are the customer's own words from the profile, as in report.md, and so is a profile answer typed in place
 of one the profile offers (a platform or a framework edited into profile.json as free text); both stay in the copy to
@@ -475,7 +514,23 @@ charts, the inventory and Run Health say, which is searched for every name in th
 addresses, SharePoint addresses, IP addresses, ids and Azure paths are found by their shape. Who accepted a risk, and
 why, is left out wherever it is said. The catalog's own text stays as it is, and so do the names Microsoft gives in
 every tenant (a built-in role, a default policy, its own applications). Where a sentence holds a word that is also a
-name in the tenant, the word is hidden: too much rather than too little.
+name in the tenant, the word is hidden: too much rather than too little. The folders the run knows are written by
+what they are: the run's folder as `<run folder>` (a command to collect again reads
+`Resume-PostureRun -Path <run folder>`), the client folder as `<the client folder>`, the profile's and the earlier
+run's folders likewise, and the folders above the run and client folders, which can name your account, as
+`<a folder of this machine>` (up to your home folder, or to a folder just below the root such as /tmp). Your home folder is written `~`. A script, or a data, log or settings
+file, anywhere else is written by its file name, as in the block for support (`/opt/<account>-data/x.json` is
+`x.json`), and so is a Graph path with no version whose first part is an ordinary word (`/reports/...`,
+`/users/...`), which cannot be told from a folder; a versioned Graph path, an Azure path, a web address, a registry key and a path after an environment variable
+(`%ProgramFiles%\...`) stay as they are. These can still appear: a folder with no such file at its end that a message
+names (/opt/..., /Volumes/..., a drive the run does not use); a data file's path with a space in it outside quotes; a
+path cut short before its file name; a file of a kind not on the module's list (data, logs, settings, certificates,
+programs); and these folders in a spelling that is not looked for: percent-encoded (`%20` for a space), in another
+letter case on macOS, or already written with `~` in the message. An Azure path is hidden whole, a resource's name with
+a space included where the path goes on after it. A last name with a space and nothing after it
+(`.../metricAlerts/High CPU on Payroll VM`) keeps the words after its first space, which cannot be told from a
+sentence, and so does a name whose later word holds a full stop (`.../sites/Contoso Payroll v2.0/slots/x` keeps
+`Payroll v2.0/slots/x`).
 
 It cannot know a name that no evidence file holds as a name: one a service wrote into an error message, one typed into
 a description, one in a file you import, a custom baseline or a folder, a person by a first name alone, and a name

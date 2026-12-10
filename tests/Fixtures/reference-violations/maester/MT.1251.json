@@ -1,0 +1,16 @@
+{
+  "item": "MT.1251",
+  "breaks": "The only Android app protection policy asks for no Play Integrity device attestation.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-device-conditions.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "RequiredAndroidSafetyNetDeviceAttestationType"
+      ],
+      "set": "none"
+    }
+  ]
+}

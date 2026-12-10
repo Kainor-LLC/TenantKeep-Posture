@@ -13,7 +13,8 @@ function Get-PostureChartData {
         A number the evidence does not carry is $null, never 0: the helpers draw it as not read, with the tone unk, and
         a share over a list says how many of the list do not say. Ages are measured from the collection, so a report
         built later says the same. -Threshold holds the limits the checks judged by (the keys of each result's
-        thresholds), so a colour here and the check agree.
+        thresholds), so a colour here and the check agree. -CheckStatus holds each check's answer by id (status), for
+        the charts whose cells are each one check's answer, so a cell is not read where its check has no answer.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -22,7 +23,8 @@ function Get-PostureChartData {
         [object[]] $Admin = @(),
         [System.Collections.IDictionary] $DomainFacts = @{},
         [System.Collections.IDictionary] $Threshold = @{},
-        [System.Collections.IDictionary] $OrgProfile = @{}
+        [System.Collections.IDictionary] $OrgProfile = @{},
+        [System.Collections.IDictionary] $CheckStatus = @{}
     )
 
     $ErrorActionPreference = 'Stop'
@@ -55,6 +57,7 @@ function Get-PostureChartData {
     & $take 'privilegedAccess' 'Privileged Access' (Get-PosturePrivilegedAccessChart -Evidence $Evidence -IdentityFact $(if ($DomainFacts.Contains('identity')) { $DomainFacts['identity'] } else { @{} }) -Threshold $Threshold -PartName $inPart)
     $factsOf = { param([string] $Domain) if ($DomainFacts.Contains($Domain) -and $DomainFacts[$Domain]) { $DomainFacts[$Domain] } else { @{} } }
     & $take 'intuneCoverage' 'Intune Coverage by Platform' (Get-PostureIntuneCoverageChart -Evidence $Evidence -DeviceFact (& $factsOf 'devices') -EndpointFact (& $factsOf 'endpoint') -OrgProfile $OrgProfile)
+    & $take 'appProtection' 'App Protection by Platform' (Get-PostureAppProtectionChart -Evidence $Evidence -EndpointFact (& $factsOf 'endpoint') -OrgProfile $OrgProfile -CheckStatus $CheckStatus)
     & $take 'defenderPlans' 'Defender Plans Against What They Protect' (Get-PostureDefenderPlanChart -Evidence $Evidence -AzureFact (& $factsOf 'azure'))
     & $take 'dataProtection' 'Data Protection by Workload' (Get-PostureDataProtectionChart -Evidence $Evidence -PartName $inPart)
     & $take 'lapses' 'What Lapses Next' (Get-PostureLapseChart -Evidence $Evidence -AsOf $asOf -PartName $inPart)
@@ -199,7 +202,7 @@ function Get-PostureChartData {
             segment  = @($t.get_Keys() | ForEach-Object { @{ label = $_; value = $t[$_]; tone = $compTone[$_] } })
             takeaway = $(
                 if ($noShare -or $known -le 0) { & $compWords 'device' 0 0 $all }
-                else { "$(& $pct1 $t['Compliant'] $known)% of the $(& $fmt $known) device$(& $s $known) with a known compliance state $(if ($known -eq 1) { 'is' } else { 'are' }) compliant; $rest $(if ($rest -eq 1) { 'is' } else { 'are' }) not.$(if ($t['Not known']) { " $($t['Not known']) $(if ($t['Not known'] -eq 1) { 'has' } else { 'have' }) no known state." })$(if ($unsaid) { " $unsaid row(s) of the summary do not say how many." })" }
+                else { "$(& $pct1 $t['Compliant'] $known)% of the $(& $fmt $known) device$(& $s $known) with a known compliance state $(if ($known -eq 1) { 'is' } else { 'are' }) compliant; $rest $(if ($rest -eq 1) { 'is' } else { 'are' }) not.$(if ($t['Not known']) { " $($t['Not known']) $(if ($t['Not known'] -eq 1) { 'has' } else { 'have' }) no known state." })$(if ($unsaid) { " $(Format-PostureCount $unsaid 'row of the summary does' 'rows of the summary do') not say how many." })" }
             )
         }
     }
@@ -232,18 +235,18 @@ function Get-PostureChartData {
     if ($signins) {
         $byDay = & $v $signins 'ByDay'
         if ($byDay -and @($byDay.get_Keys()).Count -ge 2) {
-            $seen = @{}; foreach ($k in @($byDay.get_Keys())) { $d = & $toDay $k; if ($d) { $seen[$d.ToString('yyyy-MM-dd')] = $(if ($null -eq $byDay[$k]) { $null } else { [double]$byDay[$k] }) } }
+            $seen = @{}; foreach ($k in @($byDay.get_Keys())) { $d = & $toDay $k; if ($d) { $seen[$d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)] = $(if ($null -eq $byDay[$k]) { $null } else { [double]$byDay[$k] }) } }
             # Every day from the first with a sign-in to the last, with zero where nobody signed in, so the line does not
             # skip quiet days. A day that is there without a number is a gap.
             $days = @($seen.get_Keys() | Sort-Object)
-            $pts = @(if ($days.Count) { for ($d = [datetime]::ParseExact($days[0], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d -le [datetime]::ParseExact($days[-1], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d = $d.AddDays(1)) { $key = $d.ToString('yyyy-MM-dd'); [ordered]@{ day = $d; label = $d.ToString('MM-dd'); value = $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) } } })
+            $pts = @(if ($days.Count) { for ($d = [datetime]::ParseExact($days[0], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d -le [datetime]::ParseExact($days[-1], 'yyyy-MM-dd', [cultureinfo]::InvariantCulture); $d = $d.AddDays(1)) { $key = $d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); [ordered]@{ day = $d; label = $d.ToString('MM-dd', [cultureinfo]::InvariantCulture); value = $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) } } })
             # The busiest of the days the log gave a number for: a filled-in zero is not one.
-            $peak = $pts | Where-Object { $null -ne $_.value -and $seen.ContainsKey($_.day.ToString('yyyy-MM-dd')) } | Sort-Object { - $_.value } | Select-Object -First 1
+            $peak = $pts | Where-Object { $null -ne $_.value -and $seen.ContainsKey($_.day.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) } | Sort-Object { - $_.value } | Select-Object -First 1
             # The window starts and ends at an hour of the day, so the days at its ends were read in part.
             $from = & $when (& $v $signins 'WindowStartUtc'); $to = & $when (& $v $signins 'WindowEndUtc'); $partDays = ''
             if ($from -and $to -and $pts.Count) {
                 $atStart = $from.TimeOfDay -ne [timespan]::Zero -and $pts[0].day.Date -eq $from.Date; $atEnd = $pts[-1].day.Date -eq $to.Date
-                if ($atStart -or $atEnd) { $partDays = " $(if ($atStart -and $atEnd) { 'The first and last days are part days' } elseif ($atStart) { 'The first day is a part day' } else { 'The last day is a part day' }): the window is from $($from.ToString('yyyy-MM-dd HH:mm')) to $($to.ToString('yyyy-MM-dd HH:mm')) UTC." }
+                if ($atStart -or $atEnd) { $partDays = " $(if ($atStart -and $atEnd) { 'The first and last days are part days' } elseif ($atStart) { 'The first day is a part day' } else { 'The last day is a part day' }): the window is from $($from.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) to $($to.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC." }
             }
             $lostDays = @($pts | Where-Object { $null -eq $_.value }).Count
             $out.signInsByDay = [ordered]@{ point = @($pts | ForEach-Object { [ordered]@{ label = $_.label; value = $_.value } }); takeaway = $(if ($peak) { "Busiest day$(if ($lostDays) { ' read' }) $($peak.label) with $(& $fmt $peak.value) sign-ins.$partDays" } else { 'The sign-ins by day were not read.' }) }
@@ -298,7 +301,7 @@ function Get-PostureChartData {
         $age = $md.age
         $out.checkIn = [ordered]@{
             item     = @($age.get_Keys() | ForEach-Object { & $item $_ $age[$_] $(if ($_ -eq 'Over 90 days') { 'err' } elseif ($_ -eq '31 to 90 days') { 'warn' } else { 'c1' }) }) + @(if ($md.noSync) { & $unk 'Not reported' $md.noSync })
-            takeaway = "$($age['Over 90 days'] + $age['31 to 90 days']) managed device(s) had not checked in for a month or more when they were read$(if ($md.noSync) { "; $($md.noSync) did not say" })."
+            takeaway = "$(Format-PostureCount ($age['Over 90 days'] + $age['31 to 90 days']) 'managed device had not checked in for a month or more when it was' 'managed devices had not checked in for a month or more when they were') read$(if ($md.noSync) { "; $($md.noSync) did not say" })."
         }
     }
     # Microsoft Secure Score: where the points are by category, and the actions worth most (Microsoft's links).
@@ -351,7 +354,7 @@ function Get-PostureChartData {
         }
         $noStatus = @(@($azSummary) | Where-Object { $_ -and -not [string](& $v $_ 'Status') }).Count
         $segments = @($(& $item 'High' $sev.High 'err'), $(& $item 'Medium' $sev.Medium 'warn'), $(& $item 'Low' $sev.Low 'c1')) + @(if ($sev['Severity not said'] -or $null -eq $sev['Severity not said']) { & $unk 'Severity not said' $sev['Severity not said'] })
-        $out.azureRecommendations = [ordered]@{ segment = $segments; takeaway = "$(if ($null -eq $sev.High) { 'How many high-severity recommendations are open in Defender for Cloud was not read' } else { "$($sev.High) high-severity recommendation(s) open in Defender for Cloud" })$(if ($noStatus) { "; $noStatus row(s) do not say whether the recommendation is open" })." }
+        $out.azureRecommendations = [ordered]@{ segment = $segments; takeaway = "$(if ($null -eq $sev.High) { 'How many high-severity recommendations are open in Defender for Cloud was not read' } else { "$(Format-PostureCount $sev.High 'high-severity recommendation' 'high-severity recommendations') open in Defender for Cloud" })$(if ($noStatus) { "; $(Format-PostureCount $noStatus 'row does' 'rows do') not say whether the recommendation is open" })." }
     }
     $azTop = & $load 'az-02-assessments-top'
     if ($null -ne $azTop -and @($azTop | Where-Object { $_ }).Count) { $out.azureTopRecommendations = [ordered]@{ rows = @(@($azTop) | Where-Object { $_ } | Select-Object -First 10 | ForEach-Object { [ordered]@{ title = [string](& $v $_ 'Recommendation'); severity = [string](& $v $_ 'Severity'); affected = (& $num $_ 'Affected') } }) } }
@@ -366,7 +369,7 @@ function Get-PostureChartData {
         $out.networkProfiles = [ordered]@{
             rows     = @(
                 [ordered]@{ label = 'Microsoft 365 traffic'; on = (& $flag 'microsoftProfileEnabled'); detail = 'compliant network check and tenant restrictions' }
-                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = $(if ($null -eq $web) { 'web filtering policies not read' } else { "$([int]$web) web filtering policy(ies)" }) }
+                [ordered]@{ label = 'Internet traffic'; on = (& $flag 'internetProfileEnabled'); detail = $(if ($null -eq $web) { 'web filtering policies not read' } else { Format-PostureCount ([int]$web) 'web filtering policy' 'web filtering policies' }) }
                 [ordered]@{ label = 'Private apps'; on = (& $flag 'privateProfileEnabled'); detail = 'Private Access in place of a VPN' }
                 [ordered]@{ label = 'Original source address'; on = (& $flag 'signalingEnabled'); detail = 'Conditional Access sees the real IP' }
             )
@@ -463,7 +466,7 @@ function Get-PostureChartData {
             $rowsOut.Add([ordered]@{ label = 'Groups that came from AD'; segment = @((& $item 'Managed in AD' (Get-PostureNumber $hy 'syncedGroups') 'c3'), (& $item 'Moved from AD to Entra' (Get-PostureNumber $hy 'groupsManagedInEntraFromAd') 'c2')) })
         }
         $inAd = Get-PostureNumber $hy 'syncedGroups'; $access = Get-PostureNumber $hy 'syncedAccessGroups'
-        $out.identitySource = [ordered]@{ rows = @($rowsOut); takeaway = $(if ($access -gt 0) { "$access group(s) still managed in AD decide cloud access." } elseif ($null -eq $inAd) { 'How many groups are still managed in AD was not read.' } else { "$inAd group(s) are still managed in AD." }) }
+        $out.identitySource = [ordered]@{ rows = @($rowsOut); takeaway = $(if ($access -gt 0) { "$(Format-PostureCount $access 'group still managed in AD decides' 'groups still managed in AD decide') cloud access." } elseif ($null -eq $inAd) { 'How many groups are still managed in AD was not read.' } else { "$(Format-PostureCount $inAd 'group is' 'groups are') still managed in AD." }) }
     }
     # Macs a partner MDM manages, as Entra sees them (DEV-022, DEV-023).
     if ($dv -and $dv.Contains('macPartnerExpected') -and $dv['macPartnerExpected'] -and [int](Get-PostureNumber $dv 'macsInEntra') -gt 0) {
@@ -478,9 +481,27 @@ function Get-PostureChartData {
     $ep = $(if ($DomainFacts.Contains('endpoint')) { $DomainFacts['endpoint'] } else { $null })
     if ($ep -and $ep.Contains('asrRulesBlock')) {
         $rule = @{}; foreach ($k in 'Block', 'Audit', 'Off', 'NotConfigured') { $rule[$k] = Get-PostureNumber $ep "asrRules$k" }
+        # A rule whose state is not certain (policies that disagree, or a value not read) is a segment of its own since
+        # 2026-12-08, never under Block. EP-008 then leaves asrRulesNotConfigured with no answer when no rule is unset,
+        # so that count is worked out from the others. Facts from before have no asrRulesUncertain.
+        # A rule in warn is a segment of its own since 2026-12-09, in the warn tone, never under Block: a user can go on
+        # past it. Facts from before have no asrRulesWarn, and count warn under Block as they did.
+        $hasWarn = $ep.Contains('asrRulesWarn')
+        $warned = $(if ($hasWarn) { Get-PostureNumber $ep 'asrRulesWarn' } else { 0 })
+        $segment = @(, (& $item 'Block' $rule.Block 'ok'))
+        if ($hasWarn) { $segment += , (& $item 'Warn' $warned 'warn') }
+        $segment += @((& $item 'Audit' $rule.Audit 'warn'), (& $item 'Off' $rule.Off 'err'))
+        $unsure = 0
+        if ($ep.Contains('asrRulesUncertain')) {
+            $unsure = Get-PostureNumber $ep 'asrRulesUncertain'
+            $total = Get-PostureNumber $ep 'asrRulesKnown'
+            if ($null -eq $rule.NotConfigured -and $null -notin @($total, $unsure, $warned, $rule.Block, $rule.Audit, $rule.Off)) { $rule.NotConfigured = [Math]::Max(0, $total - $unsure - $warned - $rule.Block - $rule.Audit - $rule.Off) }
+            $segment += , (& $unk 'Not certain' $unsure)
+        }
+        $segment += , (& $item 'Not configured' $rule.NotConfigured 'na')
         $out.asr = [ordered]@{
-            segment  = @((& $item 'Block' $rule.Block 'ok'), (& $item 'Audit' $rule.Audit 'warn'), (& $item 'Off' $rule.Off 'err'), (& $item 'Not configured' $rule.NotConfigured 'na'))
-            takeaway = $(if ($null -in @($rule.get_Values())) { 'How the attack surface reduction rules are set was read in part.' } else { "$($rule.Block) attack surface reduction rules block; $($rule.Audit + $rule.Off + $rule.NotConfigured) do not." })
+            segment  = $segment
+            takeaway = $(if ($null -in @($rule.get_Values()) -or $null -eq $unsure -or $null -eq $warned) { 'How the attack surface reduction rules are set was read in part.' } else { "$($rule.Block) attack surface reduction rules block; $(if ($warned -gt 0) { "$warned only $(if ($warned -eq 1) { 'warns' } else { 'warn' }), which a user can click past; $($rule.Audit + $rule.Off + $rule.NotConfigured) do neither." } else { "$($rule.Audit + $rule.Off + $rule.NotConfigured) do not." })$(if ($unsure -gt 0) { " $unsure more $(if ($unsure -eq 1) { 'is' } else { 'are' }) set by policies that disagree, or to a value TenantKeep does not read." })" })
         }
     }
     $vul = & $load 'def-04-vulnerabilities-summary'
@@ -534,7 +555,7 @@ function Get-PostureChartData {
         $anyRisk = $rl.high + $rl.medium + $rl.low + $rl.other
         $out.riskyUsers = [ordered]@{
             item     = @((& $item 'high' (& $seen $rl.high) 'err'), (& $item 'medium' (& $seen $rl.medium) 'warn'), (& $item 'low' (& $seen $rl.low) 'c1')) + @(if ($rl.other) { & $unk 'level not said' $rl.other })
-            takeaway = $(if ($partRisk -and -not $rl.high) { 'The list of risky users was read in part, and nobody in that part is at high risk.' } elseif ($partRisk) { "At least $($rl.high) user(s) at high risk in Identity Protection: the list was read in part." } elseif (-not $anyRisk) { 'No user is at risk in Identity Protection.' } else { "$($rl.high) user(s) at high risk in Identity Protection.$(if ($rl.other) { " The level of $($rl.other) is not said." })" })
+            takeaway = $(if ($partRisk -and -not $rl.high) { 'The list of risky users was read in part, and nobody in that part is at high risk.' } elseif ($partRisk) { "At least $(Format-PostureCount $rl.high 'user' 'users') at high risk in Identity Protection: the list was read in part." } elseif (-not $anyRisk) { 'No user is at risk in Identity Protection.' } else { "$(Format-PostureCount $rl.high 'user' 'users') at high risk in Identity Protection.$(if ($rl.other) { " The level of $($rl.other) is not said." })" })
         }
     }
     # Sites, a row at a time: sharing level per site, and label against sharing level for the grid further down.
@@ -562,11 +583,11 @@ function Get-PostureChartData {
     # So it is when the list itself was read in part.
     $partSites = 'spo-sites' -in $inPart
     $sharingTakeaway = $(
-        if ($partSites -and $anyone) { "At least $anyone site(s) allow Anyone links; the site list was read in part." }
+        if ($partSites -and $anyone) { "At least $(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links; the site list was read in part." }
         elseif ($partSites) { 'The site list was read in part, and no site in that part is known to allow Anyone links.' }
-        elseif (-not $unread) { "$anyone site(s) allow Anyone links." }
+        elseif (-not $unread) { "$(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links." }
         elseif ($unread -eq ($sc.get_Values() | Measure-Object -Sum).Sum) { 'The sharing level of the sites was not read, so how many allow Anyone links is not known.' }
-        else { "At least $anyone site(s) allow Anyone links; the sharing level of $unread site(s) was not read." }
+        else { "At least $(Format-PostureCount $anyone 'site allows' 'sites allow') Anyone links; the sharing level of $(Format-PostureCount $unread 'site' 'sites') was not read." }
     )
     # OneDrive sites are left out of the counts: a list of nothing else says nothing about sites.
     if ($sc.get_Count()) {
@@ -587,7 +608,7 @@ function Get-PostureChartData {
         $incidents = & $num $iw 'Incidents'
         $out.incidentsWeekly = [ordered]@{
             point    = @($wk | ForEach-Object { $start = [string](& $v $_ 'WeekStart'); [ordered]@{ label = $(if ($start.Length -gt 5) { $start.Substring(5) } else { $start }); value = (& $weekValue $_ 'Total'); second = (& $weekValue $_ 'High') } })
-            takeaway = $(if ($null -eq $incidents) { "Incidents created in the last 90 days, by week$(if ($lost) { "; $lost week$(& $s $lost) $(if ($lost -eq 1) { 'was' } else { 'were' }) not read, so there is no total" })." } else { "$incidents incident(s) in the last 90 days, $(if ($noHigh) { 'at least ' })$high of them high severity." })
+            takeaway = $(if ($null -eq $incidents) { "Incidents created in the last 90 days, by week$(if ($lost) { "; $lost week$(& $s $lost) $(if ($lost -eq 1) { 'was' } else { 'were' }) not read, so there is no total" })." } else { "$(Format-PostureCount $incidents 'incident' 'incidents') in the last 90 days, $(if ($noHigh) { 'at least ' })$high of them high severity." })
         }
     }
     # Sensitivity against exposure: sites by label (rows) and sharing level (columns). Labelled content open to
@@ -597,13 +618,13 @@ function Get-PostureChartData {
         if ($rowsSeen.get_Count()) {
             $labelledAnyone = [int](@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | ForEach-Object { if ($cells.ContainsKey("$_|Anyone")) { $cells["$_|Anyone"] } else { 0 } }) + 0 | Measure-Object -Sum).Sum
             $unlabelled = [int](@($levels | ForEach-Object { if ($cells.ContainsKey("No label|$_")) { $cells["No label|$_"] } else { 0 } }) | Measure-Object -Sum).Sum
-            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$labelledAnyone labelled site(s) allow Anyone links; $unlabelled site(s) carry no label.$(if ($unread) { ' Sites whose sharing level was not read are left out.' })" }
+            $out.sensitivityExposure = [ordered]@{ rows = @(@($rowsSeen.get_Keys() | Where-Object { $_ -ne 'No label' } | Sort-Object) + @($(if ($rowsSeen.Contains('No label')) { 'No label' }))); columns = $levels; cells = $cells; takeaway = "$(Format-PostureCount $labelledAnyone 'labelled site allows' 'labelled sites allow') Anyone links; $(Format-PostureCount $unlabelled 'site carries' 'sites carry') no label.$(if ($unread) { ' Sites whose sharing level was not read are left out.' })" }
         }
     }
     # The most exposed sites, from the SharePoint Advanced Management report when one has been imported.
     $dag = & $load 'spo-dag-site-permissions'
     if ($dag -and @(& $v $dag 'top').Count) {
-        $out.topExposed = [ordered]@{ sites = @(& $v $dag 'top' | Where-Object { $_ } | Select-Object -First 15 | ForEach-Object { [ordered]@{ name = [string]$(if (& $v $_ 'name') { & $v $_ 'name' } else { & $v $_ 'url' }); anyone = (& $num $_ 'anyone'); org = (& $num $_ 'org'); eeeu = (& $num $_ 'eeeu'); everyone = (& $num $_ 'everyone') } }); takeaway = "$(if ($null -eq (& $num $dag 'exposedSites')) { 'Sites' } else { "$(& $num $dag 'exposedSites') site(s)" }) shared with Anyone links, organisation-wide links or Everyone; the most exposed first." }
+        $out.topExposed = [ordered]@{ sites = @(& $v $dag 'top' | Where-Object { $_ } | Select-Object -First 15 | ForEach-Object { [ordered]@{ name = [string]$(if (& $v $_ 'name') { & $v $_ 'name' } else { & $v $_ 'url' }); anyone = (& $num $_ 'anyone'); org = (& $num $_ 'org'); eeeu = (& $num $_ 'eeeu'); everyone = (& $num $_ 'everyone') } }); takeaway = "$(if ($null -eq (& $num $dag 'exposedSites')) { 'Sites' } else { Format-PostureCount (& $num $dag 'exposedSites') 'site' 'sites' }) shared with Anyone links, organisation-wide links or Everyone; the most exposed first." }
     }
     if ($notDrawn.Count) { $out.notDrawn = $notDrawn.ToArray() }
     return $out

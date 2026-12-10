@@ -167,7 +167,7 @@ Describe 'The Gallery check' {
         }
         $r = Test-CmdletInventoryGallery -Inventory $script:Inventory -Gallery $gallery
         $r.Findings | Should -BeNullOrEmpty
-        $r.Notes | Should -Be @('2 ExchangeOnlineManagement cmdlet(s) come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: Get-AntiPhishPolicy, Get-Label.')
+        $r.Notes | Should -Be @('2 ExchangeOnlineManagement cmdlets come from the service when a session opens and are not listed on the Gallery, so they can only be checked live: Get-AntiPhishPolicy, Get-Label.')
     }
 
     It 'reports a cmdlet the newest version no longer exports, with the tested version and the file' {
@@ -192,8 +192,8 @@ Describe 'The Gallery check' {
         $r = Test-CmdletInventoryGallery -Inventory $inventory -Gallery $gallery
         $r.Findings | Should -Be @('Get-SPOTenantRestrictedSearchMode is not exported by Microsoft.Online.SharePoint.PowerShell 16.0.99999.12000, the newest on the PowerShell Gallery. Called from Get-SpoBaseline.ps1. Find what replaced it before moving to that version.')
         $r.Notes | Should -Be @(
-            '2 ActiveDirectory cmdlet(s) ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them: Get-ADDomain, Get-ADUser.'
-            '1 GroupPolicy cmdlet(s) ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them: Get-GPO.'
+            '2 ActiveDirectory cmdlets ship with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check them: Get-ADDomain, Get-ADUser.'
+            '1 GroupPolicy cmdlet ships with Windows (RSAT or a server role), not the PowerShell Gallery, so nothing here can check it: Get-GPO.'
         )
     }
 

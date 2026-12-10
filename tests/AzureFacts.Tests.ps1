@@ -423,7 +423,7 @@ Describe 'A WAF that stops bots in front of every Front Door Premium profile (AZ
         $by = & $script:Judge $f
         $by['AZ-053'].status | Should -Be 'fail'
         $by['AZ-053'].affected[0].detail | Should -Match '^no WAF policy attached among those read in the subscriptions' -Because 'a policy in a subscription this run did not read could be attached'
-        $by['AZ-036'].status | Should -Be 'notEvaluated'
+        $by['AZ-036'].status | Should -Be 'notApplicable' -Because 'with no Front Door WAF policy there is none to judge, and the profile without one is AZ-053''s finding'
     }
 
     It 'is not applicable without a Premium profile, and has no answer without either file or the attachment' {
@@ -697,7 +697,7 @@ Describe 'Delete locks from Resource Manager (AZ-007)' {
         & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-off' 'kv'), (& $script:Vault 'sub-1' 'kv1'))
         & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
         (& $script:Judge $f)['AZ-007'].status | Should -Be 'pass'
-        (& $script:Azure $f).notes['AZ-007'] | Should -Match '^1 vault\(s\) in a subscription that is not enabled'
+        (& $script:Azure $f).notes['AZ-007'] | Should -Match '^1 vault in a subscription that is not enabled was not judged'
     }
 }
 
@@ -942,15 +942,15 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
             $r = (& $script:JudgeDiag "logs-unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-037']
             $r.status | Should -Be 'notEvaluated' -Because $case.name
-            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+            $r.reason | Should -Match '1 public IP address it is not known whether'
             $r.reason | Should -Not -Match 'DDoS-protected public IP in the subscriptions' -Because 'it may be one'
         }
         $gap = & $script:Diag 'Azure Firewall' @{ LogsToDestination = $false }
         $r = (& $script:JudgeDiag 'logs-unplaced-gap' @($gap) -Addresses @((& $address $null)))['AZ-037']
         $r.status | Should -Be 'fail'
-        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '1 public IP address it is not known'
         $r = (& $script:JudgeDiag 'logs-unplaced-cut' @($gap) @{ Resources = 230; Read = 200; NotRead = 0; BeyondLimit = 30; ProtectedUnattached = 0 } -Addresses @((& $address $null)))['AZ-037']
-        $r.judgedOnPart | Should -Match '30 more resource\(s\).*1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '30 more resources were not read.*1 public IP address it is not known'
         foreach ($known in $true, $false) { (& $script:JudgeDiag "logs-placed-$known" @($good) -Addresses @((& $address $known)))['AZ-037'].status | Should -Be 'pass' -Because "Protected is $known" }
         $unsaid = & $address $true; $unsaid.Remove('Protected')
         (& $script:JudgeDiag 'logs-placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-037'].status | Should -Be 'notEvaluated'
@@ -968,11 +968,11 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
             $r = (& $script:JudgeDiag "unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-055']
             $r.status | Should -Be 'notEvaluated' -Because $case.name
-            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+            $r.reason | Should -Match '1 public IP address it is not known whether'
         }
         $r = (& $script:JudgeDiag 'unplaced-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses @((& $address $null)))['AZ-055']
         $r.status | Should -Be 'fail'
-        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '1 public IP address it is not known'
         foreach ($known in $true, $false) { (& $script:JudgeDiag "placed-$known" @($good) -Addresses @((& $address $known)))['AZ-055'].status | Should -Be 'pass' -Because "Protected is $known" }
         $unsaid = & $address $true; $unsaid.Remove('Protected')
         (& $script:JudgeDiag 'placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-055'].status | Should -Be 'notEvaluated'
@@ -980,6 +980,16 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'az-21-public-ip-ddos\.json was not collected'
         (& $script:JudgeDiag 'no-addresses-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses $null)['AZ-055'].status | Should -Be 'fail'
+    }
+
+    # Before 2026-12-09 these said "1 public IP address(es)" and "1 more resource(s)" whatever the count.
+    It 'says one address and one resource, or several, with the verb that agrees' {
+        $address = { param([string] $Name) [ordered]@{ Id = $Name; Name = $Name; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'load balancer'; VirtualNetwork = ''; Protected = $null } }
+        $gap = & $script:Diag 'Azure Firewall' @{ LogsToDestination = $false }
+        $one = (& $script:JudgeDiag 'agree-one' @($gap) @{ Resources = 2; Read = 1; NotRead = 0; BeyondLimit = 1; ProtectedUnattached = 0 } -Addresses @((& $address 'pip-a')))['AZ-037']
+        $one.judgedOnPart | Should -Match '^1 more resource was not read \(refused, or beyond the first 200\) and is not judged\. For 1 public IP address it is not known whether the virtual network it sits in protects it, so its logs are not judged'
+        $two = (& $script:JudgeDiag 'agree-two' @($gap) @{ Resources = 3; Read = 1; NotRead = 0; BeyondLimit = 2; ProtectedUnattached = 0 } -Addresses @((& $address 'pip-a'), (& $address 'pip-b')))['AZ-037']
+        $two.judgedOnPart | Should -Match '^2 more resources were not read \(refused, or beyond the first 200\) and are not judged\. For 2 public IP addresses it is not known whether the virtual network they sit in protects them, so their logs are not judged'
     }
 }
 
@@ -998,6 +1008,7 @@ Describe 'A subscription or a role assignment of a kind the code does not know' 
         $r = (& $script:Judge $f)['AZ-001']
         $r.status | Should -Be 'notEvaluated' -Because 'sub-9 may be in use, and it sits at the root'
         $r.reason | Should -Match "Name of sub-9 \(sub-9\): 'Suspended'"
+        $r.cause | Should -Be 'subscriptionState' -Because 'the AI brief asks the person what the Azure portal shows for it'
         & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $false), (& $script:Sub 'sub-9' 'Suspended' $false))
         (& $script:Judge $f)['AZ-001'].status | Should -Be 'pass' -Because 'sub-9 is not at the root, whatever its state'
         & $script:Subs $f @((& $script:Sub 'sub-1' 'Enabled' $true), (& $script:Sub 'sub-9' 'Suspended' $true))
@@ -1044,5 +1055,227 @@ Describe 'A subscription or a role assignment of a kind the code does not know' 
         $r = (& $script:Judge $f)['AZ-011']
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'a role whose name was not found'
+    }
+}
+
+# Before 2026-12-09 the Azure reasons wrote every count with "(s)", as in "1 vault(s) ... were not judged".
+Describe 'Azure reasons say one or several, with the verb that agrees' {
+    BeforeAll {
+        $script:KeyVault = { param([string] $Sub, [string] $Name) @{ Id = "/subscriptions/$Sub/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/$Name"; Name = $Name; Type = 'microsoft.keyvault/vaults' } }
+    }
+
+    It 'AZ-007 says one vault or two were not judged' {
+        $f = & $script:Folder 'agree-vault-one'
+        & $script:Write $f 'az-06-vaults' @((& $script:KeyVault 'sub-off' 'kv'), (& $script:KeyVault 'sub-1' 'kv1'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Azure $f).notes['AZ-007'] | Should -Be '1 vault in a subscription that is not enabled was not judged.'
+        $f = & $script:Folder 'agree-vault-two'
+        & $script:Write $f 'az-06-vaults' @((& $script:KeyVault 'sub-off' 'kv'), (& $script:KeyVault 'sub-off' 'kv2'), (& $script:KeyVault 'sub-1' 'kv1'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Azure $f).notes['AZ-007'] | Should -Be '2 vaults in a subscription that is not enabled were not judged.'
+    }
+}
+
+# M154: a check whose resource the read shows is not there has nothing to judge. That is not applicable, never a pass,
+# and no longer "no answer", which would ask the customer for something there is no way to give. Where the file is not
+# there, was read in part, or does not settle that the resource is absent, there is still no answer.
+Describe 'A resource the read shows is not there (M154)' {
+    BeforeAll {
+        # The journal of a run whose step wrote the file and then failed (Get-PosturePartialEvidence).
+        $script:InPart = {
+            param([string] $Folder, [string] $File)
+            $lines = @(
+                @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = 'Made-up step' }
+                @{ kind = 'file'; name = "$File.json"; rows = 0; bytes = 2; collector = 'Azure'; step = 'Made-up step' }
+                @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = 'Made-up step'; cause = 'permission'; message = 'Part of the list was refused.' }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress }
+            Set-Content -LiteralPath (Join-Path $Folder 'journal.jsonl') -Value $lines
+        }
+        # A folder that holds the files given, as the collector saves them.
+        $script:With = {
+            param([string] $Name, [System.Collections.IDictionary] $Files)
+            $f = & $script:Folder "m154-$Name"
+            foreach ($k in $Files.get_Keys()) { & $script:Write $f $k $Files[$k] }
+            $f
+        }
+    }
+
+    It '<Id> is not applicable on an empty list read whole, and has no answer when the list is missing or was read in part' -ForEach @(
+        @{ Id = 'AZ-021'; File = 'az-07-sql-servers'; Reason = 'No Azure SQL servers in the subscriptions.' }
+        @{ Id = 'AZ-026'; File = 'az-14-backup-vaults'; Reason = 'No backup vaults in the subscriptions.' }
+        @{ Id = 'AZ-028'; File = 'az-16-entra-domain-services'; Reason = 'No Entra Domain Services in the subscriptions.' }
+        @{ Id = 'AZ-038'; File = 'az-21-public-ip-ddos'; Reason = 'No public IP address attached to anything in the subscriptions.' }
+    ) {
+        $f = & $script:With "none-$Id" @{ $File = @() }
+        $r = (& $script:Judge $f)[$Id]
+        $r.status | Should -Be 'notApplicable'
+        $r.reason | Should -Be $Reason
+        $g = & $script:With "missing-$Id" @{}
+        (& $script:Judge $g)[$Id].status | Should -Be 'notEvaluated' -Because 'a list that was not collected is not known to be empty'
+        $h = & $script:With "part-$Id" @{ $File = @() }
+        & $script:InPart $h $File
+        $r = (& $script:Judge $h)[$Id]
+        $r.status | Should -Be 'notEvaluated' -Because 'a list read in part is not known to be empty'
+        $r.reason | Should -Match "$File was written by the step 'Made-up step', which then failed"
+    }
+
+    It 'AZ-031 and AZ-032 are not applicable with no firewall policy of their tier, and have no answer when a policy does not say its tier' {
+        $by = & $script:Judge (& $script:With 'fw-none' @{ 'az-18-firewall-policies' = @() })
+        $by['AZ-031'].status | Should -Be 'notApplicable'
+        $by['AZ-031'].reason | Should -Be 'No Azure Firewall policy (Standard or Premium) in the subscriptions.'
+        $by['AZ-032'].status | Should -Be 'notApplicable'
+        $by['AZ-032'].reason | Should -Be 'No Azure Firewall Premium policy in the subscriptions; TLS inspection is a Premium feature.'
+        $standard = @{ Name = 'fw'; SubscriptionId = 'sub-1'; Tier = 'Standard'; ThreatIntelMode = 'Deny'; IdpsMode = ''; TlsInspection = $false; Firewalls = 1 }
+        $by = & $script:Judge (& $script:With 'fw-standard' @{ 'az-18-firewall-policies' = @($standard) })
+        $by['AZ-031'].status | Should -Be 'pass'
+        $by['AZ-032'].status | Should -Be 'notApplicable' -Because 'TLS inspection is a Premium feature and there is no Premium policy'
+        $unsaid = $standard.Clone(); $unsaid.Tier = ''
+        $by = & $script:Judge (& $script:With 'fw-tier-unsaid' @{ 'az-18-firewall-policies' = @($unsaid) })
+        foreach ($id in 'AZ-031', 'AZ-032') { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: a policy of no stated tier could be Premium"; $by[$id].reason | Should -Match 'does not say its tier' }
+        $gone = $standard.Clone(); $gone.Remove('Tier')
+        $by = & $script:Judge (& $script:With 'fw-tier-gone' @{ 'az-18-firewall-policies' = @($gone) })
+        foreach ($id in 'AZ-031', 'AZ-032') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+        $h = & $script:With 'fw-part' @{ 'az-18-firewall-policies' = @() }
+        & $script:InPart $h 'az-18-firewall-policies'
+        $by = & $script:Judge $h
+        foreach ($id in 'AZ-031', 'AZ-032') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+    }
+
+    It 'AZ-033 to AZ-036 are not applicable with no WAF policy of their kind in use, and have no answer when a policy does not say its kind or what it is on' {
+        $by = & $script:Judge (& $script:With 'waf-none' @{ 'az-19-waf-policies' = @() })
+        foreach ($id in 'AZ-033', 'AZ-034') { $by[$id].status | Should -Be 'notApplicable' -Because $id; $by[$id].reason | Should -Be 'No Application Gateway WAF policy in use in the subscriptions. A policy on an Application Gateway for Containers is not judged.' }
+        foreach ($id in 'AZ-035', 'AZ-036') { $by[$id].status | Should -Be 'notApplicable' -Because $id; $by[$id].reason | Should -Be 'No Front Door WAF policy in use in the subscriptions.' }
+        $frontDoor = [ordered]@{ Kind = 'FrontDoor'; Name = 'fd'; SubscriptionId = 'sub-1'; Sku = 'Premium_AzureFrontDoor'; Attached = 1; AttachedForContainers = 0; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $true; HttpDdosRuleSet = $true; HttpDdosRulesOff = 0; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1; FrontDoorProfiles = @() }
+        $by = & $script:Judge (& $script:With 'waf-front-door-only' @{ 'az-19-waf-policies' = @($frontDoor) })
+        foreach ($id in 'AZ-033', 'AZ-034') { $by[$id].status | Should -Be 'notApplicable' -Because "${id}: a Front Door policy is not a gateway one" }
+        foreach ($id in 'AZ-035', 'AZ-036') { $by[$id].status | Should -Be 'pass' -Because $id }
+        foreach ($gone in 'Kind', 'Attached') {
+            $row = [ordered]@{}; foreach ($k in $frontDoor.get_Keys()) { $row[$k] = $frontDoor[$k] }
+            $row.Attached = 0; $row.Remove($gone)
+            $by = & $script:Judge (& $script:With "waf-no-$gone" @{ 'az-19-waf-policies' = @($row) })
+            foreach ($id in 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: a policy without $gone could be one in use" }
+        }
+        $h = & $script:With 'waf-part' @{ 'az-19-waf-policies' = @() }
+        & $script:InPart $h 'az-19-waf-policies'
+        $by = & $script:Judge $h
+        foreach ($id in 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+    }
+
+    It 'AZ-037 is not applicable with nothing whose logs to keep, and leaves unprotected addresses to AZ-038' {
+        $summary = @{ Resources = 0; Read = 0; NotRead = 0; BeyondLimit = 0; ProtectedUnattached = 0 }
+        $noneText = 'No Azure Firewall, Application Gateway WAF, Front Door profile or DDoS-protected public IP in the subscriptions.'
+        $by = & $script:Judge (& $script:With 'edge-none' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $summary; 'az-21-public-ip-ddos' = @() })
+        $by['AZ-037'].status | Should -Be 'notApplicable'
+        $by['AZ-037'].reason | Should -Be $noneText
+        $bare = [ordered]@{ Id = 'pip'; Name = 'pip-web'; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'network interface'; VirtualNetwork = 'vnet'; Protected = $false }
+        $by = & $script:Judge (& $script:With 'edge-bare-ip' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $summary; 'az-21-public-ip-ddos' = @($bare) })
+        $by['AZ-037'].status | Should -Be 'notApplicable' -Because 'there is no protection whose logs to keep'
+        $by['AZ-037'].reason | Should -Be "$noneText AZ-038 asks whether the public IP addresses in use have DDoS protection."
+        $by['AZ-038'].status | Should -Be 'fail' -Because 'the address with no protection is AZ-038''s finding'
+        $older = @{ Resources = 0; Read = 0; NotRead = 0; BeyondLimit = 0 }
+        $r = (& $script:Judge (& $script:With 'edge-older' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $older; 'az-21-public-ip-ddos' = @() }))['AZ-037']
+        $r.status | Should -Be 'notEvaluated' -Because 'an older collection left out a protected address attached to nothing'
+        $r.reason | Should -Match '^None is listed, but az-20-network-diagnostics\.json is from a collection'
+        (& $script:Judge (& $script:With 'edge-no-summary' @{ 'az-20-network-diagnostics' = @(); 'az-21-public-ip-ddos' = @() }))['AZ-037'].status | Should -Be 'notEvaluated'
+        $r = (& $script:Judge (& $script:With 'edge-no-addresses' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $summary }))['AZ-037']
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'az-21-public-ip-ddos\.json was not collected'
+        $unplaced = [ordered]@{}; foreach ($k in $bare.get_Keys()) { $unplaced[$k] = $bare[$k] }; $unplaced.Protected = $null; $unplaced.VirtualNetwork = ''
+        (& $script:Judge (& $script:With 'edge-unplaced' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $summary; 'az-21-public-ip-ddos' = @($unplaced) }))['AZ-037'].status | Should -Be 'notEvaluated' -Because 'the address may be a protected one'
+        $h = & $script:With 'edge-part' @{ 'az-20-network-diagnostics' = @(); 'az-20-network-diagnostics-summary' = $summary; 'az-21-public-ip-ddos' = @() }
+        & $script:InPart $h 'az-20-network-diagnostics'
+        (& $script:Judge $h)['AZ-037'].status | Should -Be 'notEvaluated'
+    }
+
+    Context 'Microsoft Sentinel' {
+        BeforeAll {
+            $script:SentinelAll = @('AZ-027') + @(39..50 | ForEach-Object { "AZ-0$_" }) + @('AZ-058', 'AZ-059')
+            # No Sentinel workspace listed, and the onboarding state read for both Log Analytics workspaces with Sentinel on for neither.
+            $script:NoneFiles = {
+                [ordered]@{
+                    'az-15-sentinel'                  = @()
+                    'az-15-sentinel-summary'          = [ordered]@{ Read = 0; Total = 0; Truncated = $false; Limit = 50; LogWorkspaces = 2; DefaultWorkspaces = 0; OnboardedWorkspaces = 0; OnboardingNotRead = 0 }
+                    'az-22-sentinel-settings'         = @()
+                    'az-22-sentinel-settings-summary' = [ordered]@{ Read = 0; Total = 0; Truncated = $false; Limit = 50 }
+                    'az-09-entra-diagnostic-settings' = @()
+                    '10-agent-summary'                = @{ AgentIdentities = 3; NotRead = @() }
+                    'pv-01-sensitivity-labels'        = @(@{ Name = 'Confidential' })
+                }
+            }
+        }
+
+        It 'does not apply the Sentinel configuration checks where the read shows no Sentinel, and AZ-057 and OP-001 still ask for a SIEM' {
+            $f = & $script:With 'sentinel-none' (& $script:NoneFiles)
+            $by = & $script:Judge $f @{ siem = 'none' }
+            foreach ($id in $script:SentinelAll) {
+                $by[$id].status | Should -Be 'notApplicable' -Because $id
+                $by[$id].reason | Should -Be 'No Microsoft Sentinel workspace in the subscriptions; OP-001 and AZ-057 ask whether a SIEM receives the logs.' -Because $id
+            }
+            $by['AZ-057'].status | Should -Be 'fail' -Because 'log workspaces with neither Sentinel nor another SIEM over them'
+            $pf = Join-Path $f 'profile.json'
+            $ops = @((Invoke-PostureChecks -Evidence $f -Domain operations -ProfilePath $pf -PassThru).results | Where-Object id -eq 'OP-001')[0]
+            $ops.status | Should -Be 'fail' -Because 'the profile says no SIEM is in place'
+            $unanswered = & $script:Judge $f
+            $unanswered['AZ-057'].status | Should -Be 'notEvaluated' -Because 'the profile does not answer the SIEM question'
+            foreach ($id in $script:SentinelAll) { $unanswered[$id].status | Should -Be 'notApplicable' -Because "${id}: whether a SIEM is in place is AZ-057's question" }
+        }
+
+        It 'has no answer on the Sentinel configuration checks <Case>' -ForEach @(
+            @{ Case = 'where the onboarding state was not read for a workspace'; Change = { param($x) $x['az-15-sentinel-summary'].OnboardingNotRead = 1 }; Match = 'whether Sentinel is on for every Log Analytics workspace was not read' }
+            @{ Case = 'where the summary does not say how many workspaces Sentinel is on for'; Change = { param($x) $x['az-15-sentinel-summary'].Remove('OnboardedWorkspaces') }; Match = 'was not read' }
+            @{ Case = 'without the summary'; Change = { param($x) $x.Remove('az-15-sentinel-summary') }; Match = 'was not read' }
+            @{ Case = 'where Sentinel is on for a workspace the list does not show'; Change = { param($x) $x['az-15-sentinel-summary'].OnboardedWorkspaces = 1 }; Match = 'Microsoft Sentinel is on in the subscriptions, but' }
+            @{ Case = 'where the list of Sentinel workspaces says it has more than it holds'; Change = { param($x) $x['az-15-sentinel-summary'].Total = 60; $x['az-22-sentinel-settings-summary'].Total = 60 }; Match = 'no answer for the tenant yet' }
+        ) {
+            $files = & $script:NoneFiles
+            & $Change $files
+            $by = & $script:Judge (& $script:With "sentinel-unknown-$([guid]::NewGuid().ToString('n').Substring(0, 8))" $files) @{ siem = 'none' }
+            foreach ($id in $script:SentinelAll) {
+                $by[$id].status | Should -Be 'notEvaluated' -Because $id
+                $by[$id].reason | Should -Match $Match -Because $id
+            }
+        }
+
+        It 'has no answer where the profile names Microsoft Sentinel and none is in the subscriptions this sign-in reads' {
+            $by = & $script:Judge (& $script:With 'sentinel-named' (& $script:NoneFiles)) @{ siem = 'Microsoft Sentinel' }
+            foreach ($id in $script:SentinelAll) {
+                $by[$id].status | Should -Be 'notEvaluated' -Because $id
+                $by[$id].reason | Should -Match 'It may be in a subscription or tenant this sign-in does not read' -Because $id
+            }
+        }
+
+        It 'has no answer on the configuration checks without the Sentinel list, or with the settings read in part' {
+            $files = & $script:NoneFiles; $files.Remove('az-15-sentinel'); $files.Remove('az-15-sentinel-summary')
+            $by = & $script:Judge (& $script:With 'sentinel-no-list' $files) @{ siem = 'none' }
+            foreach ($id in 39..50 | ForEach-Object { "AZ-0$_" }) { $by[$id].status | Should -Be 'notEvaluated' -Because $id }
+            $h = & $script:With 'sentinel-part' (& $script:NoneFiles)
+            & $script:InPart $h 'az-22-sentinel-settings'
+            $by = & $script:Judge $h @{ siem = 'none' }
+            foreach ($id in 39..50 | ForEach-Object { "AZ-0$_" }) { $by[$id].status | Should -Be 'notEvaluated' -Because $id; $by[$id].reason | Should -Match "az-22-sentinel-settings was written by the step 'Made-up step', which then failed" }
+        }
+    }
+
+    It 'AZ-004 fails where Defender CSPM is on no subscription and every one was read, and has no answer where that is not known' {
+        $plan = @{ SubscriptionId = 'sub-1'; Plan = 'CloudPosture'; Tier = 'Free'; SubPlan = $null }
+        $by = & $script:Judge (& $script:With 'cspm-off' @{ 'az-02-defender-pricings' = @($plan); 'az-06-resources-by-type' = @() })
+        $by['AZ-004'].status | Should -Be 'fail' -Because 'the plan was not bought, as AZ-051 fails it'
+        $by['AZ-051'].status | Should -Be 'fail'
+        $noTier = $plan.Clone(); $noTier.Tier = $null
+        $r = (& $script:Judge (& $script:With 'cspm-off-no-tier' @{ 'az-02-defender-pricings' = @($noTier); 'az-06-resources-by-type' = @() }))['AZ-004']
+        $r.status | Should -Be 'notEvaluated' -Because 'a plan row with no tier could be the plan on'
+        $r.reason | Should -Match 'does not say its subscription, plan or tier'
+        $f = & $script:With 'cspm-off-unread' @{ 'az-02-defender-pricings' = @($plan); 'az-06-resources-by-type' = @() }
+        & $script:Write $f 'az-01-subscriptions' @(@{ SubscriptionId = 'sub-1'; Name = 'Prod'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $true }, @{ SubscriptionId = 'sub-2'; Name = 'Dev'; State = 'Enabled'; AtTenantRoot = $false; DetailRead = $false })
+        $r = (& $script:Judge $f)['AZ-004']
+        $r.status | Should -Be 'notEvaluated' -Because 'the subscription that was not read may have it'
+        $r.reason | Should -Match 'the other 1 were not read'
+        $g = & $script:With 'cspm-no-sub' @{ 'az-02-defender-pricings' = @(); 'az-06-resources-by-type' = @() }
+        & $script:Write $g 'az-01-subscriptions' @(@{ SubscriptionId = 'sub-9'; Name = 'Gone'; State = 'Disabled'; AtTenantRoot = $false; DetailRead = $false })
+        $r = (& $script:Judge $g)['AZ-004']
+        $r.status | Should -Be 'notApplicable'
+        $r.reason | Should -Be 'No enabled subscription.'
+        $h = & $script:With 'cspm-part' @{ 'az-02-defender-pricings' = @($plan); 'az-06-resources-by-type' = @() }
+        & $script:InPart $h 'az-02-defender-pricings'
+        (& $script:Judge $h)['AZ-004'].status | Should -Be 'notEvaluated'
     }
 }

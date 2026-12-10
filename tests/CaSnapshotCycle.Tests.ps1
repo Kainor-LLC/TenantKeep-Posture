@@ -50,16 +50,31 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.CheckCounts.fail | Should -BeGreaterThan 0
     }
 
+    It 'says one policy and one error in the singular, and several in the plural' {
+        # Before 2026-12-09 the line said "(1 policies, 1 error(s))".
+        $out = Join-Path $script:Root 'agree'
+        $said = @(& $script:Cycle -OutRoot $out 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" })
+        @($said | Where-Object { $_ -like 'Snapshot: *' }) | Should -BeLike 'Snapshot: * (8 policies, 0 errors)'
+        Mock Export-PostureCaSnapshot {
+            $folder = Join-Path $OutRoot "$((Get-Date).ToString('yyyyMMdd-HHmm'))-ca"
+            if (Test-Path $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            Copy-Item -Path $env:TKP_TEST_AFTER -Destination $folder -Recurse
+            [pscustomobject]@{ Folder = $folder; PolicyCount = 1; Errors = 1 }
+        }
+        $said = @(& $script:Cycle -OutRoot (Join-Path $script:Root 'agree-one') 6>&1 | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$($_.MessageData)" })
+        @($said | Where-Object { $_ -like 'Snapshot: *' }) | Should -BeLike 'Snapshot: * (1 policy, 1 error)'
+    }
+
     It 'compares with the previous run, posts to Teams and fails the job on risk' {
         $out = Join-Path $script:Root 'second'
         New-Item -ItemType Directory -Path $out -Force | Out-Null
         Copy-Item -Path $script:Fx.Before -Destination (Join-Path $out '20260101-0000-ca') -Recurse
         Remove-Item -LiteralPath $env:TKP_TEST_POSTED -ErrorAction SilentlyContinue
         { & $script:Cycle -OutRoot $out -TeamsWebhookUrl 'https://example.invalid/webhook' -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
-            Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+            Should -Throw '*9 risk-relevant Conditional Access changes*'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -eq 'https://example.invalid/webhook' -and $Method -eq 'Post' }
         $card = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
-        $card.attachments[0].content.body[0].text | Should -Match '9 risk-relevant change'
+        $card.attachments[0].content.body[0].text | Should -Be 'Conditional Access: 9 risk-relevant changes'
         $card.attachments[0].content.body[2].facts.title | Should -Contain 'breakGlassExclusionRemoved'
         Get-ChildItem -Path $out -Directory | Where-Object Name -ne '20260101-0000-ca' | ForEach-Object { Join-Path $_.FullName 'ca-changes.html' } | Should -Exist
     }
@@ -86,7 +101,7 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.Notified | Should -Be @('email:graph')
         Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -ParameterFilter { $Uri -like '*/users/ca-monitor%40contoso.example/sendMail' }
         $payload = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
-        $payload.message.subject | Should -Match '^Conditional Access: 9 risk-relevant change\(s\) \(00000000-aaaa'
+        $payload.message.subject | Should -Match '^Conditional Access: 9 risk-relevant changes \(00000000-aaaa'
         $payload.message.attachments[0].name | Should -Be 'ca-changes.html'
     }
 
@@ -148,6 +163,53 @@ Describe 'ca-snapshot-cycle.ps1' {
         $r.HasRiskRelevantChanges | Should -BeFalse
         $r.RiskRelevantCount | Should -Be 0
         $r.Previous | Should -Be (Join-Path $out '20260101-0000-ca')
+    }
+
+    Context 'a comparison that does not say how many risk-relevant changes it found' {
+        BeforeAll {
+            # HasRiskRelevantChanges false and no RiskRelevantCount at all: a count that was not read is never none.
+            Mock Compare-PostureCaSnapshot {
+                [pscustomobject]@{
+                    Files                  = @()
+                    Counts                 = [pscustomobject]@{ added = 0; removed = 0; renamed = 0; stateChanged = 0; modified = 1; locations = 0; strengths = 0; scope = 0 }
+                    Diff                   = [pscustomobject]@{ risk = @(); after = [pscustomobject]@{ tenantId = '00000000-aaaa-bbbb-cccc-000000000000' } }
+                    HasRiskRelevantChanges = $false
+                }
+            }
+            $script:UnknownOut = {
+                param([string] $Name)
+                $out = Join-Path $script:Root $Name
+                New-Item -ItemType Directory -Path $out -Force | Out-Null
+                Copy-Item -Path $script:Fx.Before -Destination (Join-Path $out '20260101-0000-ca') -Recurse
+                $out
+            }
+        }
+
+        It 'posts to Teams and emails that it could not tell how many, and says the changes are unknown' {
+            $out = & $script:UnknownOut 'unknown-count'
+            $env:TKP_TEST_MAILED = Join-Path $script:Root 'mailed.json'
+            Mock Get-MgContext { [pscustomobject]@{ Scopes = @('Mail.Send') } }
+            Mock Invoke-MgGraphRequest { Set-Content -LiteralPath $env:TKP_TEST_MAILED -Value $Body; $null }
+            Remove-Item -LiteralPath $env:TKP_TEST_POSTED, $env:TKP_TEST_MAILED -ErrorAction SilentlyContinue
+            try {
+                $r = & $script:Cycle -OutRoot $out -TeamsWebhookUrl 'https://example.invalid/webhook' -EmailTo 'secops@contoso.example' -EmailFrom 'm@contoso.example' -InformationAction SilentlyContinue -WarningAction SilentlyContinue
+                Should -Invoke Invoke-RestMethod -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -eq 'https://example.invalid/webhook' -and $Method -eq 'Post' }
+                $card = Get-Content -Raw -LiteralPath $env:TKP_TEST_POSTED | ConvertFrom-Json
+                $card.attachments[0].content.body[0].text | Should -Be 'Conditional Access: could not tell how many risk-relevant changes there are'
+                Should -Invoke Invoke-MgGraphRequest -Times 1 -Exactly -Scope It -ParameterFilter { $Uri -like '*/sendMail' }
+                (Get-Content -Raw -LiteralPath $env:TKP_TEST_MAILED | ConvertFrom-Json).message.subject | Should -BeLike 'Conditional Access: could not tell how many risk-relevant changes there are*' -Because 'no -EmailAlways: the mail goes out because the count is not known'
+                $r.Notified | Should -Be @('teams', 'email:graph')
+                $null -eq $r.HasRiskRelevantChanges | Should -BeTrue -Because 'whether anything risk-relevant changed is not known, which is not false'
+                $null -eq $r.RiskRelevantCount | Should -BeTrue
+            }
+            finally { Remove-Item Env:TKP_TEST_MAILED -ErrorAction SilentlyContinue }
+        }
+
+        It 'fails the job with -FailOnRiskRelevantChange and says the count is not known' {
+            $out = & $script:UnknownOut 'unknown-count-fail'
+            { & $script:Cycle -OutRoot $out -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
+                Should -Throw '*did not say how many risk-relevant Conditional Access changes it found*not known*'
+        }
     }
 
     It 'compares with the last run that read the whole snapshot, never with a later one whose policies read failed' {
@@ -301,7 +363,7 @@ Describe 'ca-snapshot-cycle.ps1 when Graph refuses the policies read' {
         }
         try {
             { & $script:Cycle -OutRoot $out -KeepRuns 1 -FailOnRiskRelevantChange -InformationAction SilentlyContinue -WarningAction SilentlyContinue } |
-                Should -Throw '*9 risk-relevant Conditional Access change(s)*'
+                Should -Throw '*9 risk-relevant Conditional Access changes*'
         }
         finally { Remove-Item Env:TKP_TEST_NEXT -ErrorAction SilentlyContinue }
         @(Get-ChildItem -Path $out -Directory | ForEach-Object { $_.Name }) | Should -Be @($next) -Because 'a whole night prunes as before'
@@ -330,7 +392,7 @@ Describe 'automation-runbook.ps1 chooses the run to compare with' {
         # itself signs in with the account's identity, so it is not run here.
         $script:Runbook = Join-Path $PSScriptRoot '..' 'deploy' 'schedules' 'automation-runbook.ps1'
         $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Runbook, [ref]$null, [ref]$null)
-        foreach ($name in 'Select-CaPreviousRun', 'Get-CaResultNotRead', 'Get-CaNotReadMessage', 'Select-CaRunToPrune') {
+        foreach ($name in 'Select-CaPreviousRun', 'Get-CaResultNotRead', 'Get-CaNotReadMessage', 'Select-CaRunToPrune', 'Get-CaRiskMessage') {
             $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }.GetNewClosure(), $true)
             $fn | Should -Not -BeNullOrEmpty -Because "the runbook defines $name"
             . ([scriptblock]::Create($fn.Extent.Text))
@@ -379,6 +441,22 @@ Describe 'automation-runbook.ps1 chooses the run to compare with' {
     It 'says nothing was read tonight when the sign-in to Graph failed, with Graph''s own error' {
         $m = Get-CaNotReadMessage -SignInFailed "ManagedIdentityCredential authentication failed.`nStatus: 400 (Bad Request)"
         $m | Should -Be 'Nothing was read tonight: the sign-in to Microsoft Graph failed (ManagedIdentityCredential authentication failed. Status: 400 (Bad Request)), so there is no new snapshot to compare.'
+    }
+
+    It 'fails a compared night on risk-relevant changes and on a count the comparison did not give, and not on none' {
+        $where = 'ca-runs/20260102-0000-ca/ca-changes.html'
+        Get-CaRiskMessage -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @(); RiskRelevantCount = 2; HasRiskRelevantChanges = $true }) -Where $where |
+            Should -Be "2 risk-relevant Conditional Access changes. Report uploaded to $where"
+        Get-CaRiskMessage -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @(); RiskRelevantCount = 1; HasRiskRelevantChanges = $true }) -Where $where | Should -BeLike '1 risk-relevant Conditional Access change. *'
+        # Before 2026-12-10 the job read $null as false and ended normally, so no alert fired on a count nobody knew.
+        Get-CaRiskMessage -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @(); RiskRelevantCount = $null; HasRiskRelevantChanges = $null }) -Where $where |
+            Should -Be "The comparison did not say how many risk-relevant Conditional Access changes it found, so whether anything risk-relevant changed is not known. Report uploaded to $where"
+        Get-CaRiskMessage -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @(); RiskRelevantCount = 0; HasRiskRelevantChanges = $false }) -Where $where | Should -BeNullOrEmpty
+        Get-CaRiskMessage -Result ([pscustomobject]@{ Snapshot = 'x'; NotRead = @('policies.json'); RiskRelevantCount = $null; HasRiskRelevantChanges = $null }) -Where $where | Should -BeNullOrEmpty -Because 'Get-CaNotReadMessage says why a night that was not compared fails'
+        Get-CaRiskMessage -Result $null -Where $where | Should -BeNullOrEmpty
+        $text = Get-Content -Raw -LiteralPath $script:Runbook
+        $text | Should -Match '\$riskMessage = Get-CaRiskMessage -Result \$result -Where '
+        $text | Should -Match 'if \(\$riskMessage\) \{ throw \$riskMessage \}'
     }
 
     It 'fails the job with that message when Connect-MgGraph fails' {

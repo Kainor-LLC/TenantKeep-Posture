@@ -193,6 +193,12 @@ Describe 'A copy made to share' {
             & $script:Say $_ | Should -BeExactly $_
         }
 
+        It 'keeps a count before "remains", the singular a sentence now writes, though a group is named 1' {
+            # Before 2026-12-09 the list knew "remain" and "accounts(s)", and a "1 remains." was taken for the group.
+            & $script:Say '1 remains.' -Also '1', '2' | Should -BeExactly '1 remains.'
+            & $script:Say '2 remain.' -Also '1', '2' | Should -BeExactly '2 remain.'
+        }
+
         It 'is hidden in its own field, and a count in another stays' {
             $at = Join-Path $script:Root 'digits-field'
             New-Item -ItemType Directory -Path $at | Out-Null
@@ -647,7 +653,8 @@ Describe 'A copy made to share' {
         }
         $said = ConvertTo-Json -InputObject $made.report -Depth 10
         $said | Should -Not -Match 'zqkdom|clients/count|Wren|Ada|Old printer'
-        $made.report['appendix']['profile'] | Should -Be '/work/clients/Tenant/profile.json'
+        # The client folder is written by what it is, the folders above it left out (M135).
+        $made.report['appendix']['profile'] | Should -Be '<the client folder>/profile.json'
         $made.report['appendix']['exceptions'][0]['check'] | Should -Be 'XX-001'
     }
 

@@ -65,7 +65,7 @@ Describe 'The AI brief of the demo' {
 
     It 'has every other answer once: no answer, accepted, in place, and a pass with a reason under its own heading' {
         $five = & $script:Section $script:Demo.Text 5
-        foreach ($r in @($script:Demo.Model.results | Where-Object { $_.status -in 'notEvaluated', 'acceptedRisk', 'pass', 'coveredBy' })) { [regex]::Matches($five, "(?m)(^- |Checks: |; )$($r.id) ").Count | Should -Be 1 -Because "$($r.id) is $($r.status)" }
+        foreach ($r in @($script:Demo.Model.results | Where-Object { $_.status -in 'notEvaluated', 'acceptedRisk', 'pass', 'coveredBy' })) { [regex]::Matches($five, "(?m)(^- |^  - |Checks: |; )$($r.id) ").Count | Should -Be 1 -Because "$($r.id) is $($r.status)" }
         $five | Should -Match '(?s)### Passes to read before relying on them.*- EM-044 '
         $five | Should -Match '(?s)### Accepted risks.*- EM-015 '
     }
@@ -75,8 +75,29 @@ Describe 'The AI brief of the demo' {
         $three | Should -Match '(?m)^\| Guests \| 26 \| known from evidence \(06-users-summary\.json\) \|$'
         $three | Should -Match '(?m)^\| Product: SIEM \| Microsoft Sentinel \| said by the customer \|$'
         $three | Should -Match '(?m)^\| Azure subscriptions the run could read \| not known \| not known \|$'
-        foreach ($l in @(($three -split '(?m)^### ')[0] -split "`n" | Where-Object { $_ -match '^\| (?!Fact |---)' })) { $l | Should -Match '\| (known from (evidence|the run)|said by the customer|not known)[^|]*\|$' -Because $l }
+        # A value that is also New-PostureProfile's unanswered default may be nobody's answer: the profile cannot tell.
+        foreach ($l in @(($three -split '(?m)^### ')[0] -split "`n" | Where-Object { $_ -match '^\| (?!Fact |---)' })) { $l | Should -Match '\| (known from (evidence|the run)|said by the customer|the profile''s value, which is also its default before anyone is asked|not known)[^|]*\|$' -Because $l }
         $three | Should -Match '\| Microsoft 365 E5 \(SPE\\_E5\) \| 400 \| 384 \| Enabled \|'
+    }
+
+    It 'does not call a profile value the customer''s word when it is also the default New-PostureProfile writes unasked' {
+        # The demo's profile: azure none, identity cloud-only, phones mam and outside governed are the defaults too; its
+        # platforms and Copilot are not.
+        $three = & $script:Section $script:Demo.Text 3
+        $three | Should -Match '(?m)^\| Azure \| none \| the profile''s value, which is also its default before anyone is asked \|$'
+        $three | Should -Match '(?m)^\| Identity model \| cloud-only \| the profile''s value, which is also its default before anyone is asked; the evidence agrees \(01-organization\.json, 01-domains\.json\) \|$'
+        $three | Should -Match '(?m)^\| Copilot \| pilot \| said by the customer; the evidence agrees '
+        $three | Should -Match '(?m)^\| Device platforms in scope \| windows, macOS, iOS, android \| said by the customer; '
+        (& $script:Section $script:Demo.Text 1) | Should -Match '"Basis" says whether a fact is known from evidence, was said by the customer, is the profile''s value that may be its default with nobody asked, or is not known\.'
+        # A profile nobody answered, as New-PostureProfile -NonInteractive writes it: no answer in it is the customer's word.
+        $client = Join-Path $TestDrive "client-unasked-$(($script:N++))"
+        $null = New-Item -ItemType Directory -Path $client
+        New-PostureProfile -NonInteractive -ClientName Fernquill -Path (Join-Path $client 'profile.json') 6>$null 3>$null | Out-Null
+        $table = & $script:Section (& $script:Report -Client $client).Text 3
+        foreach ($name in 'Device platforms in scope', 'Identity model', 'Personal phones', 'Work with people outside', 'Copilot', 'Azure') {
+            $table | Should -Match "(?m)^\| $name \| [^|]+ \| the profile's value, which is also its default before anyone is asked[;| ]" -Because $name
+        }
+        $table | Should -Not -Match 'said by the customer'
     }
 
     It 'lists what is held and missing with the evidence, and offers it to be confirmed' {
@@ -162,6 +183,77 @@ Describe 'The AI brief of the demo' {
         $n = [regex]::Matches($share, '\(affected/[A-Z]+-\d+\.csv[^)]*, not shared\)').Count
         $n | Should -Be @($script:Demo.Findings.findings | Where-Object { $_.affectedCount -gt 0 }).Count
         $script:Demo.Text | Should -Not -Match '\.csv[^)\n]*, not shared\)'
+    }
+}
+
+Describe 'What a planner needs from the brief' {
+    BeforeAll {
+        $script:Shallow = { param($D) $o = [ordered]@{}; foreach ($k in $D.get_Keys()) { $o[$k] = $D[$k] }; $o }
+        $script:Md = { param([string] $T) InModuleScope TenantKeep.Posture -Parameters @{ T = $T } { param($T) ConvertTo-PostureMarkdownText $T -As Cell } }
+        $script:Brief = { param($M) InModuleScope TenantKeep.Posture -Parameters @{ M = $M } { param($M) ConvertTo-PostureAiBrief -Report $M } }
+    }
+
+    It 'keeps a failing check''s Not judged sentence whole on a line of its own, and says the affected count leaves those rows out' {
+        $m = & $script:Shallow $script:Demo.Model
+        $left = 'Not judged: 2 settings catalog policies in 09-intune-config-profiles-settings-catalog.json do not say whom they reach, in the count of assignments or the kinds of targets (Policy zq-one, Policy zq-two). The check fails whether or not they reach anybody.'
+        # Longer than the 400 characters a finding is cut at, with the sentence at its end, where the engine puts it.
+        $long = (('The plain reason goes on. ' * 20).Trim()) + ' ' + $left
+        $doc = & $script:Shallow $m.findings
+        $before = @((& $script:Json $script:Demo.Text).notJudged)
+        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 -and $_.id -notin $before })[0]
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = $long; $c } else { $_ } })
+        $m.findings = $doc
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = $long; $c.notJudged = $left; $c } else { $_ } })
+        $text = & $script:Brief $m
+        $block = [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value
+        # The line's own lead-in says "Rows not judged", so the sentence is written from after its "Not judged: ".
+        $whole = & $script:Md ($left -replace '^Not judged: ', '')
+        $block | Should -Match ('(?m)^  - Rows not judged \(the fail stands on what was judged, and they may be affected too\): ' + [regex]::Escape($whole) + '$')
+        $block | Should -Not -Match 'Rows not judged [^\n]*: Not judged:' -Because 'the lead-in is said once'
+        [regex]::Matches($text, [regex]::Escape($whole)).Count | Should -Be 1 -Because 'it is said once, whole, and not again in the cut finding'
+        $block | Should -Match "$($target.affectedCount) affected [^\n]*; rows not judged are not in this count"
+        (& $script:Section $text 1) | Should -Match 'A finding with a "Rows not judged" line'
+        @((& $script:Json $text).notJudged | Sort-Object) | Should -Be @(@($before) + $target.id | Sort-Object)
+        # Since 2026-12-09 the demo has one such finding of its own (EP-026, beside a policy whose reach is not known).
+        $before | Should -Be @('EP-026')
+        [regex]::Matches($script:Demo.Text, '(?m)^  - Rows not judged ').Count | Should -Be 1
+    }
+
+    It 'keeps the note that no other policy is known to reach anybody, on the Rows not judged line, when the Found line drops the note (M130 R1-3)' {
+        $m = & $script:Shallow $script:Demo.Model
+        $said = '2 settings catalog policies in 09-intune-config-profiles-settings-catalog.json do not say whom they reach, in the count of assignments or the kinds of targets (Policy zq-one, Policy zq-two)'
+        $left = "Not judged: $said. The check fails whether or not they reach anybody."
+        $note = "Judged without what TenantKeep does not know: $said, and no other policy or setting is known to reach anybody."
+        $doc = & $script:Shallow $m.findings
+        $target = @($doc.findings | Where-Object { $_.affectedCount -gt 0 -and $_.id -ne 'EP-026' })[0]
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = "The plain reason. $note $left"; $c } else { $_ } })
+        $m.findings = $doc
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = "The plain reason. $note $left"; $c.notJudged = $left; $c.judgedOnPart = $note; $c } else { $_ } })
+        $text = & $script:Brief $m
+        $block = [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value
+        $block | Should -Not -Match 'Judged without what TenantKeep does not know' -Because 'the Rows not judged line says which rows'
+        $block | Should -Match ('(?m)^  - Rows not judged [^\n]*' + [regex]::Escape('The check fails whether or not they reach anybody. No other policy or setting is known to reach anybody.') + '$')
+        # Without the note (a policy that is known to reach somebody), the line says nothing of the kind.
+        $m.results = @($m.results | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.reason = "The plain reason. $left"; $c.judgedOnPart = $null; $c } else { $_ } })
+        $doc.findings = @($doc.findings | ForEach-Object { if ($_.id -eq $target.id) { $c = & $script:Shallow $_; $c.finding = "The plain reason. $left"; $c } else { $_ } })
+        $m.findings = $doc
+        $text = & $script:Brief $m
+        [regex]::Match($text, "(?ms)^- \*\*$($target.id)\*\* (.*?)(?=^- |^#|\n\n)").Groups[1].Value | Should -Not -Match 'No other policy or setting is known to reach anybody'
+    }
+
+    It 'says in section 3 the licences the profile lists that no subscription carries, the files left from an earlier attempt and where the run stopped' {
+        $m = & $script:Shallow $script:Demo.Model
+        $rh = & $script:Shallow $m.runHealth
+        $rh.profileLicences = [ordered]@{ notCarried = @('WorkloadID'); carried = @('AADPremiumP1'); say = 'The profile lists WorkloadID, which no enabled subscription in 01-subscribed-skus.json carries. Update the licences in the profile.' }
+        $rh.stale = @([ordered]@{ file = '09-intune-managed-devices'; collector = 'Intune'; step = 'Managed devices' }, [ordered]@{ file = '07-groups'; collector = ''; step = '' })
+        $rh.stoppedIn = @([ordered]@{ collector = 'Exchange'; step = 'Mailboxes' })
+        $m.runHealth = $rh
+        $three = & $script:Section (& $script:Brief $m) 3
+        $three | Should -Match ([regex]::Escape((& $script:Md $rh.profileLicences.say)))
+        $three | Should -Match '(?m)^- Left from an earlier attempt, and not read: 09-intune-managed-devices \(Intune: Managed devices\), 07-groups\.$'
+        $three | Should -Match '(?m)^- The run stopped in: Exchange: Mailboxes\. What it was writing is not read\.$'
+        $three | Should -Not -Match 'Everything the run set out to read was read'
+        (& $script:Section $script:Demo.Text 3) | Should -Not -Match '(?m)^- Left from an earlier attempt|^- The run stopped in|^The profile and the subscriptions differ'
     }
 }
 

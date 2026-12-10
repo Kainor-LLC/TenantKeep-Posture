@@ -1,0 +1,16 @@
+{
+  "item": "MT.1058",
+  "breaks": "Drawing Vault Sync is granted Mail.Send in Entra, which reaches every mailbox, and no application access policy restricts it.",
+  "edits": [
+    {
+      "file": "evidence/10-graph-app-permissions.json",
+      "append": {
+        "PrincipalDisplayName": "Drawing Vault Sync",
+        "PrincipalId": "4194f307-1fa9-cfb1-588b-b2098b6cf356",
+        "PrincipalType": "ServicePrincipal",
+        "Permission": "Mail.Send",
+        "CreatedDateTime": "2026-10-01T09:00:00Z"
+      }
+    }
+  ]
+}

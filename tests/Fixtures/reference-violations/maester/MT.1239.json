@@ -1,0 +1,16 @@
+{
+  "item": "MT.1239",
+  "breaks": "The only iOS app protection policy lets organization data go to any app.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-ios"
+        },
+        "AllowedOutboundDataTransferDestinations"
+      ],
+      "set": "allApps"
+    }
+  ]
+}

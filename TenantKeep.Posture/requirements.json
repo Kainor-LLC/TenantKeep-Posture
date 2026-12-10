@@ -460,7 +460,7 @@
     },
     {
       "collector": "Intune",
-      "match": "^(Intune apps|App protection policies|App protection access settings|App protection device conditions)$",
+      "match": "^(Intune apps|App protection policies|App protection access settings|App protection device conditions|App protection settings|App protection threat level)$",
       "scopes": [
         "DeviceManagementApps.Read.All"
       ]
@@ -730,6 +730,18 @@
     },
     {
       "collector": "Exchange",
+      "match": "^Application access policies$",
+      "roles": [
+        "Global Reader"
+      ],
+      "alsoWorks": [
+        "View-Only Organization Management"
+      ],
+      "scopes": [],
+      "note": "Get-ApplicationAccessPolicy: which apps a policy restricts to a group or denies one, for EM-050. Expected to be readable under Global Reader like the other Exchange Get cmdlets, not yet seen on a tenant (verify)."
+    },
+    {
+      "collector": "Exchange",
       "match": "^(Tenant Allow/Block List|IRM configuration)$",
       "roles": [
         "Global Reader"
@@ -948,6 +960,14 @@
     },
     {
       "collector": "Azure",
+      "match": "^Managed identity federated credentials$",
+      "roles": [
+        "Reader"
+      ],
+      "note": "The user-assigned managed identities, listed by Resource Graph, and the federated identity credentials of each (Microsoft.ManagedIdentity federatedIdentityCredentials, 2024-11-30), for ID-088. Reader's read actions cover them; not yet seen on a tenant (verify). An identity that refuses is counted as not read and fails the step once the others are written; one deleted since the list was read (404 with ResourceNotFound, ParentResourceNotFound or ResourceGroupNotFound, verify) is counted as gone, and any other 404 as not read."
+    },
+    {
+      "collector": "Azure",
       "match": "^(Defender for Cloud plans|Defender for Cloud security contacts|Azure Secure Score and assessments)$",
       "roles": [
         "Security Reader (on each subscription)",
@@ -1025,6 +1045,19 @@
         "DeviceManagementConfiguration.Read.All"
       ],
       "licence": "Microsoft Intune Plan 1"
+    },
+    {
+      "collector": "Intune",
+      "match": "^Intune template intents$",
+      "roles": [
+        "Global Reader",
+        "Intune Administrator"
+      ],
+      "scopes": [
+        "DeviceManagementConfiguration.Read.All"
+      ],
+      "licence": "Microsoft Intune Plan 1",
+      "note": "Graph beta: the security baselines and endpoint security profiles made from templates (deviceManagement/intents), their templates, assignments and settings, for EP-008. Of the settings, only the attack surface reduction rules are written, and any other Defender setting whose value is a rule state word, so that a rule under an id TenantKeep does not know is seen."
     },
     {
       "collector": "Entra",

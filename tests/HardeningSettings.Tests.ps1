@@ -465,6 +465,15 @@ Describe 'Directory and sign-in settings (catalog 2026.11.3)' {
         $none = (& $script:Judge 'identity' (& $script:Identity (& $script:Authz)))['ID-036']
         $none.status | Should -Be 'notEvaluated'
         $none.reason | Should -Match 'no consent settings object'
+        $none.reason | Should -Match 'Entra admin center'
+        # M148: a live tenant's consent settings object carried the risky-app and admin consent request values and no
+        # EnableGroupSpecificConsent. The object is there, so the reason does not say it is not, and no Microsoft page
+        # read states a default for the missing value, so there is no answer.
+        $without = (& $script:Judge 'identity' (& $script:Identity (& $script:Authz) @((& $script:Consent @{ BlockUserConsentForRiskyApps = 'true'; EnableAdminConsentRequests = 'true' }))))['ID-036']
+        $without.status | Should -Be 'notEvaluated'
+        $without.reason | Should -Not -Match 'no consent settings object'
+        $without.reason | Should -Match 'EnableGroupSpecificConsent'
+        $without.reason | Should -Match 'Entra admin center'
     }
 
     It 'ID-032 and ID-039 read the Microsoft 365 group settings, with Microsoft''s defaults where there are none' {
@@ -546,7 +555,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $loose = & $script:Spam @{ BulkThreshold = 7; HighConfidenceSpamAction = 'MoveToJmf'; MarkAsSpamNdrBackscatter = 'On' }
         $r = (& $script:Judge 'email' (& $script:SpamFiles $loose))['EM-034']
         $r.status | Should -Be 'fail'
-        $r.affected[0].detail | Should -Be 'bulk threshold 7 (limit 6); high-confidence spam: MoveToJmf; 1 advanced spam filter option(s) on'
+        $r.affected[0].detail | Should -Be 'bulk threshold 7 (limit 6); high-confidence spam: MoveToJmf; 1 advanced spam filter option on'
     }
 
     It 'EM-034 judges no other policy where a preset is known to cover everyone' {
@@ -589,7 +598,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         foreach ($case in @(
                 @(@{ HighConfidencePhishAction = 'Redirect' }, 'high-confidence phishing: Redirect'), @(@{ HighConfidencePhishQuarantineTag = 'DefaultFullAccessPolicy' }, 'high-confidence phishing held under DefaultFullAccessPolicy'),
                 @(@{ PhishZapEnabled = $false }, 'zero-hour auto purge off for phishing'), @(@{ SpamZapEnabled = $false }, 'zero-hour auto purge off for spam'),
-                @(@{ AllowedSenders = @('a@partner.example') }, '1 allowed sender(s)'), @(@{ AllowedSenderDomains = @('partner.example', 'other.example') }, '2 allowed sender domain(s)'),
+                @(@{ AllowedSenders = @('a@partner.example') }, '1 allowed sender'), @(@{ AllowedSenderDomains = @('partner.example', 'other.example') }, '2 allowed sender domains'),
                 @(@{ InlineSafetyTipsEnabled = $false }, 'safety tips off'), @(@{ MarkAsSpamBulkMail = 'Off' }, 'bulk mail is not marked as spam'), @(@{ PhishSpamAction = 'MoveToJmf' }, 'phishing: MoveToJmf'))) {
             $r = (& $script:Judge 'email' (& $script:SpamFiles (& $script:Spam $case[0])))['EM-034']
             $r.status | Should -Be 'fail' -Because $case[1]
@@ -637,7 +646,7 @@ Describe 'Mail protection detail (catalog 2026.11.3)' {
         $weak = & $script:Phish @{ PhishThresholdLevel = 1; TargetedUserProtectionAction = 'NoAction'; ExcludedDomains = @('partner.example') }
         $r = (& $script:Judge 'email' (& $script:PhishFiles $weak))['EM-036']
         $r.status | Should -Be 'fail'
-        $r.affected[0].detail | Should -Be 'phishing threshold 1 (at least 3); impersonated people: NoAction; 1 trusted domain(s) skip impersonation protection'
+        $r.affected[0].detail | Should -Be 'phishing threshold 1 (at least 3); impersonated people: NoAction; 1 trusted domain skips impersonation protection'
         (& $script:Judge 'email' (& $script:PhishFiles $weak $true))['EM-036'].status | Should -Be 'pass' -Because 'the preset covers everyone'
         $files = & $script:PhishFiles $weak; $files.Remove('exo-04-preset-rules-mdo')
         $half = & $script:Judge 'email' $files
@@ -861,13 +870,13 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
         }
     }
 
-    It 'has no answer, with the reason, for a tenant that has none of the resource' {
+    It 'does not apply, with the reason, to a tenant that has none of the resource' {
         $none = & $script:Azure @{ 'az-18-firewall-policies' = @(); 'az-19-waf-policies' = @() }
         $none['AZ-031'].reason | Should -Be 'No Azure Firewall policy (Standard or Premium) in the subscriptions.'
         $none['AZ-032'].reason | Should -Match 'No Azure Firewall Premium policy'
         foreach ($id in 'AZ-033', 'AZ-034') { $none[$id].reason | Should -Be 'No Application Gateway WAF policy in use in the subscriptions. A policy on an Application Gateway for Containers is not judged.' -Because $id }
         foreach ($id in 'AZ-035', 'AZ-036') { $none[$id].reason | Should -Be 'No Front Door WAF policy in use in the subscriptions.' -Because $id }
-        foreach ($id in 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: nothing to protect is not a pass" }
+        foreach ($id in 'AZ-031', 'AZ-032', 'AZ-033', 'AZ-034', 'AZ-035', 'AZ-036') { $none[$id].status | Should -Be 'notApplicable' -Because "${id}: nothing to protect is not a pass, and a list read whole with none in it is no missing data" }
     }
 
     It 'says the files were not collected when an older Azure collection has none of them' {
@@ -882,7 +891,7 @@ Describe 'Azure firewall and WAF policies (catalog 2026.11.3)' {
             'az-19-waf-policies'      = @(@{ Kind = 'FrontDoor'; Name = 'fd-standard'; SubscriptionId = 'sub-1'; Sku = 'Standard_AzureFrontDoor'; Attached = 1; State = 'Enabled'; Mode = 'Prevention'; RequestBodyCheck = $true; DefaultRuleSet = $true; BotRuleSet = $false; HttpDdosRuleSet = $true; RateLimitRules = 1; ChallengeRules = 1; CaptchaRules = 1 })
         }
         $r['AZ-031'].status | Should -Be 'pass' -Because 'intrusion detection is a Premium feature and is not held against a Standard policy'
-        $r['AZ-032'].status | Should -Be 'notEvaluated'
+        $r['AZ-032'].status | Should -Be 'notApplicable' -Because 'TLS inspection is a Premium feature and there is no Premium policy'
         $r['AZ-035'].status | Should -Be 'fail' -Because 'Standard cannot run the default rules, whatever the policy lists'
         $r['AZ-036'].status | Should -Be 'fail' -Because 'the bot rule set and the challenges come with Front Door Premium only'
     }
@@ -911,11 +920,11 @@ Describe 'Microsoft Sentinel configuration (catalog 2026.11.3)' {
         foreach ($id in $script:SentinelIds) { $r[$id].status | Should -Be 'pass' -Because "$id $($r[$id].reason)" }
     }
 
-    It 'has no answer where there is no Sentinel workspace, and says the file is missing for an older collection' {
+    It 'has no answer where no Sentinel workspace is listed and whether Sentinel is on was not read, and says the file is missing for an older collection' {
         $none = & $script:Azure @{ 'az-22-sentinel-settings' = @() }
         foreach ($id in $script:SentinelIds) {
-            $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: no workspace is not a pass"
-            $none[$id].reason | Should -Match '^No Microsoft Sentinel workspace in the subscriptions'
+            $none[$id].status | Should -Be 'notEvaluated' -Because "${id}: no workspace listed is not a pass, and without az-15-sentinel it is not known that there is none"
+            $none[$id].reason | Should -Match '^No Microsoft Sentinel workspace is listed in the subscriptions, but whether Sentinel is on'
         }
         $old = & $script:Azure @{}
         foreach ($id in $script:SentinelIds) { $old[$id].reason | Should -Match 'az-22-sentinel-settings\.json was not collected' -Because $id }
@@ -1117,7 +1126,7 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
                     @{ PolicyId = 'p1'; PolicyName = 'Antivirus'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Platforms = 'windows10'; SettingDefinitionId = $full; Value = $(if ($value -match '^_') { "$full$value" } else { $value }) }
                 })
             ConvertTo-Json -InputObject @($rows) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
-            ConvertTo-Json -InputObject @(@{ Id = 'p1'; Name = 'Antivirus'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 13; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 }) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
+            ConvertTo-Json -InputObject @(@{ Id = 'p1'; Name = 'Antivirus'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 13; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1; Targets = @('group') }) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
             $run = Invoke-PostureChecks -Evidence $dir -Domain endpoint -ProfilePath (Join-Path $dir 'profile.json') -PassThru
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
@@ -1195,7 +1204,7 @@ Describe 'The rest of the Defender Antivirus policy (catalog 2026.11.3)' {
         New-Item -ItemType Directory -Path $dir | Out-Null
         $id = 'device_vendor_msft_defender_configuration_disablelocaladminmerge'
         $row = { param([string] $Policy, [string] $Value) @{ PolicyId = $Policy; PolicyName = $Policy; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; Platforms = 'windows10'; SettingDefinitionId = $id; Value = "$id$Value" } }
-        $policy = { param([string] $Policy) @{ Id = $Policy; Name = $Policy; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 1; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1 } }
+        $policy = { param([string] $Policy) @{ Id = $Policy; Name = $Policy; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAntivirus'; TemplateDisplayName = 'Microsoft Defender Antivirus'; SettingCount = 1; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = 1; Targets = @('group') } }
         ConvertTo-Json -InputObject @((& $row 'p1' '_1'), (& $row 'p2' '_0')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-policy-settings.json')
         ConvertTo-Json -InputObject @((& $policy 'p1'), (& $policy 'p2')) -Depth 5 | Set-Content (Join-Path $dir '09-intune-config-profiles-settings-catalog.json')
         '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
@@ -1231,7 +1240,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
     It 'ID-043 and ID-044 list app registrations with a secret, and with a certificate valid too long' {
         $by = & $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180), (& $script:App 'Old sync' 2 0 0), (& $script:App 'Portal' 0 1 730)) }
         $by['ID-043'].status | Should -Be 'fail'
-        @($by['ID-043'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Old sync: 2 client secret(s)')
+        @($by['ID-043'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Old sync: 2 client secrets')
         $by['ID-044'].status | Should -Be 'fail'
         @($by['ID-044'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: a certificate valid for 730 days (limit 180)')
         $good = & $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180)) }
@@ -1246,10 +1255,10 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $unsent = @{ DisplayName = 'Unsent'; AppId = 'a2'; Secrets = 0; SignInAudience = 'AzureADMyOrg' }
         $some = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180), $unsent) })['ID-044']
         $some.status | Should -Be 'notEvaluated'
-        $some.reason | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
+        $some.reason | Should -Match '1 app registration does not say how long its certificates are valid'
         $found = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Portal' 0 1 730), $unsent) })['ID-044']
         $found.status | Should -Be 'fail'
-        ($found | ConvertTo-Json -Depth 8) | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
+        ($found | ConvertTo-Json -Depth 8) | Should -Match '1 app registration does not say how long its certificates are valid'
     }
 
     It 'ID-045 and ID-046 tell a credential on your own or a vendor''s service principal from one on a Microsoft application' {
@@ -1257,12 +1266,19 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $by['ID-045'].status | Should -Be 'fail'
         @($by['ID-045'].affected).name | Should -Be @('Vendor CRM')
         $by['ID-046'].status | Should -Be 'fail'
-        @($by['ID-046'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Office 365 Exchange Online: 0 secret(s), 1 certificate(s) on the service principal')
+        @($by['ID-046'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Office 365 Exchange Online: 0 secrets, 1 certificate on the service principal')
         $good = & $script:Judge 'identity' @{ '10-service-principals' = @((& $script:Sp 'Intranet' 'own'), (& $script:Sp 'Office 365 Exchange Online' 'microsoft')) }
         foreach ($id in 'ID-045', 'ID-046') { $good[$id].status | Should -Be 'pass' -Because $id }
         $row = & $script:Sp 'Intranet' 'own'; $row.Remove('Secrets'); $row.Remove('Certs')
         $old = & $script:Judge 'identity' @{ '10-service-principals' = @($row) }
         foreach ($id in 'ID-045', 'ID-046') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect Entra again' -Because $id }
+        # A row that does not say how many secrets it has leaves the check with no answer, and is never written as
+        # having 0 of them. These lines, added 2026-12-09, pin behaviour that already held: the provider
+        # did this before they were written, and no change to it went with them.
+        $half = & $script:Sp 'Vendor ERP' 'vendor' 0 1; $half.Remove('Secrets')
+        $mixed = (& $script:Judge 'identity' @{ '10-service-principals' = @((& $script:Sp 'Vendor CRM' 'vendor' 1 0), $half) })['ID-045']
+        $mixed.status | Should -Be 'notEvaluated'
+        ($mixed | ConvertTo-Json -Depth 8) | Should -Not -Match 'Vendor ERP: 0 secrets|0 secrets, 1 certificate'
     }
 
     It 'ID-045 and ID-046 leave out the token signing certificate of a SAML application' {
@@ -1316,7 +1332,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 0))).status | Should -Be 'pass'
         $r = & $run @((& $sso 'Wiki'), (& $sso 'Vault' 'password'), (& $sso 'Portal' 'oidc' $false 'microsoft'), (& $sso 'CRM')) @((& $job 'Wiki' 1 0), (& $job 'Vault' 0 0), (& $job 'Portal' 2 1), (& $job 'CRM' $null $null))
         $r.status | Should -Be 'fail'
-        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: asks for no assignment; 1 provisioning job(s) without a scope', 'Vault: asks for no assignment and has no provisioning job')
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: asks for no assignment; 1 provisioning job without a scope', 'Vault: asks for no assignment and has no provisioning job')
         # Never a fail, and never a pass, on what was not read.
         (& $run @((& $sso 'Wiki')) $null).status | Should -Be 'notEvaluated'
         (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 $null))).status | Should -Be 'notEvaluated'
@@ -1459,7 +1475,7 @@ Describe 'Endpoint security policies and Apple update policies (Zero Trust 24540
     BeforeAll {
         $script:Pol = {
             param([string] $Id, [string] $Platforms, [string] $Technologies, [string] $Family = 'none', [int] $Assignments = 1)
-            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = $Technologies; TemplateFamily = $Family; TemplateDisplayName = $(if ($Family -eq 'none') { $null } else { $Family }); SettingCount = 3; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = $Technologies; TemplateFamily = $Family; TemplateDisplayName = $(if ($Family -eq 'none') { $null } else { $Family }); SettingCount = 3; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments; Targets = @('group') }
         }
         $script:Set = { param($Policy, [string] $Id, [string] $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value } }
         $script:Tpl = { param([string] $Type, [int] $Assignments = 1) @{ Id = "tpl-$Type"; DisplayName = $Type; Type = $Type; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments } }
@@ -1668,7 +1684,8 @@ Describe 'EP-014: feature update profiles in support (Maester MT.1102)' {
             param([object[]] $Profiles)
             $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $dir | Out-Null
-            $files = @{ '09-intune-config-profiles-settings-catalog' = @(); '09-intune-policy-settings' = @(); '09-intune-config-profile-settings' = $script:Ring }
+            # The ring counts as assigned only where the template list says so (IntuneAssignmentReach.Tests.ps1).
+            $files = @{ '09-intune-config-profiles-settings-catalog' = @(); '09-intune-policy-settings' = @(); '09-intune-config-profile-settings' = $script:Ring; '09-intune-config-profiles-templates' = @(@{ Id = 'ring-1'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 }) }
             if ($null -ne $Profiles) { $files['09-intune-feature-update-profiles'] = $Profiles }
             foreach ($name in $files.Keys) { ConvertTo-Json -InputObject @($files[$name]) -Depth 8 -AsArray | Set-Content (Join-Path $dir "$name.json") }
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')
@@ -1714,7 +1731,7 @@ Describe 'EP-036: App Control for Business enforced on Windows (Zero Trust 41052
         $script:AcOption = "$($script:AcPrefix)_policies_{policyguid}_policiesoptions"
         $script:AcPolicy = {
             param([string] $Id, [int] $Assignments = 1, [string] $Platforms = 'windows10')
-            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business'; SettingCount = 2; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments }
+            @{ Id = $Id; Name = $Id; Platforms = $Platforms; Technologies = 'mdm'; TemplateFamily = 'endpointSecurityApplicationControl'; TemplateDisplayName = 'App Control for Business'; SettingCount = 2; CreatedDateTime = '2026-01-10T09:00:00Z'; LastModifiedDateTime = '2026-10-01T09:00:00Z'; Assignments = $Assignments; Targets = @('group') }
         }
         $script:AcRow = { param($Policy, [string] $Id, $Value) @{ PolicyId = $Policy.Id; PolicyName = $Policy.Name; TemplateFamily = $Policy.TemplateFamily; TemplateDisplayName = $Policy.TemplateDisplayName; Platforms = $Policy.Platforms; SettingDefinitionId = $Id; Value = $Value; Secret = $false } }
         # The built-in controls, with trust of Windows components enforced (enabled) or audit only.

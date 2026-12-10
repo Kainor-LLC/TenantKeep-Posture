@@ -127,6 +127,13 @@ function Get-AzureFixtureQuery {
         "microsoft\.keyvault/vaults' \| project" { & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv1'; name = 'kv1'; subscriptionId = 'sub-1'; rbac = $true; purge = $true; softDelete = $true; publicNetworkAccess = 'Disabled'; defaultAction = 'Deny' }; & $o @{ id = '/subscriptions/sub-1/resourceGroups/rg1/providers/Microsoft.KeyVault/vaults/kv2'; name = 'kv2'; subscriptionId = 'sub-1'; rbac = $false; purge = $false; softDelete = $true; publicNetworkAccess = 'Enabled'; defaultAction = 'Allow' }; break }
         "microsoft\.storage/storageaccounts' \| project" { & $o @{ id = 'st1'; name = 'st1'; subscriptionId = 'sub-1'; sharedKey = $false; blobPublic = $false; httpsOnly = $true; minTls = 'TLS1_2'; publicNetworkAccess = 'Enabled' }; & $o @{ id = 'st2'; name = 'legacy2019'; subscriptionId = 'sub-2'; sharedKey = $true; blobPublic = $true; httpsOnly = $true; minTls = 'TLS1_0'; publicNetworkAccess = 'Enabled' }; break }
         "microsoft\.sql/servers'" { @(); break }
+        # User-assigned managed identities: id-deploy trusts GitHub by a repository path, id-release by its numeric ids,
+        # and id-closed, in sub-2, was deleted after the list was read (404 ResourceNotFound); with TKP_AZ_MI_REFUSE set to
+        # 'type' it answers 404 InvalidResourceType, as for a version Azure does not know, and to anything else 403.
+        "microsoft\.managedidentity/userassignedidentities'" {
+            foreach ($n in @(@('id-closed', 'sub-2', 'rg-ops'), @('id-deploy', 'sub-1', 'rg-ci'), @('id-release', 'sub-1', 'rg-ci'))) { & $o @{ id = "/subscriptions/$($n[1])/resourceGroups/$($n[2])/providers/Microsoft.ManagedIdentity/userAssignedIdentities/$($n[0])"; name = $n[0]; subscriptionId = $n[1]; resourceGroup = $n[2] } }
+            break
+        }
         default { throw "Fixture has no Resource Graph answer for: $Query" }
     }
 }
@@ -176,6 +183,15 @@ function Get-AzureFixtureRequest {
         & $refuse 404 'NotFound'
     }
     switch -Regex ($Path) {
+        # The federated credentials of the user-assigned managed identities, as Microsoft's REST reference shows them
+        # (2024-11-30): a name and properties with issuer, subject and audiences. id-deploy also trusts a cluster's workload.
+        'userAssignedIdentities/id-deploy/federatedIdentityCredentials\?api-version=2024-11-30$' {
+            @{ name = 'gh-main'; type = 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials'; properties = @{ issuer = 'https://token.actions.githubusercontent.com'; subject = 'repo:owner/repo:ref:refs/heads/main'; audiences = @('api://AzureADTokenExchange') } }
+            @{ name = 'aks-worker'; type = 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials'; properties = @{ issuer = 'https://eastus.oic.prod-aks.azure.com/tenant-guid/cluster-1/'; subject = 'system:serviceaccount:apps:worker'; audiences = @('api://AzureADTokenExchange') } }
+            break
+        }
+        'userAssignedIdentities/id-release/federatedIdentityCredentials\?api-version=2024-11-30$' { @{ name = 'gh-release'; properties = @{ issuer = 'https://token.actions.githubusercontent.com'; subject = 'repo:owner@1234/repo@5678:environment:production'; audiences = @('api://AzureADTokenExchange') } }; break }
+        'userAssignedIdentities/id-closed/federatedIdentityCredentials\?' { if ($env:TKP_AZ_MI_REFUSE -eq 'type') { & $refuse 404 'InvalidResourceType' } elseif ($env:TKP_AZ_MI_REFUSE) { & $refuse 403 'AuthorizationFailed' } else { & $refuse 404 'ResourceNotFound' } }
         # Diagnostic settings of the network resources: the firewall sends logs to a workspace, the gateway has no
         # setting, Front Door has one with every category off, one protected address sends to storage and the other refuses.
         # Microsoft Sentinel configuration, for the workspace law-sec: two rules on (one of them Fusion), one automation

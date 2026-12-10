@@ -316,7 +316,7 @@ Describe 'Applications that hold a directory role and have an owner without it (
         $f = & $script:Facts $owned
         $f.facts.appsOwnedBelowTheirRole | Should -Be 1 -Because 'the owner that was read can use the role, whoever else owns the registration'
         @($f.affected.appsOwnedBelowTheirRole)[0].name | Should -Be 'Sync'
-        @($f.affected.appsOwnedBelowTheirRole)[0].detail | Should -Match '1 owner\(s\) without its role, and it has an app registration whose owners were not read'
+        @($f.affected.appsOwnedBelowTheirRole)[0].detail | Should -Match '1 owner without its role, and it has an app registration whose owners were not read'
         (& $script:Judge $owned)['ID-071'].status | Should -Be 'fail'
         $none = & $script:Tenant 'role-reg-unread' -Apps @((& $script:App 'Sync' 'a1' 'absent')) -Sps @((& $script:Sp 'sp1' 'a1' 'Sync')) -Active @((& $script:SpRole 'sp1' 'Sync'))
         $r = (& $script:Judge $none)['ID-071']

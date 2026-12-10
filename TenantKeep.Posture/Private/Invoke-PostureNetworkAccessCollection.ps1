@@ -50,7 +50,7 @@ function Invoke-PostureNetworkAccessCollection {
     $given = { param($o, [string] $p, [scriptblock] $Then) Get-PostureReturnedValue -Object $o -Path $p -Then $Then }
     # The type of a linked policy is in a property whose name has a dot in it, which a path cannot name.
     $typeOf = { param($o) [string]$(if ($o -is [System.Collections.IDictionary]) { $o['@odata.type'] } elseif ($o) { $o.'@odata.type' }) }
-    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '' }) }
+    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { '' }) }
     # One further setting by itself: a read that fails leaves the field empty and the others read.
     $try = { param([string] $What, [scriptblock] $Read) try { & $Read } catch { Write-Verbose "Global Secure Access $What not read: $($_.Exception.Message)"; $null } }
     # What is assigned to a service principal: whether anything is, and which groups, read a page at a time. The people
@@ -122,7 +122,7 @@ function Invoke-PostureNetworkAccessCollection {
     # A lookup that was refused, as for the Private Access applications below: the profiles are whole without it, and
     # the checks that ask only whether a profile is on keep their answer.
     Invoke-PostureStep -Label 'Global Secure Access forwarding profile assignments' -Folder $Folder -DependsOn @{ 'Global Secure Access forwarding profiles' = 'the traffic forwarding profiles were not read' } -Script {
-        if ($lookups.profilesRefused.Count -gt 0) { throw "Who $($lookups.profilesRefused.Count) of $($lookups.profiles) traffic forwarding profile(s) reach could not be read: $($lookups.profilesRefused[0])" }
+        if ($lookups.profilesRefused.Count -gt 0) { throw "Who $($lookups.profilesRefused.Count) of $(Format-PostureCount $lookups.profiles 'traffic forwarding profile' 'traffic forwarding profiles') $(if ($lookups.profilesRefused.Count -eq 1) { 'reaches' } else { 'reach' }) could not be read: $($lookups.profilesRefused[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access filtering' -Folder $Folder -Script {
         $prof = & $get 'networkAccess/filteringProfiles?$expand=policies'
@@ -249,12 +249,12 @@ function Invoke-PostureNetworkAccessCollection {
     # A lookup that was refused is said in errors.txt by a step of its own: the list above is whole without it, and the
     # checks that do not ask who is assigned keep their answer.
     Invoke-PostureStep -Label 'Global Secure Access application assignments' -Folder $Folder -DependsOn @{ 'Global Secure Access private applications' = 'the Private Access applications were not read' } -Script {
-        if ($privateApps.refused.Count -gt 0) { throw "Who is assigned to $($privateApps.refused.Count) of $($privateApps.looked) Private Access application(s) could not be read: $($privateApps.refused[0])" }
+        if ($privateApps.refused.Count -gt 0) { throw "Who is assigned to $($privateApps.refused.Count) of $(Format-PostureCount $privateApps.looked 'Private Access application' 'Private Access applications') could not be read: $($privateApps.refused[0])" }
     } | Out-Null
     # And what an assigned group holds (NET-026, NET-027), by count and with Graph's first message. It stands on neither of the two
     # lists by itself: a group assigned to a profile is said here when the applications were not read.
     Invoke-PostureStep -Label 'Global Secure Access assigned groups' -Folder $Folder -Script {
-        if ($lookups.groupsRefused.get_Count() -gt 0) { throw "Whether $($lookups.groupsRefused.get_Count()) of $($lookups.groups.Count) assigned group(s) hold another group could not be read: $(@($lookups.groupsRefused.get_Values())[0])" }
+        if ($lookups.groupsRefused.get_Count() -gt 0) { throw "Whether $($lookups.groupsRefused.get_Count()) of $(Format-PostureCount $lookups.groups.Count 'assigned group' 'assigned groups') $(if ($lookups.groupsRefused.get_Count() -eq 1) { 'holds' } else { 'hold' }) another group could not be read: $(@($lookups.groupsRefused.get_Values())[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access application segments' -Folder $Folder -DependsOn @{ 'Global Secure Access private applications' = 'the Private Access applications were not read' } -Script {
         # What each of them publishes (NET-028 to NET-030), counted (Measure-PosturePrivateSegment); an address or a host
@@ -300,7 +300,7 @@ function Invoke-PostureNetworkAccessCollection {
                 }
             }) 'gsa-10-private-app-segments' $true
         & $saveOne $cut.Coverage 'gsa-10-private-app-segments-summary'
-        if ($refused.Count -gt 0) { throw "What $($refused.Count) of $($looked.Count) Private Access application(s) publish could not be read: $($refused[0])" }
+        if ($refused.Count -gt 0) { throw "What $($refused.Count) of $(Format-PostureCount $looked.Count 'Private Access application' 'Private Access applications') $(if ($refused.Count -eq 1) { 'publishes' } else { 'publish' }) could not be read: $($refused[0])" }
     } | Out-Null
     Invoke-PostureStep -Label 'Global Secure Access remote networks and signaling' -Folder $Folder -Script {
         $rn = @(& $get 'networkAccess/connectivity/remoteNetworks')
@@ -328,7 +328,7 @@ function Invoke-PostureNetworkAccessCollection {
         # Deployments of the last 30 days: how many, and how many failed.
         $deployments = & $tryKept 'DeploymentsRecent' 'deployments' { , @(& $get 'networkAccess/deployments' | Where-Object { $when = $(if (& $v $_ 'deploymentEndDateTime') { & $v $_ 'deploymentEndDateTime' } else { & $v $_ 'lastModifiedDateTime' }); $when -and (ConvertTo-PostureUtcDateTime $when) -ge $since }) }
         # Devices the service has seen in the last week (verify the function and its field on a live run).
-        $stamp = { param([datetime] $d) $d.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        $stamp = { param([datetime] $d) $d.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
         $devices = & $try 'device usage' { & $v (& $one "networkAccess/reports/getDeviceUsageSummary(startDateTime=$(& $stamp $AsOf.AddDays(-7)),endDateTime=$(& $stamp $AsOf),activityPivotDateTime=$(& $stamp $AsOf.AddDays(-1)))") 'totalDeviceCount' }
         & $saveOne ([ordered]@{
                 RemoteNetworks            = $rn.Count

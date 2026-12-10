@@ -19,8 +19,8 @@ function ConvertTo-PostureTildePath {
         Only the folder itself is replaced, where a path starts with it and goes on from it or ends. A path goes on
         from it after a slash or a backslash; it ends at the end of the text or a line, at a tag, and at a quote, a
         backtick or an encoded character that no letter or digit follows. So a folder whose name starts with the same
-        letters is left as it is (/Users/connor2, /Users/connor.old, C:\Users\Connor Smith, /Users/connor's), and so is
-        a path with the home folder further in (/Volumes/Backup/Users/connor). A home folder that is a root (/ or C:\)
+        letters is left as it is (/Users/alex2, /Users/alex.old, C:\Users\Alex Smith, /Users/alex's), and so is
+        a path with the home folder further in (/Volumes/Backup/Users/alex). A home folder that is a root (/ or C:\)
         changes nothing.
     .PARAMETER Text
         The text to change. Empty text comes back empty.
@@ -31,7 +31,7 @@ function ConvertTo-PostureTildePath {
         can start struck-through text.
     .PARAMETER Anywhere
         Every occurrence of the home folder, in the same spellings, wherever it is: inside a longer path, after
-        file://, before a colon, and at the start of a folder beside it (/Users/connor2 becomes ~2). For text made to
+        file://, before a colon, and at the start of a folder beside it (/Users/alex2 becomes ~2). For text made to
         leave the machine (ConvertTo-PostureSupportText: the diagnostics zip and the report's blocks for support),
         where taking out too much is better than too little. Not for the paths the report itself shows.
     #>
@@ -68,7 +68,7 @@ function ConvertTo-PostureTildePath {
             # Before it, nothing that would make it part of a longer name or path, unless that is the end of a JSON
             # escape (\u0027 a quote, \n a line break). After it, what is described above: a separator (a backslash
             # that does not start \uXXXX), or what ends a path, with a quote, a backtick, \uXXXX or an HTML entity
-            # ending it only where no letter or digit follows, since /Users/connor's is a folder of its own.
+            # ending it only where no letter or digit follows, since /Users/alex's is a folder of its own.
             $before = '(?:(?<=\\u[0-9A-Fa-f]{4}|\\[nrtbf])|(?<![\w.~/\\-]))'
             $after = '(?=/|\\(?!u[0-9A-Fa-f]{4})|(?:["''`]|\\u[0-9A-Fa-f]{4}|&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);)(?!\w)|[<\r\n]|$)'
             $pattern = $before + $pattern + $after

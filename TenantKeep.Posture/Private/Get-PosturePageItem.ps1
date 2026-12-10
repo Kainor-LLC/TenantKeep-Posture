@@ -91,7 +91,7 @@ function Assert-PosturePageGuard {
     $Guard.pages++
     if (-not $Next) { return }
     if (-not $Guard.followed.Add($Next)) {
-        throw "$Service gave a next page this read had already followed, after $($Guard.pages) page(s) of $Address. The list would never end, so the read stopped."
+        throw "$Service gave a next page this read had already followed, after $(Format-PostureCount $Guard.pages 'page' 'pages') of $Address. The list would never end, so the read stopped."
     }
     if ($Rows -gt 0) { $Guard.empty = 0; return }
     $Guard.empty++

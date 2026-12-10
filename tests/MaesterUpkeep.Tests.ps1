@@ -325,7 +325,7 @@ Describe 'What the collectors write' {
     It 'counts an approver it could not read as not read, keeps the file, fails its step, and GV-016 and GV-015 have no answer' {
         $rows = @(& $script:ReadHard 'gov-02-package-approvers')
         @($rows | ForEach-Object { "$($_.PolicyName)=$($_.NotRead)/$($_.PeopleGone)/$($_.PeopleOff)/$($_.GroupsGone)/$($_.GroupsEmpty)" }) | Should -Be @('person-refused=1/0/0/0/0', 'person-unsaid=1/0/0/0/0', 'group-refused=1/0/0/0/0', 'group-unsaid=1/0/0/0/0', 'sound=0/0/0/0/0')
-        @($script:Hard.Errors | Where-Object { $_ -like 'Access package approvers ::*4 approver(s) named by the access package policies could not be read*' }).Count | Should -Be 1
+        @($script:Hard.Errors | Where-Object { $_ -like 'Access package approvers ::*4 approvers named by the access package policies could not be read*' }).Count | Should -Be 1
         $pf = Join-Path $script:Root 'hard-profile.json'
         '{ "version": 1, "identityModel": "cloud-only", "licenses": ["P2"] }' | Set-Content -LiteralPath $pf
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $script:Hard.Folder -Domain governance -ProfilePath $pf -OutputPath (Join-Path $script:Root 'hard-out') -PassThru).results) { $by[$x.id] = $x }
@@ -345,7 +345,7 @@ Describe 'What the collectors write' {
         $doc.Packages[0].Read | Should -BeFalse
         @($doc.Packages[0].Resources).Count | Should -Be 0
         $doc.Catalogs[0].Read | Should -BeTrue
-        @($script:Hard.Errors | Where-Object { $_ -like 'Access package resources ::*What 1 access package(s) or catalog(s) hold*' }).Count | Should -Be 1
+        @($script:Hard.Errors | Where-Object { $_ -like 'Access package resources ::*What 1 access package or catalog holds*' }).Count | Should -Be 1
     }
 
     It 'says what each package hands out and each catalog holds, and whether each group is still there' {
@@ -367,7 +367,7 @@ Describe 'What the collectors write' {
         $doc.SharePointSitesListed | Should -BeFalse
         $doc.Packages[0].Read | Should -BeFalse
         $doc.Catalogs[0].Read | Should -BeFalse
-        @($r.Errors | Where-Object { $_ -like 'Access package resources ::*What 2 access package(s) or catalog(s) hold*' }).Count | Should -Be 1
+        @($r.Errors | Where-Object { $_ -like 'Access package resources ::*What 2 access packages or catalogs hold*' }).Count | Should -Be 1
         @($r.Errors | Where-Object { $_ -like 'Access packages ::*' }).Count | Should -Be 0
     }
 

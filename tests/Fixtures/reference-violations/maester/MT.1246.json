@@ -1,0 +1,16 @@
+{
+  "item": "MT.1246",
+  "breaks": "The only Android app protection policy stops encrypting on an encrypted device.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "DisableAppEncryptionIfDeviceEncryptionIsEnabled"
+      ],
+      "set": true
+    }
+  ]
+}

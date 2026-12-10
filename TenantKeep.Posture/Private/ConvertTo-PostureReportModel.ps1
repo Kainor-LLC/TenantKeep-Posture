@@ -362,7 +362,7 @@ function ConvertTo-PostureReportModel {
             $adminRows[$key] = [ordered]@{
                 name = (& $v $a 'PrincipalName'); upn = $upn; type = $type; roles = @(); permanent = @(); eligible = @()
                 strongestMethod = $(if ($rg) { & $strongest ([string](& $v $rg 'MethodsRegistered')) } elseif ($type -eq 'user') { 'Unknown' } else { 'n/a' })
-                lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd') } else { $null })
+                lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null })
                 synced = [bool]((& $v $a 'PrincipalSynced') -eq $true)
                 licenses = $(if ($u -and $null -ne (& $v $u 'LicenseCount')) { [int](& $v $u 'LicenseCount') } else { $null })
             }
@@ -383,7 +383,7 @@ function ConvertTo-PostureReportModel {
                 $adminRows[$key] = [ordered]@{
                     name = $person.name; upn = [string]$person.upn; type = 'user'; roles = @(); permanent = @(); eligible = @()
                     strongestMethod = $(if ($rg) { & $strongest ([string]$rg.MethodsRegistered) } else { 'Unknown' })
-                    lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd') } else { $null })
+                    lastSignIn = $(if ($u -and (& $v $u 'LastInteractiveSignIn')) { (ConvertTo-PostureUtcDateTime (& $v $u 'LastInteractiveSignIn')).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null })
                     synced = [bool]($person.synced -eq $true)
                     licenses = $(if ($u -and $null -ne (& $v $u 'LicenseCount')) { [int](& $v $u 'LicenseCount') } else { $null })
                 }
@@ -569,11 +569,17 @@ function ConvertTo-PostureReportModel {
     $approveLink = [string]$(if ($tenantId -and -not $ownMainClientId -and @($failures | Where-Object { & $approveAt $_ }).Count -gt 0) { try { Get-PostureConsentLink -TenantId ([string]$tenantId) } catch { '' } })
     # The block made to be sent holds none of the names the run knows (the first time a run has a failure to show).
     $supportIndex = $(if ($failures.Count) { try { Get-PostureSupportNameIndex -Evidence $runLayout.evidence -Text @($failures | ForEach-Object { "$($_['message']) $($_['request']) $($_['step'])" }) } catch { Write-Verbose "The run's names were not read for the support blocks: $($_.Exception.Message)"; $null } })
+    # The client folder the run plan names, written <the client folder> in the blocks, with the folders above it.
+    $supportClient = $(if ($plan) { [string](Get-PostureValue $plan 'client') } else { '' })
     $fullTierForHealth = ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*')
     $runHealth = [ordered]@{
         failures = @($failures | Sort-Object { $causeOrder[[string]$_['cause']] }, { [string]$_['collector'] }, { [string]$_['step'] } | ForEach-Object {
                 [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence -OwnClientId $ownMainClientId -TenantId ([string]$tenantId)); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
-                    support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex)
+                    # Made to be pasted to support from the private report as from the copy made to share, so the same
+                    # in both: the run's folder written <run folder> and those above it by what they are, as the
+                    # diagnostics zip writes them. Support has no use for the path, and a folder above it can name the
+                    # account.
+                    support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex -RunFolder $runLayout.root -ClientFolder $supportClient)
                 }
             })
         byCause  = [ordered]@{}
@@ -590,7 +596,7 @@ function ConvertTo-PostureReportModel {
         calls    = $(try { Get-PostureCallSummary -Folder $Evidence } catch { $null })
         # Evidence brought in from another machine (Import-PostureEvidence): what, from where, and how it was checked.
         imports  = @($(try { $il = Join-Path $runLayout.logs 'imports.json'; if (Test-Path -LiteralPath $il) { @(Get-Content -Raw -LiteralPath $il | ConvertFrom-Json -AsHashtable -Depth 6) } } catch { @() }) | Where-Object { $_ } | ForEach-Object {
-                [ordered]@{ kind = [string]$_['kind']; label = [string]$_['label']; collector = [string]$_['collector']; collectedUtc = [string]$_['collectedUtc']; importedUtc = [string]$_['importedUtc']; account = [string]$_['account']; checked = [string]$_['checked']; files = @($_['files']).Count; tenantCheck = [string]$(if ($_.Contains('tenantCheck')) { $_['tenantCheck'] }) }
+                [ordered]@{ kind = [string]$_['kind']; label = [string]$_['label']; collector = [string]$_['collector']; collectedUtc = [string](Format-PostureUtcTime $_['collectedUtc']); importedUtc = [string](Format-PostureUtcTime $_['importedUtc']); account = [string]$_['account']; checked = [string]$_['checked']; files = @($_['files']).Count; tenantCheck = [string]$(if ($_.Contains('tenantCheck')) { $_['tenantCheck'] }) }
             })
     }
     # What Microsoft had open for the tenant when the run was made (12-service-health): incidents first. It is not a
@@ -606,7 +612,7 @@ function ConvertTo-PostureReportModel {
         $runWhen = $(if ($collection -and (& $v $collection 'timestampUtc')) { ConvertTo-PostureUtcDateTime (& $v $collection 'timestampUtc') } else { $null })
         if ($adWhen) {
             $days = $(if ($runWhen) { [int][Math]::Floor(($runWhen - $adWhen).TotalDays) } else { $null })
-            $note = "Active Directory was read on $($adWhen.ToString('yyyy-MM-dd'))$(if ($null -ne $days -and $days -ge 1) { ", $days day$(if ($days -ne 1) { 's' }) before the rest of this run" })."
+            $note = "Active Directory was read on $($adWhen.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))$(if ($null -ne $days -and $days -ge 1) { ", $days day$(if ($days -ne 1) { 's' }) before the rest of this run" })."
             foreach ($d in @($domains)) { if ($d.key -eq 'hybrid') { $d.evidenceNote = $note } }
         }
     }
@@ -662,6 +668,14 @@ function ConvertTo-PostureReportModel {
     # Steps that were not attempted because a step they read from failed (Invoke-PostureStep -DependsOn), each with
     # what was missing. The failure of that step is in the list above; these are read when it is.
     $runHealth.notAttemptedAfterFailure = @($journal.steps.get_Values() | Where-Object { $_.state -eq 'skipped' -and [string]$_.cause -eq 'dependency' } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object { [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; reason = [string]$_.message } })
+    # Steps a later attempt could not reach with its sign-in (the Teams app reads without -TeamsAppSignIn), whose read
+    # made earlier in the run is kept: when each was read and when it was tried again (ISO 8601 in UTC; the renderers
+    # write them as the rest of Run Health does), and the step's own message, which says how a run reads it. Not
+    # failures: the evidence the run holds is whole.
+    $atIso = { param($t) $d = $(try { ConvertTo-PostureUtcDateTime $t } catch { $null }); Format-PostureUtcTime $d }
+    $runHealth.keptEarlier = @($journal.steps.get_Values() | Where-Object { $_.Contains('unreached') -and $_.unreached } | Sort-Object { [string]$_.collector }, { [string]$_.step } | ForEach-Object {
+            [ordered]@{ collector = [string]$_.collector; step = [string]$_.step; readUtc = (& $atIso $_.unreached.readUtc); triedUtc = (& $atIso $_.unreached.timeUtc); message = (Resolve-PostureResumeCommand -Text ([string]$_.unreached.message) -Folder $Evidence -Stored) }
+        })
     $expected = @(@($(if ($plan) { Get-PostureValue $plan 'planned' })) + @($journal.collectors.get_Keys()) | Where-Object { $_ } | Select-Object -Unique)
     # A collector the journal last says failed ran to its end with part of it unread: no process stopped, and its
     # failed reads are in the failures above, each with whether collecting again can fix it. Only the Conditional
@@ -718,7 +732,10 @@ function ConvertTo-PostureReportModel {
     # The limits the checks judged by, the profile's and the baseline's included, so a chart's colour and the check agree.
     $chartLimits = @{}
     foreach ($x in @($results | Where-Object { $_.id -in 'HY-014', 'HY-028', 'ID-027', 'ID-061' -and $_.Contains('thresholds') -and $_['thresholds'] })) { foreach ($k in @($x['thresholds'].get_Keys())) { $chartLimits[$k] = $x['thresholds'][$k] } }
-    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -Threshold $chartLimits -OrgProfile $OrgProfile -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
+    # Each check's answer, for the charts whose cells are each one check's answer.
+    $checkStatus = @{}
+    foreach ($x in @($results | Where-Object { $_ })) { $checkStatus[[string]$x.id] = [string]$x.status }
+    $charts = $(if (-not $fullTier) { [ordered]@{} } else { Get-PostureChartData -CheckStatus $checkStatus -Threshold $chartLimits -OrgProfile $OrgProfile -Evidence $Evidence -Admin @($adminsTable) -DomainFacts $(if ($Run.Contains('domains')) { $f = [ordered]@{}; foreach ($k in $Run.domains.Keys) { $f[$k] = $Run.domains[$k].facts }; $f } else { @{} }) })
     if ($fullTier) { $standing = @(Get-PostureReferenceStanding -Catalog $Catalog -Result @($results)); if ($standing.Count) { $charts['references'] = $standing } }
     Set-PostureChartCovered -Chart $charts -Result @($results)
     if ($charts.Contains('secureScoreActions') -and $charts['secureScoreActions'].Contains('all')) {
@@ -744,7 +761,7 @@ function ConvertTo-PostureReportModel {
         collectors   = @($(if ($collection) { & $v $collection 'collectors' } else { @() }))
         licence      = $Run.entitlement
         attestations = $(if ($OrgProfile.attestations) { $OrgProfile.attestations } else { [ordered]@{} })
-        exceptions   = @($Exception | ForEach-Object { [ordered]@{ check = $_.check; object = $_.object; justification = $_.justification; owner = $_.owner; approver = $_.approver; expires = $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd') } else { $null }) } })
+        exceptions   = @($Exception | ForEach-Object { [ordered]@{ check = $_.check; object = $_.object; justification = $_.justification; owner = $_.owner; approver = $_.approver; expires = $(if ($_.expires) { $_.expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { $null }) } })
         build        = [ordered]@{ state = [string]$buildState.state; detail = [string]$buildState.detail; version = [string]$buildState.version }
         score        = [ordered]@{ value = $score; grade = $grade; method = "Weighted pass rate over evaluated checks: Critical 4, High 3, Medium 2, Low 1. Accepted risk counts as a pass and is marked. Not evaluated and not applicable checks are excluded. Coverage is the checks judged (pass, fail, accepted risk) out of those plus the checks not evaluated; not applicable and covered checks count in neither, and nor do checks outside the licensed tier. A check with no answer leaves the score, so read every score with its coverage: below $($scoreCoverage.threshold)% the score is labelled partial."; evaluated = $scored.Count; earned = $earned; possible = $possible; coverage = $scoreCoverage }
         headline     = $headline
@@ -792,7 +809,7 @@ function ConvertTo-PostureReportModel {
             notEvaluated = @($results | Where-Object { $_.status -in @('notEvaluated', 'notApplicable') } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; reason = $_.reason } })
             moduleVersion = $script:ModuleVersion
             build = [string]$buildState.detail
-            licence = $(if ($Run.entitlement.licensed) { "$(if ($Run.entitlement.Contains('trial') -and $Run.entitlement.trial) { 'trial, ' })$($Run.entitlement.tier) tier, licence $($Run.entitlement.licenceId), $($Run.entitlement.customer), expires $($Run.entitlement.expiresUtc)" } else { "none: $($Run.entitlement.reason)" })
+            licence = $(if ($Run.entitlement.licensed) { "$(if ($Run.entitlement.Contains('trial') -and $Run.entitlement.trial) { 'trial, ' })$($Run.entitlement.tier) tier, licence $($Run.entitlement.licenceId), $($Run.entitlement.customer), expires $(Format-PostureUtcTime $Run.entitlement.expiresUtc)" } else { "none: $($Run.entitlement.reason)" })
         }
     }
 }

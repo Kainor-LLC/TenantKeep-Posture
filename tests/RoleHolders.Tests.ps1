@@ -107,8 +107,8 @@ Describe 'Get-PostureRoleHolder' {
         @($h.unread | ForEach-Object { "$($_.name)|$($_.missing)" }) | Should -Be @('SG-Tier0-Admins|members')
         InModuleScope TenantKeep.Posture -Parameters @{ H = $h } {
             param($H)
-            Get-PostureRoleHolderGap -Holder $H | Should -Be '1 group(s) hold a role and this evidence is from before their members were read (SG-Tier0-Admins)'
-            Get-PostureRoleHolderGap -Holder $H -Role 'Global Administrator' -Standing | Should -Match '1 group\(s\) hold Global Administrator'
+            Get-PostureRoleHolderGap -Holder $H | Should -Be '1 group holds a role and this evidence is from before its members were read (SG-Tier0-Admins)'
+            Get-PostureRoleHolderGap -Holder $H -Role 'Global Administrator' -Standing | Should -Match '1 group holds Global Administrator'
             Get-PostureRoleHolderGap -Holder $H -Role 'Exchange Administrator' | Should -BeNullOrEmpty -Because 'the unopened group does not hold that role'
         }
     }
@@ -218,13 +218,13 @@ Describe 'A group that holds a role and was not opened' {
             $r = $script:T.by['AU-008']
             $r.status | Should -Be 'fail'
             @($r.affected | ForEach-Object { $_.name }) | Should -Be @('erin.eligible@contoso.example')
-            $r.reason | Should -Be 'Judged on the 4 administrators that were read; 1 group(s) hold a role and this evidence is from before their members were read (SG-Tier0-Admins).'
+            $r.reason | Should -Be 'Judged on the 4 administrators that were read; 1 group holds a role and this evidence is from before its members were read (SG-Tier0-Admins).'
         }
 
         It 'has no count of Global Administrators: two and an eligible one were seen and the group''s people are unknown (ID-001)' {
             $r = $script:T.by['ID-001']
             $r.status | Should -Be 'notEvaluated' -Because 'three would pass, and the group could hold twenty more'
-            $r.reason | Should -Match '^3 Global Administrator\(s\) among the role holders that were read, but 1 group\(s\) hold Global Administrator'
+            $r.reason | Should -Match '^3 Global Administrators among the role holders that were read, but 1 group holds Global Administrator'
             $r.reason | Should -Match "Resume-PostureRun -Path '.+' -Collector Entra"
         }
 
@@ -250,7 +250,7 @@ Describe 'A group that holds a role and was not opened' {
     It 'fails ID-001 on a floor that is already over the limit' {
         $t = & $script:Checks (& $script:Tenant 'old-many' -NoHolders -ExtraGlobalAdmins 5)
         $t.by['ID-001'].status | Should -Be 'fail'
-        $t.by['ID-001'].reason | Should -Match '^At least 8: 1 group\(s\) hold Global Administrator'
+        $t.by['ID-001'].reason | Should -Match '^At least 8: 1 group holds Global Administrator'
     }
 
     It 'takes no group as read from a summary that does not carry the list (<_>)' -ForEach 'GroupsNotRead', 'EligibleMembersNotRead' {
@@ -323,13 +323,13 @@ Describe 'A group that holds a role and was not opened' {
 
     It 'says so in the collector''s own words when it could not open the group' {
         $t = & $script:Checks (& $script:Tenant 'denied' -GroupsNotRead 'SG-Tier0-Admins')
-        $t.by['AU-008'].reason | Should -Be 'Judged on the 4 administrators that were read; the members of 1 group(s) that hold a role were not read (SG-Tier0-Admins).'
+        $t.by['AU-008'].reason | Should -Be 'Judged on the 4 administrators that were read; the members of 1 group that holds a role were not read (SG-Tier0-Admins).'
         $t.by['ID-001'].status | Should -Be 'notEvaluated'
     }
 
     It 'treats who can join a group as unknown for who is an administrator, not for who holds the role today' {
         $t = & $script:Checks (& $script:Tenant 'pim-denied' -EligibleNotRead 'SG-Tier0-Admins')
-        $t.by['AU-008'].reason | Should -Match 'who can join 1 group\(s\) that hold a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
+        $t.by['AU-008'].reason | Should -Match 'who can join 1 group that holds a role through PIM for Groups was not read \(SG-Tier0-Admins\)'
         $t.by['ID-001'].status | Should -Be 'fail' -Because 'five were seen, and who can join the group can only add'
         $t.by['ID-001'].reason | Should -Match '^At least 5: who can join 1 group'
         $t.by['ID-002'].reason | Should -Not -Match 'who can join' -Because 'it asks who holds the role today'
@@ -370,7 +370,7 @@ Describe 'A group that holds a role and was not opened' {
     It 'ID-063 has no answer on a collection from before the service principals in role groups were read, unless already over eight' {
         $t = & $script:Checks (& $script:Tenant 'ga-old-sp' -ExtraGlobalAdmins 3 -NoServicePrincipalRead)
         $t.by['ID-063'].status | Should -Be 'notEvaluated'
-        $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but the service principals among the members of 1 group\(s\) that hold Global Administrator were not read'
+        $t.by['ID-063'].reason | Should -Match '^8 Global Administrators among the role holders that were read, but the service principals among the members of 1 group that holds Global Administrator were not read'
         $t = & $script:Checks (& $script:Tenant 'ga-old-sp-many' -ExtraGlobalAdmins 4 -NoServicePrincipalRead)
         $t.by['ID-063'].status | Should -Be 'fail'
         $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals'
@@ -379,11 +379,11 @@ Describe 'A group that holds a role and was not opened' {
     It 'ID-063 has no answer when the people were read and the group''s service principals were refused, unless already over eight' {
         $t = & $script:Checks (& $script:Tenant 'ga-sp-refused' -ExtraGlobalAdmins 3 -ServicePrincipalsNotRead)
         $t.by['ID-063'].status | Should -Be 'notEvaluated'
-        $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
+        $t.by['ID-063'].reason | Should -Match '^8 Global Administrators among the role holders that were read, but the service principals among the members of 1 group that holds Global Administrator could not be read \(SG-Tier0-Admins\)'
         $t.by['ID-001'].status | Should -Be 'fail' -Because 'eight people are over the limit, whoever else is in the group'
         $t = & $script:Checks (& $script:Tenant 'ga-sp-refused-many' -ExtraGlobalAdmins 4 -ServicePrincipalsNotRead)
         $t.by['ID-063'].status | Should -Be 'fail'
-        $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals among the members of 1 group\(s\) that hold Global Administrator could not be read \(SG-Tier0-Admins\)'
+        $t.by['ID-063'].reason | Should -Match '^At least 9: the service principals among the members of 1 group that holds Global Administrator could not be read \(SG-Tier0-Admins\)'
     }
 
     It 'ID-063 has no answer when the service principal summary does not carry the list of groups not read' {
@@ -402,7 +402,7 @@ Describe 'A group that holds a role and was not opened' {
             $t = & $script:Checks $dir
             if ($case.Extra -eq 3) {
                 $t.by['ID-063'].status | Should -Be 'notEvaluated' -Because 'eight people were read and the row with no role may be a ninth'
-                $t.by['ID-063'].reason | Should -Match '^8 Global Administrator\(s\) among the role holders that were read, but a row of 04-role-holders-service-principals\.json does not say which role it holds'
+                $t.by['ID-063'].reason | Should -Match '^8 Global Administrators among the role holders that were read, but a row of 04-role-holders-service-principals\.json does not say which role it holds'
             }
             else {
                 $t.by['ID-063'].status | Should -Be 'fail'
@@ -428,7 +428,7 @@ Describe 'A group that holds a role and was not opened' {
     It 'ID-063 has no answer while a group that holds the role is unopened, unless those seen are already over eight' {
         $t = & $script:Checks (& $script:Tenant 'ga-unopened' -GroupsNotRead 'SG-Tier0-Admins' -ExtraGlobalAdmins 4)
         $t.by['ID-063'].status | Should -Be 'notEvaluated'
-        $t.by['ID-063'].reason | Should -Match '^7 Global Administrator\(s\) among the role holders that were read, but the members of 1 group'
+        $t.by['ID-063'].reason | Should -Match '^7 Global Administrators among the role holders that were read, but the members of 1 group'
         $t = & $script:Checks (& $script:Tenant 'ga-unopened-many' -GroupsNotRead 'SG-Tier0-Admins' -ExtraGlobalAdmins 6)
         $t.by['ID-063'].status | Should -Be 'fail'
         $t.by['ID-063'].reason | Should -Match '^At least 9: the members of 1 group'
@@ -580,7 +580,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         foreach ($r in $rows) { if ($r.UserId -eq 'p-j1') { $r.Remove('Membership') } }
         & $script:Write $dir '04-role-holders' $rows
         $f = & $script:Id $dir
-        $f.notEvaluated['ID-061'] | Should -Match 'do not say whether they are members of the group or can join it \(joiner@contoso\.example\)'
+        $f.notEvaluated['ID-061'] | Should -Match '1 holder of a role through a group eligible for it has rows of 04-role-holders\.json that do not say whether the holder is a member of the group or can join it \(joiner@contoso\.example\)'
     }
 
     It 'ID-061 has no answer without the file, or when a role it could not classify could lower a share at or over half' {
@@ -588,7 +588,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match '04-role-privilege\.json'
         $f = & $script:Id (& $script:Priv 'priv-unknown' -NoSecurity -Extra @(@{ Id = 'p-c1'; Upn = 'approver@contoso.example'; Name = 'Approver'; Role = 'Custom Approver'; Type = 'Assigned'; Held = 'Direct' }))
-        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role\(s\) held here privileged \(Custom Approver\)'
+        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role held here privileged \(Custom Approver\)'
         $f = & $script:Id (& $script:Priv 'priv-unknown-pass' -Extra @(@{ Id = 'p-c1'; Upn = 'approver@contoso.example'; Name = 'Approver'; Role = 'Custom Approver'; Type = 'Assigned'; Held = 'Direct' }))
         $f.notEvaluated.Contains('ID-061') | Should -BeFalse -Because 'one more holder of another role could only lower a share already under half'
         $f.notes['ID-061'] | Should -Match 'Custom Approver'
@@ -597,7 +597,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
     It 'ID-061 has no answer when a role on the catalog''s list does not say whether Entra marks it, or an unread group holds a role that does not' {
         # ID-061 counts only the roles Entra marks, so a role on the list without the flag is unknown to it too.
         $f = & $script:Id (& $script:Priv 'priv-unknown-listed' -NoSecurity -Flags @{ 'Helpdesk Administrator' = $null })
-        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role\(s\) held here privileged \(Helpdesk Administrator\)'
+        $f.notEvaluated['ID-061'] | Should -Match '04-role-privilege\.json does not say whether Entra marks 1 role held here privileged \(Helpdesk Administrator\)'
         $f.facts.globalAdminSharePercent | Should -BeNullOrEmpty
         $f = & $script:Id (& $script:Priv 'priv-unknown-listed-pass' -Extra @(@{ Id = 'p-s2'; Upn = 'sec2@contoso.example'; Name = 'Sec Two'; Role = 'Security Administrator'; Type = 'Assigned'; Held = 'Direct' }) -Flags @{ 'Helpdesk Administrator' = $null })
         $f.notEvaluated.Contains('ID-061') | Should -BeFalse -Because 'one more holder of another role could only lower a share already under half'
@@ -641,7 +641,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $f = & $judge '11111111-2222-3333-4444-555555555555'
         $f.facts.guestsWithPrivilegedRoles | Should -Be 0 -Because 'a custom role of the same name is not the built-in one'
         $f.notEvaluated.Contains('ID-062') | Should -BeFalse
-        (& $judge $null).notEvaluated['ID-062'] | Should -Match '1 role\(s\) held by a guest carry no id'
+        (& $judge $null).notEvaluated['ID-062'] | Should -Match '1 role held by a guest carries no id, so whether it is a Control Plane role is not known'
     }
 
     It 'ID-001 asks for two people who hold the role for good, whoever is eligible, and never takes none read for too few' {
@@ -660,7 +660,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         $reader = @(@{ Id = 'p-r1'; Upn = 'reader@contoso.example'; Name = 'Auditor'; Role = 'Custom Reader'; Type = 'Eligible'; Held = 'Eligible' })
         $f = & $script:Id (& $script:Priv 'priv-guest-reader-old' -NoDefinitions -UserType @{ 'reader@contoso.example' = 'Guest' } -Extra $reader)
         $f.facts.guestsWithPrivilegedRoles | Should -Be 0
-        $f.notEvaluated['ID-062'] | Should -Match '04-role-privilege\.json was not collected, so whether 1 role\(s\) held by guests are privileged is not known \(Custom Reader\)' -Because 'Entra may mark the role, and Microsoft''s test would fail the guest'
+        $f.notEvaluated['ID-062'] | Should -Match '04-role-privilege\.json was not collected, so whether 1 role held by guests is privileged is not known \(Custom Reader\)' -Because 'Entra may mark the role, and Microsoft''s test would fail the guest'
         $f = & $script:Id (& $script:Priv 'priv-type-reader-old' -NoDefinitions -UserType @{ 'reader@contoso.example' = $null } -Extra $reader)
         $f.notEvaluated['ID-062'] | Should -Match 'does not say whether the account is a guest: reader@contoso\.example'
         $f = & $script:Id (& $script:Priv 'priv-member-reader-old' -NoDefinitions -Extra $reader)
@@ -684,7 +684,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
     It 'ID-026 has no answer when a role the file does not classify has a policy and no gap is found' {
         # Every alert is on; Custom Approver's definition came back without the flag, and it has a policy.
         $f = & $script:Id (& $script:Priv 'priv-assign-unknown')
-        $f.notEvaluated['ID-026'] | Should -Match 'does not say whether 1 role\(s\) held here are privileged \(Custom Approver\)'
+        $f.notEvaluated['ID-026'] | Should -Match 'does not say whether 1 role held here is privileged \(Custom Approver\)'
     }
 
     It 'ID-059 counts a stale holder of a role only Entra marks' {
@@ -721,7 +721,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         It 'has no answer for a stale holder of a role the file does not classify' {
             $f = & $script:Stale 'priv-stale-unknown' $script:Approver
             $f.facts.privilegedHoldersStale | Should -Be 0
-            $f.notEvaluated['ID-059'] | Should -Match 'does not say whether 1 role\(s\) held here are privileged \(Custom Approver\)'
+            $f.notEvaluated['ID-059'] | Should -Match 'does not say whether 1 role held here is privileged \(Custom Approver\)'
         }
 
         It 'has no answer without the file when no holder of a role on the catalog''s list is stale' {
@@ -789,7 +789,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         It 'passes with a heads-up that names the accounts and how many, when only readers are permanent' {
             $r = (& $script:Checks (& $script:Two 'rd-pass' @($script:GlobalReader, $script:SecurityReader) $script:Readers)).by['ID-002']
             $r.status | Should -Be 'pass'
-            $r.reason | Should -Match '^Heads-up: 2 account\(s\) hold permanent read access to security settings'
+            $r.reason | Should -Match '^Heads-up: 2 accounts hold permanent read access to security settings'
             $r.reason | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\); Security Reader, 1 account \(watcher@contoso\.example\)'
             $r.reason | Should -Match 'through PIM'
             $r.reason | Should -Match 'BitLocker recovery keys'
@@ -801,7 +801,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         It 'fails on another permanent role, says so first and gives the heads-up after it' {
             $r = (& $script:Checks (& $script:Two 'rd-fail' @($script:GlobalReader) ($script:Readers + 'help@contoso.example'))).by['ID-002']
             $r.status | Should -Be 'fail'
-            $r.reason | Should -Match '^1 permanent privileged assignment\(s\) outside break-glass\. Heads-up: 1 account\(s\)'
+            $r.reason | Should -Match '^1 permanent privileged assignment outside break-glass\. Heads-up: 1 account holds'
             @($r.affected.name) | Should -Be @('Help Desk: Helpdesk Administrator')
             $r.observed['permanentPrivilegedOutsideBreakGlass'] | Should -Be 1
         }
@@ -822,7 +822,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             $both = $script:GlobalReader.Clone(); $both.RoleId = $custom.RoleId
             $r = (& $script:Checks (& $script:Two 'rd-custom-both' @($script:GlobalReader, $both) $script:Readers)).by['ID-002']
             $r.status | Should -Be 'fail' -Because 'the built-in role held beside it does not hide the custom one'
-            $r.reason | Should -Match 'Heads-up: 1 account\(s\)'
+            $r.reason | Should -Match 'Heads-up: 1 account holds'
             $renamed = $script:GlobalReader.Clone(); $renamed.Role = 'Lecteur global'; $renamed.RoleId = $script:ReaderId['Global Reader'].ToUpperInvariant()
             $r = (& $script:Checks (& $script:Two 'rd-renamed' @($renamed) $script:Readers)).by['ID-002']
             $r.status | Should -Be 'pass'
@@ -849,7 +849,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             & $script:ClosedGroup $dir 'Global Reader' $script:ReaderId['Global Reader']
             $r = (& $script:Checks $dir).by['ID-002']
             $r.status | Should -Be 'pass'
-            $r.reason | Should -Match '^Heads-up: the members of 1 group\(s\) that hold Global Reader or Security Reader for good were not read'
+            $r.reason | Should -Match '^Heads-up: the members of 1 group that holds Global Reader or Security Reader for good were not read'
             $dir = & $script:Two 'rd-vague' @($script:GlobalReader) $script:Readers
             $rows = @(Get-Content -Raw (Join-Path $dir '04-role-assignments-active.json') | ConvertFrom-Json -AsHashtable)
             foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Remove('PrincipalType') } }
@@ -930,12 +930,12 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
         It 'counts an account with both roles once, and says how many more than five there are' {
             $both = $script:SecurityReader.Clone(); $both.Id = 'p-r1'; $both.Upn = 'reader@contoso.example'
             $r = (& $script:Checks (& $script:Two 'rd-both' @($script:GlobalReader, $both) $script:Readers)).by['ID-002']
-            $r.reason | Should -Match '^Heads-up: 1 account\(s\) hold'
+            $r.reason | Should -Match '^Heads-up: 1 account holds'
             $r.reason | Should -Match 'Global Reader, 1 account \(reader@contoso\.example\); Security Reader, 1 account \(reader@contoso\.example\)'
             $r.reason | Should -Match 'Global Reader and Security Reader can both read BitLocker recovery keys'
             $seven = @(1..7 | ForEach-Object { $x = $script:GlobalReader.Clone(); $x.Id = "p-m$_"; $x.Upn = "r$_@contoso.example"; $x })
             $r = (& $script:Checks (& $script:Two 'rd-seven' $seven @($seven.Upn))).by['ID-002']
-            $r.reason | Should -Match '^Heads-up: 7 account\(s\) hold'
+            $r.reason | Should -Match '^Heads-up: 7 accounts hold'
             $r.reason | Should -Match 'Global Reader, 7 accounts \(r1@contoso\.example, .*r5@contoso\.example and 2 more\)'
         }
 
@@ -954,7 +954,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             & $script:Write $dir '04-role-holders' $rows
             $r = (& $script:Checks $dir).by['ID-002']
             $r.status | Should -Be 'pass'
-            $r.reason | Should -Match 'Security Reader, 1 account \(watcher@contoso\.example\)\. There may be more: 1 row\(s\) of 04-role-holders\.json that assign Global Reader or Security Reader are incomplete\.'
+            $r.reason | Should -Match 'Security Reader, 1 account \(watcher@contoso\.example\)\. There may be more: 1 row of 04-role-holders\.json that assigns Global Reader or Security Reader is incomplete\.'
             # The same rows, eligible: who may take the role up is not who holds it for good.
             foreach ($x in $rows) { if ($x.Role -eq 'Global Reader') { $x.Held = 'Eligible'; $x.AssignmentType = 'Eligible' } }
             & $script:Write $dir '04-role-holders' $rows
@@ -966,7 +966,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             & $script:Write $dir '04-role-assignments-active' $rows
             $r = (& $script:Checks $dir).by['ID-002']
             $r.status | Should -Be 'pass'
-            $r.reason | Should -Match '^Heads-up: 1 row\(s\) of 04-role-assignments-active\.json that assign Global Reader or Security Reader are incomplete\.'
+            $r.reason | Should -Match '^Heads-up: 1 row of 04-role-assignments-active\.json that assigns Global Reader or Security Reader is incomplete\.'
         }
 
         It 'names both files for one broken assignment, so it does not read as two, and is true when the missing piece is the <Missing>' -ForEach @(
@@ -981,7 +981,7 @@ Describe 'Which roles count as privileged (04-role-privilege)' {
             }
             $r = (& $script:Checks $dir).by['ID-002']
             $r.status | Should -Be 'pass'
-            $r.reason | Should -Match 'There may be more: 1 row\(s\) of 04-role-holders\.json and 1 row\(s\) of 04-role-assignments-active\.json that assign Global Reader or Security Reader are incomplete \(one assignment can be in both\)\.'
+            $r.reason | Should -Match 'There may be more: 1 row of 04-role-holders\.json and 1 row of 04-role-assignments-active\.json that assign Global Reader or Security Reader are incomplete \(one assignment can be in both\)\.'
             $r.reason | Should -Not -Match '2 row'
             $r.reason | Should -Not -Match 'do not say who holds it'
         }

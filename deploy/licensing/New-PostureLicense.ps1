@@ -78,5 +78,5 @@ $doc = [ordered]@{ format = 'tenantkeep-licence/1'; licence = $licence; algorith
 $out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($(if ($OutputPath) { $OutputPath } else { "$($licence.tenantId).tenantkeep.lic" }))
 $dir = Split-Path -Parent $out; if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
 [System.IO.File]::WriteAllText($out, (ConvertTo-Json -InputObject $doc -Depth 5) + "`n", [System.Text.UTF8Encoding]::new($false))
-Write-Verbose "Licence $($licence.licenceId) for tenant $($licence.tenantId), $Tier tier, expires $($expires.ToString('yyyy-MM-dd')): $out"
+Write-Verbose "Licence $($licence.licenceId) for tenant $($licence.tenantId), $Tier tier, expires $($expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)): $out"
 if ($PassThru) { [pscustomobject]@{ Path = $out; LicenceId = $licence.licenceId; TenantId = $licence.tenantId; Tier = $Tier; ExpiresUtc = $licence.expiresUtc } } else { $out }

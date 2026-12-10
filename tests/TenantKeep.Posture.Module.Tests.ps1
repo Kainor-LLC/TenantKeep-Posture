@@ -45,6 +45,19 @@ Describe 'Module manifest' {
         $data.ReleaseNotes | Should -Match 'CHANGELOG\.md'
     }
 
+    It 'names the same release as the README and a dated CHANGELOG heading' {
+        # A release changes the version in three places. One left behind tells the Gallery page, the README and the
+        # release notes different stories, so the three are held together here.
+        $data = Import-PowerShellDataFile -Path $script:ManifestPath
+        $data.PrivateData.PSData.Prerelease | Should -Not -BeNullOrEmpty -Because 'every release so far is a pre-release'
+        $release = '{0}-{1}' -f $data.ModuleVersion, $data.PrivateData.PSData.Prerelease
+        $repo = Join-Path $PSScriptRoot '..'
+        $readme = Get-Content -Raw -LiteralPath (Join-Path $repo 'README.md')
+        $readme | Should -Match ('(?m)^Pre-release {0} on the ' -f [regex]::Escape($release)) -Because 'the README''s status line names the version on the Gallery'
+        $changelog = Get-Content -Raw -LiteralPath (Join-Path $repo 'CHANGELOG.md')
+        $changelog | Should -Match ('(?m)^## {0} \(\d{{4}}-\d{{2}}-\d{{2}}\)\r?$' -f [regex]::Escape($release)) -Because 'the CHANGELOG has a section for the version, dated the day it was released'
+    }
+
     It 'targets PowerShell 7.4 Core only' {
         $data = Import-PowerShellDataFile -Path $script:ManifestPath
         $data.PowerShellVersion | Should -Be '7.4'
@@ -104,6 +117,19 @@ Describe 'Source file <Name>' -ForEach $script:SourceFiles {
                 ForEach-Object { "$($fn.Name) line $($_.Extent.StartLineNumber): foreach (`$$($_.Variable.VariablePath.UserPath))" }
         }
         $clashes | Should -BeNullOrEmpty
+    }
+
+    It 'calls a program whose name Windows PowerShell takes for an alias by its path, never by the bare name' {
+        # On Windows these names are aliases of cmdlets (ps is Get-Process, sort is Sort-Object); on macOS and Linux
+        # most of them run the native program. A bare call means two different commands, and the analyzer flags it
+        # only where it runs on Windows: `& ps -o stat= -p $zombie` in RunLock.Tests.ps1 passed the local gate and
+        # failed CI's Windows analyzer on 2026-12-10. Call the program by its path (/bin/ps) or the cmdlet by its name.
+        $ambiguous = 'ps', 'ls', 'cat', 'cp', 'mv', 'rm', 'rmdir', 'sort', 'diff', 'tee', 'sleep', 'kill', 'curl', 'wget', 'man', 'mount', 'echo', 'clear', 'write', 'compare', 'cpp', 'lp', 'start'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($Path, [ref]$null, [ref]$null)
+        $bare = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.CommandAst] }, $true) |
+            Where-Object { $ambiguous -contains $_.GetCommandName() } |
+            ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }
+        $bare | Should -BeNullOrEmpty
     }
 }
 

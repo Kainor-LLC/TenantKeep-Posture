@@ -1,0 +1,15 @@
+{
+  "item": "MT.1178",
+  "breaks": "No Windows policy sets any attack surface reduction rule.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-policy-settings.json",
+      "path": [
+        {
+          "PolicyId": "sc-asr"
+        }
+      ],
+      "remove": true
+    }
+  ]
+}

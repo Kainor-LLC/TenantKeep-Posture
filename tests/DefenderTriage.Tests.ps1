@@ -549,7 +549,7 @@ Describe 'What is asked of Defender, and what its refusals say' {
         $failed[0].cause | Should -Be 'permission'
     }
 
-    # Connor's second live run (2026-12-01), a tenant with Business Premium and the Defender Suite: advanced hunting
+    # The second live run (2026-12-01), a tenant with Business Premium and the Defender Suite: advanced hunting
     # refused the query for devices exposed to the internet with "'distinct' operator: Failed to resolve scalar
     # expression named 'EpssScore'", and the step said Microsoft gave no reason. The response as the Graph SDK hands it
     # over: the request, the status, the headers (one of which, x-ms-ags-diagnostic, is JSON of its own) and the body,

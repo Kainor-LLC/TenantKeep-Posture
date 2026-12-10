@@ -48,6 +48,9 @@ function Get-PostureCompletion {
     }
     $entryFor = { param([string] $Name) foreach ($e in $entries) { if (& $provides $e $Name) { return $e } } }
 
+    # The files read in part (their step wrote them and then failed): the engine takes a group of evidenceAnyOf as
+    # answered only by a member that is there whole, so one of these stands in for no other member.
+    $inPart = [System.Collections.Generic.HashSet[string]]::new([string[]]@(Get-PosturePartialEvidence -Folder $Evidence | ForEach-Object { [string]$_.name } | Where-Object { $present.Contains($_) }), [System.StringComparer]::OrdinalIgnoreCase)
     # The checks that wait for each piece: not evaluated, not for a licence, and naming a file that is not there.
     $byId = @{}; foreach ($c in @($Catalog.checks)) { $byId[[string]$c['id']] = $c }
     $waiting = @{}
@@ -56,9 +59,22 @@ function Get-PostureCompletion {
         $check = $byId[[string]$r.id]
         if (-not $check) { continue }
         $optional = @($(if ($check.Contains('evidenceOptional')) { $check['evidenceOptional'] }) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })
+        # A file in a group of evidenceAnyOf of which another member is here whole: one member is enough for the
+        # engine, so the check is not counted against this one only when its reason names one of the check's own files
+        # and not this one (ID-088 says it lacks the Entra summary, which Azure would not bring). A reason that names
+        # none of them (CL-002 with Graph's SharePoint settings alone: "It needs the SharePoint admin read") still
+        # counts, as it did before. A member that is here but read in part stands in for nothing: the check waits for
+        # it to be read again or for this one, whatever its reason names. The groups go in a list, filled by a foreach
+        # statement, as in the engine: a pipeline or a subexpression would unroll a single group into its file names.
+        $groups = [System.Collections.Generic.List[object]]::new()
+        if ($check.Contains('evidenceAnyOf') -and $null -ne $check['evidenceAnyOf']) { foreach ($g in [object[]]$check['evidenceAnyOf']) { $groups.Add(@(@($g) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' })) } }
+        $mentioned = @(@($check['evidence']) | ForEach-Object { ([string]$_) -replace '\.(json|csv)$', '' } | Where-Object { $_ -and [string]$r.reason -match "(?<![\w-])$([regex]::Escape($_))\.(json|csv)\b" })
         foreach ($file in @($check['evidence'])) {
             $name = ([string]$file) -replace '\.(json|csv)$', ''
             if (-not $name -or $name -in $optional -or $present.Contains($name)) { continue }
+            $covered = $false
+            foreach ($g in $groups) { if ($name -in $g -and @($g | Where-Object { $_ -ne $name -and $present.Contains($_) -and -not $inPart.Contains($_) }).Count -gt 0) { $covered = $true } }
+            if ($covered -and $mentioned.Count -gt 0 -and $name -notin $mentioned) { continue }
             $entry = & $entryFor $name
             if (-not $entry) { continue }
             $id = [string]$entry['id']
@@ -88,13 +104,33 @@ function Get-PostureCompletion {
             $wasSkipped = $skipped.Contains($collector)
             $anyFile = @(& $filesOf $e).Count -gt 0
             if (-not $wasSkipped -and ($collector -in $finished -or $anyFile)) { continue }
+            # A partial or hand-made run can hold files of a collector the plan skipped (the demo holds
+            # az-11-m365-backup.json beside a plan that skipped Azure): the note says both, that the plan skipped it and
+            # which of its files are in the evidence, as ai-brief.md does. Only files that are whole or read in part
+            # are named: one left from an earlier attempt is not in $present. The Azure subscription list read whole
+            # is said as read, since the Azure checks stand on it. $inPart, read once above, holds the files read in
+            # part that are here, which are the only ones $held can name.
+            $held = @(& $filesOf $e | Sort-Object -Culture '')
+            $wereRead = $(if ($collector -eq 'Azure' -and 'az-01-subscriptions' -in $held -and -not $inPart.Contains('az-01-subscriptions')) { 'az-01-subscriptions.json is in the evidence and was read' })
+            $others = @($held | Where-Object { -not ($wereRead -and $_ -eq 'az-01-subscriptions') })
+            $named = @($others | Select-Object -First 5 | ForEach-Object { "$_.$(if (Test-Path -LiteralPath (Join-Path $layout.evidence "$_.json")) { 'json' } else { 'csv' })$(if ($inPart.Contains($_)) { ' (read in part)' })" })
+            $list = $(if ($others.Count -gt 5) { "$($named -join ', ') and $($others.Count - 5) more" } elseif ($named.Count -gt 1) { "$($named[0..($named.Count - 2)] -join ', ') and $($named[-1])" } elseif ($named.Count -eq 1) { $named[0] })
+            $alsoHeld = $(if ($others.Count -eq 1) { "$list is in the evidence" } elseif ($others.Count -gt 1) { "$list are in the evidence" })
+            $yet = $(if ($wereRead -and $alsoHeld) { "$wereRead, and $alsoHeld" } elseif ($wereRead) { $wereRead } else { $alsoHeld })
+            $why = $(if ($wasSkipped) { (Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored).Trim() })
             # Azure left out because the profile says the tenant has none: the checks wait on that answer, which only
             # the admin can change, so the row says how rather than calling the domain not applicable.
-            if ($wasSkipped -and $collector -eq 'Azure' -and [string]$skipped[$collector] -match '(?i)^\s*(the )?profile says azure: none') { $note = 'Waiting on the profile, which says azure: none, so Azure was not read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.' }
-            elseif ($wasSkipped) { $note = "Skipped when the run started: $(Resolve-PostureResumeCommand -Text ([string]$skipped[$collector]) -Folder $layout.root -Stored)" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
+            $profileNone = $wasSkipped -and $collector -eq 'Azure' -and [string]$skipped[$collector] -match '(?i)^\s*(the )?profile says azure: none'
+            $afterNone = 'If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.'
+            if ($profileNone -and $yet) { $note = "The run plan says Azure was skipped as the profile says azure: none, yet $yet. $afterNone" }
+            elseif ($profileNone) { $note = "Waiting on the profile, which says azure: none, so Azure was not read. $afterNone" }
+            elseif ($wasSkipped -and $yet) { $note = "The run plan says $collector was skipped when the run started ($($why.TrimEnd('.'))), yet $yet." }
+            elseif ($wasSkipped) { $note = "Skipped when the run started: $why" } elseif ($count -eq 0) { continue } else { $note = 'Not collected in this run.' }
         }
         elseif ($count -eq 0) { continue }
-        $rows.Add([ordered]@{ id = $id; title = [string]$e['title']; checks = $count; who = [string]$e['who']; where = [string]$e['where']; get = (& $fill ([string]$e['get'])); bring = (& $fill ([string]$(if ($e.Contains('bring')) { $e['bring'] }))); note = $note; order = $order })
+        # checkIds: which checks wait, so a reader that names checks of its own (ai-brief.md) can tell the same checks from
+        # the same count.
+        $rows.Add([ordered]@{ id = $id; title = [string]$e['title']; checks = $count; checkIds = @($(if ($waiting.ContainsKey($id)) { $waiting[$id] | Sort-Object -Culture '' })); who = [string]$e['who']; where = [string]$e['where']; get = (& $fill ([string]$e['get'])); bring = (& $fill ([string]$(if ($e.Contains('bring')) { $e['bring'] }))); note = $note; order = $order })
     }
 
     # Steps that failed inside a collector that ran: one row, and Run Health has the detail. Permissions the

@@ -42,22 +42,73 @@ function Get-PostureExperienceFact {
     $before = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was collected before TenantKeep read what this check needs. Collect $Collector again ($(Get-PostureResumeCommand -Collector $Collector))." } }
     $missing = { param([string[]] $Ids, [string] $File, [string] $Collector) foreach ($id in $Ids) { $notEvaluated[$id] = "$File.json was not collected (the $Collector collector; check errors.txt)." } }
 
-    # OneDrive and Edge from the settings catalog: a setting counts when its policy is assigned and its choice is on.
+    # OneDrive and Edge (UX-001, UX-002), Windows sign-in and reset (UX-014, UX-015) and the Apple single sign-on
+    # extension (UX-016) from the settings catalog, by whom each policy reaches (Get-PostureIntuneReach), as the
+    # endpoint domain reads it. A setting that helps people counts only from a policy that reaches a group, all users
+    # or all devices; one assigned only to Configuration Manager collections does not, as Microsoft's Zero Trust test
+    # 41051 reads it. A setting that gets in their way (UX-002, Edge sign-in turned off) counts from such a policy too,
+    # because the devices of the collection get it. A policy that does not say whom it reaches, and a setting row that
+    # names no policy in the list, are left out here and counted in the alternatives below, each way.
     $settings = & $load '09-intune-policy-settings'; $catalog = & $load '09-intune-config-profiles-settings-catalog'
-    if ($null -eq $settings -or $null -eq $catalog) { & $missing @('UX-001', 'UX-002') '09-intune-policy-settings' 'Intune' }
+    $settingAlternatives = $null
+    if ($null -eq $settings -or $null -eq $catalog) { & $missing @('UX-001', 'UX-002', 'UX-014', 'UX-015', 'UX-016') '09-intune-policy-settings' 'Intune' }
     else {
-        $assigned = @{}; foreach ($p in & $rows $catalog) { if ([int](& $v $p 'Assignments') -gt 0) { $assigned[[string](& $v $p 'Id')] = $true } }
-        $live = @(& $rows $settings | Where-Object { $assigned.ContainsKey([string](& $v $_ 'PolicyId')) })
-        # A setting row that does not say its policy, its definition or its value, or a policy that does not say its id
-        # or how often it is assigned, leaves every setting with no answer: the one asked for could be that row.
-        # The collector writes Value on every row, empty for a kind of setting it does not read.
-        $settingsKnown = (Test-PostureRowValue @(& $rows $settings) 'PolicyId', 'SettingDefinitionId') -and (Test-PostureRowPresent @(& $rows $settings) 'Value') -and (Test-PostureRowValue @(& $rows $catalog) 'Id', 'Assignments')
-        $on = { param([string] $pattern) if (-not $settingsKnown) { return $null }; @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match $pattern -and [string](& $v $_ 'Value') -match '_1$' }).Count -gt 0 }
-        $facts.onedriveSilentSignIn = & $on 'onedrivengsc_silentaccountconfig$'
-        $facts.onedriveSilentFolderMove = & $on 'onedrivengsc_(kfmsilentoptin|kfmoptinnowizard)$'
-        $disabledEdge = @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match 'microsoft_edge.*_browsersignin$' -and [string](& $v $_ 'Value') -match '_0$' })
-        $facts.edgeSignInDisabledPolicies = $(if ($settingsKnown) { $disabledEdge.Count } else { $null })
-        $affected.edgeSignInDisabledPolicies = @($disabledEdge | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PolicyName'); detail = 'Browser sign-in is disabled' } })
+        # A setting row that does not say its policy, its definition or its value, or a policy that does not say its
+        # id, leaves every setting with no answer: the one asked for could be that row. The collector writes Value on
+        # every row, empty for a kind of setting it does not read. A policy that does not say whom it reaches is
+        # unknown there, not every setting.
+        $rowsKnown = (Test-PostureRowValue @(& $rows $settings) 'PolicyId', 'SettingDefinitionId') -and (Test-PostureRowPresent @(& $rows $settings) 'Value') -and (Test-PostureRowValue @(& $rows $catalog) 'Id')
+        $reachById = @{}; $policyOf = @{}; foreach ($p in & $rows $catalog) { $policyId = [string](& $v $p 'Id'); if ($policyId) { $reachById[$policyId] = Get-PostureIntuneReach -Policy $p; $policyOf[$policyId] = $p } }
+        $listed = { param($Row) $policyId = [string](& $v $Row 'PolicyId'); [bool]($policyId -and $reachById.ContainsKey($policyId)) }
+        $rowReach = { param($Row) if (& $listed $Row) { $reachById[[string](& $v $Row 'PolicyId')] } else { 'unknown' } }
+        $signInPattern = 'onedrivengsc_silentaccountconfig$'; $folderPattern = 'onedrivengsc_(kfmsilentoptin|kfmoptinnowizard)$'; $edgePattern = 'microsoft_edge.*_browsersignin$'
+        $passwordlessPattern = 'authentication_enablepasswordlessexperience$'; $resetPattern = 'authentication_allowaadpasswordreset$'; $ssoPattern = 'extensiblesso.*extensionidentifier$'
+        $readPattern = "$signInPattern|$folderPattern|$edgePattern|$passwordlessPattern|$resetPattern|$ssoPattern"
+        # The facts with rows of unknown reach counted toward what helps (Credit), toward what gets in the way
+        # (Penalty), or toward neither. -Only counts those of one source alone (a row, as the alternatives name it).
+        $judge = {
+            param([string] $UnknownAs, [object[]] $Only = $null)
+            $counted = { param($Row, [string] $As) $UnknownAs -eq $As -and (& $rowReach $Row) -eq 'unknown' -and ($null -eq $Only -or $Only -contains $Row) }
+            $helps = @(& $rows $settings | Where-Object { (& $rowReach $_) -eq 'reaches' -or (& $counted $_ 'Credit') })
+            $hinders = @(& $rows $settings | Where-Object { (& $rowReach $_) -in 'reaches', 'cmOnly' -or (& $counted $_ 'Penalty') })
+            $setOn = { param([string] $Pattern, [string] $ValuePattern = '_1$') if (-not $rowsKnown) { return $null }; @($helps | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match $Pattern -and [string](& $v $_ 'Value') -match $ValuePattern }).Count -gt 0 }
+            $disabledEdge = @($hinders | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match $edgePattern -and [string](& $v $_ 'Value') -match '_0$' })
+            @{
+                facts    = [ordered]@{
+                    onedriveSilentSignIn = & $setOn $signInPattern; onedriveSilentFolderMove = & $setOn $folderPattern; edgeSignInDisabledPolicies = $(if ($rowsKnown) { $disabledEdge.Count } else { $null })
+                    windowsPasswordlessExperience = & $setOn $passwordlessPattern; passwordResetFromSignInScreen = & $setOn $resetPattern
+                    appleSsoExtension = & $setOn $ssoPattern '(?i)com\.microsoft\.(azureauthenticator|companyportalmac)\.ssoextension'
+                }
+                affected = @{ edgeSignInDisabledPolicies = @($disabledEdge | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'PolicyName'); detail = 'Browser sign-in is disabled' } }) }
+            }
+        }
+        $own = & $judge ''
+        foreach ($k in @($own.facts.get_Keys())) { $facts[$k] = $own.facts[$k] }
+        $affected.edgeSignInDisabledPolicies = $own.affected.edgeSignInDisabledPolicies
+        # The rows of unknown reach that set what one of these checks reads, by source: each policy whose reach is not
+        # known, and each row that names no policy in the list.
+        $unsure = @(& $rows $settings | Where-Object { (& $rowReach $_) -eq 'unknown' -and [string](& $v $_ 'SettingDefinitionId') -match $readPattern })
+        if ($rowsKnown -and $unsure.Count -gt 0) {
+            $sources = [System.Collections.Generic.List[object]]::new()
+            foreach ($policyId in @($unsure | Where-Object { & $listed $_ } | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)) {
+                $mine = @($unsure | Where-Object { [string](& $v $_ 'PolicyId') -eq $policyId })
+                $policyName = @($mine | ForEach-Object { [string](& $v $_ 'PolicyName') } | Where-Object { $_ } | Select-Object -First 1)
+                $sources.Add(@{ name = $(if ($policyName.Count) { $policyName[0] } else { $policyId }); kind = 'policy'; causes = @(Get-PostureIntuneReachCause -Policy $policyOf[$policyId]); results = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case $mine }) })
+            }
+            foreach ($row in @($unsure | Where-Object { -not (& $listed $_) })) {
+                $sources.Add(@{ name = [string](& $v $row 'PolicyId'); kind = 'rows'; count = 1; results = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case @($row) }) })
+            }
+            $said = Get-PostureUnknownReachText -Sources @($sources)
+            $settingAlternatives = @{
+                reason    = $said.reason
+                notJudged = $said.notJudged
+                cause     = $said.cause
+                results   = @(foreach ($case in 'Credit', 'Penalty') { & $judge $case })
+                sources   = @($sources)
+                describe  = { param([object[]] $Sources) Get-PostureUnknownReachText -Sources $Sources }
+                checks    = @('UX-001', 'UX-002', 'UX-014', 'UX-015', 'UX-016')
+            }
+        }
     }
 
     # The Enrollment Status Page and Windows settings restore, from the enrollment configurations.
@@ -158,7 +209,7 @@ function Get-PostureExperienceFact {
     }
     if (-not $read) { & $missing @('UX-009', 'UX-010') '06-users' 'Entra' }
     elseif ($state.hasMail -eq $false) { & $before @('UX-009', 'UX-010', 'UX-020') '06-users' 'Entra' }
-    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$($state.vague) row(s) of 06-users.json do not say who the account is, what kind it is, or its email address. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
+    elseif ($state.vague -gt 0) { foreach ($id in 'UX-009', 'UX-010', 'UX-020') { $notEvaluated[$id] = "$(Format-PostureCount $state.vague 'row of 06-users.json does' 'rows of 06-users.json do') not say who the account is, what kind it is, or its email address. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         $facts.upnEmailMismatches = $state.upnCount; $affected.upnEmailMismatches = @($upn); $affectedCounts.upnEmailMismatches = $state.upnCount
         $facts.lastFirstDisplayNames = $state.nameCount; $affected.lastFirstDisplayNames = @($lastFirst); $affectedCounts.lastFirstDisplayNames = $state.nameCount
@@ -185,14 +236,6 @@ function Get-PostureExperienceFact {
     if ($null -eq $spm) { & $missing @('UX-012') '02-auth-system-preferred' 'Entra' }
     else { $facts.systemPreferredMfaOn = $(if ($null -eq (& $v $spm 'State')) { $null } else { [string](& $v $spm 'State') -in 'enabled', 'default' }) }
 
-    # Windows sign-in and reset (UX-014, UX-015), and the Apple single sign-on extension (UX-016), from the settings catalog.
-    if ($null -ne $settings -and $null -ne $catalog) {
-        $facts.windowsPasswordlessExperience = & $on 'authentication_enablepasswordlessexperience$'
-        $facts.passwordResetFromSignInScreen = & $on 'authentication_allowaadpasswordreset$'
-        $sso = @($live | Where-Object { [string](& $v $_ 'SettingDefinitionId') -match 'extensiblesso.*extensionidentifier$' -and [string](& $v $_ 'Value') -match '(?i)com\.microsoft\.(azureauthenticator|companyportalmac)\.ssoextension' })
-        $facts.appleSsoExtension = $(if ($settingsKnown) { $sso.Count -gt 0 } else { $null })
-    }
-    else { & $missing @('UX-014', 'UX-015', 'UX-016') '09-intune-policy-settings' 'Intune' }
     $syncFeatures = & $load '01-onprem-sync-features'
     $hybridModel = [string]$(if ($OrgProfile.Contains('identityModel')) { $OrgProfile['identityModel'] }) -like 'hybrid*'
     $facts.passwordWritebackNeeded = $hybridModel
@@ -205,12 +248,27 @@ function Get-PostureExperienceFact {
     elseif (-not (Test-PostureRowValue @(& $rows $cfgRows) 'Type', 'PolicyId', 'Setting')) { $notEvaluated['UX-017'] = 'A row of 09-intune-config-profile-settings.json does not say its profile, its kind or its setting.' }
     else {
         $rings = @(& $rows $cfgRows | Where-Object { [string](& $v $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
-        $ringIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
-        if ($ringIds.Count -eq 0) { $notApplicable['UX-017'] = 'Intune has no Windows update ring, so there is no grace period to judge. Updates set up some other way (Windows Autopatch, a feature or quality update policy) are not read here.' }
-        $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' })
+        # Whether each ring is assigned, from 09-intune-config-profiles-templates: the collector saves the settings of a
+        # profile whose count of assignments it does not know with those of the assigned ones and leaves Assignments out
+        # of its row. Only a ring listed with Assignments above 0 is judged; one listed with 0 reaches nobody. A ring the
+        # list leaves without a count, or does not have, could be either: it can leave the check with no answer, never
+        # fail it. Without the list, every ring is such a one.
+        $templateRows = & $load '09-intune-config-profiles-templates'
+        $ringAssigned = Get-PostureAssignedPolicy -Policies @(& $rows $templateRows)
+        $ringIs = { param([string] $RingId) if ($null -ne $templateRows -and $ringAssigned.ContainsKey($RingId)) { $ringAssigned[$RingId] } else { $null } }
+        $allRingIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
+        $ringIds = @($allRingIds | Where-Object { (& $ringIs $_) -eq $true })
+        $unsureRingIds = @($allRingIds | Where-Object { $null -eq (& $ringIs $_) })
+        if ($ringIds.Count -eq 0 -and $unsureRingIds.Count -eq 0) { $notApplicable['UX-017'] = 'Intune has no assigned Windows update ring, so there is no grace period to judge. Updates set up some other way (Windows Autopatch, a feature or quality update policy) are not read here.' }
+        $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' -and [string](& $v $_ 'PolicyId') -in $ringIds })
         $short = @($ringIds | Where-Object { $id = $_; $g = @($grace | Where-Object { [string](& $v $_ 'PolicyId') -eq $id }); -not $g.Count -or [int](& $v $g[0] 'Value') -lt [int]$t.minUpdateGraceDays })
-        # A grace period that does not say how long has no answer.
-        $facts.updateRingsWithoutGrace = $(if (Test-PostureRowValue $grace 'Value') { $short.Count } else { $null })
+        # A grace period that does not say how long has no answer, and neither do rings whose assignment is not known,
+        # unless an assigned ring already falls short.
+        $facts.updateRingsWithoutGrace = $(if (-not (Test-PostureRowValue $grace 'Value')) { $null } elseif ($short.Count -gt 0 -or $unsureRingIds.Count -eq 0) { $short.Count } else { $null })
+        if ($null -eq $facts.updateRingsWithoutGrace -and $unsureRingIds.Count -gt 0 -and (Test-PostureRowValue $grace 'Value')) {
+            $notEvaluated['UX-017'] = $(if ($null -eq $templateRows) { 'No assigned update ring falls short, and 09-intune-config-profiles-templates.json was not collected, so whether the other rings are assigned is not known. Collect Intune again.' }
+                else { 'No assigned update ring falls short, and an update ring in 09-intune-config-profile-settings.json does not say whom it is assigned to in 09-intune-config-profiles-templates.json, or is not listed there: Graph returned its assignments with no target, a target that does not say its kind or no id, or did not return them. Check the ring''s assignments in the Intune admin center, then collect Intune again.' })
+        }
         $affected.updateRingsWithoutGrace = @($short | ForEach-Object { $id = $_; $nm = @($rings | Where-Object { [string](& $v $_ 'PolicyId') -eq $id } | ForEach-Object { [string](& $v $_ 'PolicyName') } | Where-Object { $_ } | Select-Object -First 1); [ordered]@{ name = $(if ($nm.Count) { $nm[0] } else { $id }); detail = 'grace period after the deadline under a day' } })
     }
 
@@ -224,9 +282,12 @@ function Get-PostureExperienceFact {
         # A policy that does not say what kind it is, or a phone policy that does not say whether it is assigned,
         # could be one assigned to phones: only a list that says both of every policy can show there is none.
         $unsure = @($policiesRead | Where-Object { -not (Test-PostureRowValue @($_) 'Type') }).Count + @($phones | Where-Object { -not (Test-PostureRowValue @($_) 'IsAssigned') }).Count
-        $unsureSay = "$unsure app protection policy(ies) in 09-intune-app-protection-policies.json do not say what kind they are or whether they are assigned"
+        $unsureSay = "$unsure app protection $(if ($unsure -eq 1) { 'policy' } else { 'policies' }) in 09-intune-app-protection-policies.json $(if ($unsure -eq 1) { 'does not say what kind it is or whether it is' } else { 'do not say what kind they are or whether they are' }) assigned"
+        # The collector writes Type and IsAssigned from what Graph returned, so a row Graph left them out of reads the
+        # same on a new collection: after that, only the policy in Intune says.
+        $unsureNext = "Collect Intune again ($(Get-PostureResumeCommand -Collector Intune)); if the answer stays, check $(if ($unsure -eq 1) { 'the policy' } else { 'each policy' }) in the Intune admin center."
         if ($mobile.Count -eq 0 -and $unsure -eq 0) { $notApplicable['UX-018'] = 'No app protection policy for iOS or Android is assigned, so there is no app PIN to unlock with Face ID or a fingerprint. EP-018 judges whether phones need one.' }
-        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        elseif ($mobile.Count -eq 0) { $notEvaluated['UX-018'] = "No app protection policy for phones is known to be assigned, but $unsureSay. $unsureNext" }
         elseif (-not (& $has $mobile[0] 'PinRequired')) { & $before @('UX-018') '09-intune-app-protection-policies' 'Intune' }
         else {
             $typed = @($mobile | Where-Object { (& $v $_ 'PinRequired') -eq $true -and ((& $v $_ 'FingerprintBlocked') -eq $true -or (& $v $_ 'FaceIdBlocked') -eq $true) })
@@ -235,7 +296,7 @@ function Get-PostureExperienceFact {
             $facts.appProtectionWithoutBiometrics = $(if ($said -or $typed.Count -gt 0) { $typed.Count } else { $null })
             $affected.appProtectionWithoutBiometrics = @($typed | ForEach-Object { [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = 'PIN required, Face ID or fingerprint blocked' } })
             if ($unsure -gt 0 -and $typed.Count -gt 0) { $notes['UX-018'] = "Judged on the policies known to be assigned to phones; $unsureSay." }
-            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+            elseif ($unsure -gt 0) { $notEvaluated['UX-018'] = "No policy assigned to phones blocks biometrics, but $unsureSay. $unsureNext" }
         }
     }
 
@@ -294,5 +355,17 @@ function Get-PostureExperienceFact {
         )
     }
 
-    return @{ available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }
+    # The alternatives carry the settings catalog facts each way beside every other fact as it is, so that a check that
+    # also reads another fact (UX-015, password writeback) is judged on the same values in each.
+    if ($settingAlternatives) {
+        $whole = {
+            param($Judged)
+            $all = [ordered]@{}; foreach ($k in @($facts.get_Keys())) { $all[$k] = $facts[$k] }
+            foreach ($k in @($Judged.facts.get_Keys())) { $all[$k] = $Judged.facts[$k] }
+            @{ facts = $all; affected = $Judged.affected; notEvaluated = @{} }
+        }
+        $settingAlternatives.results = @(foreach ($r in $settingAlternatives.results) { & $whole $r })
+        foreach ($source in $settingAlternatives.sources) { $source.results = @(foreach ($r in $source.results) { & $whole $r }) }
+    }
+    return @{ alternatives = $settingAlternatives; available = $true; facts = $facts; affected = $affected; affectedCounts = $affectedCounts; notEvaluated = $notEvaluated; notApplicable = $notApplicable; notes = $notes; evidence = @('09-intune-policy-settings.json', '09-intune-enrollment-restrictions.json', '01-company-branding.json', '06-users.json') }
 }

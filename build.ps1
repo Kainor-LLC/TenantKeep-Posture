@@ -172,7 +172,7 @@ function Get-SigningCertificate {
     if (-not $hasCodeSigning) { throw "Certificate '$($cert.Subject)' is not a code-signing certificate (missing EKU $codeSigningOid)." }
     if ($cert.NotAfter -lt (Get-Date)) { throw "Certificate '$($cert.Subject)' expired on $($cert.NotAfter.ToString('u'))." }
 
-    Write-Host "Signing with: $($cert.Subject) (expires $($cert.NotAfter.ToString('yyyy-MM-dd')))"
+    Write-Host "Signing with: $($cert.Subject) (expires $($cert.NotAfter.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)))"
     return $cert
 }
 
@@ -321,7 +321,7 @@ function Invoke-SecureScoreData {
     foreach ($id in ($all.get_Keys() | Sort-Object { $_.ToLowerInvariant() }, { $_ })) { $items[$id] = $all[$id] }
     $out = [ordered]@{}
     foreach ($k in 'name', 'title', 'source') { $out[$k] = $doc[$k] }
-    $out['version'] = [datetime]::UtcNow.ToString('yyyy-MM-dd')
+    $out['version'] = [datetime]::UtcNow.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
     foreach ($k in 'notice', 'passThrough', 'checkKeys') { $out[$k] = $doc[$k] }
     $out['items'] = $items
     $out['notCovered'] = $(if ($doc.Contains('notCovered') -and $doc['notCovered']) { $doc['notCovered'] } else { [ordered]@{} })
@@ -496,7 +496,7 @@ function Invoke-GraphInventory {
     $result = Get-GraphInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'graph-inventory-rules.json')
     if ($result.Problems.Count) {
         foreach ($p in $result.Problems) { Write-Host "Graph inventory: $p" }
-        throw "The Graph inventory was not written: $($result.Problems.Count) call(s) to settle first."
+        throw "The Graph inventory was not written: $($result.Problems.Count) $(if ($result.Problems.Count -eq 1) { 'call' } else { 'calls' }) to settle first."
     }
     $path = Join-Path $Root 'upkeep' 'graph-inventory.json'
     [System.IO.File]::WriteAllText($path, (ConvertTo-GraphInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
@@ -515,7 +515,7 @@ function Invoke-CmdletInventory {
     $result = Get-CmdletInventory -ModuleRoot $SrcPath, (Join-Path $Root 'collectors' 'windows') -RulesPath (Join-Path $Root 'upkeep' 'cmdlet-inventory-rules.json')
     if ($result.Problems.Count) {
         foreach ($p in $result.Problems) { Write-Host "Cmdlet inventory: $p" }
-        throw "The cmdlet inventory was not written: $($result.Problems.Count) name(s) or rule(s) to settle first."
+        throw "The cmdlet inventory was not written: $($result.Problems.Count) $(if ($result.Problems.Count -eq 1) { 'name or rule' } else { 'names or rules' }) to settle first."
     }
     $path = Join-Path $Root 'upkeep' 'cmdlet-inventory.json'
     [System.IO.File]::WriteAllText($path, (ConvertTo-CmdletInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
@@ -533,7 +533,7 @@ function Invoke-AzureInventory {
     $result = Get-AzureInventory -ModuleRoot $SrcPath -RulesPath (Join-Path $Root 'upkeep' 'azure-inventory-rules.json')
     if ($result.Problems.Count) {
         foreach ($p in $result.Problems) { Write-Host "Azure inventory: $p" }
-        throw "The Azure inventory was not written: $($result.Problems.Count) address(es) or rule(s) to settle first."
+        throw "The Azure inventory was not written: $($result.Problems.Count) $(if ($result.Problems.Count -eq 1) { 'address or rule' } else { 'addresses or rules' }) to settle first."
     }
     $path = Join-Path $Root 'upkeep' 'azure-inventory.json'
     [System.IO.File]::WriteAllText($path, (ConvertTo-AzureInventoryJson -Document $result.Document), [System.Text.UTF8Encoding]::new($false))
@@ -544,8 +544,8 @@ function Invoke-Upkeep {
     # What has gone stale since the data was last reviewed, as a Markdown report: Microsoft's licensing list against
     # bundles.json, a newer ATT&CK release or a mapped technique MITRE withdrew, newer major or minor versions of the
     # modules the collectors were tested with, each cmdlet of upkeep/cmdlet-inventory.json (the module's and
-    # collectors/windows') the newest version of its module no longer exports, an AuthType value the newest Graph SDK
-    # added or removed against the list the module reads (Get-PostureGraphAuthType), every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
+    # collectors/windows') the newest version of its module no longer exports, an AuthType value the newest Graph SDK, or
+    # the version the module is tested with, has or lacks against the list the module reads (Get-PostureGraphAuthType), every Graph read of upkeep/graph-inventory.json against Microsoft's published schema
     # (missing, deprecated, or on beta and now in v1.0) and a beta Graph type a check waits on reaching v1.0, a Graph
     # permission of the sign-in manifests or an application permission of requirements.json Microsoft's permissions
     # reference no longer lists, a newer release of a
@@ -666,18 +666,32 @@ function Invoke-Upkeep {
 
         # The Graph SDK's AuthType values: the list the module reads (Get-PostureGraphAuthType, which
         # Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission rely on) against the AuthenticationType enum
-        # of the newest Microsoft.Graph.Authentication, read from the assemblies of its Gallery package without loading
-        # them. A value added or removed is a finding: a new kind of sign-in would otherwise be read as a person's.
+        # of the newest Microsoft.Graph.Authentication, and of the version the module is tested with
+        # (Get-PostureModuleRequirement) when that is another, each read from the assemblies of its Gallery package
+        # without loading them. A value added or removed is a finding: a new kind of sign-in would otherwise be read as
+        # a person's, and a list that is wrong for the tested version is wrong for the runs made with it.
         & $check 'Graph AuthType values' {
             . (Join-Path $Root 'tests' 'Fixtures' 'UpkeepSources.ps1')
             $expected = Get-ExpectedGraphAuthType -Path (Join-Path $SrcPath 'Private' 'Test-PostureAppOnlySignIn.ps1')
+            $pin = [regex]::Match((Get-Content -Raw (Join-Path $SrcPath 'Private' 'Get-PostureModuleRequirement.ps1')), "name = '$([regex]::Escape($expected.Module))'; tested = '([^']+)'")
+            if (-not $pin.Success) { throw "no tested version of $($expected.Module) found in Get-PostureModuleRequirement.ps1" }
+            $tested = $pin.Groups[1].Value
             $newest = [string](Find-Module -Name $expected.Module -Repository PSGallery -ErrorAction Stop).Version
-            $package = Join-Path $temp 'graph-authentication.zip'
-            Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$($expected.Module)/$newest" -OutFile $package -UseBasicParsing
-            $unpacked = Join-Path $temp 'graph-authentication'
-            Expand-Archive -LiteralPath $package -DestinationPath $unpacked -Force
-            $result = Test-GraphAuthType -Expected $expected -Found (Read-GraphAuthTypeEnum -Path $unpacked) -Version $newest
+            $readEnum = {
+                param([string] $Version)
+                $package = Join-Path $temp "graph-authentication-$Version.zip"
+                Invoke-WebRequest -Uri "https://www.powershellgallery.com/api/v2/package/$($expected.Module)/$Version" -OutFile $package -UseBasicParsing
+                $unpacked = Join-Path $temp "graph-authentication-$Version"
+                Expand-Archive -LiteralPath $package -DestinationPath $unpacked -Force
+                , (Read-GraphAuthTypeEnum -Path $unpacked)
+            }
+            $result = Test-GraphAuthType -Expected $expected -Found (& $readEnum $newest) -Version $newest
             foreach ($f in $result.Findings) { $findings.Add($f) }
+            # The same version is read once, and what it says is reported once, above.
+            if ($tested -ne $newest) {
+                $result = Test-GraphAuthType -Expected $expected -Found (& $readEnum $tested) -Version $tested -Tested
+                foreach ($f in $result.Findings) { $findings.Add($f) }
+            }
         }
 
         # Microsoft Graph: every read of upkeep/graph-inventory.json against the schema Microsoft publishes
@@ -812,8 +826,8 @@ function Invoke-Upkeep {
                 elseif ($a.Code -in 404, 410) { $findings.Add("Learn link gone ($($a.Code)) for $(@($l.Group | ForEach-Object { $_.id }) -join ', '): $($l.Name)") }
                 elseif ($a.Code -lt 200 -or $a.Code -ge 400) { $unreached.Add("$($l.Name) ($(if ($a.Code -lt 0) { 'no answer' } else { $a.Code }))") }
             }
-            if ($limited.Count) { throw "rate limited by learn.microsoft.com: $($limited.Count) link(s) still answered 429 after a wait$(if ($asked -lt $links.Count) { ", and $($links.Count - $asked) of $($links.Count) were not asked once $inARow in a row had" }). Run it again later." }
-            if ($unreached.Count) { throw "$($unreached.Count) of $($links.Count) link(s) gave no usable answer after a retry, the first: $($unreached[0])" }
+            if ($limited.Count) { throw "rate limited by learn.microsoft.com: $($limited.Count) $(if ($limited.Count -eq 1) { 'link' } else { 'links' }) still answered 429 after a wait$(if ($asked -lt $links.Count) { ", and $($links.Count - $asked) of $($links.Count) were not asked once $inARow in a row had" }). Run it again later." }
+            if ($unreached.Count) { throw "$($unreached.Count) of $($links.Count) $(if ($links.Count -eq 1) { 'link' } else { 'links' }) gave no usable answer after a retry, the first: $($unreached[0])" }
         }
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
@@ -821,9 +835,9 @@ function Invoke-Upkeep {
     $failed = @($sources | Where-Object { $_.state -eq 'failed' })
     $unchecked = @($sources | Where-Object { $_.state -ne 'checked' })
     $md = [System.Collections.Generic.List[string]]::new()
-    $md.Add("# Weekly upkeep, $([datetime]::UtcNow.ToString('yyyy-MM-dd'))"); $md.Add('')
-    if ($findings.Count) { $md.Add("$($findings.Count) thing(s) to look at:"); $md.Add(''); foreach ($f in $findings) { $md.Add("- [ ] $f") } }
-    elseif ($unchecked.Count) { $md.Add("Nothing found in the sources that were checked, but $($unchecked.Count) of $($sources.Count) source(s) were not checked, so this is not an all clear.") }
+    $md.Add("# Weekly upkeep, $([datetime]::UtcNow.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))"); $md.Add('')
+    if ($findings.Count) { $md.Add("$($findings.Count) $(if ($findings.Count -eq 1) { 'thing' } else { 'things' }) to look at:"); $md.Add(''); foreach ($f in $findings) { $md.Add("- [ ] $f") } }
+    elseif ($unchecked.Count) { $md.Add("Nothing found in the sources that were checked, but $($unchecked.Count) of $($sources.Count) $(if ($sources.Count -eq 1) { 'source' } else { 'sources' }) $(if ($unchecked.Count -eq 1) { 'was' } else { 'were' }) not checked, so this is not an all clear.") }
     else { $md.Add('Nothing has gone stale: every source was checked.') }
     if ($failed.Count) { $md.Add(''); $md.Add("Could not be checked: $(@($failed | ForEach-Object { $_.name }) -join ', '). Look at the run, then run it again."); }
     $md.Add(''); $md.Add('Sources:'); $md.Add('')
@@ -831,10 +845,10 @@ function Invoke-Upkeep {
     if ($notes.Count) { $md.Add(''); $md.Add('For information, nothing to do:'); $md.Add(''); foreach ($n in $notes) { $md.Add("- $n") } }
     $md.Add(''); $md.Add('Written by build.ps1 -Task Upkeep. The module itself never calls out; this runs on GitHub only.')
     [System.IO.File]::WriteAllText($target, ($md -join "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
-    $status = [ordered]@{ date = [datetime]::UtcNow.ToString('yyyy-MM-dd'); findings = @($findings); sources = @($sources); notes = @($notes) }
+    $status = [ordered]@{ date = [datetime]::UtcNow.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); findings = @($findings); sources = @($sources); notes = @($notes) }
     $statusPath = [System.IO.Path]::ChangeExtension($target, '.json')
     [System.IO.File]::WriteAllText($statusPath, ((ConvertTo-Json -InputObject $status -Depth 5) -replace "`r`n", "`n") + "`n", [System.Text.UTF8Encoding]::new($false))
-    Write-Host "Upkeep: $($findings.Count) finding(s), $($failed.Count) source(s) not checked -> $target"
+    Write-Host "Upkeep: $($findings.Count) $(if ($findings.Count -eq 1) { 'finding' } else { 'findings' }), $($failed.Count) $(if ($failed.Count -eq 1) { 'source' } else { 'sources' }) not checked -> $target"
     foreach ($s in $failed) { Write-Warning "Upkeep could not check $($s.name): $($s.detail)" }
 }
 
@@ -1031,7 +1045,7 @@ function Invoke-Analyze {
         $null = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
         foreach ($e in @($errors)) { "$($file.FullName):$($e.Extent.StartLineNumber):$($e.Extent.StartColumnNumber) $($e.Message)" }
     }
-    if ($parseErrors) { $parseErrors | Write-Host; throw "$(@($parseErrors).Count) parse error(s)." }
+    if ($parseErrors) { $parseErrors | Write-Host; throw "$(@($parseErrors).Count) parse $(if (@($parseErrors).Count -eq 1) { 'error' } else { 'errors' })." }
     # An exception here is the analyzer failing, not a finding; one retry after a reload, with the warning left in the log.
     $results = try { foreach ($p in $paths) { Invoke-ScriptAnalyzer -Path $p -Recurse -Settings $settings } }
     catch {
@@ -1041,7 +1055,7 @@ function Invoke-Analyze {
     }
     if ($results) {
         $results | Format-Table -AutoSize RuleName, Severity, ScriptName, Line, Message | Out-String -Width 200 | Write-Host
-        throw "PSScriptAnalyzer reported $(@($results).Count) finding(s)."
+        throw "PSScriptAnalyzer reported $(@($results).Count) $(if (@($results).Count -eq 1) { 'finding' } else { 'findings' })."
     }
     Write-Host 'PSScriptAnalyzer: clean'
 }
@@ -1075,7 +1089,7 @@ function Invoke-Test {
     $config.TestResult.OutputPath = Join-Path $OutRoot 'test-results.xml'
 
     $result = Invoke-Pester -Configuration $config
-    if ($result.FailedCount -gt 0) { throw "$($result.FailedCount) test(s) failed." }
+    if ($result.FailedCount -gt 0) { throw "$($result.FailedCount) $(if ($result.FailedCount -eq 1) { 'test' } else { 'tests' }) failed." }
 }
 
 function Invoke-Build {
@@ -1108,7 +1122,7 @@ function Invoke-Build {
     Update-ModuleManifest -Path (Join-Path $stage "$ModuleName.psd1") -FunctionsToExport $publicFunctions
     $null = Test-ModuleManifest -Path (Join-Path $stage "$ModuleName.psd1")
 
-    Write-Host "Staged $ModuleName $version with $($publicFunctions.Count) exported function(s) at $stage"
+    Write-Host "Staged $ModuleName $version with $($publicFunctions.Count) exported $(if ($publicFunctions.Count -eq 1) { 'function' } else { 'functions' }) at $stage"
     return $stage
 }
 
@@ -1124,7 +1138,7 @@ function Invoke-Sign {
         $sig = Set-AuthenticodeSignature -FilePath $f.FullName -Certificate $cert -HashAlgorithm SHA256 -TimestampServer $TimestampServer -IncludeChain All
         if ($sig.Status -ne 'Valid') { throw "Signing failed for $($f.FullName): $($sig.Status) $($sig.StatusMessage)" }
     }
-    Write-Host "Signed $($files.Count) file(s)"
+    Write-Host "Signed $($files.Count) $(if ($files.Count -eq 1) { 'file' } else { 'files' })"
 }
 
 function Invoke-Verify {
@@ -1142,9 +1156,9 @@ function Invoke-Verify {
         $sig = Get-AuthenticodeSignature -FilePath $f.FullName
         if ($sig.Status -ne 'Valid') { "$($f.FullName): $($sig.Status) $($sig.StatusMessage)" }
     }
-    if ($bad) { $bad | Write-Host; throw "$(@($bad).Count) file(s) without a valid Authenticode signature." }
+    if ($bad) { $bad | Write-Host; throw "$(@($bad).Count) $(if (@($bad).Count -eq 1) { 'file' } else { 'files' }) without a valid Authenticode signature." }
     $signer = (Get-AuthenticodeSignature -FilePath $files[0].FullName).SignerCertificate
-    Write-Host "Verified $($files.Count) signed file(s). Signer: $($signer.Subject) (expires $($signer.NotAfter.ToString('yyyy-MM-dd')))"
+    Write-Host "Verified $($files.Count) signed $(if ($files.Count -eq 1) { 'file' } else { 'files' }). Signer: $($signer.Subject) (expires $($signer.NotAfter.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)))"
     $script:Verified = $true
 }
 

@@ -29,7 +29,7 @@ BeforeAll {
         '05-auth-registration', '05-per-user-mfa', '06-users', '06-users-guests', '06-guest-sponsors', '07-groups', '07-groups-dynamic-status', '08-entra-devices', '08-bitlocker-keys-by-device',
         '09-intune-managed-devices', '09-autopilot-devices', '09-intune-apps', '10-app-registrations', '10-app-registration-owners', '10-app-federated-credentials', '10-app-signin-activity',
         '10-oauth2-delegated-grants', '10-service-principals', '11-risky-users', 'def-01-devices', 'def-02-av-state',
-        'exo-09-mailboxes', 'exo-10-cas-mailboxes', 'exo-12-remote-powershell-users', 'spo-sites'
+        'exo-09-mailboxes', 'exo-10-cas-mailboxes', 'exo-12-remote-powershell-users', 'spo-sites', 'az-25-managed-identity-federated-credentials'
     )
 
     # The commands that read a file whole, and how each is told which file: the parameter, or the position of an

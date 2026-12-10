@@ -91,7 +91,7 @@ function Add-PostureException {
     if (-not $PSBoundParameters.ContainsKey('Owner')) { $Owner = [string](Read-PostureAnswer -Question 'Who owns the risk?' -Default '') }
     if (-not $PSBoundParameters.ContainsKey('Approver')) { $Approver = [string](Read-PostureAnswer -Question 'Who approved it? (blank if nobody yet)' -Default '') }
     if (-not $PSBoundParameters.ContainsKey('Expires')) {
-        $default = [datetime]::UtcNow.Date.AddYears(1).ToString('yyyy-MM-dd')
+        $default = [datetime]::UtcNow.Date.AddYears(1).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
         while ($true) {
             $text = [string](Read-PostureAnswer -Question 'Accepted until (yyyy-MM-dd)?' -Why 'After this date the check fails again until someone decides again.' -Default $default)
             $parsed = [datetime]::MinValue
@@ -99,11 +99,11 @@ function Add-PostureException {
             Write-Warning "$text is not a date in yyyy-MM-dd form."
         }
     }
-    if ($Expires.Date -le [datetime]::UtcNow.Date) { throw "The expiry $($Expires.ToString('yyyy-MM-dd')) is not in the future." }
+    if ($Expires.Date -le [datetime]::UtcNow.Date) { throw "The expiry $($Expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)) is not in the future." }
 
     $path = Join-Path $folder 'exceptions.json'
     $list = @(Read-PostureExceptionFile -Path $path | Where-Object { -not ($_['check'] -eq $Check -and [string]$_['object'] -eq [string]$Object) })
-    $new = [ordered]@{ check = $Check; object = $(if ($Object) { $Object } else { $null }); justification = $Justification; owner = $Owner; approver = $Approver; expires = $Expires.ToString('yyyy-MM-dd'); recordedUtc = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    $new = [ordered]@{ check = $Check; object = $(if ($Object) { $Object } else { $null }); justification = $Justification; owner = $Owner; approver = $Approver; expires = $Expires.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); recordedUtc = [datetime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
     $list += $new
     if (-not $PSCmdlet.ShouldProcess($path, "Accept the risk of $Check$(if ($Object) { " for $Object" })")) { return }
     Save-PostureJsonFile -Path $path -InputObject ([ordered]@{ exceptions = @($list) }) -Confirm:$false

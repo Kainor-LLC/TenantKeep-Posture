@@ -28,6 +28,18 @@ Describe 'Demo tenant' {
         @($rows | Where-Object { -not $_.Contains('Secret') }).Count | Should -Be 0 -Because 'the collector writes Secret on every row of 09-intune-policy-settings'
     }
 
+    It "writes only risky users the collector's filter lets through" {
+        # The collector asks Graph for the open cases only, so a row in any other state cannot come from a live run.
+        $collector = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Invoke-PostureEntraCollection.ps1')
+        $request = [regex]::Match($collector, 'identityProtection/riskyUsers\?[^"]*')
+        $request.Success | Should -BeTrue -Because 'the collector reads the risky users through one request'
+        $admitted = @([regex]::Matches($request.Value, "riskState eq '(\w+)'") | ForEach-Object { $_.Groups[1].Value })
+        $admitted.Count | Should -BeGreaterThan 0 -Because 'the request filters on riskState'
+        $rows = @(Get-Content -Raw -LiteralPath (Join-Path $script:Made.Evidence '11-risky-users.json') | ConvertFrom-Json -AsHashtable)
+        $rows.Count | Should -BeGreaterThan 0
+        @($rows | Where-Object { [string]$_['RiskState'] -cnotin $admitted } | ForEach-Object { "$($_['UserPrincipalName']): $($_['RiskState'])" }) | Should -BeNullOrEmpty -Because "the collector admits only $($admitted -join ' and ')"
+    }
+
     It 'runs every fact provider without stopping' {
         $crashed = @($script:Results | Where-Object { [string]$_['reason'] -match 'Fact provider for' })
         $crashed | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
@@ -35,21 +47,26 @@ Describe 'Demo tenant' {
 
     It 'leaves unevaluated only what the demo leaves out on purpose' {
         # Azure and Active Directory are not part of it, Global Secure Access is unlicensed, the organisation holds no
-        # Workload Identities licence (CA-026, CA-027, ID-087), and a few Copilot gates wait on an attestation or a report
-        # nobody can collect.
-        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'ID-073', 'OP-007', 'CA-026', 'CA-027', 'ID-087', 'DEV-048'
+        # Workload Identities licence (CA-026, CA-027, ID-087), a few Copilot gates wait on an attestation or a report
+        # nobody can collect, and a settings catalog policy whose reach is not known leaves EP-009 with no answer (so the
+        # AI brief shows a cause, since 2026-12-09).
+        $expected = 'AZ-*', 'HY-*', 'NET-*', 'CP-*', 'GV-005', 'ID-014', 'ID-073', 'OP-007', 'CA-026', 'CA-027', 'ID-087', 'DEV-048', 'EP-009'
         $left = @($script:Results | Where-Object { $r = $_; $r['status'] -eq 'notEvaluated' -and -not @($expected | Where-Object { $r['id'] -like $_ }).Count })
         $left | ForEach-Object { "$($_['id']): $($_['reason'])" } | Should -BeNullOrEmpty
         @($script:Results | Where-Object { [string]$_['reason'] -match '^No target set' }) | Should -BeNullOrEmpty -Because 'the profile sets the targets the organisation chooses'
     }
 
-    It 'answers the email checks that read the subscriptions as the demo sets them up' {
+    It 'answers the email checks as the demo sets them up' {
         $em043 = @($script:Results | Where-Object { $_['id'] -eq 'EM-043' })[0]
         $em043['status'] | Should -Be 'notApplicable' -Because 'delicensing resiliency applies above 5,000 Exchange licences and the demo holds 400'
         [string]$em043['reason'] | Should -Match '\b400\b'
         $em044 = @($script:Results | Where-Object { $_['id'] -eq 'EM-044' })[0]
         $em044['status'] | Should -Be 'pass' -Because 'the E5 subscription holds Defender for Office 365 Plan 2 and no onmicrosoft.com domain had a heavy day'
         [string]$em044['reason'] | Should -Match 'advanced hunting' -Because 'with Plan 2 held, EM-044 reads the outbound mail, not the mailboxes'
+        # The demo's anti-malware policy is shaped as Exchange Online returns it, with no EnableInternalSenderNotifications.
+        $em041 = @($script:Results | Where-Object { $_['id'] -eq 'EM-041' })[0]
+        $em041['status'] | Should -Be 'notApplicable' -Because "Exchange Online does not return the notice to internal senders ($($em041['reason']))"
+        @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Evidence 'exo-04-eop-malware.json') | ConvertFrom-Json -AsHashtable) | Where-Object { $_.Contains('EnableInternalSenderNotifications') }) | Should -BeNullOrEmpty
     }
 
     It 'dates the run from the day it is built, so the findings it shows do not age' {

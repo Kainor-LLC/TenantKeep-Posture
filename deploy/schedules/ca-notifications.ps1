@@ -9,6 +9,35 @@
     opts into. Everything here goes to the customer's own services (their Teams, their mailbox, their SMTP relay).
 #>
 
+function Get-CaRiskCount {
+    <#
+    .SYNOPSIS
+        The number of risk-relevant changes a comparison found, or $null when it does not say or says something that is
+        not a whole number. A count that was not read is never taken for none.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] [object] $Comparison)
+
+    $raw = $(if ($Comparison -is [System.Collections.IDictionary]) { $Comparison['RiskRelevantCount'] } elseif ($Comparison.PSObject.Properties['RiskRelevantCount']) { $Comparison.RiskRelevantCount } else { $null })
+    $n = 0
+    if ($null -eq $raw -or $raw -is [bool] -or -not [int]::TryParse([string]$raw, [System.Globalization.NumberStyles]::Integer, [cultureinfo]::InvariantCulture, [ref] $n) -or $n -lt 0) { return $null }
+    return $n
+}
+
+function Get-CaRiskTitle {
+    <#
+    .SYNOPSIS
+        The headline of a change notice: the count of risk-relevant changes, none, or that the count is not known.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()] $Count)
+
+    if ($null -eq $Count) { return 'Conditional Access: could not tell how many risk-relevant changes there are' }
+    if ($Count -eq 0) { return 'Conditional Access: no risk-relevant changes' }
+    return "Conditional Access: $Count risk-relevant $(if ($Count -eq 1) { 'change' } else { 'changes' })"
+}
+
 function Get-CaChangeNotificationContent {
     <#
     .SYNOPSIS
@@ -25,9 +54,9 @@ function Get-CaChangeNotificationContent {
 
     $ErrorActionPreference = 'Stop'
     $h = { param($t) [System.Net.WebUtility]::HtmlEncode([string]$t) }
-    $count = [int]$Comparison.RiskRelevantCount
+    $count = Get-CaRiskCount -Comparison $Comparison
     $label = if ($TenantLabel) { " ($TenantLabel)" } else { '' }
-    $subject = if ($count -gt 0) { "Conditional Access: $count risk-relevant change(s)$label" } else { "Conditional Access: no risk-relevant changes$label" }
+    $subject = "$(Get-CaRiskTitle -Count $count)$label"
 
     $rows = foreach ($r in @($Comparison.Diff.risk)) {
         "<tr><td style=`"padding:4px 8px;color:#cf222e;font-weight:600`">$(& $h $r.rule)</td><td style=`"padding:4px 8px`">$(& $h $r.subject)</td><td style=`"padding:4px 8px`">$(& $h $r.detail)</td></tr>"
@@ -37,7 +66,7 @@ function Get-CaChangeNotificationContent {
 <html><body style="font-family:Helvetica,Arial,sans-serif;font-size:14px;color:#1b1f23">
 <h2 style="color:#1F3A5F">$(& $h $subject)</h2>
 <p>Between <strong>$(& $h $BeforeName)</strong> and <strong>$(& $h $AfterName)</strong>. Policies added $($c.added), removed $($c.removed), renamed $($c.renamed), state changed $($c.stateChanged), modified $($c.modified); locations $($c.locations), strengths $($c.strengths), groups drifted $($c.scope).</p>
-$(if ($count -gt 0) { "<table style=`"border-collapse:collapse;border:1px solid #d9dee3`"><thead><tr><th style=`"text-align:left;padding:4px 8px`">Rule</th><th style=`"text-align:left;padding:4px 8px`">Subject</th><th style=`"text-align:left;padding:4px 8px`">Detail</th></tr></thead><tbody>$($rows -join '')</tbody></table>" } else { '<p>No risk-relevant changes.</p>' })
+$(if ($count -gt 0) { "<table style=`"border-collapse:collapse;border:1px solid #d9dee3`"><thead><tr><th style=`"text-align:left;padding:4px 8px`">Rule</th><th style=`"text-align:left;padding:4px 8px`">Subject</th><th style=`"text-align:left;padding:4px 8px`">Detail</th></tr></thead><tbody>$($rows -join '')</tbody></table>" } elseif ($null -eq $count) { "<p>The comparison did not say how many risk-relevant changes it found, so whether anything risky changed is not known. Open ca-changes.html to see what changed.$(if (@($rows).Count -gt 0) { '</p><table style="border-collapse:collapse;border:1px solid #d9dee3"><tbody>' + ($rows -join '') + '</tbody></table>' } else { '</p>' })" } else { '<p>No risk-relevant changes.</p>' })
 <p>The full change report is attached (ca-changes.html) and in the snapshot folder.</p>
 <p style="color:#5c6670;font-size:12px">Sent by the TenantKeep Posture schedule in your environment. Nothing was sent anywhere else.</p>
 </body></html>
@@ -112,7 +141,7 @@ function Send-CaTeamsCard {
                     type      = 'AdaptiveCard'
                     version   = '1.4'
                     body      = @(
-                        @{ type = 'TextBlock'; size = 'Large'; weight = 'Bolder'; text = "Conditional Access: $($Comparison.RiskRelevantCount) risk-relevant change(s)" }
+                        @{ type = 'TextBlock'; size = 'Large'; weight = 'Bolder'; text = (Get-CaRiskTitle -Count (Get-CaRiskCount -Comparison $Comparison)) }
                         @{ type = 'TextBlock'; wrap = $true; text = "Between $BeforeName and $AfterName. Report: ca-changes.html in the snapshot folder." }
                         @{ type = 'FactSet'; facts = $facts }
                     )

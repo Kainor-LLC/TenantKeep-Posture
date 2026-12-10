@@ -1,0 +1,16 @@
+{
+  "item": "MT.1251",
+  "breaks": "The only Android app protection policy asks Play Integrity for certified devices and only warns when a phone fails.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-device-conditions.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "AppActionIfAndroidSafetyNetDeviceAttestationFailed"
+      ],
+      "set": "warn"
+    }
+  ]
+}

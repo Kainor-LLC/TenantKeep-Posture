@@ -292,7 +292,9 @@ Describe 'Invoke-PostureCollection' {
             $catalog = @(& $script:Read '09-intune-config-profiles-settings-catalog')
             @($catalog | Where-Object Id -eq 'sc1')[0].Targets | Should -Be @('group', 'groupExcluded')
             @($catalog | Where-Object Id -eq 'sc2')[0].Targets | Should -Be @('allDevices+filter')
-            @($catalog | Where-Object Id -eq 'sc3')[0].Targets | Should -Be @('unknown') -Because 'a target that does not say its kind is unknown'
+            @($catalog | Where-Object Id -eq 'sc2')[0].Assignments | Should -Be 1 -Because 'a filter narrows whom an assignment reaches and does not take it away, as Maester 3.0.0 counts it'
+            @($catalog | Where-Object Id -eq 'sc3')[0].Targets | Should -Be @('group', 'unknown') -Because 'a target that does not say its kind is unknown'
+            @($catalog | Where-Object Id -eq 'sc3')[0].Assignments | Should -Be 1 -Because 'the assignment with no target is not counted, and the group settles that sc3 reaches somebody'
             $draft = @($catalog | Where-Object Id -eq 'sc4')[0]
             $draft.PSObject.Properties.Name | Should -Contain 'Targets'
             @($draft.Targets).Count | Should -Be 0
@@ -396,7 +398,7 @@ Describe 'Invoke-PostureCollection' {
             $profilePath = Join-Path $script:Root 'id003-profile.json'
             '{ "version": 1, "identityModel": "hybrid-connect" }' | Set-Content -LiteralPath $profilePath
             $id003 = @((Invoke-PostureChecks -Evidence $script:R.Folder -Domain identity -ProfilePath $profilePath -OutputPath (Join-Path $script:Root 'id003') -PassThru).results | Where-Object { $_.id -eq 'ID-003' })[0]
-            $id003.reason | Should -Not -Match 'whose rows say whether they are synced|row\(s\) do not say' -Because $id003.reason
+            $id003.reason | Should -Not -Match 'whose rows say whether they are synced|rows? do(es)? not say' -Because $id003.reason
             $id003.status | Should -BeIn 'pass', 'fail'
             $e = & $script:Read '04-role-assignments-pim-eligible'
             $e[0].AssignmentType | Should -Be 'Eligible'
@@ -1065,6 +1067,16 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
+    Context 'The settings catalog policy list' {
+        It 'asks Graph for every platform name, newer ones included, rather than unknownFutureValue' {
+            $script:PolicyListHeaders = $null
+            Mock -ModuleName TenantKeep.Posture Invoke-MgGraphRequest -ParameterFilter { $Uri -match '/deviceManagement/configurationPolicies\?' } { $script:GraphAsked.Add([string]$Uri); $script:PolicyListHeaders = $Headers; & $script:GraphRoute $Uri $PesterBoundParameters['Body'] }
+            $null = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'platform-names') -Collector Intune -SkipCaSnapshot -PassThru -WarningAction SilentlyContinue 6>$null
+            $script:PolicyListHeaders | Should -Not -BeNullOrEmpty -Because 'the list of settings catalog policies was read with headers'
+            $script:PolicyListHeaders['Prefer'] | Should -Be 'include-unknown-enum-members'
+        }
+    }
+
     Context 'Android Enterprise not set up, or refused' {
         It 'records NotFound when Intune answers 404, and fails the step on another status whose text says NotFound' {
             $env:TKP_TEST_ANDROID = 'missing'
@@ -1119,7 +1131,7 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
-    Context 'a policy whose only assignment excludes a group' {
+    Context 'a policy whose assignments exclude a group, or do not say whom they reach' {
         BeforeAll {
             # Collects Intune with the policies TKP_TEST_EXCLUDED names, and judges the devices and endpoint checks on it.
             $script:CollectExcluded = {
@@ -1161,6 +1173,56 @@ Describe 'Invoke-PostureCollection' {
             @($mac.Targets) | Should -Be @('group', 'groupExcluded')
             foreach ($id in 'EP-016', 'EP-018') { $got.By[$id].status | Should -Be 'pass' -Because "$id ($($got.By[$id].reason))" }
             @($got.By['DEV-027'].affected | ForEach-Object { $_.name }) | Should -Not -Contain 'macOS'
+        }
+
+        # Maester 3.0.0 counts an assignment as reaching somebody when its target has a kind that does not start with
+        # exclusion (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy, Get-MtMacOSGatekeeperEnforcement, which
+        # also drops one with no id), so a target with no kind, or an assignment with no id, counts as nobody there.
+        # Here it is not known whom it reaches, which leaves the policy's assignment with no answer unless another
+        # assignment settles it.
+        It 'leaves out the count of a policy whose only assignment <What>, and the checks on it have no answer' -ForEach @(
+            @{ What = 'has a target that does not say its kind'; Kind = 'untyped'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('unknown') }
+            @{ What = 'has no target'; Kind = 'no-target'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('unknown') }
+            @{ What = 'that could reach somebody has no id, beside an excluded group'; Kind = 'no-id'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('groupExcluded', 'unknown') }
+        ) {
+            $got = & $script:CollectExcluded $Kind
+            foreach ($policy in @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -In 'cp2', 'cp4')) {
+                $policy.PSObject.Properties.Name | Should -Not -Contain 'Assignments' -Because "whom $($policy.Id) reaches is not known, which is neither assigned nor unassigned"
+                @($policy.Targets) | Should -Be $Targets
+            }
+            foreach ($id in $Ids) { $got.By[$id].status | Should -Be 'notEvaluated' -Because "$id ($($got.By[$id].reason))" }
+            $got.By['EP-018'].reason | Should -Match 'does not say whom it is assigned to in 09-intune-compliance-policies\.json' -Because 'collecting again does not help; the policy''s assignments do'
+        }
+
+        It 'counts a policy as assigned when <What>, as Maester 3.0.0 does' -ForEach @(
+            @{ What = 'a group it includes stands beside a target that does not say its kind'; Kind = 'untyped-mixed'; Targets = @('group', 'unknown') }
+            @{ What = 'its only target is of a kind the collector does not know'; Kind = 'unknown'; Targets = @('unknown') }
+        ) {
+            $got = & $script:CollectExcluded $Kind
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 1
+            @($mac.Targets) | Should -Be $Targets
+            foreach ($id in 'EP-016', 'EP-018') { $got.By[$id].status | Should -Be 'pass' -Because "$id ($($got.By[$id].reason))" }
+        }
+
+        It 'counts no assignment for an exclusion whose kind is written without the leading #, as Maester 3.0.0 matches it' {
+            $got = & $script:CollectExcluded 'bare-exclusion'
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 0
+            @($mac.Targets) | Should -Be @('groupExcluded') -Because 'Targets reads the exclusion the way the count does'
+            foreach ($id in 'EP-016', 'EP-018', 'DEV-027') { $got.By[$id].status | Should -Be 'fail' -Because "$id ($($got.By[$id].reason))" }
+        }
+
+        # A Configuration Manager collection: Maester 3.0.0's helpers count it as reaching somebody, Microsoft's Zero
+        # Trust test 41051 does not. The file keeps Maester's count and the kind; a check that gives credit for an
+        # assigned settings catalog policy reads the kind and gives it none.
+        It 'keeps the count and the kind of a policy assigned only to a Configuration Manager collection, and EP-016 gives it no credit' {
+            $got = & $script:CollectExcluded 'cm-only'
+            $sc = @((& $got.Read '09-intune-config-profiles-settings-catalog') | Where-Object Id -EQ 'sc5')[0]
+            $sc.Assignments | Should -Be 1 -Because 'Maester 3.0.0 counts the collection'
+            @($sc.Targets) | Should -Be @('configurationManagerCollection')
+            @((& $got.Read '09-intune-policy-settings') | Where-Object PolicyId -EQ 'sc5').Count | Should -BeGreaterThan 0 -Because 'its settings are saved with the assigned ones, for the checks that count a setting that turns something off'
+            $got.By['EP-016'].status | Should -Be 'fail' -Because "Gatekeeper and the firewall are set only in a policy for a Configuration Manager collection ($($got.By['EP-016'].reason))"
         }
     }
 
@@ -1236,7 +1298,7 @@ Describe 'Invoke-PostureCollection' {
             $env:TKP_TEST_ROLEGROUP = 'spdenied'
             try { $r = Invoke-PostureCollection -OutputFolder (Join-Path $script:Root 'rolegroup-sp') -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -PassThru -WarningAction SilentlyContinue }
             finally { Remove-Item Env:TKP_TEST_ROLEGROUP -ErrorAction SilentlyContinue }
-            @($r.Errors | Where-Object { $_ -like 'Role group service principals ::*service principals among the members of 1 group(s) that hold a role could not be read*' }).Count | Should -Be 1
+            @($r.Errors | Where-Object { $_ -like 'Role group service principals ::*service principals among the members of 1 group that holds a role could not be read*' }).Count | Should -Be 1
             @($r.Errors | Where-Object { $_ -like 'Role holders ::*' }).Count | Should -Be 0 -Because 'the people were read'
             $s = Get-Content -Raw (Join-Path $r.Folder '04-role-holders-service-principals-summary.json') | ConvertFrom-Json
             @($s.ServicePrincipalGroupsNotRead) | Should -Be @('Tier 0 Admins')
@@ -1348,7 +1410,7 @@ Describe 'Invoke-PostureCollection' {
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain identity -PassThru
             $id071 = @($run.results | Where-Object id -eq 'ID-071')[0]
             $id071.status | Should -Be 'fail' -Because ([string]$id071.reason)
-            ($id071 | ConvertTo-Json -Depth 6) | Should -Match 'owner\(s\) without its role; holds'
+            ($id071 | ConvertTo-Json -Depth 6) | Should -Match '\d+ owners? without its role; holds'
         }
     }
 
@@ -1361,13 +1423,13 @@ Describe 'Invoke-PostureCollection' {
             @($s.GroupsNotRead) | Should -Be @('Tier 0 Admins')
             $s.GroupsRead | Should -Be 0
             @(Get-Content -Raw (Join-Path $r.Folder '04-role-holders.json') | ConvertFrom-Json).Count | Should -Be 4 -Because 'the people the assignments name are still written'
-            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group(s) that hold a role could not be read*' }).Count | Should -Be 1
+            @($r.Errors | Where-Object { $_ -like 'Role holders ::*members of 1 group that holds a role could not be read, so who holds the role through that group is unknown:*' }).Count | Should -Be 1
 
             # The checks that count administrators say what they could not see.
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain auth, identity -PassThru
             $by = @{}; foreach ($x in $run.results) { $by[$x.id] = $x }
             $by['AU-008'].status | Should -Be 'fail' -Because 'Admin Two has nothing registered, whatever the group holds'
-            $by['AU-008'].reason | Should -Match 'the members of 1 group\(s\) that hold a role were not read \(Tier 0 Admins\)'
+            $by['AU-008'].reason | Should -Match 'the members of 1 group that holds a role were not read \(Tier 0 Admins\)'
             $by['ID-003'].status | Should -Be 'fail' -Because 'Admin Two is synced'
             $by['ID-003'].reason | Should -Match 'Judged on the role holders that were read'
             $by['ID-001'].status | Should -Be 'pass' -Because 'the group holds Security Administrator, not Global Administrator: the count is whole'
@@ -1744,20 +1806,20 @@ Describe 'Invoke-PostureCollection' {
             try {
                 $folder = Join-Path $script:Root 'failed-since'
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -WarningVariable first -WarningAction SilentlyContinue 6>$null
-                $said = @($first | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' })
+                $said = @($first | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' })
                 $said.Count | Should -Be 1
-                $said[0] | Should -Match '^\d+ step\(s\) failed; see '
+                $said[0] | Should -Match '^\d+ steps? failed; see '
                 $before = @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count
 
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Intune -SkipCaSnapshot -WarningVariable second -WarningAction SilentlyContinue 6>$null
                 @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count | Should -Be $before -Because 'the Intune collection has no failure of its own here'
-                @($second | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' }) | Should -BeNullOrEmpty -Because 'the failures in errors.txt are the earlier collection''s'
+                @($second | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' }) | Should -BeNullOrEmpty -Because 'the failures in errors.txt are the earlier collection''s'
 
                 $null = Invoke-PostureCollection -OutputFolder $folder -Collector Entra -SkipCaSnapshot -SkipPerUserMfa -WarningVariable third -WarningAction SilentlyContinue 6>$null
                 $after = @(Get-Content -LiteralPath (Join-Path $folder 'errors.txt')).Count
-                $said = @($third | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'step\(s\) failed' })
+                $said = @($third | ForEach-Object { [string]$_ } | Where-Object { $_ -match 'steps? failed' })
                 $said.Count | Should -Be 1
-                $said[0] | Should -Match "^$($after - $before) more step\(s\) failed since this collection began \($after in the run\); see "
+                $said[0] | Should -Match "^$($after - $before) more steps? failed since this collection began \($after in the run\); see "
             }
             finally { $env:TKP_TEST_PIM = 'ok' }
         }
@@ -1788,7 +1850,7 @@ Describe 'Invoke-PostureCollection' {
     Context 'scope check' {
         It 'refuses without the core scopes' {
             Mock -ModuleName TenantKeep.Posture Get-MgContext { [pscustomobject]@{ TenantId = 't'; Account = 'a'; AuthType = 'Delegated'; Scopes = @('User.Read') } }
-            { Invoke-PostureCollection -OutRoot $script:Root } | Should -Throw '*missing scope(s)*'
+            { Invoke-PostureCollection -OutRoot $script:Root } | Should -Throw '*missing scope*'
         }
     }
 }

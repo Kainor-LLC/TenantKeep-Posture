@@ -18,6 +18,12 @@
       "text": "$id/tables?api-version=2022-10-01",
       "namespace": "Microsoft.OperationalInsights",
       "reason": "The retention of the security tables is read from the workspace's tables; $id is the workspace's resource id from Resource Graph."
+    },
+    {
+      "file": "Invoke-PostureAzureCollection.ps1",
+      "text": "$id/federatedIdentityCredentials?api-version=2024-11-30",
+      "namespace": "Microsoft.ManagedIdentity",
+      "reason": "The federated identity credentials of a user-assigned managed identity; $id is the identity's resource id from Resource Graph (microsoft.managedidentity/userassignedidentities)."
     }
   ],
   "notArm": [

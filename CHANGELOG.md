@@ -7,6 +7,336 @@ heading, which GitHub limits to 125,000 characters, so a version with more to sa
 its section and its entries under a heading of their own after it. Dates in the entries are the day the work
 landed on main.
 
+## 0.5.0-alpha (2026-12-10)
+
+The short version, for someone coming from 0.4.3-alpha.
+
+- The catalog holds 582 checks in 16 domains (catalog 2026.12.1), where 0.4.3-alpha had 572. The ten new ones are
+  EP-058 to EP-066 (app protection on iOS and Android) and EM-051 (Exchange application access policies). 241 Maester
+  3.0.0 tests are covered, where 226 were.
+- No permission was added to or taken off the TenantKeep app or the second app, so there is nothing new to approve.
+  The new reads (Intune app protection settings, the security baselines made from templates, Exchange application
+  access policies, the federated credentials of user-assigned managed identities) use permissions and roles the
+  module already asks for.
+- The Intune checks read whom each policy reaches from the kinds of targets it names. A policy assigned only to
+  Configuration Manager collections gets no credit for a setting a check asks for, and a policy whose reach is not
+  known gives the check no answer where the answer turns on it, naming the policy. Collect Intune again: evidence
+  collected before 0.4.3 does not say whom a policy reaches.
+- EP-008 reads every source of attack surface reduction rules that Intune merges, and a rule that two policies set
+  differently is no longer judged at the stronger state. The ASR chart shows rules in warn, and rules whose state is
+  not certain, apart from Block.
+- ai-brief.md lists the checks with no answer by cause, with a question for each cause someone can settle, says the
+  licence state once, and asks whether a profile answer is real or only the default. Its JSON block is schemaVersion 2.
+- The copy made to share, the Copy for Support block and the diagnostics zip hide the folders above the run, the
+  account and machine names, and SharePoint addresses in every cloud.
+- A collection could end with a crash (exit code 134) or hang at exit, and a resume right after a killed run could be
+  refused for up to ten minutes. All three are fixed.
+- Messages that said `step(s)`, `scope(s)` and the like now say the singular or the plural. A script that matches
+  "step(s) failed" or "missing scope(s)" needs to match the new wording.
+
+Every change, entry by entry.
+
+### Checks
+
+- New checks EP-058 to EP-065: for each phone platform, whether an assigned app protection policy asks for a strong
+  PIN (six digits or more, simple PINs blocked, five tries at most); keeps organization data in managed apps, with
+  Save As, backups and on Android screen capture blocked, encrypted whenever the device is locked; sets minimum OS and
+  app versions, checks access again within 12 hours offline and wipes after 90 days; and blocks or wipes above a Low
+  device threat level. Filed under Maester's MT.1238 to MT.1250. Needs an Intune collection made with this version or
+  later.
+- New check EP-066, filed under Maester's MT.1251: an assigned Android app protection policy asks Google's Play
+  Integrity check for basic integrity and device integrity, and blocks access or wipes the data when a phone fails.
+  Maester passes basic integrity alone; EP-066 does not. Applies where the profile names Android.
+- EP-061 and EP-065 also need a mobile threat defense connector that is in use, whose data app protection uses on
+  the platform, and that Intune heard from lately: within 7 days, or within the tenant's own limit
+  (partnerUnresponsivenessThresholdInDays, the days without a heartbeat after which Intune marks a partner
+  unresponsive) where that is shorter. The affected row names the limit that applied. A connector that has gone quiet
+  does not count, whatever state it still shows, and one that has never reported (a heartbeat Graph sends empty or
+  dated in year 1) fails the check. One that does not say when it was heard from gives no answer, and the reason says
+  what is missing.
+- DEV-012 judges the heartbeat of Defender's connector the same way: against the shorter of 7 days and the tenant's
+  own limit. A tenant whose limit is shorter than 7 days can move from pass to fail, and a connector that gives a
+  heartbeat date but no count of days, which failed before, now has no answer.
+- The Intune collector reads the app protection settings (`09-intune-app-protection-settings`), in reads of their own
+  the device threat level (`09-intune-app-protection-threat`) and the device conditions, jailbreak and Play Integrity
+  (`09-intune-app-protection-device-conditions`), all on beta under DeviceManagementApps.Read.All, already held. On
+  each mobile threat defense connector it now also reads iosMobileApplicationManagementEnabled,
+  androidMobileApplicationManagementEnabled and partnerUnresponsivenessThresholdInDays.
+- EM-050 reads Exchange application access policies (`exo-08-app-access-policies`, from Get-ApplicationAccessPolicy,
+  under roles the module already asks for). An app whose overlapping Microsoft Graph mail, calendar, contacts or
+  mailbox settings grant a RestrictAccess policy limits to a group is no longer listed; one whose only policy denies it
+  a group is still listed, and its detail names the group. `full_access_as_app` and a policy for every app (`*`) are
+  not counted as limiting, and the detail says so, where it had said no policy limits the app. Without the policies,
+  such a grant has no answer: an evidence folder collected with 0.4.3-alpha has no policy file, so collect Exchange
+  again.
+- New check EM-051, filed under Maester's MT.1058: every app with a Microsoft Graph mail, mailbox settings, calendar
+  or contacts application permission in Entra is restricted by an Exchange application access policy for its own
+  application id. A deny-only policy, a policy for every app, or a scope in Exchange RBAC for Applications alone does
+  not take an app off the list, as in Maester; the detail of an app scoped by RBAC for Applications says Microsoft
+  recommends that, and to remove the Entra permission.
+- The Exchange collector writes an empty list of application access policies when Exchange answers that none exists
+  (ManagementObjectNotFoundException, or, for an error with no type name, a message that an object couldn't be found),
+  as Maester reads it, so EM-050 and EM-051 are judged in a tenant with no policy. Any other error still fails the
+  step.
+- ID-088 also judges the federated identity credentials of user-assigned managed identities. The Azure collector now
+  reads them with the Reader role it already has: one request per identity on Microsoft.ManagedIdentity 2024-11-30,
+  written to `az-25-managed-identity-federated-credentials`. A GitHub or GitLab subject that can be renamed fails on
+  either kind of holder, and the item says which kind. An identity deleted after the list was read (404 not found) is
+  counted as gone; any other failure fails the step once the others are written, so Run Health says why. The two kinds
+  of holder are read alike: where one was not read (its file or summary not collected, its file read in part, or
+  credentials that could not be read), a fail found in the other stands with a note, and otherwise the check has no
+  answer. A fail found in a credential file read in part stands too. ID-088 also has no answer when every identity
+  listed answered as gone, or when Azure was collected or tried on a profile that says `azure: none`. Collect Azure
+  again for the new file.
+- ID-060 has no answer, where it was judged, when the subscriptions show no Entra ID P1 and the profile records a
+  licence that brings P1 (Business Premium, Entra Suite, a Microsoft 365 suite) as one the subscriptions it was made
+  from could not show. Before, only P1 or P2 recorded that way did. Its reasons, and ai-brief.md, say "the profile
+  cannot say whether it holds it", not "the profile does not list it", for such a licence and for what a hand-written
+  `M365A5` or `M365G5` could bring. The licence gate already treated these as possibly held.
+
+### Whom an Intune policy reaches
+
+- An Intune assignment whose target does not say its kind, that has no target, or that has no id no longer counts
+  as assigned: a policy with nothing else to go on has no assignment count, and the checks give no answer on it. An
+  assignment that excludes a group now counts for nobody also when its kind is written without the leading `#`.
+  Collect Intune again for the new count.
+- The checks that read saved Intune settings count a setting only when the policy list says its policy is assigned:
+  EP-016, EP-018 and EP-046 look the compliance policy up in `09-intune-compliance-policies.json`, and EP-014 and
+  UX-017 look the update ring up in `09-intune-config-profiles-templates.json`. A setting of a policy the list leaves
+  without a count, does not have, or that names no policy (evidence whose settings rows lack `PolicyId`) gives no
+  answer instead of a pass, and the reason says which.
+- The settings catalog checks judge each policy by itself, reading whom it reaches from the kinds of targets its row
+  names rather than its count of assignments: EP-001 to EP-013, EP-015 to EP-017, EP-026 to EP-036, EP-047, EP-050,
+  DEV-010, DEV-011, UX-001, UX-002 and UX-014 to UX-016. A policy whose row does not say whom it reaches no longer
+  leaves all of them with no answer: a check passes when a policy known to reach somebody settles it, fails when it
+  fails whether or not that policy reaches anybody, and otherwise has no answer and names the policy. Only the
+  policies that bear on a check are named, and where several change the answer only together, all of them are.
+- A policy assigned only to Configuration Manager collections gets no credit for a setting a check asks for, as
+  Microsoft's Zero Trust test 41051 reads it, so a tenant can move from pass to fail; a setting in it that turns a
+  protection off or sets it lower still counts. DEV-010 and DEV-011 no longer count such a policy as an endpoint
+  security policy or a Windows LAPS policy present and assigned. UX-002 still counts Edge sign-in turned off from it,
+  as before.
+- `Targets` in the Intune policy lists reads an exclusion written without the leading `#` as `groupExcluded`, as the
+  count already did. Evidence collected before 0.4.3 has no `Targets`, so these checks give it no pass; collect Intune
+  again.
+- The checks that weigh several settings of one policy together (EP-005, EP-026 to EP-029, EP-031) take each policy
+  whose reach is not known in or out whole, trying the combinations of those policies, so a best case can no longer
+  take one setting of a policy and leave out another of the same policy. EP-029 fails, where it had no answer, when
+  every combination fails. Past ten such policies the bounds used before stand, which can only give fewer answers.
+- The reason a check has no answer on a policy whose reach is not known names each policy with its own cause: Graph
+  did not return its assignments, it comes from an older collection, it does not give its count of assignments as a
+  number, its count disagrees with its targets, or it is assigned to a target of a kind the collector does not know.
+  It says to collect Intune again only where that can change the answer; for a target of an unknown kind alone it
+  says to check the policy's assignments in Intune.
+- A policy whose reach is not known affects only the settings catalog checks, and an exception that covers every case
+  still applies.
+- DEV-009 and DEV-016 judge a platform restriction aimed only at Configuration Manager collections, on which they had
+  no answer: it closes nothing, and the way in it opens counts, so one that blocks personal devices beside an open
+  default fails. Microsoft documents assigning a platform restriction to groups or all users, never to a collection. A
+  restriction whose reach is not known for another reason still has no answer, and the reason says what is not known:
+  "a run before 0.4.1 did not read it" only for a row from such a run, and "collect Intune again" only where that can
+  change the answer. Two restrictions with the same name, or with none, are told apart by their ids.
+- The Intune collector asks Graph for every platform name of a settings catalog policy (the header
+  `Prefer: include-unknown-enum-members`), so the newer ones (androidEnterprise, aosp, visionOS, tvOS) are not sent as
+  `unknownFutureValue`. The endpoint checks know those names, so one Android Enterprise policy no longer leaves the
+  Windows settings checks with no answer. A platform still not known gives them no answer, naming the policy; for
+  `unknownFutureValue` the reason says to collect Intune again. Whether Graph honours the header on this endpoint is
+  not yet seen live (verify).
+- When `09-intune-config-profiles-settings-catalog.json` is missing, the endpoint checks say that file was not
+  collected, where they said only that no Intune policy evidence was in the folder.
+
+### Attack surface reduction rules (EP-008)
+
+- EP-008 fails a rule of Microsoft's Standard Protection baseline (abuse of exploited vulnerable signed drivers,
+  credential stealing from LSASS, persistence through WMI event subscription) that is in warn, which it accepted
+  before; warn is still accepted for the other rules. Filed under Maester's MT.1178, which asks for those three in
+  block or audit.
+- A rule that assigned policies set to different states was judged at the strongest. Intune applies none of them on a
+  device that gets both, so such a rule now fails when one of its states would fail on its own (off, warn on one of
+  those three rules, audit beyond `maxAsrRulesAudit`) and otherwise leaves the check with no answer. A state set by a
+  policy assigned only to Configuration Manager collections is merged too, as a conflict like any other. A tenant whose
+  policies disagree on a rule can move from pass to fail or to no answer.
+- EP-008 reads the rules of legacy Endpoint protection profiles (Microsoft Defender Exploit Guard) from the profile
+  settings the Intune collector already saves, and the rules of the security baselines and endpoint security profiles
+  made from templates, the older Defender for Endpoint baseline among them, from a new read. Intune merges both with
+  the others: one that sets a rule off beside a policy that blocks it fails the check, and a baseline that blocks the
+  only rule nothing else sets can make it pass. One whose rules were not read, or whose assignments are not known
+  where the answer turns on them, leaves the check with no answer unless a rule fails on its own.
+- A rule value TenantKeep does not read gives no answer, where it failed as not configured before, also when it
+  stands beside a value that is read.
+- The new read: `deviceManagement/templates` and `deviceManagement/intents`, with each intent's assignments and, where
+  it may reach somebody, its settings, batched, on Graph beta under DeviceManagementConfiguration.Read.All, written to
+  `09-intune-intents` and `09-intune-intent-settings`. Only the attack surface reduction settings are written. Evidence
+  collected before this version has no `09-intune-intents.json`, so EP-008 has no answer on it unless a rule fails on
+  its own; collect Intune again. The setting ids are taken from exported intents, not yet seen live (verify).
+- The ASR chart draws a rule in warn as Warn, in its own segment, where it was counted under Block, and a rule whose
+  state is not certain (policies that disagree, or a value TenantKeep does not read) as Not certain, never under
+  Block. Its takeaway says how many only warn, which a user can click past. Facts from an earlier report keep the old
+  drawing.
+
+### Reports and the AI brief
+
+- A new chart in report.html, App Protection by Platform: iOS and Android against the PIN, data protection,
+  conditional launch, the device threat level, the mobile threat defense connector and, on Android, Play Integrity,
+  each cell from the check that judges it (EP-058 to EP-066). A cell whose check has no answer is drawn as not read, a
+  platform the profile does not name is left out, and the takeaway counts the cells that fall short and those not
+  read.
+- ai-brief.md ends its path with "No answer yet, and how to get one". The checks whose cause someone can look up in an
+  admin center are listed once under that cause, each with its own reason: whom an Intune policy reaches, attack
+  surface reduction rules set differently or to a value TenantKeep does not read, a mobile threat defense connector
+  that does not say it is on and reporting, a Conditional Access policy or an Azure subscription in a state TenantKeep
+  does not know. Each cause has a question for the customer and a rule for the reader; where a check's reason says to
+  collect Intune again, both say that comes first. The rest are grouped by their reason.
+- A failing check whose answer stands whatever the rows TenantKeep could not judge has a "Rows not judged" line of its
+  own in ai-brief.md, never cut, and its affected count says it leaves those rows out.
+- When the tenant's licences are not known, ai-brief.md says so once, under Licences ("Cannot say which checks
+  apply", with the fix), and lists each check that waits with the licence it needs. The same part names the licences
+  the profile lists that no subscription carries. Not collected also names the files left from an earlier attempt and
+  the steps the run stopped in.
+- ai-brief.md no longer takes a profile's `azure: none` as an answer, since it is also the profile's default: with no
+  subscription listed, it asks whether that none is right, in one question with the Azure collection still to make,
+  and says how many checks wait once. Every profile answer equal to what `New-PostureProfile` writes when nobody
+  answers (platforms windows, identity cloud-only, phones mam, outside work governed, Copilot none, Azure none) has the
+  basis "the profile's value, which is also its default before anyone is asked", never "said by the customer". A
+  requirement several projects name says when the others need it for reasons of their own.
+- The JSON block of ai-brief.md is `schemaVersion` 2: it adds the ids under each cause (`noAnswerCauses`) and the
+  findings with rows not judged (`notJudged`). Nothing in version 1 changed.
+- findings.json is `schemaVersion` 4: `generatedUtc` and `collectedUtc` are ISO 8601 UTC (`2026-11-20T15:00:00Z`),
+  as findings.csv's "Checked" column is, where version 3 wrote them in US order with no zone. No key was added or
+  removed. A tool of your own that parsed the old form can tell the two apart by the version. An earlier run's
+  findings.json at version 3 is left as it is; the trend reads the earlier run's checks.json.
+- The reasons of CP-017 and CP-007 say what is missing in plain words, where they pointed at internal references, and
+  the reasons in the remediation plan for each project's prerequisites name what they are about.
+- When the run plan skipped a collector but some of its files are in the evidence (a partial or hand-made run), the
+  completion row in report.html, report.md and ai-brief.md says both, and which files, where it said only "Skipped
+  when the run started". A check that one of two files would answer is no longer counted as waiting for the second
+  when the first is there whole.
+
+### The copy made to share, Copy for Support and the diagnostics zip
+
+- The copy made to share writes the folders the run knows by what they are: the run's folder as `<run folder>` (a
+  command to collect again reads `Resume-PostureRun -Path <run folder>`), the client folder as `<the client folder>`,
+  and the folders above them, which can name your account, as `<a folder of this machine>`. Your home folder is
+  written `~`. A run folder outside your home folder is no longer printed whole.
+- The copy made to share keeps the module's own labels as they are (the baseline names in EP-001's rows, the attack
+  surface reduction rule titles, the parts of Teams in EM-049), where they were replaced by placeholders that could
+  match a policy of the tenant with the same name.
+- In the copy made to share and the support text, every address is found before any name is taken out, so a tenant
+  name inside one can no longer break it: a SharePoint address keeps none of its site path (`https://{name}.sharepoint.com/sites/...`
+  could leave the site's name), in every cloud (`-df`, `-mil.us`, `.us`, `.cn`, `.de`), quoted with spaces or not,
+  and a sign-in name keeps none of its own part. An `onmicrosoft` name keeps its cloud (`{tenant}.onmicrosoft.us`),
+  21Vianet's `partner.onmschina.cn` included. Ids and IP addresses are taken out before names too, so a name equal to
+  part of one cannot cut it; an Azure resource id is replaced whole.
+- The diagnostics zip and the private Copy for Support block hide the folders above the run and the client folder
+  the same way. A script outside the module and your home folder, or a data, log or settings file there, is written
+  by its file name alone; a Graph or Azure path and a web address stay as they are.
+- The transcript header in the diagnostics zip says `{user}`, `{machine}` and `{command}` for the account, the
+  computer and the command line that started PowerShell, and those names, with the ones PowerShell runs as (and on a
+  Mac its computer name, such as `Jane's MacBook Pro`), are written `{user}` and `{machine}` wherever they stand as
+  words, in every file and in the Copy for Support blocks. A machine name that holds the tenant's name is taken whole.
+- The copy made to share writes a script, or a data, log or settings file, outside the module and your home folder by
+  its file name, as the support text does, in every part of the copy. A Graph path under a version or one of Graph's
+  own camelCase names, an Azure path, a registry key, a path after `%VAR%` and a web address stay as they are; an
+  unversioned path under an ordinary word such as `/reports/` is written by its file name. An Azure resource id with
+  a spaced name part is replaced whole, while words after an id that are not part of it stay. Two keys that become
+  the same after a path is shortened are both kept (`x.json`, `x.json (2)`). The catalog's own text is never changed.
+- Dates and times written into the support text, the Run Health imports table, findings.json (`generatedUtc`,
+  `collectedUtc`), the findings.csv "Checked" column and detail lines are ISO 8601 UTC (`2026-11-20T15:00:00Z`),
+  where some came out in US order. `logs/imports.json` records the collection time the same way; a run folder holding
+  the old form still reads. findings.json is schemaVersion 4 for it (see Reports and the AI brief); a tool of your
+  own that parsed the old text form of those two fields needs the ISO form.
+
+### Reliability
+
+- A collection could end with PowerShell crashing (exit code 134) as the run lock's heartbeat was stopped from
+  outside while it ran. The heartbeat now ends of its own accord when told to, and is never stopped from outside.
+- PowerShell could hang at exit after a run that signed in through the token service. The service now ends within
+  about a second of being let go, whether anyone connects or not. A service left behind after a sign-out is emptied of
+  its refresh and access tokens at once, rather than keeping them until its next caller.
+- A resume seconds after a killed run could be refused for up to ten minutes on macOS: the killed process is listed
+  until its parent collects it, and its heartbeat was still fresh. A process in that state now counts as gone, on
+  macOS and Linux. Reading a process's state no longer changes `$LASTEXITCODE` in your session.
+- A resume without `-TeamsAppSignIn` no longer throws away the Teams app settings and app availability that an
+  earlier attempt in the same run read with it. When a step fails only because this sign-in cannot reach its source,
+  and reads nothing, the read made earlier in the run is kept: no failure is recorded, the console says so with the
+  time of the kept read, and Run Health lists it under Kept From an Earlier Read with both times. CL-014 and CL-029
+  keep their answers. A failure that can mean the tenant changed still replaces the earlier read: a permission
+  refused, a read that failed part way, or a Conditional Access refusal of the Teams sign-in itself.
+
+### Wording
+
+- Every message, reason and report line that said `(s)` or `(ies)` now uses the singular or the plural to match its
+  count, with the verb that agrees. A script that matches these messages needs the new wording, among them: "N
+  step(s) failed; see ..." (now "1 step failed" or "N steps failed"), "N more step(s) failed since this collection
+  began", "Graph session is missing scope(s): ..." (now "scope" or "scopes"), "N risk-relevant change(s)" and "N
+  risk-relevant Conditional Access change(s) between ..." from `Compare-PostureCaSnapshot`, and "N step(s) could not
+  be read".
+- The same for the deploy scripts (the Conditional Access notification subject and card, the snapshot cycle, the
+  runbooks, `Remove-PostureStaleGrant.ps1`, `Test-PostureReadOnly.ps1`, `deploy.ps1`), `build.ps1` and the weekly
+  upkeep workflow's "could not check N sources". Pronouns after a count of one agree with it ("what kind of mailbox it
+  is", "it is not fixed").
+- Dates no longer follow the computer's calendar: on a culture with another calendar a year could be written as, for
+  example, 2569. A run folder named that way by an earlier version sorts after the new ones until it is pruned.
+- ID-016 prints a sign-in count that is not a number as it was read, where it stopped the provider, and its last
+  sign-in time in ISO 8601 UTC, as do EP-020, ID-011, CL-007, HY-024 and HY-026 (HY-026 says when the evidence does
+  not give the date).
+
+### Conditional Access snapshot cycle
+
+- When a comparison does not say how many risk-relevant changes it found, the notification says so ("could not tell
+  how many risk-relevant changes there are") and is sent, instead of reading as no changes. The summary's
+  `RiskRelevantCount` and `HasRiskRelevantChanges` are then empty, a run with `-FailOnRiskRelevantChange` fails with a
+  message saying the count is not known, and the Automation runbook fails its job the same way.
+
+### From the first live run
+
+- NET-001 to NET-030 are not applicable when the subscriptions, read whole, show no Internet Access, Private Access or
+  Entra Suite licence, where they had no answer. A part number the report does not know still leaves them with no
+  answer when it may carry those plans. TenantKeep takes an add-on to be sold under its own part number with the plans
+  that make it (verify).
+- EM-041 is not applicable in Exchange Online: Microsoft documents the notice to internal senders for on-premises
+  Exchange only, and Exchange Online's anti-malware policies do not carry it. A mix of policies with and without it
+  still has no answer.
+- EP-019 and EP-020 read Defender's sensor states whatever their case and spacing ("No sensor data"); an onboarded
+  device with a state the report does not know counts as onboarded, and EP-020 then has no answer naming the state.
+- AU-017 reads the password method, which Microsoft applies tenant-wide without group targets, as naming no group.
+- PV-001, DEV-017 and ID-036 give reasons that say what can settle them instead of asking to collect again, which
+  would not help. A profile's licences recorded as not known are settled by the run's own subscriptions when those
+  were read whole, so PV-001 can now be judged where it had no answer.
+- The sample report shows EM-041 not applicable, as a real tenant does.
+- The Teams module's device code sign-in can work on macOS where the tenant allows it; many tenants block it.
+- Defender for Business servers (part number `Defender_for_Business_servers`) is a licence the report knows, as an
+  add-on that brings none of the licences the checks ask for. Microsoft's licensing list does not name it yet, so a
+  tenant that held it had E3, E5 and the E5 suite names it did not hold marked not known (and Business Premium too,
+  when the tenant did not hold that), and PV-001 and other checks had no answer. A move to a suite in the
+  licence advice neither keeps nor replaces it. Its service plans are as the live tenant returned them (verify). The
+  rest of the licensing data was checked against Microsoft's list of 2026-12-10 and nothing else changed.
+- The Azure checks whose resource the subscriptions, read whole, show is not there are not applicable, where they had
+  no answer and landed in Rows not judged: no SQL server (AZ-021), backup vault (AZ-026), Entra Domain Services
+  (AZ-028), Standard or Premium firewall policy (AZ-031), Premium one (AZ-032), Application Gateway or Front Door WAF
+  policy in use (AZ-033 to AZ-036), firewall, WAF, Front Door profile or protected address (AZ-037) or public IP
+  address in use (AZ-038). So are the Sentinel configuration checks (AZ-027, AZ-039 to AZ-050, AZ-058, AZ-059) where no
+  workspace is listed and Sentinel is on for none of the Log Analytics workspaces; OP-001 and AZ-057 still ask whether
+  a SIEM receives the logs. A list that was not collected or was read in part, a policy that does not say its tier,
+  kind or what it is attached to, a Sentinel onboarding state not read, or a profile that names Microsoft Sentinel
+  still leaves no answer. AZ-004 fails where Defender CSPM is on no subscription and every one was read, as AZ-051
+  does, instead of having no answer.
+
+### Collectors, demo and upkeep
+
+- The AD collector rounds every password and key age up to whole days, so an age a few hours past a check's limit is past it in the file, and writes no age instead of failing the step when the directory gives no date.
+- When the subscriptions were not read, ai-brief.md reads the profile's licences the way the licence gate does: a
+  suite name counts for what it brings, so a profile listing Microsoft 365 E5 lists Entra ID P1 and one listing
+  Office 365 E5 lists an E5 plan.
+- The demo tenant's risky users are all in a state the collector asks for (atRisk or confirmedCompromised); its
+  remediated user was one a live run could not return.
+- The demo tenant holds a settings catalog policy left from Configuration Manager days whose reach is not known, so
+  the sample report shows an unknown-reach cause and a Rows not judged line; EP-009 has no answer there, where it
+  passed.
+- The weekly upkeep also compares the AuthType values the module tells a person's sign-in from an application's by
+  with those of the Microsoft Graph SDK version the module is tested with, besides the newest, and reports a
+  difference naming that version; a test holds the build dependencies' Graph SDK pin to the tested version.
+
 ## 0.4.3-alpha (2026-12-07)
 
 The short version, for someone coming from 0.4.2-alpha.
@@ -18,10 +348,10 @@ The short version, for someone coming from 0.4.2-alpha.
   The new reads use permissions and roles the module already asks for. The BitLocker permissions are now spelled
   `BitlockerKey` as Microsoft writes them; Entra matches the names without regard to case (verify), so an approval
   already given stands.
-- Every sign-in by a person refuses a token that carries a permission that can write, before anything is read, and
-  so does every cmdlet that reads Graph through a `Connect-MgGraph` session a person opened. A Graph Command Line
-  Tools session that once ran a setup script with a write permission is refused until that consent is removed from
-  the app, or the run signs in with `Connect-PostureSession`, whose `-AllowPermission` lets named permissions through.
+- Every sign-in by a person refuses a token that carries a permission that can write and that the app's manifest
+  does not name, before anything is read, and so does every cmdlet that reads Graph through a `Connect-MgGraph`
+  session a person opened. A Graph Command Line Tools session that once ran a setup script with a write permission is
+  refused until that consent is removed from the app, or the run signs in with `Connect-PostureSession`, whose `-AllowPermission` lets named permissions through.
 - When the tenant's licences are not known, a check that needs a licence has no answer instead of being judged, and
   Run Health says so under "Licences not known". Name the licences with `New-PostureProfile -Licenses`, or collect
   again. Every fact provider now reads the licences where the engine does: the profile when it names some, else the

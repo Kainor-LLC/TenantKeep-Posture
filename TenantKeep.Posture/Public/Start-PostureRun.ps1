@@ -345,7 +345,7 @@ function Start-PostureRun {
         $colour = @{ ok = 'Green'; missing = 'Yellow'; unknown = 'DarkGray' }[$row.Status]
         Write-Host ('  {0,-11} {1}' -f $row.Collector, $row.Detail) -ForegroundColor $colour
     }
-    if ($short.Count -gt 0) { Write-Host "  $($short.Count) domain(s) will come back incomplete. Grant the role and run again, or carry on: the end of the run says how to collect only what failed. PIM roles count once activated." -ForegroundColor Yellow }
+    if ($short.Count -gt 0) { Write-Host "  $(Format-PostureCount $short.Count 'domain' 'domains') will come back incomplete. Grant the role and run again, or carry on: the end of the run says how to collect only what failed. PIM roles count once activated." -ForegroundColor Yellow }
 
     $awake = $(if ($AllowSleep) { $null } else { Enable-PostureKeepAwake })
     if ($awake) { Write-Host "Keeping this computer awake until the run ends ($($awake['method'])); a closed lid still sleeps." }
@@ -429,10 +429,10 @@ function Start-PostureRun {
             Set-PostureProgressPhase -Name 'Second' -Label 'waiting for the second process' -Confirm:$false
             $exit = Wait-PostureChildCollection -Process $childProcess
             $childProcess = $null; $childId = $null
-            if ($exit -ne 0) { $skipped['Exchange or Purview'] = "The second process reported $exit failed collector(s); see errors.txt in the run folder." }
+            if ($exit -ne 0) { $skipped['Exchange or Purview'] = "The second process reported $(Format-PostureCount $exit 'failed collector' 'failed collectors'); see errors.txt in the run folder." }
             # The second process lists nothing as it goes (it would write over this process's progress display).
             $secondFiles = @(Get-ChildItem -LiteralPath $folder -File -Filter '*.json' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^(exo|pv)-' }).Count
-            Write-Host "$($child -join ' and ') (second process): $secondFiles file(s) written."
+            Write-Host "$($child -join ' and ') (second process): $(Format-PostureCount $secondFiles 'file' 'files') written."
         }
 
         # 5. The Active Directory read the client folder holds (hybrid/, from the Windows collector), through the same
@@ -522,7 +522,7 @@ function Start-PostureRun {
     if ($reportFile) { Write-Host "Report: $reportFile" }
     if ($errorCount -gt 0) {
         $failures = @($(try { Read-PostureRunFailure -Folder $folder } catch { @() }))
-        Write-Host "$errorCount step(s) could not be read:" -ForegroundColor Yellow
+        Write-Host "$(Format-PostureCount $errorCount 'step' 'steps') could not be read:" -ForegroundColor Yellow
         foreach ($group in @($failures | Group-Object { [string]$_['cause'] } | Sort-Object Count -Descending)) {
             $steps = @($group.Group | ForEach-Object { "$($_['collector']) $($_['step'])".Trim() } | Select-Object -Unique)
             Write-Host "  $($steps -join '; ')" -ForegroundColor Yellow

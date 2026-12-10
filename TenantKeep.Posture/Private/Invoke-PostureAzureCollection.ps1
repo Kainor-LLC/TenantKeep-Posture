@@ -4,9 +4,9 @@ function Invoke-PostureAzureCollection {
     .SYNOPSIS
         The Azure collector (spec 4.13): subscriptions and management groups, Defender for Cloud plans, contacts,
         secure scores and assessments, policy assignments, activity log exports, role assignments and definitions,
-        classic administrators, resource hygiene (tags, locks, orphans), Key Vault, storage and SQL posture, Entra
-        Connect Health, the Entra diagnostic settings that feed the log export check, and the tenant's subscription
-        policy.
+        classic administrators, Lighthouse delegations, the federated credentials of user-assigned managed identities,
+        resource hygiene (tags, locks, orphans), Key Vault, storage and SQL posture, Entra Connect Health, the Entra
+        diagnostic settings that feed the log export check, and the tenant's subscription policy.
     .DESCRIPTION
         Needs a Connect-AzAccount session with Reader on the subscriptions (or the management group) and Security
         Reader; never connects. Resource Graph at tenant scope carries the fleet-wide reads; per-subscription REST reads
@@ -261,6 +261,58 @@ function Invoke-PostureAzureCollection {
                     Principals = $(if ($d) { @(@($d.authorizations) + @($d.eligible) | Where-Object { $_ } | ForEach-Object { & $str (& $v $_ 'principalId') } | Where-Object { $_ } | Sort-Object -Unique).Count })
                 }
             }) 'az-17-lighthouse-delegations' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'Managed identity federated credentials' -Folder $Folder -Script {
+        # The federated identity credentials of every user-assigned managed identity (ID-088, beside the app
+        # registrations the Entra collector reads): a row for each, with its issuer and the subject it trusts, so a
+        # GitHub or GitLab trust on a repository path someone can rename is seen whichever kind of identity holds it.
+        # The identities are listed by Resource Graph; their credentials are not in Resource Graph (verify), so each
+        # identity's list is asked of Resource Manager, one request each, paged through nextLink, on
+        # Microsoft.ManagedIdentity 2024-11-30, the version Microsoft's REST reference documents as current (read
+        # 2026-12-07). Reader covers it (Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/read
+        # is a read action, verify on a live tenant). A system-assigned identity cannot hold a federated credential
+        # (verify), so none is asked. Microsoft's later preview versions may give a credential a claims matching
+        # expression in place of a subject; what 2024-11-30 returns for one is not known (verify), and a row with no
+        # subject is no answer for ID-088, never a pass. An identity that answers 404 with ResourceNotFound,
+        # ParentResourceNotFound or ResourceGroupNotFound was deleted, or its group was, after the list was read, and
+        # is counted as gone (verify which of the three Azure sends for each). Any other 404, such as InvalidResourceType
+        # for a version or a child type this cloud does not know, is a read that failed. One that refuses costs its own rows: it is counted as not read, the others are
+        # read, and once the file and the summary are written the step fails with the first refusal, so Run Health
+        # says why, the file is read in part, and a resume reads it again. The resource group is taken from the
+        # identity's id, which keeps Azure's casing; Resource Graph's resourceGroup column is lower case (verify that
+        # the id keeps it). Written as the rows arrive; the tally is the summary.
+        $identities = & $q "resources | where type =~ 'microsoft.managedidentity/userassignedidentities' | project id, name, subscriptionId, resourceGroup | order by id asc"
+        $tally = [ordered]@{ Identities = 0; IdentitiesWithCredentials = 0; Credentials = 0; CredentialsNotRead = 0; Gone = 0 }
+        $firstRefusal = $null
+        $stream = Open-PostureEvidenceStream -Folder $Folder -Name 'az-25-managed-identity-federated-credentials' -Csv -Confirm:$false
+        try {
+            foreach ($identity in @($identities | Where-Object { $_ })) {
+                $tally.Identities++
+                $id = & $str $identity.id
+                $credentials = $null
+                try { $credentials = @(& $rest "$id/federatedIdentityCredentials?api-version=2024-11-30" | Where-Object { $_ }) }
+                catch {
+                    if ($_.Exception.Data['StatusCode'] -eq 404 -and $_.Exception.Data['ErrorCode'] -in 'ResourceNotFound', 'ParentResourceNotFound', 'ResourceGroupNotFound') { $tally.Gone++; continue }
+                    $tally.CredentialsNotRead++
+                    if (-not $firstRefusal) { $firstRefusal = "$(& $str $identity.name): $((([string]$_.Exception.Message) -replace '\s*[\r\n]+\s*', ' ').Trim())" }
+                    continue
+                }
+                $group = $(if ($id -match '(?i)/resourceGroups/([^/]+)/') { $Matches[1] } else { & $str $identity.resourceGroup })
+                if ($credentials.Count -gt 0) { $tally.IdentitiesWithCredentials++ }
+                foreach ($credential in $credentials) {
+                    $tally.Credentials++
+                    Add-PostureEvidenceRow -Stream $stream -Row ([ordered]@{
+                            IdentityId = $id; IdentityName = (& $str $identity.name); SubscriptionId = (& $str $identity.subscriptionId); ResourceGroup = $group
+                            CredentialName = (& $given $credential 'name'); Issuer = (& $given $credential 'properties.issuer'); Subject = (& $given $credential 'properties.subject')
+                        })
+                }
+                if ($script:PostureProgress -and $tally.Identities % 20 -eq 0) { $script:PostureProgress.label = "Managed identity federated credentials: $($tally.Identities) identities"; Write-PostureProgress }
+            }
+            $files.Add((Close-PostureEvidenceStream -Stream $stream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $stream -Confirm:$false; throw }
+        & $saveOne $tally 'az-25-managed-identity-federated-credentials-summary'
+        if ($tally.CredentialsNotRead -gt 0) { throw "The federated credentials of $($tally.CredentialsNotRead) of $($tally.Identities) user-assigned managed identities could not be read. The first: $firstRefusal" }
     } | Out-Null
 
     # ---------- 6. Resource hygiene ----------
@@ -689,7 +741,7 @@ function Invoke-PostureAzureCollection {
         # Which subscriptions pay for Microsoft 365 pay-as-you-go services (Backup, Archive, SharePoint Premium, Copilot
         # messages) over the last 30 days, and whether each has a budget. Service names are Cost Management's (verify).
         $to = [datetime]::UtcNow.Date; $from = $to.AddDays(-30)
-        $query = [ordered]@{ type = 'ActualCost'; timeframe = 'Custom'; timePeriod = [ordered]@{ from = $from.ToString('yyyy-MM-ddT00:00:00Z'); to = $to.ToString('yyyy-MM-ddT00:00:00Z') }; dataset = [ordered]@{ granularity = 'None'; aggregation = [ordered]@{ totalCost = [ordered]@{ name = 'Cost'; function = 'Sum' } }; grouping = @([ordered]@{ type = 'Dimension'; name = 'ServiceName' }) } }
+        $query = [ordered]@{ type = 'ActualCost'; timeframe = 'Custom'; timePeriod = [ordered]@{ from = $from.ToString('yyyy-MM-ddT00:00:00Z', [cultureinfo]::InvariantCulture); to = $to.ToString('yyyy-MM-ddT00:00:00Z', [cultureinfo]::InvariantCulture) }; dataset = [ordered]@{ granularity = 'None'; aggregation = [ordered]@{ totalCost = [ordered]@{ name = 'Cost'; function = 'Sum' } }; grouping = @([ordered]@{ type = 'Dimension'; name = 'ServiceName' }) } }
         $rows = & $eachSub 'Microsoft 365 pay-as-you-go spend' {
             param($s)
             $costs = @(Invoke-PostureCostQuery -Path "/subscriptions/$s/providers/Microsoft.CostManagement/query?api-version=2023-11-01" -Query $query)

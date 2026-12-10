@@ -126,9 +126,12 @@ Describe 'Policies that reach somebody (EP-048, EP-049)' {
             (& $script:Reach $case[0] $case[1] @(, (& $script:P 'a' '_1' @{})) @{} $null).status | Should -Be 'notEvaluated' -Because "$($case[0]) needs the settings of unassigned policies"
             foreach ($gone in 'PolicyId', 'SettingDefinitionId') { (& $script:Reach $case[0] $case[1] @(, (& $script:P 'a' '_1' @{})) @{ $gone = 'gone' }).status | Should -Be 'notEvaluated' -Because "$($case[0]) without $gone" }
         }
-        # What both read of a policy, in the list of policies.
+        # What both read of a policy, in the list of policies. Whom it reaches they read from Targets alone (above), so a
+        # policy that leaves its count of assignments out is still judged by them; the other settings catalog checks
+        # judge each policy by itself (IntuneAssignmentReach.Tests.ps1).
         foreach ($case in @(@('EP-048', $script:Storage), @('EP-049', $script:Merge))) {
-            foreach ($gone in 'Id', 'Assignments', 'Platforms', 'TemplateFamily', 'TemplateDisplayName') { (& $script:Reach $case[0] $case[1] @(, (& $script:P 'a' '_1' @{ $gone = 'gone' }))).status | Should -Be 'notEvaluated' -Because "$($case[0]) on a policy without $gone" }
+            foreach ($gone in 'Id', 'Platforms', 'TemplateFamily', 'TemplateDisplayName') { (& $script:Reach $case[0] $case[1] @(, (& $script:P 'a' '_1' @{ $gone = 'gone' }))).status | Should -Be 'notEvaluated' -Because "$($case[0]) on a policy without $gone" }
+            (& $script:Reach $case[0] $case[1] @(, (& $script:P 'a' '_1' @{ Assignments = 'gone' }))).status | Should -Be 'pass' -Because "$($case[0]) reads Targets, which says a group"
         }
         (& $script:Reach 'EP-049' $script:Merge @(, (& $script:P 'a' '_1' @{})) @{ Value = 'gone' }).status | Should -Be 'notEvaluated'
     }

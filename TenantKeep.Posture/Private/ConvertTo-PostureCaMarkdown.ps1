@@ -23,7 +23,7 @@ function ConvertTo-PostureCaMarkdown {
     $url = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Url }
     $list = { param($Values) & $esc (@($Values) -join ', ') }
     $names = { param($Refs) $items = @($Refs | ForEach-Object { if ($null -ne $_.memberCount) { "$($_.name) ($($_.memberCount) members)" } else { $_.name } }); if ($items.Count -eq 0) { 'none' } else { & $esc ($items -join ', ') } }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
         & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
@@ -48,7 +48,7 @@ function ConvertTo-PostureCaMarkdown {
     & $line
     & $table -Headers @('Policies', 'Enabled', 'Report-only', 'Disabled', 'Errors', 'Warnings', 'Info') -Rows @(, @($s.total, $s.enabled, $s.reportOnly, $s.disabled, $s.flagsError, $s.flagsWarning, $s.flagsInfo))
     if (@($d.snapshot.errors).Count -gt 0) {
-        & $line "**Snapshot errors.** $(@($d.snapshot.errors).Count) collection step(s) failed; see errors.txt in the snapshot folder. Sections that depend on them may be incomplete."
+        & $line "**Snapshot errors.** $(Format-PostureCount @($d.snapshot.errors).Count 'collection step' 'collection steps') failed; see errors.txt in the snapshot folder. Sections that depend on $(if (@($d.snapshot.errors).Count -eq 1) { 'it' } else { 'them' }) may be incomplete."
         & $line
     }
 

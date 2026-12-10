@@ -62,7 +62,34 @@ function Get-PosturePurviewFact {
         $facts.auditRetentionPolicies = $(if ($null -ne $ret) { @(& $rows $ret).Count } else { 0 })
         $minMonths = 0
         if (-not [int]::TryParse([string]$t.minAuditRetentionMonths, [ref]$minMonths)) { $notEvaluated['PV-001'] = "The threshold minAuditRetentionMonths is set to '$($t.minAuditRetentionMonths)', which is not a whole number of months. Correct it in the baseline or the profile." }
-        elseif ($minMonths -le 0) { $facts.auditRetentionOk = $(if ($facts.auditRetentionPolicies -gt 0 -or $premiumAudit -eq $false) { $true } elseif ($premiumAudit -eq $true) { $false } else { $null }) }
+        elseif ($minMonths -le 0) {
+            $facts.auditRetentionOk = $(if ($facts.auditRetentionPolicies -gt 0 -or $premiumAudit -eq $false) { $true } elseif ($premiumAudit -eq $true) { $false } else { $null })
+            # No policy, and whether one is expected is not known: say which licence, why, and what settles it. Not
+            # when the audit log is off, which fails whatever the licence. Collecting again reads the same licences.
+            if ($null -eq $facts.auditRetentionOk -and $facts.unifiedAuditLogEnabled -ne $false) {
+                # "A", "A and B", "A, B and C".
+                $inWords = { param([string[]] $Items) $(if ($Items.Count -le 1) { $Items -join '' } else { "$(@($Items | Select-Object -First ($Items.Count - 1)) -join ', ') and $($Items[-1])" }) }
+                # How to settle it: a hand-written profile's suite name has to give way to the licences it stands for.
+                $settle = 'List AuditPremium in the profile if the tenant holds it, or the licences it does hold if not (New-PostureProfile -Licenses).'
+                $why = $(
+                    if ($null -eq $heldLicence) { 'no profile names the tenant''s licences and 01-subscribed-skus.json was not read whole' }
+                    elseif ([string]$heldLicence.source -eq 'profile') {
+                        # A profile written by hand (no licensesUnknown record) records nothing as not known: what it
+                        # leaves unknown comes from a suite name in its list whose licences bundles.json cannot resolve.
+                        $handSuites = @((Get-PostureUnresolvedLicence -OrgProfile $OrgProfile -Held @($heldLicence.held)).suites)
+                        if ($handSuites.Count -gt 0) {
+                            $settle = "Replace $(& $inWords $handSuites) in the profile with the licences the tenant holds, AuditPremium among them if it holds it (New-PostureProfile -Licenses)."
+                            "the profile lists $(& $inWords $handSuites), $(if ($handSuites.Count -eq 1) { 'a suite' } else { 'suites' }) whose features this report cannot resolve"
+                        }
+                        else {
+                            $unsure = @(@($heldLicence.cannotShow) | Where-Object { $_ -in 'E5', 'Purview', 'AuditPremium' } | Sort-Object -Unique)
+                            "the profile records $(& $inWords $unsure) as $(if ($unsure.Count -eq 1) { 'a licence' } else { 'licences' }) the subscriptions it was made from could not show"
+                        }
+                    }
+                    else { '01-subscribed-skus.json carries a plan of Audit (Premium) under a name this report does not list, as a government cloud does' })
+                $notEvaluated['PV-001'] = "No audit retention policy is set, and whether one is expected is not known: whether the tenant holds Purview Audit (Premium) is not known, because $why. $settle"
+            }
+        }
         else {
             # thresholds.minAuditRetentionMonths (CISA's baseline, MS.SECURITYSUITE.5.2: retrievable for 12 months)
             # asks for a retention policy that keeps records that long, whatever the licence: without one, Audit
@@ -158,9 +185,9 @@ function Get-PosturePurviewFact {
             $labelsSaid = Test-PostureRowPresent $global 'Labels'
             if ($labelsSaid -and $unique.Count -gt $maxGlobal) { $facts.globalLabelsPublished = $unique.Count }
             elseif (-not $labelsSaid) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "A label policy published to everyone does not say which labels it publishes. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
-            elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$($unsure.Count) enabled label policy(ies) do not say where they are published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
+            elseif ($unsure.Count -gt 0) { $facts.globalLabelsPublished = $null; $notEvaluated['PV-015'] = "$(Format-PostureCount $unsure.Count 'enabled label policy does not say where it is' 'enabled label policies do not say where they are') published, so the labels published to everyone are not known ($(@($unsure | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', '))." }
             else { $facts.globalLabelsPublished = $unique.Count }
-            $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(@(& $list (Get-PostureValue $_ 'Labels')).Count) label(s)" } })
+            $affected.globalLabelsPublished = @($global | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'Name'); detail = "published to everyone with $(Format-PostureCount @(& $list (Get-PostureValue $_ 'Labels')).Count 'label' 'labels')" } })
         }
         $sites = & $load 'spo-sites-summary'
         $facts.labeledSites = $(if ($null -ne $sites) { Get-PostureNumber $sites 'Labeled' } else { $null })
@@ -228,7 +255,7 @@ function Get-PosturePurviewFact {
         $devicesUnknown = $null -eq $endpointDlp -and -not $covered.Contains('EndpointDevices')
         $gaps = @($required | Where-Object { -not $covered.Contains($_) -and -not ($devicesUnknown -and $_ -eq 'EndpointDevices') })
         $facts.dlpWorkloadsMissing = $(if (-not $dlpKnown -or ($devicesUnknown -and $gaps.Count -eq 0)) { $null } else { $gaps.Count })
-        $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload' } })
+        $affected.dlpWorkloadsMissing = @($gaps | ForEach-Object { [ordered]@{ name = $_; detail = 'no enforced DLP policy covers this workload'; moduleLabel = $true } })
     }
 
     # What an enforced DLP policy does when it matches (PV-010), and whether the person is told (PV-011). A policy
@@ -299,7 +326,7 @@ function Get-PosturePurviewFact {
         if ($unblocked.Count -gt 0 -and $unsaid.Count -gt 0) {
             $facts.dlpSensitiveTypesUnblocked = $null
             if (@(& $rows $dlpRules | Where-Object { Test-PostureValuePresent $_ 'SensitiveInformationTypes' }).Count -eq 0) { $notEvaluated['PV-014'] = "pv-02-dlp-rules.json was collected before TenantKeep read which sensitive information types a rule looks for. Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
-            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types are not blocked by a rule that says what it looks for, but $($unsaid.Count) blocking rule(s) of an enforced DLP policy do not say which types they look for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
+            else { $notEvaluated['PV-014'] = "$($unblocked.Count) of the 3 sensitive information types $(if ($unblocked.Count -eq 1) { 'is' } else { 'are' }) not blocked by a rule that says what it looks for, but $(Format-PostureCount $unsaid.Count 'blocking rule of an enforced DLP policy does not say which types it looks' 'blocking rules of an enforced DLP policy do not say which types they look') for ($(@($unsaid | ForEach-Object { [string](Get-PostureValue $_ 'Name') }) -join ', ')). Collect Purview again ($(Get-PostureResumeCommand -Collector Purview))." }
         }
     }
 

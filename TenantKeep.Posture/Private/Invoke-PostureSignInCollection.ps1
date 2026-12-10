@@ -105,7 +105,7 @@ function Invoke-PostureSignInCollection {
             # The JSON reader turns the timestamp into a DateTime; as culture text ("11/15/2026 ...") it would sort
             # wrongly across a year end and key the days by month first. ISO 8601 UTC sorts as text.
             $cd = $r['createdDateTime']
-            $created = $(if ($cd -is [datetime]) { $cd.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } else { [string]$cd })
+            $created = $(if ($cd -is [datetime]) { $cd.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { [string]$cd })
             if (-not $oldest -or $created -lt $oldest) { $oldest = $created; $edge.Clear() }
             if ($created -eq $oldest) { $edge.Add([string]$r['id']) }
             $app = [string]$r['clientAppUsed']
@@ -183,8 +183,8 @@ function Invoke-PostureSignInCollection {
             if ($state.nextLink) { $null = Invoke-PostureGraphRequest -Uri 'auditLogs/signIns' -StartAt $state.nextLink -ApiVersion 'beta' -Label 'Sign-in log' -OnPage $onPage }
             else {
                 # From the start of the window, or after a refused page link from the oldest record already counted.
-                $until = $(if ($state.oldestUtc) { $state.oldestUtc } else { $windowEnd.ToString('yyyy-MM-ddTHH:mm:ssZ') })
-                $filter = "createdDateTime ge $($windowStart.ToString('yyyy-MM-ddTHH:mm:ssZ')) and createdDateTime le $until"
+                $until = $(if ($state.oldestUtc) { $state.oldestUtc } else { $windowEnd.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) })
+                $filter = "createdDateTime ge $($windowStart.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)) and createdDateTime le $until"
                 $null = Invoke-PostureGraphRequest -Uri "auditLogs/signIns?`$filter=$filter&`$select=$select&`$top=1000" -ApiVersion 'beta' -Label 'Sign-in log' -OnPage $onPage
             }
             $state.completed = $true

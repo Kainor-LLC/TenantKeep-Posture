@@ -111,6 +111,12 @@ function Get-ExchangeFixtureObject {
             & $o @{ Name = 'a2'; Role = 'My Marketplace Apps'; RoleAssigneeName = 'Default Role Assignment Policy'; RoleAssigneeType = 'RoleAssignmentPolicy' }
             & $o @{ Name = 'a3'; Role = 'Mail Recipients'; RoleAssigneeName = 'Organization Management'; RoleAssigneeType = 'RoleGroup' }
         }
+        # Two application access policies: one restricts an app to a group, one denies another app a group and does
+        # not send the group's identity. Both carry a description, which the collector does not write.
+        'Get-ApplicationAccessPolicy' {
+            & $o @{ Identity = 'tenant\policy-1'; AppId = 'app-fixture-1'; AccessRight = 'RestrictAccess'; ScopeName = 'Finance staff'; ScopeIdentity = 'Finance staff'; Description = 'Finance export only' }
+            & $o @{ Identity = 'tenant\policy-2'; AppId = 'app-fixture-2'; AccessRight = 'DenyAccess'; ScopeName = 'Board'; Description = 'Not the board' }
+        }
         'Get-EXOMailbox' {
             & $o @{ UserPrincipalName = 'admin1@contoso.example'; DisplayName = 'Admin One'; PrimarySmtpAddress = 'admin1@contoso.example'; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $false; InPlaceHolds = @(); ArchiveStatus = 'None'; ForwardingSmtpAddress = 'smtp:someone@gmail.example'; ForwardingAddress = $null; DeliverToMailboxAndForward = $true; AuditEnabled = $true; WhenMailboxCreated = [datetime]'2024-01-01'; ExternalDirectoryObjectId = 'u1' }
             & $o @{ UserPrincipalName = 'admin3@contoso.example'; DisplayName = 'Admin Three'; PrimarySmtpAddress = 'admin3@contoso.onmicrosoft.com'; RecipientTypeDetails = 'UserMailbox'; LitigationHoldEnabled = $true; InPlaceHolds = @('h1'); ArchiveStatus = 'Active'; ForwardingSmtpAddress = 'smtp:admin1@contoso.example'; ForwardingAddress = $null; DeliverToMailboxAndForward = $true; AuditEnabled = $true; WhenMailboxCreated = [datetime]'2024-01-01'; ExternalDirectoryObjectId = 'u3' }

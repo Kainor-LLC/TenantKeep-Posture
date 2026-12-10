@@ -122,7 +122,7 @@ function New-PostureReport {
     $report = ConvertTo-PostureReportModel -Run $run -Catalog $catalog -Evidence $evidencePath -OrgProfile $profileModel -Brand $brandModel -Exception $exceptionList -Template $Template -Previous $previousRun -BaselineModel $baselineModel -Entitlement $entitlement -LicensePrice $(if ($priceInfo) { $priceInfo.price } else { @{} }) -LicenseRecord $licenceRecord
     # When the evidence was collected goes into the run's record, so a later run's Trend view can say "since" that
     # day. The record's own time is when it was last evaluated, and a report can be built again months afterwards.
-    if ($report.Contains('collectedUtc') -and $report.collectedUtc) { $run.collectedUtc = (ConvertTo-PostureUtcDateTime -Value $report.collectedUtc).ToString('yyyy-MM-ddTHH:mm:ssZ') }
+    if ($report.Contains('collectedUtc') -and $report.collectedUtc) { $run.collectedUtc = (ConvertTo-PostureUtcDateTime -Value $report.collectedUtc).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) }
     # The ranked findings for tools and AI: findings.json, embedded in the HTML, and the top of the Markdown.
     $report.findings = ConvertTo-PostureFindingsDocument -Report $report
     # What the AI brief says beyond the report. Only where every domain is assessed: it is drawn from the evidence.
@@ -148,8 +148,8 @@ function New-PostureReport {
     if ($priceInfo) {
         $b = $priceInfo.basis
         $term = "$(switch ($b['term']) { 'P1M' { 'one-month term' } 'P1Y' { 'one-year term' } 'P3Y' { 'three-year term' } default { "term $($b['term'])" } }) billed $(([string]$b['billingCycle']).ToLowerInvariant())"
-        $age = $(if ($null -ne $b['ageDays']) { "checked $(([string]$b['checkedUtc']).Substring(0, 10)) ($($b['ageDays']) day(s) ago)" } else { 'no record of when it was checked' })
-        Write-Information "Licence prices: $($b['file']), $age, $(@($b['market'], $b['currency'] | Where-Object { $_ }) -join ' '), $term; $($b['licencesPriced']) licence(s) priced." -InformationAction Continue
+        $age = $(if ($null -ne $b['ageDays']) { "checked $(([string]$b['checkedUtc']).Substring(0, 10)) ($(Format-PostureCount $b['ageDays'] 'day' 'days') ago)" } else { 'no record of when it was checked' })
+        Write-Information "Licence prices: $($b['file']), $age, $(@($b['market'], $b['currency'] | Where-Object { $_ }) -join ' '), $term; $(Format-PostureCount $b['licencesPriced'] 'licence' 'licences') priced." -InformationAction Continue
         $mode = [string]$licenceRecord['mode']
         $how = switch ($mode) {
             'priced' { 'The licence recommendation was chosen with these prices.' }
@@ -220,7 +220,7 @@ function New-PostureReport {
         if ($PSCmdlet.ShouldProcess($pdfPath, 'Print HTML to PDF with a headless browser')) { $written.Add((Export-PostureHtmlToPdf -HtmlPath $htmlPath -PdfPath $pdfPath)) }
     }
 
-    Write-Verbose "Score $($report.score.value) ($($report.score.grade)), $($report.score.coverage.text)$(if ($report.score.coverage.partial) { ', partial' }); $($run.counts.fail) failed check(s)"
+    Write-Verbose "Score $($report.score.value) ($($report.score.grade)), $($report.score.coverage.text)$(if ($report.score.coverage.partial) { ', partial' }); $(Format-PostureCount $run.counts.fail 'failed check' 'failed checks')"
     Clear-PostureEvidenceCache -Confirm:$false
     if ($PassThru) { return [pscustomobject]@{ Files = $written.ToArray(); Report = $report; Run = $run } }
     return $written.ToArray()

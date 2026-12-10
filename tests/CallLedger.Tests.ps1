@@ -74,6 +74,6 @@ Describe 'The call ledger' {
             $null = Save-PostureCallLedger -Folder $Run -Confirm:$false
         }
         $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -OutputPath (Join-Path $TestDrive 'out3') -PassThru 6>$null
-        Get-Content -Raw ($r.Files | Where-Object { $_ -like '*report.html' }) | Should -Match '1 call\(s\) were not reads'
+        Get-Content -Raw ($r.Files | Where-Object { $_ -like '*report.html' }) | Should -Match '1 call was not a read'
     }
 }

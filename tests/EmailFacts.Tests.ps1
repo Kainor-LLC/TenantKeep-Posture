@@ -62,6 +62,18 @@ Describe 'Get-PostureEmailFact' {
         $with.affected.sharedMailboxesSignInEnabled[0].name | Should -Be 's1@a.example'
     }
 
+    It 'EM-018 says one row or several do not say what kind of mailbox it is or they are' {
+        # Before 2026-12-09 one row read "does not say what kind of mailbox they are".
+        $d = Join-Path $script:Root 'no-kind'
+        $row = { param([string] $Upn, [string] $Id, $Kind) $m = @{ UserPrincipalName = $Upn; ExternalDirectoryObjectId = $Id; ForwardingSmtpAddress = $null; ForwardingAddress = $null }; if ($Kind) { $m.RecipientTypeDetails = $Kind }; $m }
+        & $script:Write $d 'exo-02-accepted-domains' @(@{ DomainName = 'a.example'; DomainType = 'Authoritative' })
+        & $script:Write $d '06-users' @(@{ Id = 'id1'; AccountEnabled = $true }, @{ Id = 'id2'; AccountEnabled = $true }, @{ Id = 'id3'; AccountEnabled = $true })
+        & $script:Write $d 'exo-09-mailboxes' @((& $row 's1@a.example' 'id1' 'SharedMailbox'), (& $row 'x@a.example' 'id2' $null))
+        (& $script:Facts $d).notEvaluated['EM-018'] | Should -Match '^1 row of exo-09-mailboxes\.json does not say what kind of mailbox it is, so which are shared is not known\.$'
+        & $script:Write $d 'exo-09-mailboxes' @((& $row 's1@a.example' 'id1' 'SharedMailbox'), (& $row 'x@a.example' 'id2' $null), (& $row 'y@a.example' 'id3' $null))
+        (& $script:Facts $d).notEvaluated['EM-018'] | Should -Match '^2 rows of exo-09-mailboxes\.json do not say what kind of mailbox they are, so which are shared is not known\.$'
+    }
+
     It 'counts a forward to a recipient as external only when the recipient is not one of the mailboxes' {
         # ForwardingAddress names a recipient in the directory: a mailbox of the organisation, or a contact or mail
         # user that may deliver outside. Only the mailbox list is collected, so a recipient it does not hold is not
@@ -635,6 +647,20 @@ Describe 'Get-PostureEmailFact' {
             & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; EnableInternalSenderNotifications = $false }, @{ Name = 'Old'; EnableFileFilter = $true })
             (& $script:Facts $d).facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'a policy that does not carry the setting cannot say'
         }
+
+        It 'does not apply where no policy carries the setting, as Exchange Online sends none (M148)' {
+            # Shaped like Get-MalwareFilterPolicy on Exchange Online: the admin notices, no EnableInternalSenderNotifications,
+            # which Microsoft documents for on-premises Exchange only.
+            $d = Join-Path $script:Root 'em041-online'
+            & $script:Write $d 'exo-04-eop-malware' @(@{ Name = 'Default'; IsDefault = $true; EnableFileFilter = $true; ZapEnabled = $true; EnableInternalSenderAdminNotifications = $true; InternalSenderAdminAddress = 'alerts@contoso.example'; EnableExternalSenderAdminNotifications = $false; CustomNotifications = $false })
+            $r = & $script:Facts $d
+            $r.facts.malwarePoliciesNotifyingInternalSenders | Should -BeNullOrEmpty -Because 'there is no count to give, and none is made up'
+            $r.notApplicable['EM-041'] | Should -Match 'on-premises Exchange only'
+            $r.notEvaluated.ContainsKey('EM-041') | Should -BeFalse
+            # An empty list of policies is no policy to judge either way.
+            & $script:Write $d 'exo-04-eop-malware' @()
+            (& $script:Facts $d).notApplicable.ContainsKey('EM-041') | Should -BeFalse
+        }
     }
 
     Context 'EM-023 and zero-hour auto purge in the anti-malware policies (Zero Trust 41029)' {
@@ -961,9 +987,9 @@ Describe 'Get-PostureEmailFact' {
 }
 
 Describe 'Email catalog' {
-    It 'ships 50 email checks with coverage only on the delivery checks' {
+    It 'ships 51 email checks with coverage only on the delivery checks' {
         $cat = @(Get-PostureCheckCatalog -Domain email -Full)
-        $cat.Count | Should -Be 50
+        $cat.Count | Should -Be 51
         @($cat | Where-Object { $_.CoveredBy -contains 'email:*' } | ForEach-Object { $_.Id }) | Should -Be @('EM-001', 'EM-002', 'EM-003', 'EM-004', 'EM-005', 'EM-006', 'EM-007', 'EM-022', 'EM-023', 'EM-030', 'EM-032', 'EM-034', 'EM-035', 'EM-036', 'EM-037', 'EM-045', 'EM-048')
         @($cat | Where-Object { $_.License -contains 'MDO2' } | ForEach-Object { $_.Id }) | Should -Be @('EM-002', 'EM-004', 'EM-005', 'EM-020', 'EM-027', 'EM-030', 'EM-032', 'EM-036', 'EM-037', 'EM-038', 'EM-045', 'EM-048', 'EM-049')
     }

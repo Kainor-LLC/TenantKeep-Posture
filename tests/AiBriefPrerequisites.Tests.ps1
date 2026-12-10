@@ -17,9 +17,10 @@ Describe 'The state of a prerequisite' {
     BeforeAll {
         # The facts of the demo run with its evidence and its results altered.
         $script:FactsOf = {
-            param([scriptblock] $Change = {}, [hashtable] $Status = @{})
+            param([scriptblock] $Change = {}, [hashtable] $Status = @{}, [scriptblock] $ProfileChange)
             $run = & $script:Copy
             & $Change $run.Evidence
+            if ($ProfileChange) { & $script:EditProfile $run.Client $ProfileChange }
             $m = [ordered]@{}; foreach ($k in $script:Demo.Model.get_Keys()) { $m[$k] = $script:Demo.Model[$k] }
             $m['results'] = @($m['results'] | ForEach-Object { $x = [ordered]@{}; foreach ($k in $_.get_Keys()) { $x[$k] = $_[$k] }; if ($Status.ContainsKey([string]$x.id)) { $x.status = $Status[[string]$x.id] }; $x })
             InModuleScope TenantKeep.Posture -Parameters @{ R = $run; M = $m } {
@@ -72,6 +73,40 @@ Describe 'The state of a prerequisite' {
         $other.state | Should -Be 'unknown'
         $other.evidence | Should -Match 'a subscription in it does not list its service plans'
         @($f.answers.profile | Where-Object { $_.id -eq 'licenses' })[0].seen | Should -BeNullOrEmpty -Because 'the subscriptions do not say what the profile could be compared with'
+    }
+
+    # With no subscription list, what the profile lists is read as the licence gate reads it (Get-PostureHeldLicence):
+    # a suite name brings its features and counts for its broad token, so Office 365 E5 is an E5 plan and does not
+    # bring Entra ID P1, Microsoft 365 E5 brings it, and a hand-written E5 stays the broad token, which brings nothing.
+    It 'says the profile <Say> <Need> when it lists <Listed> and the subscriptions were not read' -ForEach @(
+        @{ Listed = 'O365E5'; Need = 'An E5 plan or premium Purview Information Protection'; Say = 'lists' }
+        @{ Listed = 'O365E5'; Need = 'Microsoft Entra ID P1'; Say = 'does not list' }
+        @{ Listed = 'M365E5'; Need = 'Microsoft Entra ID P1'; Say = 'lists' }
+        @{ Listed = 'M365E5'; Need = 'An E5 plan or premium Purview Information Protection'; Say = 'lists' }
+        @{ Listed = 'E5'; Need = 'Microsoft Entra ID P1'; Say = 'does not list' }
+    ) {
+        $listed = $Listed
+        $all = @{}; foreach ($c in @($script:Demo.Model['results'])) { $all[[string]$c.id] = 'fail' }
+        $f = & $script:FactsOf { param($ev) [System.IO.File]::WriteAllText((Join-Path $ev '01-subscribed-skus.json'), '[]') } -Status $all -ProfileChange { param($p) $p['licenses'] = @($listed) }
+        $need = & $script:Need $f $Need
+        $need.state | Should -Be 'unknown'
+        $need.evidence | Should -BeExactly "01-subscribed-skus.json is empty; the profile $Say it."
+    }
+
+    # The licence gate gates no check out on a licence the profile cannot show (cannotShow in Get-PostureHeldLicence):
+    # what a hand-written M365A5 or M365G5 brings is not in bundles.json, and a detected profile records in
+    # licensesUnknown what its subscriptions could not show. The brief says so instead of "does not list it".
+    It 'says the profile cannot say whether it holds <Need> when <Case>' -ForEach @(
+        @{ Case = 'a hand-written profile lists M365A5'; Need = 'Microsoft Entra ID P1'; Change = { param($p) $p['licenses'] = @('M365A5'); $p.Remove('licensesUnknown') } }
+        @{ Case = 'a hand-written profile lists M365G5'; Need = 'Microsoft Entra ID P2'; Change = { param($p) $p['licenses'] = @('M365G5'); $p.Remove('licensesUnknown') } }
+        @{ Case = 'a detected profile records it as not known'; Need = 'Microsoft Entra ID P1'; Change = { param($p) $p['licenses'] = @('O365E5'); $p['licensesUnknown'] = @{ P1 = @('AAD_PREMIUM_GOV') } } }
+    ) {
+        $change = $Change
+        $all = @{}; foreach ($c in @($script:Demo.Model['results'])) { $all[[string]$c.id] = 'fail' }
+        $f = & $script:FactsOf { param($ev) [System.IO.File]::WriteAllText((Join-Path $ev '01-subscribed-skus.json'), '[]') } -Status $all -ProfileChange $change
+        $need = & $script:Need $f $Need
+        $need.state | Should -Be 'unknown'
+        $need.evidence | Should -BeExactly '01-subscribed-skus.json is empty; the profile cannot say whether it holds it.'
     }
 
     It 'is held when one subscription is out and another brings the plan' {
@@ -207,9 +242,35 @@ Describe 'The state of a prerequisite' {
         @($f.answers.profile | Where-Object { $_.id -eq 'azure' })[0].state | Should -Be $(if ($Want -eq 'held') { 'contradicted' } else { 'given' })
     }
 
-    It 'is to confirm for an Azure subscription and Sentinel nothing was read of' {
-        $f = & $script:FactsOf -Status @{ 'AZ-057' = 'fail' }
+    # The demo's profile says azure: none, which is also what New-PostureProfile writes before anyone is asked, so it is
+    # never taken as an answer: a subscription stays to confirm whatever the profile says.
+    It 'is to confirm for an Azure subscription and Sentinel nothing was read of, when the profile <Case>' -ForEach @(
+        @{ Case = 'does not say whether Azure is used'; Azure = $null }
+        @{ Case = 'says Azure is a platform only'; Azure = 'platform' }
+        @{ Case = 'says Azure holds workloads'; Azure = 'workloads' }
+        @{ Case = 'says Azure is not used, which is also its default'; Azure = 'none' }
+    ) {
+        $azure = $Azure
+        $f = & $script:FactsOf -Status @{ 'AZ-057' = 'fail' } -ProfileChange { param($p) if ($null -eq $azure) { $p.Remove('azure') } else { $p['azure'] = $azure } }
         (& $script:Need $f 'An Azure subscription').state | Should -Be 'unknown'
         (& $script:Need $f 'Microsoft Sentinel').state | Should -Be 'unknown'
+        (& $script:Need $f 'An Azure subscription').profileSaysNone | Should -Be ($azure -eq 'none')
+    }
+
+    It 'says the profile''s none may be its default, and does not call a subscription missing on it' {
+        $need = & $script:Need (& $script:FactsOf -Status @{ 'AZ-057' = 'fail' }) 'An Azure subscription'
+        $need.evidence | Should -Match '^The profile says Azure is not used, which is also what it holds before anyone is asked; az-01-subscriptions\.json was not read\.$'
+    }
+
+    It 'keeps Sentinel to confirm when the profile says none and workspaces are listed with no subscription list' {
+        $f = & $script:FactsOf { param($ev) ConvertTo-Json -InputObject @(@{ Workspace = 'w'; SubscriptionId = 's1'; WorkspaceId = 'x'; Connectors = '' }) | Set-Content -LiteralPath (Join-Path $ev 'az-15-sentinel.json') } -Status @{ 'AZ-057' = 'fail' }
+        $sentinel = & $script:Need $f 'Microsoft Sentinel'
+        $sentinel.state | Should -Be 'unknown'
+        $sentinel.evidence | Should -Match 'az-15-sentinel\.json: 1 listed'
+    }
+
+    It 'stays to confirm when the profile says Azure is not used and a subscription is listed that is not said to be enabled' {
+        $f = & $script:FactsOf { param($ev) ConvertTo-Json -InputObject @(@{ SubscriptionId = 's1'; Name = 'zq'; State = 'Disabled' }) | Set-Content -LiteralPath (Join-Path $ev 'az-01-subscriptions.json') } -Status @{ 'AZ-057' = 'fail' }
+        (& $script:Need $f 'An Azure subscription').state | Should -Be 'unknown' -Because 'a listed subscription is evidence the profile''s none may be out of date'
     }
 }

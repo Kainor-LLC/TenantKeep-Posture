@@ -246,6 +246,117 @@ Describe 'A step that reads what an earlier step returned' {
     }
 }
 
+# Seen live: the Teams app reads were done in a resume with -TeamsAppSignIn, then a later resume without it failed
+# them with "Not readable with this sign-in", and that failure made the good read stale. A failure that says only
+# that this sign-in cannot reach the source, with nothing read, leaves the earlier read standing. One that can mean
+# the tenant changed (a permission taken away, a read that started and failed part way) still supersedes it.
+Describe 'A step this sign-in cannot reach, read earlier in the run' {
+    BeforeEach {
+        $script:Reach = Join-Path $script:Root "reach-$([guid]::NewGuid().ToString('n'))"
+        New-Item -ItemType Directory -Path $script:Reach | Out-Null
+        # One attempt at the step, in a collection's journal. read: it writes its file. signInMode: this sign-in cannot
+        # reach the source, before anything is read. signInModeAfterWrite: the same marker after the step wrote a
+        # file. forbidden: the permission was taken away. Returns the warnings the attempt gave.
+        $script:Attempt = {
+            param([string] $How)
+            InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Reach; How = $How } {
+                param($F, $How)
+                $script:PostureJournalFolder = $F; $script:PostureCurrentCollector = 'Teams'
+                $warned = $null
+                try {
+                    $null = Invoke-PostureStep -Label 'App settings' -Folder $F -Script {
+                        if ($How -in 'read', 'signInModeAfterWrite') { $null = Write-PostureEvidence -Folder $F -Name 'app-settings' -InputObject @(@{ attempt = $How }) -AsArray -Quiet }
+                        if ($How -like 'signInMode*') { throw (ConvertTo-PostureSignInModeError -Message 'Not readable with this sign-in: the test''s source needs another sign-in. Start-PostureRun -TeamsAppSignIn reads it.') }
+                        if ($How -eq 'forbidden') { throw 'Authorization_RequestDenied: Insufficient privileges to complete the operation.' }
+                    } -WarningVariable warned -WarningAction SilentlyContinue
+                }
+                finally { $script:PostureJournalFolder = $null; $script:PostureCurrentCollector = $null }
+                Clear-PostureEvidenceCache -Confirm:$false
+                @($warned | ForEach-Object { [string]$_ })
+            }
+        }
+    }
+
+    It 'keeps the earlier read, writes no failure, and says in the journal and at the console when it was read' {
+        $null = & $script:Attempt 'read'
+        $warned = @(& $script:Attempt 'signInMode')
+        InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Reach; Warned = $warned } {
+            param($F, $Warned)
+            $entries = @(Read-PostureJournal -Folder $F | Where-Object { $_['kind'] -eq 'step' })
+            $read = @($entries | Where-Object { $_['state'] -eq 'done' })[0]['timeUtc']
+            $entries[-1]['state'] | Should -Be 'unreached'
+            $step = (Get-PostureJournalState -Folder $F).steps['Teams|App settings']
+            $step.state | Should -Be 'done' -Because 'the earlier read stands'
+            $step.attempt | Should -Be 'done'
+            $step.unreached.readUtc | Should -Be ([string]$read) -Because 'the time of the done entry the kept read is from'
+            $step.unreached.message | Should -Match '^Not readable with this sign-in'
+            @(Get-PostureStaleEvidence -Folder $F) | Should -BeNullOrEmpty
+            @(Get-PosturePartialEvidence -Folder $F) | Should -BeNullOrEmpty
+            @(Read-PostureEvidenceFile -Folder $F -Name 'app-settings')[0]['attempt'] | Should -Be 'read'
+            Join-Path $F 'errors.jsonl' | Should -Not -Exist -Because 'nothing is wrong with the evidence the run holds'
+            Join-Path $F 'errors.txt' | Should -Not -Exist
+            $Warned.Count | Should -Be 1
+            $Warned[0] | Should -Match '^App settings was not read again: Not readable with this sign-in: '
+            $Warned[0] | Should -Match 'The read made earlier in this run, at \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC, is kept\.$'
+        }
+    }
+
+    It 'keeps the first read through a second attempt that cannot reach it either' {
+        $null = & $script:Attempt 'read'
+        $null = & $script:Attempt 'signInMode'
+        $null = & $script:Attempt 'signInMode'
+        InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Reach } {
+            param($F)
+            $read = @(Read-PostureJournal -Folder $F | Where-Object { $_['state'] -eq 'done' })[0]['timeUtc']
+            $step = (Get-PostureJournalState -Folder $F).steps['Teams|App settings']
+            $step.state | Should -Be 'done'
+            $step.unreached.readUtc | Should -Be ([string]$read) -Because 'the time of the done entry the kept read is from'
+            @(Get-PostureStaleEvidence -Folder $F) | Should -BeNullOrEmpty
+        }
+    }
+
+    It 'lets a failure that may reflect a change supersede the earlier read: <Why>' -ForEach @(
+        @{ Why = 'a permission taken away'; How = 'forbidden'; Stale = @('app-settings'); Partial = @(); Cause = 'permission' }
+        @{ Why = 'a read that started and failed part way'; How = 'signInModeAfterWrite'; Stale = @(); Partial = @('app-settings'); Cause = 'notReadable' }
+    ) {
+        $null = & $script:Attempt 'read'
+        $warned = @(& $script:Attempt $How)
+        InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Reach; Stale = $Stale; Partial = $Partial; Cause = $Cause; Warned = $warned } {
+            param($F, $Stale, $Partial, $Cause, $Warned)
+            $step = (Get-PostureJournalState -Folder $F).steps['Teams|App settings']
+            $step.state | Should -Be 'failed'
+            $step.unreached | Should -BeNullOrEmpty
+            @(Get-PostureStaleEvidence -Folder $F) | Should -Be $Stale
+            @(Get-PosturePartialEvidence -Folder $F | ForEach-Object { $_.name }) | Should -Be $Partial
+            @(Read-PostureRunFailure -Folder $F | ForEach-Object { "$($_['step'])/$($_['cause'])" }) | Should -Be @("App settings/$Cause")
+            $Warned[0] | Should -Match '^App settings failed: '
+        }
+    }
+
+    It 'fails as before when <Why>' -ForEach @(
+        @{ Why = 'the run holds no earlier read'; Before = { } }
+        @{ Why = 'the earlier read''s file is no longer the length it was'; Before = { $null = & $script:Attempt 'read'; Add-Content -LiteralPath (Join-Path $script:Reach 'app-settings.json') -Value ' ' } }
+        @{ Why = 'the earlier read''s file is gone'; Before = { $null = & $script:Attempt 'read'; Remove-Item -LiteralPath (Join-Path $script:Reach 'app-settings.json') } }
+    ) {
+        & $Before
+        $null = & $script:Attempt 'signInMode'
+        InModuleScope TenantKeep.Posture -Parameters @{ F = $script:Reach } {
+            param($F)
+            (Get-PostureJournalState -Folder $F).steps['Teams|App settings'].state | Should -Be 'failed'
+            @(Read-PostureRunFailure -Folder $F | ForEach-Object { "$($_['step'])/$($_['cause'])" }) | Should -Be @('App settings/notReadable')
+        }
+    }
+
+    It 'reads the marker from the exception, never from the message' {
+        InModuleScope TenantKeep.Posture {
+            $marked = $null; try { throw (ConvertTo-PostureSignInModeError -Message 'anything') } catch { $marked = $_ }
+            $plain = $null; try { throw 'Not readable with this sign-in: the same words, with no marker.' } catch { $plain = $_ }
+            Test-PostureSignInModeError -ErrorRecord $marked | Should -BeTrue
+            Test-PostureSignInModeError -ErrorRecord $plain | Should -BeFalse
+        }
+    }
+}
+
 Describe 'A long step that already finished in this run' {
     BeforeEach {
         $script:Keep = Join-Path $script:Root "keep-$([guid]::NewGuid().ToString('n'))"
@@ -398,6 +509,39 @@ Describe 'Run Health for a collection that stopped' {
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
         $html | Should -Match 'The collection stopped before the end\.</strong> [^<]*ConditionalAccess[^<]* did not finish'
         $html | Should -Match 'id="cmd-resume-stopped">Resume-PostureRun -Path '
+    }
+
+    It 'says a step this sign-in could not reach again kept its earlier read, with both times, and lists no failure for it' {
+        . (Join-Path $PSScriptRoot 'Fixtures' 'CollectionFixture.ps1')
+        $ev = Initialize-CollectionFixture -Root (Join-Path $script:Root 'kept-earlier')
+        @{ tenantId = '11111111-1111-1111-1111-111111111111'; client = $script:Root; planned = @('Teams'); skipped = @{}; resumes = @() } | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $ev 'run.json')
+        ConvertTo-Json -InputObject @(@{ SettingName = 'GlobalApp'; SettingValue = 'None' }) | Set-Content -LiteralPath (Join-Path $ev 'teams-app-settings.json')
+        $lines = @(
+            @{ timeUtc = '2026-12-10T13:40:12.0000000Z'; kind = 'collector'; state = 'started'; collector = 'Teams' }
+            @{ timeUtc = '2026-12-10T13:40:12.5000000Z'; kind = 'step'; state = 'started'; collector = 'Teams'; step = 'Teams org-wide app settings' }
+            @{ timeUtc = '2026-12-10T13:40:13.0000000Z'; kind = 'file'; collector = 'Teams'; step = 'Teams org-wide app settings'; name = 'teams-app-settings'; rows = 1; bytes = 60 }
+            @{ timeUtc = '2026-12-10T13:40:13.0000000Z'; kind = 'step'; state = 'done'; collector = 'Teams'; step = 'Teams org-wide app settings' }
+            @{ timeUtc = '2026-12-10T13:40:14.0000000Z'; kind = 'collector'; state = 'done'; collector = 'Teams' }
+            @{ timeUtc = '2026-12-10T15:02:00.0000000Z'; kind = 'collector'; state = 'started'; collector = 'Teams' }
+            @{ timeUtc = '2026-12-10T15:02:01.0000000Z'; kind = 'step'; state = 'started'; collector = 'Teams'; step = 'Teams org-wide app settings' }
+            @{ timeUtc = '2026-12-10T15:02:02.0000000Z'; kind = 'step'; state = 'unreached'; collector = 'Teams'; step = 'Teams org-wide app settings'; cause = 'notReadable'; message = 'Not readable with this sign-in: the Teams module reads Get-M365UnifiedTenantSettings with a Microsoft 365 token (substrate.office.com) that a session opened with access tokens does not carry. Start-PostureRun -TeamsAppSignIn reads it: Teams then asks for a sign-in of its own.'; readUtc = '2026-12-10T13:40:13.0000000Z' }
+            @{ timeUtc = '2026-12-10T15:02:03.0000000Z'; kind = 'collector'; state = 'done'; collector = 'Teams' }
+        ) | ForEach-Object { $_ | ConvertTo-Json -Compress -Depth 5 }
+        Set-Content -LiteralPath (Join-Path $ev 'journal.jsonl') -Value $lines
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+
+        $r = New-PostureReport -Evidence $ev -PassThru
+        $rh = $r.Report.runHealth
+        @($rh.keptEarlier | ForEach-Object { "$($_.collector): $($_.step), read $($_.readUtc), tried $($_.triedUtc)" }) | Should -Be @('Teams: Teams org-wide app settings, read 2026-12-10T13:40:13Z, tried 2026-12-10T15:02:02Z')
+        @($rh.keptEarlier)[0].message | Should -Match '^Not readable with this sign-in: .+Start-PostureRun -TeamsAppSignIn reads it'
+        @($rh.failures | Where-Object { $_.step -eq 'Teams org-wide app settings' }) | Should -BeNullOrEmpty
+        @($rh.stale) | Should -BeNullOrEmpty
+        $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+        $html | Should -Match 'Kept From an Earlier Read'
+        $html | Should -Match '<td>Teams</td><td>Teams org-wide app settings</td><td>2026-12-10 13:40 UTC</td><td>2026-12-10 15:02 UTC</td><td>Not readable with this sign-in: [^<]+Start-PostureRun -TeamsAppSignIn reads it[^<]*</td>'
+        $md = Get-Content -Raw (@($r.Files) -like '*.md')[0]
+        $md | Should -Match '### Kept from an earlier read'
+        $md | Should -Match '\| Teams \| Teams org-wide app settings \| 2026-12-10 13:40 UTC \| 2026-12-10 15:02 UTC \| Not readable with this sign-in: [^|]+Start-PostureRun -TeamsAppSignIn reads it[^|]* \|'
     }
 
     It 'lists the checks judged on part of the data, each with how much was read' {

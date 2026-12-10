@@ -172,6 +172,25 @@ Describe 'What a run still lacks' {
         $az[0].get | Should -Match "^Resume-PostureRun -Path '.*' -Collector Azure$"
     }
 
+    # A partial or hand-made run: the plan says Azure was skipped, and az-01-subscriptions.json is there all the same.
+    # The note says both, as ai-brief.md does, rather than "Skipped when the run started" beside a file that was read.
+    It 'says the run plan skipped Azure, yet its file was read, where az-01-subscriptions.json is there (<Case>)' -ForEach @(
+        @{ Case = 'skipped for a reason of the run'; Said = 'Azure not read: no Azure session'; Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json is in the evidence and was read.' }
+        @{ Case = 'skipped for the profile''s none'; Said = 'the profile says azure: none'; Note = 'The run plan says Azure was skipped as the profile says azure: none, yet az-01-subscriptions.json is in the evidence and was read. If the tenant has Azure, set azure in the profile to platform or workloads, then run the command here.' }
+    ) {
+        $run = & $script:NewRun "azure-read-$($Said.Length)" @{ planned = @('Entra'); skipped = @{ Azure = $Said } }
+        '[]' | Set-Content (Join-Path $run 'evidence' 'az-01-subscriptions.json')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
+        $az = @($r.Report.completion | Where-Object { $_.id -eq 'azure' })
+        $az.Count | Should -Be 1
+        $az[0].note | Should -Be $Note
+        $md = Get-Content -Raw (@($r.Files) -like '*.md')[0]
+        $md | Should -Not -MatchExactly 'Skipped when the run started:' -Because 'the file was read'
+        $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
+        $html | Should -Not -MatchExactly 'Skipped when the run started:'
+    }
+
     It 'gives one row for the steps that failed, and names the permissions the sign-in lacks' {
         $run = & $script:NewRun 'failed-step'
         InModuleScope TenantKeep.Posture -Parameters @{ Ev = (Join-Path $run 'evidence') } {
@@ -254,6 +273,114 @@ Describe 'What a run still lacks' {
         }
     }
 
+    # evidenceAnyOf: one member of a group is enough for the engine, so a check does not wait for a member another
+    # member stands in for, unless its own reason names the missing one (ID-088 reads both of its files and says so).
+    # Before 2026-12-09 every absent member was counted.
+    It 'counts a check against an absent member of its any-of group only when no other member is here or its reason names it' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog } {
+            param($Root, $Catalog)
+            $ev = Join-Path $Root 'any-of'; New-Item -ItemType Directory -Path $ev | Out-Null
+            $azure = { param([object[]] $Results) @(@(Get-PostureCompletion -Catalog $Catalog -Result $Results -Evidence $ev) | Where-Object { $_.id -eq 'azure' }) }
+            # Neither credential file is here: ID-088 waits for both.
+            $neither = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Not enough evidence: none of 10-app-federated-credentials.json, az-25-managed-identity-federated-credentials.json was collected.' }
+            $rows = @(& $azure @($neither))
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be 1
+            $rows[0].checkIds | Should -Be @('ID-088')
+            # The app registrations' file is here, and the check lacks something else: Azure would not answer it.
+            '[]' | Set-Content (Join-Path $ev '10-app-federated-credentials.json')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $other = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: 10-app-federated-credentials-summary.json was not collected, so whether every app registration was read is not known.' }
+            & $azure @($other) | Should -BeNullOrEmpty -Because 'the check waits for the Entra summary, not for Azure'
+            # Its reason names the managed identities' file: it waits for Azure.
+            $named = [ordered]@{ id = 'ID-088'; status = 'notEvaluated'; reason = 'Whether a GitHub or GitLab credential trusts a path that can be renamed is not known: az-25-managed-identity-federated-credentials.json was not collected, so the federated credentials of user-assigned managed identities are not known.' }
+            $rows = @(& $azure @($named))
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be 1
+        }
+    }
+
+    # The other side of the rule: a reason that names none of the check's files says nothing about which one it
+    # waits for, so the absent member still counts. Graph's SharePoint settings alone leave CL-002 and its kind waiting
+    # for the SharePoint admin read, and an Exchange check whose group has another member here still waits for Exchange.
+    It 'still counts a check against an absent member of its any-of group when its reason names none of its files (<Entry>)' -ForEach @(
+        @{ Entry = 'sharepoint-admin'; Present = 'spo-tenant-settings-graph'; Ids = @('CL-002', 'CL-003', 'CL-005'); Reason = 'Graph''s SharePoint settings do not include the Anyone link expiry. It needs the SharePoint admin read: the TenantKeep SharePoint app for named admins (deploy/setup/Grant-PostureSharePointAccess.ps1), or the Windows collector, Get-SpoBaseline.ps1.' }
+        # M143 item 8: EM-025's reason is the email provider's own, read from it below, not one written for the test.
+        @{ Entry = 'exchange'; Present = '10-service-principals'; Ids = @('EM-025'); Reason = $null }
+    ) {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog; Entry = $Entry; Present = $Present; Ids = $Ids; Reason = $Reason } {
+            param($Root, $Catalog, $Entry, $Present, $Ids, $Reason)
+            if (-not $Reason) {
+                # Exchange read without its mailbox list (an Exchange file is there), and the service principals read.
+                $said = Join-Path $Root "any-of-reason-$Entry"; New-Item -ItemType Directory -Path $said | Out-Null
+                foreach ($f in '10-service-principals', 'exo-01-organization-config') { '[]' | Set-Content (Join-Path $said "$f.json") }
+                $Reason = [string](Get-PostureEmailFact -Evidence $said).notEvaluated['EM-025']
+                $Reason | Should -Match '^exo-12-remote-powershell-users was not collected' -Because 'the test stands on the provider''s own reason'
+            }
+            $ev = Join-Path $Root "any-of-unnamed-$Entry"; New-Item -ItemType Directory -Path $ev | Out-Null
+            '[]' | Set-Content (Join-Path $ev "$Present.json")
+            $results = @(foreach ($id in $Ids) { [ordered]@{ id = $id; status = 'notEvaluated'; reason = $Reason } })
+            $rows = @(@(Get-PostureCompletion -Catalog $Catalog -Result $results -Evidence $ev) | Where-Object { $_.id -eq $Entry })
+            $rows.Count | Should -Be 1
+            $rows[0].checks | Should -Be $Ids.Count
+        }
+    }
+
+    # M143 item 7: a present member read in part does not stand in for an absent one. The engine makes the check not
+    # evaluated "Read in part" unless one member of the group is there whole (Invoke-PostureCheckEvaluation), so the
+    # check waits for the absent member as much as for the one read in part, and counts on the absent member's row
+    # even when its reason names the one read in part. Before M143 it was counted on neither.
+    It 'counts a check against an absent member of its any-of group when the member that is here was read in part' {
+        InModuleScope TenantKeep.Posture -Parameters @{ Root = $script:Root; Catalog = $script:Catalog } {
+            param($Root, $Catalog)
+            $run = Join-Path $Root 'any-of-in-part'
+            foreach ($d in 'evidence', 'logs') { New-Item -ItemType Directory -Path (Join-Path $run $d) -Force | Out-Null }
+            $ev = Join-Path $run 'evidence'
+            '[]' | Set-Content (Join-Path $ev '10-service-principals.json')
+            $step = 'Service principals'
+            $message = 'Graph stopped after the third page of 10-service-principals.json.'
+            @(
+                @{ kind = 'step'; state = 'started'; collector = 'Entra'; step = $step }
+                @{ kind = 'file'; name = '10-service-principals'; rows = 0; bytes = 2; collector = 'Entra'; step = $step }
+                @{ kind = 'step'; state = 'failed'; collector = 'Entra'; step = $step; cause = 'throttled'; message = $message }
+            ) | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $run 'logs' 'journal.jsonl')
+            Clear-PostureEvidenceCache -Confirm:$false
+            foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } }
+            @(Get-PosturePartialEvidence -Folder $ev | ForEach-Object { [string]$_.name }) | Should -Be @('10-service-principals') -Because 'the test needs the file read in part'
+            # The engine's sentence for a file read in part, with the step's message that names it.
+            $reason = "Read in part: 10-service-principals was written by the step '$step', which then failed: $($message.TrimEnd('.')). Run Health says why; Resume-PostureRun -Path <run folder> collects it again."
+            $rows = @(@(Get-PostureCompletion -Catalog $Catalog -Result @([ordered]@{ id = 'EM-025'; status = 'notEvaluated'; reason = $reason }) -Evidence $ev) | Where-Object { $_.id -eq 'exchange' })
+            $rows.Count | Should -Be 1
+            $rows[0].checkIds | Should -Be @('EM-025')
+        }
+    }
+
+    # A run whose plan skipped a collector can hold files of it all the same (a partial or hand-made run; the demo holds
+    # az-11-m365-backup.json). Before 2026-12-09 the note said only "Skipped when the run started", and the same for a
+    # subscription list read in part.
+    It 'says which files of a skipped collector are in the evidence: <Case>' -ForEach @(
+        @{ Case = 'another Azure file'; Files = @('az-11-m365-backup'); Partial = @(); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-11-m365-backup.json is in the evidence.' }
+        @{ Case = 'the subscription list read in part'; Files = @('az-01-subscriptions'); Partial = @('az-01-subscriptions'); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json (read in part) is in the evidence.' }
+        @{ Case = 'seven other Azure files'; Files = @('az-02-defender-pricings', 'az-02-security-contacts', 'az-03-policy-assignments', 'az-03-policy-compliance', 'az-04-activity-log-exports', 'az-05-x', 'az-06-x'); Partial = @(); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-02-defender-pricings.json, az-02-security-contacts.json, az-03-policy-assignments.json, az-03-policy-compliance.json, az-04-activity-log-exports.json and 2 more are in the evidence.' }
+        @{ Case = 'the subscription list read whole beside two more'; Files = @('az-01-subscriptions', 'az-11-m365-backup', 'az-02-defender-pricings'); Partial = @('az-11-m365-backup'); Note = 'The run plan says Azure was skipped when the run started (Azure not read: no Azure session), yet az-01-subscriptions.json is in the evidence and was read, and az-02-defender-pricings.json and az-11-m365-backup.json (read in part) are in the evidence.' }
+    ) {
+        $run = & $script:NewRun "skipped-held-$($Files.Count)-$($Partial.Count)" @{ planned = @('Entra'); skipped = @{ Azure = 'Azure not read: no Azure session' } }
+        $ev = Join-Path $run 'evidence'
+        foreach ($f in $Files) { '[]' | Set-Content (Join-Path $ev "$f.json") }
+        $journal = @(foreach ($f in $Partial) {
+                @{ kind = 'step'; state = 'started'; collector = 'Azure'; step = "Read $f" }
+                @{ kind = 'file'; name = $f; rows = 0; bytes = 2; collector = 'Azure'; step = "Read $f" }
+                @{ kind = 'step'; state = 'failed'; collector = 'Azure'; step = "Read $f"; cause = 'throttled'; message = 'The run stopped.' }
+            })
+        if ($journal.Count) { $journal | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress } | Set-Content -LiteralPath (Join-Path $run 'logs' 'journal.jsonl') }
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false; foreach ($c in 'PosturePartialCache', 'PostureStaleCache') { $held = Get-Variable -Scope Script -Name $c -ValueOnly -ErrorAction SilentlyContinue; if ($held) { $held.Clear() } } }
+        $r = New-PostureReport -Evidence $ev -PassThru 6>$null
+        $az = @($r.Report.completion | Where-Object { $_.id -eq 'azure' })
+        $az.Count | Should -Be 1
+        $az[0].note | Should -Be $Note
+        $az[0].note | Should -Not -MatchExactly 'Skipped when the run started'
+    }
+
     It 'lists every source in Run Health with where the run stands, also when nothing is missing' {
         # "To Complete This Assessment" speaks only when a check waits. A run that lacks nothing then explained
         # nothing, and a reader could not tell "not needed for this tenant" from "nobody told me".
@@ -303,10 +430,10 @@ Describe 'What a run still lacks' {
         ) | ForEach-Object { $_ | ConvertTo-Json -Compress } | Set-Content $errors
         $r = New-PostureReport -Evidence (Join-Path $run 'evidence') -PassThru 6>$null
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match '2 step\(s\) could not be read\. Each row says why\. None of them is fixed by collecting again'
+        $html | Should -Match '2 steps could not be read\. Each row says why\. None of them is fixed by collecting again'
         $html | Should -Not -Match 'id="cmd-resume"'
         $html | Should -Match 'Run Health</a> says why for each; none of them is fixed by collecting again'
-        (Get-Content -Raw (@($r.Files) -like '*.md')[0]) | Should -Match '2 step\(s\) could not be read\. None of them is fixed by collecting again'
+        (Get-Content -Raw (@($r.Files) -like '*.md')[0]) | Should -Match '2 steps could not be read\. None of them is fixed by collecting again'
 
         Add-Content $errors (@{ collector = 'Entra'; step = 'Risky users'; message = 'Response status code does not indicate success: Forbidden (Forbidden).' } | ConvertTo-Json -Compress)
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }

@@ -178,9 +178,9 @@ Describe 'A policy that does not say when it was last changed (CA-006, CA-014)' 
     ) {
         $by = & $script:Undated "all-$($Case -replace '\W', '-')" $Change
         $by['CA-006'].status | Should -Be 'notEvaluated'
-        $by['CA-006'].reason | Should -Match '2 policy\(ies\) in report-only .*\(modifiedDateTime\).*Sign-in risk: require MFA'
+        $by['CA-006'].reason | Should -Match '2 policies in report-only in policies\.json do not say when they were last changed \(modifiedDateTime\).*Sign-in risk: require MFA'
         $by['CA-014'].status | Should -Be 'notEvaluated'
-        $by['CA-014'].reason | Should -Match '1 disabled policy\(ies\) .*\(modifiedDateTime\).*CA-006-WorkloadIDs'
+        $by['CA-014'].reason | Should -Match '1 disabled policy in policies\.json does not say when it was last changed \(modifiedDateTime\).*CA-006-WorkloadIDs'
     }
 
     It 'counts from the creation date when the date is sent empty, which is a policy nobody changed since' {
@@ -201,7 +201,7 @@ Describe 'A policy that does not say when it was last changed (CA-006, CA-014)' 
         $by = & $script:Undated 'one' { param($p) if ($p['id'] -eq 'p-004') { $p.Remove('modifiedDateTime') } }
         $by['CA-006'].status | Should -Be 'fail'
         @($by['CA-006'].affected.name) | Should -Be @('Sign-in risk: require MFA (report-only pilot)')
-        $by['CA-006'].judgedOnPart | Should -Match '1 policy\(ies\) in report-only .*CA-004-Guests'
+        $by['CA-006'].judgedOnPart | Should -Match '1 policy in report-only in policies\.json does not say when it was last changed \(modifiedDateTime\): CA-004-Guests'
         $by['CA-014'].status | Should -Be 'fail'
         $by['CA-014'].judgedOnPart | Should -BeNullOrEmpty -Because 'the disabled policy says when it was changed'
     }
@@ -467,6 +467,13 @@ Describe 'Policies held to the shape Microsoft''s Zero Trust Assessment reads' {
         $f.facts.managedDevicePlatformsCovered | Should -BeNullOrEmpty
         $f.notEvaluated['CA-035'] | Should -Match 'operator'
     }
+
+    # Before 2026-12-09 the reasons said "policy(ies)" whatever the count.
+    It 'CA-035 says one policy or two, with the verb that agrees' {
+        $unsaid = @{ builtInControls = @('compliantDevice', 'mfa') }
+        (& $script:Device 'one-unsaid' @($null) $unsaid).notEvaluated['CA-035'] | Should -Match '^1 enabled policy for all users and all resources asks for a managed device'
+        (& $script:Device 'two-unsaid' @(@{ includePlatforms = @('windows', 'macOS') }, @{ includePlatforms = @('iOS', 'android') }) $unsaid).notEvaluated['CA-035'] | Should -Match '^2 enabled policies for all users and all resources ask for a managed device'
+    }
 }
 
 Describe 'An excluded group whose members could not be read' {
@@ -488,7 +495,7 @@ Describe 'An excluded group whose members could not be read' {
         # 203 is the one group the legacy block excludes; 202 is the group over the threshold.
         $by = & $script:Unread 'unread-both' @('22222222-2222-2222-2222-222222222203', '22222222-2222-2222-2222-222222222202')
         $by['CA-001'].status | Should -Be 'notEvaluated' -Because 'the only legacy block excludes a group of unknown size'
-        $by['CA-001'].reason | Should -Match 'exclude a group whose members could not be read \(CA-Exclude-LegacyAuth-Printers\)'
+        $by['CA-001'].reason | Should -Match 'blocked by 1 policy that excludes a group whose members could not be read \(CA-Exclude-LegacyAuth-Printers\)'
         $by['CA-007'].status | Should -Be 'notEvaluated' -Because 'no group read is over the threshold, and two were not read'
         $by['CA-007'].reason | Should -Match '^No excluded group over the threshold among those whose members were read, but the members of 2 could not be read'
     }
@@ -570,5 +577,22 @@ Describe 'Multifactor authentication for device registration asked by Conditiona
         $r.reason | Should -Match '02-device-registration-policy'
         $r = & $script:Registration 'no-mfa-value' ''
         $r.status | Should -Be 'notEvaluated' -Because $r.reason
+    }
+}
+
+Describe 'A policy in a state TenantKeep does not know' {
+    It 'gives a check whose answer turns on it no answer with the cause caPolicyState, for the AI brief to ask about' {
+        $dir = Join-Path $script:Root 'odd-state'
+        Copy-Item -LiteralPath $script:Sample -Destination $dir -Recurse
+        $file = Join-Path $dir 'policies.json'
+        $policies = @(Get-Content -Raw -LiteralPath $file | ConvertFrom-Json -AsHashtable -Depth 30)
+        foreach ($p in $policies) { $p['state'] = 'enabledLaterThisYear' }
+        ConvertTo-Json -InputObject $policies -Depth 30 | Set-Content -LiteralPath $file
+        $alternatives = InModuleScope TenantKeep.Posture -Parameters @{ D = $dir } { Clear-PostureEvidenceCache -Confirm:$false; (Get-PostureCaFact -Evidence $D -OrgProfile (Import-PostureProfile) -Thresholds @{}).alternatives }
+        $alternatives.cause | Should -Be 'caPolicyState'
+        $results = @((Invoke-PostureChecks -Evidence $dir -Domain ca -PassThru).results)
+        $open = @($results | Where-Object { $_.status -eq 'notEvaluated' -and [string]$_.reason -match 'in a state TenantKeep does not know' })
+        $open.Count | Should -BeGreaterThan 0
+        @($open | Where-Object { $_.cause -ne 'caPolicyState' }).Count | Should -Be 0
     }
 }

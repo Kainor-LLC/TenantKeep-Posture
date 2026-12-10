@@ -8,9 +8,10 @@
 # start time, under processes) and a heartbeat refreshed every minute while the collection runs. A second collection
 # refuses while the lock is live:
 #   - from this machine: the process that took it, or its second process, is running and started no later than the
-#     lock said (a process id the system has since given to another program is not the lock's); when a start time
-#     cannot be read, the heartbeat decides. A lock that names this very process but that this process does not hold
-#     was left by an earlier command in this session, and is not live;
+#     lock said (a process id the system has since given to another program is not the lock's, and a process that
+#     has ended but is still listed until its parent collects it, a zombie on macOS and Linux, is not running); when
+#     a start time cannot be read, the heartbeat decides. A lock that names this very process but that this process
+#     does not hold was left by an earlier command in this session, and is not live;
 #   - from another machine (a shared folder): its heartbeat is less than ten minutes old.
 # A lock that is not live (the process was killed, the machine went away) is taken over with a warning. -Force takes a
 # live one over, with a warning. The lock is removed when the collection ends, whether it finished or failed.
@@ -20,7 +21,8 @@
 # processes are one run: the second is handed the lock's id and joins it.
 
 # The run locks this process holds, by path: id, depth (an entry point called by another that holds it), the
-# heartbeat job, and whether it was joined (the second process of a run, which neither refreshes nor removes it).
+# heartbeat (its job and the signal that ends it), and whether it was joined (the second process of a run, which
+# neither refreshes nor removes it).
 $script:PostureRunLocks = @{}
 # The lock id a second process of the same run is handed by Start-PostureRun (Invoke-PostureChildCollection).
 $script:PostureRunLockJoin = $null
@@ -93,11 +95,64 @@ function Format-PostureRunLockTime {
     return "$($utc.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture)) UTC"
 }
 
+# Where Linux lists its processes (Test-PostureProcessZombie). A test points it at a folder of its own.
+$script:PostureProcRoot = '/proc'
+
+function Test-PostureProcessZombie {
+    <#
+    .SYNOPSIS
+        Whether a process has ended and is only waiting for its parent to collect it (a zombie, on macOS and Linux).
+        The system still lists it, so Get-Process finds it, but it runs nothing and writes nothing; macOS gives no
+        start time for it. False on Windows, which has no zombies, and whenever the state cannot be read.
+    .DESCRIPTION
+        On Linux the state is read from /proc/<pid>/stat. Linux also shows Z there for a process whose main thread
+        has ended while its other threads run on (verify: not seen on a live Linux system from here), so Z counts
+        only when /proc/<pid>/task lists one thread, the main one; with more, or with no list to read, the process is
+        taken as running and its start time and heartbeat decide. Elsewhere ps gives the state. The caller's
+        $LASTEXITCODE, which running ps would set, is left as it was.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)] [int] $ProcessId)
+
+    if ($IsWindows) { return $false }
+    # Linux: the state is the field after the command name in /proc/<pid>/stat, which ends at the last ')'
+    # (the name may hold one). Z is a zombie, X a process being removed.
+    $stat = Join-Path $script:PostureProcRoot "$ProcessId" 'stat'
+    if (Test-Path -LiteralPath $stat) {
+        $text = $(try { [System.IO.File]::ReadAllText($stat) } catch { '' })
+        $close = $text.LastIndexOf(')')
+        if ($close -ge 0) {
+            $state = $text.Substring($close + 1).TrimStart()
+            if ($state -match '^X') { return $true }
+            if ($state -notmatch '^Z') { return $false }
+            # A Z with threads still listed is a main thread that ended in a process that runs on.
+            $threads = @(Get-ChildItem -LiteralPath (Join-Path $script:PostureProcRoot "$ProcessId" 'task') -Directory -ErrorAction SilentlyContinue)
+            return ($threads.Count -eq 1)
+        }
+    }
+    # macOS (and a Linux without /proc): ps gives the state letters, a zombie's starting with Z. ps sets
+    # $LASTEXITCODE in the caller's session, which is put back as it was.
+    $ps = Get-Command -Name ps -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $ps) { return $false }
+    # The value, not the variable: the variable is the same object ps then writes to.
+    $had = $null -ne (Get-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue)
+    $exit = $(if ($had) { (Get-Variable -Name LASTEXITCODE -Scope Global).Value })
+    try { $state = $(try { [string](& $ps.Source -o 'stat=' -p "$ProcessId" 2>$null | Select-Object -First 1) } catch { '' }) }
+    finally {
+        if ($had) { Set-Variable -Name LASTEXITCODE -Scope Global -Value $exit }
+        else { Remove-Variable -Name LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+    # Nothing from ps (no such process) is no state.
+    return ("$state".Trim() -like 'Z*')
+}
+
 function Test-PostureRunLockProcess {
     <#
     .SYNOPSIS
-        Whether a process the lock names is the one it named: alive, gone, reused (the id now belongs to a process
-        started later) or unknown (its start time cannot be read). With the reason, for the warning.
+        Whether a process the lock names is the one it named: alive, gone (not running, or ended and not yet
+        collected by its parent), reused (the id now belongs to a process started later) or unknown (its start time
+        cannot be read). With the reason, for the warning.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
@@ -108,6 +163,9 @@ function Test-PostureRunLockProcess {
 
     $process = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
     if (-not $process) { return @{ state = 'gone'; reason = 'that process is no longer running' } }
+    # A run killed a moment ago can still be listed until its parent collects it. It writes nothing any more, and
+    # its last heartbeat is fresh: judged by the heartbeat, its lock would hold for ten minutes after the kill.
+    if (Test-PostureProcessZombie -ProcessId $ProcessId) { return @{ state = 'gone'; reason = 'that process is no longer running' } }
     $started = $(try { ConvertTo-PostureUtcDateTime $StartedUtc } catch { $null })
     # Process start times are read from the system with some rounding: a few seconds either way are the same moment.
     $processStart = $(try { $process.StartTime.ToUniversalTime() } catch { $null })
@@ -158,12 +216,13 @@ function Test-PostureRunLockLive {
 function Start-PostureRunLockHeartbeat {
     <#
     .SYNOPSIS
-        Refreshes the lock's heartbeat on a timer, in a thread of this process, until it is stopped or the lock is no
-        longer this one (another process took it with -Force). Returns the job, or $null where thread jobs are not
-        available; the lock then holds its first heartbeat, and only a collection from another machine reads it.
+        Refreshes the lock's heartbeat on a timer, in a thread of this process, until it is told to end or the lock is
+        no longer this one (another process took it with -Force). Returns @{ job; stop } for
+        Stop-PostureRunLockHeartbeat, or $null where thread jobs are not available; the lock then holds its first
+        heartbeat, and only a collection from another machine reads it.
     #>
     [CmdletBinding(SupportsShouldProcess)]
-    [OutputType([object])]
+    [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)] [string] $Path,
         [Parameter(Mandatory)] [hashtable] $Lock
@@ -173,24 +232,70 @@ function Start-PostureRunLockHeartbeat {
     if (-not $PSCmdlet.ShouldProcess($Path, 'Refresh the run lock''s heartbeat')) { return $null }
     # The thread has none of the module's functions: it reads and writes the file with .NET alone. $Lock is the same
     # synchronized dictionary this process changes (Add-PostureRunLockProcess), so a beat never writes an older copy.
+    # It waits on $Stop rather than sleeping, so that it ends of its own accord the moment it is told to: see
+    # Stop-PostureRunLockHeartbeat for why the job is never stopped from outside.
     $beat = {
-        param([string] $Path, [hashtable] $Lock, [int] $Seconds)
+        param([string] $Path, [hashtable] $Lock, [int] $Seconds, [System.Threading.ManualResetEvent] $Stop)
         $utf8 = [System.Text.UTF8Encoding]::new($false)
-        while ($true) {
-            Start-Sleep -Seconds $Seconds
+        while (-not $Stop.WaitOne([timespan]::FromSeconds($Seconds))) {
             try {
                 $current = [System.IO.File]::ReadAllText($Path) | ConvertFrom-Json -AsHashtable
                 if ([string]$current['id'] -ne [string]$Lock['id']) { return }
                 $Lock['heartbeatUtc'] = [datetime]::UtcNow.ToString('o')
                 $tmp = "$Path.tmp-$([guid]::NewGuid().ToString('n'))"
                 [System.IO.File]::WriteAllText($tmp, (ConvertTo-Json -InputObject $Lock), $utf8)
-                try { [System.IO.File]::Move($tmp, $Path, $true) } finally { if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) } }
+                try {
+                    # Told to end since the id was read (a write that stalled past Stop-PostureRunLockHeartbeat's
+                    # wait): the lock may be removed already, and this beat must not put it back.
+                    if ($Stop.WaitOne(0)) { return }
+                    [System.IO.File]::Move($tmp, $Path, $true)
+                }
+                finally { if ([System.IO.File]::Exists($tmp)) { [System.IO.File]::Delete($tmp) } }
             }
             # Not there this moment (another process is taking over a lock and has moved it aside): the next beat looks again.
             catch { Write-Verbose "Heartbeat not written this time: $($_.Exception.Message)" }
         }
     }
-    return (Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock $beat -ArgumentList $Path, $Lock, ([Math]::Max(1, $script:PostureRunLockHeartbeatSeconds)))
+    # A heartbeat left in this session by an earlier run (its job was queued, or had not ended when it was told to)
+    # has ended since: its job is removed now. A heartbeat still running, another lock's, is left alone.
+    Get-Job -Name 'TenantKeep run lock' -ErrorAction SilentlyContinue | Where-Object { $_.State -in 'Completed', 'Failed' } | Remove-Job -Force -ErrorAction SilentlyContinue
+    $stop = [System.Threading.ManualResetEvent]::new($false)
+    $job = Start-ThreadJob -Name 'TenantKeep run lock' -ScriptBlock $beat -ArgumentList $Path, $Lock, ([Math]::Max(1, $script:PostureRunLockHeartbeatSeconds)), $stop
+    return @{ job = $job; stop = $stop }
+}
+
+function Stop-PostureRunLockHeartbeat {
+    <#
+    .SYNOPSIS
+        Ends the heartbeat's thread by telling it to end and waiting for it, and removes its job once it has ended.
+    .DESCRIPTION
+        The job is never stopped with Stop-Job. Stop-Job stops a thread job from threads of PowerShell's own (one
+        from the thread pool, and one more it starts for the job's pipeline), and can return before the last of them
+        has finished; the Remove-Job that follows disposes the job under them, and the exception that raises in one
+        of those threads is unhandled and ends the whole process (exit code 134 on macOS and Linux). A job that has
+        ended of its own accord has no such thread left, and removing it is safe. A beat that has not ended within
+        the wait (a file system that does not answer), or whose job is still queued behind other thread jobs of this
+        session, is left to end by itself and its job is not removed now; the next Start-PostureRunLockHeartbeat
+        removes it once it has ended.
+    #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter()] [AllowNull()] [hashtable] $Heartbeat)
+
+    if (-not $Heartbeat -or -not $Heartbeat['job']) { return }
+    if (-not $PSCmdlet.ShouldProcess([string]$Heartbeat['job'].Name, 'End the run lock''s heartbeat')) { return }
+    $job = $Heartbeat['job']
+    $null = $Heartbeat['stop'].Set()
+    # A job not started yet ends the moment it starts, the signal being set. It is given a second, which a job just
+    # started needs; one queued behind other thread jobs of this session (as many as it allows are running) is not
+    # waited for longer, and the next Start-PostureRunLockHeartbeat removes it.
+    $null = Wait-Job -Job $job -Timeout $(if ([string]$job.State -eq 'NotStarted') { 1 } else { 10 })
+    # Stopped is left too: only a stop from outside the module ends it that way, and its threads may still be at work.
+    if ($job.State -notin 'Completed', 'Failed') {
+        Write-Verbose "The run lock's heartbeat has not ended of its own accord (job $($job.Id), $($job.State)); its job is left in this session."
+        return
+    }
+    Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+    $Heartbeat['stop'].Dispose()
 }
 
 function Enter-PostureRunLock {
@@ -238,7 +343,7 @@ function Enter-PostureRunLock {
         # Removed between the two reads: the holder finished. Try again.
         if (-not $held -and -not (Test-Path -LiteralPath $path)) { continue }
         if ($held -and $script:PostureRunLockJoin -and [string]$held['id'] -eq [string]$script:PostureRunLockJoin) {
-            $script:PostureRunLocks[$path] = @{ id = [string]$held['id']; depth = 1; job = $null; joined = $true; lock = $null }
+            $script:PostureRunLocks[$path] = @{ id = [string]$held['id']; depth = 1; heartbeat = $null; joined = $true; lock = $null }
             return $path
         }
         $who = $(if ($held) { "process $($held['pid']) on $($held['machine']), started $(Format-PostureRunLockTime $held['startedUtc'])$(if ($held['command']) { " by $($held['command'])" })" })
@@ -274,8 +379,8 @@ function Enter-PostureRunLock {
         if (Write-PostureRunLockFile -Path $path -Lock $mine -NoClobber) { Write-Warning $warning; $taken = $true }
     }
     if (-not $taken) { throw "The run lock $path could not be taken; another process keeps writing it. Try again in a minute." }
-    $job = Start-PostureRunLockHeartbeat -Path $path -Lock $mine
-    $script:PostureRunLocks[$path] = @{ id = $mine.id; depth = 1; job = $job; joined = $false; lock = $mine }
+    $heartbeat = Start-PostureRunLockHeartbeat -Path $path -Lock $mine
+    $script:PostureRunLocks[$path] = @{ id = $mine.id; depth = 1; heartbeat = $heartbeat; joined = $false; lock = $mine }
     return $path
 }
 
@@ -323,12 +428,12 @@ function Exit-PostureRunLock {
     $entry.depth--
     if ($KeepFile) {
         $script:PostureRunLocks.Remove($Path)
-        if ($entry.job) { Stop-Job -Job $entry.job -ErrorAction SilentlyContinue; Remove-Job -Job $entry.job -Force -ErrorAction SilentlyContinue }
+        Stop-PostureRunLockHeartbeat -Heartbeat $entry.heartbeat -Confirm:$false
         return
     }
     if ($entry.depth -gt 0) { return }
     $script:PostureRunLocks.Remove($Path)
-    if ($entry.job) { Stop-Job -Job $entry.job -ErrorAction SilentlyContinue; Remove-Job -Job $entry.job -Force -ErrorAction SilentlyContinue }
+    Stop-PostureRunLockHeartbeat -Heartbeat $entry.heartbeat -Confirm:$false
     if ($entry.joined) { return }
     $held = Read-PostureRunLockFile -Path $Path
     if ($held -and [string]$held['id'] -eq $entry.id) { Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue }

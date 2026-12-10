@@ -186,11 +186,11 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
 
     It 'has no answer on a recent attempt where the list does not hold the last success, or holds none for anyone' {
         $before = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = 'absent'; $x })
-        (& $script:Facts (& $script:Tenant 'stale-old-list' $before)).notEvaluated['ID-059'] | Should -Match '3 holder\(s\) .*: eve@contoso\.example, gina@contoso\.example, gus@contoso\.example. Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        (& $script:Facts (& $script:Tenant 'stale-old-list' $before)).notEvaluated['ID-059'] | Should -Match '3 holders have .*: eve@contoso\.example, gina@contoso\.example, gus@contoso\.example. Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
         $f = & $script:Facts (& $script:Tenant 'stale-old-list-fail' ($before + @(@{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200; success = 'absent' })))
         @($f.affected.privilegedHoldersStale | ForEach-Object { $_.name }) | Should -Be @('old') -Because 'no attempt is no success'
         $f.notEvaluated.Contains('ID-059') | Should -BeFalse
-        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 3 holder\(s\) .* Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 3 holders have .* Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
         $none = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = -1; $x })
         $f = & $script:Facts (& $script:Tenant 'stale-no-success' $none)
         $f.notEvaluated['ID-059'] | Should -Match 'no successful sign-in is on record for any administrator' -Because 'a column that is empty for everyone does not say that nobody signed in'
@@ -224,19 +224,19 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
                 @{ name = 'stale-nocreated'; people = @(@{ who = 'ghost'; role = 'Global Administrator'; last = -1; other = -1; created = 'absent' }); norow = @() }
             )) {
             $f = & $script:Facts (& $script:Tenant $case.name (@($script:Recent) + $case.people) -NoUserRow $case.norow)
-            $f.notEvaluated['ID-059'] | Should -Match '^No holder of a privileged role inactive beyond 90 days among those whose last sign-in is known, but 1 holder\(s\) .*: ghost@contoso\.example' -Because $case.name
+            $f.notEvaluated['ID-059'] | Should -Match '^No holder of a privileged role inactive beyond 90 days among those whose last sign-in is known, but 1 holder has .*: ghost@contoso\.example' -Because $case.name
         }
         $people = @($script:Recent) + @(@{ who = 'ghost'; role = 'Global Administrator'; last = 'absent' }, @{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200 })
         $f = & $script:Facts (& $script:Tenant 'stale-part' $people)
         $f.notEvaluated.Contains('ID-059') | Should -BeFalse
         $f.facts.privilegedHoldersStale | Should -Be 1
-        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 1 holder\(s\)'
+        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 1 holder has'
     }
 
     It 'has no answer when a group that holds a privileged role was not opened, unless a stale holder was found' {
         $people = @($script:Recent) + @(@{ who = 'tom'; role = 'Global Administrator'; held = 'Group'; group = 'Tier0' })
         $f = & $script:Facts (& $script:Tenant 'stale-unread' $people -GroupsNotRead 'Tier0')
-        $f.notEvaluated['ID-059'] | Should -Match 'the members of 1 group\(s\) that hold a role were not read \(Tier0\)'
+        $f.notEvaluated['ID-059'] | Should -Match 'the members of 1 group that holds a role were not read \(Tier0\)'
         $people += @{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200 }
         $f = & $script:Facts (& $script:Tenant 'stale-unread-fail' $people -GroupsNotRead 'Tier0')
         $f.facts.privilegedHoldersStale | Should -Be 1
@@ -313,6 +313,28 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
             $p1 = @(InModuleScope TenantKeep.Posture { (Import-PostureCheckCatalog).checks | Where-Object { [string]$_['domain'] -eq 'ca' -and @($_['license']) -contains 'P1' } | ForEach-Object { [string]$_['id'] } })
             $gated = @((Invoke-PostureChecks -Evidence $ca -ProfilePath (Join-Path $ca 'profile.json') -Domain ca -OutputPath (Join-Path $ca 'out') -PassThru).results | Where-Object { $_.id -in $p1 -and $_.status -eq 'notApplicable' -and [string]$_.reason -like 'Requires *' } | ForEach-Object { $_.id })
             $gated | Should -BeNullOrEmpty -Because "what $token brings is not known, so no check is gated out on it"
+        }
+    }
+
+    It 'sends the admin to collect again beside M365A5 only when the subscriptions were not read whole' {
+        # Read whole and empty: collecting again reads the same list, so only the profile can say. Not collected:
+        # collecting again is the remedy too. The resume command names the run's folder, so its ending is a pattern.
+        $lead = [regex]::Escape('Whether the tenant has Entra ID P1 is not known: ')
+        $says = [regex]::Escape(', and the profile lists M365A5, a suite whose features this report does not list, without P1 beside it. Without P1 security defaults are needed; with it Conditional Access takes their place. ')
+        foreach ($case in @(
+                @{ Name = 'empty'; Skus = @(); Sku = [regex]::Escape('01-subscribed-skus.json was read and lists no subscription'); Then = [regex]::Escape('List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).') }
+                @{ Name = 'missing'; Skus = $null; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' }
+                # Read in part (the journal says the step failed after writing it): collecting again can read the
+                # rest, as when it was not collected. Last, as the mock holds to the end of the test.
+                @{ Name = 'partial'; Skus = @($script:Standard); Partial = $true; Sku = [regex]::Escape('01-subscribed-skus.json was not collected or was read in part'); Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+            if ($case.Contains('Partial')) { Mock -ModuleName TenantKeep.Posture Get-PosturePartialEvidence { @([ordered]@{ name = '01-subscribed-skus'; collector = 'Entra'; step = 'Subscribed SKUs'; why = 'The read stopped after the first page.' }) } }
+            $dir = & $script:Defaults "sd-unresolved-ending-$($case.Name)" @{ isEnabled = $false } $case.Skus
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value '{ "licenses": ["M365A5"] }'
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+            $r.status | Should -Be 'notEvaluated'
+            $r.reason | Should -MatchExactly ('^' + $lead + $case.Sku + $says + $case.Then + '$') -Because "the subscriptions were $($case.Name)"
         }
     }
 
@@ -415,6 +437,90 @@ Describe 'Security defaults in a tenant without Entra ID P1 (ID-060, MT.1021)' {
         $f.notApplicable.Contains('ID-060') -or $f.notEvaluated.Contains('ID-060') | Should -BeFalse
         # The unsuffixed plan beside it is P1 held, as before.
         (& $script:Facts (& $script:Defaults 'sd-gov-and-p1' @{ isEnabled = $false } @($gov, $script:Premium))).notApplicable['ID-060'] | Should -Match 'Entra ID P1'
+    }
+
+    # The licence gate reads a token the profile cannot show (cannotShow in Get-PostureHeldLicence: what a hand-written
+    # M365A5 or M365G5 could bring, or what a detected profile records in licensesUnknown) as neither held nor
+    # missing, and the AI brief says the profile cannot say whether it holds it. Beside subscriptions that cannot show
+    # P1 either, ID-060 says the same, never that the profile does not list it. The answer stays no answer.
+    It 'says the profile cannot say whether the tenant has Entra ID P1 when <Case>, beside subscriptions that cannot show it' -ForEach @(
+        @{ Case = 'a hand-written profile lists M365A5'; Json = '{ "licenses": ["M365A5"] }'; Why = 'it lists M365A5, a suite whose features this report does not list' }
+        @{ Case = 'a hand-written profile lists M365G5'; Json = '{ "licenses": ["M365G5"] }'; Why = 'it lists M365G5, a suite whose features this report does not list' }
+        @{ Case = 'a detected profile records P1 as not known'; Json = '{ "licenses": ["MDO1"], "licensesUnknown": { "P1": ["AAD_PREMIUM_GOV"] } }'; Why = 'it records P1 as one the subscriptions it was made from could not show' }
+    ) {
+        $gov = @{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }) }
+        $dir = & $script:Defaults "sd-gov-cannot-$($Case -replace '\W', '-')" @{ isEnabled = $false } @($script:Standard, $gov)
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value $Json
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -BeExactly "Whether the tenant has Entra ID P1 is not known: 01-subscribed-skus.json carries AAD_PREMIUM_GOV, a plan of Entra ID P1 or P2 under a name this report does not list (as a government cloud does), so it cannot show whether the tenant has P1, and the profile cannot say whether the tenant holds it: $Why. Without P1 security defaults are needed; with it Conditional Access takes their place. List P1 in the profile if the tenant has it (New-PostureProfile -Licenses)."
+        $r.reason | Should -Not -Match 'the profile does not list it'
+    }
+
+    # A detected profile records in licensesUnknown what the subscriptions it was made from could not show. Any token
+    # there that brings Entra ID P1 (P1, P2, BusinessPremium, a suite name such as M365E5 through what it brings) leaves
+    # P1 not known, as the licence gate and the AI brief read it, and the reason names the tokens recorded, never P1 for
+    # a token that is not P1. Read whole and empty, collecting again reads the same list, so only the profile is named;
+    # not collected, collecting again is the remedy too, as for any other reason ID-060 has no answer.
+    It 'has no answer when a detected profile records <Token> as not known, beside subscriptions that show no Entra ID P1' -ForEach @(
+        @{ Token = 'BusinessPremium' }
+        @{ Token = 'P2' }
+        @{ Token = 'P1' }
+        @{ Token = 'M365E5' }
+    ) {
+        $json = '{ "licenses": ["MDO1"], "licensesUnknown": { "' + $Token + '": ["UNLISTED_PART"] } }'
+        # The resume command names the run's folder, filled in when the run is judged, so the tail is a pattern.
+        foreach ($case in @(
+                @{ Name = 'empty'; Skus = @(); Says = '01-subscribed-skus.json was read and lists no subscription'; Then = [regex]::Escape('List P1 in the profile if the tenant has it (New-PostureProfile -Licenses).') }
+                @{ Name = 'missing'; Skus = $null; Says = '01-subscribed-skus.json was not collected or was read in part'; Then = 'Collect Entra again \(Resume-PostureRun [^)]*-Collector Entra\), or list P1 in the profile if the tenant has it\.' })) {
+            $dir = & $script:Defaults "sd-unknown-$Token-$($case.Name)" @{ isEnabled = $false } $case.Skus
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value $json
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+            $r.status | Should -Be 'notEvaluated' -Because "$Token brings Entra ID P1 and the profile could not show it ($($case.Name) subscriptions)"
+            $r.reason | Should -MatchExactly ('^' + [regex]::Escape("Whether the tenant has Entra ID P1 is not known: $($case.Says), and the profile cannot say whether the tenant holds it: it records $Token as one the subscriptions it was made from could not show. Without P1 security defaults are needed; with it Conditional Access takes their place. ") + $case.Then + '$')
+        }
+    }
+
+    It 'names every token that brings Entra ID P1 in a detected profile''s licensesUnknown, and only those, as a list in words' -ForEach @(
+        @{ Unknown = '"P2": ["UNLISTED_A"], "BusinessPremium": ["UNLISTED_B"], "Intune": ["UNLISTED_C"]'; Names = 'BusinessPremium and P2' }
+        @{ Unknown = '"P2": ["UNLISTED_A"], "BusinessPremium": ["UNLISTED_B"], "EntraSuite": ["UNLISTED_D"], "Intune": ["UNLISTED_C"]'; Names = 'BusinessPremium, EntraSuite and P2' }
+    ) {
+        $dir = & $script:Defaults "sd-unknown-several-$($Names.Length)" @{ isEnabled = $false } @()
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value ('{ "licenses": ["MDO1"], "licensesUnknown": { ' + $Unknown + ' } }')
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match "it records $Names as ones the subscriptions it was made from could not show\."
+        $r.reason | Should -Not -Match 'Intune'
+    }
+
+    It 'still judges ID-060 when a detected profile''s licensesUnknown holds only tokens that do not bring Entra ID P1 (<Unknown>)' -ForEach @(
+        @{ Unknown = '"Intune": ["UNLISTED_PART"], "MDE2": ["UNLISTED_OTHER"]'; Why = 'neither Intune nor MDE2 brings Entra ID P1' }
+        @{ Unknown = '"E5": ["UNLISTED_PART"]'; Why = 'E5 alone may be Office 365 E5, which has no Entra ID P1, so it is not read as Microsoft 365 E5' }
+    ) {
+        foreach ($on in $true, $false) {
+            $dir = & $script:Defaults "sd-unknown-other-$($Unknown.Length)-$on" @{ isEnabled = $on } @()
+            Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value ('{ "licenses": ["MDO1"], "licensesUnknown": { ' + $Unknown + ' } }')
+            InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+            $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+            @($run.results | Where-Object { $_.id -eq 'ID-060' })[0].status | Should -Be $(if ($on) { 'pass' } else { 'fail' }) -Because "$Why, and the profile lists no licence that does"
+        }
+    }
+
+    It 'still says the profile does not list Entra ID P1 when the profile can show it, beside subscriptions that cannot' {
+        $gov = @{ skuPartNumber = 'SPB_GOV'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM_GOV'; provisioningStatus = 'Success' }) }
+        $dir = & $script:Defaults 'sd-gov-can-show' @{ isEnabled = $false } @($script:Standard, $gov)
+        Set-Content -LiteralPath (Join-Path $dir 'profile.json') -Value '{ "licenses": ["MDO1"] }'
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $run = Invoke-PostureChecks -Evidence $dir -ProfilePath (Join-Path $dir 'profile.json') -Domain identity -OutputPath (Join-Path $dir 'out') -PassThru
+        $r = @($run.results | Where-Object { $_.id -eq 'ID-060' })[0]
+        $r.status | Should -Be 'notEvaluated'
+        $r.reason | Should -Match 'AAD_PREMIUM_GOV.*the profile does not list it, which a profile made from these subscriptions cannot either\.'
     }
 
     It 'has no answer when whether the tenant has Entra ID P1 is not known, or the policy does not say whether it is on' {
@@ -530,7 +636,7 @@ Describe 'The directory synchronization accounts in Conditional Access (CA-033, 
         $f = & $script:Ca (& $script:Snapshot 'sync-nofile' -Assignments $null)
         $f.facts.syncAccountPoliciesNotExcluding | Should -BeNullOrEmpty
         $row = & $script:SyncAssignment; $row.Remove('RoleDefinitionId')
-        (& $script:Ca (& $script:Snapshot 'sync-norole' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match '^1 row\(s\) of the role assignments do not say which role they assign'
+        (& $script:Ca (& $script:Snapshot 'sync-norole' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match '^1 row of the role assignments does not say which role it assigns'
         $row = & $script:SyncAssignment; $row.Remove('PrincipalType')
         (& $script:Ca (& $script:Snapshot 'sync-notype' -Assignments @($row))).notEvaluated['CA-033'] | Should -Match 'what holds it'
         $r = (& $script:Judge (& $script:Snapshot 'sync-nofile-judged' -Assignments $null) 'ca')['CA-033']

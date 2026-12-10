@@ -384,8 +384,8 @@ Describe 'A collection whose sign-in ends part way' {
         $errors = @(Get-Content (Join-Path $script:Run 'errors.txt'))
         $errors.Count | Should -Be 3 -Because 'the step the sign-in ended in, and one line each for Entra and Intune'
         $errors[0] | Should -Match '^Users :: The sign-in ended at 14:02 UTC'
-        $errors[1] | Should -Match '^Steps not attempted :: The sign-in ended at 14:02 UTC: there is no one to ask in this run \(AADSTS70043\)\. 3 step\(s\) of Entra were not attempted'
-        $errors[2] | Should -Match '2 step\(s\) of Intune were not attempted'
+        $errors[1] | Should -Match '^Steps not attempted :: The sign-in ended at 14:02 UTC: there is no one to ask in this run \(AADSTS70043\)\. 3 steps of Entra were not attempted'
+        $errors[2] | Should -Match '2 steps of Intune were not attempted'
         $failures = @(Get-Content (Join-Path $script:Run 'errors.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
         @($failures.cause | Sort-Object -Unique) | Should -Be @('token')
         @($failures.collector) | Should -Be @('Entra', 'Entra', 'Intune')
@@ -414,9 +414,9 @@ Describe 'A collection whose sign-in ends part way' {
         @($r.Report.runHealth.notAttempted).Count | Should -Be 5
         @($r.Report.runHealth.failures | ForEach-Object { $_.causeLabel } | Sort-Object -Unique) | Should -Be @('Sign-in ran out')
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match '5 step\(s\) were not attempted, because the sign-in they depend on had ended'
+        $html | Should -Match '5 steps were not attempted, because the sign-in they depend on had ended'
         $html | Should -Match '<td>Intune</td><td>Intune managed devices</td>'
-        Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'Not attempted, because the sign-in had ended: 5 step\(s\)\.'
+        Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match 'Not attempted, because the sign-in had ended: 5 steps\.'
     }
 }
 

@@ -254,6 +254,15 @@
       ]
     },
     {
+      "name": "Get-ApplicationAccessPolicy",
+      "module": "ExchangeOnlineManagement",
+      "live": true,
+      "windows": false,
+      "files": [
+        "Invoke-PostureExchangeCollection.ps1"
+      ]
+    },
+    {
       "name": "Get-ArcConfig",
       "module": "ExchangeOnlineManagement",
       "live": true,

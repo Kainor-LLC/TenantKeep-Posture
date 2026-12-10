@@ -1,0 +1,16 @@
+{
+  "item": "MT.1247",
+  "breaks": "The only Android app protection policy sets no minimum Android version.",
+  "edits": [
+    {
+      "file": "evidence/09-intune-app-protection-settings.json",
+      "path": [
+        {
+          "Id": "app-and"
+        },
+        "MinimumRequiredOsVersion"
+      ],
+      "set": null
+    }
+  ]
+}

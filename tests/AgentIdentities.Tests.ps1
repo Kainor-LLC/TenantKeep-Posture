@@ -437,10 +437,10 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         )
         $files['10-agent-blueprint-principals'] = @((& $script:Principal 'bpp1' 'Invoice blueprint' 'bp-app-1' $true 1 1 2 $false), (& $script:Principal 'bpp2' 'Quiet blueprint' 'bp-app-2' $true 1 1 0 $false))
         $by = & $script:Judge 'identity' $files
-        @($by['ID-053'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: passes on everything it holds on 1 API(s) as delegated permissions and on 2 as application permissions')
-        @($by['ID-054'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: exposes 2 application role(s) and does not require assignment') -Because 'a blueprint with no roles has nothing to hand out'
-        @($by['ID-055'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: 1 redirect address(es) with a wildcard, 2 over plain http')
-        @($by['ID-056'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: 1 expired credential(s); a credential valid for 1247 days; 3 working secrets; a secret kept beside a federated credential') -Because 'two working secrets valid for 730 days are at the limit, not past it'
+        @($by['ID-053'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: passes on everything it holds on 1 API as delegated permissions and on 2 as application permissions')
+        @($by['ID-054'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: exposes 2 application roles and does not require assignment') -Because 'a blueprint with no roles has nothing to hand out'
+        @($by['ID-055'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: 1 redirect address with a wildcard, 2 over plain http')
+        @($by['ID-056'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Invoice blueprint: 1 expired credential; a credential valid for 1247 days; 3 working secrets; a secret kept beside a federated credential') -Because 'two working secrets valid for 730 days are at the limit, not past it'
         foreach ($id in 'ID-053', 'ID-054', 'ID-055', 'ID-056') { $by[$id].status | Should -Be 'fail' -Because $id }
     }
 
@@ -451,7 +451,7 @@ Describe 'Checks on AI agents (catalog 2026.11.3)' {
         $by['ID-053'].status | Should -Be 'notEvaluated'
         $by['ID-053'].reason | Should -Match 'could not be read \(inheritable permissions'
         $by['ID-056'].status | Should -Be 'notEvaluated' -Because 'the secret may stand beside a federated credential that was not read'
-        $by['ID-056'].reason | Should -Match 'Whether 1 agent blueprint\(s\) with a working secret also have a federated credential could not be read'
+        $by['ID-056'].reason | Should -Match 'Whether 1 agent blueprint with a working secret also has a federated credential could not be read'
         # Something else wrong with a credential is a fail whatever was not read.
         $files['10-agent-blueprints'][0]['ExpiredCredentials'] = 2
         (& $script:Judge 'identity' $files)['ID-056'].status | Should -Be 'fail'

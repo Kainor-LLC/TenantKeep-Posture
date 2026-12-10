@@ -130,8 +130,10 @@ documentation, is listed here.
 - DEV-036: the unfiltered beta enrollment configuration list, on a live tenant (verify).
 - EM-008, EM-022: whether Secure Score counts a policy no enabled rule applies (verify). ORCA.103 does not: Maester
   3.0.0 makes it Informational (orcaClass.psm1:176), which the test passes.
-- EM-041: that Exchange Online accepts -EnableInternalSenderNotifications and -MakeDefault, and then lets the old
-  default policy be removed; and that a policy with the notice on carries it from an older configuration (verify).
+- EM-041: Exchange Online returned no EnableInternalSenderNotifications on a live tenant (2026-12-10), so with no
+  policy carrying it the check does not apply. That a policy with the notice on can carry it from an older
+  configuration, and that Exchange Online then accepts -EnableInternalSenderNotifications and -MakeDefault and lets the
+  old default policy be removed (verify).
 - EP-037, EP-038: that Graph honours `$select` on security/alerts_v2, sends assignedTo and classification as null rather
   than leaving them out, and answers a tenant without Defender for Endpoint (verify on a live run).
 - EP-052: what Defender for Identity records in remediationStatus when an account is contained by hand, and that v1.0
@@ -159,6 +161,14 @@ documentation, is listed here.
   among its keys (verify).
 - ID-087: that a tenant whose subscriptions hold neither AAD_WRKLDID_P1 nor AAD_WRKLDID_P2 has no list of risky workload
   identities to read, since it is not asked for there, and that the first of the two is enough to read it (verify).
+- NET-001 to NET-030: that an add-on licence (Entra Suite, and its step-up for Entra ID P2) is sold only under a part
+  number of its own and always carries its service plans, so that a part number TenantKeep does not know is not Entra
+  Suite where no subscription carries those plans (verify). Microsoft's licensing CSV of 2026-12-10 confirms part of
+  it: the step-up (Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2) carries exactly Entra_Identity_Governance,
+  Entra_Premium_Internet_Access, Entra_Premium_Private_Access and Verifiable_Credentials_Service_Request, the Internet
+  Access and Private Access plans appear on that step-up and MICROSOFT_365_E7 only, and none of these plans has a _GOV
+  form. It does not list the main Entra Suite part number, so licensing/bundle-list.json still takes that one's plans
+  from the announcement, and it cannot show that no other part number carries them in a cloud the CSV does not cover.
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).

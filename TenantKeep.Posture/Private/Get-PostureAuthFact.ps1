@@ -291,8 +291,16 @@ function Get-PostureAuthFact {
         # An empty id is no id: the v1.0 rows above carry one for a target the policy gave none. A row without one could
         # name a deleted group, so nothing missing among the others is no answer; a group known to be missing fails.
         $unsaidSay = 'A method in the authentication methods policy, or one of its targets, does not say which group it names'
+        # The Password method has no include targets: Microsoft documents passwordAuthenticationMethodConfiguration
+        # (Graph beta, read 2026-12-10) with excludeTargets alone, applying tenant-wide, and Graph sends it so (a live
+        # tenant, 2026-12-10). Its row, the method alone with no Id, names no group. One that carries an Id is read
+        # like any other.
+        $targetRows = @($targetRows | Where-Object { -not ($null -ne $_ -and [string](& $v $_ 'Method') -eq 'Password' -and -not (Test-PostureRowPresent @($_) 'Id')) })
         $saidRows = @($targetRows | Where-Object { (Test-PostureRowValue @($_) 'Id') -and [string](& $v $_ 'Id') -ne '' })
         $unsaid = @($targetRows).Count -gt $saidRows.Count
+        # Collecting again helps only a run that has the v1.0 policy alone: a new run reads the beta one. Graph sends
+        # the beta policy the same way again.
+        $unsaidNext = $(if ($targetSource -eq 'v1.0') { "Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } else { 'Graph sent it so; check the targets of each method in the Entra admin center (Authentication methods, Policies).' })
         $named = [ordered]@{}; $notGroup = @{}
         foreach ($row in $saidRows) {
             $gid = [string](& $v $row 'Id')
@@ -307,12 +315,12 @@ function Get-PostureAuthFact {
         if ($null -eq $found) { $notEvaluated['AU-017'] = '07-groups was not collected (the Entra collector), so the groups the authentication methods name cannot be looked up.' }
         else {
             $gone = @($groupIds | Where-Object { -not $found.ContainsKey($_) })
-            if ($gone.Count -eq 0 -and $unsaid) { $notEvaluated['AU-017'] = "$unsaidSay. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            if ($gone.Count -eq 0 -and $unsaid) { $notEvaluated['AU-017'] = "$unsaidSay. $unsaidNext" }
             elseif ($gone.Count -eq 0 -and $targetSource -eq 'v1.0') {
                 $notEvaluated['AU-017'] = "Every group the v1.0 authentication methods policy names exists, but that policy leaves out the methods only the beta policy lists. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))."
             }
             else {
-                if ($unsaid) { $notes['AU-017'] = "$unsaidSay, so another group may be missing too. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+                if ($unsaid) { $notes['AU-017'] = "$unsaidSay, so another group may be missing too. $unsaidNext" }
                 $facts.authMethodGroupsMissing = $gone.Count
                 $affected.authMethodGroupsMissing = @($gone | ForEach-Object { [ordered]@{ name = $_; detail = "named by $(@($named[$_]) -join ', ') in the authentication methods policy; no such $(if ($notGroup.ContainsKey($_)) { 'group or user' } else { 'group' }) in the directory. A group created after the groups were read can show here until the next full collection." } })
             }
@@ -379,14 +387,14 @@ function Get-PostureAuthFact {
         $some = { param([string[]] $List) "$(@($List | Select-Object -First 5) -join ', ')$(if ($List.Count -gt 5) { " and $($List.Count - 5) more" })" }
         $gap = @(
             $gap
-            $(if ($rowless.Count -gt 0) { "$($rowless.Count) administrator(s) have no row in the registration report ($(& $some $rowless))" })
+            $(if ($rowless.Count -gt 0) { "$(Format-PostureCount $rowless.Count 'administrator has' 'administrators have') no row in the registration report ($(& $some $rowless))" })
             # Without the role files the gap below says so already.
             $(if ($holders.available) { Get-PostureEligibleGap -Evidence $Evidence -OrgProfile $OrgProfile })
             $(if (-not $holders.available) { 'the role assignments were not collected (04-role-assignments-active.json, 04-role-holders.json), so only the administrators Graph flags in the registration report are known' })
             $(if ($rolePart.Count -gt 0) { "$($rolePart -join ', ') $(if ($rolePart.Count -eq 1) { 'was' } else { 'were' }) read in part" })
         ) | Where-Object { $_ }
         $gap = $(if (@($gap).Count -gt 0) { @($gap) -join '; ' } else { $null })
-        if ($regUnknown -gt 0) { $gap = @(@($gap) + @("$regUnknown administrator row(s) of the registration report do not say who they are or what is registered") | Where-Object { $_ }) -join '; ' }
+        if ($regUnknown -gt 0) { $gap = @(@($gap) + @("$(Format-PostureCount $regUnknown 'administrator row of the registration report does not say who it is' 'administrator rows of the registration report do not say who they are') or what is registered") | Where-Object { $_ }) -join '; ' }
         $offNote = $(if ($rowlessOff.Count -gt 0) { "Left out as disabled, which the registration report does not list: $(& $some $rowlessOff)." })
         if ($gap -and $without.Count -gt 0) { $notes['AU-008'] = "Judged on the $($adminUpns.Count) administrators that were read; $gap." }
         elseif ($gap) { $notEvaluated['AU-008'] = "No administrator without a phishing-resistant method among the $($adminUpns.Count) that were read, but $gap. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }

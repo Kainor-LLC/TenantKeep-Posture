@@ -57,7 +57,7 @@ function Remove-PostureException {
     }
     $gone = @($all | Where-Object { & $match $_ })
     if ($gone.Count -eq 0) { Write-Host "Nothing to remove in $path."; return }
-    $what = $(if ($Expired) { "$($gone.Count) expired exception(s)" } else { "$($gone.Count) exception(s) for $Check$(if ($Object) { " ($Object)" })" })
+    $what = $(if ($Expired) { Format-PostureCount $gone.Count 'expired exception' 'expired exceptions' } else { "$(Format-PostureCount $gone.Count 'exception' 'exceptions') for $Check$(if ($Object) { " ($Object)" })" })
     if (-not $PSCmdlet.ShouldProcess($path, "Remove $what")) { return }
     Save-PostureJsonFile -Path $path -InputObject ([ordered]@{ exceptions = @($all | Where-Object { -not (& $match $_) }) }) -Confirm:$false
     Write-Host "Removed $what from $path"

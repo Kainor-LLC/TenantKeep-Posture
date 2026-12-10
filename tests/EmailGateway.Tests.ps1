@@ -35,12 +35,19 @@ Describe 'Mail DNS records whose lookup failed' {
         $script:Row = { param([string] $Domain, [hashtable] $Change = @{}) $r = @{ Domain = $Domain; LookupFailed = '' }; foreach ($k in $script:Good.Keys) { $r[$k] = $script:Good[$k] }; foreach ($k in $Change.Keys) { $r[$k] = $Change[$k] }; $r }
     }
 
+    It 'says the records of two domains DNS did not answer for in the plural' {
+        # Before 2026-12-09 one domain read "so their DMARC records are unknown".
+        $d = Join-Path $TestDrive 'dns-unknown-two'
+        & $script:Dns $d @((& $script:Row 'contoso.example'), (& $script:Row 'fabrikam.example' @{ SPF = ''; LookupFailed = 'SPF' }), (& $script:Row 'tailspin.example' @{ SPF = ''; LookupFailed = 'SPF' }))
+        (& $script:Checks $d)['EM-014'].reason | Should -Match 'DNS lookup failed for 2 domains \(fabrikam\.example, tailspin\.example\), so their SPF records are unknown;'
+    }
+
     It 'does not call a record missing when DNS did not answer: the check has no answer yet, and says for which domain' {
         $d = Join-Path $TestDrive 'dns-unknown'
         & $script:Dns $d @((& $script:Row 'contoso.example'), (& $script:Row 'fabrikam.example' @{ DMARC = ''; LookupFailed = 'DMARC' }))
         $by = & $script:Checks $d
         $by['EM-013'].status | Should -Be 'notEvaluated' -Because 'an empty DMARC from a lookup that timed out used to read as "no DMARC record"'
-        $by['EM-013'].reason | Should -Match 'DNS lookup failed for 1 domain\(s\) \(fabrikam\.example\)'
+        $by['EM-013'].reason | Should -Match 'DNS lookup failed for 1 domain \(fabrikam\.example\), so its DMARC record is unknown;'
         $by['EM-014'].status | Should -Be 'pass' -Because 'the SPF lookups all answered'
         $by['EM-015'].status | Should -Be 'pass'
     }

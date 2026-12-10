@@ -20,7 +20,7 @@ function ConvertTo-PostureCaDiffMarkdown {
     $esc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Cell }
     $enc = { param([object] $Text) ConvertTo-PostureMarkdownText $Text }
     $code = { param([object] $Text) ConvertTo-PostureMarkdownText $Text -As Code }
-    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm') + ' UTC' } else { 'unknown' } }
+    $fmtDate = { param($Value) $u = ConvertTo-PostureUtcDateTime $Value; if ($u) { $u.ToString('yyyy-MM-dd HH:mm', [cultureinfo]::InvariantCulture) + ' UTC' } else { 'unknown' } }
     $table = {
         param([string[]] $Headers, [object[]] $Rows)
         & $line "| $(@($Headers | ForEach-Object { & $esc $_ }) -join ' | ') |"
@@ -45,7 +45,7 @@ function ConvertTo-PostureCaDiffMarkdown {
     & $line
     if (@($d.risk).Count -eq 0) { & $line 'None.'; & $line }
     else {
-        & $line "**$(@($d.risk).Count) change(s) need a look.**"
+        & $line "**$(Format-PostureCount @($d.risk).Count 'change needs' 'changes need') a look.**"
         & $line
         & $table @('Rule', 'Subject', 'Detail') @($d.risk | ForEach-Object { , @($_.rule, $_.subject, $_.detail) })
     }

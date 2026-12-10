@@ -56,7 +56,7 @@ Describe 'Users and groups managed in AD or in Entra' {
             $c = Get-PostureChartData -Evidence $D -DomainFacts @{ hybrid = $F }
             @($c.identitySource.rows.label) | Should -Be @('Users', 'Groups that came from AD')
             @($c.identitySource.rows[0].segment | ForEach-Object { $_.value }) | Should -Be @(80, 5, 20)
-            $c.identitySource.takeaway | Should -Be '2 group(s) still managed in AD decide cloud access.'
+            $c.identitySource.takeaway | Should -Be '2 groups still managed in AD decide cloud access.'
         }
     }
 

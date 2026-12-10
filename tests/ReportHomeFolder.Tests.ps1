@@ -84,8 +84,11 @@ Describe 'Paths in the report' {
             foreach ($b in $found) { $b.Groups[2].Value | Should -Not -Match ([regex]::Escape($script:FakeHome)) -Because "$($b.Groups[1].Value) in $($page.name) is copied for support" }
             $blocks[$page.name] = $found[0].Groups[2].Value
         }
-        $blocks['the first run'] | Should -Match ([regex]::Escape("Could not read $(Join-Path '~' 'tenantkeep' 'x.json'); $('~2' + [System.IO.Path]::DirectorySeparatorChar + 'x.json') was left as it was"))
-        foreach ($shown in 'Could not load file or assembly file://~/.local/share/x.dll; the folder ~ was not found; access to ~, or to (~): denied.', 'PS ~&gt; Start-PostureRun; ~: denied; cd ~; ls.', 'HOME=~ PATH=/usr/bin; /Volumes/Backup~/tenantkeep; it ends at ~.') {
+        # The folders between the home folder and the run are written by what they are, as in the diagnostics zip and
+        # the copy made to share (M138b): ~/tenantkeep here.
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        $blocks['the first run'] | Should -Match ([regex]::Escape("Could not read &lt;a folder of this machine&gt;$($sep)x.json; ~2$($sep)x.json was left as it was"))
+        foreach ($shown in 'Could not load file or assembly file://~/.local/share/x.dll; the folder ~ was not found; access to ~, or to (~): denied.', 'PS ~&gt; Start-PostureRun; ~: denied; cd ~; ls.', "HOME=~ PATH=/usr/bin; /Volumes/Backup&lt;a folder of this machine&gt;; it ends at ~.") {
             $blocks['the second run'] | Should -Match ([regex]::Escape("Message: $shown"))
         }
     }
@@ -139,7 +142,9 @@ Describe 'The home folder in every file a report is handed on as' {
             @{ File = 'share/report.html' }, @{ File = 'share/report.md' }, @{ File = 'share/ai-brief.md' }, @{ File = 'share/findings.json' }
         ) {
             foreach ($s in $script:Spelled) { $script:Out[$File].Contains($s) | Should -BeFalse -Because "$s in $File names the operator's account" }
-            ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~'
+            # The copy made to share names no folder of this machine: the command says <run folder> there (M135).
+            if ($File -like 'share/*') { ($script:Out[$File] -match 'Resume-PostureRun -Path (<|&lt;|\\u003c)run folder(>|&gt;|\\u003e)') | Should -BeTrue -Because 'the command is there, with <run folder> for the folder' }
+            else { ($script:Out[$File] -match 'Resume-PostureRun -Path (''|&#39;|\\u0027)\\?~[/\\]') | Should -BeTrue -Because 'the command is there, with the folder as ~' }
         }
 
         It 'is no {run} and no home folder in the block for support, the message or the collection errors' {
@@ -154,7 +159,8 @@ Describe 'The home folder in every file a report is handed on as' {
             foreach ($f in 'findings.json', 'share/findings.json') {
                 $doc = $script:Out[$f] | ConvertFrom-Json -AsHashtable -Depth 30
                 @($doc['notEvaluated']).Count | Should -BeGreaterThan 0
-                @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*Resume-PostureRun -Path '$(Join-Path '~' 'tenantkeep' 'evidence' 'run-03')'*" }).Count | Should -BeGreaterThan 0
+                $command = $(if ($f -like 'share/*') { 'Resume-PostureRun -Path <run folder>' } else { "Resume-PostureRun -Path '$(Join-Path '~' 'tenantkeep' 'evidence' 'run-03')'" })
+                @($doc['notEvaluated'] | Where-Object { [string]$_['reason'] -like "*$command*" }).Count | Should -BeGreaterThan 0 -Because "$f says $command"
             }
         }
     }
@@ -224,7 +230,9 @@ Describe 'A run collected under another home folder' {
         [regex]::Match($script:Out[$File], '.{0,80}elsewhere[\\/]+alice.{0,80}').Value | Should -BeNullOrEmpty
         [regex]::Match($script:Out[$File], '.{0,80}tenantkeep[\\/]+evidence[\\/]+run-05.{0,40}').Value | Should -BeNullOrEmpty
         ($script:Out[$File] -match 'Resume-PostureRun -Path (\{|&#123;|\\\{)run') | Should -BeFalse -Because 'no command is left unfilled'
-        ($script:Out[$File] -match "copied[\\/]+run-05") | Should -BeTrue -Because 'the command names the folder the run is in'
+        # The private copy names the folder the run is in; the copy made to share names none of this machine's (M135).
+        if ($File -like 'share/*') { ($script:Out[$File] -match 'Resume-PostureRun -Path (<|&lt;|\\u003c)run folder(>|&gt;|\\u003e)') | Should -BeTrue -Because 'the command says <run folder>' }
+        else { ($script:Out[$File] -match "copied[\\/]+run-05") | Should -BeTrue -Because 'the command names the folder the run is in' }
     }
 
     It 'points the collection errors, a reason on part of the data and the skipped piece at the folder the run is in' {
@@ -293,46 +301,46 @@ Describe 'A failed step''s message cut at 600 characters' {
 
 Describe 'ConvertTo-PostureTildePath' {
     It 'writes <Text> as <Shown> under <Folder>' -ForEach @(
-        @{ Folder = '/Users/connor'; Text = '/Users/connor/tenantkeep/evidence/run'; Shown = '~/tenantkeep/evidence/run' }
-        @{ Folder = '/Users/connor/'; Text = "Resume-PostureRun -Path '/Users/connor/tenantkeep/run'"; Shown = "Resume-PostureRun -Path '~/tenantkeep/run'" }
-        @{ Folder = '/Users/connor'; Text = 'looked for /Users/connor/a.lic, /Users/connor/tenantkeep/tenantkeep.lic'; Shown = 'looked for ~/a.lic, ~/tenantkeep/tenantkeep.lic' }
-        @{ Folder = '/Users/connor'; Text = '<td>/Users/connor</td>'; Shown = '<td>~</td>' }
-        @{ Folder = '/Users/connor'; Text = '"-Path \u0027/Users/connor/run\u0027"'; Shown = '"-Path \u0027~/run\u0027"' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'C:\Users\Connor\tenantkeep\run'; Shown = '~\tenantkeep\run' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'c:\users\connor\tenantkeep\run'; Shown = '~\tenantkeep\run' }
-        @{ Folder = 'C:\Users\Connor'; Text = 'C:/Users/Connor/tenantkeep/run'; Shown = '~/tenantkeep/run' }
-        @{ Folder = 'C:\Users\Connor'; Text = '{"evidence":"C:\\Users\\Connor\\tenantkeep\\run"}'; Shown = '{"evidence":"~\\tenantkeep\\run"}' }
+        @{ Folder = '/Users/alex'; Text = '/Users/alex/tenantkeep/evidence/run'; Shown = '~/tenantkeep/evidence/run' }
+        @{ Folder = '/Users/alex/'; Text = "Resume-PostureRun -Path '/Users/alex/tenantkeep/run'"; Shown = "Resume-PostureRun -Path '~/tenantkeep/run'" }
+        @{ Folder = '/Users/alex'; Text = 'looked for /Users/alex/a.lic, /Users/alex/tenantkeep/tenantkeep.lic'; Shown = 'looked for ~/a.lic, ~/tenantkeep/tenantkeep.lic' }
+        @{ Folder = '/Users/alex'; Text = '<td>/Users/alex</td>'; Shown = '<td>~</td>' }
+        @{ Folder = '/Users/alex'; Text = '"-Path \u0027/Users/alex/run\u0027"'; Shown = '"-Path \u0027~/run\u0027"' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'C:\Users\Alex\tenantkeep\run'; Shown = '~\tenantkeep\run' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'c:\users\alex\tenantkeep\run'; Shown = '~\tenantkeep\run' }
+        @{ Folder = 'C:\Users\Alex'; Text = 'C:/Users/Alex/tenantkeep/run'; Shown = '~/tenantkeep/run' }
+        @{ Folder = 'C:\Users\Alex'; Text = '{"evidence":"C:\\Users\\Alex\\tenantkeep\\run"}'; Shown = '{"evidence":"~\\tenantkeep\\run"}' }
         @{ Folder = "C:\Users\O'Brien"; Text = 'C:\Users\O&#39;Brien\run, C:\\Users\\O\u0027Brien\\run'; Shown = '~\run, ~\\run' }
         @{ Folder = "C:\Users\O'Brien"; Text = "-Path 'C:\Users\O''Brien\run', -Path &#39;C:\Users\O&#39;&#39;Brien\run&#39;"; Shown = "-Path '~\run', -Path &#39;~\run&#39;" }
         @{ Folder = "C:\Users\O'Brien"; Text = '{"a":"C:\\Users\\O''Brien\\run","b":"-Path ''C:\\Users\\O''''Brien\\run''","c":"-Path \u0027C:\\Users\\O\u0027\u0027Brien\\run\u0027"}'; Shown = '{"a":"~\\run","b":"-Path ''~\\run''","c":"-Path \u0027~\\run\u0027"}' }
         @{ Folder = "/Users/o'"; Text = "/Users/o'/run -Path '/Users/o''/run'"; Shown = "~/run -Path '~/run'" }
         @{ Folder = "/Users/o$([char]0x2019)brien"; Text = "-Path '/Users/o$([char]0x2019)$([char]0x2019)brien/run'"; Shown = "-Path '~/run'" }
-        @{ Folder = '/Users/connor'; Text = '{"m":"Run this:\n/Users/connor/tenantkeep/x"}'; Shown = '{"m":"Run this:\n~/tenantkeep/x"}' }
-        @{ Folder = '/Users/connor'; Text = '{"m":"a\t/Users/connor/tenantkeep/x"}'; Shown = '{"m":"a\t~/tenantkeep/x"}' }
-        @{ Folder = 'C:\Users\Connor'; Text = '{"m":"line\nC:\\Users\\Connor\\x"}'; Shown = '{"m":"line\n~\\x"}' }
-        @{ Folder = '/Users/connor'; Text = "-Path '/Users/connor' and ``/Users/connor`` and <code>-Path &#39;/Users/connor&#39;</code> and `"\u0027/Users/connor\u0027`""; Shown = "-Path '~' and ``~`` and <code>-Path &#39;~&#39;</code> and `"\u0027~\u0027`"" }
+        @{ Folder = '/Users/alex'; Text = '{"m":"Run this:\n/Users/alex/tenantkeep/x"}'; Shown = '{"m":"Run this:\n~/tenantkeep/x"}' }
+        @{ Folder = '/Users/alex'; Text = '{"m":"a\t/Users/alex/tenantkeep/x"}'; Shown = '{"m":"a\t~/tenantkeep/x"}' }
+        @{ Folder = 'C:\Users\Alex'; Text = '{"m":"line\nC:\\Users\\Alex\\x"}'; Shown = '{"m":"line\n~\\x"}' }
+        @{ Folder = '/Users/alex'; Text = "-Path '/Users/alex' and ``/Users/alex`` and <code>-Path &#39;/Users/alex&#39;</code> and `"\u0027/Users/alex\u0027`""; Shown = "-Path '~' and ``~`` and <code>-Path &#39;~&#39;</code> and `"\u0027~\u0027`"" }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; T = $Text } { ConvertTo-PostureTildePath -Text $T -HomeFolder $F } | Should -Be $Shown
     }
 
     It 'leaves <Why> as it is' -ForEach @(
-        @{ Why = 'folders whose names start with the same letters'; Folder = '/Users/connor'; Text = '/Users/connor2/run /Users/connor.old/run /Users/connor-backup/run' }
-        @{ Why = 'folders whose names go on with an ampersand, a quote or a backtick'; Folder = '/Users/connor'; Text = "/Users/connor&co/run /Users/connor's/run /Users/connor``x/run" }
-        @{ Why = 'the same folders encoded for the page and its JSON'; Folder = '/Users/connor'; Text = '/Users/connor&amp;co/run /Users/connor&#39;s/run /Users/connor\u0027s/run /Users/connor\u0026co/run' }
-        @{ Why = 'another Windows account whose name starts with the same word'; Folder = 'C:\Users\Connor'; Text = 'C:\Users\Connor Smith\run' }
-        @{ Why = 'a path with the home folder further in'; Folder = '/Users/connor'; Text = '/Volumes/Backup/Users/connor/run' }
-        @{ Why = 'the same folders on another drive'; Folder = 'C:\Users\Connor'; Text = 'D:\Users\Connor\run' }
-        @{ Why = 'another case on macOS and Linux'; Folder = '/Users/connor'; Text = '/Users/Connor/run' }
-        @{ Why = 'a path outside the home folder'; Folder = '/Users/connor'; Text = '/srv/tenantkeep/evidence/run' }
-        @{ Why = 'everything, when the home folder is a root'; Folder = '/'; Text = '/Users/connor/run' }
-        @{ Why = 'everything, when the home folder is a drive'; Folder = 'C:\'; Text = 'C:\Users\Connor\run' }
-        @{ Why = 'everything, when there is no home folder'; Folder = ''; Text = '/Users/connor/run' }
+        @{ Why = 'folders whose names start with the same letters'; Folder = '/Users/alex'; Text = '/Users/alex2/run /Users/alex.old/run /Users/alex-backup/run' }
+        @{ Why = 'folders whose names go on with an ampersand, a quote or a backtick'; Folder = '/Users/alex'; Text = "/Users/alex&co/run /Users/alex's/run /Users/alex``x/run" }
+        @{ Why = 'the same folders encoded for the page and its JSON'; Folder = '/Users/alex'; Text = '/Users/alex&amp;co/run /Users/alex&#39;s/run /Users/alex\u0027s/run /Users/alex\u0026co/run' }
+        @{ Why = 'another Windows account whose name starts with the same word'; Folder = 'C:\Users\Alex'; Text = 'C:\Users\Alex Smith\run' }
+        @{ Why = 'a path with the home folder further in'; Folder = '/Users/alex'; Text = '/Volumes/Backup/Users/alex/run' }
+        @{ Why = 'the same folders on another drive'; Folder = 'C:\Users\Alex'; Text = 'D:\Users\Alex\run' }
+        @{ Why = 'another case on macOS and Linux'; Folder = '/Users/alex'; Text = '/Users/Alex/run' }
+        @{ Why = 'a path outside the home folder'; Folder = '/Users/alex'; Text = '/srv/tenantkeep/evidence/run' }
+        @{ Why = 'everything, when the home folder is a root'; Folder = '/'; Text = '/Users/alex/run' }
+        @{ Why = 'everything, when the home folder is a drive'; Folder = 'C:\'; Text = 'C:\Users\Alex\run' }
+        @{ Why = 'everything, when there is no home folder'; Folder = ''; Text = '/Users/alex/run' }
     ) {
         InModuleScope TenantKeep.Posture -Parameters @{ F = $Folder; T = $Text } { ConvertTo-PostureTildePath -Text $T -HomeFolder $F } | Should -Be $Text
     }
 
     It 'writes \~ where the Markdown report asks, and leaves a tilde that was already there' {
-        InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text "-Run '/Users/connor/run' -Client '/Users/connor/clients/a' https://example.com/~/x" -HomeFolder '/Users/connor' -Replacement '\~' } |
+        InModuleScope TenantKeep.Posture { ConvertTo-PostureTildePath -Text "-Run '/Users/alex/run' -Client '/Users/alex/clients/a' https://example.com/~/x" -HomeFolder '/Users/alex' -Replacement '\~' } |
             Should -Be "-Run '\~/run' -Client '\~/clients/a' https://example.com/~/x"
     }
 

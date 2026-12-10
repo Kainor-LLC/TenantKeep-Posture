@@ -76,7 +76,8 @@ function Export-PostureFindings {
             'Learn'       = $(if ($c) { [string]$c['learn'] } else { '' })
             'ATT&CK'      = $(if ($c -and $c.Contains('attack')) { @($c['attack']) -join '; ' } else { '' })
             'Evidence'    = (@($r.evidence) -join '; ')
-            'Checked'     = [string]$r.checkedUtc
+            # ISO 8601 in UTC, as checks.json has it: ConvertFrom-Json made it a DateTime, which [string] writes in US order.
+            'Checked'     = [string](Format-PostureUtcTime $r.checkedUtc)
             'Licence'     = $licenceLabel
         }
     }

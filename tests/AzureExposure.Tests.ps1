@@ -93,7 +93,7 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
         Get-Content -Raw ($rep.Files | Where-Object { $_ -like '*report.md' }) | Should -Match '(?s)### Remediation plan.*\*\*Start now\*\*.*\*\*Then\*\*.*Azure workloads and Defender for Cloud.*better after Azure foundations'
     }
 
-    It 'does not pass AZ-026, AZ-027 or AZ-028 on a tenant without backup vaults, Sentinel or Entra Domain Services' {
+    It 'does not apply AZ-026 or AZ-028 to a tenant without backup vaults or Entra Domain Services, and has no answer on AZ-027 where whether Sentinel is on was not read' {
         $empty = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-azempty-$([guid]::NewGuid().ToString('n'))"
         try {
             & $script:Base $empty
@@ -102,7 +102,8 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             @{ version = 1; azure = 'workloads' } | ConvertTo-Json | Set-Content $pf
             InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache }
             $r = Invoke-PostureChecks -Evidence $empty -Domain azure -ProfilePath $pf -PassThru
-            foreach ($id in 'AZ-026', 'AZ-027', 'AZ-028') { @($r.results | Where-Object id -eq $id)[0].status | Should -Be 'notEvaluated' -Because "$id has nothing to judge" }
+            foreach ($id in 'AZ-026', 'AZ-028') { @($r.results | Where-Object id -eq $id)[0].status | Should -Be 'notApplicable' -Because "$id has nothing to judge, and the list was read whole" }
+            @($r.results | Where-Object id -eq 'AZ-027')[0].status | Should -Be 'notEvaluated' -Because 'without az-15-sentinel-summary a Sentinel the list does not show may be on'
         }
         finally { Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue }
     }
@@ -186,7 +187,7 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             $by = & $script:Judge { param($f) & $script:NoSentinel $f; $f['az-15-sentinel-summary'].OnboardedWorkspaces = 1 } 'Splunk'
             foreach ($id in $all) { $by[$id].status | Should -Be 'notEvaluated' -Because "${id}: Sentinel is on and its workspace was not read" }
             $by = & $script:Judge $script:NoSentinel
-            foreach ($id in $all) { $by[$id].status | Should -Be 'notEvaluated' -Because $id; $by[$id].reason | Should -Match 'OP-001 and AZ-057' -Because $id }
+            foreach ($id in $all) { $by[$id].status | Should -Be 'notApplicable' -Because "${id}: the read shows no Sentinel, and AZ-057 asks for a SIEM"; $by[$id].reason | Should -Match 'OP-001 and AZ-057' -Because $id }
         }
 
         It 'takes "<Answer>" for <State>' -ForEach @(
@@ -199,7 +200,8 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             InModuleScope TenantKeep.Posture -Parameters @{ A = $Answer; S = $State } { param($A, $S) (Get-PostureSiemAnswer -OrgProfile @{ present = $true; thirdParty = @{ siem = $A } }).state | Should -Be $S; (Get-PostureSiemAnswer -OrgProfile @{ present = $false; thirdParty = @{ siem = $A } }).state | Should -Be 'unanswered' -Because 'there is no profile' }
             $by = & $script:Judge $script:NoSentinel $Answer
             $by['AZ-057'].status | Should -Be @{ none = 'fail'; unanswered = 'notEvaluated'; sentinel = 'notEvaluated'; other = 'notApplicable' }[$State] -Because $by['AZ-057'].reason
-            foreach ($id in 'AZ-027', 'AZ-048', 'AZ-058', 'AZ-059') { $by[$id].status | Should -Be $(if ($State -eq 'other') { 'notApplicable' } else { 'notEvaluated' }) -Because $id }
+            # With the read showing no Sentinel there is nothing to judge, unless the profile names Sentinel, which may be where this sign-in does not read.
+            foreach ($id in 'AZ-027', 'AZ-048', 'AZ-058', 'AZ-059') { $by[$id].status | Should -Be $(if ($State -eq 'sentinel') { 'notEvaluated' } else { 'notApplicable' }) -Because $id }
         }
 
         It 'AZ-057 says when the only log workspaces are the ones Defender for Cloud makes' {
@@ -225,9 +227,10 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             (& $script:Judge { param($f) $f['10-agent-summary'].AgentIdentities = 0 })['AZ-058'].status | Should -Be 'notApplicable'
             foreach ($change in @(
                     { param($f) $f['10-agent-summary'].Remove('AgentIdentities') }, { param($f) $f.Remove('10-agent-summary') }, { param($f) $f.Remove('az-09-entra-diagnostic-settings') }, { param($f) $f['az-15-sentinel'][0].Remove('WorkspaceId') }
-                    { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('WorkspaceId') } }, { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('Categories') } }, $script:NoSentinel)) {
+                    { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('WorkspaceId') } }, { param($f) foreach ($x in $f['az-09-entra-diagnostic-settings']) { $x.Remove('Categories') } })) {
                 (& $script:Judge $change)['AZ-058'].status | Should -Be 'notEvaluated' -Because "$change"
             }
+            (& $script:Judge $script:NoSentinel)['AZ-058'].status | Should -Be 'notApplicable' -Because 'the read shows no Sentinel workspace to send them to'
         }
 
         It 'AZ-059 asks for the solution in one workspace, of a tenant with labels' {
@@ -238,7 +241,7 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             (& $script:Judge { param($f) $f['az-22-sentinel-settings'][0].Solutions = $null })['AZ-059'].status | Should -Be 'notEvaluated'
             (& $script:Judge { param($f) $f['pv-01-sensitivity-labels'] = @() })['AZ-059'].status | Should -Be 'notApplicable' -Because 'no label, no label activity'
             (& $script:Judge { param($f) $f.Remove('pv-01-sensitivity-labels') })['AZ-059'].status | Should -Be 'notEvaluated'
-            (& $script:Judge $script:NoSentinel)['AZ-059'].status | Should -Be 'notEvaluated' -Because 'no workspace is not a pass'
+            (& $script:Judge $script:NoSentinel)['AZ-059'].status | Should -Be 'notApplicable' -Because 'no workspace is not a pass, and the read shows there is none'
         }
     }
 
@@ -258,7 +261,9 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             $services = @(@{ Name = 'Microsoft 365 Backup'; Cost = 12.5; Currency = 'USD' })
             $silent = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 1; BudgetsWithAlert = 0 }
             foreach ($id in 'AZ-023', 'AZ-025') { $silent[$id].status | Should -Be 'fail' -Because "${id}: a budget that tells nobody is no alert" }
-            @($silent['AZ-025'].affected)[0].detail | Should -Be '1 budget(s), none alerts anyone'
+            @($silent['AZ-025'].affected)[0].detail | Should -Be '1 budget, which alerts nobody'
+            $twoSilent = & $judge @{ SubscriptionId = $script:Sub; Budgets = 2; BudgetsWithAlert = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 2; BudgetsWithAlert = 0 }
+            @($twoSilent['AZ-025'].affected)[0].detail | Should -Be '2 budgets, none alerts anyone'
             $told = & $judge @{ SubscriptionId = $script:Sub; Budgets = 2; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 2; BudgetsWithAlert = 1 }
             foreach ($id in 'AZ-023', 'AZ-025') { $told[$id].status | Should -Be 'pass' -Because $id }
             # Evidence from before the alerts were counted: a subscription with no budget still fails; one with a
@@ -269,7 +274,7 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             $silentRow = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services }
             $silentRow['AZ-023'].status | Should -Be 'notEvaluated'
             $silentRow['AZ-023'].reason | Should -Not -Match 'has a budget' -Because 'how many budgets it has was not said'
-            $silentRow['AZ-023'].reason | Should -Match 'do not say how many budgets'
+            $silentRow['AZ-023'].reason | Should -Match '1 subscription row of az-10-m365-payg\.json does not say how many budgets it has'
             $none = & $judge @{ SubscriptionId = $script:Sub; Budgets = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 0 }
             foreach ($id in 'AZ-023', 'AZ-025') { $none[$id].status | Should -Be 'fail' -Because "${id}: no budget is no alert, whenever it was collected" }
         }

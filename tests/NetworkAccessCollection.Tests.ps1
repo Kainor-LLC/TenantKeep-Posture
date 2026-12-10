@@ -163,27 +163,27 @@ Describe 'The Global Secure Access collection' {
         (& $script:Read 'gsa-10-private-app-segments-summary').Read | Should -Be 5
         $said = @(Get-ChildItem -LiteralPath $script:Root -Recurse -Filter 'errors.txt' | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access application segments ::' })
         $said.Count | Should -Be 1 -Because 'a read that was refused is named'
-        $said[0] | Should -Match 'What 2 of 5 Private Access application\(s\) publish could not be read: .*403 Forbidden|What 2 of 5 Private Access application\(s\) publish could not be read: the application object: 403'
+        $said[0] | Should -Match 'What 2 of 5 Private Access applications publish could not be read: .*403 Forbidden|What 2 of 5 Private Access applications publish could not be read: the application object: 403'
     }
 
     It 'names a refused assignment lookup in errors.txt' {
         $said = @(Get-ChildItem -LiteralPath $script:Root -Filter 'errors.txt' -Recurse | Where-Object { $_.FullName -notmatch 'refused' } | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access application assignments ::' })
         $said.Count | Should -Be 1
-        $said[0] | Should -Match 'Who is assigned to 1 of 5 Private Access application\(s\) could not be read: Graph answered 403 Forbidden'
+        $said[0] | Should -Match 'Who is assigned to 1 of 5 Private Access applications could not be read: Graph answered 403 Forbidden'
     }
 
     It 'names an assigned group whose members were refused in errors.txt, and no group that is gone' {
         $said = @(Get-ChildItem -LiteralPath $script:Root -Filter 'errors.txt' -Recurse | Where-Object { $_.FullName -notmatch 'refused' } | ForEach-Object { Get-Content -LiteralPath $_.FullName } | Where-Object { $_ -match '^Global Secure Access (assigned groups|forwarding profile assignments) ::' })
         $said.Count | Should -Be 1 -Because 'no lookup of a forwarding profile was refused here'
-        $said[0] | Should -Match 'Whether 1 of 4 assigned group\(s\) hold another group could not be read: 403 refused'
+        $said[0] | Should -Match 'Whether 1 of 4 assigned groups holds another group could not be read: 403 refused'
         $said[0] | Should -Not -Match 'grp-'
     }
 
     It 'names a refused <What> in errors.txt, and keeps the list of profiles and every other check''s file whole' -ForEach @(
-        @{ What = 'lookup of who a forwarding profile is assigned to'; Uri = '^servicePrincipals/sp-m365/appRoleAssignedTo'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $true }
-        @{ What = 'lookup of a forwarding profile''s assignment switch'; Uri = '^servicePrincipals/sp-m365\?'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $null }
-        @{ What = 'read of the forwarding profiles'' service principals'; Uri = '^networkAccess/forwardingProfiles\?\$expand'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 2 of 2 traffic forwarding profile\(s\) reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $null }
-        @{ What = 'read of every assigned group'; Uri = '^\$batch$'; Step = 'Global Secure Access assigned groups'; Says = 'Whether 4 of 4 assigned group\(s\) hold another group could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $true }
+        @{ What = 'lookup of who a forwarding profile is assigned to'; Uri = '^servicePrincipals/sp-m365/appRoleAssignedTo'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profiles reaches could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $true }
+        @{ What = 'lookup of a forwarding profile''s assignment switch'; Uri = '^servicePrincipals/sp-m365\?'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 1 of 2 traffic forwarding profiles reaches could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $null }
+        @{ What = 'read of the forwarding profiles'' service principals'; Uri = '^networkAccess/forwardingProfiles\?\$expand'; Step = 'Global Secure Access forwarding profile assignments'; Says = 'Who 2 of 2 traffic forwarding profiles reach could not be read: Response status code does not indicate success: Forbidden'; Assigned = $null; Required = $null }
+        @{ What = 'read of every assigned group'; Uri = '^\$batch$'; Step = 'Global Secure Access assigned groups'; Says = 'Whether 4 of 4 assigned groups hold another group could not be read: Response status code does not indicate success: Forbidden'; Assigned = $true; Required = $true }
     ) {
         $folder = Join-Path $script:Root "refused-$([guid]::NewGuid().ToString('n').Substring(0, 8))"
         New-Item -ItemType Directory -Path $folder | Out-Null

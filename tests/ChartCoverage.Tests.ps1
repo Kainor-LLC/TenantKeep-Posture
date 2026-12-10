@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 
-# The charts on Intune coverage, Defender plans, data protection, what lapses next and the public references. Unknown is
+# The charts on Intune coverage, app protection, Defender plans, data protection, what lapses next and the public references. Unknown is
 # drawn as unknown, as ChartUnknown.Tests.ps1 asks of every chart, and a copy made to share hides each new name.
 
 BeforeAll {
@@ -100,6 +100,95 @@ Describe 'Intune coverage by platform' {
         $r.md | Should -Match '\| Windows \| 11 \| 80% of 10 \|'
         & $script:Why (& $script:Data @{}) 'Intune Coverage by Platform' | Should -Be '09-intune-summary-compliance.json and 09-intune-compliance-policies.json were not collected (the Intune collector).'
         & $script:Why (& $script:Data @{ '09-intune-compliance-policies' = '[]' }) 'Intune Coverage by Platform' | Should -Be '09-intune-summary-compliance.json was not collected (the Intune collector).'
+    }
+}
+
+Describe 'App protection by platform' {
+    BeforeAll {
+        # The facts as Get-PostureEndpointFact publishes them for EP-058 to EP-066.
+        $script:Mam = @{
+            appProtectionPinIos = $true; appProtectionDataIos = $true; appProtectionLaunchIos = $false; appProtectionThreatIos = $null; mtdConnectorIos = $true
+            appProtectionPinAndroid = $false; appProtectionDataAndroid = $true; appProtectionLaunchAndroid = $true; appProtectionThreatAndroid = $true; mtdConnectorAndroid = $false; appProtectionPlayIntegrity = $null
+        }
+        # The chart, with the answers of the checks where given, as the report model passes them.
+        $script:App = {
+            param([hashtable] $Facts, [hashtable] $OrgProfile = @{}, [hashtable] $Status = @{}, [hashtable] $Files = @{})
+            InModuleScope TenantKeep.Posture -Parameters @{ Ev = (& $script:Folder $Files); F = @{ endpoint = $Facts }; P = $OrgProfile; S = $Status } {
+                param($Ev, $F, $P, $S)
+                Clear-PostureEvidenceCache
+                Get-PostureChartData -Evidence $Ev -DomainFacts $F -OrgProfile $P -CheckStatus $S
+            }
+        }
+        # A row's cells, column by column: state, and the check behind it.
+        $script:Cells = { param($Chart, [string] $Label) $x = (& $script:Row $Chart $Label).cells; @('Pin', 'Data', 'Launch', 'Threat', 'Mtd', 'PlayIntegrity' | ForEach-Object { "$($x[$_].state)$(if ($x[$_].Contains('check')) { ":$($x[$_].check)" })" }) }
+    }
+
+    It 'gives each platform a cell per check, unread where the fact has no value, and leaves out a platform the profile does not name' {
+        $c = (& $script:App $script:Mam @{ platforms = @('windows', 'iOS') }).appProtection
+        @($c.rows.label) | Should -Be @('iOS') -Because 'the Android checks do not apply where the profile names no Android'
+        & $script:Cells $c 'iOS' | Should -Be @('on:EP-058', 'on:EP-059', 'off:EP-060', 'unread:EP-061', 'on:EP-061', 'blank') -Because 'Play Integrity is an Android check'
+        $both = (& $script:App $script:Mam @{ platforms = @('iOS', 'Android') }).appProtection
+        @($both.rows.label) | Should -Be @('iOS', 'Android')
+        & $script:Cells $both 'Android' | Should -Be @('off:EP-062', 'on:EP-063', 'on:EP-064', 'on:EP-065', 'off:EP-065', 'unread:EP-066')
+        $win = & $script:App $script:Mam @{ platforms = @('windows') }
+        $win.Contains('appProtection') | Should -BeFalse -Because 'no phone platform is named, so no check here applies'
+        @($(if ($win.Contains('notDrawn')) { $win.notDrawn }) | Where-Object title -EQ 'App Protection by Platform') | Should -BeNullOrEmpty -Because 'nothing waits to be collected'
+    }
+
+    It 'says read in part when a cell is not read, and counts without naming' {
+        $c = (& $script:App $script:Mam @{ platforms = @('iOS', 'android') }).appProtection
+        $c.takeaway | Should -Be '3 of 9 judged cells fall short. Read in part: 2 cells were not read.'
+        $all = @{}; foreach ($k in $script:Mam.get_Keys()) { $all[$k] = $true }
+        (& $script:App $all @{ platforms = @('iOS', 'android') }).appProtection.takeaway | Should -Be '0 of 11 judged cells fall short.'
+    }
+
+    It 'leaves every cell unread when the profile names no platforms, as the checks then give no answer' {
+        $c = (& $script:App $script:Mam @{}).appProtection
+        @($c.rows.label) | Should -Be @('iOS', 'Android')
+        & $script:Cells $c 'iOS' | Should -Be @('unread:EP-058', 'unread:EP-059', 'unread:EP-060', 'unread:EP-061', 'unread:EP-061', 'blank')
+        & $script:Cells $c 'Android' | Should -Be @('unread:EP-062', 'unread:EP-063', 'unread:EP-064', 'unread:EP-065', 'unread:EP-065', 'unread:EP-066')
+    }
+
+    It 'matches the answer of the check behind each cell' {
+        $status = @{ 'EP-065' = 'notEvaluated'; 'EP-063' = 'notApplicable'; 'EP-062' = 'fail' }
+        $c = (& $script:App $script:Mam @{ platforms = @('iOS', 'android') } $status).appProtection
+        & $script:Cells $c 'Android' | Should -Be @('off:EP-062', 'blank', 'on:EP-064', 'unread:EP-065', 'unread:EP-065', 'unread:EP-066') -Because 'a check with no answer is a cell nobody read, whatever its facts say, and one that does not apply is judged by nobody'
+        $none = & $script:App $script:Mam @{ platforms = @('android') } @{ 'EP-062' = 'notApplicable'; 'EP-063' = 'notApplicable'; 'EP-064' = 'notApplicable'; 'EP-065' = 'notApplicable'; 'EP-066' = 'notApplicable' }
+        $none.Contains('appProtection') | Should -BeFalse -Because 'a row no check applies to is left out'
+        # A check another product covers is neither short nor unread, so the takeaway counts none of its cells.
+        $byOther = (& $script:App $script:Mam @{ platforms = @('iOS') } @{ 'EP-060' = 'coveredBy'; 'EP-061' = 'coveredBy' }).appProtection
+        & $script:Cells $byOther 'iOS' | Should -Be @('on:EP-058', 'on:EP-059', 'none:EP-060', 'none:EP-061', 'on:EP-061', 'blank') -Because 'what is there is still there'
+        $byOther.takeaway | Should -Be '0 of 3 judged cells fall short.'
+        $covered = & $script:App $script:Mam @{ platforms = @('iOS') }
+        InModuleScope TenantKeep.Posture -Parameters @{ C = $covered } { param($C) Set-PostureChartCovered -Chart $C -Result @([ordered]@{ id = 'EP-060'; status = 'coveredBy'; coveredBy = 'mdm:Acme MDM'; reason = 'r' }) }
+        @((& $script:Row $covered.appProtection 'iOS').cells.Launch.state, (& $script:Row $covered.appProtection 'iOS').cells.Launch.text) | Should -Be @('none', 'Covered by Acme MDM')
+    }
+
+    It 'is not drawn without the facts, and says why' {
+        $d = & $script:App @{} @{ platforms = @('iOS') }
+        $d.Contains('appProtection') | Should -BeFalse
+        & $script:Why $d 'App Protection by Platform' | Should -Be '09-intune-app-protection-settings.json, 09-intune-app-protection-threat.json and 09-intune-app-protection-device-conditions.json were not collected (the Intune collector).'
+        $mtdOnly = & $script:App @{ mtdConnectorIos = $null; mtdConnectorAndroid = $null } @{ platforms = @('iOS') } @{} @{ '09-intune-app-protection-settings' = '[]'; '09-intune-app-protection-threat' = '[]'; '09-intune-app-protection-device-conditions' = '[]' }
+        $mtdOnly.Contains('appProtection') | Should -BeFalse -Because 'the connector alone is not an app protection policy'
+        & $script:Why $mtdOnly 'App Protection by Platform' | Should -Be 'the app protection checks have no answer in this run; Run Health and the checks say why.'
+    }
+
+    It 'is drawn as a grid in the Endpoint charts and tabled in report.md, each cell as its check judged it' {
+        $ev = & $script:Folder @{
+            '09-intune-config-profiles-settings-catalog' = '[]'
+            '09-intune-app-protection-settings'          = '[ { "Id": "i1", "DisplayName": "Zorblax phones", "Platform": "ios", "IsAssigned": true, "PinRequired": true, "SimplePinBlocked": true, "MinimumPinLength": 6, "MaximumPinRetries": 5, "AllowedOutboundDataTransferDestinations": "managedApps", "AllowedOutboundClipboardSharingLevel": "managedAppsWithPasteIn", "SaveAsBlocked": true, "DataBackupBlocked": true, "AppDataEncryptionType": "whenDeviceLocked", "MinimumRequiredOsVersion": "17.0", "MinimumRequiredAppVersion": "1.0", "PeriodOfflineBeforeAccessCheck": "PT12H", "PeriodOfflineBeforeWipeIsEnforced": "P90D" } ]'
+            '09-intune-app-protection-threat'            = '[ { "Id": "i1", "DisplayName": "Zorblax phones", "Platform": "ios", "IsAssigned": true, "MaximumAllowedDeviceThreatLevel": "low", "MobileThreatDefenseRemediationAction": "block" } ]'
+        }
+        @{ version = 1; licenses = @('Intune'); platforms = @('iOS') } | ConvertTo-Json | Set-Content (Join-Path $ev 'profile.json')
+        $null = New-PostureReport -Evidence $ev -ProfilePath (Join-Path $ev 'profile.json') -OutputPath (Join-Path $ev 'out') 6>$null
+        $html = Get-Content -Raw (Join-Path $ev 'out' 'report.html'); $md = Get-Content -Raw (Join-Path $ev 'out' 'report.md')
+        $card = & $script:Card $html 'App Protection by Platform'
+        $card | Should -Match '<th scope="row">iOS</th>'
+        $card | Should -Not -Match 'Zorblax'
+        [regex]::Match($html, '<span class="area-name">Endpoint</span>.*?</details>', 'Singleline').Value | Should -Match '<h4>App Protection by Platform</h4>' -Because 'it is one of the Endpoint charts'
+        $md | Should -Match '### App protection by platform'
+        # The threat level holds, but without the connector file EP-061 has no answer, so its cell is not read.
+        $md | Should -Match '\| iOS \| Met \| Met \| Met \| not read \| not read \|  \|'
     }
 }
 
@@ -279,7 +368,7 @@ Describe 'What lapses next' {
         $card | Should -Match '>not all read</text>' -Because 'no SAML certificate seen to have expired is not none'
         $card | Should -Match '>none read in 180 days</text>'
         $card | Should -Match 'SAML signing certificates none read'
-        $card | Should -Match 'At least 1 application credential\(s\) have no date\.'
+        $card | Should -Match 'At least 1 application credential has no date\.'
         $r.md | Should -Match '\| at least 2 in the month \| Application secrets and certificates \|'
         # No credential seen without a date is not none either, and a summary that does not say is not a full one.
         $f['10-app-registrations-summary'] = '{ "Applications": 5, "Credentials": 2, "Expired": 0, "Undated": 0, "Later": 0, "DueByDay": { "2026-11-20": 2 } }'

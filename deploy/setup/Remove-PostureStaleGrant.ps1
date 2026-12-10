@@ -159,15 +159,15 @@ foreach ($grant in $grants) {
 $total = [int](@($plan | ForEach-Object { $_.drop.Count }) + 0 | Measure-Object -Sum).Sum
 $removed = 0
 if ($total -gt 0) {
-    Write-Host "In tenant $TenantId, $name holds $total permission(s) that $manifestFile lists as retired. The changes:"
+    Write-Host "In tenant $TenantId, $name holds $total $(if ($total -eq 1) { 'permission' } else { 'permissions' }) that $manifestFile lists as retired. The changes:"
     foreach ($p in $plan) {
-        $then = $(if ($p.left -gt 0) { "the grant keeps its other $($p.left) permission(s)" } else { 'the grant is then empty and is deleted' })
+        $then = $(if ($p.left -gt 0) { "the grant keeps its other $($p.left) $(if ($p.left -eq 1) { 'permission' } else { 'permissions' })" } else { 'the grant is then empty and is deleted' })
         Write-Host "  $($p.target): remove $($p.drop -join ', '); $then"
     }
     Write-Host 'Every other permission stays, including any this copy of the manifest does not know.'
 
     # 4. One question before the first change.
-    if ($PSCmdlet.ShouldProcess("$name ($ClientId) in tenant $TenantId", "Remove the $total retired permission(s) listed above")) {
+    if ($PSCmdlet.ShouldProcess("$name ($ClientId) in tenant $TenantId", "Remove the $total retired $(if ($total -eq 1) { 'permission' } else { 'permissions' }) listed above")) {
         # 5. Each grant is read again just before it is changed: what was approved while the question waited stays.
         foreach ($p in $plan) {
             $now = $null
@@ -210,8 +210,8 @@ else {
 $registration = @(Get-GraphList "$graph/applications?`$filter=appId eq '$ClientId'&`$select=id,requiredResourceAccess")
 $listed = @($registration | ForEach-Object { $_['requiredResourceAccess'] } | Where-Object { $_ } | ForEach-Object { ([string]$_['resourceAppId']).ToLowerInvariant() })
 $extra = @($listed | Where-Object { $retired.ContainsKey($_) -and -not $named.ContainsKey($_) })
-if ($extra.Count -gt 0) { Write-Warning "The registration still lists $($extra.Count) API(s) whose every permission $manifestFile retired ($($extra -join ', ')). Run deploy/setup/New-PostureClientApp.ps1 to bring the registration in line." }
+if ($extra.Count -gt 0) { Write-Warning "The registration still lists $($extra.Count) $(if ($extra.Count -eq 1) { 'API' } else { 'APIs' }) whose every permission $manifestFile retired ($($extra -join ', ')). Run deploy/setup/New-PostureClientApp.ps1 to bring the registration in line." }
 
-if ($pending -gt 0) { Write-Host "Not clean yet: $pending retired permission(s) are still granted. Run again $(if ($WhatIfPreference) { 'without -WhatIf' } else { 'and answer Yes' }) to remove them." -ForegroundColor Yellow }
-elseif ($extra.Count -gt 0) { Write-Host "The grants in this tenant are clean$(if ($removed -gt 0) { " ($removed permission(s) removed)" }); the registration is not yet." -ForegroundColor Yellow }
-else { Write-Host "Clean: in tenant $TenantId, $name holds no permission $manifestFile lists as retired$(if ($removed -gt 0) { " ($removed permission(s) removed)" })." -ForegroundColor Green }
+if ($pending -gt 0) { Write-Host "Not clean yet: $pending retired $(if ($pending -eq 1) { 'permission is' } else { 'permissions are' }) still granted. Run again $(if ($WhatIfPreference) { 'without -WhatIf' } else { 'and answer Yes' }) to remove $(if ($pending -eq 1) { 'it' } else { 'them' })." -ForegroundColor Yellow }
+elseif ($extra.Count -gt 0) { Write-Host "The grants in this tenant are clean$(if ($removed -gt 0) { " ($removed $(if ($removed -eq 1) { 'permission' } else { 'permissions' }) removed)" }); the registration is not yet." -ForegroundColor Yellow }
+else { Write-Host "Clean: in tenant $TenantId, $name holds no permission $manifestFile lists as retired$(if ($removed -gt 0) { " ($removed $(if ($removed -eq 1) { 'permission' } else { 'permissions' }) removed)" })." -ForegroundColor Green }

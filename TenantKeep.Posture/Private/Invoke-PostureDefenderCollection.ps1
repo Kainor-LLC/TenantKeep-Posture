@@ -477,15 +477,15 @@ function Invoke-PostureDefenderCollection {
         # fields the count needs are read, and nothing per incident is written.
         $since = $AsOf.ToUniversalTime().Date.AddDays(-90)
         $weeks = [ordered]@{}
-        for ($d = $since.AddDays(-(([int]$since.DayOfWeek + 6) % 7)); $d -le $AsOf.ToUniversalTime(); $d = $d.AddDays(7)) { $weeks[$d.ToString('yyyy-MM-dd')] = [ordered]@{ WeekStart = $d.ToString('yyyy-MM-dd'); High = 0; Medium = 0; Low = 0; Informational = 0; Total = 0 } }
+        for ($d = $since.AddDays(-(([int]$since.DayOfWeek + 6) % 7)); $d -le $AsOf.ToUniversalTime(); $d = $d.AddDays(7)) { $weeks[$d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)] = [ordered]@{ WeekStart = $d.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture); High = 0; Medium = 0; Low = 0; Informational = 0; Total = 0 } }
         # Counted as the pages arrive: a busy tenant has tens of thousands of incidents in ninety days.
         $seen = @{ n = 0 }
-        $null = Invoke-PostureGraphRequest -Uri "security/incidents?`$filter=createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$select=createdDateTime,severity&`$top=50" -ApiVersion 'v1.0' -Label 'Defender incident trend' -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "security/incidents?`$filter=createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))&`$select=createdDateTime,severity&`$top=50" -ApiVersion 'v1.0' -Label 'Defender incident trend' -OnPage {
             param($page)
             foreach ($i in $page) {
                 $seen.n++
                 $c = ConvertTo-PostureUtcDateTime (& $v $i 'createdDateTime'); if (-not $c) { continue }
-                $ws = $c.Date.AddDays(-(([int]$c.DayOfWeek + 6) % 7)).ToString('yyyy-MM-dd')
+                $ws = $c.Date.AddDays(-(([int]$c.DayOfWeek + 6) % 7)).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture)
                 if (-not $weeks.Contains($ws)) { continue }
                 $sev = switch ([string](& $v $i 'severity')) { 'high' { 'High' } 'medium' { 'Medium' } 'low' { 'Low' } default { 'Informational' } }
                 $weeks[$ws][$sev]++; $weeks[$ws].Total++
@@ -516,7 +516,7 @@ function Invoke-PostureDefenderCollection {
         $windowDays = 30; $staleHours = 24
         $since = $AsOf.ToUniversalTime().AddDays(-$windowDays); $late = $AsOf.ToUniversalTime().AddHours(-$staleHours)
         $t = @{ open = 0; stale = 0; unknown = 0 }
-        $null = Invoke-PostureGraphRequest -Uri "security/incidents?`$filter=(status eq 'active' or status eq 'inProgress') and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$select=id,status,assignedTo,lastUpdateDateTime&`$expand=alerts(`$select=id,serviceSource;`$filter=serviceSource eq 'microsoftDefenderForOffice365')&`$top=50" -ApiVersion 'v1.0' -Label 'Defender mail incidents' -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "security/incidents?`$filter=(status eq 'active' or status eq 'inProgress') and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))&`$select=id,status,assignedTo,lastUpdateDateTime&`$expand=alerts(`$select=id,serviceSource;`$filter=serviceSource eq 'microsoftDefenderForOffice365')&`$top=50" -ApiVersion 'v1.0' -Label 'Defender mail incidents' -OnPage {
             param($page)
             foreach ($incident in $page) {
                 $open = & $isOneOf $incident 'status' @('active', 'inProgress')
@@ -573,7 +573,7 @@ function Invoke-PostureDefenderCollection {
                 elseif ($states -contains 'unknown') { $t.unknown++ } elseif ($states -contains 'inProgress') { $t.inProgress++ }
             }
         }
-        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ'))&`$top=100" -ApiVersion 'v1.0' -Label 'Defender for Identity alerts' -OnPage {
+        $null = Invoke-PostureGraphRequest -Uri "security/alerts_v2?`$filter=serviceSource eq 'microsoftDefenderForIdentity' and createdDateTime ge $($since.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))&`$top=100" -ApiVersion 'v1.0' -Label 'Defender for Identity alerts' -OnPage {
             param($page)
             foreach ($alert in $page) {
                 if (-not (& $ours $alert)) { continue }
@@ -647,7 +647,7 @@ function Invoke-PostureDefenderCollection {
                 Open = $t.open; WindowHours = $windowHours
                 HighNotTriaged = $t.highNotTriaged; HighNotTriagedUnknown = $t.highNotTriagedUnknown
                 EndpointActionsWaiting = $t.actionWaiting; EndpointActionsUnfinished = $t.actionUnfinished; EndpointActionsUnknown = $t.actionUnknown
-                Groups = @($groups.get_Keys() | Sort-Object | ForEach-Object { $g = $groups[$_]; [ordered]@{ Kind = $g.kind; Service = $g.service; Count = $g.count; OldestCreatedDateTime = $(if ($g.oldest) { $g.oldest.ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }) } })
+                Groups = @($groups.get_Keys() | Sort-Object | ForEach-Object { $g = $groups[$_]; [ordered]@{ Kind = $g.kind; Service = $g.service; Count = $g.count; OldestCreatedDateTime = $(if ($g.oldest) { $g.oldest.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { $null }) } })
             }) 'def-08-alerts-summary'
     } | Out-Null
 

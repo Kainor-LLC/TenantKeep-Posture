@@ -15,8 +15,11 @@ function Get-PostureBriefFact {
         not known when the subscriptions were not read, were read in part, or one of them does not say (one whose
         list of plans is empty says nothing). A role is held when an enabled account holds it, can activate it or has
         it through a group; a group whose members were not read, a disabled account or an application is no holder,
-        and not finding one is no answer, since Azure's roles are not in the role assignments. A subscription and Sentinel are held when the Azure read listed one. Everything else is for the
-        customer to say.
+        and not finding one is no answer, since Azure's roles are not in the role assignments. A subscription and Sentinel are held when the Azure read listed one.
+        A profile's azure: none is not taken as an answer, since it is also the profile's default: with no subscription
+        listed, the subscription is to confirm and marked profileSaysNone, for the brief to ask whether that none is
+        right. Everything else is for the customer to say. An answer whose value is also the one New-PostureProfile
+        writes when nobody answers is marked asDefault: the profile does not record whether anyone answered.
 
         A value the evidence does not hold is $null, which the brief writes as not known. Files left from an earlier
         attempt, or read in part, are not counted.
@@ -79,10 +82,19 @@ function Get-PostureBriefFact {
     $silentRow = { param($Sku) -not (Test-PostureRowValue $Sku 'servicePlans') -or @(@(& $v $Sku 'servicePlans') | Where-Object { $_ }).Count -eq 0 -or @(@(& $v $Sku 'servicePlans') | Where-Object { [string]::IsNullOrWhiteSpace([string](& $v $_ 'servicePlanName')) }).Count -gt 0 }
     $silent = @($skuRows | Where-Object { & $silentRow $_ }).Count
     $profileTokens = @($OrgProfile['licenses'] | Where-Object { $_ })
+    # What the profile lists, read as the licence gate reads it (Get-PostureHeldLicence): a suite name brings its
+    # features and counts for its broad token, so Microsoft 365 E5 lists Entra ID P1 and Office 365 E5 an E5 plan.
+    # What it cannot show (cannotShow: what a hand-written M365A5 or M365G5 could bring, or a detected profile's
+    # licensesUnknown) the gate does not gate out, so the profile cannot say, rather than does not list it.
+    $profileCannot = @()
+    if ($profileTokens.Count -gt 0) {
+        $profileHeld = Get-PostureHeldLicence -Evidence $Evidence -OrgProfile $OrgProfile
+        if ($profileHeld -and [string]$profileHeld.source -eq 'profile') { $profileTokens = @($profileHeld.gate | Where-Object { $_ }); $profileCannot = @($profileHeld.cannotShow | Where-Object { $_ }) }
+    }
     $licence = {
         param([string[]] $Want)
         if ($skuRows.Count -eq 0) {
-            $said = $(if ($profileTokens.Count -eq 0) { 'the profile lists no licences' } elseif (@($Want | Where-Object { $_ -in $profileTokens }).Count) { 'the profile lists it' } else { 'the profile does not list it' })
+            $said = $(if ($profileTokens.Count -eq 0) { 'the profile lists no licences' } elseif (@($Want | Where-Object { $_ -in $profileTokens }).Count) { 'the profile lists it' } elseif (@($Want | Where-Object { $_ -in $profileCannot }).Count) { 'the profile cannot say whether it holds it' } else { 'the profile does not list it' })
             $t = "$skuFile.json $(if ($listState -eq 'empty') { 'is empty' } else { 'was not read whole' }); $said."
             return @{ state = 'unknown'; evidence = $t; shared = $t }
         }
@@ -162,6 +174,14 @@ function Get-PostureBriefFact {
 
     $subRows = @((& $load 'az-01-subscriptions') | Where-Object { $_ })
     $enabledSubs = @($subRows | Where-Object { [string](& $v $_ 'State') -eq 'Enabled' } | ForEach-Object { [string](& $v $_ 'SubscriptionId') } | Where-Object { $_ })
+    # A profile that says azure: none, with no subscription listed, answers nothing for sure: none is also what
+    # New-PostureProfile writes before anyone is asked, and a first run skips Azure for reasons of its own. So the
+    # subscription stays to confirm, and the brief asks whether the profile's none is right (profileSaysNone). A listed
+    # subscription, or a list read in part or left from an earlier attempt, says more than the profile and is read as before.
+    $azureNone = $(if ([string]$OrgProfile['azure'] -eq 'none' -and $subRows.Count -eq 0 -and 'az-01-subscriptions' -notin $spoiled) {
+            $read = $(if ($null -eq (& $load 'az-01-subscriptions')) { 'az-01-subscriptions.json was not read' } else { 'az-01-subscriptions.json lists no subscription the account could see' })
+            "The profile says Azure is not used, which is also what it holds before anyone is asked; $read."
+        })
 
     # Everything the plan's work waits on besides other projects, once each, with every check and project waiting.
     $requires = [ordered]@{}
@@ -180,9 +200,12 @@ function Get-PostureBriefFact {
                 $stand = @{ state = 'unknown'; evidence = 'Not in what was collected.' }
                 if ($kind -eq 'license') { $stand = & $licence @((& $v $e 'license') | ForEach-Object { [string]$_ }) }
                 elseif ($kind -eq 'role') { $stand = & $role $name }
+                elseif ($azureNone -and $name -eq 'An Azure subscription') { $stand = @{ state = 'unknown'; evidence = $azureNone; profileSaysNone = $true } }
                 elseif ($name -eq 'An Azure subscription') {
                     if ($enabledSubs.Count) { $stand = @{ state = 'held'; evidence = "az-01-subscriptions.json: $($enabledSubs.Count) enabled subscription$(if ($enabledSubs.Count -ne 1) { 's' }) the run could read." } }
                     elseif ($subRows.Count) { $stand = @{ state = 'unknown'; evidence = "az-01-subscriptions.json: $($subRows.Count) listed, and none of them is said to be enabled." } }
+                    # Read whole and empty: the account could see no subscription, which is something read, not nothing.
+                    elseif ($null -ne (& $load 'az-01-subscriptions')) { $stand = @{ state = 'unknown'; evidence = 'az-01-subscriptions.json lists no subscription the account could see.' } }
                 }
                 elseif ($name -eq 'Microsoft Sentinel') {
                     $spaces = @((& $load 'az-15-sentinel') | Where-Object { $_ })
@@ -190,8 +213,10 @@ function Get-PostureBriefFact {
                     if ($live.Count) { $stand = @{ state = 'held'; evidence = "az-15-sentinel.json: $($live.Count) workspace$(if ($live.Count -ne 1) { 's' }) with Sentinel in an enabled subscription." } }
                     elseif ($spaces.Count) { $stand = @{ state = 'unknown'; evidence = "az-15-sentinel.json: $($spaces.Count) listed, and none is in a subscription said to be enabled." } }
                 }
-                $requires[$key] = [ordered]@{ kind = $kind; name = $name; state = $stand.state; evidence = $stand.evidence; evidenceShared = $(if ($stand.Contains('shared')) { $stand.shared } else { $stand.evidence }); why = [string](& $v $e 'why'); projects = @(); checks = @() }
+                $requires[$key] = [ordered]@{ kind = $kind; name = $name; state = $stand.state; evidence = $stand.evidence; evidenceShared = $(if ($stand.Contains('shared')) { $stand.shared } else { $stand.evidence }); why = [string](& $v $e 'why'); whys = @(); profileSaysNone = [bool]($stand.Contains('profileSaysNone') -and $stand.profileSaysNone); projects = @(); checks = @() }
             }
+            # Every project's own reason, once: the brief gives the first and says when others have their own.
+            $requires[$key].whys = @(@($requires[$key].whys) + [string](& $v $e 'why') | Where-Object { $_ } | Select-Object -Unique)
             $requires[$key].projects = @(@($requires[$key].projects) + [string](& $v $p 'id') | Select-Object -Unique)
             $requires[$key].checks = @(@($requires[$key].checks) + @($for) | Select-Object -Unique)
         }
@@ -228,10 +253,14 @@ function Get-PostureBriefFact {
     $thirdParty = $(if ($OrgProfile['thirdParty'] -is [System.Collections.IDictionary]) { $OrgProfile['thirdParty'] } else { @{} })
     $operations = $(if ($OrgProfile['operations'] -is [System.Collections.IDictionary]) { $OrgProfile['operations'] } else { @{} })
     $answers = [System.Collections.Generic.List[object]]::new(); $answerChecks = [ordered]@{}
+    # What New-PostureProfile writes for an answer nobody gave (its defaults, which a first run's -NonInteractive keeps).
+    # The profile does not record whether anyone answered, so a value equal to one of these may be nobody's word
+    # (asDefault). tests/AiBrief.Tests.ps1 holds this list to what New-PostureProfile writes.
+    $unasked = @{ platforms = @('windows'); identityModel = @('cloud-only'); byod = @('mam'); externalCollaboration = @('governed'); copilot = @('none'); azure = @('none') }
     $add = {
         param([string] $Id, [string] $Title, [string] $Why, $Value, [string[]] $Checks, [switch] $CountOnly)
         $said = @($Value | Where-Object { $null -ne $_ -and "$_" -ne '' } | ForEach-Object { if ($_ -is [datetime]) { $_.ToUniversalTime().ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { [string]$_ } })
-        $row = [ordered]@{ id = $Id; title = $Title; why = $Why; state = $(if ($said.Count) { 'given' } else { 'empty' }); value = $(if ($CountOnly -and $said.Count) { "$($said.Count) named" } else { $said -join ', ' }); seen = $null; more = ''; evidence = @() }
+        $row = [ordered]@{ id = $Id; title = $Title; why = $Why; state = $(if ($said.Count) { 'given' } else { 'empty' }); value = $(if ($CountOnly -and $said.Count) { "$($said.Count) named" } else { $said -join ', ' }); seen = $null; more = ''; evidence = @(); asDefault = [bool]($said.Count -and $unasked.ContainsKey($Id) -and (& $same $Id $said $unasked[$Id])) }
         if ($seenIn.Contains($Id) -and (& $usable $Id)) {
             $read = @($seen[$Id] | Where-Object { $_ })
             $row.seen = $(if ($read.Count) { $read -join ', ' } else { 'none' }); $row.evidence = @($seenIn[$Id] | ForEach-Object { "$_.json" })

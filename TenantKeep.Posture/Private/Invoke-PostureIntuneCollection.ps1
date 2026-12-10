@@ -64,29 +64,55 @@ function Invoke-PostureIntuneCollection {
     $odataTypeGiven = { param($o) $t = & $odataType $o; if ([string]::IsNullOrEmpty($t)) { $script:PostureNotReturned } else { $t } }
 
     # Whom a policy reaches: the kind of an assignment target and whether a filter narrows it, never which group or
-    # filter. A target that does not say its kind is unknown.
+    # filter. A target that does not say its kind is unknown, and so is one that would reach somebody on an assignment
+    # with no id, which $reaching does not count either. An exclusion is groupExcluded whichever way its kind is
+    # written (with the leading # or without), as $reaching matches it, so Targets and Assignments read it alike.
     $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded'; configurationManagerCollectionAssignmentTarget = 'configurationManagerCollection' }
     $targetOf = {
         param($Assignment)
         $target = & $v $Assignment 'target'
-        $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
+        $written = $(if ($null -ne $target) { [string](& $odataType $target) } else { '' })
+        $kind = $(if ($targetKind.ContainsKey($written)) { $targetKind[$written] } elseif ($written -match '(^|\.)exclusion') { 'groupExcluded' })
+        if ($kind -and $kind -ne 'groupExcluded' -and [string]::IsNullOrEmpty([string](& $v $Assignment 'id'))) { $kind = $null }
         $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
         "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
     }
-    # How many of a policy's assignments reach somebody: one whose target excludes a group (exclusionGroupAssignmentTarget,
-    # or any exclusion kind Graph adds) reaches nobody, so a policy assigned only to excluded groups is assigned to
-    # nobody, as Maester 3.0.0 counts exclusions (Get-MtMacOSCompliancePolicy). A policy with a group it includes and
-    # one it excludes still reaches the first. This count is what the files write as Assignments, and what decides
-    # whose settings are saved as those of an assigned policy; Targets keeps the exclusions for a later reader. One
-    # difference from Maester: an assignment that does not say the kind of its target counts here, as it did before,
-    # where Maester leaves it out. Graph types every target (verify), and leaving one out would turn a target not
-    # described into a policy that reaches nobody, so missing data into a fail. A policy that came back without
-    # its assignments gives $null: its row leaves Assignments out, so the facts that count assigned policies have no
-    # answer, and its settings are still saved with the assigned ones, as when every entry counted.
+    # How many of a policy's assignments reach somebody. An assignment counts when it has an id and its target says a
+    # kind that is not an exclusion. Maester 3.0.0's compliance and app protection helpers count one whose target says
+    # a kind that is not an exclusion (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy,
+    # Get-MtAppProtectionPolicy, which also counts a policy as assigned when Graph's isAssigned says so), and its
+    # Gatekeeper helper (Get-MtMacOSGatekeeperEnforcement) first drops one with no id; its Windows helper,
+    # Get-MtIntuneConfigurationPolicySetting, counts every assignment, exclusions too, which is laxer than this.
+    # One whose target excludes a group (exclusionGroupAssignmentTarget, or any exclusion kind Graph adds, with or
+    # without the leading #) reaches nobody, so a policy assigned only to excluded groups is assigned to nobody; a policy
+    # with a group it includes and one it excludes still reaches the first. A kind not in $targetKind counts, as Maester
+    # counts it, and so does a target a filter narrows: the filter is not read here. A Configuration Manager collection
+    # counts too, as Maester counts it; Microsoft's Zero Trust test 41051 does not, so the settings catalog checks read
+    # Targets for it (Get-PostureEndpointFact).
+    # Three assignments are unknown here: one whose target does not say its kind and one with no target, which Maester's
+    # helpers count for nobody, and one with no id that would otherwise count, which its Gatekeeper helper drops before
+    # counting. Each says nothing of whom it reaches. Graph is not known to send any of them (verify). A policy with such
+    # an assignment and none that counts gives $null, never 0, which would fail it on data that is missing.
+    # This count is what the files write as Assignments, and what decides whose settings are saved as those of an
+    # assigned policy; Targets keeps the exclusions and the collections for a later reader. A policy that came back
+    # without its assignments gives $null too. Either way its row leaves Assignments out, so the facts that count
+    # assigned policies have no answer, and its settings are saved with the assigned ones. The facts that read those
+    # settings give no answer on such a policy's settings: the compliance policy and update ring settings look each
+    # policy up in its list (Get-PostureAssignedPolicy), and the settings catalog checks judge each policy by itself.
     $reaching = {
         param($Policy)
         if (-not (Test-PostureValuePresent $Policy 'assignments')) { return $null }
-        @(@(& $v $Policy 'assignments') | Where-Object { $_ } | Where-Object { $target = & $v $_ 'target'; $null -eq $target -or (& $odataType $target) -notmatch '^exclusion' }).Count
+        $counted = 0; $unsaid = 0
+        foreach ($assignment in @(@(& $v $Policy 'assignments') | Where-Object { $_ })) {
+            $target = & $v $assignment 'target'
+            $kind = $(if ($null -ne $target) { [string](& $odataType $target) })
+            if ([string]::IsNullOrEmpty($kind)) { $unsaid++ }
+            elseif ($kind -match '(^|\.)exclusion') { continue }
+            elseif ([string]::IsNullOrEmpty([string](& $v $assignment 'id'))) { $unsaid++ }
+            else { $counted++ }
+        }
+        if ($counted -eq 0 -and $unsaid -gt 0) { return $null }
+        $counted
     }
     # What a row writes as Assignments, from $reaching.
     $assignedCount = { param($Policy) $n = & $reaching $Policy; if ($null -eq $n) { $script:PostureNotReturned } else { $n } }
@@ -195,7 +221,11 @@ function Invoke-PostureIntuneCollection {
     $catalog = @(Invoke-PostureStep -Label 'Intune settings catalog and endpoint security policies' -Folder $Folder -Script {
             # Settings catalog policies carry templateReference.templateFamily: endpointSecurityAntivirus, endpointSecurityDiskEncryption,
             # endpointSecurityFirewall, endpointSecurityEndpointDetectionAndResponse, endpointSecurityAttackSurfaceReductionRules, endpointSecurityAccountProtection (LAPS), none. (beta)
-            $rows = & $get 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' 'beta'
+            # platforms is a list of flags whose newer members (androidEnterprise, aosp, visionOS, tvOS) Graph sends as
+            # unknownFutureValue unless this header asks for them, and the endpoint checks read a platform they do not
+            # know as no answer. Whether Graph honours it on this endpoint has not been seen on a live tenant (verify).
+            # The settings reads below ($batch) carry no platforms: each row takes its policy's from this list.
+            $rows = @(Invoke-PostureGraphRequest -Uri 'deviceManagement/configurationPolicies?$expand=assignments&$top=999' -ApiVersion 'beta' -Headers @{ Prefer = 'include-unknown-enum-members' })
             # Targets is whom the policy reaches, for EP-048 and EP-049: one assigned to an excluded group alone reaches nobody.
             & $save @($rows | ForEach-Object { [ordered]@{ Id = $_.id; Name = (& $given $_ 'name'); Platforms = (& $given $_ 'platforms'); Technologies = (& $given $_ 'technologies'); TemplateFamily = (& $given $_ 'templateReference.templateFamily'); TemplateDisplayName = (& $given $_ 'templateReference.templateDisplayName'); SettingCount = (& $given $_ 'settingCount'); CreatedDateTime = (& $given $_ 'createdDateTime'); LastModifiedDateTime = (& $given $_ 'lastModifiedDateTime'); Assignments = (& $assignedCount $_); Targets = (& $targetsOf $_) } }) '09-intune-config-profiles-settings-catalog' $true
             $rows
@@ -435,6 +465,10 @@ function Invoke-PostureIntuneCollection {
     # (the update ring deadlines, systemIntegrityProtectionEnabled, securityBlockJailbrokenDevices, wiFiSecurityType,
     # the iOS passcode settings and osMinimumVersion) are numbers, flags or short words, which both rules keep.
     $secretName = '(?i)(key|password|passcode|secret|exitcode|token|certificate|payload|xml|blob|license)'
+    # Names that match but are no secret: the legacy Endpoint protection profile's attack surface reduction rule for
+    # scripts that launch downloaded content, an enumeration (defenderProtectionType and defenderAttackSurfaceType in
+    # Graph's beta metadata, read 2026-12-08), which EP-008 reads. Its value is still held to the plain text rule.
+    $notSecretName = '^defenderScriptDownloadedPayloadExecution(Type)?$'
     # The longest text value written, in characters: it bounds the length of one value, not how many rows are read
     # (tests/Caps.Tests.ps1 lists it as no cap).
     $maxPlainSettingLength = 64
@@ -447,7 +481,7 @@ function Invoke-PostureIntuneCollection {
         # configured": passcodeMinimumLength left unset is a fail for DEV-049, where a row left out would be no answer.
         if ($null -eq $Value) { return $false }
         if (& $isNumberOrFlag $Value) { return $false }
-        if ($Name -match $secretName) { return $true }
+        if ($Name -match $secretName -and $Name -notmatch $notSecretName) { return $true }
         @(@($Value) | Where-Object { $null -ne $_ -and -not (& $isNumberOrFlag $_) -and -not (& $plainText ([string]$_)) }).Count -gt 0
     }
     $scalarRows = {
@@ -463,6 +497,87 @@ function Invoke-PostureIntuneCollection {
     }
     Invoke-PostureStep -Label 'Config profile settings' -Folder $Folder -DependsOn @{ 'Intune config profiles (templates)' = 'the configuration profiles were not read' } -Script { & $save (& $scalarRows $templates) '09-intune-config-profile-settings' $true } | Out-Null
     Invoke-PostureStep -Label 'Compliance policy settings' -Folder $Folder -DependsOn @{ 'Intune compliance policies' = 'the compliance policies were not read' } -Script { & $save (& $scalarRows $compliance) '09-intune-compliance-policy-settings' $true } | Out-Null
+
+    Invoke-PostureStep -Label 'Intune template intents' -Folder $Folder -Script {
+        # The security baselines and endpoint security profiles made from templates before the settings catalog (the
+        # older Defender for Endpoint baseline among them) are intents: deviceManagement/intents, Graph beta only, under
+        # DeviceManagementConfiguration.Read.All (deviceManagementIntent, deviceManagementTemplate,
+        # deviceManagementSettingInstance and deviceManagementIntentAssignment, learn.microsoft.com, ms.date 2024-08-01,
+        # read 2026-12-08). Intune merges their attack surface reduction rules with the others, so EP-008 reads them.
+        # An intent says only its templateId; the template's templateType (securityBaseline,
+        # advancedThreatProtectionSecurityBaseline, securityTemplate, ...) and templateSubtype (attackSurfaceReduction,
+        # antivirus, ...) come from the template list. Whether that list holds a deprecated template an intent was made
+        # from is (verify): an intent whose template is not in it leaves both out. Whom an intent reaches is read from
+        # intents/{id}/assignments, batched, and its settings from intents/{id}/settings, for every intent that may reach
+        # somebody. Each setting is a definitionId and a valueJson, and a string setting adds its value. Only the settings
+        # of the legacy Endpoint protection profile's ASR rules are written: definitionId
+        # deviceConfiguration--windows10EndpointProtectionConfiguration_ and the property's name, as intents exported
+        # from tenants show it (Microsoft's pages do not list the definition ids: verify on a tenant), with the value in
+        # the same words (block, enable, auditMode, warn, disable, userDefined); ids are matched whatever their case. SettingCount says how many settings were
+        # read, so an intent whose settings were read and hold no rule is told from one whose settings were not read.
+        $asrSetting = '^deviceConfiguration--windows10EndpointProtectionConfiguration_defender(AdobeReaderLaunchChildProcess|AdvancedRansomewareProtectionType|BlockPersistenceThroughWmiType|EmailContentExecution(Type)?|OfficeAppsExecutableContentCreationOrLaunch(Type)?|OfficeAppsLaunchChildProcess(Type)?|OfficeAppsOtherProcessInjection(Type)?|OfficeCommunicationAppsLaunchChildProcess|OfficeMacroCodeAllowWin32Imports(Type)?|PreventCredentialStealingType|ProcessCreation(Type)?|ScriptDownloadedPayloadExecution(Type)?|ScriptObfuscatedMacroCode(Type)?|UntrustedExecutable(Type)?|UntrustedUSBProcess(Type)?)$'
+        # Any other setting of that Defender family is kept only when its value is one of the rule state words, so that
+        # a rule under an id not listed above is seen rather than taken for one the intent does not set.
+        $defenderSetting = '^deviceConfiguration--windows10EndpointProtectionConfiguration_defender'
+        $stateWords = @('block', 'enable', 'auditMode', 'warn', 'disable', 'userDefined')
+        $templateById = @{}
+        foreach ($t in @(& $get 'deviceManagement/templates' 'beta' | Where-Object { $_ -and (& $v $_ 'id') })) { $templateById[[string](& $v $t 'id')] = $t }
+        $intents = @(& $get 'deviceManagement/intents' 'beta' | Where-Object { $_ -and (& $v $_ 'id') })
+        $refused = [System.Collections.Generic.List[string]]::new()
+        $intentStream = Open-PostureEvidenceStream -Folder $Folder -Name '09-intune-intents' -Csv -Confirm:$false
+        $settingStream = Open-PostureEvidenceStream -Folder $Folder -Name '09-intune-intent-settings' -Csv -Confirm:$false
+        try {
+            # Twenty intents at a time: their assignments, then the settings of those that may reach somebody.
+            for ($start = 0; $start -lt $intents.Count; $start += 20) {
+                $chunk = @($intents[$start..([Math]::Min($start + 20, $intents.Count) - 1)])
+                $assignmentAnswers = @(Invoke-PostureGraphBatch -Url @($chunk | ForEach-Object { "deviceManagement/intents/$(& $v $_ 'id')/assignments" }) -ApiVersion 'beta' -Label 'Intune template intents')
+                $withAssignments = @(for ($n = 0; $n -lt $chunk.Count; $n++) {
+                        $raw = $chunk[$n]; $answer = $assignmentAnswers[$n]
+                        # The intent with its assignments, as a policy read with $expand=assignments is, for $reaching and
+                        # $targetsOf; refused, it has none, so whom it reaches is not known.
+                        $copy = [ordered]@{}; foreach ($k in @($raw.get_Keys())) { $copy[$k] = $raw[$k] }
+                        if ($answer.status -ge 400 -or $answer.status -eq 0) { $refused.Add("$(& $v $raw 'displayName') (assignments): $($answer.status) $($answer.error)") }
+                        else { $copy['assignments'] = @(& $v $answer.body 'value' | Where-Object { $_ }) }
+                        $copy
+                    })
+                $toRead = @($withAssignments | Where-Object { (& $reaching $_) -ne 0 })
+                $settingAnswers = @(Invoke-PostureGraphBatch -Url @($toRead | ForEach-Object { "deviceManagement/intents/$(& $v $_ 'id')/settings" }) -ApiVersion 'beta' -Label 'Intune template intents')
+                $readCount = @{}
+                for ($n = 0; $n -lt $toRead.Count; $n++) {
+                    $raw = $toRead[$n]; $answer = $settingAnswers[$n]
+                    if ($answer.status -ge 400 -or $answer.status -eq 0) { $refused.Add("$(& $v $raw 'displayName') (settings): $($answer.status) $($answer.error)"); continue }
+                    $found = @(& $v $answer.body 'value' | Where-Object { $_ })
+                    $readCount[[string](& $v $raw 'id')] = $found.Count
+                    foreach ($s in @($found | Where-Object { [string](& $v $_ 'definitionId') -imatch $defenderSetting })) {
+                        # The value as a word: a string setting's value, or its valueJson when that is a JSON string. Held
+                        # to the plain text rule; anything else is written with no value, which EP-008 does not read.
+                        $said = $(if ((& $v $s 'value') -is [string]) { [string](& $v $s 'value') } else { $j = [string](& $v $s 'valueJson'); if ($j -cmatch '^"([A-Za-z0-9_.:@ -]*)"$') { $Matches[1] } })
+                        # A rule this knows, whatever the case of its id; or another Defender setting whose value is a rule
+                        # state, which may be a rule under an id this does not know (EP-008 names the intent then).
+                        if ([string](& $v $s 'definitionId') -inotmatch $asrSetting -and $said -notin $stateWords) { continue }
+                        Add-PostureEvidenceRow -Stream $settingStream -Row ([ordered]@{ IntentId = [string](& $v $raw 'id'); IntentName = (& $given $raw 'displayName'); DefinitionId = [string](& $v $s 'definitionId'); Value = $(if ($said -and (& $plainText $said)) { $said } else { $null }) })
+                    }
+                }
+                foreach ($i in $withAssignments) {
+                    $intentId = [string](& $v $i 'id')
+                    $template = $(if ($templateById.ContainsKey([string](& $v $i 'templateId'))) { $templateById[[string](& $v $i 'templateId')] } else { $null })
+                    Add-PostureEvidenceRow -Stream $intentStream -Row ([ordered]@{
+                            Id = $intentId; DisplayName = (& $given $i 'displayName'); TemplateId = (& $given $i 'templateId')
+                            TemplateDisplayName = $(if ($template) { & $given $template 'displayName' } else { $script:PostureNotReturned })
+                            TemplateType = $(if ($template) { & $given $template 'templateType' } else { $script:PostureNotReturned })
+                            TemplateSubtype = $(if ($template) { & $given $template 'templateSubtype' } else { $script:PostureNotReturned })
+                            IsAssigned = (& $given $i 'isAssigned'); LastModifiedDateTime = (& $given $i 'lastModifiedDateTime')
+                            Assignments = (& $assignedCount $i); Targets = (& $targetsOf $i)
+                            SettingCount = $(if ($readCount.ContainsKey($intentId)) { $readCount[$intentId] } else { $script:PostureNotReturned })
+                        })
+                }
+            }
+            $files.Add((Close-PostureEvidenceStream -Stream $intentStream))
+            $files.Add((Close-PostureEvidenceStream -Stream $settingStream))
+        }
+        catch { Stop-PostureEvidenceStream -Stream $intentStream -Confirm:$false; Stop-PostureEvidenceStream -Stream $settingStream -Confirm:$false; throw }
+        if ($refused.Count -gt 0) { throw "$($refused.Count) reads of the template intents were refused: $($refused[0])" }
+    } | Out-Null
 
     Invoke-PostureStep -Label 'Windows Hello for Business' -Folder $Folder -DependsOn @{ 'Enrollment restrictions' = 'the enrollment configurations were not read' } -Script {
         # ReadAs is the kind the read looked for: runs before 0.4.1 looked for one Graph does not have, found none whatever
@@ -490,8 +605,8 @@ function Invoke-PostureIntuneCollection {
     } | Out-Null
     Invoke-PostureStep -Label 'App protection device conditions' -Folder $Folder -Script {
         # What an iOS or Android policy does on a jailbroken or rooted device, and what Android asks of Google's device
-        # attestation (EP-051). A read of its own, so that Intune refusing one of these properties takes only EP-051's
-        # answer with it. Not yet seen from a live tenant (verify that beta takes them all in $select).
+        # attestation (EP-051, EP-066). A read of its own, so that Intune refusing one of these properties takes only
+        # the answers of EP-051 and EP-066 with it. Not yet seen from a live tenant (verify that beta takes them all in $select).
         $flat = foreach ($platform in 'ios', 'android') {
             $attestation = $(if ($platform -eq 'android') { ',requiredAndroidSafetyNetDeviceAttestationType,appActionIfAndroidSafetyNetDeviceAttestationFailed' })
             foreach ($p in @(& $get "deviceAppManagement/$($platform)ManagedAppProtections?`$select=id,displayName,isAssigned,deviceComplianceRequired,appActionIfDeviceComplianceRequired$attestation" 'beta' | Where-Object { $_ })) {
@@ -499,6 +614,39 @@ function Invoke-PostureIntuneCollection {
             }
         }
         & $save @($flat) '09-intune-app-protection-device-conditions' $true
+    } | Out-Null
+    # The PIN, data protection and conditional launch settings of each iOS and Android policy (EP-058 to EP-060 and
+    # EP-062 to EP-064, Maester MT.1238 to MT.1242 and MT.1244 to MT.1250), and in a read of its own the device threat
+    # level (EP-061, EP-065), so that Intune refusing one of these properties takes only the answers that rest on it.
+    # Each platform is asked only for the properties its type has: asking for another type's is refused. Every row has
+    # every column, so the CSV has them all; a setting Graph did not send, another platform's among them, is left out
+    # of the JSON row, and one sent as null stays null, Microsoft's Not configured. Not yet seen from a live tenant
+    # (verify that beta takes every one of them in $select).
+    # Each address is written out whole so that upkeep/graph-inventory.json can list it (build.ps1 -Task GraphInventory).
+    # $mamRows turns what the two platforms returned into rows with every column.
+    $mamRows = {
+        param([hashtable] $Read, [string[]] $Columns)
+        foreach ($platform in 'ios', 'android') {
+            foreach ($p in @($Read[$platform] | Where-Object { $_ })) {
+                $row = [ordered]@{ Id = (& $given $p 'id'); DisplayName = (& $given $p 'displayName'); Platform = $platform; IsAssigned = (& $given $p 'isAssigned') }
+                foreach ($property in $Columns) { $row[$property.Substring(0, 1).ToUpperInvariant() + $property.Substring(1)] = & $given $p $property }
+                $row
+            }
+        }
+    }
+    Invoke-PostureStep -Label 'App protection settings' -Folder $Folder -Script {
+        $read = @{
+            ios     = & $get 'deviceAppManagement/iosManagedAppProtections?$select=id,displayName,isAssigned,pinRequired,simplePinBlocked,minimumPinLength,maximumPinRetries,allowedOutboundDataTransferDestinations,allowedOutboundClipboardSharingLevel,saveAsBlocked,dataBackupBlocked,minimumRequiredOsVersion,minimumRequiredAppVersion,periodOfflineBeforeAccessCheck,periodOfflineBeforeWipeIsEnforced,appDataEncryptionType' 'beta'
+            android = & $get 'deviceAppManagement/androidManagedAppProtections?$select=id,displayName,isAssigned,pinRequired,simplePinBlocked,minimumPinLength,maximumPinRetries,allowedOutboundDataTransferDestinations,allowedOutboundClipboardSharingLevel,saveAsBlocked,dataBackupBlocked,minimumRequiredOsVersion,minimumRequiredAppVersion,periodOfflineBeforeAccessCheck,periodOfflineBeforeWipeIsEnforced,encryptAppData,disableAppEncryptionIfDeviceEncryptionIsEnabled,screenCaptureBlocked' 'beta'
+        }
+        & $save @(& $mamRows $read @('pinRequired', 'simplePinBlocked', 'minimumPinLength', 'maximumPinRetries', 'allowedOutboundDataTransferDestinations', 'allowedOutboundClipboardSharingLevel', 'saveAsBlocked', 'dataBackupBlocked', 'minimumRequiredOsVersion', 'minimumRequiredAppVersion', 'periodOfflineBeforeAccessCheck', 'periodOfflineBeforeWipeIsEnforced', 'appDataEncryptionType', 'encryptAppData', 'disableAppEncryptionIfDeviceEncryptionIsEnabled', 'screenCaptureBlocked')) '09-intune-app-protection-settings' $true
+    } | Out-Null
+    Invoke-PostureStep -Label 'App protection threat level' -Folder $Folder -Script {
+        $read = @{
+            ios     = & $get 'deviceAppManagement/iosManagedAppProtections?$select=id,displayName,isAssigned,maximumAllowedDeviceThreatLevel,mobileThreatDefenseRemediationAction' 'beta'
+            android = & $get 'deviceAppManagement/androidManagedAppProtections?$select=id,displayName,isAssigned,maximumAllowedDeviceThreatLevel,mobileThreatDefenseRemediationAction' 'beta'
+        }
+        & $save @(& $mamRows $read @('maximumAllowedDeviceThreatLevel', 'mobileThreatDefenseRemediationAction')) '09-intune-app-protection-threat' $true
     } | Out-Null
 
     Invoke-PostureStep -Label 'Feature update profiles' -Folder $Folder -Script {
@@ -508,9 +656,16 @@ function Invoke-PostureIntuneCollection {
 
     Invoke-PostureStep -Label 'MDE connector' -Folder $Folder -Script {
         # The Defender for Endpoint connector state lives on the mobileThreatDefenseConnectors collection as the Microsoft Defender partner. (verify) partner identification
-        # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors.
+        # DaysSinceLastHeartbeat is worked out now, against the time of this read, as for the certificate connectors. A
+        # date in year 1 (0001-01-01, an empty date) is no heartbeat, so no count is written for it (verify whether Graph
+        # sends one for a connector never heard from).
+        # Ios- and AndroidMobileApplicationManagementEnabled say whether the partner's data is used by app protection
+        # policies (EP-061, EP-065), where IosEnabled and AndroidEnabled are for compliance (Graph beta).
+        # partnerUnresponsivenessThresholdInDays is the tenant's own count of days without a heartbeat before Intune marks
+        # the partner unresponsive and ignores its data (Graph beta; no default documented, verify): DEV-012, EP-061 and
+        # EP-065 judge the heartbeat against it where it is smaller than their own threshold.
         $rows = & $get 'deviceManagement/mobileThreatDefenseConnectors' 'beta'
-        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled') } }) '09-intune-mde-connector' $true
+        & $save @($rows | ForEach-Object { $heard = ConvertTo-PostureUtcDateTime (& $v $_ 'lastHeartbeatDateTime'); [ordered]@{ Id = $_.id; PartnerState = (& $given $_ 'partnerState'); LastHeartbeatDateTime = (& $given $_ 'lastHeartbeatDateTime'); DaysSinceLastHeartbeat = $(if ($heard -and $heard.Year -gt 1) { [int][Math]::Max(0, [Math]::Floor(($AsOf - $heard).TotalDays)) } else { $null }); PartnerUnresponsivenessThresholdInDays = (& $given $_ 'partnerUnresponsivenessThresholdInDays'); WindowsDeviceBlockedOnMissingPartnerData = (& $given $_ 'windowsDeviceBlockedOnMissingPartnerData'); WindowsEnabled = (& $given $_ 'windowsEnabled'); MacEnabled = (& $given $_ 'macEnabled'); LinuxEnabled = (& $given $_ 'linuxEnabled'); IosEnabled = (& $given $_ 'iosEnabled'); AndroidEnabled = (& $given $_ 'androidEnabled'); MicrosoftDefenderForEndpointAttachEnabled = (& $given $_ 'microsoftDefenderForEndpointAttachEnabled'); IosMobileApplicationManagementEnabled = (& $given $_ 'iosMobileApplicationManagementEnabled'); AndroidMobileApplicationManagementEnabled = (& $given $_ 'androidMobileApplicationManagementEnabled') } }) '09-intune-mde-connector' $true
     } | Out-Null
 
     # Who can do what in Intune itself, beside the Entra roles: role assignments with their scope, the scope tags,
@@ -542,7 +697,7 @@ function Invoke-PostureIntuneCollection {
         foreach ($row in $read.rows) { $row['Roles'] = @($roleMembers.groups[[string]$row['Id']]) -join '; ' }
         & $save $read.rows '09-intune-role-groups' $true
         if ($read.refused.Count -gt 0) { throw "Whether a group is protected could not be read for $($read.refused.Count) of the $($groupIds.Count) groups that hold an Intune role: $($read.refused[0].status) $($read.refused[0].error)" }
-        if ($roleMembers.unsaid -gt 0) { throw "$($roleMembers.unsaid) Intune role assignment(s) came back without their member groups." }
+        if ($roleMembers.unsaid -gt 0) { throw "$(Format-PostureCount $roleMembers.unsaid 'Intune role assignment came back without its member groups' 'Intune role assignments came back without their member groups')." }
     } | Out-Null
     Invoke-PostureStep -Label 'Intune scope tags' -Folder $Folder -Script {
         $tags = & $get 'deviceManagement/roleScopeTags' 'beta'

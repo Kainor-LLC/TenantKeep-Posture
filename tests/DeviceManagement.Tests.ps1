@@ -108,12 +108,12 @@ Describe 'Who manages the Windows fleet' {
         $judge = { param([object[]] $Rows) & $script:Write $d '08-entra-devices' $Rows; (& $script:Checks $d).by['DEV-020'] }
         $r = & $judge @(@($script:Entra[2]) + @(& $unsaid 1 $false $false))
         $r.status | Should -Be 'notEvaluated' -Because 'hybrid joined, it would be half of them'
-        $r.reason | Should -Match '1 Windows device\(s\) in use in 08-entra-devices do not say how they are joined'
+        $r.reason | Should -Match '1 Windows device in use in 08-entra-devices does not say how it is joined'
         # Two of three fail today; nineteen times as many devices, all managed, could take the share under the limit.
         (& $judge @($script:Entra[0..2] + @(& $unsaid 40 $true $false))).status | Should -Be 'notEvaluated'
         $fail = & $judge @($script:Entra[0..2] + @(& $unsaid 2 $true $false))
         $fail.status | Should -Be 'fail' -Because 'two of five is still over the limit'
-        $fail.judgedOnPart | Should -Match '2 Windows device\(s\) in use'
+        $fail.judgedOnPart | Should -Match '2 Windows devices in use'
         (& $judge @(@($script:Entra[2]) + @(& $unsaid 3 $true $false))).status | Should -Be 'pass' -Because 'Intune manages them however they are joined'
         (& $judge @(@($script:Entra[2]) + @(& $unsaid 3 $false $true))).status | Should -Be 'pass' -Because 'a device not in use is not counted either way'
         # Two of three fail today, and more devices nothing manages only raise the share.
@@ -231,17 +231,17 @@ Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
     It 'DEV-003 has no answer when the share of hybrid joined devices could be on either side of the target' {
         $r = (& $script:JoinRun 'h-either' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 4 'EntraJoined') + @(& $script:Join 'u' 2 '')))['DEV-003']
         $r.status | Should -Be 'notEvaluated' -Because 'four of ten today, six of ten if both are hybrid joined'
-        $r.reason | Should -Match '^2 device\(s\) in 08-entra-devices do not say how they are joined'
+        $r.reason | Should -Match '^2 devices in 08-entra-devices do not say how they are joined'
         $all = (& $script:JoinRun 'h-all' @(& $script:Join 'u' 2 ''))['DEV-003']
         $all.status | Should -Be 'notEvaluated'
-        $all.reason | Should -Match '^2 device\(s\) in 08-entra-devices do not say how they are joined'
+        $all.reason | Should -Match '^2 devices in 08-entra-devices do not say how they are joined'
     }
 
     It 'DEV-003 keeps an answer that is the same either way' {
         (& $script:JoinRun 'h-pass' @(@(& $script:Join 'h' 1 'HybridJoined') + @(& $script:Join 'e' 8 'EntraJoined') + @(& $script:Join 'u' 1 '')))['DEV-003'].status | Should -Be 'pass' -Because 'two of ten at most'
         $fail = (& $script:JoinRun 'h-fail' @(@(& $script:Join 'h' 8 'HybridJoined') + @(& $script:Join 'e' 1 'EntraJoined') + @(& $script:Join 'u' 1 '')))['DEV-003']
         $fail.status | Should -Be 'fail' -Because 'eight of ten at least'
-        $fail.judgedOnPart | Should -Match '1 device\(s\) in 08-entra-devices'
+        $fail.judgedOnPart | Should -Match '1 device in 08-entra-devices'
         (& $script:JoinRun 'h-off' @(@(& $script:Join 'h' 1 'HybridJoined') + @(& $script:Join 'e' 1 'EntraJoined') + @(& $script:Join 'u' 5 '' 'Windows' $false)))['DEV-003'].status | Should -Be 'pass' -Because 'a disabled device is not counted'
         (& $script:JoinRun 'h-target' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'u' 2 '')) @() @{})['DEV-003'].reason | Should -Match '^No target set'
     }
@@ -274,10 +274,10 @@ Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
         $mix = @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 4 'EntraJoined'))
         $either = (& $script:JoinRun 'idle-either' @($mix + @(& $script:Join 'n' 2 '') + @(& $script:Idle 'never' 1)))['DEV-003']
         $either.status | Should -Be 'notEvaluated'
-        $either.reason | Should -Match '^2 device\(s\) .* 1 device that is not in use and does not say how it is joined was left out of the share\.$'
+        $either.reason | Should -Match '^2 devices .* 1 device that is not in use and does not say how it is joined was left out of the share\.$'
         $over = (& $script:JoinRun 'idle-over' @(@(& $script:Join 'h' 8 'HybridJoined') + @(& $script:Join 'n' 1 '') + @(& $script:Idle 'never' 1)))['DEV-003']
         $over.status | Should -Be 'fail'
-        $over.reason | Should -Match '^1 device that is not in use .* left out of the share\. 1 device\(s\) in 08-entra-devices do not say how they are joined'
+        $over.reason | Should -Match '^1 device that is not in use .* left out of the share\. 1 device in 08-entra-devices does not say how it is joined'
         $over.judgedOnPart | Should -Not -Match 'left out of the share'
         (& $script:JoinRun 'idle-none' $mix)['DEV-003'].reason | Should -BeNullOrEmpty
     }
@@ -285,9 +285,9 @@ Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
     It 'keeps a device whose last sign-in was not sent, which may be in use' {
         $by = & $script:JoinRun 'idle-unsent' @(@(& $script:Join 'h' 4 'HybridJoined') + @(& $script:Join 'e' 6 'EntraJoined') + @(& $script:Idle 'not sent' 10)) @(@(& $script:KeyOf 'h' 4) + @(& $script:KeyOf 'e' 6))
         $by['DEV-003'].status | Should -Be 'notEvaluated'
-        $by['DEV-003'].reason | Should -Match '^10 device\(s\)'
+        $by['DEV-003'].reason | Should -Match '^10 devices'
         $by['DEV-005'].status | Should -Be 'notEvaluated'
-        $by['DEV-005'].reason | Should -Match '^10 Windows device\(s\)'
+        $by['DEV-005'].reason | Should -Match '^10 Windows devices'
     }
 
     It 'DEV-005 has no answer when the share of Windows devices with a recovery key could be on either side of the limit' {
@@ -295,13 +295,13 @@ Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
         $rows = @(& $script:Join 'e' 10 'EntraJoined')
         $r = (& $script:JoinRun 'k-under' @($rows + @(& $script:Join 'u' 1 '')) (& $script:KeyOf 'e' 8))['DEV-005']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match '^1 Windows device\(s\) in 08-entra-devices do not say how they are joined'
+        $r.reason | Should -Match '^1 Windows device in 08-entra-devices does not say how it is joined'
         # Seven of ten are under it; five more with a key would take it over.
         (& $script:JoinRun 'k-over' @($rows + @(& $script:Join 'u' 5 '')) @(@(& $script:KeyOf 'e' 7) + @(& $script:KeyOf 'u' 5)))['DEV-005'].status | Should -Be 'notEvaluated'
         # No device that says it is joined: none that has to have a key, or these.
         $none = (& $script:JoinRun 'k-none' @(& $script:Join 'u' 2 '') (& $script:KeyOf 'u' 2))['DEV-005']
         $none.status | Should -Be 'notEvaluated'
-        $none.reason | Should -Match '^2 Windows device\(s\) in 08-entra-devices do not say how they are joined'
+        $none.reason | Should -Match '^2 Windows devices in 08-entra-devices do not say how they are joined'
     }
 
     It 'DEV-005 keeps an answer that is the same either way' {
@@ -310,7 +310,7 @@ Describe 'A device that does not say how it is joined (DEV-003, DEV-005)' {
         (& $script:JoinRun 'k-room' @($rows + @(& $script:Join 'u' 1 '')) (& $script:KeyOf 'e' 10))['DEV-005'].status | Should -Be 'pass' -Because 'ten of eleven is over the limit'
         $fail = (& $script:JoinRun 'k-fail' @($rows + @(& $script:Join 'u' 1 '')) @(@(& $script:KeyOf 'e' 2) + 'u1'))['DEV-005']
         $fail.status | Should -Be 'fail' -Because 'three of eleven at most'
-        $fail.judgedOnPart | Should -Match '1 Windows device\(s\) in 08-entra-devices'
+        $fail.judgedOnPart | Should -Match '1 Windows device in 08-entra-devices'
         (& $script:JoinRun 'k-phone' @($rows + @(& $script:Join 'u' 5 '' 'Android')) (& $script:KeyOf 'e' 8))['DEV-005'].status | Should -Be 'pass' -Because 'a phone has no BitLocker key to expect'
     }
 }
@@ -332,7 +332,7 @@ Describe 'A policy of each kind, assigned, for each platform in scope (DEV-028 t
             @{ Id = "cp-$Type"; DisplayName = $Type; Type = $Type; Assignments = $Assignments; DeviceThreatProtectionEnabled = $false; DeviceThreatProtectionRequiredSecurityLevel = 'unavailable' }
         }
         $script:AllKinds = @('windows10CompliancePolicy', 'macOSCompliancePolicy', 'iosCompliancePolicy', 'androidWorkProfileCompliancePolicy')
-        $script:Mde = @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; DaysSinceLastHeartbeat = 0; WindowsEnabled = $true; MacEnabled = $true; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
+        $script:Mde = @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = '2026-11-29T00:00:00Z'; DaysSinceLastHeartbeat = 0; WindowsEnabled = $true; MacEnabled = $true; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
         $script:Notify = @{ Id = 'notify'; DisplayName = 'Enrollment notification'; Type = 'deviceEnrollmentNotificationConfiguration'; Priority = 1; Assignments = 1 }
         $script:KindDir = {
             param([string] $Name, $Policies, $Mde, $Enrollment)

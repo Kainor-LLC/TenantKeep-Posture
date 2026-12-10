@@ -23,9 +23,14 @@
     a notice that the snapshot could not be read, to the same Teams and email as configured, -EmailAlways or not.
     Such a folder is never the one a later run is compared with: that is the newest run that read the whole snapshot.
 
+    A comparison that does not say how many risk-relevant changes it found is not taken for one that found none: the
+    change notification goes out, titled "could not tell how many", and the summary's HasRiskRelevantChanges and
+    RiskRelevantCount are $null (not known), as they are when nothing was compared.
+
     Returns a summary object. With -FailOnRiskRelevantChange it throws at the end when the comparison found
-    risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the scheduler's
-    job fails and its own alerting fires too. Each has its own message: a night that could not read the policies
+    risk-relevant changes, when it did not say how many it found, or when the snapshot could not be read whole and
+    nothing was compared, so the scheduler's job fails and its own alerting fires too. Each has its own message: a
+    night that could not read the policies
     says "Nothing was read tonight", and is never reported as a risk-relevant change. A night whose snapshot could
     not start (no Graph session, a scope missing) throws the same message with or without the switch; one whose
     snapshot stopped part way says it did not finish, and "Nothing was read tonight" only when it had not read the
@@ -111,8 +116,8 @@ catch {
 $newFolder = $snapshot.Folder
 $notRead = @(& $missingFrom $newFolder)
 $unread = $notRead.Count -gt 0
-if ($unread) { Write-Warning "Snapshot: $newFolder could not be read whole ($($notRead -join ', ') missing, $($snapshot.Errors) error(s)). Nothing is compared; errors.txt there says why." }
-else { Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) policies, $($snapshot.Errors) error(s))" -InformationAction Continue }
+if ($unread) { Write-Warning "Snapshot: $newFolder could not be read whole ($($notRead -join ', ') missing, $($snapshot.Errors) $(if ($snapshot.Errors -eq 1) { 'error' } else { 'errors' })). Nothing is compared; errors.txt there says why." }
+else { Write-Information "Snapshot: $newFolder ($($snapshot.PolicyCount) $(if ($snapshot.PolicyCount -eq 1) { 'policy' } else { 'policies' }), $($snapshot.Errors) $(if ($snapshot.Errors -eq 1) { 'error' } else { 'errors' }))" -InformationAction Continue }
 
 # 2. Document, for a whole snapshot. The checks run either way: on a snapshot with a file missing they are not evaluated, and say why.
 $documents = @()
@@ -137,7 +142,8 @@ elseif ($previous) {
     $cmpParams = @{ Before = $previous.FullName; After = $newFolder; PassThru = $true } + $optional
     if ($BreakGlass) { $cmpParams.BreakGlass = $BreakGlass }
     $comparison = Compare-PostureCaSnapshot @cmpParams
-    Write-Information "Compared with $($previous.Name): $($comparison.RiskRelevantCount) risk-relevant change(s)" -InformationAction Continue
+    $riskCount = Get-CaRiskCount -Comparison $comparison
+    Write-Information "Compared with $($previous.Name): $(if ($null -eq $riskCount) { 'the comparison did not say how many risk-relevant changes it found' } else { "$riskCount risk-relevant $(if ($riskCount -eq 1) { 'change' } else { 'changes' })" })" -InformationAction Continue
 }
 else {
     Write-Information 'No earlier whole snapshot under OutRoot; nothing to compare. The next run will diff against this one.' -InformationAction Continue
@@ -167,7 +173,8 @@ if ($unread) {
     }
 }
 elseif ($comparison) {
-    $risky = $comparison.HasRiskRelevantChanges
+    # A count the comparison did not give is not taken for none: the notice goes out and says it could not tell.
+    $risky = $comparison.HasRiskRelevantChanges -or $null -eq (Get-CaRiskCount -Comparison $comparison)
     $beforeName = $previous.Name
     $afterName = Split-Path $newFolder -Leaf
     if ($risky -and $TeamsWebhookUrl) {
@@ -204,7 +211,8 @@ if ($KeepRuns -gt 0) {
     }
 }
 
-# A snapshot that could not be read whole was not compared: whether anything risk-relevant changed is unknown (null).
+# A snapshot that could not be read whole was not compared, and a comparison that did not say how many risk-relevant
+# changes it found gave no count: in both, whether anything risk-relevant changed is unknown (null), never false.
 $result = [pscustomobject]@{
     Snapshot               = $newFolder
     Previous               = $(if ($previous) { $previous.FullName } else { $null })
@@ -213,8 +221,8 @@ $result = [pscustomobject]@{
     Checks                 = (Join-Path $newFolder 'checks.json')
     CheckCounts            = $checks.counts
     ChangeReports          = $(if ($comparison) { $comparison.Files } else { @() })
-    RiskRelevantCount      = $(if ($comparison) { $comparison.RiskRelevantCount } elseif ($unread) { $null } else { 0 })
-    HasRiskRelevantChanges = $(if ($unread) { $null } else { [bool]($comparison -and $comparison.HasRiskRelevantChanges) })
+    RiskRelevantCount      = $(if ($comparison) { $riskCount } elseif ($unread) { $null } else { 0 })
+    HasRiskRelevantChanges = $(if ($unread -or ($comparison -and $null -eq $riskCount)) { $null } else { [bool]($comparison -and $comparison.HasRiskRelevantChanges) })
     Notified               = $notified
     Pruned                 = $pruned
 }
@@ -224,8 +232,13 @@ if ($FailOnRiskRelevantChange -and $unread) {
     if ('policies.json' -in $notRead) { throw "Nothing was read tonight: the Conditional Access policies could not be read ($($notRead -join ', ') missing), so there is no new snapshot to compare. errors.txt in $newFolder says why." }
     throw "The Conditional Access snapshot could not be read whole ($($notRead -join ', ') missing), so nothing was compared and whether anything changed is unknown. errors.txt in $newFolder says why."
 }
+# A count that was not given fails the job as a change would: a quiet job would read as a night with none.
+if ($FailOnRiskRelevantChange -and $comparison -and $null -eq $result.HasRiskRelevantChanges) {
+    $result | Format-List | Out-String | Write-Information -InformationAction Continue
+    throw "The comparison with $($previous.Name) did not say how many risk-relevant Conditional Access changes it found, so whether anything risk-relevant changed is not known.$(if (@($result.ChangeReports).Count) { " See $($result.ChangeReports -join ', ')" })"
+}
 if ($FailOnRiskRelevantChange -and $result.HasRiskRelevantChanges) {
     $result | Format-List | Out-String | Write-Information -InformationAction Continue
-    throw "$($result.RiskRelevantCount) risk-relevant Conditional Access change(s). See $($result.ChangeReports -join ', ')"
+    throw "$($result.RiskRelevantCount) risk-relevant Conditional Access $(if ($result.RiskRelevantCount -eq 1) { 'change' } else { 'changes' }). See $($result.ChangeReports -join ', ')"
 }
 return $result

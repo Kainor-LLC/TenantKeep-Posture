@@ -47,7 +47,7 @@ Describe 'Secure Score over the last 90 days (OP-009)' {
     It 'has no answer with under a week of history, or none collected' {
         $f = & $script:Folder 'score-short'
         & $script:Write $f 'def-06-secure-score-history' @(0..2 | ForEach-Object { @{ Date = (& $script:Day $_); CurrentScore = 500; MaxScore = 1000 } })
-        (& $script:Ops $f).notEvaluated['OP-009'] | Should -Match '3 day\(s\) of history'
+        (& $script:Ops $f).notEvaluated['OP-009'] | Should -Match '3 days of history'
         (& $script:Ops (& $script:Folder 'score-none')).notEvaluated['OP-009'] | Should -Match 'def-06-secure-score-history\.json was not collected'
     }
 
@@ -156,7 +156,7 @@ Describe 'Subscriptions (OP-010) and the expiry calendar' {
         $script:SubFacts.facts.subscriptions | Should -Be 4
         $script:SubFacts.facts.subscriptionsPastTerm | Should -Be 2
         $script:SubFacts.facts.trialSubscriptions | Should -Be 1
-        @($script:SubFacts.affected.subscriptionsPastTerm | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('VISIOCLIENT: in its grace period, 6 licence(s); next change 2026-12-10', 'PROJECT_P1: suspended, 2 licence(s); next change 2027-01-20')
+        @($script:SubFacts.affected.subscriptionsPastTerm | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('VISIOCLIENT: in its grace period, 6 licences; next change 2026-12-10', 'PROJECT_P1: suspended, 2 licences; next change 2027-01-20')
     }
 
     It 'puts the trial, the grace period and the Apple enrollment token on the calendar, and not a paid subscription''s renewal' {
@@ -243,8 +243,8 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         $r.facts.appsWithGraphPermissions | Should -Be 4
         $r.facts.unusedAppsWithPermissions | Should -Be 2
         @($r.affected.unusedAppsWithPermissions | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @(
-            'Archiver: 1 application permission(s): Mail.ReadWrite; no sign-in on record'
-            'Export: 2 application permission(s): Group.Read.All, User.Read.All; last sign-in 2026-05-05'
+            'Archiver: 1 application permission: Mail.ReadWrite; no sign-in on record'
+            'Export: 2 application permissions: Group.Read.All, User.Read.All; last sign-in 2026-05-05'
         )
         $r.notEvaluated.ContainsKey('ID-024') | Should -BeFalse
     }
@@ -254,7 +254,7 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         & $script:Write $f '10-exchange-sharepoint-app-permissions' @(@{ Resource = 'Office 365 Exchange Online'; PrincipalDisplayName = 'No permissions'; PrincipalId = 'sp-other'; PrincipalType = 'ServicePrincipal'; Permission = 'full_access_as_app' })
         $r = & $script:Identity $f
         $r.facts.unusedAppsWithPermissions | Should -Be 3
-        @($r.affected.unusedAppsWithPermissions | ForEach-Object { $_.detail }) | Should -Contain '1 application permission(s): full_access_as_app; no sign-in on record'
+        @($r.affected.unusedAppsWithPermissions | ForEach-Object { $_.detail }) | Should -Contain '1 application permission: full_access_as_app; no sign-in on record'
         $g = & $script:Folder 'apps-exo-missing'; & $script:Apps $g
         Remove-Item -LiteralPath (Join-Path $g '10-exchange-sharepoint-app-permissions.json')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
@@ -420,7 +420,7 @@ Describe 'Message Center (OP-011), service health and federation certificates on
         )
         $r = & $script:OpsNow $f
         $r.facts.messageCenterActionsDue | Should -Be 2
-        @($r.affected.messageCenterActionsDue | ForEach-Object { "$($_.name) | $($_.detail)" }) | Should -Be @('MC1: Next week | act by 2026-11-27, in 6 day(s)', 'MC2: Next month | act by 2026-12-16, in 25 day(s); Microsoft Entra, Microsoft Teams')
+        @($r.affected.messageCenterActionsDue | ForEach-Object { "$($_.name) | $($_.detail)" }) | Should -Be @('MC1: Next week | act by 2026-11-27, in 6 days', 'MC2: Next month | act by 2026-12-16, in 25 days; Microsoft Entra, Microsoft Teams')
     }
 
     It 'has no answer without the read, and passes a tenant with no dated post' {
@@ -454,7 +454,7 @@ Describe 'Message Center (OP-011), service health and federation certificates on
         & $script:Write $f '01-federation-settings' @(@{ Domain = 'contoso.example'; SigningCertificateExpiry = (& $script:Day -200); SigningCertificateRead = $true }, @{ Domain = 'broken.example'; SigningCertificateExpiry = $null; SigningCertificateRead = $false })
         $r = & $script:OpsNow $f
         $r.facts.expiringWithinWarning | Should -Be 0
-        $r.partial['OP-006'].noAnswer | Should -Be 'Nothing that was read is near its date, but the signing certificate of 1 federated domain(s) could not be read.'
+        $r.partial['OP-006'].noAnswer | Should -Be 'Nothing that was read is near its date, but the signing certificate of 1 federated domain could not be read.'
         # Through the engine, with the two lists the calendar always needs: a pass on part of the data is no answer.
         & $script:Write $f '10-app-registrations' @(); & $script:Write $f '10-service-principals' @()
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
@@ -525,7 +525,7 @@ Describe 'Intune multi-admin approval (DEV-025) and role scope (DEV-026)' {
         $r.facts.intuneRoleAssignments | Should -Be 4
         $r.facts.intuneRolesOrgWide | Should -Be 2
         $r.facts.intuneScopeTags | Should -Be 1
-        @($r.affected.intuneRolesOrgWide | ForEach-Object { "$($_.name) | $($_.detail)" }) | Should -Be @('Help desk (Help Desk Operator) | over every device and every user; 2 member group(s)', 'Kiosk owners (Kiosk admin) | over every device; 1 member group(s)')
+        @($r.affected.intuneRolesOrgWide | ForEach-Object { "$($_.name) | $($_.detail)" }) | Should -Be @('Help desk (Help Desk Operator) | over every device and every user; 2 member groups', 'Kiosk owners (Kiosk admin) | over every device; 1 member group')
     }
 
     It 'passes a tenant that uses no Intune role assignments, and has no answer when they were not read' {
@@ -546,9 +546,14 @@ Describe 'Microsoft service health in Run Health' {
         $r = New-PostureReport -Evidence $ev -PassThru 6>$null
         @($r.Report.runHealth.serviceHealth | ForEach-Object { "$($_.kind) $($_.id)" }) | Should -Be @('incident TM2', 'advisory EX1')
         $html = Get-Content -Raw (@($r.Files) -like '*.html')[0]
-        $html | Should -Match 'Microsoft had 1 incident\(s\) and 1 advisory\(ies\) open for this tenant'
+        $html | Should -Match "Microsoft had 1 incident and 1 advisory open for this tenant\. They are Microsoft's to fix and no check is judged by them; they are listed because"
         $html | Should -Match '<code>TM2</code> Meetings cannot start'
         Get-Content -Raw (@($r.Files) -like '*.md')[0] | Should -Match '### Microsoft service health when this run was made'
+        # Before 2026-12-09 one item open read "They are Microsoft's to fix".
+        & $script:Write $ev '12-service-health' @(@{ Id = 'TM2'; Title = 'Meetings cannot start'; Service = 'Microsoft Teams'; Classification = 'incident'; Status = 'serviceDegradation' })
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $one = New-PostureReport -Evidence $ev -PassThru 6>$null
+        Get-Content -Raw (@($one.Files) -like '*.html')[0] | Should -Match "Microsoft had 1 incident and 0 advisories open for this tenant\. It is Microsoft's to fix and no check is judged by it; it is listed because"
         $bare = Initialize-CollectionFixture -Root (Join-Path $script:Root 'health-report-none')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
         $none = New-PostureReport -Evidence $bare -PassThru 6>$null

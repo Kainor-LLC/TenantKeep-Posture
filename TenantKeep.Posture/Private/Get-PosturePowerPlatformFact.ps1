@@ -62,7 +62,7 @@ function Get-PosturePowerPlatformFact {
         }
         # On for everyone: on, with no security group to hold it to. On for named groups is the restricted state.
         $open = { param($s) [bool]($s.on -and @($s.groups).Count -eq 0) }
-        $scope = { param($s) if (-not $s.on) { 'off' } elseif (@($s.groups).Count -gt 0) { "on for $(@($s.groups).Count) security group(s)" } else { 'on for the entire organisation' } }
+        $scope = { param($s) if (-not $s.on) { 'off' } elseif (@($s.groups).Count -gt 0) { "on for $(Format-PostureCount @($s.groups).Count 'security group' 'security groups')" } else { 'on for the entire organisation' } }
 
         $s = & $read 'BI-001' 'PublishToWeb'
         if ($s) { $facts.powerBiPublishToWeb = (& $scope $s); $facts.powerBiPublishToWebOn = [bool]$s.on }

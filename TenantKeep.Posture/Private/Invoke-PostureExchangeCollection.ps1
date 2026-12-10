@@ -4,7 +4,7 @@ function Invoke-PostureExchangeCollection {
     .SYNOPSIS
         The A.2 Exchange Online collector plus the spec 4.10 additions: org, ARC and transport config, authentication and
         audit settings, accepted domains, DKIM, connectors, transport rules, EOP and MDO policies, preset policy
-        rules and the built-in protection rule, the allow entries of the Tenant Allow/Block List, the IRM configuration, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, the roles assigned to applications, mailboxes and CAS
+        rules and the built-in protection rule, the allow entries of the Tenant Allow/Block List, the IRM configuration, quarantine, remote domains, sharing and OWA policies, mobile settings, role groups, the roles assigned to applications and the application access policies, mailboxes and CAS
         protocols, and the mail DNS records (MX, SPF, DMARC, MTA-STS, TLS-RPT).
     .DESCRIPTION
         Needs a connected Exchange Online session (Connect-ExchangeOnline, read-only roles such as View-Only
@@ -87,6 +87,28 @@ function Invoke-PostureExchangeCollection {
             if ($single) { & $saveOne $(if ($rows.Count -gt 0) { $rows[0] } else { [ordered]@{} }) $name } else { & $save $rows $name $false }
         } | Out-Null
     }
+
+    # Exchange's application access policies, for EM-050 and EM-051: each limits the permissions an app holds in Entra
+    # to the members of a mail-enabled security group (RestrictAccess) or keeps it from them (DenyAccess), the app named
+    # by its application id. RBAC for Applications replaces them, and Microsoft's page on it says they limit only the
+    # grants in Entra. A policy's description is free text the checks do not need, so it is not read. Global Reader and
+    # View-Only Organization Management are expected to read it, as for the other Get cmdlets here; not yet seen on a
+    # tenant (verify). Maester 3.0.0 reads an organisation with no policy from the error Get-ApplicationAccessPolicy
+    # then gives (verify on a tenant that has none): Exchange's ManagementObjectNotFoundException, by the type name the
+    # remote error carries, or, when it carries none, a message that an object couldn't be found. Only that error is no policy, written as
+    # an empty list; any other error fails the step and no file is written.
+    Invoke-PostureStep -Label 'Application access policies' -Folder $Folder -Script {
+        $noPolicy = {
+            param($ErrorRecord)
+            # A type name decides alone; only an error without one is read by its message, which must name an object.
+            $remote = $ErrorRecord.Exception.Data['RemoteException']
+            $type = $(if ($remote -and $remote.PSObject.Properties['TypeName']) { [string]$remote.TypeName })
+            if ($type) { $type -eq 'Microsoft.Exchange.Configuration.Tasks.ManagementObjectNotFoundException' }
+            else { [string]$ErrorRecord.Exception.Message -like "*object*couldn't be found*" }
+        }
+        $objects = @(try { & $exo 'Get-ApplicationAccessPolicy' } catch { if (-not (& $noPolicy $_)) { throw } })
+        & $save @(& $flat $objects @('AppId', 'AccessRight', 'ScopeName', 'ScopeIdentity')) 'exo-08-app-access-policies' $false
+    } | Out-Null
 
     Invoke-PostureStep -Label 'Tenant Allow/Block List' -Folder $Folder -Script {
         # The allow entries of the four lists (EM-046): what is allowed, until when, and whether a note says why, never

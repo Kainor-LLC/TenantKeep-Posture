@@ -113,7 +113,7 @@ function Get-PostureHybridFact {
         $affected.enabledSyncUsers = $on.ToArray()
         if ($on.Count -gt 0) { $facts.enabledSyncUsers = $on.Count }
         elseif ($assigned.Count -eq 0) { $notEvaluated['HY-035'] = "04-role-assignments-active.json is empty, and every tenant has a role assignment, so it was not read whole. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
-        elseif ($unclear -gt 0) { $notEvaluated['HY-035'] = "$unclear row(s) of the role assignments do not say which role they assign or what holds it, so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+        elseif ($unclear -gt 0) { $notEvaluated['HY-035'] = "$(Format-PostureCount $unclear 'row of the role assignments does not say which role it assigns' 'rows of the role assignments do not say which role they assign') or what holds it, so who holds the directory synchronization roles is not known. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         elseif ($unknown.Count -gt 0) { $notEvaluated['HY-035'] = "Whether $($unknown -join ', ') is turned on is not known: 06-users.json does not say. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
         else { $facts.enabledSyncUsers = 0 }
     }
@@ -146,7 +146,7 @@ function Get-PostureHybridFact {
         elseif ($source -eq 'EntraFromAD') { $gs.fromAd++ }
     }
     if (-not $haveGroups) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = '07-groups was not collected (the Entra collector).' } }
-    elseif ($gs.vague -gt 0) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = "$($gs.vague) row(s) of 07-groups do not say whether the group is synced from AD. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
+    elseif ($gs.vague -gt 0) { foreach ($id in 'HY-032', 'HY-033') { $notEvaluated[$id] = "$(Format-PostureCount $gs.vague 'row of 07-groups does' 'rows of 07-groups do') not say whether the group is synced from AD. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." } }
     else {
         if ($null -eq $pol) { $notEvaluated['HY-032'] = 'policies.json (the Conditional Access snapshot) is not in the folder, so the groups the policies use are unknown.' }
         else { $facts.syncedAccessGroups = $gs.access; $affected.syncedAccessGroups = @($accessGroups); $affectedCounts.syncedAccessGroups = $gs.access }
@@ -169,7 +169,7 @@ function Get-PostureHybridFact {
         $affected.mdiOpenHealthIssues = @($openIssues | ForEach-Object {
                 $since = ConvertTo-PostureUtcDateTime (& $v $_ 'CreatedDateTime')
                 $where = @(([string](& $v $_ 'Sensors')) -split ';' | Where-Object { $_ })
-                [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "$([string](& $v $_ 'Severity')) severity$(if ($since) { ", open since $($since.ToString('yyyy-MM-dd'))" })$(if ($where.Count -gt 0) { "; $(@($where | Select-Object -First 3) -join ', ')$(if ($where.Count -gt 3) { " and $($where.Count - 3) more" })" })" }
+                [ordered]@{ name = [string](& $v $_ 'DisplayName'); detail = "$([string](& $v $_ 'Severity')) severity$(if ($since) { ", open since $($since.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" })$(if ($where.Count -gt 0) { "; $(@($where | Select-Object -First 3) -join ', ')$(if ($where.Count -gt 3) { " and $($where.Count - 3) more" })" })" }
             })
     }
 
@@ -198,18 +198,18 @@ function Get-PostureHybridFact {
             $bad = @(if ($answers.deploymentState -eq $false) { "deployment $(& $says $s 'DeploymentStatus')" }
                 if ($answers.serviceState -eq $false) { "service $(& $says $s 'ServiceStatus')" }
                 if ($answers.healthState -eq $false) { "health $(& $says $s 'HealthStatus')" }
-                if ($answers.issuesClear -eq $false) { "$open open health issue(s)" })
+                if ($answers.issuesClear -eq $false) { Format-PostureCount $open 'open health issue' 'open health issues' })
             if ($bad.Count -gt 0) { $atFault.Add([ordered]@{ name = $name; detail = "$($kind): $($bad -join ', ')" }) }
             elseif (@($answers.get_Values() | Where-Object { $null -eq $_ }).Count -gt 0) { $unsettled++ }
         }
         $onDcKnown = $onDc -gt 0 -or $kindUnknown -eq 0
         $facts.mdiDomainControllerSensors = $(if ($sensors.Count -gt 0 -and $onDcKnown) { $onDc } else { $null })
         $facts.mdiSensorsAtFault = $(if ($atFault.Count -gt 0) { $atFault.Count } elseif ($sensors.Count -eq 0 -or $unsettled -gt 0) { $null } else { 0 })
-        $affected.mdiSensorsAtFault = @(@($atFault | Sort-Object { [string]$_.name }) + @(if ($facts.mdiDomainControllerSensors -eq 0) { [ordered]@{ name = 'Domain controllers'; detail = 'no sensor is registered on a domain controller' } }))
+        $affected.mdiSensorsAtFault = @(@($atFault | Sort-Object { [string]$_.name }) + @(if ($facts.mdiDomainControllerSensors -eq 0) { [ordered]@{ name = 'Domain controllers'; detail = 'no sensor is registered on a domain controller'; moduleLabel = $true } }))
         if ($sensors.Count -eq 0) { $notEvaluated['HY-036'] = 'Defender for Identity lists no sensor. Either it is not set up in this tenant, or the sensors were installed within the last day and are not listed yet.' }
         elseif ($atFault.Count -eq 0 -and $facts.mdiDomainControllerSensors -ne 0) {
-            if ($unsettled -gt 0) { $notEvaluated['HY-036'] = "$unsettled sensor(s) are updating, starting or do not say how they are. Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
-            elseif (-not $onDcKnown) { $notEvaluated['HY-036'] = "$kindUnknown sensor(s) do not say what kind of server they are on, so whether one is on a domain controller is not known." }
+            if ($unsettled -gt 0) { $notEvaluated['HY-036'] = "$(Format-PostureCount $unsettled 'sensor is updating, starting or does not say how it is' 'sensors are updating, starting or do not say how they are'). Collect Entra again ($(Get-PostureResumeCommand -Collector Entra))." }
+            elseif (-not $onDcKnown) { $notEvaluated['HY-036'] = "$(Format-PostureCount $kindUnknown 'sensor does not say what kind of server it is' 'sensors do not say what kind of server they are') on, so whether one is on a domain controller is not known." }
         }
     }
 
@@ -330,7 +330,7 @@ function Get-PostureHybridFact {
 
     $kerb = & $load 'ad-05-kerberoastable'; $asrep = & $load 'ad-05-asrep-roastable'
     if ($null -eq $kerb) { & $adMissing @('HY-018') 'ad-05-kerberoastable' }
-    else { $k = @(& $rows $kerb | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }); $facts.kerberoastableAccounts = $(if (Test-PostureRowValue @(& $rows $kerb) 'Enabled') { $k.Count } else { $null }); $affected.kerberoastableAccounts = @($k | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = "$((Get-PostureValue $_ 'Spns')) SPN(s), password $((Get-PostureValue $_ 'PasswordAgeDays')) days old$(if ((Get-PostureValue $_ 'AesOnly') -ne $true) { ', RC4 allowed' })$(if ((Get-PostureValue $_ 'Privileged')) { ', privileged' })" } }) }
+    else { $k = @(& $rows $kerb | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }); $facts.kerberoastableAccounts = $(if (Test-PostureRowValue @(& $rows $kerb) 'Enabled') { $k.Count } else { $null }); $affected.kerberoastableAccounts = @($k | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = "$(Format-PostureCount (Get-PostureValue $_ 'Spns') 'SPN' 'SPNs'), password $((Get-PostureValue $_ 'PasswordAgeDays')) days old$(if ((Get-PostureValue $_ 'AesOnly') -ne $true) { ', RC4 allowed' })$(if ((Get-PostureValue $_ 'Privileged')) { ', privileged' })" } }) }
     if ($null -eq $asrep) { & $adMissing @('HY-019') 'ad-05-asrep-roastable' }
     else { $r = @(& $rows $asrep | Where-Object { (Get-PostureValue $_ 'Enabled') -ne $false }); $facts.asrepRoastableAccounts = $(if (Test-PostureRowValue @(& $rows $asrep) 'Enabled') { $r.Count } else { $null }); $affected.asrepRoastableAccounts = @($r | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = 'Kerberos pre-authentication not required' } }) }
 
@@ -371,7 +371,7 @@ function Get-PostureHybridFact {
         if ($said -and -not $last) { $inactive.vague++; return }
         if ($last -and ($null -eq $inactiveBefore -or $last -ge $inactiveBefore)) { return }
         $inactive.count++
-        if ($inactiveList.Count -lt 500) { $inactiveList.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = $(if ($last) { "last sign-in $($last.ToString('yyyy-MM-dd'))" } else { 'never signed in' }) }) }
+        if ($inactiveList.Count -lt 500) { $inactiveList.Add([ordered]@{ name = [string](& $v $_row 'Name'); detail = $(if ($last) { "last sign-in $($last.ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture))" } else { 'never signed in' }) }) }
     }
     if (-not $haveComputers) { & $adMissing @('HY-042') 'ad-06-computers' }
     else {
@@ -380,7 +380,7 @@ function Get-PostureHybridFact {
         if ($null -eq $facts.inactiveComputers) {
             $notEvaluated['HY-042'] = $(if ($null -eq $inactiveBefore) { 'ad-01-forest-domain.json does not say when the domain was read (CollectedUtc), so how long ago a computer signed in is not known.' }
                 elseif ($inactive.seen -eq 0) { 'ad-06-computers lists no computer, and every domain has one.' }
-                else { "$($inactive.vague) row(s) of ad-06-computers do not say when the computer last signed in. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." })
+                else { "$(Format-PostureCount $inactive.vague 'row of ad-06-computers does' 'rows of ad-06-computers do') not say when the computer last signed in. Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence." })
         }
     }
 
@@ -389,8 +389,8 @@ function Get-PostureHybridFact {
     else {
         $facts.staleEnabledUsers = & $num $users 'StaleEnabled'; $facts.passwordNeverExpiresHumans = & $num $users 'PasswordNeverExpiresEnabledHumans'; $facts.enabledUsers = & $num $users 'Enabled'; $facts.staleUserPct = & $pct $facts.staleEnabledUsers $facts.enabledUsers
         $staleList = & $load 'ad-07-stale-users'; $neverList = & $load 'ad-07-password-never-expires'
-        $affected.staleEnabledUsers = @(& $rows $staleList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ((Get-PostureValue $_ 'LastLogon')) { "last logon $([string](Get-PostureValue $_ 'LastLogon'))" } else { 'never signed in' }) } })
-        $affected.passwordNeverExpiresHumans = @(& $rows $neverList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = "password set $([string](Get-PostureValue $_ 'PasswordLastSet'))" } })
+        $affected.staleEnabledUsers = @(& $rows $staleList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ((Get-PostureValue $_ 'LastLogon')) { "last logon $(Format-PostureUtcTime (Get-PostureValue $_ 'LastLogon'))" } else { 'never signed in' }) } })
+        $affected.passwordNeverExpiresHumans = @(& $rows $neverList | ForEach-Object { [ordered]@{ name = [string](Get-PostureValue $_ 'SamAccountName'); detail = $(if ($setUtc = Format-PostureUtcTime (Get-PostureValue $_ 'PasswordLastSet')) { "password set $setUtc" } else { 'the evidence does not say when the password was set' }) } })
     }
 
     $trusts = & $load 'ad-01-trusts'
@@ -418,7 +418,7 @@ function Get-PostureHybridFact {
         $trustsSaid = $trustsSaid -and $strange.Count -eq 0
         $facts.trustsWithoutSidFiltering = $(if ($weak.Count -gt 0 -or $trustsSaid) { $weak.Count } else { $null })
         $affected.trustsWithoutSidFiltering = $weak
-        if ($null -eq $facts.trustsWithoutSidFiltering) { $notEvaluated['HY-027'] = $(if ((Test-PostureRowValue $allTrusts 'TrustAttributes') -and $strange.Count -gt 0) { "$($strange.Count) trust(s) are of a kind this version does not know ($(@($strange | ForEach-Object { [string](Get-PostureValue $_ 'TrustType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')), so whether SID filtering applies to them is not known." } else { 'ad-01-trusts.json does not say what each trust is set to (TrustAttributes, read since 0.4.1). Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence.' }) }
+        if ($null -eq $facts.trustsWithoutSidFiltering) { $notEvaluated['HY-027'] = $(if ((Test-PostureRowValue $allTrusts 'TrustAttributes') -and $strange.Count -gt 0) { "$(Format-PostureCount $strange.Count 'trust is' 'trusts are') of a kind this version does not know ($(@($strange | ForEach-Object { [string](Get-PostureValue $_ 'TrustType') } | Where-Object { $_ } | Sort-Object -Unique) -join ', ')), so whether SID filtering applies to $(if ($strange.Count -eq 1) { 'it' } else { 'them' }) is not known." } else { 'ad-01-trusts.json does not say what each trust is set to (TrustAttributes, read since 0.4.1). Run Get-ADBaseline.ps1 again (Export-PostureCollector -Kind ActiveDirectory writes it with its instructions) and bring the result in with Import-PostureEvidence.' }) }
     }
 
     $entra = & $load 'ad-10-entra-accounts'

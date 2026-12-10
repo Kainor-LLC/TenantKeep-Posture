@@ -68,7 +68,7 @@ Describe 'Kinds Microsoft lists on Graph beta only' {
     It 'passes EP-034 on an assigned declarative software update policy for macOS alone' {
         $files = & $script:Good
         $files['09-intune-config-profiles-templates'][3].Assignments = 0
-        $files['09-intune-config-profiles-settings-catalog'] = @([ordered]@{ Id = 'sc-ddm'; Name = 'macOS updates'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 2; Assignments = 1 })
+        $files['09-intune-config-profiles-settings-catalog'] = @([ordered]@{ Id = 'sc-ddm'; Name = 'macOS updates'; Platforms = 'macOS'; Technologies = 'mdm,appleRemoteManagement'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 2; Assignments = 1; Targets = @('group') })
         $files['09-intune-policy-settings'] = @([ordered]@{ PolicyId = 'sc-ddm'; PolicyName = 'macOS updates'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'macOS'; SettingDefinitionId = 'enforcement_targetosversion'; Value = '15.2' })
         (& $script:Judge $files)['EP-034'].status | Should -Be 'pass'
     }
@@ -102,7 +102,7 @@ Describe 'Kinds Microsoft lists on Graph beta only' {
     It 'has no answer for EP-034 when no update profile is assigned and the declarative route cannot tell' {
         $files = & $script:Good
         $files['09-intune-config-profiles-templates'][3].Assignments = 0
-        $files['09-intune-config-profiles-settings-catalog'] = @([ordered]@{ Id = 'sc-mac'; Name = 'macOS restrictions'; Platforms = 'macOS'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 1; Assignments = 1 })
+        $files['09-intune-config-profiles-settings-catalog'] = @([ordered]@{ Id = 'sc-mac'; Name = 'macOS restrictions'; Platforms = 'macOS'; TemplateFamily = 'none'; TemplateDisplayName = $null; SettingCount = 1; Assignments = 1; Targets = @('group') })
         $files['09-intune-policy-settings'] = @([ordered]@{ PolicyId = 'sc-mac'; PolicyName = 'macOS restrictions'; TemplateFamily = 'none'; TemplateDisplayName = $null; Platforms = 'macOS'; SettingDefinitionId = 'com.apple.applicationaccess_allowairdrop'; Value = 'com.apple.applicationaccess_allowairdrop_false' })
         $r = (& $script:Judge $files)['EP-034']
         $r.status | Should -Be 'notEvaluated' -Because 'a policy that does not say its technologies could deliver the update settings'

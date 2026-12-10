@@ -37,7 +37,7 @@ function Assert-PostureGraphScope {
     }
     $missing = @($RequiredScope | Where-Object { $_ -notin $granted })
     if ($missing.Count -gt 0) {
-        throw "Graph session is missing scope(s): $($missing -join ', '). Reconnect with: Connect-MgGraph -Scopes $($RequiredScope -join ', ') -NoWelcome"
+        throw "Graph session is missing $(if (@($missing).Count -eq 1) { 'scope' } else { 'scopes' }): $($missing -join ', '). Reconnect with: Connect-MgGraph -Scopes $($RequiredScope -join ', ') -NoWelcome"
     }
     if ($AnyOfScope.Count -gt 0 -and @($AnyOfScope | Where-Object { $_ -in $granted }).Count -eq 0) {
         throw "Graph session needs one of: $($AnyOfScope -join ', '). Reconnect with: Connect-MgGraph -Scopes $($AnyOfScope[0]) -NoWelcome"

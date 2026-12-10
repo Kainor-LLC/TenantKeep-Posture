@@ -100,6 +100,17 @@ BeforeAll {
         # The providers, each answering as itself, every time it is asked. The last answer of each is kept, as
         # canonical text, for the test that the shortcut below misses nothing.
         $state = @{ domain = ''; answers = @{} }
+        # A provider's answer as plain data. alternatives.describe is a script block (Get-PostureEndpointFact gives one
+        # when a settings catalog policy does not say whom it reaches, as one in the demo does since 2026-12-09), and
+        # ConvertTo-Json walks a script block's syntax tree and module to the depth given: gigabytes, and the process
+        # killed. Its text says the same about the answer.
+        $plainData = {
+            param($Node)
+            if ($Node -is [scriptblock]) { return "{$($Node.ToString())}" }
+            if ($Node -is [System.Collections.IDictionary]) { $o = [ordered]@{}; foreach ($k in @($Node.get_Keys())) { $o[$k] = & $plainData $Node[$k] }; return $o }
+            if ($Node -is [System.Collections.IList]) { $l = [System.Collections.Generic.List[object]]::new(); foreach ($i in $Node) { $l.Add((& $plainData $i)) }; return , $l.ToArray() }
+            $Node
+        }
         $providers = @{}
         # The file each provider was loaded from, as the module listed it: the source the journal test below reads. The
         # command is found by name as the engine finds it, which ignores letter case; the file name does not on Linux,
@@ -115,7 +126,7 @@ BeforeAll {
                     param($Evidence, $OrgProfile, $Thresholds)
                     $state.domain = $d
                     $r = & $cmd -Evidence $Evidence -OrgProfile $OrgProfile -Thresholds $Thresholds
-                    $state.answers[$d] = ConvertTo-Json -InputObject $r -Depth 30 -Compress
+                    $state.answers[$d] = ConvertTo-Json -InputObject (& $plainData $r) -Depth 30 -Compress
                     $r
                 }.GetNewClosure()
             }
@@ -466,7 +477,7 @@ Describe 'One evidence file read in part, each in turn' {
 # With a profile that names none, it does, and taking 01-subscribed-skus away leaves the licences not known. Until
 # 2026-12-04 that lifted the licence gate, and a check that was not applicable for the licence came back with a
 # verdict (CA-026 and CA-027 failed, GV-005 and ID-087 passed, on this tenant): a feature the tenant may not hold read
-# as a finding or a pass. Connor's decision that day: "Missing licence data gives notEvaluated for licence-gated
+# as a finding or a pass. The decision that day: "Missing licence data gives notEvaluated for licence-gated
 # checks." So no check that names a licence keeps or gains a verdict, each such check that was judged or not
 # applicable for the licence says the licences are not known, and the checks that name none keep their answer.
 Describe 'The subscription list taken away, with a profile that names no licences' {

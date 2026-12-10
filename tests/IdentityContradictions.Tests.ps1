@@ -154,7 +154,7 @@ Describe 'Role holders the checks did not see' {
         $files['04-role-assignments-active'][0].Role = 'Reports Reader'
         (& $script:Judge 'identity' $files)['ID-051'].status | Should -Be 'pass'
         $files['04-role-assignments-active'][0].Role = 'Custom Approver'
-        (& $script:Judge 'identity' $files)['ID-051'].reason | Should -Match 'does not say whether 1 role\(s\) agents hold are privileged \(Custom Approver\)'
+        (& $script:Judge 'identity' $files)['ID-051'].reason | Should -Match 'does not say whether 1 role agents hold is privileged \(Custom Approver\)'
         $files.Remove('04-role-privilege')
         (& $script:Judge 'identity' $files)['ID-051'].status | Should -Be 'notEvaluated'
     }
@@ -165,7 +165,7 @@ Describe 'Role holders the checks did not see' {
         $files['05-auth-registration-admins'] = @([ordered]@{ UserPrincipalName = 'a@contoso.example'; IsAdmin = $true; MethodsRegistered = 'fido2' })
         $r = (& $script:Judge 'auth' $files)['AU-008']
         $r.status | Should -Be 'notEvaluated'
-        $r.reason | Should -Match '1 administrator\(s\) have no row in the registration report \(new@contoso\.example\)'
+        $r.reason | Should -Match '1 administrator has no row in the registration report \(new@contoso\.example\)'
         $files['06-users-admins'] = @([ordered]@{ UserPrincipalName = 'new@contoso.example'; AccountEnabled = $false })
         $r = (& $script:Judge 'auth' $files)['AU-008']
         $r.status | Should -Be 'pass' -Because $r.reason

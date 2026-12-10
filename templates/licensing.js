@@ -100,7 +100,8 @@ var tkLicenseAdvice = (function () {
     var heldBundles = data.bundles.filter(function (b) { return heldSkus.indexOf(b.sku) >= 0; });
     var heldSuites = heldBundles.filter(function (b) { return b.kind === 'suite' && !b.companion; });
     var heldCompanions = heldBundles.filter(function (b) { return b.kind === 'suite' && b.companion; });
-    var heldAddons = heldBundles.filter(function (b) { return b.kind === 'addon'; });
+    // An add-on that brings no feature compared here is neither kept nor replaced by a move, as in Get-PostureLicenseAdvice.
+    var heldAddons = heldBundles.filter(function (b) { return b.kind === 'addon' && b.features.length > 0; });
     var mainSuite = null; heldSuites.forEach(function (b) { if (mainSuite === null || b.features.length > mainSuite.features.length) { mainSuite = b; } });
     // A suite with requiresBase (the suites without Teams) is a move only for a tenant on one of its bases.
     var candidateSuites = data.bundles.filter(function (s) { return s.kind === 'suite' && !s.companion && fits(s) && onBase(s, heldSkus) && heldSkus.indexOf(s.sku) < 0 && s.features.some(function (x) { return !owned[x] && isSecurity(x); }); });

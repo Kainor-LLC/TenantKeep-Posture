@@ -520,7 +520,7 @@
       },
       "learn": "https://learn.microsoft.com/mem/intune/protect/advanced-threat-protection-configure",
       "deepLink": "https://intune.microsoft.com/#view/Microsoft_Intune_Workflows/SecurityManagementMenu/~/mdeConnector",
-      "narrative": "The connector is what lets Intune onboard devices to Defender for Endpoint automatically and use device risk in compliance. Without it, onboarding is manual and a device under attack still reports compliant. Only Defender's own connector counts, in the state enabled, with a platform turned on and heard from in the last week: another threat defence partner's connector carries nothing from Defender.",
+      "narrative": "The connector is what lets Intune onboard devices to Defender for Endpoint automatically and use device risk in compliance. Without it, onboarding is manual and a device under attack still reports compliant. Only Defender's own connector counts, in the state enabled, with a platform turned on and heard from in the last week, or within the tenant's own limit for an unresponsive partner where that is shorter: another threat defence partner's connector carries nothing from Defender.",
       "frameworks": {
         "nist-csf-2": "DE.CM-01",
         "iso27001": "A.8.16",

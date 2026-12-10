@@ -446,3 +446,17 @@ Describe 'New-PostureCaDocument HTML and PDF' {
         }
     }
 }
+
+Describe 'New-PostureCaDocument on a snapshot with errors' {
+    It 'says the sections that depend on one failed step depend on it, and on two on them' {
+        # Before 2026-12-09 one failed step read "Sections that depend on them may be incomplete."
+        foreach ($case in @(@{ Lines = @('Named locations :: Forbidden'); Says = '1 collection step failed; see errors\.txt in the snapshot folder\. Sections that depend on it may be incomplete\.' }, @{ Lines = @('Named locations :: Forbidden', 'Authentication strengths :: Forbidden'); Says = '2 collection steps failed; see errors\.txt in the snapshot folder\. Sections that depend on them may be incomplete\.' })) {
+            $snap = Join-Path $script:Out "errors-$($case.Lines.Count)"
+            Copy-Item -LiteralPath $script:Sample -Destination $snap -Recurse
+            Set-Content -LiteralPath (Join-Path $snap 'errors.txt') -Value $case.Lines
+            $r = New-PostureCaDocument -Snapshot $snap -OutputPath (Join-Path $snap 'doc') -PassThru
+            Get-Content -Raw -LiteralPath $r.Files[0] | Should -Match $case.Says
+            Get-Content -Raw -LiteralPath $r.Files[1] | Should -Match $case.Says
+        }
+    }
+}

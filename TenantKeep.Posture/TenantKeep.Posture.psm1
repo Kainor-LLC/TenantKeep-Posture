@@ -242,7 +242,7 @@ function Test-PostureIntegrity {
     $changed = [System.Collections.Generic.List[string]]::new()
     foreach ($k in $expected.get_Keys()) { if (-not $actual.ContainsKey($k)) { $changed.Add("$k (removed)") } elseif ($actual[$k] -cne $expected[$k]) { $changed.Add("$k (changed)") } }
     foreach ($k in $actual.get_Keys()) { if (-not $expected.ContainsKey($k)) { $changed.Add("$k (added)") } }
-    if ($changed.Count -gt 0) { return & $modified "$($changed.Count) file(s) differ from the signed release $([string]$m['version']): $(@($changed | Sort-Object | Select-Object -First 5) -join ', ')$(if ($changed.Count -gt 5) { ', ...' })." @($changed) }
+    if ($changed.Count -gt 0) { return & $modified "$($changed.Count) $(if ($changed.Count -eq 1) { 'file differs' } else { 'files differ' }) from the signed release $([string]$m['version']): $(@($changed | Sort-Object | Select-Object -First 5) -join ', ')$(if ($changed.Count -gt 5) { ', ...' })." @($changed) }
     return @{ state = 'release'; detail = "Signed release $([string]$m['version'])."; reason = ''; version = [string]$m['version']; changed = @() }
 }
 

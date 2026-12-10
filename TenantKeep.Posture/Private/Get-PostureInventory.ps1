@@ -23,7 +23,7 @@ function Get-PostureInventory {
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $yesNo = { param($b) if ($b -eq $true) { 'yes' } elseif ($b -eq $false) { 'no' } else { '' } }
     # The JSON reader turns ISO dates into DateTime values; a date is shown as yyyy-MM-dd either way.
-    $day = { param($d) if ($null -eq $d -or "$d" -eq '') { '' } elseif ($d -is [datetime]) { $d.ToUniversalTime().ToString('yyyy-MM-dd') } else { ([string]$d).Substring(0, [Math]::Min(10, ([string]$d).Length)) } }
+    $day = { param($d) if ($null -eq $d -or "$d" -eq '') { '' } elseif ($d -is [datetime]) { $d.ToUniversalTime().ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { ([string]$d).Substring(0, [Math]::Min(10, ([string]$d).Length)) } }
     # A Graph type or family name as words (windowsUpdateForBusinessConfiguration: Windows update for business configuration).
     $words = { param([string] $t) if (-not $t) { return '' }; $x = ($t -creplace '([a-z0-9])([A-Z])', '$1 $2').ToLowerInvariant(); $x.Substring(0, 1).ToUpperInvariant() + $x.Substring(1) }
     $platformName = { param([string] $t) switch -Regex ($t) { '^windows' { 'Windows' } '^macOS' { 'macOS' } '^ios' { 'iOS' } '^(android|aosp)' { 'Android' } default { $t } } }

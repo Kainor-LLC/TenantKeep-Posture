@@ -246,7 +246,7 @@ function Get-PostureScoreHistory {
         # The results ride along (id, status, severity, domain) so outcome scores can be worked out per run too, and
         # the coverage below the full tier can count the licensed domains only.
         $slim = @{}; foreach ($x in @($doc['results'] | Where-Object { $_ })) { $slim[[string]$x['id']] = @{ status = [string]$x['status']; severity = [string]$x['severity']; domain = [string]$x['domain'] } }
-        if ($p -gt 0) { [ordered]@{ label = $(if ($r.started) { ([datetime]$r.started).ToString('yyyy-MM-dd') } else { Split-Path $r.path -Leaf }); value = [Math]::Round(100.0 * $e / $p); catalog = $(if ($doc.Contains('catalogVersion') -and $doc['catalogVersion']) { [string]$doc['catalogVersion'] } else { $null }); tier = $(if ($doc.Contains('entitlement') -and $doc['entitlement'] -is [System.Collections.IDictionary] -and $doc['entitlement'].Contains('tier') -and $doc['entitlement']['tier']) { [string]$doc['entitlement']['tier'] } else { $null }); results = $slim } }
+        if ($p -gt 0) { [ordered]@{ label = $(if ($r.started) { ([datetime]$r.started).ToString('yyyy-MM-dd', [cultureinfo]::InvariantCulture) } else { Split-Path $r.path -Leaf }); value = [Math]::Round(100.0 * $e / $p); catalog = $(if ($doc.Contains('catalogVersion') -and $doc['catalogVersion']) { [string]$doc['catalogVersion'] } else { $null }); tier = $(if ($doc.Contains('entitlement') -and $doc['entitlement'] -is [System.Collections.IDictionary] -and $doc['entitlement'].Contains('tier') -and $doc['entitlement']['tier']) { [string]$doc['entitlement']['tier'] } else { $null }); results = $slim } }
     }
     return @(@($points) | Sort-Object { $_.label })
 }

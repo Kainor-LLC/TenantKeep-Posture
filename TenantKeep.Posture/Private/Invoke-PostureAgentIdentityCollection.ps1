@@ -46,7 +46,7 @@ function Invoke-PostureAgentIdentityCollection {
     $get = { param([string] $Uri, [string] $Api = 'v1.0') @(Invoke-PostureGraphRequest -Uri $Uri -ApiVersion $Api) }
     $v = { param($o, [string] $p) Get-PostureValue $o $p }
     $date = { param($s) ConvertTo-PostureUtcDateTime $s }
-    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { $null }) }
+    $utc = { param($x) $(if ($x) { (ConvertTo-PostureUtcDateTime $x).ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture) } else { $null }) }
     # A row property from what Graph sent: left out of the JSON row when the object does not have it, null when it
     # has it with no value (Get-PostureReturnedValue); -Then turns a returned value into what the row holds. In a CSV
     # the column stays and the cell is empty, which the readers take for no value.

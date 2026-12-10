@@ -15,6 +15,20 @@ function ConvertTo-PostureIntuneCoverageCard {
     return ConvertTo-PostureChartCard -Class 'wide' -Title 'Intune Coverage by Platform' -Takeaway $Chart.takeaway -ViewAllDomain 'devices' -Body $grid
 }
 
+function ConvertTo-PostureAppProtectionCard {
+    <#
+    .SYNOPSIS
+        App protection as a grid: iOS against Android, a column for each part the checks judge.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)] [System.Collections.IDictionary] $Chart)
+    $grid = ConvertTo-PostureStateGrid -Name 'App protection by platform' -RowHeader 'Platform' -Column 'PIN', 'Data', 'Launch', 'Threat Level', 'MTD Connector', 'Play Integrity' -Row @($Chart.rows | ForEach-Object {
+            @{ label = $_.label; cells = @{ PIN = $_.cells.Pin; Data = $_.cells.Data; Launch = $_.cells.Launch; 'Threat Level' = $_.cells.Threat; 'MTD Connector' = $_.cells.Mtd; 'Play Integrity' = $_.cells.PlayIntegrity } }
+        })
+    return ConvertTo-PostureChartCard -Class 'wide' -Title 'App Protection by Platform' -Takeaway $Chart.takeaway -ViewAllDomain 'endpoint' -Body $grid
+}
+
 function ConvertTo-PostureDefenderPlanCard {
     <#
     .SYNOPSIS
@@ -155,7 +169,7 @@ function Get-PostureLapseNote {
     param([Parameter(Mandatory)] [System.Collections.IDictionary] $Chart)
     $said = @(
         $(if (@($Chart.undated).Count) { "Date not known: $(@($Chart.undated | ForEach-Object { "$($_.kind) $($_.label)" }) -join '; ')." })
-        $(if ($null -eq $Chart.undatedCredentials) { 'How many application credentials have no date was not read.' } elseif ($Chart.undatedCredentials) { "$(if ($Chart.undatedAtLeast) { 'At least ' })$($Chart.undatedCredentials) application credential(s) have no date." } elseif ($Chart.undatedAtLeast) { 'Whether other application credentials have no date was not read.' })
+        $(if ($null -eq $Chart.undatedCredentials) { 'How many application credentials have no date was not read.' } elseif ($Chart.undatedCredentials) { "$(if ($Chart.undatedAtLeast) { 'At least ' })$(Format-PostureCount $Chart.undatedCredentials 'application credential has' 'application credentials have') no date." } elseif ($Chart.undatedAtLeast) { 'Whether other application credentials have no date was not read.' })
         $(if (@($Chart.items).Count -gt 40) { 'The table shows the first forty.' })
         'A shape stands for a kind; the colour says how soon, and grey is a date that is not a lapse.'
     ) | Where-Object { $_ }

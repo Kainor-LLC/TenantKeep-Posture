@@ -25,7 +25,7 @@ Describe 'Get-PostureExperienceFact' {
 
     It 'reads OneDrive, Edge, the Enrollment Status Page, restore, Autopilot naming and branding' {
         $d = Join-Path $script:Root 'devices'
-        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'od'; Assignments = 1 }, @{ Id = 'edge'; Assignments = 1 }, @{ Id = 'draft'; Assignments = 0 })
+        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'od'; Assignments = 1; Targets = @('group') }, @{ Id = 'edge'; Assignments = 1; Targets = @('group') }, @{ Id = 'draft'; Assignments = 0; Targets = @() })
         & $script:Write $d '09-intune-policy-settings' @(
             @{ PolicyId = 'od'; PolicyName = 'OneDrive'; SettingDefinitionId = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_silentaccountconfig'; Value = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_silentaccountconfig_1' }
             @{ PolicyId = 'draft'; PolicyName = 'Draft'; SettingDefinitionId = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_kfmsilentoptin'; Value = 'device_vendor_msft_policy_config_onedrivengscv2~policy~onedrivengsc_kfmsilentoptin_1' }
@@ -113,7 +113,8 @@ Describe 'More user experience checks' {
             authenticationMethodConfigurations = @(@{ id = 'MicrosoftAuthenticator'; state = 'enabled'; includeTargets = @(@{ id = 'all_users'; authenticationMode = 'push' }) })
         }
         & $script:Write $d '02-auth-system-preferred' @{ State = 'disabled' }
-        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'win'; Assignments = 1 }, @{ Id = 'ios'; Assignments = 1 })
+        # Whom each policy reaches, from its count and the kinds of its targets (IntuneReachRollout.Tests.ps1).
+        & $script:Write $d '09-intune-config-profiles-settings-catalog' @(@{ Id = 'win'; Assignments = 1; Targets = @('group') }, @{ Id = 'ios'; Assignments = 1; Targets = @('group') })
         & $script:Write $d '09-intune-policy-settings' @(
             @{ PolicyId = 'win'; PolicyName = 'Windows sign-in'; SettingDefinitionId = 'device_vendor_msft_policy_config_authentication_allowaadpasswordreset'; Value = 'device_vendor_msft_policy_config_authentication_allowaadpasswordreset_1' }
             @{ PolicyId = 'ios'; PolicyName = 'iOS SSO'; SettingDefinitionId = 'com.apple.extensiblesso_com.apple.extensiblesso_extensionidentifier'; Value = 'com.microsoft.azureauthenticator.ssoextension' }
@@ -123,6 +124,8 @@ Describe 'More user experience checks' {
             @{ PolicyId = 'ring1'; PolicyName = 'Broad ring'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = 0 }
             @{ PolicyId = 'ring2'; PolicyName = 'Pilot ring'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = 2 }
         )
+        # UX-017 judges a ring the template list says is assigned (IntuneAssignmentReach.Tests.ps1).
+        & $script:Write $d '09-intune-config-profiles-templates' @(@{ Id = 'ring1'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 }, @{ Id = 'ring2'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 })
         & $script:Write $d '09-intune-app-protection-policies' @(
             @{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $true }
             @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $null }
@@ -228,6 +231,18 @@ Describe 'Nothing to judge is not a pass (UX-017, UX-018)' {
         $kindless.status | Should -Be 'notEvaluated' -Because 'a policy that does not say its kind could be for phones'
         $mixed = (& $script:Nothing @{ '09-intune-app-protection-policies' = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $false }, @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true }) })['UX-018']
         $mixed.status | Should -Be 'notEvaluated' -Because 'the policy that does not say whether it is assigned could block biometrics'
+    }
+
+    It 'UX-018 sends the person to the policy in Intune when a new collection reads it the same way (<What>)' -ForEach @(
+        @{ What = 'no policy known to be assigned, one policy unsure'; Unsure = 1; Policies = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true; FaceIdBlocked = $true }); Look = 'the policy' }
+        @{ What = 'none assigned blocks biometrics, two policies unsure'; Unsure = 2; Policies = @(@{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $false }, @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; PinRequired = $true; FingerprintBlocked = $true }, @{ DisplayName = 'Phones'; PinRequired = $true }); Look = 'each policy' }
+    ) {
+        # The collector writes Type and IsAssigned from what Graph returned, so a row Graph left them out of reads the
+        # same on a new collection.
+        $r = (& $script:Nothing @{ '09-intune-app-protection-policies' = $Policies })['UX-018']
+        $r.status | Should -Be 'notEvaluated' -Because $What
+        $r.reason | Should -Match "Collect Intune again \([^)]*\); if the answer stays, check $Look in the Intune admin center\."
+        $r.reason | Should -Match "\b$Unsure app protection $(if ($Unsure -eq 1) { 'policy in 09-intune-app-protection-policies\.json does' } else { 'policies in 09-intune-app-protection-policies\.json do' }) not say"
     }
 }
 

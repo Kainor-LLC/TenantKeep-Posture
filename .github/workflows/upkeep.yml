@@ -56,4 +56,4 @@ jobs:
         run: |
           $status = Get-Content -Raw out/upkeep.json | ConvertFrom-Json
           $failed = @($status.sources | Where-Object { $_.state -eq 'failed' })
-          if ($failed.Count) { throw "Upkeep could not check $($failed.Count) source(s): $(@($failed | ForEach-Object { "$($_.name) ($($_.detail))" }) -join '; ')" }
+          if ($failed.Count) { throw "Upkeep could not check $($failed.Count) $(if ($failed.Count -eq 1) { 'source' } else { 'sources' }): $(@($failed | ForEach-Object { "$($_.name) ($($_.detail))" }) -join '; ')" }

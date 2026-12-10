@@ -9,7 +9,8 @@
 #     GitHub repository it came from.
 #   - Test-GraphAuthType: the AuthType values the module reads (Get-PostureGraphAuthType, in
 #     TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1), against the AuthenticationType enum of the newest
-#     Microsoft.Graph.Authentication, read from its assembly's metadata without loading it.
+#     Microsoft.Graph.Authentication and of the version the module is tested with, read from its assembly's metadata
+#     without loading it.
 #
 # build.ps1 -Task Upkeep downloads the inputs on GitHub each week; the module itself never calls out.
 
@@ -42,7 +43,7 @@ function Read-GraphPermissionReference {
             $out[$current].Delegated = ($Matches[2] -and $Matches[2] -ne '-')
         }
     }
-    if ($out.Count -lt 50) { throw "the permissions reference lists $($out.Count) permission(s) under All permissions; it is not the page it was" }
+    if ($out.Count -lt 50) { throw "the permissions reference lists $($out.Count) $(if ($out.Count -eq 1) { 'permission' } else { 'permissions' }) under All permissions; it is not the page it was" }
     , $out
 }
 
@@ -271,21 +272,32 @@ function Read-GraphAuthTypeEnum {
 function Test-GraphAuthType {
     <#
     .SYNOPSIS
-        The AuthType values the module reads against those of the newest Graph SDK. A value the SDK added, or one it
-        no longer has, is a finding. Returns @{ Findings; Notes }.
+        The AuthType values the module reads against those of a Graph SDK version: the newest, or with -Tested the
+        version the module is tested with (Get-PostureModuleRequirement). A value the SDK has that the module does not
+        list, or one the module lists that the SDK does not have, is a finding naming the version. Returns
+        @{ Findings; Notes }.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)] [hashtable] $Expected,
         [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $Found,
-        [Parameter(Mandatory)] [string] $Version
+        [Parameter(Mandatory)] [string] $Version,
+        # The version is the one the module is tested with, not the newest: the list should hold exactly its values.
+        [switch] $Tested
     )
 
     $findings = [System.Collections.Generic.List[string]]::new()
     $added = @($Found | Where-Object { $_ -cnotin $Expected.Values })
     $gone = @($Expected.Values | Where-Object { $_ -cnotin $Found })
     $where = 'Get-PostureGraphAuthType (TenantKeep.Posture/Private/Test-PostureAppOnlySignIn.ps1)'
+    $values = { param([string[]] $Names) "value$(if ($Names.Count -gt 1) { 's' }) $($Names -join ', ')" }
+    if ($Tested) {
+        $which = "$($Expected.Module) $Version, the version the module is tested with (Get-PostureModuleRequirement),"
+        if ($added.Count) { $findings.Add("$which has the AuthType $(& $values $added), which the module does not know. Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission.") }
+        if ($gone.Count) { $findings.Add("$which does not have the AuthType $(& $values $gone), which the module reads. Remove it from $where, or move the tested version to one that has it.") }
+        return @{ Findings = @($findings); Notes = @() }
+    }
     if ($added.Count) { $findings.Add("$($Expected.Module) $Version has the AuthType value$(if ($added.Count -gt 1) { 's' }) $($added -join ', '), which the module does not know; it lists those of $($Expected.Version). Decide whether each is a person's sign-in or an application's own, add it to $where, and check Test-PostureAppOnlySignIn and Assert-PostureGraphSessionPermission.") }
     if ($gone.Count) { $findings.Add("$($Expected.Module) $Version no longer has the AuthType value$(if ($gone.Count -gt 1) { 's' }) $($gone -join ', '), which the module reads; it lists those of $($Expected.Version). Find what the SDK reports instead before moving to that version, and update $where.") }
     @{ Findings = @($findings); Notes = @() }
