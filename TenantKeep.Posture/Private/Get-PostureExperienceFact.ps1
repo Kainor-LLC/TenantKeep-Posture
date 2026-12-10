@@ -205,12 +205,27 @@ function Get-PostureExperienceFact {
     elseif (-not (Test-PostureRowValue @(& $rows $cfgRows) 'Type', 'PolicyId', 'Setting')) { $notEvaluated['UX-017'] = 'A row of 09-intune-config-profile-settings.json does not say its profile, its kind or its setting.' }
     else {
         $rings = @(& $rows $cfgRows | Where-Object { [string](& $v $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
-        $ringIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
-        if ($ringIds.Count -eq 0) { $notApplicable['UX-017'] = 'Intune has no Windows update ring, so there is no grace period to judge. Updates set up some other way (Windows Autopatch, a feature or quality update policy) are not read here.' }
-        $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' })
+        # Whether each ring is assigned, from 09-intune-config-profiles-templates: the collector saves the settings of a
+        # profile whose count of assignments it does not know with those of the assigned ones and leaves Assignments out
+        # of its row. Only a ring listed with Assignments above 0 is judged; one listed with 0 reaches nobody. A ring the
+        # list leaves without a count, or does not have, could be either: it can leave the check with no answer, never
+        # fail it. Without the list, every ring is such a one.
+        $templateRows = & $load '09-intune-config-profiles-templates'
+        $ringAssigned = Get-PostureAssignedPolicy -Policies @(& $rows $templateRows)
+        $ringIs = { param([string] $RingId) if ($null -ne $templateRows -and $ringAssigned.ContainsKey($RingId)) { $ringAssigned[$RingId] } else { $null } }
+        $allRingIds = @($rings | ForEach-Object { [string](& $v $_ 'PolicyId') } | Sort-Object -Unique)
+        $ringIds = @($allRingIds | Where-Object { (& $ringIs $_) -eq $true })
+        $unsureRingIds = @($allRingIds | Where-Object { $null -eq (& $ringIs $_) })
+        if ($ringIds.Count -eq 0 -and $unsureRingIds.Count -eq 0) { $notApplicable['UX-017'] = 'Intune has no assigned Windows update ring, so there is no grace period to judge. Updates set up some other way (Windows Autopatch, a feature or quality update policy) are not read here.' }
+        $grace = @($rings | Where-Object { [string](& $v $_ 'Setting') -eq 'deadlineGracePeriodInDays' -and [string](& $v $_ 'PolicyId') -in $ringIds })
         $short = @($ringIds | Where-Object { $id = $_; $g = @($grace | Where-Object { [string](& $v $_ 'PolicyId') -eq $id }); -not $g.Count -or [int](& $v $g[0] 'Value') -lt [int]$t.minUpdateGraceDays })
-        # A grace period that does not say how long has no answer.
-        $facts.updateRingsWithoutGrace = $(if (Test-PostureRowValue $grace 'Value') { $short.Count } else { $null })
+        # A grace period that does not say how long has no answer, and neither do rings whose assignment is not known,
+        # unless an assigned ring already falls short.
+        $facts.updateRingsWithoutGrace = $(if (-not (Test-PostureRowValue $grace 'Value')) { $null } elseif ($short.Count -gt 0 -or $unsureRingIds.Count -eq 0) { $short.Count } else { $null })
+        if ($null -eq $facts.updateRingsWithoutGrace -and $unsureRingIds.Count -gt 0 -and (Test-PostureRowValue $grace 'Value')) {
+            $notEvaluated['UX-017'] = $(if ($null -eq $templateRows) { 'No assigned update ring falls short, and 09-intune-config-profiles-templates.json was not collected, so whether the other rings are assigned is not known. Collect Intune again.' }
+                else { 'No assigned update ring falls short, and an update ring in 09-intune-config-profile-settings.json does not say whom it is assigned to in 09-intune-config-profiles-templates.json, or is not listed there: Graph returned its assignments with no target, a target that does not say its kind or no id, or did not return them. Check the ring''s assignments in the Intune admin center, then collect Intune again.' })
+        }
         $affected.updateRingsWithoutGrace = @($short | ForEach-Object { $id = $_; $nm = @($rings | Where-Object { [string](& $v $_ 'PolicyId') -eq $id } | ForEach-Object { [string](& $v $_ 'PolicyName') } | Where-Object { $_ } | Select-Object -First 1); [ordered]@{ name = $(if ($nm.Count) { $nm[0] } else { $id }); detail = 'grace period after the deadline under a day' } })
     }
 

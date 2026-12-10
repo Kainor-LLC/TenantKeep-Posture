@@ -64,29 +64,48 @@ function Invoke-PostureIntuneCollection {
     $odataTypeGiven = { param($o) $t = & $odataType $o; if ([string]::IsNullOrEmpty($t)) { $script:PostureNotReturned } else { $t } }
 
     # Whom a policy reaches: the kind of an assignment target and whether a filter narrows it, never which group or
-    # filter. A target that does not say its kind is unknown.
+    # filter. A target that does not say its kind is unknown, and so is one that would reach somebody on an assignment
+    # with no id, which $reaching does not count either.
     $targetKind = @{ allLicensedUsersAssignmentTarget = 'allUsers'; allDevicesAssignmentTarget = 'allDevices'; groupAssignmentTarget = 'group'; exclusionGroupAssignmentTarget = 'groupExcluded'; configurationManagerCollectionAssignmentTarget = 'configurationManagerCollection' }
     $targetOf = {
         param($Assignment)
         $target = & $v $Assignment 'target'
         $kind = $(if ($null -ne $target) { $targetKind[[string](& $odataType $target)] })
+        if ($kind -and $kind -ne 'groupExcluded' -and [string]::IsNullOrEmpty([string](& $v $Assignment 'id'))) { $kind = $null }
         $filter = [string](& $v $Assignment 'target.deviceAndAppManagementAssignmentFilterType')
         "$(if ($kind) { $kind } else { 'unknown' })$(if ($filter -and $filter -ne 'none') { '+filter' })"
     }
-    # How many of a policy's assignments reach somebody: one whose target excludes a group (exclusionGroupAssignmentTarget,
-    # or any exclusion kind Graph adds) reaches nobody, so a policy assigned only to excluded groups is assigned to
-    # nobody, as Maester 3.0.0 counts exclusions (Get-MtMacOSCompliancePolicy). A policy with a group it includes and
-    # one it excludes still reaches the first. This count is what the files write as Assignments, and what decides
-    # whose settings are saved as those of an assigned policy; Targets keeps the exclusions for a later reader. One
-    # difference from Maester: an assignment that does not say the kind of its target counts here, as it did before,
-    # where Maester leaves it out. Graph types every target (verify), and leaving one out would turn a target not
-    # described into a policy that reaches nobody, so missing data into a fail. A policy that came back without
-    # its assignments gives $null: its row leaves Assignments out, so the facts that count assigned policies have no
-    # answer, and its settings are still saved with the assigned ones, as when every entry counted.
+    # How many of a policy's assignments reach somebody. An assignment counts when it has an id and its target says a
+    # kind that is not an exclusion, as Maester 3.0.0's compliance and Gatekeeper helpers count it
+    # (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy and Get-MtMacOSGatekeeperEnforcement; its Windows
+    # helper, Get-MtIntuneConfigurationPolicySetting, counts every assignment, exclusions too, which is laxer than this).
+    # One whose target excludes a group (exclusionGroupAssignmentTarget, or any exclusion kind Graph adds, with or
+    # without the leading #) reaches nobody, so a policy assigned only to excluded groups is assigned to nobody; a policy
+    # with a group it includes and one it excludes still reaches the first. A kind not in $targetKind counts, as Maester
+    # counts it, and so does a target a filter narrows: the filter is not read here.
+    # Three assignments Maester counts as reaching nobody are unknown here: one whose target does not say its kind, one
+    # with no target, and one with no id that would otherwise count (Maester's Gatekeeper helper drops it before
+    # counting). Each says nothing of whom it reaches. Graph is not known to send any of them (verify). A policy with such
+    # an assignment and none that counts gives $null, never 0, which would fail it on data that is missing.
+    # This count is what the files write as Assignments, and what decides whose settings are saved as those of an
+    # assigned policy; Targets keeps the exclusions for a later reader. A policy that came back without its assignments
+    # gives $null too. Either way its row leaves Assignments out, so the facts that count assigned policies have no
+    # answer, and its settings are saved with the assigned ones. The facts that read those settings look each policy up
+    # in its list (Get-PostureAssignedPolicy) and give no answer on such a policy's settings.
     $reaching = {
         param($Policy)
         if (-not (Test-PostureValuePresent $Policy 'assignments')) { return $null }
-        @(@(& $v $Policy 'assignments') | Where-Object { $_ } | Where-Object { $target = & $v $_ 'target'; $null -eq $target -or (& $odataType $target) -notmatch '^exclusion' }).Count
+        $counted = 0; $unsaid = 0
+        foreach ($assignment in @(@(& $v $Policy 'assignments') | Where-Object { $_ })) {
+            $target = & $v $assignment 'target'
+            $kind = $(if ($null -ne $target) { [string](& $odataType $target) })
+            if ([string]::IsNullOrEmpty($kind)) { $unsaid++ }
+            elseif ($kind -match '(^|\.)exclusion') { continue }
+            elseif ([string]::IsNullOrEmpty([string](& $v $assignment 'id'))) { $unsaid++ }
+            else { $counted++ }
+        }
+        if ($counted -eq 0 -and $unsaid -gt 0) { return $null }
+        $counted
     }
     # What a row writes as Assignments, from $reaching.
     $assignedCount = { param($Policy) $n = & $reaching $Policy; if ($null -eq $n) { $script:PostureNotReturned } else { $n } }

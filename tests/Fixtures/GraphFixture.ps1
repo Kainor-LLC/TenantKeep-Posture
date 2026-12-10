@@ -8,12 +8,26 @@
 # inside a $batch is answered exactly as the same request sent alone.
 # A long text setting value (about 350 KB), the size of a real App Control for Business policy's XML.
 $script:LongXmlValue = '<SiPolicy PolicyType="Base Policy"><Rules>' + ('<Rule><Option>Enabled:UMCI</Option></Rule>' * 8000) + '</Rules></SiPolicy>'
-# The assignments of a policy TKP_TEST_EXCLUDED names: only an excluded group, or a group with another excluded.
+# The assignments of a policy TKP_TEST_EXCLUDED names: only an excluded group (only), a group with another excluded
+# (mixed, and any kind not listed), only a target that does not say its kind (untyped), only an assignment with no
+# target at all (no-target), a group beside a target that does not say its kind (untyped-mixed), only a target of a
+# kind the collector does not know (unknown, made up), only an exclusion whose kind is written without the leading
+# '#' (bare-exclusion), or a group it includes with no id beside an excluded group (no-id).
 $script:FixtureAssignments = {
     param([string] $Kind)
     $excluded = @{ id = 'x'; target = @{ '@odata.type' = '#microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-EXCLUDED' } }
-    if ($Kind -eq 'only') { return , @($excluded) }
-    , @(@{ id = 'g'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }, $excluded)
+    $group = @{ id = 'g'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }
+    $untyped = @{ id = 'u'; target = @{ groupId = 'FIXTURE-GROUP' } }
+    switch ($Kind) {
+        'only' { return , @($excluded) }
+        'untyped' { return , @($untyped) }
+        'no-target' { return , @(@{ id = 'n' }) }
+        'untyped-mixed' { return , @($group, $untyped) }
+        'unknown' { return , @(@{ id = 'k'; target = @{ '@odata.type' = '#microsoft.graph.fixtureFutureAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) }
+        'no-id' { return , @(@{ target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }, $excluded) }
+        'bare-exclusion' { return , @(@{ id = 'b'; target = @{ '@odata.type' = 'microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-EXCLUDED' } }) }
+    }
+    , @($group, $excluded)
 }
 $script:GraphRoute = {
     param([string] $Uri, $Body)
@@ -366,8 +380,9 @@ $script:GraphRoute = {
         # edition upgrade licence, a Defender onboarding blob): the profile settings file must hold none of it.
         { $_ -match '^deviceManagement/(deviceCompliancePolicies|deviceConfigurations)' -and $Uri -notmatch '/beta/' } { throw "The Intune policy lists are read on beta: $path" }
         # The iOS policy leaves its passcode length unset, which Graph sends as null and the settings file keeps.
-        # TKP_TEST_EXCLUDED=only: the iOS policy, and a macOS one that requires System Integrity Protection, are assigned only
-        # to an excluded group, which reaches nobody; =mixed: each is assigned to a group and excludes another.
+        # TKP_TEST_EXCLUDED: the iOS policy, and a macOS one that requires System Integrity Protection, carry the assignments
+        # $script:FixtureAssignments gives for the kind named. =only: assigned only to an excluded group, which reaches
+        # nobody; =mixed: each is assigned to a group and excludes another.
         '^deviceManagement/deviceCompliancePolicies' {
             $list = @(@{ id = 'cp1'; displayName = 'Windows compliance'; '@odata.type' = '#microsoft.graph.windows10CompliancePolicy'; bitLockerEnabled = $true; deviceThreatProtectionEnabled = $true; deviceThreatProtectionRequiredSecurityLevel = 'low'; assignments = @(@{ id = 'a1'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) }, @{ id = 'cp2'; displayName = 'iOS compliance'; '@odata.type' = '#microsoft.graph.iosCompliancePolicy'; securityBlockJailbrokenDevices = $true; advancedThreatProtectionRequiredSecurityLevel = 'notSet'; passcodeRequired = $true; passcodeMinimumLength = $null; osMinimumVersion = '18.0'; scheduledActionsForRule = @(@{ ruleName = 'x' }); assignments = @(@{ id = 'a1'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) }, @{ id = 'cp3'; displayName = 'Android fully managed'; '@odata.type' = '#microsoft.graph.androidDeviceOwnerCompliancePolicy'; roleScopeTagIds = @('0'); securityBlockJailbrokenDevices = $true; deviceThreatProtectionEnabled = $false; deviceThreatProtectionRequiredSecurityLevel = 'unavailable'; advancedThreatProtectionRequiredSecurityLevel = 'low'; assignments = @(@{ id = 'a1'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) })
             if ($env:TKP_TEST_EXCLUDED) {
@@ -430,11 +445,13 @@ $script:GraphRoute = {
             & $u @(
                 @{ id = 'sc1'; name = 'AV baseline'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAntivirus'; templateDisplayName = 'Microsoft Defender Antivirus' }; settingCount = 12; assignments = @(@{ id = 'a'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }, @{ id = 'b'; target = @{ '@odata.type' = '#microsoft.graph.exclusionGroupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) },
                 @{ id = 'sc2'; name = 'BitLocker'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityDiskEncryption'; templateDisplayName = 'BitLocker' }; settingCount = 8; assignments = @(@{ id = 'a'; target = @{ '@odata.type' = '#microsoft.graph.allDevicesAssignmentTarget'; deviceAndAppManagementAssignmentFilterType = 'include' } }) },
-                # sc3's one assignment does not say its target, the case the collector still counts as reaching somebody.
-                @{ id = 'sc3'; name = 'LAPS'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAccountProtection'; templateDisplayName = 'Local admin password solution (Windows LAPS)' }; settingCount = 4; assignments = @(@{ id = 'a' }) },
+                # One of sc3's assignments does not say its target, which says nothing of whom it reaches; the other includes a
+                # group, which settles that sc3 reaches somebody.
+                @{ id = 'sc3'; name = 'LAPS'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityAccountProtection'; templateDisplayName = 'Local admin password solution (Windows LAPS)' }; settingCount = 4; assignments = @(@{ id = 'a' }, @{ id = 'b'; target = @{ '@odata.type' = '#microsoft.graph.groupAssignmentTarget'; groupId = 'FIXTURE-GROUP' } }) },
                 @{ id = 'sc4'; name = 'Firewall draft'; platforms = 'windows10'; technologies = 'mdm'; templateReference = @{ templateFamily = 'endpointSecurityFirewall'; templateDisplayName = 'Firewall' }; settingCount = 3; assignments = @() }
-                # TKP_TEST_EXCLUDED: a macOS policy that turns Gatekeeper and the firewall on, assigned as the compliance policies are.
-                $(if ($env:TKP_TEST_EXCLUDED) { @{ id = 'sc5'; name = 'macOS hardening'; platforms = 'macOS'; technologies = 'mdm,appleRemoteManagement'; templateReference = @{ templateFamily = 'none'; templateDisplayName = $null }; settingCount = 2; assignments = (& $script:FixtureAssignments $env:TKP_TEST_EXCLUDED) } })
+                # TKP_TEST_EXCLUDED: a macOS policy that turns Gatekeeper and the firewall on, assigned as the compliance policies
+                # are, except with untyped, where it is assigned to a group, so that only the compliance policies are not known.
+                $(if ($env:TKP_TEST_EXCLUDED) { @{ id = 'sc5'; name = 'macOS hardening'; platforms = 'macOS'; technologies = 'mdm,appleRemoteManagement'; templateReference = @{ templateFamily = 'none'; templateDisplayName = $null }; settingCount = 2; assignments = (& $script:FixtureAssignments $(if ($env:TKP_TEST_EXCLUDED -eq 'untyped') { 'mixed' } else { $env:TKP_TEST_EXCLUDED })) } })
             ); break
         }
         '^deviceAppManagement/managedAppPolicies' { & $u @(@{ id = 'mam1'; displayName = 'iOS MAM'; '@odata.type' = '#microsoft.graph.iosManagedAppProtection'; isAssigned = $true; deployedAppCount = 12 }, @{ id = 'mam2'; displayName = 'Android MAM draft'; '@odata.type' = '#microsoft.graph.androidManagedAppProtection'; isAssigned = $false; deployedAppCount = 0 }); break }

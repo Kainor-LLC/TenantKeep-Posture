@@ -123,6 +123,8 @@ Describe 'More user experience checks' {
             @{ PolicyId = 'ring1'; PolicyName = 'Broad ring'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = 0 }
             @{ PolicyId = 'ring2'; PolicyName = 'Pilot ring'; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = 2 }
         )
+        # UX-017 judges a ring the template list says is assigned (IntuneAssignmentReach.Tests.ps1).
+        & $script:Write $d '09-intune-config-profiles-templates' @(@{ Id = 'ring1'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 }, @{ Id = 'ring2'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 })
         & $script:Write $d '09-intune-app-protection-policies' @(
             @{ DisplayName = 'iOS apps'; Type = 'iosManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $true }
             @{ DisplayName = 'Android apps'; Type = 'androidManagedAppProtection'; IsAssigned = $true; PinRequired = $true; FingerprintBlocked = $false; FaceIdBlocked = $null }

@@ -1,0 +1,175 @@
+# Copyright (c) 2026 Kainor LLC. Source-available, see LICENSE.md.
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+
+# The settings the device checks read count only for a policy known to be assigned: the compliance policy settings of
+# EP-016, EP-018 and EP-046 (Maester MT.1214 and MT.1228), and the update ring settings of EP-014 and UX-017. The Intune
+# collector saves the settings of every policy that may reach somebody, which includes one whose assignments did not
+# come back, or came back naming only targets that do not say their kind, or with no id. The policy list leaves
+# Assignments out of that policy's row. Maester 3.0.0 counts such a policy as assigned to nobody; here it is not known,
+# so a setting that would meet the check from it alone gives no answer, never a pass, and the reason says why.
+# The collection side is in Invoke-PostureCollection.Tests.ps1 (a policy whose assignments exclude a group, or do not
+# say whom they reach).
+BeforeAll {
+    Import-Module (Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'TenantKeep.Posture.psd1') -Force
+    . (Join-Path $PSScriptRoot 'Fixtures' 'LicensedProfile.ps1')
+    InModuleScope TenantKeep.Posture { $script:PostureEntitlementOverride = @{ tier = 'full'; source = 'test fixtures carry no licence' } }
+    $script:Root = Join-Path ([System.IO.Path]::GetTempPath()) "tkp-reach-$([guid]::NewGuid().ToString('n'))"
+    New-Item -ItemType Directory -Path $script:Root | Out-Null
+
+    # A compliance policy: its row in the policy list (Assignments left out when $null) and its one setting that the
+    # checks read, set to $Value.
+    $script:Policy = {
+        param([string] $Id, [string] $Type, $Assignments, $Value = $true)
+        $row = [ordered]@{ Id = $Id; DisplayName = "Policy $Id"; Type = $Type; Targets = @('group') }
+        if ($null -ne $Assignments) { $row.Assignments = $Assignments }
+        $setting = $(if ($Type -eq 'macOSCompliancePolicy') { 'systemIntegrityProtectionEnabled' } else { 'securityBlockJailbrokenDevices' })
+        @{ policy = $row; settings = @([ordered]@{ PolicyId = $Id; PolicyName = "Policy $Id"; Type = $Type; Setting = $setting; Value = $Value }) }
+    }
+    # The three checks on the policies given, beside an assigned settings catalog policy that turns Gatekeeper and the
+    # firewall on for macOS and an assigned app protection policy for iOS and Android, so that only the compliance
+    # policy settings decide. -Without leaves files out.
+    $script:Judge = {
+        param([object[]] $Policies, [string[]] $Without = @(), [hashtable] $Extra = @{}, [string] $Domain = 'endpoint')
+        $files = [ordered]@{
+            '09-intune-config-profiles-settings-catalog' = @([ordered]@{ Id = 'sc-mac'; Name = 'macOS hardening'; Platforms = 'macOS'; TemplateFamily = 'none'; TemplateDisplayName = $null; Assignments = 1; Targets = @('group') })
+            '09-intune-policy-settings'                  = @(
+                [ordered]@{ PolicyId = 'sc-mac'; Platforms = 'macOS'; SettingDefinitionId = 'com.apple.systempolicy.control_enableassessment'; Value = 'com.apple.systempolicy.control_enableassessment_true' }
+                [ordered]@{ PolicyId = 'sc-mac'; Platforms = 'macOS'; SettingDefinitionId = 'com.apple.security.firewall_enablefirewall'; Value = 'com.apple.security.firewall_enablefirewall_true' }
+            )
+            '09-intune-app-protection-policies'          = @([ordered]@{ Id = 'mam-ios'; Type = 'iosManagedAppProtection'; IsAssigned = $true }, [ordered]@{ Id = 'mam-android'; Type = 'androidManagedAppProtection'; IsAssigned = $true })
+            '09-intune-compliance-policies'              = @($Policies | ForEach-Object { $_.policy })
+            '09-intune-compliance-policy-settings'       = @($Policies | ForEach-Object { $_.settings })
+        }
+        foreach ($k in $Extra.Keys) { $files[$k] = $Extra[$k] }
+        foreach ($f in $Without) { $files.Remove($f) }
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        foreach ($k in $files.Keys) { ConvertTo-Json -InputObject $files[$k] -Depth 10 | Set-Content -LiteralPath (Join-Path $dir "$k.json") }
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $pf = Write-TestLicensedProfile -Folder (Join-Path $dir 'licensed') -Extra @{ platforms = @('windows', 'macOS', 'iOS', 'android'); byod = 'mam' }
+        $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $dir -Domain $Domain -ProfilePath $pf -OutputPath (Join-Path $dir 'out') -PassThru).results) { $by[[string]$x.id] = $x }
+        $by
+    }
+    # One policy of each platform, each with the assignment count given.
+    $script:Each = { param($Assignments, $Value = $true) @((& $script:Policy 'mac' 'macOSCompliancePolicy' $Assignments $Value), (& $script:Policy 'ios' 'iosCompliancePolicy' $Assignments $Value), (& $script:Policy 'android' 'androidDeviceOwnerCompliancePolicy' $Assignments $Value)) }
+    $script:Ids = @('EP-016', 'EP-018', 'EP-046')
+}
+
+AfterAll { if (Test-Path -LiteralPath $script:Root) { Remove-Item -LiteralPath $script:Root -Recurse -Force } }
+
+Describe 'Compliance policy settings of a policy whose assignment is not known (EP-016, EP-018, EP-046)' {
+    It 'passes on the setting of a policy known to be assigned' {
+        $by = & $script:Judge (& $script:Each 1)
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'pass' -Because "$id ($($by[$id].reason))" }
+    }
+
+    It 'has no answer when the only policy that sets it does not say how often it is assigned' {
+        $by = & $script:Judge (& $script:Each $null)
+        foreach ($id in $script:Ids) {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "$id ($($by[$id].reason))"
+            $by[$id].reason | Should -Match 'does not say whom it is assigned to in 09-intune-compliance-policies\.json' -Because "$id names the policy list and what is missing"
+            $by[$id].reason | Should -Match 'collecting again gives the same answer' -Because "$($id): a target with no kind is still there after another collection"
+        }
+    }
+
+    It 'keeps a fail the other facts give, with a policy that does not say how often it is assigned' {
+        $by = & $script:Judge (& $script:Each $null) -Extra @{ '09-intune-app-protection-policies' = @([ordered]@{ Id = 'mam-ios'; Type = 'iosManagedAppProtection'; IsAssigned = $false }) }
+        $by['EP-018'].status | Should -Be 'fail' -Because "no iOS app protection policy is assigned, whatever the compliance policy ($($by['EP-018'].reason))"
+    }
+
+    It 'passes when a policy known to be assigned sets it beside one that does not say' {
+        $by = & $script:Judge (@(& $script:Each $null) + @((& $script:Policy 'mac2' 'macOSCompliancePolicy' 1), (& $script:Policy 'ios2' 'iosCompliancePolicy' 1), (& $script:Policy 'android2' 'androidWorkProfileCompliancePolicy' 1)))
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'pass' -Because "$id ($($by[$id].reason))" }
+    }
+
+    It 'fails when no saved policy sets it, whether or not each says how often it is assigned' {
+        foreach ($count in @($null, 1)) {
+            $by = & $script:Judge (& $script:Each $count $false)
+            foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'fail' -Because "$id with Assignments $count ($($by[$id].reason))" }
+        }
+    }
+
+    It 'does not count the setting of a policy assigned to nobody' {
+        $by = & $script:Judge (& $script:Each 0)
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'fail' -Because "$id ($($by[$id].reason))" }
+    }
+
+    It 'has no answer on a setting whose policy is not in the policy list, or that does not say its policy' {
+        $stray = & $script:Each 1
+        foreach ($p in $stray) { $p.policy.Id = "other-$($p.policy.Id)" }
+        $by = & $script:Judge $stray
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id, policy not listed ($($by[$id].reason))"; $by[$id].reason | Should -Match 'does not list' }
+        $unsaid = & $script:Each 1
+        foreach ($p in $unsaid) { $p.settings[0].Remove('PolicyId') }
+        $by = & $script:Judge $unsaid
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id, no PolicyId ($($by[$id].reason))" }
+    }
+
+    It 'has no answer without 09-intune-compliance-policies.json, unless no saved policy sets it' {
+        $by = & $script:Judge (& $script:Each 1) -Without '09-intune-compliance-policies'
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'notEvaluated' -Because "$id ($($by[$id].reason))"; $by[$id].reason | Should -Match '^09-intune-compliance-policies\.json was not collected' }
+        $by = & $script:Judge (& $script:Each 1 $false) -Without '09-intune-compliance-policies'
+        foreach ($id in $script:Ids) { $by[$id].status | Should -Be 'fail' -Because "$($id): the settings file shows no policy sets it ($($by[$id].reason))" }
+    }
+}
+
+Describe 'Update ring settings of a ring whose assignment is not known (EP-014, UX-017)' {
+    BeforeAll {
+        # One update ring's settings: a quality deadline of 3 days, a feature deadline of 7 and a grace period of $Grace
+        # days, as the collector writes them.
+        $script:Ring = { param([string] $Id, [int] $Grace = 2) @(
+                [ordered]@{ PolicyId = $Id; PolicyName = "Ring $Id"; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineForQualityUpdatesInDays'; Value = 3 }
+                [ordered]@{ PolicyId = $Id; PolicyName = "Ring $Id"; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineForFeatureUpdatesInDays'; Value = 7 }
+                [ordered]@{ PolicyId = $Id; PolicyName = "Ring $Id"; Type = 'windowsUpdateForBusinessConfiguration'; Setting = 'deadlineGracePeriodInDays'; Value = $Grace }
+            ) }
+        # The ring's row in the template profile list, Assignments left out when $null.
+        $script:Listed = { param([string] $Id, $Assignments) $row = [ordered]@{ Id = $Id; DisplayName = "Ring $Id"; Type = 'windowsUpdateForBusinessConfiguration' }; if ($null -ne $Assignments) { $row.Assignments = $Assignments }; $row }
+        $script:Feature = @([ordered]@{ Id = 'fu'; DisplayName = 'Windows 11'; FeatureUpdateVersion = 'Windows 11, version 25H2'; EndOfSupportDate = [datetime]::UtcNow.AddYears(2).ToString('yyyy-MM-ddT00:00:00Z'); Assignments = 1; Targets = @('group') })
+        # EP-014 and UX-017 on the ring settings and template list given (-Templates $null leaves the list out).
+        $script:Rings = {
+            param([object[]] $Settings, $Templates)
+            $extra = @{ '09-intune-config-profile-settings' = @($Settings); '09-intune-feature-update-profiles' = $script:Feature }
+            if ($null -ne $Templates) { $extra['09-intune-config-profiles-templates'] = @($Templates) }
+            $ep = & $script:Judge (& $script:Each 1) -Extra $extra
+            $ux = & $script:Judge (& $script:Each 1) -Extra $extra -Domain experience
+            @{ 'EP-014' = $ep['EP-014']; 'UX-017' = $ux['UX-017'] }
+        }
+    }
+
+    It 'passes both on a ring known to be assigned' {
+        $by = & $script:Rings (& $script:Ring 'r1') @((& $script:Listed 'r1' 1))
+        foreach ($id in 'EP-014', 'UX-017') { $by[$id].status | Should -Be 'pass' -Because "$id ($($by[$id].reason))" }
+    }
+
+    It 'has no answer on a ring that <What>' -ForEach @(
+        @{ What = 'does not say how often it is assigned'; Templates = { , @((& $script:Listed 'r1' $null)) }; Reason = 'does not say whom it is assigned to in 09-intune-config-profiles-templates\.json' }
+        @{ What = 'the template list does not have'; Templates = { , @((& $script:Listed 'other' 1)) }; Reason = 'or is not listed there' }
+        @{ What = 'is in no list, the list not collected'; Templates = { $null }; Reason = '09-intune-config-profiles-templates\.json was not collected' }
+    ) {
+        $by = & $script:Rings (& $script:Ring 'r1') (& $Templates)
+        foreach ($id in 'EP-014', 'UX-017') {
+            $by[$id].status | Should -Be 'notEvaluated' -Because "$id ($($by[$id].reason))"
+            $by[$id].reason | Should -Match $Reason -Because $id
+        }
+    }
+
+    It 'passes EP-014 on an assigned ring beside one that does not say, and leaves UX-017 open unless the assigned ring falls short' {
+        $by = & $script:Rings (@(& $script:Ring 'r1') + @(& $script:Ring 'r2')) @((& $script:Listed 'r1' 1), (& $script:Listed 'r2' $null))
+        $by['EP-014'].status | Should -Be 'pass' -Because $by['EP-014'].reason
+        $by['UX-017'].status | Should -Be 'notEvaluated' -Because 'the ring that does not say could be assigned with no grace period'
+        $by = & $script:Rings (@(& $script:Ring 'r1' 0) + @(& $script:Ring 'r2')) @((& $script:Listed 'r1' 1), (& $script:Listed 'r2' $null))
+        $by['UX-017'].status | Should -Be 'fail' -Because 'an assigned ring gives no grace'
+        @($by['UX-017'].affected.name) | Should -Be @('Ring r1')
+    }
+
+    It 'fails UX-017 only on a ring known to be assigned' {
+        $by = & $script:Rings (& $script:Ring 'r1' 0) @((& $script:Listed 'r1' $null))
+        $by['UX-017'].status | Should -Be 'notEvaluated' -Because "a ring that may reach nobody is no fail ($($by['UX-017'].reason))"
+    }
+
+    It 'does not count a ring assigned to nobody' {
+        $by = & $script:Rings (& $script:Ring 'r1') @((& $script:Listed 'r1' 0))
+        $by['EP-014'].status | Should -Be 'fail' -Because "no update ring is assigned ($($by['EP-014'].reason))"
+        $by['UX-017'].status | Should -Be 'notApplicable' -Because 'there is no assigned ring to judge'
+    }
+}

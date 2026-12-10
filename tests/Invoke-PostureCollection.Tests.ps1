@@ -292,7 +292,9 @@ Describe 'Invoke-PostureCollection' {
             $catalog = @(& $script:Read '09-intune-config-profiles-settings-catalog')
             @($catalog | Where-Object Id -eq 'sc1')[0].Targets | Should -Be @('group', 'groupExcluded')
             @($catalog | Where-Object Id -eq 'sc2')[0].Targets | Should -Be @('allDevices+filter')
-            @($catalog | Where-Object Id -eq 'sc3')[0].Targets | Should -Be @('unknown') -Because 'a target that does not say its kind is unknown'
+            @($catalog | Where-Object Id -eq 'sc2')[0].Assignments | Should -Be 1 -Because 'a filter narrows whom an assignment reaches and does not take it away, as Maester 3.0.0 counts it'
+            @($catalog | Where-Object Id -eq 'sc3')[0].Targets | Should -Be @('group', 'unknown') -Because 'a target that does not say its kind is unknown'
+            @($catalog | Where-Object Id -eq 'sc3')[0].Assignments | Should -Be 1 -Because 'the assignment with no target is not counted, and the group settles that sc3 reaches somebody'
             $draft = @($catalog | Where-Object Id -eq 'sc4')[0]
             $draft.PSObject.Properties.Name | Should -Contain 'Targets'
             @($draft.Targets).Count | Should -Be 0
@@ -1119,7 +1121,7 @@ Describe 'Invoke-PostureCollection' {
         }
     }
 
-    Context 'a policy whose only assignment excludes a group' {
+    Context 'a policy whose assignments exclude a group, or do not say whom they reach' {
         BeforeAll {
             # Collects Intune with the policies TKP_TEST_EXCLUDED names, and judges the devices and endpoint checks on it.
             $script:CollectExcluded = {
@@ -1161,6 +1163,42 @@ Describe 'Invoke-PostureCollection' {
             @($mac.Targets) | Should -Be @('group', 'groupExcluded')
             foreach ($id in 'EP-016', 'EP-018') { $got.By[$id].status | Should -Be 'pass' -Because "$id ($($got.By[$id].reason))" }
             @($got.By['DEV-027'].affected | ForEach-Object { $_.name }) | Should -Not -Contain 'macOS'
+        }
+
+        # Maester 3.0.0 counts an assignment as reaching somebody when its target has a kind that does not start with
+        # exclusion (Get-MtMacOSCompliancePolicy, Get-MtMobileCompliancePolicy, Get-MtMacOSGatekeeperEnforcement, which
+        # also drops one with no id), so a target with no kind, or an assignment with no id, counts as nobody there.
+        # Here it is not known whom it reaches, which leaves the policy's assignment with no answer unless another
+        # assignment settles it.
+        It 'leaves out the count of a policy whose only assignment <What>, and the checks on it have no answer' -ForEach @(
+            @{ What = 'has a target that does not say its kind'; Kind = 'untyped'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('unknown') }
+            @{ What = 'has no target'; Kind = 'no-target'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('unknown') }
+            @{ What = 'that could reach somebody has no id, beside an excluded group'; Kind = 'no-id'; Ids = @('EP-016', 'EP-018', 'DEV-027', 'DEV-050'); Targets = @('groupExcluded', 'unknown') }
+        ) {
+            $got = & $script:CollectExcluded $Kind
+            foreach ($policy in @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -In 'cp2', 'cp4')) {
+                $policy.PSObject.Properties.Name | Should -Not -Contain 'Assignments' -Because "whom $($policy.Id) reaches is not known, which is neither assigned nor unassigned"
+                @($policy.Targets) | Should -Be $Targets
+            }
+            foreach ($id in $Ids) { $got.By[$id].status | Should -Be 'notEvaluated' -Because "$id ($($got.By[$id].reason))" }
+            $got.By['EP-018'].reason | Should -Match 'does not say whom it is assigned to in 09-intune-compliance-policies\.json' -Because 'collecting again does not help; the policy''s assignments do'
+        }
+
+        It 'counts a policy as assigned when <What>, as Maester 3.0.0 does' -ForEach @(
+            @{ What = 'a group it includes stands beside a target that does not say its kind'; Kind = 'untyped-mixed'; Targets = @('group', 'unknown') }
+            @{ What = 'its only target is of a kind the collector does not know'; Kind = 'unknown'; Targets = @('unknown') }
+        ) {
+            $got = & $script:CollectExcluded $Kind
+            $mac = @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0]
+            $mac.Assignments | Should -Be 1
+            @($mac.Targets) | Should -Be $Targets
+            foreach ($id in 'EP-016', 'EP-018') { $got.By[$id].status | Should -Be 'pass' -Because "$id ($($got.By[$id].reason))" }
+        }
+
+        It 'counts no assignment for an exclusion whose kind is written without the leading #, as Maester 3.0.0 matches it' {
+            $got = & $script:CollectExcluded 'bare-exclusion'
+            @((& $got.Read '09-intune-compliance-policies') | Where-Object Id -EQ 'cp4')[0].Assignments | Should -Be 0
+            foreach ($id in 'EP-016', 'EP-018', 'DEV-027') { $got.By[$id].status | Should -Be 'fail' -Because "$id ($($got.By[$id].reason))" }
         }
     }
 

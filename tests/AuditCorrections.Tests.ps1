@@ -232,7 +232,9 @@ Describe 'Phones and Defender state (EP-018, EP-046, EP-039, EP-020, EP-021, EP-
                 '09-intune-config-profiles-settings-catalog' = @()
                 '09-intune-app-protection-policies'          = @($Protected | ForEach-Object { @{ Id = $_; Type = "$($_)ManagedAppProtection"; IsAssigned = $true } })
                 '09-intune-app-protection-access'            = @()
-                '09-intune-compliance-policy-settings'       = @(@{ Type = 'iosCompliancePolicy'; Setting = 'securityBlockJailbrokenDevices'; Value = $true }, @{ Type = 'androidDeviceOwnerCompliancePolicy'; Setting = 'securityBlockJailbrokenDevices'; Value = $true })
+                # The settings count only for a policy the list says is assigned (IntuneAssignmentReach.Tests.ps1).
+                '09-intune-compliance-policies'              = @(@{ Id = 'cp-ios'; Type = 'iosCompliancePolicy'; Assignments = 1 }, @{ Id = 'cp-android'; Type = 'androidDeviceOwnerCompliancePolicy'; Assignments = 1 })
+                '09-intune-compliance-policy-settings'       = @(@{ PolicyId = 'cp-ios'; Type = 'iosCompliancePolicy'; Setting = 'securityBlockJailbrokenDevices'; Value = $true }, @{ PolicyId = 'cp-android'; Type = 'androidDeviceOwnerCompliancePolicy'; Setting = 'securityBlockJailbrokenDevices'; Value = $true })
             } "{ ""version"": 1, ""licenses"": [""E5"", ""MDE2"", ""Intune""], ""platforms"": [$Platforms] }"
         }
         $script:Device = { param([hashtable] $With = @{}) $r = @{ DeviceId = 'a'; DeviceName = 'PC'; OSPlatform = 'Windows11'; OnboardingStatus = 'Onboarded'; SensorHealthState = 'Active'; AadDeviceId = 'x'; LastSeen = '2026-11-29T00:00:00Z' }; foreach ($k in $With.Keys) { $r[$k] = $With[$k] }; $r }

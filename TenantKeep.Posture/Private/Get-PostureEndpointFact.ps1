@@ -515,6 +515,8 @@ function Get-PostureEndpointFact {
 
     # Compliance policies: SIP on macOS (EP-016), jailbreak detection on iOS (EP-018) and root detection on Android (EP-046)
     $comp = & $load '09-intune-compliance-policy-settings'
+    # Why a compliance setting fact has no answer, when the reason is its policy's assignment (named below).
+    $compWhy = @{}
     # Not collected: unknown, never "off". A fact the settings catalog already answered stays.
     if ($null -eq $comp) { & $missing @('EP-018', 'EP-046') '09-intune-compliance-policy-settings'; if (-not $facts.Contains('macSip')) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     else {
@@ -522,9 +524,34 @@ function Get-PostureEndpointFact {
         # A row that does not say its policy type or its setting could be the one asked for.
         $compKnown = (Test-PostureRowValue $c 'Type', 'Setting') -and (Test-PostureRowPresent $c 'Value')
         if (-not $compKnown) { $c = @() }
-        $facts.macSip = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'macOSCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'systemIntegrityProtectionEnabled' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
-        $facts.iosJailbreakBlocked = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'iosCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
-        $facts.androidRootBlocked = @($c | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^android' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }).Count -gt 0
+        # Whether each row's policy is assigned, from the policy list. The collector saves the settings of a policy whose
+        # count of assignments is not known (its row leaves Assignments out) with those of the assigned ones, and Maester
+        # 3.0.0 (MT.1214, MT.1228) counts such a policy as assigned to nobody. A row counts when its policy is listed
+        # with Assignments above 0, and does not when it is listed with 0. A row of a policy that does not say, of one
+        # not in the list, or one that does not say its policy, could be either; so could every row without the list.
+        $compList = & $load '09-intune-compliance-policies'
+        $assignedOf = Get-PostureAssignedPolicy -Policies @(& $rows $compList)
+        # The answer for the rows that match: true when a policy known to be assigned has one, false when no saved policy
+        # has one, else null, with why it is not known (noList, unlisted, unsaid) for the reason given below.
+        $assignedSets = {
+            param([scriptblock] $Match)
+            $why = $null; $answer = $false
+            foreach ($r in @($c | Where-Object $Match)) {
+                $policyId = [string](Get-PostureValue $r 'PolicyId')
+                if ($null -eq $compList) { $why = 'noList' }
+                elseif (-not $policyId -or -not $assignedOf.ContainsKey($policyId)) { if ($why -ne 'noList') { $why = 'unlisted' } }
+                elseif ($assignedOf[$policyId] -eq $true) { $answer = $true }
+                elseif ($null -eq $assignedOf[$policyId] -and -not $why) { $why = 'unsaid' }
+            }
+            if ($answer) { $why = $null } elseif ($why) { $answer = $null }
+            @{ answer = $answer; why = $why }
+        }
+        $compTests = [ordered]@{
+            macSip              = { [string](Get-PostureValue $_ 'Type') -eq 'macOSCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'systemIntegrityProtectionEnabled' -and (Get-PostureValue $_ 'Value') -eq $true }
+            iosJailbreakBlocked = { [string](Get-PostureValue $_ 'Type') -eq 'iosCompliancePolicy' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }
+            androidRootBlocked  = { [string](Get-PostureValue $_ 'Type') -match '^android' -and [string](Get-PostureValue $_ 'Setting') -eq 'securityBlockJailbrokenDevices' -and (Get-PostureValue $_ 'Value') -eq $true }
+        }
+        foreach ($name in @($compTests.get_Keys())) { $got = & $assignedSets $compTests[$name]; $facts[$name] = $got.answer; if ($compKnown -and $got.why) { $compWhy[$name] = $got.why } }
         if (-not $compKnown) { if ($facts.macSip -ne $true) { $facts.macSip = $null }; $facts.iosJailbreakBlocked = $null; $facts.androidRootBlocked = $null }
     }
     $platforms = @($OrgProfile['platforms'] | Where-Object { $_ } | ForEach-Object { ([string]$_).ToLowerInvariant() })
@@ -548,6 +575,19 @@ function Get-PostureEndpointFact {
         $facts.appProtectionAndroid = $(if ($appKnown) { @($a | Where-Object { [string](Get-PostureValue $_ 'Type') -match '^android' }).Count -gt 0 } else { $null })
     }
 
+    # A compliance setting with no answer because its policy's assignment is not known, named for the check it decides:
+    # only where the check's other facts leave its answer open, so a fail they already give stands.
+    $compSaid = @{
+        noList   = "09-intune-compliance-policies.json was not collected, so whether the compliance policy that sets this is assigned to anybody is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+        unlisted = "A row of 09-intune-compliance-policy-settings.json that sets this names no policy, or one that 09-intune-compliance-policies.json does not list, so whether that policy is assigned is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+        unsaid   = 'The compliance policy that sets this does not say whom it is assigned to in 09-intune-compliance-policies.json: Graph returned its assignments with no target, a target that does not say its kind or no id, or did not return them. Check the policy''s assignments in the Intune admin center; collecting again gives the same answer until they change.'
+    }
+    foreach ($pair in @(@('EP-016', 'macSip', @('macGatekeeper', 'macFirewall')), @('EP-018', 'iosJailbreakBlocked', @('appProtectionIos')), @('EP-046', 'androidRootBlocked', @('appProtectionAndroid')))) {
+        $id = $pair[0]; $fact = $pair[1]
+        if (-not $compWhy.ContainsKey($fact) -or $notEvaluated.ContainsKey($id)) { continue }
+        if (@($pair[2] | Where-Object { $facts.Contains($_) -and $facts[$_] -eq $false }).Count -gt 0) { continue }
+        $notEvaluated[$id] = $compSaid[$compWhy[$fact]]
+    }
     $affected.iosProtectionGaps = @(& $mobileGaps $facts.appProtectionIos $facts.iosJailbreakBlocked 'iOS' 'jailbroken devices')
     $affected.androidProtectionGaps = @(& $mobileGaps $facts.appProtectionAndroid $facts.androidRootBlocked 'Android' 'rooted devices')
 
@@ -602,11 +642,24 @@ function Get-PostureEndpointFact {
     if ($null -eq $cfg) { & $missing @('EP-014') '09-intune-config-profile-settings' }
     elseif (-not (Test-PostureRowValue @(& $rows $cfg) 'Type', 'PolicyId', 'Setting') -or -not (Test-PostureRowPresent @(& $rows $cfg) 'Value')) { $notEvaluated['EP-014'] = "A row of 09-intune-config-profile-settings.json does not say its profile, its kind, its setting or its value. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
     else {
+        # A ring counts when 09-intune-config-profiles-templates lists it with Assignments above 0. The collector saves the
+        # settings of a profile whose count of assignments it does not know with those of the assigned ones, and leaves
+        # Assignments out of its row: a ring like that, or one the list does not have, could be assigned or not, so an
+        # answer that rests on it alone is none. One listed with 0 is assigned to nobody.
         $rings = @(& $rows $cfg | Where-Object { [string](Get-PostureValue $_ 'Type') -eq 'windowsUpdateForBusinessConfiguration' })
-        $facts.updateRingsAssigned = @($rings | ForEach-Object { (Get-PostureValue $_ 'PolicyId') } | Sort-Object -Unique).Count
-        $deadline = @($rings | Where-Object { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForQualityUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') -and [int](Get-PostureValue $_ 'Value') -le [int]$t.maxQualityUpdateDeadlineDays })
-        $facts.updateQualityDeadlineSet = $deadline.Count -gt 0
-        $facts.updateFeatureDeadlineSet = @($rings | Where-Object { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForFeatureUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') }).Count -gt 0
+        $ringAssigned = Get-PostureAssignedPolicy -Policies @(& $rows $templates)
+        $ringIs = { param($Row) $ringId = [string](Get-PostureValue $Row 'PolicyId'); if ($null -ne $templates -and $ringAssigned.ContainsKey($ringId)) { $ringAssigned[$ringId] } else { $null } }
+        # True when an assigned ring has a matching row, false when no ring that may be assigned has one, else null.
+        $ringSets = {
+            param([scriptblock] $Match)
+            $said = @(foreach ($r in @($rings | Where-Object $Match)) { & $ringIs $r })
+            if ($said -contains $true) { $true } elseif (@($said | Where-Object { $null -eq $_ }).Count -gt 0) { $null } else { $false }
+        }
+        $ringKnown = @($rings | Where-Object { (& $ringIs $_) -eq $true } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyId') } | Sort-Object -Unique)
+        $ringUnsure = @($rings | Where-Object { $null -eq (& $ringIs $_) } | ForEach-Object { [string](Get-PostureValue $_ 'PolicyId') } | Sort-Object -Unique)
+        $facts.updateRingsAssigned = $(if ($ringKnown.Count -gt 0) { $ringKnown.Count } elseif ($ringUnsure.Count -gt 0) { $null } else { 0 })
+        $facts.updateQualityDeadlineSet = & $ringSets { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForQualityUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') -and [int](Get-PostureValue $_ 'Value') -le [int]$t.maxQualityUpdateDeadlineDays }
+        $facts.updateFeatureDeadlineSet = & $ringSets { [string](Get-PostureValue $_ 'Setting') -eq 'deadlineForFeatureUpdatesInDays' -and $null -ne (Get-PostureValue $_ 'Value') }
         $facts.featureUpdateProfileAssigned = $(if ($null -eq $feature -or -not (Test-PostureRowValue @(& $rows $feature) 'Assignments')) { $null } else { @(& $rows $feature | Where-Object { [int](Get-PostureValue $_ 'Assignments') -gt 0 }).Count -gt 0 })
     }
     # Feature update profiles past their end of support (EP-014, Maester MT.1102): every profile counts, assigned or
@@ -625,6 +678,11 @@ function Get-PostureEndpointFact {
         }
         $facts.featureUpdateProfilesPastSupport = $(if ($past.Count -gt 0) { $past.Count } elseif ($undated -gt 0) { $null } else { 0 })
         $affected.featureUpdateProfilesPastSupport = @($past)
+    }
+    # EP-014 with no answer because a ring's assignment is not known, where nothing else already fails it.
+    if (-not $notEvaluated.ContainsKey('EP-014') -and $facts.Contains('updateRingsAssigned') -and ($null -eq $facts.updateRingsAssigned -or $null -eq $facts.updateQualityDeadlineSet) -and $facts.updateRingsAssigned -ne 0 -and $facts.updateQualityDeadlineSet -ne $false -and $facts.featureUpdateProfileAssigned -ne $false -and -not ($facts.Contains('featureUpdateProfilesPastSupport') -and $facts.featureUpdateProfilesPastSupport -gt 0)) {
+        $notEvaluated['EP-014'] = $(if ($null -eq $templates) { "09-intune-config-profiles-templates.json was not collected, so whether the update ring in 09-intune-config-profile-settings.json is assigned to anybody is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+            else { "An update ring in 09-intune-config-profile-settings.json does not say whom it is assigned to in 09-intune-config-profiles-templates.json, or is not listed there: Graph returned its assignments with no target, a target that does not say its kind or no id, or did not return them. Check the ring's assignments in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
     }
 
     # ---------- Defender effective state (spec 4.11, the other half): what devices are doing, from advanced hunting ----------

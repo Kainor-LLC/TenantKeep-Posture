@@ -662,10 +662,12 @@
         "maxQualityUpdateDeadlineDays": 7
       },
       "evidence": [
+        "09-intune-config-profiles-templates.json",
         "09-intune-config-profile-settings.json",
         "09-intune-feature-update-profiles.json"
       ],
       "evidenceOptional": [
+        "09-intune-config-profiles-templates.json",
         "09-intune-feature-update-profiles.json"
       ],
       "pass": "facts.updateRingsAssigned > 0 && facts.updateQualityDeadlineSet && facts.featureUpdateProfileAssigned && facts.featureUpdateProfilesPastSupport == 0",
@@ -764,8 +766,12 @@
       ],
       "thresholds": {},
       "evidence": [
+        "09-intune-compliance-policies.json",
         "09-intune-policy-settings.json",
         "09-intune-compliance-policy-settings.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-compliance-policies.json"
       ],
       "pass": "facts.macGatekeeper && facts.macFirewall && facts.macSip",
       "remediation": "Enforce Gatekeeper and the application firewall through the settings catalog, and require System Integrity Protection in the macOS compliance policy.",
@@ -868,8 +874,12 @@
       ],
       "thresholds": {},
       "evidence": [
+        "09-intune-compliance-policies.json",
         "09-intune-app-protection-policies.json",
         "09-intune-compliance-policy-settings.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-compliance-policies.json"
       ],
       "pass": "facts.appProtectionIos && facts.iosJailbreakBlocked",
       "affected": "facts.iosProtectionGaps",
@@ -2157,8 +2167,12 @@
       ],
       "thresholds": {},
       "evidence": [
+        "09-intune-compliance-policies.json",
         "09-intune-app-protection-policies.json",
         "09-intune-compliance-policy-settings.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-compliance-policies.json"
       ],
       "pass": "facts.appProtectionAndroid && facts.androidRootBlocked",
       "affected": "facts.androidProtectionGaps",

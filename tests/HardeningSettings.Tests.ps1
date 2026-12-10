@@ -1668,7 +1668,8 @@ Describe 'EP-014: feature update profiles in support (Maester MT.1102)' {
             param([object[]] $Profiles)
             $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $dir | Out-Null
-            $files = @{ '09-intune-config-profiles-settings-catalog' = @(); '09-intune-policy-settings' = @(); '09-intune-config-profile-settings' = $script:Ring }
+            # The ring counts as assigned only where the template list says so (IntuneAssignmentReach.Tests.ps1).
+            $files = @{ '09-intune-config-profiles-settings-catalog' = @(); '09-intune-policy-settings' = @(); '09-intune-config-profile-settings' = $script:Ring; '09-intune-config-profiles-templates' = @(@{ Id = 'ring-1'; Type = 'windowsUpdateForBusinessConfiguration'; Assignments = 1 }) }
             if ($null -ne $Profiles) { $files['09-intune-feature-update-profiles'] = $Profiles }
             foreach ($name in $files.Keys) { ConvertTo-Json -InputObject @($files[$name]) -Depth 8 -AsArray | Set-Content (Join-Path $dir "$name.json") }
             '{ "version": 1, "licenses": ["Intune", "P1"], "platforms": ["windows"] }' | Set-Content (Join-Path $dir 'profile.json')

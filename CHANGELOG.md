@@ -15,6 +15,15 @@ landed on main.
   Office 365 E5 lists an E5 plan.
 - The demo tenant's risky users are all in a state the collector asks for (atRisk or confirmedCompromised); its
   remediated user was one a live run could not return.
+- An Intune assignment whose target does not say its kind, that has no target, or that has no id no longer counts
+  as assigned: a policy with nothing else to go on has no assignment count, and the checks give no answer on it. An
+  assignment that excludes a group now counts for nobody also when its kind is written without the leading `#`.
+  Collect Intune again for the new count.
+- The checks that read saved Intune settings count a setting only when the policy list says its policy is assigned:
+  EP-016, EP-018 and EP-046 look the compliance policy up in `09-intune-compliance-policies.json`, and EP-014 and
+  UX-017 look the update ring up in `09-intune-config-profiles-templates.json`. A setting of a policy the list leaves
+  without a count, does not have, or that names no policy (evidence whose settings rows lack `PolicyId`) gives no
+  answer instead of a pass, and the reason says which.
 
 ## 0.4.3-alpha (2026-12-07)
 

@@ -575,7 +575,11 @@
         "minUpdateGraceDays": 1
       },
       "evidence": [
+        "09-intune-config-profiles-templates.json",
         "09-intune-config-profile-settings.json"
+      ],
+      "evidenceOptional": [
+        "09-intune-config-profiles-templates.json"
       ],
       "pass": "facts.updateRingsWithoutGrace == 0",
       "affected": "facts.updateRingsWithoutGrace",
