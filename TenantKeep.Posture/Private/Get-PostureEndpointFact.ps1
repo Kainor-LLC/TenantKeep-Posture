@@ -497,7 +497,9 @@ function Get-PostureEndpointFact {
         # ASR rules (EP-008) and exclusions (EP-009). The 19 rule ids as the settings catalog names them (18 confirmed on a live policy 2026-10-14;
         # blockwebshellcreationforservers (verify)). Per-rule exclusions sit under <rule>_perruleexclusions and count as exclusions.
         $asrRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockadobereaderfromcreatingchildprocesses', 'blockallofficeapplicationsfromcreatingchildprocesses', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockexecutablecontentfromemailclientandwebmail', 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion', 'blockexecutionofpotentiallyobfuscatedscripts', 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent', 'blockofficeapplicationsfromcreatingexecutablecontent', 'blockofficeapplicationsfrominjectingcodeintootherprocesses', 'blockofficecommunicationappfromcreatingchildprocesses', 'blockpersistencethroughwmieventsubscription', 'blockprocesscreationsfrompsexecandwmicommands', 'blockrebootingmachineinsafemode', 'blockuntrustedunsignedprocessesthatrunfromusb', 'blockuseofcopiedorimpersonatedsystemtools', 'blockwebshellcreationforservers', 'blockwin32apicallsfromofficemacros', 'useadvancedprotectionagainstransomware')
-        $asrRows = @($win | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductionrules_' -and [string](Get-PostureValue $_ 'SettingDefinitionId') -notmatch '_perruleexclusions$' })
+        $asrStates = @('block', 'warn', 'audit', 'off')
+        # The three rules of Microsoft's Standard Protection baseline, where warn is not accepted (below).
+        $standardRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockpersistencethroughwmieventsubscription')
         # Intune merges the rules of every policy that applies to a device, but holds back a rule that two of them set
         # to different states: "Settings that aren't in conflict are merged, while settings that are in conflict aren't
         # added to the superset of rules" (Microsoft's page "Manage attack surface reduction settings with Microsoft
@@ -507,67 +509,233 @@ function Get-PostureEndpointFact {
         # none. So such a rule is judged at its weakest state, which fails it when that state would fail on its own
         # (off, warn on a rule of the Standard Protection baseline below, audit beyond the threshold), and otherwise
         # leaves asrRulesNotConfigured with no answer. A value this does not read (empty, or a state it does not know)
-        # beside one it does could disagree with it, and is judged the same way.
-        # (verify) The page lists Endpoint security, the Defender for Endpoint baseline and the legacy Endpoint
-        # protection profile; a settings catalog policy setting the same rule is taken to conflict the same way, as
-        # Intune reports two policies setting one setting to different values as a conflict.
-        $asrStates = @('block', 'warn', 'audit', 'off')
-        $standardRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockpersistencethroughwmieventsubscription')
-        $setTo = @{}
-        $unreadBy = @{}
-        foreach ($r in $asrRows) {
-            $name = ([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', ''
+        # beside one it does could disagree with it, and is judged the same way; a value not read that is the only one
+        # a rule has is no answer, never "not configured".
+        # The page lists three profiles whose rules are merged: the Endpoint security ASR rules profile and the Defender
+        # for Endpoint baseline, both settings catalog policies here, and the legacy Endpoint protection profile
+        # (Microsoft Defender Exploit Guard), read below from 09-intune-config-profile-settings. (verify) a settings
+        # catalog policy of another kind setting the same rule is taken to conflict the same way, as Intune reports two
+        # policies setting one setting to different values as a conflict.
+        # Which values count: those of a policy that reaches somebody (credit), which also make a rule configured, and
+        # those of a policy assigned to Configuration Manager collections alone (penalty), whose devices get them but
+        # which make no rule configured, the reading the provider takes for every setting that sets a protection lower.
+        # Microsoft's page does not say whether a tenant-attached collection's policy is merged with the others (verify),
+        # so a state it sets beside another is a conflict like any other.
+        # One entry per value a policy sets for a rule: its state, or 'unread'; role credit, penalty, or open (a legacy
+        # profile whose reach is not known, worked out below both ways).
+        $asrEntries = [System.Collections.Generic.List[object]]::new()
+        $asrPolicyName = { param([string] $Name, [string] $Id) if ($Name) { $Name } elseif ($Id) { $Id } else { 'a policy that does not say its name' } }
+        foreach ($r in $saved) {
+            $definition = [string](Get-PostureValue $r 'SettingDefinitionId')
+            if ($definition -notmatch 'attacksurfacereductionrules_' -or $definition -match '_perruleexclusions$' -or [string](Get-PostureValue $r 'Platforms') -notmatch '(?i)windows') { continue }
+            $reach = & $rowReach $r
+            $role = $(if (& $creditIn $reach) { 'credit' } elseif (& $penaltyIn $reach) { 'penalty' })
+            if (-not $role) { continue }
             $val = ([string](Get-PostureValue $r 'Value')) -replace '^.*_', ''
-            $policyName = [string](Get-PostureValue $r 'PolicyName')
-            if (-not $policyName) { $policyName = [string](Get-PostureValue $r 'PolicyId') }
-            if (-not $policyName) { $policyName = 'a policy that does not say its name' }
-            if ($val -notin $asrStates) {
-                if (-not $unreadBy.ContainsKey($name)) { $unreadBy[$name] = [System.Collections.Generic.List[string]]::new() }
-                if (-not $unreadBy[$name].Contains($policyName)) { $unreadBy[$name].Add($policyName) }
-                continue
+            $asrEntries.Add(@{ rule = ($definition -replace '^.*attacksurfacereductionrules_', ''); state = $(if ($val -in $asrStates) { $val } else { 'unread' }); policy = (& $asrPolicyName ([string](Get-PostureValue $r 'PolicyName')) ([string](Get-PostureValue $r 'PolicyId'))); role = $role; key = '' })
+        }
+        # The legacy Endpoint protection profile (windows10EndpointProtectionConfiguration, Graph beta, read from
+        # msgraph-metadata 2026-12-08): a property per rule of the type defenderProtectionType (userDefined, enable,
+        # auditMode, warn, notConfigured), and for most rules a second, named ...Type, of defenderAttackSurfaceType
+        # (userDefined, block, auditMode, warn, disable). Both are read, as values of the same profile. userDefined is
+        # the device's default, which sets nothing. (verify) notConfigured, value 99 where disable is 99 in the other
+        # type, is not documented as either off or unset, so it is a value this does not read. The legacy profile has no
+        # property for the other four rules. A profile with no row for a rule's properties did not have them kept (runs
+        # before 2026-12-08 dropped the script payload rule, whose name reads like a secret's), so its value is not read.
+        $legacyRule = [ordered]@{
+            defenderAdobeReaderLaunchChildProcess = 'blockadobereaderfromcreatingchildprocesses'
+            defenderAdvancedRansomewareProtectionType = 'useadvancedprotectionagainstransomware'
+            defenderBlockPersistenceThroughWmiType = 'blockpersistencethroughwmieventsubscription'
+            defenderEmailContentExecution = 'blockexecutablecontentfromemailclientandwebmail'
+            defenderEmailContentExecutionType = 'blockexecutablecontentfromemailclientandwebmail'
+            defenderOfficeAppsExecutableContentCreationOrLaunch = 'blockofficeapplicationsfromcreatingexecutablecontent'
+            defenderOfficeAppsExecutableContentCreationOrLaunchType = 'blockofficeapplicationsfromcreatingexecutablecontent'
+            defenderOfficeAppsLaunchChildProcess = 'blockallofficeapplicationsfromcreatingchildprocesses'
+            defenderOfficeAppsLaunchChildProcessType = 'blockallofficeapplicationsfromcreatingchildprocesses'
+            defenderOfficeAppsOtherProcessInjection = 'blockofficeapplicationsfrominjectingcodeintootherprocesses'
+            defenderOfficeAppsOtherProcessInjectionType = 'blockofficeapplicationsfrominjectingcodeintootherprocesses'
+            defenderOfficeCommunicationAppsLaunchChildProcess = 'blockofficecommunicationappfromcreatingchildprocesses'
+            defenderOfficeMacroCodeAllowWin32Imports = 'blockwin32apicallsfromofficemacros'
+            defenderOfficeMacroCodeAllowWin32ImportsType = 'blockwin32apicallsfromofficemacros'
+            defenderPreventCredentialStealingType = 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem'
+            defenderProcessCreation = 'blockprocesscreationsfrompsexecandwmicommands'
+            defenderProcessCreationType = 'blockprocesscreationsfrompsexecandwmicommands'
+            defenderScriptDownloadedPayloadExecution = 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent'
+            defenderScriptDownloadedPayloadExecutionType = 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent'
+            defenderScriptObfuscatedMacroCode = 'blockexecutionofpotentiallyobfuscatedscripts'
+            defenderScriptObfuscatedMacroCodeType = 'blockexecutionofpotentiallyobfuscatedscripts'
+            defenderUntrustedExecutable = 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion'
+            defenderUntrustedExecutableType = 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion'
+            defenderUntrustedUSBProcess = 'blockuntrustedunsignedprocessesthatrunfromusb'
+            defenderUntrustedUSBProcessType = 'blockuntrustedunsignedprocessesthatrunfromusb'
+        }
+        $legacyState = @{ block = 'block'; enable = 'block'; auditMode = 'audit'; warn = 'warn'; disable = 'off' }
+        $legacyKind = 'windows10EndpointProtectionConfiguration'
+        $profileSettings = & $load '09-intune-config-profile-settings'
+        # Why the legacy profiles could not be read, or nothing.
+        $legacyUnread = $null
+        if ($null -eq $profileSettings) { $legacyUnread = "09-intune-config-profile-settings.json was not collected, so the rules a legacy Endpoint protection profile (Microsoft Defender Exploit Guard) sets are not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        elseif (-not (Test-PostureRowValue @(& $rows $profileSettings) 'Type', 'PolicyId', 'Setting')) { $legacyUnread = "A row of 09-intune-config-profile-settings.json does not say its profile, its kind or its setting, so it could be a rule a legacy Endpoint protection profile (Microsoft Defender Exploit Guard) sets. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        else {
+            $legacyRows = @(& $rows $profileSettings | Where-Object { [string](Get-PostureValue $_ 'Type') -eq $legacyKind })
+            $listedProfiles = @{}
+            foreach ($p in @(& $rows $templates | Where-Object { [string](Get-PostureValue $_ 'Type') -eq $legacyKind })) { $profileId = [string](Get-PostureValue $p 'Id'); if ($profileId) { $listedProfiles[$profileId] = $p } }
+            # Every legacy profile the settings have, and every one the list has that may reach somebody: one listed
+            # with no settings saved has had none kept, so its values are not read.
+            $legacyIds = @(@($legacyRows | ForEach-Object { [string](Get-PostureValue $_ 'PolicyId') }) + @($listedProfiles.get_Keys() | Where-Object { (Get-PostureIntuneReach -Policy $listedProfiles[$_]) -ne 'none' }) | Sort-Object -Unique)
+            foreach ($profileId in $legacyIds) {
+                # Whom it reaches, as a settings catalog policy's is read; not in the list, or the list not collected, is not known.
+                $reach = $(if ($listedProfiles.ContainsKey($profileId)) { Get-PostureIntuneReach -Policy $listedProfiles[$profileId] } else { 'unknown' })
+                $role = switch ($reach) { 'reaches' { 'credit' } 'cmOnly' { 'penalty' } 'unknown' { 'open' } default { $null } }
+                if (-not $role) { continue }
+                $mine = @($legacyRows | Where-Object { [string](Get-PostureValue $_ 'PolicyId') -eq $profileId })
+                $listedName = $(if ($listedProfiles.ContainsKey($profileId)) { [string](Get-PostureValue $listedProfiles[$profileId] 'DisplayName') })
+                $profileName = & $asrPolicyName $(if ($mine.Count -gt 0 -and [string](Get-PostureValue $mine[0] 'PolicyName')) { [string](Get-PostureValue $mine[0] 'PolicyName') } else { $listedName }) $profileId
+                foreach ($rule in @($legacyRule.get_Values() | Select-Object -Unique)) {
+                    $props = @($legacyRule.get_Keys() | Where-Object { $legacyRule[$_] -eq $rule })
+                    $values = @($mine | Where-Object { [string](Get-PostureValue $_ 'Setting') -in $props })
+                    $states = @(if ($values.Count -eq 0) { 'unread' } else {
+                            foreach ($row in $values) {
+                                $said = [string](Get-PostureValue $row 'Value')
+                                if ($said -ceq 'userDefined') { continue }
+                                if ($legacyState.ContainsKey($said)) { $legacyState[$said] } else { 'unread' }
+                            }
+                        })
+                    foreach ($s in @($states | Select-Object -Unique)) { $asrEntries.Add(@{ rule = $rule; state = $s; policy = $profileName; role = $role; key = $profileId }) }
+                }
             }
-            if (-not $setTo.ContainsKey($name)) { $setTo[$name] = [ordered]@{} }
-            if (-not $setTo[$name].Contains($val)) { $setTo[$name][$val] = [System.Collections.Generic.List[string]]::new() }
-            if (-not $setTo[$name][$val].Contains($policyName)) { $setTo[$name][$val].Add($policyName) }
         }
-        $state = @{}
-        $asrUncertain = @{}
-        foreach ($name in @($setTo.get_Keys())) {
-            # A rule id this check does not judge leaves it alone, whatever its policies say.
-            if ($name -notin $asrRules) { continue }
-            $byState = $setTo[$name]
-            $read = @($asrStates | Where-Object { $byState.Contains($_) })
-            if ($read.Count -eq 1 -and -not $unreadBy.ContainsKey($name)) { $state[$name] = $read[0]; continue }
-            # The weakest as this check judges it: warn is below audit on a rule of the Standard Protection baseline.
-            $order = $(if ($name -in $standardRules) { @('off', 'warn', 'audit', 'block') } else { @('off', 'audit', 'warn', 'block') })
-            $state[$name] = @($order | Where-Object { $_ -in $read })[0]
-            $said = @($read | ForEach-Object { "$_ in $(@($byState[$_] | Sort-Object) -join ', ')" }) -join '; '
-            $detail = $(if ($read.Count -gt 1) { "set differently by the assigned policies ($said)" } else { "set to $said" })
-            if ($unreadBy.ContainsKey($name)) { $detail += ", and $(@($unreadBy[$name] | Sort-Object) -join ', ') sets it to a value TenantKeep does not read, which could disagree" }
-            $asrUncertain[$name] = "$detail; on a device that gets policies that disagree, Intune applies none of them"
+
+        # EP-008 judged on a set of entries, each credit or penalty.
+        $judgeAsr = {
+            param([object[]] $Entries)
+            $setTo = @{}; $unreadBy = @{}; $credited = @{}
+            foreach ($e in $Entries) {
+                $name = $e.rule
+                if ($name -notin $asrRules) { continue }
+                if ($e.role -eq 'credit') { $credited[$name] = $true }
+                if ($e.state -eq 'unread') {
+                    if (-not $unreadBy.ContainsKey($name)) { $unreadBy[$name] = [System.Collections.Generic.List[string]]::new() }
+                    if (-not $unreadBy[$name].Contains($e.policy)) { $unreadBy[$name].Add($e.policy) }
+                    continue
+                }
+                if (-not $setTo.ContainsKey($name)) { $setTo[$name] = [ordered]@{} }
+                if (-not $setTo[$name].Contains($e.state)) { $setTo[$name][$e.state] = [System.Collections.Generic.List[string]]::new() }
+                if (-not $setTo[$name][$e.state].Contains($e.policy)) { $setTo[$name][$e.state].Add($e.policy) }
+            }
+            $state = @{}; $uncertain = [ordered]@{}; $unreadRules = @{}; $readRules = @{}
+            foreach ($name in $asrRules) {
+                # A rule no policy that reaches somebody sets is not configured, whatever a collection's policy sets.
+                if (-not $credited.ContainsKey($name)) { continue }
+                $byState = $(if ($setTo.ContainsKey($name)) { $setTo[$name] } else { [ordered]@{} })
+                $read = @($asrStates | Where-Object { $byState.Contains($_) })
+                if ($unreadBy.ContainsKey($name)) { $unreadRules[$name] = @($unreadBy[$name] | Sort-Object) }
+                if ($read.Count -eq 1 -and -not $unreadBy.ContainsKey($name)) { $state[$name] = $read[0]; continue }
+                if ($read.Count -eq 0) {
+                    # Only values this does not read: no state at all, which is no answer, not "not configured".
+                    $uncertain[$name] = "set by $(@($unreadBy[$name] | Sort-Object) -join ', ') to a value TenantKeep does not read"
+                    continue
+                }
+                $readRules[$name] = $true
+                # The weakest as this check judges it: warn is below audit on a rule of the Standard Protection baseline.
+                $order = $(if ($name -in $standardRules) { @('off', 'warn', 'audit', 'block') } else { @('off', 'audit', 'warn', 'block') })
+                $state[$name] = @($order | Where-Object { $_ -in $read })[0]
+                $said = @($read | ForEach-Object { "$_ in $(@($byState[$_] | Sort-Object) -join ', ')" }) -join '; '
+                $detail = $(if ($read.Count -gt 1) { "set differently by the assigned policies ($said)" } else { "set to $said" })
+                if ($unreadBy.ContainsKey($name)) { $detail += ", and $(@($unreadBy[$name] | Sort-Object) -join ', ') sets it to a value TenantKeep does not read, which could disagree" }
+                $uncertain[$name] = "$detail; on a device that gets policies that disagree, Intune applies none of them"
+            }
+            $f = [ordered]@{}
+            $f.asrRulesKnown = $asrRules.Count
+            # A rule whose state is not certain is counted where its weakest state fails it (audit, off), and otherwise
+            # in asrRulesUncertain, never under block.
+            $f.asrRulesBlock = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -in @('block', 'warn') -and -not $uncertain.Contains($_) }).Count
+            $f.asrRulesAudit = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'audit' }).Count
+            $f.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
+            $f.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) -and -not $uncertain.Contains($_) }).Count
+            $f.asrRulesUncertain = @($asrRules | Where-Object { $uncertain.Contains($_) -and -not ($state.ContainsKey($_) -and $state[$_] -in @('audit', 'off')) }).Count
+            # Warn lets a user go on past the block. It is accepted for most rules, but not for the three rules of
+            # Microsoft's Standard Protection baseline (vulnerable signed drivers, credential stealing from LSASS,
+            # persistence through WMI event subscription), which Maester's MT.1178 asks to be in block or audit and ranks
+            # warn below audit for. (verify) Microsoft does not offer warn for every rule.
+            $f.asrStandardRulesWarn = @($standardRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'warn' }).Count
+            $auditOver = $(if ($null -ne $t.maxAsrRulesAudit) { $f.asrRulesAudit -gt [int]$t.maxAsrRulesAudit } else { $null })
+            # Fails on something no other value can take back: a rule off, warn on a Standard Protection rule, audit
+            # beyond the threshold.
+            $firm = $f.asrRulesOff -gt 0 -or $f.asrStandardRulesWarn -gt 0 -or $auditOver -eq $true
+            $passes = $(if ($firm -or $f.asrRulesNotConfigured -gt 0) { $false } elseif ($uncertain.get_Count() -gt 0 -or $null -eq $auditOver) { $null } else { $true })
+            $list = @($asrRules | Where-Object { $uncertain.Contains($_) -or -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') -or ($state[$_] -eq 'warn' -and $_ -in $standardRules) } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($uncertain.Contains($_)) { $uncertain[$_] } elseif (-not $state.ContainsKey($_)) { 'not configured' } elseif ($state[$_] -eq 'warn') { 'warn, which this check does not accept for a rule of the Standard Protection baseline' } else { $state[$_] }) } })
+            @{ facts = $f; uncertain = $uncertain; unreadRules = $unreadRules; readRules = $readRules; firm = $firm; passes = $passes; affected = $list }
         }
-        $facts.asrRulesKnown = $asrRules.Count
-        $facts.asrRulesBlock = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -in @('block', 'warn') }).Count
-        $facts.asrRulesAudit = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'audit' }).Count
-        $facts.asrRulesOff = @($asrRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'off' }).Count
-        $facts.asrRulesNotConfigured = @($asrRules | Where-Object { -not $state.ContainsKey($_) }).Count
-        # Warn lets a user go on past the block. It is accepted for most rules, but not for the three rules of
-        # Microsoft's Standard Protection baseline (vulnerable signed drivers, credential stealing from LSASS,
-        # persistence through WMI event subscription), which Maester's MT.1178 asks to be in block or audit and ranks
-        # warn below audit for. (verify) Microsoft does not offer warn for every rule.
-        $facts.asrStandardRulesWarn = @($standardRules | Where-Object { $state.ContainsKey($_) -and $state[$_] -eq 'warn' }).Count
-        # A rule judged at its weakest state, which would pass on its own, gives the check no answer: a fail on another
-        # rule stands, and a pass is none. When nothing else fails, the reason names the rules and their policies, since
-        # a check with no answer lists no rows. A check named here has no answer whatever its facts, so it is named only
-        # when the facts would otherwise pass.
+
+        # A legacy profile whose reach is not known is worked out each way: reaching somebody, reaching a Configuration
+        # Manager collection alone, and reaching nobody. Up to four such profiles, every combination; the answer stands
+        # when every one gives it. Past four, a fail stands only on a rule none of them sets. The counts published are
+        # those without the profiles, which is one of the ways, so no count rests on a guess about whom they reach; with
+        # the ways apart, the check and the chart have no answer.
+        $asrKnown = @($asrEntries | Where-Object { $_.role -ne 'open' })
+        $asrOpen = @($asrEntries | Where-Object { $_.role -eq 'open' -and $_.rule -in $asrRules })
+        $openKeys = @($asrOpen | ForEach-Object { $_.key } | Sort-Object -Unique)
+        $openNames = @($asrOpen | ForEach-Object { $_.policy } | Sort-Object -Unique)
+        $asrOpenReason = $null
+        if ($openKeys.Count -eq 0) { $asr = & $judgeAsr $asrKnown }
+        else {
+            $ways = @('credit', 'penalty', 'none')
+            $results = [System.Collections.Generic.List[object]]::new()
+            if ($openKeys.Count -le 4) {
+                for ($combo = 0; $combo -lt [Math]::Pow(3, $openKeys.Count); $combo++) {
+                    $pick = @{}; $n = $combo
+                    foreach ($key in $openKeys) { $pick[$key] = $ways[$n % 3]; $n = [Math]::Floor($n / 3) }
+                    $results.Add((& $judgeAsr @($asrKnown + @($asrOpen | Where-Object { $pick[$_.key] -ne 'none' } | ForEach-Object { @{ rule = $_.rule; state = $_.state; policy = $_.policy; role = $pick[$_.key]; key = $_.key } }))))
+                }
+                $asr = & $judgeAsr $asrKnown
+                $answers = @($results | ForEach-Object { $_.passes })
+                $settled = @($answers | Where-Object { $_ -eq $false }).Count -eq $answers.Count -or @($answers | Where-Object { $_ -eq $true }).Count -eq $answers.Count
+                # Every way with no answer: the check has none whoever the profiles reach.
+                $turns = $(if (@($answers | Where-Object { $null -ne $_ }).Count -eq 0) { '' } else { ', and the answer turns on it' })
+            }
+            else {
+                $asr = & $judgeAsr $asrKnown
+                $touched = @($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique)
+                $settled = @($asr.affected | Where-Object { $_.name -notin $touched -and -not $asr.uncertain.Contains($_.name) -and $_.detail -ne 'audit' }).Count -gt 0
+                $turns = ', and the answer may turn on it'
+            }
+            if (-not $settled) {
+                $profiles = $(if ($openNames.Count -eq 1) { "the legacy Endpoint protection profile $($openNames[0]) reaches" } else { "the legacy Endpoint protection profiles $($openNames -join ', ') reach" })
+                $asrOpenReason = "Whom $profiles is not in 09-intune-config-profiles-templates.json$($turns): $(@($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique) -join ', ') $(if (@($asrOpen | ForEach-Object { $_.rule } | Sort-Object -Unique).Count -eq 1) { 'is' } else { 'are' }) set there. Check the assignments in the Intune admin center, then collect Intune again ($(Get-PostureResumeCommand -Collector Intune))."
+            }
+        }
+        foreach ($k in @($asr.facts.Keys)) { $facts[$k] = $asr.facts[$k] }
+        $asrUncertain = $asr.uncertain
+        # A rule judged at its weakest state, which would pass on its own, or one with only a value not read, gives
+        # the check no answer: a fail on another rule stands, and a pass is none. When nothing else fails, the reason
+        # names the rules and their policies, since a check with no answer lists no rows. A check named here has no
+        # answer whatever its facts, so it is named only when the facts would otherwise pass.
+        $asrWhy = [System.Collections.Generic.List[string]]::new()
         if ($asrUncertain.get_Count() -gt 0 -and $facts.asrRulesNotConfigured -eq 0) {
             $facts.asrRulesNotConfigured = $null
-            if ($facts.asrRulesOff -eq 0 -and $facts.asrStandardRulesWarn -eq 0 -and $null -ne $t.maxAsrRulesAudit -and $facts.asrRulesAudit -le [int]$t.maxAsrRulesAudit) {
-                $which = @($asrRules | Where-Object { $asrUncertain.ContainsKey($_) } | ForEach-Object { "$_ is $($asrUncertain[$_])." }) -join ' '
-                $notEvaluated['EP-008'] = "$which Which devices the policies share is not in the policy data: where they are apart, each device holds a state this check accepts. Make the policies agree, or check in Intune that no device is in the groups of both."
+            if (-not $asr.firm -and $null -ne $t.maxAsrRulesAudit) {
+                $which = @($asrRules | Where-Object { $asrUncertain.Contains($_) } | ForEach-Object { "$_ is $($asrUncertain[$_])." }) -join ' '
+                $unreadNamed = @($asrRules | Where-Object { $asrUncertain.Contains($_) -and $asr.unreadRules.ContainsKey($_) })
+                $conflicts = @($asrRules | Where-Object { $asrUncertain.Contains($_) -and -not $asr.unreadRules.ContainsKey($_) })
+                if ($unreadNamed.Count -eq 0) { $asrWhy.Add("$which Which devices the policies share is not in the policy data: where they are apart, each device holds a state this check accepts. Make the policies agree, or check in Intune that no device is in the groups of both.") }
+                else {
+                    # A value not read may be one this check does not accept, so nothing is said of what a device holds.
+                    $unreadPolicies = @($unreadNamed | ForEach-Object { $asr.unreadRules[$_] } | Sort-Object -Unique)
+                    $tail = "Check in Intune what $(if ($unreadPolicies.Count -eq 1) { 'that policy sets' } else { 'those policies set' }) the $(if ($unreadNamed.Count -eq 1) { 'rule' } else { 'rules' }) to."
+                    $shared = $(if ($conflicts.Count -gt 0) { ' Which devices the policies share is not in the policy data. Make the policies that disagree agree, or check in Intune that no device is in the groups of both.' } elseif (@($unreadNamed | Where-Object { $asr.readRules.ContainsKey($_) }).Count -gt 0) { ' Which devices the policies share is not in the policy data.' } else { '' })
+                    $asrWhy.Add("$which$shared $tail")
+                }
             }
         }
-        $affected.asrRulesNotBlocking = @($asrRules | Where-Object { $asrUncertain.ContainsKey($_) -or -not $state.ContainsKey($_) -or $state[$_] -notin @('block', 'warn') -or ($state[$_] -eq 'warn' -and $_ -in $standardRules) } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ($asrUncertain.ContainsKey($_)) { $asrUncertain[$_] } elseif (-not $state.ContainsKey($_)) { 'not configured' } elseif ($state[$_] -eq 'warn') { 'warn, which this check does not accept for a rule of the Standard Protection baseline' } else { $state[$_] }) } })
+        # With no answer for a reason no rule's count shows (whom a profile reaches, or the profiles not read), the
+        # counts the chart would draw from are not known either.
+        if ($asrOpenReason) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($asrOpenReason) }
+        # The legacy profiles not read: a profile can add a state to a rule, never take one away, so a fail on a rule
+        # off, warn on a Standard Protection rule or audit beyond the threshold stands; any other answer is none.
+        if ($legacyUnread -and -not $asr.firm) { $facts.asrRulesNotConfigured = $null; $facts.asrRulesUncertain = $null; $asrWhy.Add($legacyUnread) }
+        if ($asrWhy.Count -gt 0) { $notEvaluated['EP-008'] = $asrWhy -join ' ' }
+        $affected.asrRulesNotBlocking = $asr.affected
         $exclusions = @($winAny | Where-Object { [string](Get-PostureValue $_ 'SettingDefinitionId') -match 'attacksurfacereductiononlyexclusions$|_perruleexclusions$' } | ForEach-Object { $r = $_; ([string](Get-PostureValue $r 'Value')) -split '\|' | Where-Object { $_ } | ForEach-Object { [ordered]@{ name = $_; detail = $(if ([string](Get-PostureValue $r 'SettingDefinitionId') -match '_perruleexclusions$') { 'exclusion for ' + (([string](Get-PostureValue $r 'SettingDefinitionId')) -replace '^.*attacksurfacereductionrules_', '' -replace '_perruleexclusions$', '') } else { 'ASR-only exclusion' }) } } })
         $facts.asrExclusions = $exclusions.Count
         $affected.asrExclusions = $exclusions

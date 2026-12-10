@@ -461,6 +461,10 @@ function Invoke-PostureIntuneCollection {
     # (the update ring deadlines, systemIntegrityProtectionEnabled, securityBlockJailbrokenDevices, wiFiSecurityType,
     # the iOS passcode settings and osMinimumVersion) are numbers, flags or short words, which both rules keep.
     $secretName = '(?i)(key|password|passcode|secret|exitcode|token|certificate|payload|xml|blob|license)'
+    # Names that match but are no secret: the legacy Endpoint protection profile's attack surface reduction rule for
+    # scripts that launch downloaded content, an enumeration (defenderProtectionType and defenderAttackSurfaceType in
+    # Graph's beta metadata, read 2026-12-08), which EP-008 reads. Its value is still held to the plain text rule.
+    $notSecretName = '^defenderScriptDownloadedPayloadExecution(Type)?$'
     # The longest text value written, in characters: it bounds the length of one value, not how many rows are read
     # (tests/Caps.Tests.ps1 lists it as no cap).
     $maxPlainSettingLength = 64
@@ -473,7 +477,7 @@ function Invoke-PostureIntuneCollection {
         # configured": passcodeMinimumLength left unset is a fail for DEV-049, where a row left out would be no answer.
         if ($null -eq $Value) { return $false }
         if (& $isNumberOrFlag $Value) { return $false }
-        if ($Name -match $secretName) { return $true }
+        if ($Name -match $secretName -and $Name -notmatch $notSecretName) { return $true }
         @(@($Value) | Where-Object { $null -ne $_ -and -not (& $isNumberOrFlag $_) -and -not (& $plainText ([string]$_)) }).Count -gt 0
     }
     $scalarRows = {

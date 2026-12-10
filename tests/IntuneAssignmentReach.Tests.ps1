@@ -459,12 +459,13 @@ Describe 'Attack surface reduction rules in warn (EP-008)' {
     BeforeAll {
         $script:AsrPrefix = 'device_vendor_msft_policy_config_defender_attacksurfacereductionrules_'
         $script:AsrRules = @('blockabuseofexploitedvulnerablesigneddrivers', 'blockadobereaderfromcreatingchildprocesses', 'blockallofficeapplicationsfromcreatingchildprocesses', 'blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem', 'blockexecutablecontentfromemailclientandwebmail', 'blockexecutablefilesrunningunlesstheymeetprevalenceagetrustedlistcriterion', 'blockexecutionofpotentiallyobfuscatedscripts', 'blockjavascriptorvbscriptfromlaunchingdownloadedexecutablecontent', 'blockofficeapplicationsfromcreatingexecutablecontent', 'blockofficeapplicationsfrominjectingcodeintootherprocesses', 'blockofficecommunicationappfromcreatingchildprocesses', 'blockpersistencethroughwmieventsubscription', 'blockprocesscreationsfrompsexecandwmicommands', 'blockrebootingmachineinsafemode', 'blockuntrustedunsignedprocessesthatrunfromusb', 'blockuseofcopiedorimpersonatedsystemtools', 'blockwebshellcreationforservers', 'blockwin32apicallsfromofficemacros', 'useadvancedprotectionagainstransomware')
-        # EP-008 on one assigned Windows policy that blocks every rule but $Warn, which it sets to warn.
+        # EP-008 on one assigned Windows policy that blocks every rule but $Warn, which it sets to warn, and no legacy
+        # Endpoint protection profile (an empty 09-intune-config-profile-settings: without the file EP-008 cannot pass).
         $script:Asr = {
             param([string] $Warn)
             $policy = [ordered]@{ Id = 'asr'; Name = 'ASR'; Platforms = 'windows10'; Technologies = 'mdm,microsoftSense'; TemplateFamily = 'endpointSecurityAttackSurfaceReduction'; TemplateDisplayName = 'Attack Surface Reduction Rules'; Assignments = 1; Targets = @('group') }
             $settings = @($script:AsrRules | ForEach-Object { [ordered]@{ PolicyId = 'asr'; PolicyName = 'ASR'; Platforms = 'windows10'; SettingDefinitionId = "$($script:AsrPrefix)$_"; Value = "$($script:AsrPrefix)$($_)_$(if ($_ -eq $Warn) { 'warn' } else { 'block' })" } })
-            (& $script:Judge (& $script:Each 1) -Extra @{ '09-intune-config-profiles-settings-catalog' = @($policy); '09-intune-policy-settings' = $settings; '09-intune-unassigned-policy-settings' = @() })['EP-008']
+            (& $script:Judge (& $script:Each 1) -Extra @{ '09-intune-config-profiles-settings-catalog' = @($policy); '09-intune-policy-settings' = $settings; '09-intune-unassigned-policy-settings' = @(); '09-intune-config-profile-settings' = @() })['EP-008']
         }
     }
 

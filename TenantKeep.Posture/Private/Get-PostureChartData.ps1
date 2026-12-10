@@ -478,9 +478,21 @@ function Get-PostureChartData {
     $ep = $(if ($DomainFacts.Contains('endpoint')) { $DomainFacts['endpoint'] } else { $null })
     if ($ep -and $ep.Contains('asrRulesBlock')) {
         $rule = @{}; foreach ($k in 'Block', 'Audit', 'Off', 'NotConfigured') { $rule[$k] = Get-PostureNumber $ep "asrRules$k" }
+        # A rule whose state is not certain (policies that disagree, or a value not read) is a segment of its own since
+        # 2026-12-08, never under Block. EP-008 then leaves asrRulesNotConfigured with no answer when no rule is unset,
+        # so that count is worked out from the others. Facts from before have no asrRulesUncertain.
+        $segment = @((& $item 'Block' $rule.Block 'ok'), (& $item 'Audit' $rule.Audit 'warn'), (& $item 'Off' $rule.Off 'err'))
+        $unsure = 0
+        if ($ep.Contains('asrRulesUncertain')) {
+            $unsure = Get-PostureNumber $ep 'asrRulesUncertain'
+            $total = Get-PostureNumber $ep 'asrRulesKnown'
+            if ($null -eq $rule.NotConfigured -and $null -notin @($total, $unsure, $rule.Block, $rule.Audit, $rule.Off)) { $rule.NotConfigured = [Math]::Max(0, $total - $unsure - $rule.Block - $rule.Audit - $rule.Off) }
+            $segment += , (& $unk 'Not certain' $unsure)
+        }
+        $segment += , (& $item 'Not configured' $rule.NotConfigured 'na')
         $out.asr = [ordered]@{
-            segment  = @((& $item 'Block' $rule.Block 'ok'), (& $item 'Audit' $rule.Audit 'warn'), (& $item 'Off' $rule.Off 'err'), (& $item 'Not configured' $rule.NotConfigured 'na'))
-            takeaway = $(if ($null -in @($rule.get_Values())) { 'How the attack surface reduction rules are set was read in part.' } else { "$($rule.Block) attack surface reduction rules block; $($rule.Audit + $rule.Off + $rule.NotConfigured) do not." })
+            segment  = $segment
+            takeaway = $(if ($null -in @($rule.get_Values()) -or $null -eq $unsure) { 'How the attack surface reduction rules are set was read in part.' } else { "$($rule.Block) attack surface reduction rules block; $($rule.Audit + $rule.Off + $rule.NotConfigured) do not.$(if ($unsure -gt 0) { " $unsure more $(if ($unsure -eq 1) { 'is' } else { 'are' }) set by policies that disagree, or to a value TenantKeep does not read." })" })
         }
     }
     $vul = & $load 'def-04-vulnerabilities-summary'
