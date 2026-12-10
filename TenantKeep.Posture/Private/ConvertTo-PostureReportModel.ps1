@@ -569,14 +569,17 @@ function ConvertTo-PostureReportModel {
     $approveLink = [string]$(if ($tenantId -and -not $ownMainClientId -and @($failures | Where-Object { & $approveAt $_ }).Count -gt 0) { try { Get-PostureConsentLink -TenantId ([string]$tenantId) } catch { '' } })
     # The block made to be sent holds none of the names the run knows (the first time a run has a failure to show).
     $supportIndex = $(if ($failures.Count) { try { Get-PostureSupportNameIndex -Evidence $runLayout.evidence -Text @($failures | ForEach-Object { "$($_['message']) $($_['request']) $($_['step'])" }) } catch { Write-Verbose "The run's names were not read for the support blocks: $($_.Exception.Message)"; $null } })
+    # The client folder the run plan names, written <the client folder> in the blocks, with the folders above it.
+    $supportClient = $(if ($plan) { [string](Get-PostureValue $plan 'client') } else { '' })
     $fullTierForHealth = ($Entitlement['domains'] -is [string] -and $Entitlement['domains'] -eq '*')
     $runHealth = [ordered]@{
         failures = @($failures | Sort-Object { $causeOrder[[string]$_['cause']] }, { [string]$_['collector'] }, { [string]$_['step'] } | ForEach-Object {
                 [ordered]@{ collector = [string]$_['collector']; step = [string]$_['step']; cause = [string]$_['cause']; causeLabel = $(if (& $lacksPermission $_) { 'Needs a permission' } elseif (Test-PostureTeamsSignInOffer -Failure $_) { 'Needs the Teams sign-in' } else { $causeLabel[[string]$_['cause']] }); otherWay = (Test-PostureTeamsSignInOffer -Failure $_); advice = (Get-PostureFailureAdvice -Failure $_ -Folder $Evidence -OwnClientId $ownMainClientId -TenantId ([string]$tenantId)); approve = $(if (& $approveAt $_) { $approveLink } else { '' }); roles = @($_['roles']); licence = [string]$_['licence']; message = (Resolve-PostureResumeCommand -Text ([string]$_['message']) -Folder $Evidence -Stored)
-                    support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex)
-                    # The block the copy made to share shows instead (ConvertTo-PostureRedactedReport): the same, with the
-                    # run's folder and those above it written by what they are.
-                    supportShared = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex -RunFolder $runLayout.root)
+                    # Made to be pasted to support from the private report as from the copy made to share, so the same
+                    # in both: the run's folder written <run folder> and those above it by what they are, as the
+                    # diagnostics zip writes them. Support has no use for the path, and a folder above it can name the
+                    # account.
+                    support = (Get-PostureSupportDetail -Failure $_ -RunName (Split-Path $runLayout.root -Leaf) -Build ([string]$buildState.detail) -Name @($tenantName, $clientName, $(if ($runAs) { [string](Get-PostureValue $runAs 'account') })) -Index $supportIndex -RunFolder $runLayout.root -ClientFolder $supportClient)
                 }
             })
         byCause  = [ordered]@{}

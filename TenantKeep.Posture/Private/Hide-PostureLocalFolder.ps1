@@ -16,9 +16,15 @@ function Hide-PostureLocalFolder {
         in it doubled), the quotes go with it. The deepest folder first, so a path under the run says <run folder>.
 
         A folder above one in -Above is hidden down to the home folder and no further: the home folder and the folders
-        above it are left to ConvertTo-PostureTildePath, and a folder one step below the root (/work, /tmp, C:\Users)
-        names nobody. A line that ends inside the folder or one above it, cut short (a step's message is cut at 600
-        characters), loses what is left of it, with any ... after it.
+        above it are left to ConvertTo-PostureTildePath, and a folder one step below the root (/work, /tmp, C:\Users,
+        \\server\share\tools) names nobody. A share's server and name are its root, as a drive is.
+
+        A line that ends inside the folder or one above it, cut short (a step's message is cut at 600 characters),
+        loses what is left of it, with any ellipsis after it (... or the one character, a space before it included,
+        as PowerShell's error view writes it): from two steps below the root on, the home folder's own name included,
+        since a part of it names the account and the ~ rule cannot find a part. A line that ends at the home folder
+        itself is left to the ~ rule. A folder that is a root (/, K:\) or a bare name has no folder above it, and
+        a -Folder key with no separator in it (acme-co, .) is a word of the text, not a folder, and is left as it is.
 
         A separator is found as it is or with a backslash before it, as JSON writes it (\/, and \\ on Windows). A Windows
         folder (a drive or a backslash in it) is found in any case and with either slash. Other folders a text names
@@ -48,20 +54,24 @@ function Hide-PostureLocalFolder {
         $split = { param([string] $Path) @($Path -split $(if (& $onWindows $Path) { '[\\/]' } else { '/' })) }
         $same = { param([string] $A, [string] $B) if (& $onWindows $A) { [string]::Equals(($A -replace '\\', '/'), ($B -replace '\\', '/'), [System.StringComparison]::OrdinalIgnoreCase) } else { $A -ceq $B } }
         $homeParts = @(if ($HomeFolder) { & $split $HomeFolder.TrimEnd('\', '/') })
+        # How many parts the root takes: one (/, C:), or four for a share (\\server\share splits into '', '', server, share).
+        $rootOf = { param([string[]] $Parts) $(if ($Parts.Count -ge 4 -and $Parts[0] -eq '' -and $Parts[1] -eq '' -and $Parts[2] -and $Parts[3]) { 4 } else { 1 }) }
         $all = [ordered]@{}
-        foreach ($f in @($Folder.get_Keys())) { $at = ([string]$f).TrimEnd('\', '/'); if ($at -and $at -notmatch '^[A-Za-z]:$' -and -not $all.Contains($at)) { $all[$at] = [string]$Folder[$f] } }
+        foreach ($f in @($Folder.get_Keys())) { $at = ([string]$f).TrimEnd('\', '/'); if ($at -and $at -notmatch '^[A-Za-z]:$' -and $at.IndexOfAny([char[]]'/\') -ge 0 -and -not $all.Contains($at)) { $all[$at] = [string]$Folder[$f] } }
         $cut = [System.Collections.Generic.List[object]]::new()
         foreach ($f in @($Above | Where-Object { $_ })) {
-            $parts = & $split $f.TrimEnd('\', '/')
+            # As an array always: a root (/, K:\) or a bare name splits into one part, which PowerShell would unwrap.
+            $parts = @(& $split $f.TrimEnd('\', '/'))
+            $root = & $rootOf $parts
             # Each folder above it, two steps below the root at least, that is neither the home folder nor above it.
-            for ($n = $parts.Count - 1; $n -ge 3; $n--) {
+            for ($n = $parts.Count - 1; $n -ge $root + 2; $n--) {
                 $up = $parts[0..($n - 1)] -join $(if (& $onWindows $f) { '\' } else { '/' })
                 $atOrAboveHome = $homeParts.Count -gt 0 -and $n -le $homeParts.Count -and (& $same $up ($homeParts[0..($n - 1)] -join $(if (& $onWindows $f) { '\' } else { '/' })))
                 if ($atOrAboveHome) { break }
                 if (-not $all.Contains($up)) { $all[$up] = '<a folder of this machine>' }
             }
             # Text cut short inside the folder or a folder above it: from two steps below the root on.
-            if ($parts.Count -ge 3) { $cut.Add(@{ path = $f.TrimEnd('\', '/'); from = ($parts[0..1] -join '/').Length + 2; windows = (& $onWindows $f) }) }
+            if ($parts.Count -ge $root + 2) { $cut.Add(@{ path = $f.TrimEnd('\', '/'); from = ($parts[0..$root] -join '/').Length + 2; windows = (& $onWindows $f) }) }
         }
         # A separator as the text may write it: as it is, or with a backslash before it, as JSON does (\/ and \\).
         $separatorOf = { param([bool] $Windows) $(if ($Windows) { '(?:\\\\|\\|/)' } else { '\\?/' }) }
@@ -75,11 +85,16 @@ function Hide-PostureLocalFolder {
             })
         # Text cut short: the start of the folder, from its first .from characters to all but its last, ending a line
         # (past any dots). Each character after the first .from is optional in turn, so the longest start is found.
+        # Not the home folder itself ending the line, which the ~ rule writes as ~.
+        # PowerShell's error view writes a space before the ellipsis of a line it cuts.
+        $lineEnd = '(?:[ \t]*(?:\.\.\.|\u2026))?(?=[ \t]*(?:\r?\n|\z))'
+        $homeTrimmed = $(if ($HomeFolder) { $HomeFolder.TrimEnd('\', '/') } else { '' })
         $cutPatterns = @(foreach ($c in $cut) {
                 $pieces = @(foreach ($ch in $c.path.ToCharArray()) { if ($ch -eq '/' -or $ch -eq '\') { & $separatorOf $c.windows } else { [regex]::Escape([string]$ch) } })
                 $rest = ''
                 for ($i = $pieces.Count - 2; $i -ge $c.from; $i--) { $rest = "(?:$($pieces[$i])$rest)?" }
-                [regex]::new("(?<![\w.~-])$(@($pieces[0..($c.from - 1)]) -join '')$rest(?:\.\.\.|\u2026)?(?=[ \t]*(?:\r?\n|\z))", (& $optionsOf $c.windows))
+                $notHome = $(if ($homeTrimmed) { "(?!$(& $spell $homeTrimmed $c.windows)$lineEnd)" } else { '' })
+                [regex]::new("(?<![\w.~-])$notHome$(@($pieces[0..($c.from - 1)]) -join '')$rest$lineEnd", (& $optionsOf $c.windows))
             })
         $script:PostureLocalFolderPattern[$key] = @{ patterns = $patterns; cut = $cutPatterns }
     }

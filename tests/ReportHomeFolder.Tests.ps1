@@ -84,8 +84,11 @@ Describe 'Paths in the report' {
             foreach ($b in $found) { $b.Groups[2].Value | Should -Not -Match ([regex]::Escape($script:FakeHome)) -Because "$($b.Groups[1].Value) in $($page.name) is copied for support" }
             $blocks[$page.name] = $found[0].Groups[2].Value
         }
-        $blocks['the first run'] | Should -Match ([regex]::Escape("Could not read $(Join-Path '~' 'tenantkeep' 'x.json'); $('~2' + [System.IO.Path]::DirectorySeparatorChar + 'x.json') was left as it was"))
-        foreach ($shown in 'Could not load file or assembly file://~/.local/share/x.dll; the folder ~ was not found; access to ~, or to (~): denied.', 'PS ~&gt; Start-PostureRun; ~: denied; cd ~; ls.', 'HOME=~ PATH=/usr/bin; /Volumes/Backup~/tenantkeep; it ends at ~.') {
+        # The folders between the home folder and the run are written by what they are, as in the diagnostics zip and
+        # the copy made to share (M138b): ~/tenantkeep here.
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        $blocks['the first run'] | Should -Match ([regex]::Escape("Could not read &lt;a folder of this machine&gt;$($sep)x.json; ~2$($sep)x.json was left as it was"))
+        foreach ($shown in 'Could not load file or assembly file://~/.local/share/x.dll; the folder ~ was not found; access to ~, or to (~): denied.', 'PS ~&gt; Start-PostureRun; ~: denied; cd ~; ls.', "HOME=~ PATH=/usr/bin; /Volumes/Backup&lt;a folder of this machine&gt;; it ends at ~.") {
             $blocks['the second run'] | Should -Match ([regex]::Escape("Message: $shown"))
         }
     }

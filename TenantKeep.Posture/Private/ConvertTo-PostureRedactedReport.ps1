@@ -456,17 +456,6 @@ function ConvertTo-PostureRedactedReport {
         return $Node
     }
     foreach ($k in @($copy.get_Keys())) { if ($k -notin 'findings', 'tenantLogo') { $copy[$k] = & $swap $copy[$k] } }
-    # Each failure's block for support is the one made with the run's folder and those above it written by what they
-    # are: the private one has already taken an id or a name out of a folder above the run, so the folder is no longer
-    # found in it.
-    if ($copy['runHealth'] -is [System.Collections.IDictionary] -and $copy['runHealth'].Contains('failures')) {
-        $copy['runHealth']['failures'] = @(foreach ($f in @($copy['runHealth']['failures'])) {
-                if ($f -isnot [System.Collections.IDictionary] -or -not $f.Contains('supportShared')) { $f; continue }
-                $made = [ordered]@{}
-                foreach ($k in @($f.get_Keys())) { if ($k -ne 'supportShared') { $made[$k] = $(if ($k -eq 'support') { $f['supportShared'] } else { $f[$k] }) } }
-                $made
-            })
-    }
     # The brand after that: the client's logo goes, and the logo and icon of whoever prepared it are files on this
     # machine the page reads, never shown as paths, so they stay as they are.
     if ($copy.Contains('brand') -and $copy['brand'] -is [System.Collections.IDictionary]) {
