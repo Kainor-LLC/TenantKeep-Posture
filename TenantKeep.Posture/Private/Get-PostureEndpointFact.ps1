@@ -924,36 +924,36 @@ function Get-PostureEndpointFact {
     # in use, unresponsive one that stopped: mobileThreatPartnerTenantState, Graph beta). Ios- and
     # AndroidMobileApplicationManagementEnabled say its data is used in app protection evaluations; IosEnabled and
     # AndroidEnabled are for compliance and do not count here. A connector counts as connected only when Intune heard
-    # from it at most thresholds.maxMtdHeartbeatDays before the read (DaysSinceLastHeartbeat, which the collector
-    # counts at the read): one that has gone quiet sends no threat level, whatever its state still says. Intune lets a
-    # tenant set how many days without a heartbeat make a partner unresponsive (partnerUnresponsivenessThresholdInDays,
-    # Graph beta), and Microsoft documents no default for it (verify); 7 is DEV-012's bar for Defender's connector. A
-    # heartbeat dated in year 1 (0001-01-01, .NET's empty date) is no date: the connector was never heard from, or Graph
-    # did not say, and the count of days the collector wrote from it before this version is not read.
-    # A connector that does not say its state, its use or its days could be the one, so it leaves the answer open
+    # from it recently enough (Get-PostureMtdHeartbeat, which DEV-012 reads too): within thresholds.maxMtdHeartbeatDays
+    # of the read, or the tenant's own partnerUnresponsivenessThresholdInDays where that is smaller, after which Intune
+    # ignores the partner's data. One that has gone quiet sends no threat level, whatever its state still says, and one
+    # whose heartbeat Graph sent empty, or dated in year 1, has never reported (decided 2026-12-08).
+    # A connector that does not say its state, its use or its heartbeat could be the one, so it leaves the answer open
     # unless another settles it, and no connector at all is a fail. The connector file is optional to both checks:
     # without it a policy that falls short still fails, and one that holds has no answer.
     $mtd = & $load '09-intune-mde-connector'
-    $heard = {
-        param($c)
-        if (-not (Test-PostureRowPresent @($c) 'DaysSinceLastHeartbeat')) { return $null }
-        $at = $null; try { $at = ConvertTo-PostureUtcDateTime (Get-PostureValue $c 'LastHeartbeatDateTime') } catch { $at = $null }
-        if ($null -ne $at -and $at.Year -le 1) { return $null }
-        $n = & $wholeNumber (Get-PostureValue $c 'DaysSinceLastHeartbeat'); if ($null -eq $n) { $null } else { $n -le [int]$t.maxMtdHeartbeatDays }
-    }
+    $connectorName = { param($c) $cid = [string](Get-PostureValue $c 'Id'); if ($cid -eq 'fc780465-2017-40d4-a0c5-307022471b92') { 'Microsoft Defender for Endpoint connector' } else { "Mobile threat defense connector $cid" } }
     foreach ($pair in @(@('Ios', 'iOS', 'IosMobileApplicationManagementEnabled'), @('Android', 'Android', 'AndroidMobileApplicationManagementEnabled'))) {
         $fact = "mtdConnector$($pair[0])"; $threatFact = "appProtectionThreat$($pair[0])"; $id = $(if ($pair[0] -eq 'Ios') { 'EP-061' } else { 'EP-065' })
         $stale = [System.Collections.Generic.List[object]]::new()
+        # What each connector that leaves the answer open does not say, and whether a collection by this version reads it.
+        $unsaid = [System.Collections.Generic.List[string]]::new(); $collectAgain = $false
         $seen = @(if ($null -ne $mtd) {
                 foreach ($c in @(& $rows $mtd)) {
                     $on = & $asks $c 'PartnerState' { param($x) [string]$x -eq 'enabled' }; $used = & $asks $c $pair[2] $isTrue
-                    $recent = & $heard $c
-                    $all = & $every @($on, $used, $recent)
-                    if ($on -eq $true -and $used -eq $true -and $recent -eq $false) {
-                        $cid = [string](Get-PostureValue $c 'Id')
-                        $stale.Add([ordered]@{ name = $(if ($cid -eq 'fc780465-2017-40d4-a0c5-307022471b92') { 'Microsoft Defender for Endpoint connector' } else { "Mobile threat defense connector $cid" }); detail = "enabled, last heard from $(Get-PostureValue $c 'DaysSinceLastHeartbeat') days before the read, more than the $($t.maxMtdHeartbeatDays) allowed" })
+                    $heartbeat = Get-PostureMtdHeartbeat -Row $c -MaxDays ([int]$t.maxMtdHeartbeatDays)
+                    $all = & $every @($on, $used, $heartbeat.recent)
+                    if ($on -eq $true -and $used -eq $true -and $heartbeat.recent -eq $false) { $stale.Add([ordered]@{ name = (& $connectorName $c); detail = $heartbeat.detail }) }
+                    if ($null -eq $all) {
+                        $gaps = @(
+                            if ($null -eq $on) { 'whether it is in use'; $collectAgain = $true }
+                            if ($null -eq $used) { "whether app protection on $($pair[1]) uses its data (earlier runs did not read it)"; $collectAgain = $true }
+                            if ($null -eq $heartbeat.recent) { $heartbeat.unsaid; if ($heartbeat.collectAgain) { $collectAgain = $true } }
+                        )
+                        $unsaid.Add("$(& $connectorName $c) does not say $($gaps -join ', or ')")
+                        'unsure'
                     }
-                    if ($null -eq $all) { 'unsure' } elseif ($all) { 'yes' } else { 'no' }
+                    elseif ($all) { 'yes' } else { 'no' }
                 }
             })
         $facts[$fact] = $(if ($null -eq $mtd) { $null } elseif ($seen -contains 'yes') { $true } elseif ($seen -contains 'unsure') { $null } else { $false })
@@ -963,7 +963,7 @@ function Get-PostureEndpointFact {
         }
         # Said only where the policy holds the bar, so a fail stands and a policy with no answer keeps its own reason.
         if ($null -eq $facts[$fact] -and $facts.Contains($threatFact) -and $facts[$threatFact] -eq $true -and -not $notEvaluated.ContainsKey($id)) {
-            $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json does not say, of a connector, whether it is in use, whether app protection on $($pair[1]) uses its data, or how many days before the read Intune last heard from it (runs before this version did not read the use, and runs before 0.4.1 did not count the days). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })
+            $notEvaluated[$id] = $(if ($null -eq $mtd) { "09-intune-mde-connector.json was not collected, so whether a mobile threat defense connector feeds app protection on $($pair[1]) is not known. Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." } else { "09-intune-mde-connector.json leaves open whether a mobile threat defense connector feeds app protection on $($pair[1]): $($unsaid -join '; ').$(if ($collectAgain) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })" })
         }
     }
 

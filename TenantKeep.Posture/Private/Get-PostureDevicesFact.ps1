@@ -519,20 +519,28 @@ function Get-PostureDevicesFact {
         # Defender's own connector, by its id (the one Microsoft365DSC and Maester use; verify on a tenant): the list
         # holds every mobile threat defence partner. Enabled is the state that counts: available is a connection that
         # is set up and not in use, unresponsive one that stopped (mobileThreatPartnerTenantState, Graph beta, ms.date
-        # 2024-08-01, read 2026-11-30). One that has not been heard from carries no device risk to Intune.
+        # 2024-08-01, read 2026-11-30). One that has not been heard from recently enough, or never, carries no device
+        # risk to Intune: Get-PostureMtdHeartbeat reads the heartbeat as EP-061 and EP-065 do, against the smaller of
+        # thresholds.maxMdeHeartbeatDays and the tenant's own partnerUnresponsivenessThresholdInDays.
         $mdeRows = @($mde | Where-Object { $_ }); $mdeFlags = 'WindowsEnabled', 'MacEnabled', 'MicrosoftDefenderForEndpointAttachEnabled'
         $own = @($mdeRows | Where-Object { [string](Get-PostureValue $_ 'Id') -eq 'fc780465-2017-40d4-a0c5-307022471b92' })
+        # What a connector that leaves the answer open does not say, and whether a collection by this version reads it.
+        $mdeUnsaid = [System.Collections.Generic.List[string]]::new(); $mdeCollect = $false
         $answers = @(foreach ($c in $own) {
-                $heardDays = & $v $c 'DaysSinceLastHeartbeat'
                 $state = & $v $c 'PartnerState'
                 $used = $(if (@($mdeFlags | Where-Object { (& $v $c $_) -eq $true }).Count -gt 0) { $true } elseif (Test-PostureRowValue @($c) $mdeFlags) { $false } else { $null })
-                # The collector counts the days at the read, and writes them empty for a connector never heard from, where
-                # Microsoft sent the date empty. Without the date, or from a run before 0.4.1 with no count: unknown.
-                $recent = $(if ($null -ne $heardDays -and "$heardDays" -ne '') { [int]$heardDays -le [int]$t.maxMdeHeartbeatDays } elseif (Test-PostureRowPresent @($c) 'DaysSinceLastHeartbeat', 'LastHeartbeatDateTime') { $false } else { $null })
+                $recent = (Get-PostureMtdHeartbeat -Row $c -MaxDays ([int]$t.maxMdeHeartbeatDays))
                 $isOn = $(if ([string]$state) { [string]$state -eq 'enabled' } else { $null })
-                if ($isOn -eq $false -or $used -eq $false -or $recent -eq $false) { 'no' } elseif ($null -eq $isOn -or $null -eq $used -or $null -eq $recent) { 'unsaid' } else { 'yes' }
+                if ($isOn -eq $false -or $used -eq $false -or $recent.recent -eq $false) { 'no' }
+                elseif ($null -eq $isOn -or $null -eq $used -or $null -eq $recent.recent) {
+                    if ($null -eq $isOn) { $mdeUnsaid.Add('whether it is on'); $mdeCollect = $true }
+                    if ($null -eq $used) { $mdeUnsaid.Add('what it is used for'); $mdeCollect = $true }
+                    if ($null -eq $recent.recent) { $mdeUnsaid.Add($recent.unsaid); if ($recent.collectAgain) { $mdeCollect = $true } }
+                    'unsaid'
+                }
+                else { 'yes' }
             })
-        if ($answers -notcontains 'yes' -and $answers -contains 'unsaid') { $notEvaluated['DEV-012'] = "09-intune-mde-connector.json does not say whether Defender's connector is on, what it is used for or when it was last heard from (runs before 0.4.1 did not count the days). Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." }
+        if ($answers -notcontains 'yes' -and $answers -contains 'unsaid') { $notEvaluated['DEV-012'] = "09-intune-mde-connector.json does not say, of Defender's connector, $(@($mdeUnsaid | Select-Object -Unique) -join ', or ').$(if ($mdeCollect) { " Collect Intune again ($(Get-PostureResumeCommand -Collector Intune))." })" }
         $facts.mdeConnectorEnabled = $(if ($answers -contains 'yes') { $true } elseif ($answers -contains 'unsaid' -or -not (Test-PostureRowValue $mdeRows 'Id')) { $null } else { $false })
     }
 

@@ -654,8 +654,11 @@ Set-Content -LiteralPath $Out -Value (ConvertTo-Json -InputObject @($found) -Dep
         # (tests/IdentityAuthFacts.Tests.ps1 holds the case where neither says). Every domain that counts role holders
         # makes that read. The identity and email domains read the conditions of a policy the same way
         # (ID-023 and EM-025: whether a block applies to every sign-in), and a group's members are in the snapshot only when it was taken with -IncludeMembers (CA-012).
+        # A mobile threat defense connector's PartnerUnresponsivenessThresholdInDays (Get-PostureMtdHeartbeat, read by the
+        # devices and endpoint domains): not there, the check's own heartbeat limit stands (tests/MtdHeartbeat.Tests.ps1).
+        $mtdThreshold = { param([string] $Read) $Read -in 'devices|09-intune-mde-connector|PartnerUnresponsivenessThresholdInDays', 'endpoint|09-intune-mde-connector|PartnerUnresponsivenessThresholdInDays' }
         $roleRows = { param([string] $Read) $Read -like '*|04-role-holders|Synced' -or $Read -like '*|04-role-assignments-active|PrincipalSynced' -or $Read -like '*|04-role-assignments-pim-eligible|PrincipalSynced' }
-        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notmatch '^(ca|azure|network)\|policies\|(conditions|grantControls|sessionControls)(\.|$)' -and $_ -notmatch '^(identity|email)\|policies\|conditions\.(clientAppTypes|platforms|locations|signInRiskLevels|userRiskLevels|insiderRiskLevels|authenticationFlows|devices)(\.|$)' -and $_ -ne 'ca|group-scope|members' -and -not (& $roleRows $_) }) | Should -BeNullOrEmpty
+        @($script:Recorded.Marked | Where-Object { $_ -ne 'azure|az-01-subscriptions|DetailRead' -and $_ -notmatch '^(ca|azure|network)\|policies\|(conditions|grantControls|sessionControls)(\.|$)' -and $_ -notmatch '^(identity|email)\|policies\|conditions\.(clientAppTypes|platforms|locations|signInRiskLevels|userRiskLevels|insiderRiskLevels|authenticationFlows|devices)(\.|$)' -and $_ -ne 'ca|group-scope|members' -and -not (& $roleRows $_) -and -not (& $mtdThreshold $_) }) | Should -BeNullOrEmpty
         @($script:Recorded.Marked) | Should -Contain 'azure|az-01-subscriptions|DetailRead'
         @($script:Recorded.Marked) | Should -Contain 'identity|04-role-holders|Synced'
         # How long a policy has been in report-only or off is counted from its modifiedDateTime.

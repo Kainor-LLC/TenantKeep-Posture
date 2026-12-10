@@ -172,7 +172,7 @@ Describe 'Intune connections (DEV-002, DEV-008, DEV-012)' {
         & $status (& $connector @{ PartnerState = 'available' }) | Should -Be 'fail'
         & $status (& $connector @{ DaysSinceLastHeartbeat = 30 }) | Should -Be 'fail'
         $bare = & $connector @{}; $bare.Remove('DaysSinceLastHeartbeat')
-        & $status (& $connector @{ DaysSinceLastHeartbeat = $null }) | Should -Be 'fail' -Because 'it has never been heard from'
+        & $status (& $connector @{ DaysSinceLastHeartbeat = $null; LastHeartbeatDateTime = $null }) | Should -Be 'fail' -Because 'it has never been heard from'
         & $status $bare | Should -Be 'notEvaluated'
     }
 }

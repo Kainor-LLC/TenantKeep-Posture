@@ -332,7 +332,7 @@ Describe 'A policy of each kind, assigned, for each platform in scope (DEV-028 t
             @{ Id = "cp-$Type"; DisplayName = $Type; Type = $Type; Assignments = $Assignments; DeviceThreatProtectionEnabled = $false; DeviceThreatProtectionRequiredSecurityLevel = 'unavailable' }
         }
         $script:AllKinds = @('windows10CompliancePolicy', 'macOSCompliancePolicy', 'iosCompliancePolicy', 'androidWorkProfileCompliancePolicy')
-        $script:Mde = @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; DaysSinceLastHeartbeat = 0; WindowsEnabled = $true; MacEnabled = $true; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
+        $script:Mde = @{ Id = 'fc780465-2017-40d4-a0c5-307022471b92'; PartnerState = 'enabled'; LastHeartbeatDateTime = '2026-11-29T00:00:00Z'; DaysSinceLastHeartbeat = 0; WindowsEnabled = $true; MacEnabled = $true; IosEnabled = $true; AndroidEnabled = $true; MicrosoftDefenderForEndpointAttachEnabled = $false }
         $script:Notify = @{ Id = 'notify'; DisplayName = 'Enrollment notification'; Type = 'deviceEnrollmentNotificationConfiguration'; Priority = 1; Assignments = 1 }
         $script:KindDir = {
             param([string] $Name, $Policies, $Mde, $Enrollment)

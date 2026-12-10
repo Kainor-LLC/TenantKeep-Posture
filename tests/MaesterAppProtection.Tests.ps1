@@ -182,12 +182,14 @@ Describe 'The settings of the app protection policies (EP-058 to EP-065, Maester
             @{ Platform = $platform; Want = 'pass'; What = '7 days before the read'; Set = @{ DaysSinceLastHeartbeat = 7 } }
             @{ Platform = $platform; Want = 'fail'; What = '8 days before the read'; Set = @{ DaysSinceLastHeartbeat = 8 } }
             @{ Platform = $platform; Want = 'fail'; What = '60 days before the read'; Set = @{ DaysSinceLastHeartbeat = 60; LastHeartbeatDateTime = '2026-10-09T02:00:00Z' } }
-            # No count of days: never heard from, or a run that did not count them. Neither is a pass.
-            @{ Platform = $platform; Want = 'notEvaluated'; What = 'never (no date and no count)'; Set = @{ DaysSinceLastHeartbeat = $null; LastHeartbeatDateTime = $null } }
+            # A heartbeat Graph sent empty is a connector that has never reported, which fails (decided 2026-12-08).
+            # No date at all, or a date with no count, is no answer.
+            @{ Platform = $platform; Want = 'fail'; What = 'never (no date and no count)'; Set = @{ DaysSinceLastHeartbeat = $null; LastHeartbeatDateTime = $null } }
             @{ Platform = $platform; Want = 'notEvaluated'; What = 'at a time the file does not say'; Set = @{ DaysSinceLastHeartbeat = 'gone'; LastHeartbeatDateTime = 'gone' } }
             @{ Platform = $platform; Want = 'notEvaluated'; What = 'at a date with no count of days (a run before 0.4.1)'; Set = @{ DaysSinceLastHeartbeat = 'gone' } }
-            # Year 1 is .NET's empty date, not a heartbeat: the count a collector worked out from it is not read.
-            @{ Platform = $platform; Want = 'notEvaluated'; What = 'in year 1, with the count worked out from it'; Set = @{ DaysSinceLastHeartbeat = 739958; LastHeartbeatDateTime = '0001-01-01T00:00:00Z' } }
+            # Year 1 is .NET's empty date, not a heartbeat: never reported, and the count a collector worked out from it
+            # is not read.
+            @{ Platform = $platform; Want = 'fail'; What = 'in year 1, with the count worked out from it'; Set = @{ DaysSinceLastHeartbeat = 739958; LastHeartbeatDateTime = '0001-01-01T00:00:00Z' } }
         }
     ) {
         $id = $script:Ids[$Platform]['threat']
@@ -202,14 +204,14 @@ Describe 'The settings of the app protection policies (EP-058 to EP-065, Maester
             $id = $script:Ids[$platform]['threat']; $named = @($(if ($platform -eq 'ios') { 'iOS' } else { 'android' }))
             $r = (& $script:Judge @() @(, (& $script:Threat $platform)) $named @(, $stale))[$id]
             $r.status | Should -Be 'fail'
-            @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Microsoft Defender for Endpoint connector: enabled, last heard from 60 days before the read, more than the 7 allowed') -Because $id
+            @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Microsoft Defender for Endpoint connector: enabled, last heard from 60 days before the read, more than the 7 days this check allows') -Because $id
             # Another partner's connector heard from today beside it.
             (& $script:Judge @() @(, (& $script:Threat $platform)) $named @($stale, (& $script:Connector @{ Id = 'partner-2' })))[$id].status | Should -Be 'pass' -Because $id
             # One with no count of days beside the stale one: no answer, never a fail on the stale one alone.
             (& $script:Judge @() @(, (& $script:Threat $platform)) $named @($stale, (& $script:Connector @{ Id = 'partner-2'; DaysSinceLastHeartbeat = 'gone' })))[$id].status | Should -Be 'notEvaluated' -Because $id
             # Another partner's stale connector is named by its id.
             $other = (& $script:Judge @() @(, (& $script:Threat $platform)) $named @(, (& $script:Connector @{ Id = 'partner-2'; DaysSinceLastHeartbeat = 9 })))[$id]
-            @($other.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Mobile threat defense connector partner-2: enabled, last heard from 9 days before the read, more than the 7 allowed') -Because $id
+            @($other.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Mobile threat defense connector partner-2: enabled, last heard from 9 days before the read, more than the 7 days this check allows') -Because $id
         }
     }
 
@@ -412,8 +414,7 @@ Describe 'The reads the eight checks rest on' {
         $never.Contains('DaysSinceLastHeartbeat') | Should -BeTrue
         $never['DaysSinceLastHeartbeat'] | Should -BeNullOrEmpty -Because 'year 1 is no heartbeat, not 739,958 days ago'
         $by = @{}; foreach ($x in (Invoke-PostureChecks -Evidence $r.Folder -Domain endpoint -ProfilePath $script:Profile -OutputPath (Join-Path $r.Folder 'out') -PassThru).results) { $by[[string]$x.id] = $x }
-        $by['EP-061'].status | Should -Be 'notEvaluated' -Because $by['EP-061'].reason
-        $by['EP-061'].reason | Should -Match '09-intune-mde-connector'
+        $by['EP-061'].status | Should -Be 'fail' -Because "a heartbeat in year 1 has never reported ($($by['EP-061'].reason))"
     }
 
     It 'judges what it read: iOS holds every setting, and Android has no assigned policy' {
