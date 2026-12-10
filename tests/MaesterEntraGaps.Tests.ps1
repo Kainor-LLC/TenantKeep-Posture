@@ -186,11 +186,11 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
 
     It 'has no answer on a recent attempt where the list does not hold the last success, or holds none for anyone' {
         $before = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = 'absent'; $x })
-        (& $script:Facts (& $script:Tenant 'stale-old-list' $before)).notEvaluated['ID-059'] | Should -Match '3 holder\(s\) .*: eve@contoso\.example, gina@contoso\.example, gus@contoso\.example. Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        (& $script:Facts (& $script:Tenant 'stale-old-list' $before)).notEvaluated['ID-059'] | Should -Match '3 holders have .*: eve@contoso\.example, gina@contoso\.example, gus@contoso\.example. Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
         $f = & $script:Facts (& $script:Tenant 'stale-old-list-fail' ($before + @(@{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200; success = 'absent' })))
         @($f.affected.privilegedHoldersStale | ForEach-Object { $_.name }) | Should -Be @('old') -Because 'no attempt is no success'
         $f.notEvaluated.Contains('ID-059') | Should -BeFalse
-        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 3 holder\(s\) .* Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
+        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 3 holders have .* Collect Entra again with this version \(Resume-PostureRun -Path \{run\} -Collector Entra\), which keeps the last sign-in that succeeded\.$'
         $none = @($script:Recent | ForEach-Object { $x = $_.Clone(); $x.success = -1; $x })
         $f = & $script:Facts (& $script:Tenant 'stale-no-success' $none)
         $f.notEvaluated['ID-059'] | Should -Match 'no successful sign-in is on record for any administrator' -Because 'a column that is empty for everyone does not say that nobody signed in'
@@ -224,13 +224,13 @@ Describe 'Privileged role holders who no longer sign in (ID-059)' {
                 @{ name = 'stale-nocreated'; people = @(@{ who = 'ghost'; role = 'Global Administrator'; last = -1; other = -1; created = 'absent' }); norow = @() }
             )) {
             $f = & $script:Facts (& $script:Tenant $case.name (@($script:Recent) + $case.people) -NoUserRow $case.norow)
-            $f.notEvaluated['ID-059'] | Should -Match '^No holder of a privileged role inactive beyond 90 days among those whose last sign-in is known, but 1 holder\(s\) .*: ghost@contoso\.example' -Because $case.name
+            $f.notEvaluated['ID-059'] | Should -Match '^No holder of a privileged role inactive beyond 90 days among those whose last sign-in is known, but 1 holder has .*: ghost@contoso\.example' -Because $case.name
         }
         $people = @($script:Recent) + @(@{ who = 'ghost'; role = 'Global Administrator'; last = 'absent' }, @{ who = 'old'; role = 'Global Administrator'; last = 200; other = 200 })
         $f = & $script:Facts (& $script:Tenant 'stale-part' $people)
         $f.notEvaluated.Contains('ID-059') | Should -BeFalse
         $f.facts.privilegedHoldersStale | Should -Be 1
-        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 1 holder\(s\)'
+        $f.notes['ID-059'] | Should -Match '^Judged on the holders whose last sign-in is known; 1 holder has'
     }
 
     It 'has no answer when a group that holds a privileged role was not opened, unless a stale holder was found' {

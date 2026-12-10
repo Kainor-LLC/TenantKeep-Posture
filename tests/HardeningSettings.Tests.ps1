@@ -1231,7 +1231,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
     It 'ID-043 and ID-044 list app registrations with a secret, and with a certificate valid too long' {
         $by = & $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180), (& $script:App 'Old sync' 2 0 0), (& $script:App 'Portal' 0 1 730)) }
         $by['ID-043'].status | Should -Be 'fail'
-        @($by['ID-043'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Old sync: 2 client secret(s)')
+        @($by['ID-043'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Old sync: 2 client secrets')
         $by['ID-044'].status | Should -Be 'fail'
         @($by['ID-044'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: a certificate valid for 730 days (limit 180)')
         $good = & $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180)) }
@@ -1246,10 +1246,10 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $unsent = @{ DisplayName = 'Unsent'; AppId = 'a2'; Secrets = 0; SignInAudience = 'AzureADMyOrg' }
         $some = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Clean' 0 1 180), $unsent) })['ID-044']
         $some.status | Should -Be 'notEvaluated'
-        $some.reason | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
+        $some.reason | Should -Match '1 app registration does not say how long its certificates are valid'
         $found = (& $script:Judge 'identity' @{ '10-app-registrations' = @((& $script:App 'Portal' 0 1 730), $unsent) })['ID-044']
         $found.status | Should -Be 'fail'
-        ($found | ConvertTo-Json -Depth 8) | Should -Match '1 app registration\(s\) do not say how long their certificates are valid'
+        ($found | ConvertTo-Json -Depth 8) | Should -Match '1 app registration does not say how long its certificates are valid'
     }
 
     It 'ID-045 and ID-046 tell a credential on your own or a vendor''s service principal from one on a Microsoft application' {
@@ -1257,7 +1257,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $by['ID-045'].status | Should -Be 'fail'
         @($by['ID-045'].affected).name | Should -Be @('Vendor CRM')
         $by['ID-046'].status | Should -Be 'fail'
-        @($by['ID-046'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Office 365 Exchange Online: 0 secret(s), 1 certificate(s) on the service principal')
+        @($by['ID-046'].affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Office 365 Exchange Online: 0 secrets, 1 certificate on the service principal')
         $good = & $script:Judge 'identity' @{ '10-service-principals' = @((& $script:Sp 'Intranet' 'own'), (& $script:Sp 'Office 365 Exchange Online' 'microsoft')) }
         foreach ($id in 'ID-045', 'ID-046') { $good[$id].status | Should -Be 'pass' -Because $id }
         $row = & $script:Sp 'Intranet' 'own'; $row.Remove('Secrets'); $row.Remove('Certs')
@@ -1316,7 +1316,7 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 0))).status | Should -Be 'pass'
         $r = & $run @((& $sso 'Wiki'), (& $sso 'Vault' 'password'), (& $sso 'Portal' 'oidc' $false 'microsoft'), (& $sso 'CRM')) @((& $job 'Wiki' 1 0), (& $job 'Vault' 0 0), (& $job 'Portal' 2 1), (& $job 'CRM' $null $null))
         $r.status | Should -Be 'fail'
-        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: asks for no assignment; 1 provisioning job(s) without a scope', 'Vault: asks for no assignment and has no provisioning job')
+        @($r.affected | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('Portal: asks for no assignment; 1 provisioning job without a scope', 'Vault: asks for no assignment and has no provisioning job')
         # Never a fail, and never a pass, on what was not read.
         (& $run @((& $sso 'Wiki')) $null).status | Should -Be 'notEvaluated'
         (& $run @((& $sso 'Wiki')) @((& $job 'Wiki' 1 $null))).status | Should -Be 'notEvaluated'

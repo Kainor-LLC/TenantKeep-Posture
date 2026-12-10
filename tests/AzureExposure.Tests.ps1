@@ -258,7 +258,9 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             $services = @(@{ Name = 'Microsoft 365 Backup'; Cost = 12.5; Currency = 'USD' })
             $silent = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 1; BudgetsWithAlert = 0 }
             foreach ($id in 'AZ-023', 'AZ-025') { $silent[$id].status | Should -Be 'fail' -Because "${id}: a budget that tells nobody is no alert" }
-            @($silent['AZ-025'].affected)[0].detail | Should -Be '1 budget(s), none alerts anyone'
+            @($silent['AZ-025'].affected)[0].detail | Should -Be '1 budget, which alerts nobody'
+            $twoSilent = & $judge @{ SubscriptionId = $script:Sub; Budgets = 2; BudgetsWithAlert = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 2; BudgetsWithAlert = 0 }
+            @($twoSilent['AZ-025'].affected)[0].detail | Should -Be '2 budgets, none alerts anyone'
             $told = & $judge @{ SubscriptionId = $script:Sub; Budgets = 2; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 2; BudgetsWithAlert = 1 }
             foreach ($id in 'AZ-023', 'AZ-025') { $told[$id].status | Should -Be 'pass' -Because $id }
             # Evidence from before the alerts were counted: a subscription with no budget still fails; one with a
@@ -269,7 +271,7 @@ Describe 'Azure exposure, cost, backups, Sentinel and Entra Domain Services' {
             $silentRow = & $judge @{ SubscriptionId = $script:Sub; Budgets = 1; BudgetsWithAlert = 1 } @{ SubscriptionId = $script:Sub; Services = $services }
             $silentRow['AZ-023'].status | Should -Be 'notEvaluated'
             $silentRow['AZ-023'].reason | Should -Not -Match 'has a budget' -Because 'how many budgets it has was not said'
-            $silentRow['AZ-023'].reason | Should -Match 'do not say how many budgets'
+            $silentRow['AZ-023'].reason | Should -Match '1 subscription row of az-10-m365-payg\.json does not say how many budgets it has'
             $none = & $judge @{ SubscriptionId = $script:Sub; Budgets = 0 } @{ SubscriptionId = $script:Sub; Services = $services; Budgets = 0 }
             foreach ($id in 'AZ-023', 'AZ-025') { $none[$id].status | Should -Be 'fail' -Because "${id}: no budget is no alert, whenever it was collected" }
         }

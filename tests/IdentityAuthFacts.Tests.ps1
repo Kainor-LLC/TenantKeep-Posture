@@ -291,7 +291,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
         $holders[1].Remove('Synced'); $files['04-role-holders'] = $holders; $eligible[0].Remove('PrincipalSynced'); $files['04-role-assignments-pim-eligible'] = $eligible
         $dir = & $script:Folder 'id003-unsaid' $files
         $f = & $script:IdFacts $dir @{ syncedAdminScope = 'all' }
-        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+        $f.notEvaluated['ID-003'] | Should -Match 'but 1 row does not say'
     }
 
     It 'ID-003 on a cloud-only tenant: a sync flag Graph sent empty is not synced, and one it did not send is taken from the admin''s user row' {
@@ -324,7 +324,7 @@ Describe 'The readings CISA''s baseline sets through thresholds (identity and au
 
         # Neither says: no answer.
         $f = & $script:IdFacts (& $script:Folder 'id003-nowhere' (& $files 'absent' 'absent')) @{}
-        $f.notEvaluated['ID-003'] | Should -Match 'do not say'
+        $f.notEvaluated['ID-003'] | Should -Match 'but 1 row does not say'
 
         # The engine, without 06-users-admins: judged when the role rows say, and no answer naming the file when they do not.
         $check = {
@@ -727,5 +727,60 @@ Describe 'AU-017 reads the groups the authentication methods name as Maester rea
 
     It 'has no answer without the group list' {
         (& $script:Au017 (& $script:GroupsDir 'no-groups' @() @(& $script:Target 'Fido2' $script:Gone) -Groups $null)).status | Should -Be 'notEvaluated'
+    }
+}
+
+# Before 2026-12-09 the identity reasons wrote every count with "(s)", as in "1 row(s) of 11-risky-users.json do not say".
+Describe 'Identity reasons say one or several, with the verb that agrees' {
+    BeforeAll {
+        # A folder with only the files given, and the identity provider's answer on it.
+        $script:AgreeFacts = {
+            param([string] $Name, [hashtable] $Files)
+            $folder = Join-Path $script:Root "agree-$Name"; New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            foreach ($k in $Files.get_Keys()) { ConvertTo-Json -Depth 5 -InputObject $Files[$k] | Set-Content -LiteralPath (Join-Path $folder "$k.json") }
+            InModuleScope TenantKeep.Posture -Parameters @{ E = $folder; AsOf = $script:AsOf } { param($E, $AsOf) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureIdentityFact -Evidence $E -AsOf $AsOf }
+        }
+    }
+
+    It 'ID-015 says one row or two do not say how risky' {
+        $vague = { param([string] $Upn) [ordered]@{ UserPrincipalName = $Upn; RiskLevel = 'high' } }
+        (& $script:AgreeFacts 'risk-one' @{ '11-risky-users' = @(& $vague 'a@contoso.example') }).notEvaluated['ID-015'] | Should -Match 'but 1 row of 11-risky-users\.json does not say how risky'
+        (& $script:AgreeFacts 'risk-two' @{ '11-risky-users' = @((& $vague 'a@contoso.example'), (& $vague 'b@contoso.example')) }).notEvaluated['ID-015'] | Should -Match 'but 2 rows of 11-risky-users\.json do not say how risky'
+    }
+
+    It 'ID-043 and ID-010 name one secret and one expired credential, or several' {
+        $app = { param([string] $Name, [int] $N) [ordered]@{ AppId = $Name; DisplayName = $Name; Secrets = $N; ExpiredCredentials = $N; LongestCertDays = 30; EarliestExpiry = '2020-01-01T00:00:00Z' } }
+        $f = & $script:AgreeFacts 'secrets' @{ '10-app-registrations' = @((& $app 'One' 1), (& $app 'Two' 2)) }
+        @($f.affected.appsWithSecrets | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('One: 1 client secret', 'Two: 2 client secrets')
+        @($f.affected.appCredentialProblems | Where-Object { $_.detail -like '*expired*' } | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @('One: 1 expired credential', 'Two: 2 expired credentials')
+    }
+
+    It 'ID-016 says one sign-in or several, and no number where the row does not say' {
+        $f = & $script:AgreeFacts 'legacy' @{
+            '06-signins-summary'      = @{ LegacySignIns = 4; LegacyUsers = 3; Days = 30 }
+            '06-signins-legacy-users' = @(
+                [ordered]@{ UserPrincipalName = 'one@contoso.example'; SignIns = 1; ClientApps = 'IMAP4'; LastSignIn = '2026-10-01T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'three@contoso.example'; SignIns = 3; ClientApps = 'IMAP4;POP3'; LastSignIn = '2026-10-02T00:00:00Z' }
+                [ordered]@{ UserPrincipalName = 'unsaid@contoso.example'; ClientApps = 'SMTP'; LastSignIn = '2026-10-03T00:00:00Z' }
+            )
+        }
+        @($f.affected.legacySignInUsers | ForEach-Object { $_.detail -replace ', last .*$' }) | Should -Be @('1 sign-in over IMAP4', '3 sign-ins over IMAP4, POP3', 'sign-ins over SMTP')
+    }
+}
+
+Describe 'Counts in the identity provider''s text' {
+    It 'writes no "(s)", "(es)" or "(ies)" in a string' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureIdentityFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+        @($strings | Where-Object { $_.Extent.Text -match '[a-z]\((s|es|ies)\)' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'sets $count once, to the helper the text calls, so that nothing later in the provider replaces it' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureIdentityFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $set = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' }, $true)
+        @($set | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -HaveCount 1
+        @($set)[0].Right.Extent.Text | Should -BeLike '{ param(*'
     }
 }

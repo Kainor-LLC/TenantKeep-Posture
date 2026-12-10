@@ -176,7 +176,7 @@ Describe 'An application with a permanent privileged role (ID-080)' {
         (& $script:Judge @((& $script:Assign 'Reports Reader' 'a' @{ PrincipalType = 'somethingNew' }))).status | Should -Be 'pass' -Because 'the role is not privileged'
         (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'somethingNew'; AssignmentType = 'Activated' }))).status | Should -Be 'pass' -Because 'an activated role ends'
         (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'agentUser' }))).status | Should -Be 'pass' -Because 'an agent user is a user account, which ID-051 judges'
-        (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'somethingNew' }))).reason | Should -Match '1 assignment\(s\) of a privileged role.*kind of principal'
+        (& $script:Judge @((& $script:Assign 'Application Administrator' 'a' @{ PrincipalType = 'somethingNew' }))).reason | Should -Match '1 assignment of a privileged role is held by a kind of principal'
     }
 
     It 'has no answer when the service principal list was not collected and an application holds a privileged role' {

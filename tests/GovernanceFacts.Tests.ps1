@@ -191,3 +191,68 @@ Describe 'A service principal row whose values are not what they should be' {
         $by['GV-008'].status | Should -Be 'pass'
     }
 }
+
+# Before 2026-12-09 the governance reasons wrote every count with "(s)", as in "1 approver(s) no longer exist".
+Describe 'Governance reasons say one or several, with the verb that agrees' {
+    BeforeAll {
+        $script:Gov = {
+            param([string] $Name, [hashtable] $Files)
+            $d = Join-Path $script:Root $Name
+            & $script:Write $d '06-users-summary' @{ Members = 40; Guests = 2; EnabledInactiveMembers = 0 }
+            foreach ($k in $Files.get_Keys()) { & $script:Write $d $k $Files[$k] }
+            InModuleScope TenantKeep.Posture -Parameters @{ E = $d } { param($E) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureGovernanceFact -Evidence $E }
+        }
+        $script:Policy = {
+            param([int] $N)
+            @{
+                'gov-02-package-approvers' = @(@{ PolicyId = 'p1'; PolicyName = 'Partners'; AccessPackageName = 'Workspace'; ApprovalRequired = $true; Stages = 2; StagesWithoutApprover = $N; PeopleAndGroups = 9; WithoutId = $N; PeopleGone = $N; PeopleOff = $N; GroupsGone = $N; GroupsEmpty = $N; NotRead = 0 })
+                'gov-02-catalog-resources' = @{
+                    SharePointSitesListed = $true
+                    Packages              = @(@{ Id = 'k1'; Name = 'Workspace'; CatalogId = 'c1'; Read = $true; Resources = @(1..$N | ForEach-Object { @{ OriginSystem = 'AadGroup'; OriginId = "g$_"; GroupExists = $false } }) })
+                    Catalogs              = @(@{ Id = 'c1'; Name = 'General'; Read = $true; Resources = @() })
+                }
+            }
+        }
+    }
+
+    It 'GV-016 and GV-015 name one approver, stage and group in the singular' {
+        $f = & $script:Gov 'agree-approvers-one' (& $script:Policy 1)
+        @($f.affected.packagePoliciesWithBrokenApproval)[0].detail | Should -Be '1 stage with no approver, 1 approver with no id, 1 approver no longer exists, 1 approver with a disabled account, 1 approver group no longer exists, 1 approver group with no members'
+        @($f.affected.accessPackageGroupsGone.detail) | Should -Be @('the access package names 1 group that no longer exists', '1 approver group no longer exists')
+    }
+
+    It 'GV-016 and GV-015 name several in the plural' {
+        $f = & $script:Gov 'agree-approvers-two' (& $script:Policy 2)
+        @($f.affected.packagePoliciesWithBrokenApproval)[0].detail | Should -Be '2 stages with no approver, 2 approvers with no id, 2 approvers no longer exist, 2 approvers with a disabled account, 2 approver groups no longer exist, 2 approver groups with no members'
+        @($f.affected.accessPackageGroupsGone.detail) | Should -Be @('the access package names 2 groups that no longer exist', '2 approver groups no longer exist')
+    }
+
+    It 'GV-022 says one guest or two came back without their sponsors' {
+        $guest = { param([string] $Id) @{ Id = $Id; UserPrincipalName = "$Id@contoso.example"; SponsorCount = $null } }
+        (& $script:Gov 'agree-sponsor-one' @{ '06-guest-sponsors' = @(& $guest 'g1') }).notEvaluated['GV-022'] | Should -Match '^1 guest came back without their sponsors'
+        (& $script:Gov 'agree-sponsor-two' @{ '06-guest-sponsors' = @((& $guest 'g1'), (& $guest 'g2')) }).notEvaluated['GV-022'] | Should -Match '^2 guests came back without their sponsors'
+    }
+
+    It 'GV-001 says one enabled member or two never signed in' {
+        $summary = { param([int] $N) @{ Members = 1000; Guests = 0; EnabledInactiveMembers = 0; EnabledNeverSignedIn = 10; EnabledMembers = 1000; EnabledMembersUnused = 10; EnabledMembersUndated = $N; SignInActivityAvailable = $true; StaleDays = 90 } }
+        (& $script:Gov 'agree-gv1-one' @{ '06-users-summary' = (& $summary 1) }).notEvaluated['GV-001'] | Should -Match '^1 enabled member never signed in and'
+        (& $script:Gov 'agree-gv1-two' @{ '06-users-summary' = (& $summary 2) }).notEvaluated['GV-001'] | Should -Match '^2 enabled members never signed in and'
+    }
+}
+
+Describe 'Counts in the governance provider''s text' {
+    It 'writes no "(s)", "(es)" or "(ies)" in a string' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureGovernanceFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+        @($strings | Where-Object { $_.Extent.Text -match '[a-z]\((s|es|ies)\)' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'sets $count once, to the helper the text calls, so that nothing later in the provider replaces it' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureGovernanceFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $set = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' }, $true)
+        @($set | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -HaveCount 1
+        @($set)[0].Right.Extent.Text | Should -BeLike '{ param(*'
+    }
+}

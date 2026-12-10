@@ -259,7 +259,7 @@ Describe 'Application permissions with a path to Global Administrator (ID-078 MT
         $r = (& $script:Apps @() @((& $script:Grant 'Directory.ReadWrite.All' 'Principal' 'u1'), (& $script:Grant 'Directory.ReadWrite.All' 'Principal' 'u2')))['ID-079']
         @($r.affected).Count | Should -Be 1
         $r.affected[0].name | Should -Be 'Graph Explorer: Directory.ReadWrite.All'
-        $r.affected[0].detail | Should -Be 'delegated, for 2 user(s)'
+        $r.affected[0].detail | Should -Be 'delegated, for 2 users'
     }
 
     It 'has no answer when a grant does not say its scope or a permission has no name, and a finding stands' {
@@ -269,7 +269,7 @@ Describe 'Application permissions with a path to Global Administrator (ID-078 MT
         (& $script:Apps @(, $p))['ID-079'].status | Should -Be 'notEvaluated'
         $by = & $script:Apps @(, (& $script:Perm 'Directory.ReadWrite.All')) @(, $g)
         $by['ID-079'].status | Should -Be 'fail'
-        $by['ID-079'].judgedOnPart | Should -Match 'do not say what they grant'
+        $by['ID-079'].judgedOnPart | Should -Match '1 delegated grant does not say what it grants'
         $by['ID-078'].status | Should -Be 'notEvaluated'
     }
 

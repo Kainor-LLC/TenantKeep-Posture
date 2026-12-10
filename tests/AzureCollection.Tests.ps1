@@ -514,7 +514,7 @@ Describe 'Invoke-PostureCollection -Collector Azure' {
             $by = @{}; foreach ($r in $run.results) { $by[$r.id] = $r }
             $by['AZ-029'].status | Should -Be 'fail' -Because '35 of 50 resources comply, 70%, under the 80 the catalog asks for'
             $by['AZ-029'].observed.policyCompliancePct | Should -Be 70
-            @($by['AZ-029'].affected | ForEach-Object { "$($_.name): $($_.detail)" })[0] | Should -Be 'Microsoft cloud security benchmark: 11 resource(s) not compliant' -Because 'the assignment is named as the portal names it'
+            @($by['AZ-029'].affected | ForEach-Object { "$($_.name): $($_.detail)" })[0] | Should -Be 'Microsoft cloud security benchmark: 11 resources not compliant' -Because 'the assignment is named as the portal names it'
             $by['AZ-030'].status | Should -Be 'fail'
             @($by['AZ-030'].affected | ForEach-Object { "$($_.name) | $($_.detail)" }) | Should -Be @(
                 'Managed Azure, managed by Fabrikam Managed Services | subscription sub-1: Contributor'

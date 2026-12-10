@@ -135,7 +135,7 @@ Describe 'Global Administrators against the holders of narrower privileged roles
         # Failing, and the unread group holds a narrower role: its people could even the count.
         $active = @($script:Balanced) + @((& $script:Assign 'Global Administrator' 'Assigned' 'bg2'), (& $script:Assign 'User Administrator' 'Assigned' 'Helpers' 'group'))
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-narrow' $active $script:BalancedEligible -GroupsNotRead 'Helpers')
-        $f.notEvaluated['ID-057'] | Should -Match '^3 Global Administrator\(s\) and 2 holder\(s\) of a narrower role among the role holders that were read, but the members of 1 group\(s\) that hold a role were not read \(Helpers\)'
+        $f.notEvaluated['ID-057'] | Should -Match '^3 Global Administrators and 2 holders of a narrower role among the role holders that were read, but the members of 1 group\(s\) that hold a role were not read \(Helpers\)'
         # Passing, and the unread group holds Global Administrator.
         $active = @($script:Balanced) + @((& $script:Assign 'Global Administrator' 'Assigned' 'Tier0' 'group'))
         $f = & $script:Facts (& $script:Tenant 'ratio-unread-ga' $active $script:BalancedEligible -GroupsNotRead 'Tier0')
@@ -178,7 +178,7 @@ Describe 'Global Administrators against the holders of narrower privileged roles
         $empty = Join-Path $script:Root 'ratio-empty'; New-Item -ItemType Directory -Path $empty | Out-Null
         (& $script:Facts $empty).notEvaluated['ID-057'] | Should -Match '04-role-assignments-active.json was not collected'
         $vague = @($script:Balanced) + @([ordered]@{ Role = 'Global Administrator'; PrincipalName = 'someone' })
-        (& $script:Facts (& $script:Tenant 'ratio-vague' $vague $script:BalancedEligible)).notEvaluated['ID-057'] | Should -Match 'do not say what holds the role'
+        (& $script:Facts (& $script:Tenant 'ratio-vague' $vague $script:BalancedEligible)).notEvaluated['ID-057'] | Should -Match '^1 row of 04-role-assignments-active\.json does not say what holds the role'
         # A role holder's row that does not say which role: that person could be either kind.
         $dir = & $script:Tenant 'ratio-holder-unsaid' $script:Balanced $script:BalancedEligible
         $rows = @(Get-Content -Raw -LiteralPath (Join-Path $dir '04-role-holders.json') | ConvertFrom-Json -AsHashtable)
@@ -258,11 +258,11 @@ Describe 'Privileged roles assigned outside PIM (ID-058, MS.AAD.7.5)' {
     It 'has no answer when a privileged row does not say its start time, and still fails on one that has none' {
         $unsaid = & $script:Copy (& $script:Assign 'User Administrator' 'Assigned' 'uma'); $unsaid.Remove('StartDateTime')
         $f = & $script:Facts (& $script:Tenant 'pim-unsaid' (@($script:Balanced) + @($unsaid)) $script:BalancedEligible)
-        $f.notEvaluated['ID-058'] | Should -Match '^No privileged role assigned outside PIM among the assignments that say when they start, but 1 row\(s\) of 04-role-assignments-active.json do not say'
+        $f.notEvaluated['ID-058'] | Should -Match '^No privileged role assigned outside PIM among the assignments that say when they start, but 1 row of 04-role-assignments-active.json does not say'
         $f = & $script:Facts (& $script:Tenant 'pim-unsaid-fail' (@($script:Balanced) + @($unsaid) + @((& $script:Assign 'Global Administrator' 'Assigned' 'bg2' 'user' $null))) $script:BalancedEligible)
         $f.notEvaluated.Contains('ID-058') | Should -BeFalse
         $f.facts.privilegedAssignedOutsidePim | Should -Be 1
-        $f.notes['ID-058'] | Should -Match '1 row\(s\) of 04-role-assignments-active.json do not say'
+        $f.notes['ID-058'] | Should -Match '1 row of 04-role-assignments-active.json does not say'
         $empty = Join-Path $script:Root 'pim-empty'; New-Item -ItemType Directory -Path $empty | Out-Null
         (& $script:Facts $empty).notEvaluated['ID-058'] | Should -Match '04-role-assignments-active.json was not collected'
     }

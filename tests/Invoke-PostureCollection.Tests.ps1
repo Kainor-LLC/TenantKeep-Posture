@@ -398,7 +398,7 @@ Describe 'Invoke-PostureCollection' {
             $profilePath = Join-Path $script:Root 'id003-profile.json'
             '{ "version": 1, "identityModel": "hybrid-connect" }' | Set-Content -LiteralPath $profilePath
             $id003 = @((Invoke-PostureChecks -Evidence $script:R.Folder -Domain identity -ProfilePath $profilePath -OutputPath (Join-Path $script:Root 'id003') -PassThru).results | Where-Object { $_.id -eq 'ID-003' })[0]
-            $id003.reason | Should -Not -Match 'whose rows say whether they are synced|row\(s\) do not say' -Because $id003.reason
+            $id003.reason | Should -Not -Match 'whose rows say whether they are synced|rows? do(es)? not say' -Because $id003.reason
             $id003.status | Should -BeIn 'pass', 'fail'
             $e = & $script:Read '04-role-assignments-pim-eligible'
             $e[0].AssignmentType | Should -Be 'Eligible'
@@ -1410,7 +1410,7 @@ Describe 'Invoke-PostureCollection' {
             $run = Invoke-PostureChecks -Evidence $r.Folder -Domain identity -PassThru
             $id071 = @($run.results | Where-Object id -eq 'ID-071')[0]
             $id071.status | Should -Be 'fail' -Because ([string]$id071.reason)
-            ($id071 | ConvertTo-Json -Depth 6) | Should -Match 'owner\(s\) without its role; holds'
+            ($id071 | ConvertTo-Json -Depth 6) | Should -Match '\d+ owners? without its role; holds'
         }
     }
 

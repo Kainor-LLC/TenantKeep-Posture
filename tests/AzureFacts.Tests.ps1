@@ -697,7 +697,7 @@ Describe 'Delete locks from Resource Manager (AZ-007)' {
         & $script:Write $f 'az-06-vaults' @((& $script:Vault 'sub-off' 'kv'), (& $script:Vault 'sub-1' 'kv1'))
         & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
         (& $script:Judge $f)['AZ-007'].status | Should -Be 'pass'
-        (& $script:Azure $f).notes['AZ-007'] | Should -Match '^1 vault\(s\) in a subscription that is not enabled'
+        (& $script:Azure $f).notes['AZ-007'] | Should -Match '^1 vault in a subscription that is not enabled was not judged'
     }
 }
 
@@ -942,15 +942,15 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
             $r = (& $script:JudgeDiag "logs-unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-037']
             $r.status | Should -Be 'notEvaluated' -Because $case.name
-            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+            $r.reason | Should -Match '1 public IP address it is not known whether'
             $r.reason | Should -Not -Match 'DDoS-protected public IP in the subscriptions' -Because 'it may be one'
         }
         $gap = & $script:Diag 'Azure Firewall' @{ LogsToDestination = $false }
         $r = (& $script:JudgeDiag 'logs-unplaced-gap' @($gap) -Addresses @((& $address $null)))['AZ-037']
         $r.status | Should -Be 'fail'
-        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '1 public IP address it is not known'
         $r = (& $script:JudgeDiag 'logs-unplaced-cut' @($gap) @{ Resources = 230; Read = 200; NotRead = 0; BeyondLimit = 30; ProtectedUnattached = 0 } -Addresses @((& $address $null)))['AZ-037']
-        $r.judgedOnPart | Should -Match '30 more resource\(s\).*1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '30 more resources were not read.*1 public IP address it is not known'
         foreach ($known in $true, $false) { (& $script:JudgeDiag "logs-placed-$known" @($good) -Addresses @((& $address $known)))['AZ-037'].status | Should -Be 'pass' -Because "Protected is $known" }
         $unsaid = & $address $true; $unsaid.Remove('Protected')
         (& $script:JudgeDiag 'logs-placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-037'].status | Should -Be 'notEvaluated'
@@ -968,11 +968,11 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         foreach ($case in @(@{ name = 'beside'; rows = @($good) }, @{ name = 'alone'; rows = @() })) {
             $r = (& $script:JudgeDiag "unplaced-$($case.name)" $case.rows -Addresses @((& $address $null)))['AZ-055']
             $r.status | Should -Be 'notEvaluated' -Because $case.name
-            $r.reason | Should -Match '1 public IP address\(es\) .*not known whether'
+            $r.reason | Should -Match '1 public IP address it is not known whether'
         }
         $r = (& $script:JudgeDiag 'unplaced-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses @((& $address $null)))['AZ-055']
         $r.status | Should -Be 'fail'
-        $r.judgedOnPart | Should -Match '1 public IP address\(es\)'
+        $r.judgedOnPart | Should -Match '1 public IP address it is not known'
         foreach ($known in $true, $false) { (& $script:JudgeDiag "placed-$known" @($good) -Addresses @((& $address $known)))['AZ-055'].status | Should -Be 'pass' -Because "Protected is $known" }
         $unsaid = & $address $true; $unsaid.Remove('Protected')
         (& $script:JudgeDiag 'placed-unsaid' @($good) -Addresses @(, $unsaid))['AZ-055'].status | Should -Be 'notEvaluated'
@@ -980,6 +980,16 @@ Describe 'The logs and metrics of network resources (AZ-037, AZ-055)' {
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'az-21-public-ip-ddos\.json was not collected'
         (& $script:JudgeDiag 'no-addresses-gap' @((& $script:Diag $script:Ip @{ Metrics = $false })) -Addresses $null)['AZ-055'].status | Should -Be 'fail'
+    }
+
+    # Before 2026-12-09 these said "1 public IP address(es)" and "1 more resource(s)" whatever the count.
+    It 'says one address and one resource, or several, with the verb that agrees' {
+        $address = { param([string] $Name) [ordered]@{ Id = $Name; Name = $Name; SubscriptionId = 'sub-1'; ResourceGroup = 'rg'; ProtectionMode = 'VirtualNetworkInherited'; AttachedTo = 'load balancer'; VirtualNetwork = ''; Protected = $null } }
+        $gap = & $script:Diag 'Azure Firewall' @{ LogsToDestination = $false }
+        $one = (& $script:JudgeDiag 'agree-one' @($gap) @{ Resources = 2; Read = 1; NotRead = 0; BeyondLimit = 1; ProtectedUnattached = 0 } -Addresses @((& $address 'pip-a')))['AZ-037']
+        $one.judgedOnPart | Should -Match '^1 more resource was not read \(refused, or beyond the first 200\) and is not judged\. For 1 public IP address it is not known whether the virtual network it sits in protects it, so its logs are not judged'
+        $two = (& $script:JudgeDiag 'agree-two' @($gap) @{ Resources = 3; Read = 1; NotRead = 0; BeyondLimit = 2; ProtectedUnattached = 0 } -Addresses @((& $address 'pip-a'), (& $address 'pip-b')))['AZ-037']
+        $two.judgedOnPart | Should -Match '^2 more resources were not read \(refused, or beyond the first 200\) and are not judged\. For 2 public IP addresses it is not known whether the virtual network they sit in protects them, so their logs are not judged'
     }
 }
 
@@ -1045,5 +1055,40 @@ Describe 'A subscription or a role assignment of a kind the code does not know' 
         $r = (& $script:Judge $f)['AZ-011']
         $r.status | Should -Be 'notEvaluated'
         $r.reason | Should -Match 'a role whose name was not found'
+    }
+}
+
+# Before 2026-12-09 the Azure reasons wrote every count with "(s)", as in "1 vault(s) ... were not judged".
+Describe 'Azure reasons say one or several, with the verb that agrees' {
+    BeforeAll {
+        $script:KeyVault = { param([string] $Sub, [string] $Name) @{ Id = "/subscriptions/$Sub/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/$Name"; Name = $Name; Type = 'microsoft.keyvault/vaults' } }
+    }
+
+    It 'AZ-007 says one vault or two were not judged' {
+        $f = & $script:Folder 'agree-vault-one'
+        & $script:Write $f 'az-06-vaults' @((& $script:KeyVault 'sub-off' 'kv'), (& $script:KeyVault 'sub-1' 'kv1'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Azure $f).notes['AZ-007'] | Should -Be '1 vault in a subscription that is not enabled was not judged.'
+        $f = & $script:Folder 'agree-vault-two'
+        & $script:Write $f 'az-06-vaults' @((& $script:KeyVault 'sub-off' 'kv'), (& $script:KeyVault 'sub-off' 'kv2'), (& $script:KeyVault 'sub-1' 'kv1'))
+        & $script:Write $f 'az-06-management-locks' @(@{ Id = 'l1'; Name = 'keep'; Level = 'CanNotDelete'; LockedScope = '/subscriptions/sub-1' })
+        (& $script:Azure $f).notes['AZ-007'] | Should -Be '2 vaults in a subscription that is not enabled were not judged.'
+    }
+}
+
+Describe 'Counts in the Azure provider''s text' {
+    It 'writes no "(s)", "(es)" or "(ies)" in a string' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureAzureFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $strings = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+        @($strings | Where-Object { $_.Extent.Text -match '[a-z]\((s|es|ies)\)' } | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -BeNullOrEmpty
+    }
+
+    It 'sets $count once, to the helper the text calls, so that nothing later in the provider replaces it' {
+        $path = Join-Path $PSScriptRoot '..' 'TenantKeep.Posture' 'Private' 'Get-PostureAzureFact.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref] $null, [ref] $null)
+        $set = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -eq 'count' }, $true)
+        @($set | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Extent.Text)" }) | Should -HaveCount 1
+        @($set)[0].Right.Extent.Text | Should -BeLike '{ param(*'
     }
 }

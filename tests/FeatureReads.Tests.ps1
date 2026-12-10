@@ -243,8 +243,8 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         $r.facts.appsWithGraphPermissions | Should -Be 4
         $r.facts.unusedAppsWithPermissions | Should -Be 2
         @($r.affected.unusedAppsWithPermissions | ForEach-Object { "$($_.name): $($_.detail)" }) | Should -Be @(
-            'Archiver: 1 application permission(s): Mail.ReadWrite; no sign-in on record'
-            'Export: 2 application permission(s): Group.Read.All, User.Read.All; last sign-in 2026-05-05'
+            'Archiver: 1 application permission: Mail.ReadWrite; no sign-in on record'
+            'Export: 2 application permissions: Group.Read.All, User.Read.All; last sign-in 2026-05-05'
         )
         $r.notEvaluated.ContainsKey('ID-024') | Should -BeFalse
     }
@@ -254,7 +254,7 @@ Describe 'Applications that hold Graph permissions and have stopped signing in (
         & $script:Write $f '10-exchange-sharepoint-app-permissions' @(@{ Resource = 'Office 365 Exchange Online'; PrincipalDisplayName = 'No permissions'; PrincipalId = 'sp-other'; PrincipalType = 'ServicePrincipal'; Permission = 'full_access_as_app' })
         $r = & $script:Identity $f
         $r.facts.unusedAppsWithPermissions | Should -Be 3
-        @($r.affected.unusedAppsWithPermissions | ForEach-Object { $_.detail }) | Should -Contain '1 application permission(s): full_access_as_app; no sign-in on record'
+        @($r.affected.unusedAppsWithPermissions | ForEach-Object { $_.detail }) | Should -Contain '1 application permission: full_access_as_app; no sign-in on record'
         $g = & $script:Folder 'apps-exo-missing'; & $script:Apps $g
         Remove-Item -LiteralPath (Join-Path $g '10-exchange-sharepoint-app-permissions.json')
         InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
