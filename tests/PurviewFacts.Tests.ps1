@@ -102,6 +102,25 @@ Describe 'Audit retention beside an add-on the report does not know (PV-001, M14
         $dir = & $script:Folder 'pv001-off' @{ 'exo-01-audit-config' = @{ UnifiedAuditLogIngestionEnabled = $false; AdminAuditLogEnabled = $true }; 'pv-05-audit-retention-policies' = @() }
         (& $script:Purview $dir $script:Detected).notEvaluated.ContainsKey('PV-001') | Should -BeFalse
     }
+
+    # M149: a profile written by hand records nothing as not known (no licensesUnknown). Where it lists a suite whose
+    # licences the report cannot resolve (M365A5), the reason names that suite, and never says the profile records
+    # licences the subscriptions could not show. The tokens it names are joined once ("A, B and C").
+    It 'names the suite a hand-written profile lists, and joins a recorded list once' {
+        $dir = & $script:Folder 'pv001-handwritten' @{ 'exo-01-audit-config' = $script:Audit; 'pv-05-audit-retention-policies' = @() }
+        $f = & $script:Purview $dir @{ present = $true; licenses = @('M365A5') }
+        $f.facts.auditRetentionOk | Should -BeNullOrEmpty -Because 'what M365A5 brings is not known'
+        $f.notEvaluated['PV-001'] | Should -Match 'the profile lists M365A5, a suite whose features this report cannot resolve'
+        $f.notEvaluated['PV-001'] | Should -Not -Match 'records|could not show'
+        $f.notEvaluated['PV-001'] | Should -Match 'Replace M365A5 in the profile with the licences the tenant holds' -Because 'beside the suite name, what the tenant does not hold stays not known'
+        $f.notEvaluated['PV-001'] | Should -Not -Match 'List AuditPremium in the profile'
+        $f = & $script:Purview $dir @{ present = $true; licenses = @('M365A5', 'M365G5') }
+        $f.notEvaluated['PV-001'] | Should -Match 'the profile lists M365A5 and M365G5, suites whose features this report cannot resolve'
+        # A detected profile that records three of the tokens as not known names them in one list.
+        $f = & $script:Purview $dir @{ present = $true; licenses = @('BusinessPremium'); licensesUnknown = @{ AuditPremium = @('X'); E5 = @('X'); Purview = @('X') } }
+        $f.notEvaluated['PV-001'] | Should -Match 'the profile records AuditPremium, E5 and Purview as licences the subscriptions it was made from could not show'
+        $f.notEvaluated['PV-001'] | Should -Match 'List AuditPremium in the profile if the tenant holds it'
+    }
 }
 
 Describe 'DLP on every workload, devices where Endpoint DLP is held (PV-005)' {

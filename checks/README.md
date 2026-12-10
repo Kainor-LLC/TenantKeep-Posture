@@ -161,6 +161,10 @@ documentation, is listed here.
   among its keys (verify).
 - ID-087: that a tenant whose subscriptions hold neither AAD_WRKLDID_P1 nor AAD_WRKLDID_P2 has no list of risky workload
   identities to read, since it is not asked for there, and that the first of the two is enough to read it (verify).
+- NET-001 to NET-030: that an add-on licence (Entra Suite, and its step-up for Entra ID P2) is sold only under a part
+  number of its own and always carries its service plans, so that a part number TenantKeep does not know is not Entra
+  Suite where no subscription carries those plans (verify). Microsoft's licensing CSV does not list Entra Suite's plans;
+  licensing/bundle-list.json takes them from the announcement.
 - NET-002, NET-008, NET-009, NET-013, NET-014: Microsoft's helper Find-ZtProfilesLinkedToPolicy was not read, so the six
   Zero Trust Assessment items it decides (25408, 25409, 25411, 25413, 25415, 27000) rest on a strict reading of it
   (verify). NET-019: that Graph v1.0 leaves out continuousAccessEvaluation, and beta sends it (verify).

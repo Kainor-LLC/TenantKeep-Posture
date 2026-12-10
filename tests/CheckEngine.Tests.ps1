@@ -219,7 +219,8 @@ Describe 'Invoke-PostureCheckEvaluation' {
     # R1-2: the subscriptions cannot show SAM (no service plan is known for it), nor a suite token while an enabled
     # subscription's part number is one the report does not know. No check is gated on those. M148: except an add-on
     # (Entra Suite) every licence of which needs a feature whose service plan no subscription carries: an add-on is
-    # sold under its own part number, never without those plans. A suite stays not known.
+    # sold under its own part number, never without those plans (verify: bundle-list.json marks Entra Suite's plans
+    # verify). A suite stays not known.
     It 'says which licences the subscriptions cannot show: <Case>' -ForEach @(
         @{ Case = 'SAM, always, and no suite token for known part numbers'; Skus = @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'AAD_PREMIUM'; provisioningStatus = 'Success' }) }), (@{ skuPartNumber = 'O365_BUSINESS_ESSENTIALS'; capabilityStatus = 'Enabled'; servicePlans = @(@{ servicePlanName = 'EXCHANGE_S_STANDARD'; provisioningStatus = 'Success' }) })); Cannot = @('SAM'); Can = @('E3', 'E5', 'EntraSuite') }
         @{ Case = 'the suite tokens beside an education suite the report does not know, whose plans could make them'; Skus = @(@{ skuPartNumber = 'M365EDU_A5_FACULTY_UNLISTED'; capabilityStatus = 'Enabled'; servicePlans = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'AAD_PREMIUM_P2', 'INTUNE_EDU', 'MDE_LITE', 'MDE_SMB', 'ATP_ENTERPRISE', 'THREAT_INTELLIGENCE', 'MIP_S_CLP1', 'MIP_S_CLP2', 'COMMUNICATIONS_DLP', 'M365_ADVANCED_AUDITING', 'EQUIVIO_ANALYTICS', 'MICROSOFT_COMMUNICATION_COMPLIANCE', 'INFORMATION_BARRIERS' | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }); Cannot = @('SAM', 'E3', 'E5', 'BusinessPremium'); Can = @('P2', 'Intune', 'EntraSuite') }
@@ -315,6 +316,27 @@ Describe 'Invoke-PostureCheckEvaluation' {
         @($held.cannotShow) | Should -Contain 'BusinessPremium'
         @($held.cannotShow) | Should -Contain 'E3' -Because 'the subscriptions cannot show E3 either'
         @($held.cannotShow) | Should -Not -Contain 'EntraSuite'
+    }
+
+    # M149: the rule above rules Entra Suite out only where no subscription could carry the plans it brings. A part
+    # number the report does not know that carries them under a name with a suffix (a government cloud's), or carries
+    # the plans of the step-up add-on without P2, leaves Entra Suite not known, and the Global Secure Access checks
+    # still apply. That an add-on is never sold without those plans is not confirmed by Microsoft (verify).
+    It 'leaves Entra Suite not known beside an unknown part number that may carry its plans: <Case>' -ForEach @(
+        @{ Case = 'the plans under a government suffix'; Plans = @('Entra_Identity_Governance_GOV', 'Entra_Premium_Internet_Access_GOV', 'Entra_Premium_Private_Access_GOV', 'AAD_PREMIUM_P2_GOV') }
+        @{ Case = 'the step-up add-on''s plans without P2'; Plans = @('Entra_Identity_Governance', 'Entra_Premium_Internet_Access', 'Entra_Premium_Private_Access') }
+    ) {
+        $ev = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $ev | Out-Null
+        $toPlans = { param([string[]] $Names) @($Names | ForEach-Object { @{ servicePlanName = $_; provisioningStatus = 'Success' } }) }
+        ConvertTo-Json -InputObject @((@{ skuPartNumber = 'SPB'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans 'AAD_PREMIUM', 'INTUNE_A', 'MDE_SMB', 'ATP_ENTERPRISE', 'MIP_S_CLP1') }), (@{ skuPartNumber = 'UNLISTED_ENTRA_PART'; capabilityStatus = 'Enabled'; servicePlans = @(& $toPlans $Plans) })) -Depth 6 | Set-Content -LiteralPath (Join-Path $ev '01-subscribed-skus.json')
+        $l = InModuleScope TenantKeep.Posture -Parameters @{ Ev = $ev } { param($Ev) Clear-PostureEvidenceCache -Confirm:$false; Get-PostureSubscriptionLicence -Evidence $Ev }
+        @($l.cannotShow) | Should -Contain 'EntraSuite' -Because 'the unknown part number may be Entra Suite'
+        # The cannotShow assertion above carries the test: in both cases NET-001 would apply anyway, since the
+        # Internet Access plan is carried or under a suffix. This shows the end a customer sees.
+        InModuleScope TenantKeep.Posture { Clear-PostureEvidenceCache -Confirm:$false }
+        $net = @((Invoke-PostureChecks -Evidence $ev -Domain network -OutputPath (Join-Path $ev 'out') -PassThru 6>$null 3>$null).results | Where-Object { $_.id -eq 'NET-001' })[0]
+        $net.status | Should -Not -Be 'notApplicable' -Because "a licence that may be held does not gate a check out ($($net.reason))"
     }
 
     It 'takes the profile''s licences over the subscriptions, and counts a check gated on a licence as not applicable' {

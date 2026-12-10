@@ -310,7 +310,8 @@ function Get-PostureUnshownLicence {
             suite names of suite-tokens.json), while an enabled subscription's part number is one the report does not
             know (Get-PostureKnownSku): an education or government suite carries the same features under a name of
             its own. Not an add-on token (Entra Suite) every licence of which needs a feature whose plan no
-            subscription carries: an add-on is sold under its own part number, never without those plans.
+            subscription carries: an add-on is sold under its own part number, never without those plans (verify:
+            bundle-list.json takes Entra Suite's plans from Microsoft's announcement, not its CSV).
     .PARAMETER Sku
         The rows of 01-subscribed-skus.json, or Graph's subscribedSkus.
     .PARAMETER Held
@@ -349,8 +350,10 @@ function Get-PostureUnshownLicence {
         # that needs a feature whose service plan no subscription carries, read as the feature tokens above are. A
         # suite (E3, E5, Business Premium and the suite names) stays not known beside a part number the report does not
         # know, as an education or government suite may carry it under a name of its own. An add-on is sold under its
-        # own part number, and never without the plans that make it. A feature the licence brings without showing its
-        # plan (bundle-list.json, adds) proves nothing, and with no record of those nothing is ruled out.
+        # own part number, and never without the plans that make it (verify: bundle-list.json marks Entra Suite's plans
+        # verify). A plan carried under a suffix is not missing: it is in $cannot, so it never counts as lacking. A
+        # feature the licence brings without showing its plan (bundle-list.json, adds) proves nothing, and with no
+        # record of those nothing is ruled out.
         $skusOf = @{}; foreach ($s in @($data.suiteTokens)) { $skusOf[[string]$s.token] = @($s.skus | ForEach-Object { [string]$_ }) }
         $ruledOut = {
             param([string] $Token)

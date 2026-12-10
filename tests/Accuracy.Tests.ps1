@@ -132,7 +132,7 @@ Describe 'The page claims only what a test shows' {
         (& $script:Row $script:Page $id).Partial | Should -Be 'never passes' -Because "$id declares its findings stand"
         & $script:GapIds $script:Page.Markdown 'Not shown on a file read in part' | Should -Not -Contain $id
         $text = [System.IO.File]::ReadAllText((Join-Path $script:Repo 'tests' 'PartialReadFixture.Tests.ps1'))
-        $without = [regex]::Replace($text, "-ForEach @\('$id'\)", "-ForEach @('XX-000')")
+        $without = [regex]::Replace($text, "(-ForEach @\([^)]*)'$id'", "`$1'XX-000'")
         $without | Should -Not -Be $text
         $file = Join-Path $script:Work 'PartialReadFixture.Tests.ps1'
         [System.IO.File]::WriteAllText($file, $without)
@@ -155,7 +155,7 @@ Describe 'The page claims only what a test shows' {
         & $script:GapIds $script:Page.Markdown 'Not shown losing its answer when a file it needs is gone' | Should -Not -Contain $id
         $text = [System.IO.File]::ReadAllText((Join-Path $script:Repo 'tests' 'PartialReadFixture.Tests.ps1'))
         $name = [regex]::Escape("'shows <_> losing its answer when a file it needs is gone'")
-        $without = [regex]::Replace($text, "($name -ForEach @\()'$id'\)", "`$1'XX-000')")
+        $without = [regex]::Replace($text, "($name -ForEach @\([^)]*)'$id'", "`$1'XX-000'")
         $without | Should -Not -Be $text
         $file = Join-Path $script:Work 'MissingFileFixture.Tests.ps1'
         [System.IO.File]::WriteAllText($file, $without)

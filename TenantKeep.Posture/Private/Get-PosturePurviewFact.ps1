@@ -67,14 +67,27 @@ function Get-PosturePurviewFact {
             # No policy, and whether one is expected is not known: say which licence, why, and what settles it. Not
             # when the audit log is off, which fails whatever the licence. Collecting again reads the same licences.
             if ($null -eq $facts.auditRetentionOk -and $facts.unifiedAuditLogEnabled -ne $false) {
+                # "A", "A and B", "A, B and C".
+                $inWords = { param([string[]] $Items) $(if ($Items.Count -le 1) { $Items -join '' } else { "$(@($Items | Select-Object -First ($Items.Count - 1)) -join ', ') and $($Items[-1])" }) }
+                # How to settle it: a hand-written profile's suite name has to give way to the licences it stands for.
+                $settle = 'List AuditPremium in the profile if the tenant holds it, or the licences it does hold if not (New-PostureProfile -Licenses).'
                 $why = $(
                     if ($null -eq $heldLicence) { 'no profile names the tenant''s licences and 01-subscribed-skus.json was not read whole' }
                     elseif ([string]$heldLicence.source -eq 'profile') {
-                        $unsure = @(@($heldLicence.cannotShow) | Where-Object { $_ -in 'E5', 'Purview', 'AuditPremium' } | Sort-Object -Unique)
-                        "the profile records $($unsure -join ' and ') as $(if ($unsure.Count -eq 1) { 'a licence' } else { 'licences' }) the subscriptions it was made from could not show"
+                        # A profile written by hand (no licensesUnknown record) records nothing as not known: what it
+                        # leaves unknown comes from a suite name in its list whose licences bundles.json cannot resolve.
+                        $handSuites = @((Get-PostureUnresolvedLicence -OrgProfile $OrgProfile -Held @($heldLicence.held)).suites)
+                        if ($handSuites.Count -gt 0) {
+                            $settle = "Replace $(& $inWords $handSuites) in the profile with the licences the tenant holds, AuditPremium among them if it holds it (New-PostureProfile -Licenses)."
+                            "the profile lists $(& $inWords $handSuites), $(if ($handSuites.Count -eq 1) { 'a suite' } else { 'suites' }) whose features this report cannot resolve"
+                        }
+                        else {
+                            $unsure = @(@($heldLicence.cannotShow) | Where-Object { $_ -in 'E5', 'Purview', 'AuditPremium' } | Sort-Object -Unique)
+                            "the profile records $(& $inWords $unsure) as $(if ($unsure.Count -eq 1) { 'a licence' } else { 'licences' }) the subscriptions it was made from could not show"
+                        }
                     }
                     else { '01-subscribed-skus.json carries a plan of Audit (Premium) under a name this report does not list, as a government cloud does' })
-                $notEvaluated['PV-001'] = "No audit retention policy is set, and whether one is expected is not known: whether the tenant holds Purview Audit (Premium) is not known, because $why. List AuditPremium in the profile if the tenant holds it, or the licences it does hold if not (New-PostureProfile -Licenses)."
+                $notEvaluated['PV-001'] = "No audit retention policy is set, and whether one is expected is not known: whether the tenant holds Purview Audit (Premium) is not known, because $why. $settle"
             }
         }
         else {

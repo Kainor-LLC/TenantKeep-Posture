@@ -3,8 +3,9 @@
 
 # A file read in part, or gone, on evidence written for one check. EvidenceDegradation.Tests.ps1 marks each file of the
 # demo tenant read in part, and takes each away, but shows only the checks the demo judges: a check the demo leaves
-# with no answer (EP-009, since a settings catalog policy in the demo does not say whom it reaches) is shown here
-# instead, on a fixture of its own. For each file the check needs (in its evidence and not optional):
+# with no answer (EP-009, since a settings catalog policy in the demo does not say whom it reaches) or does not
+# apply to (EM-041, since Exchange Online does not return the notice to internal senders) is shown here instead, on a
+# fixture of its own. For each file the check needs (in its evidence and not optional):
 #   - marked in a made-up journal as written by a step that then failed: on evidence it fails on whole, a check that
 #     declares evidencePartial "findingsStand" keeps its fail and says it was judged on part of the data, and any other
 #     check has no answer; on evidence it passes on whole, it never passes;
@@ -29,6 +30,14 @@ BeforeAll {
             Profile = '{ "version": 1, "licenses": ["E5", "MDE2", "Intune"], "platforms": ["windows"] }'
             Fail    = @{ '09-intune-config-profiles-settings-catalog' = @(, $asrPolicy); '09-intune-policy-settings' = @(, (& $asrRule 'attacksurfacereductiononlyexclusions' 'C:\Tools\legacy.exe')) }
             Pass    = @{ '09-intune-config-profiles-settings-catalog' = @(, $asrPolicy); '09-intune-policy-settings' = @(, (& $asrRule 'attacksurfacereductionrules' 'device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockexecutionofpotentiallyobfuscatedscripts_block')) }
+        }
+        # The demo, shaped as Exchange Online returns its policies, leaves EM-041 not applicable: an anti-malware
+        # policy here carries the notice to internal senders, as one kept from an older configuration may.
+        'EM-041' = @{
+            Domain  = 'email'
+            Profile = '{ "version": 1, "licenses": ["E5"] }'
+            Fail    = @{ 'exo-04-eop-malware' = @(, [ordered]@{ Identity = 'Default'; Name = 'Default'; IsDefault = $true; EnableInternalSenderNotifications = $true }) }
+            Pass    = @{ 'exo-04-eop-malware' = @(, [ordered]@{ Identity = 'Default'; Name = 'Default'; IsDefault = $true; EnableInternalSenderNotifications = $false }) }
         }
     }
 
@@ -68,7 +77,7 @@ AfterAll {
 }
 
 Describe 'A check on its own fixture, with a file it needs read in part' {
-    It 'shows <_> on a file read in part: a fail stands only where its findings stand, and it never passes' -ForEach @('EP-009') {
+    It 'shows <_> on a file read in part: a fail stands only where its findings stand, and it never passes' -ForEach @('EP-009', 'EM-041') {
         $id = $_
         $script:Fixtures.ContainsKey($id) | Should -BeTrue -Because "$id needs a fixture here"
         $check = @($script:Catalog['checks'] | Where-Object { [string]$_['id'] -eq $id })[0]
@@ -95,7 +104,7 @@ Describe 'A check on its own fixture, with a file it needs read in part' {
 }
 
 Describe 'A check on its own fixture, with a file it needs gone' {
-    It 'shows <_> losing its answer when a file it needs is gone' -ForEach @('EP-009') {
+    It 'shows <_> losing its answer when a file it needs is gone' -ForEach @('EP-009', 'EM-041') {
         $id = $_
         $script:Fixtures.ContainsKey($id) | Should -BeTrue -Because "$id needs a fixture here"
         $check = @($script:Catalog['checks'] | Where-Object { [string]$_['id'] -eq $id })[0]

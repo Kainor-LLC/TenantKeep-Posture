@@ -56,13 +56,17 @@ Describe 'Demo tenant' {
         @($script:Results | Where-Object { [string]$_['reason'] -match '^No target set' }) | Should -BeNullOrEmpty -Because 'the profile sets the targets the organisation chooses'
     }
 
-    It 'answers the email checks that read the subscriptions as the demo sets them up' {
+    It 'answers the email checks as the demo sets them up' {
         $em043 = @($script:Results | Where-Object { $_['id'] -eq 'EM-043' })[0]
         $em043['status'] | Should -Be 'notApplicable' -Because 'delicensing resiliency applies above 5,000 Exchange licences and the demo holds 400'
         [string]$em043['reason'] | Should -Match '\b400\b'
         $em044 = @($script:Results | Where-Object { $_['id'] -eq 'EM-044' })[0]
         $em044['status'] | Should -Be 'pass' -Because 'the E5 subscription holds Defender for Office 365 Plan 2 and no onmicrosoft.com domain had a heavy day'
         [string]$em044['reason'] | Should -Match 'advanced hunting' -Because 'with Plan 2 held, EM-044 reads the outbound mail, not the mailboxes'
+        # The demo's anti-malware policy is shaped as Exchange Online returns it, with no EnableInternalSenderNotifications.
+        $em041 = @($script:Results | Where-Object { $_['id'] -eq 'EM-041' })[0]
+        $em041['status'] | Should -Be 'notApplicable' -Because "Exchange Online does not return the notice to internal senders ($($em041['reason']))"
+        @((Get-Content -Raw -LiteralPath (Join-Path $script:Made.Evidence 'exo-04-eop-malware.json') | ConvertFrom-Json -AsHashtable) | Where-Object { $_.Contains('EnableInternalSenderNotifications') }) | Should -BeNullOrEmpty
     }
 
     It 'dates the run from the day it is built, so the findings it shows do not age' {
