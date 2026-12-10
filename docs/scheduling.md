@@ -208,7 +208,14 @@ lines named until 2026-11-24, is no longer needed.
 | `-EmailMethod`, `-SmtpServer`, `-SmtpPort`, `-SmtpCredential`, `-SmtpUseTls` | Graph (default) or Smtp, and the relay settings for Smtp. |
 | `-EmailAlways` | Send the email on every run, not only when something is risk-relevant. |
 | `-KeepRuns` | Delete the oldest runs beyond this count. 0 keeps everything. A run that could not read the whole snapshot never deletes the last run that did, even beyond the count, because the next run is compared with it; the Automation runbook's `TENANTKEEP_KEEP_RUNS` keeps it the same way. |
-| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, or when the snapshot could not be read whole and nothing was compared, so the job fails. Each has its own message, and a night that read nothing is never called a risk-relevant change. A night that read the whole snapshot and found nothing risk-relevant ends normally. |
+| `-FailOnRiskRelevantChange` | Throw at the end when the diff found risk-relevant changes, when the comparison did not say how many it found, or when the snapshot could not be read whole and nothing was compared, so the job fails. Each has its own message, and a night that read nothing is never called a risk-relevant change. A night that read the whole snapshot and found nothing risk-relevant ends normally. |
+
+The cycle returns a summary. Its `HasRiskRelevantChanges` is `$true` or `$false` on a night that was compared, and
+`$null`, with `RiskRelevantCount` `$null` too, when whether anything risk-relevant changed is not known: the snapshot
+could not be read whole, or the comparison did not say how many risk-relevant changes it found. A script that reads
+the summary itself treats `$null` as not known, never as no change. When the count is not known, Teams gets a card
+and email goes out (with or without `-EmailAlways`) titled "could not tell how many risk-relevant changes", and the
+Automation runbook fails the job after it has uploaded the folder, as it does on a change.
 
 The GitHub Action commits each run's folder without its `checks.json`, which names the runner's folder and which no later
 run reads; one that an earlier run committed leaves the branch with the next commit and stays in its history. The

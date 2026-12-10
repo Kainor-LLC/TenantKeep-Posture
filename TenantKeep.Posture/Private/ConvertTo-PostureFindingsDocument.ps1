@@ -81,8 +81,9 @@ function ConvertTo-PostureFindingsDocument {
         # 3: scoreCoverage and each domain's coverage were added. Nothing that was in 2 changed.
         schemaVersion  = 3
         tenant         = [ordered]@{ id = $Report.tenantId; name = $Report.tenantName }
-        generatedUtc   = [string]$Report.generatedUtc
-        collectedUtc   = [string]$Report.collectedUtc
+        # ISO 8601 in UTC: [string] on a DateTime writes the invariant culture's US order with no zone. Empty when unknown.
+        generatedUtc   = [string](Format-PostureUtcTime $Report.generatedUtc)
+        collectedUtc   = [string](Format-PostureUtcTime $Report.collectedUtc)
         moduleVersion  = $Report.appendix.moduleVersion
         baseline       = $Report.appendix.baseline
         summary        = [ordered]@{

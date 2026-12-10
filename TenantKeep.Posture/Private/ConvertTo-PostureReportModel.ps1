@@ -596,7 +596,7 @@ function ConvertTo-PostureReportModel {
         calls    = $(try { Get-PostureCallSummary -Folder $Evidence } catch { $null })
         # Evidence brought in from another machine (Import-PostureEvidence): what, from where, and how it was checked.
         imports  = @($(try { $il = Join-Path $runLayout.logs 'imports.json'; if (Test-Path -LiteralPath $il) { @(Get-Content -Raw -LiteralPath $il | ConvertFrom-Json -AsHashtable -Depth 6) } } catch { @() }) | Where-Object { $_ } | ForEach-Object {
-                [ordered]@{ kind = [string]$_['kind']; label = [string]$_['label']; collector = [string]$_['collector']; collectedUtc = [string]$_['collectedUtc']; importedUtc = [string]$_['importedUtc']; account = [string]$_['account']; checked = [string]$_['checked']; files = @($_['files']).Count; tenantCheck = [string]$(if ($_.Contains('tenantCheck')) { $_['tenantCheck'] }) }
+                [ordered]@{ kind = [string]$_['kind']; label = [string]$_['label']; collector = [string]$_['collector']; collectedUtc = [string](Format-PostureUtcTime $_['collectedUtc']); importedUtc = [string](Format-PostureUtcTime $_['importedUtc']); account = [string]$_['account']; checked = [string]$_['checked']; files = @($_['files']).Count; tenantCheck = [string]$(if ($_.Contains('tenantCheck')) { $_['tenantCheck'] }) }
             })
     }
     # What Microsoft had open for the tenant when the run was made (12-service-health): incidents first. It is not a
@@ -801,7 +801,7 @@ function ConvertTo-PostureReportModel {
             notEvaluated = @($results | Where-Object { $_.status -in @('notEvaluated', 'notApplicable') } | ForEach-Object { [ordered]@{ id = $_.id; title = $_.title; status = $_.status; reason = $_.reason } })
             moduleVersion = $script:ModuleVersion
             build = [string]$buildState.detail
-            licence = $(if ($Run.entitlement.licensed) { "$(if ($Run.entitlement.Contains('trial') -and $Run.entitlement.trial) { 'trial, ' })$($Run.entitlement.tier) tier, licence $($Run.entitlement.licenceId), $($Run.entitlement.customer), expires $($Run.entitlement.expiresUtc)" } else { "none: $($Run.entitlement.reason)" })
+            licence = $(if ($Run.entitlement.licensed) { "$(if ($Run.entitlement.Contains('trial') -and $Run.entitlement.trial) { 'trial, ' })$($Run.entitlement.tier) tier, licence $($Run.entitlement.licenceId), $($Run.entitlement.customer), expires $(Format-PostureUtcTime $Run.entitlement.expiresUtc)" } else { "none: $($Run.entitlement.reason)" })
         }
     }
 }

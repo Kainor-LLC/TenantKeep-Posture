@@ -468,7 +468,7 @@ function Get-PostureSupportDetail {
         'TenantKeep Posture support details'
         "Module: $(& $v 'moduleVersion') $(if ($Build) { "($Build)" })".TrimEnd()
         "PowerShell: $(& $v 'powershell') on $(& $v 'os')"
-        "Run: $RunName  Failed at: $(& $v 'timeUtc')"
+        "Run: $RunName  Failed at: $(Format-PostureUtcTime (& $v 'timeUtc'))"
         "Domain: $(& $v 'collector')  Step: $(& $v 'step')  Cause: $(& $v 'cause')"
         "Request: $(if (& $v 'request') { & $v 'request' } else { 'none sent in this step' })"
         "Needs: $(if ($needs.Count) { $needs -join '; ' } else { 'nothing listed' })"

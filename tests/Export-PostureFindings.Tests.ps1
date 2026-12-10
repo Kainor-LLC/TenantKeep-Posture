@@ -25,6 +25,8 @@ Describe 'Export-PostureFindings' {
         @($rows | Where-Object { $_.Finding -match '\d+ affected: ' }).Count | Should -BeGreaterThan 0
         @($rows | Where-Object { $_.Domain -eq 'Identity and privileged access' }).Count | Should -BeGreaterThan 0
         @($rows | Where-Object { $_.Portal -like 'https://*' }).Count | Should -BeGreaterThan 0
+        # When the check was judged, as ISO 8601 UTC; before 2026-12-10 the column held "12/10/2026 08:30:00".
+        @($rows | Where-Object { $_.Checked -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$' }).Count | Should -Be 0
     }
 
     It 'has no merge: an earlier file in the output place is replaced, not read' {

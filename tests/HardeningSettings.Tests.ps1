@@ -1264,7 +1264,8 @@ Describe 'Application credentials, tenant restrictions and trusted locations (ca
         $old = & $script:Judge 'identity' @{ '10-service-principals' = @($row) }
         foreach ($id in 'ID-045', 'ID-046') { $old[$id].status | Should -Be 'notEvaluated'; $old[$id].reason | Should -Match 'Collect Entra again' -Because $id }
         # A row that does not say how many secrets it has leaves the check with no answer, and is never written as
-        # having 0 of them.
+        # having 0 of them. These lines, added 2026-12-09, pin behaviour that already held: the provider
+        # did this before they were written, and no change to it went with them.
         $half = & $script:Sp 'Vendor ERP' 'vendor' 0 1; $half.Remove('Secrets')
         $mixed = (& $script:Judge 'identity' @{ '10-service-principals' = @((& $script:Sp 'Vendor CRM' 'vendor' 1 0), $half) })['ID-045']
         $mixed.status | Should -Be 'notEvaluated'

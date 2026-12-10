@@ -90,6 +90,18 @@ function Invoke-Az {
     foreach ($note in $notes) { if ($note.Trim()) { Write-Host $note } }
     return $out
 }
+function Format-UtcTime {
+    # A time az gave back, for the console: ISO 8601 in UTC. az is taken to return ISO 8601 text here (verify: not
+    # seen live), which ConvertFrom-Json turns into a DateTime, which a string writes in the invariant culture's US
+    # order ("12/10/2027 01:02:03"), and one with an offset in this machine's zone. Anything else is written as it came.
+    param($Value)
+    if ($Value -is [System.DateTimeOffset]) { $Value = $Value.UtcDateTime }
+    if ($Value -is [datetime]) {
+        $utc = $(if ($Value.Kind -eq [System.DateTimeKind]::Local) { $Value.ToUniversalTime() } else { [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) })
+        return $utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    }
+    [string]$Value
+}
 
 $account = Invoke-Az account show -o json | ConvertFrom-Json
 Write-Host "Subscription $($account.name) ($($account.id)), tenant $($account.tenantId), user $($account.user.name)"
@@ -114,7 +126,7 @@ $automationAccount = $o.automationAccountName.value
 $storageAccount = $o.storageAccountName.value
 $runbookName = $o.runbookName.value
 $runtimeEnv = $o.runtimeEnvironmentName.value
-Write-Host "Automation account $automationAccount, identity $($o.automationPrincipalId.value), storage $storageAccount, first run $($o.firstRunUtc.value)"
+Write-Host "Automation account $automationAccount, identity $($o.automationPrincipalId.value), storage $storageAccount, first run $(Format-UtcTime $o.firstRunUtc.value)"
 
 $subId = $account.id
 $aaPath = "/subscriptions/$subId/resourceGroups/$ResourceGroup/providers/Microsoft.Automation/automationAccounts/$automationAccount"

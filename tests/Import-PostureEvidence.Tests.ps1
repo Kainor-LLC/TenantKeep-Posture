@@ -38,11 +38,31 @@ Describe 'Import-PostureEvidence' {
         Get-Content (Join-Path $run 'errors' 'errors.txt') | Should -Contain 'SharePoint (Windows collector) Sites :: The operation has timed out'
         $log = Get-Content -Raw (Join-Path $run 'logs' 'imports.json') | ConvertFrom-Json
         @($log)[0].collector | Should -Be 'Get-SpoBaseline.ps1'
+        # The record keeps the bundle's time as ISO 8601 UTC text; before 2026-12-10 it wrote "11/20/2026 15:00:00".
+        Get-Content -Raw (Join-Path $run 'logs' 'imports.json') | Should -Match '"collectedUtc":\s*"2026-11-20T15:00:00Z"'
         $checks = Invoke-PostureChecks -Evidence (Join-Path $run 'evidence') -Domain collaboration -PassThru
         @($checks.results | Where-Object id -eq 'CL-003')[0].status | Should -Be 'pass' -Because 'the admin read is now in the run'
         $rep = New-PostureReport -Evidence (Join-Path $run 'evidence') -OutputPath (Join-Path $TestDrive 'out1') -PassThru 6>$null
         @($rep.Report.runHealth.imports).Count | Should -Be 1
+        # Run Health says when the folder was collected and brought in as ISO 8601 UTC; before 2026-12-10 it wrote
+        # the DateTime ConvertFrom-Json made of them, "11/20/2026 15:00:00".
+        $rep.Report.runHealth.imports[0].collectedUtc | Should -Be '2026-11-20T15:00:00Z'
+        $rep.Report.runHealth.imports[0].importedUtc | Should -Match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$'
         Get-Content -Raw ($rep.Files | Where-Object { $_ -like '*report.html' }) | Should -Match 'Evidence Brought In From Another Machine'
+    }
+
+    It 'reads a record an earlier version wrote in US order, beside a new one, and shows both in UTC' {
+        # imports.json in a run folder from before 2026-12-10 holds collectedUtc as "11/19/2026 14:00:00" (the
+        # invariant culture's order, no zone, the time in UTC). A later import adds to that log.
+        $run = & $script:NewRun (Join-Path $TestDrive 'run-old-log')
+        $old = [ordered]@{ kind = 'sharepoint'; label = 'SharePoint admin read'; source = '/x'; importedUtc = '2026-11-19T14:05:00.0000000Z'; checked = 'sha256'; collector = 'Get-SpoBaseline.ps1'; collectedUtc = '11/19/2026 14:00:00'; account = 'spadmin'; files = @('spo-tenant-settings.json'); unchanged = @(); tenantCheck = 'bundle' }
+        ConvertTo-Json -InputObject @($old) -Depth 6 | Set-Content -LiteralPath (Join-Path $run 'logs' 'imports.json')
+        $null = Import-PostureEvidence -Path (& $script:NewSpoBundle (Join-Path $TestDrive 'spo-old-log')) -Run $run
+        $raw = Get-Content -Raw (Join-Path $run 'logs' 'imports.json')
+        $raw | Should -Match '"collectedUtc":\s*"11/19/2026 14:00:00"' -Because 'the older record is carried over as it was'
+        $raw | Should -Match '"collectedUtc":\s*"2026-11-20T15:00:00Z"'
+        $rep = New-PostureReport -Evidence (Join-Path $run 'evidence') -OutputPath (Join-Path $TestDrive 'out-old-log') -PassThru 6>$null
+        @($rep.Report.runHealth.imports | ForEach-Object { $_.collectedUtc }) | Should -Be @('2026-11-19T14:00:00Z', '2026-11-20T15:00:00Z')
     }
 
     It 'refuses a changed file, another tenant, and a file the bundle should not list, copying nothing' {

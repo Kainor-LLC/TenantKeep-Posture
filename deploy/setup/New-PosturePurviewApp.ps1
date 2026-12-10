@@ -50,6 +50,18 @@ function Invoke-Az {
     foreach ($note in $notes) { if ($note.Trim()) { Write-Host $note } }
     return $out
 }
+function Format-UtcTime {
+    # A time az gave back, for the console: ISO 8601 in UTC. az is taken to return ISO 8601 text here (verify: not
+    # seen live), which ConvertFrom-Json turns into a DateTime, which a string writes in the invariant culture's US
+    # order ("12/10/2027 01:02:03"), and one with an offset in this machine's zone. Anything else is written as it came.
+    param($Value)
+    if ($Value -is [System.DateTimeOffset]) { $Value = $Value.UtcDateTime }
+    if ($Value -is [datetime]) {
+        $utc = $(if ($Value.Kind -eq [System.DateTimeKind]::Local) { $Value.ToUniversalTime() } else { [datetime]::SpecifyKind($Value, [System.DateTimeKind]::Utc) })
+        return $utc.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    }
+    [string]$Value
+}
 $graph = 'https://graph.microsoft.com/v1.0'
 function Get-G([string] $Url) { Invoke-Az rest --method get --url $Url -o json | ConvertFrom-Json }
 function Send-GraphPost([string] $Url, $Body) { Invoke-Az rest --method post --url $Url --headers 'Content-Type=application/json' --body ($Body | ConvertTo-Json -Depth 8 -Compress) -o json | ConvertFrom-Json }
@@ -73,10 +85,10 @@ if (-not $existingCert -or $renew) {
         } | ConvertTo-Json -Depth 6 -Compress
         $null = Invoke-Az keyvault certificate create --vault-name $VaultName -n $CertificateName -p $policy -o none
         for ($i = 0; $i -lt 30; $i++) { Start-Sleep -Seconds 5; $existingCert = Invoke-Az keyvault certificate show --vault-name $VaultName -n $CertificateName -o json | ConvertFrom-Json; if ($existingCert.cer) { break } }
-        Write-Host "Certificate $CertificateName ready, expires $($existingCert.attributes.expires)"
+        Write-Host "Certificate $CertificateName ready, expires $(Format-UtcTime $existingCert.attributes.expires)"
     }
 }
-else { Write-Host "Certificate $CertificateName exists, expires $($existingCert.attributes.expires)" }
+else { Write-Host "Certificate $CertificateName exists, expires $(Format-UtcTime $existingCert.attributes.expires)" }
 $cerBase64 = [string]$existingCert.cer
 $thumbprint = [string]$existingCert.x509ThumbprintHex
 

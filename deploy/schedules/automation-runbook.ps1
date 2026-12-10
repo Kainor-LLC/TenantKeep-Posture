@@ -98,6 +98,31 @@ function Select-CaRunToPrune {
     @($runs | Select-Object -First ([Math]::Max(0, $runs.Count - $KeepRuns)) | Where-Object { $_ -ne $spare })
 }
 
+function Get-CaRiskMessage {
+    <#
+    .SYNOPSIS
+        Why the job fails on a night that was compared: the risk-relevant changes it found, or that the comparison did
+        not say how many it found. Nothing for a night with none, for a night that was not compared (Get-CaNotReadMessage
+        says why), and for a result without HasRiskRelevantChanges.
+    .DESCRIPTION
+        The cycle's HasRiskRelevantChanges is $null when the count is not known, and a count that was not read is never
+        taken for none: the job fails, as it does on a change, so the alert on a failed job fires.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [object] $Result,
+        [Parameter(Mandatory)] [string] $Where
+    )
+
+    if ($null -eq $Result -or -not $Result.PSObject.Properties['HasRiskRelevantChanges'] -or @(Get-CaResultNotRead -Result $Result).Count -gt 0) { return }
+    $has = $Result.HasRiskRelevantChanges
+    if ($has -is [bool] -and -not $has) { return }
+    $count = $(if ($Result.PSObject.Properties['RiskRelevantCount']) { $Result.RiskRelevantCount } else { $null })
+    if ($null -eq $has -or $null -eq $count) { return "The comparison did not say how many risk-relevant Conditional Access changes it found, so whether anything risk-relevant changed is not known. Report uploaded to $Where" }
+    "$count risk-relevant Conditional Access $(if ($count -eq 1) { 'change' } else { 'changes' }). Report uploaded to $Where"
+}
+
 # Everything below runs inside one try so a failure reports where it happened: Automation only surfaces the message.
 try {
     Write-Output "step: read variables (PowerShell $($PSVersionTable.PSVersion))"
@@ -182,9 +207,9 @@ try {
     if ($notRead.Count -gt 0) {
         throw (Get-CaNotReadMessage -NotRead $notRead -Where "$containerName/$(Split-Path $result.Snapshot -Leaf)/")
     }
-    if ($result -and $result.HasRiskRelevantChanges) {
-        throw "$($result.RiskRelevantCount) risk-relevant Conditional Access $(if ($result.RiskRelevantCount -eq 1) { 'change' } else { 'changes' }). Report uploaded to $containerName/$(Split-Path $result.Snapshot -Leaf)/ca-changes.html"
-    }
+    # Risk-relevant changes, or a count the comparison did not give (HasRiskRelevantChanges $null), fail the job too.
+    $riskMessage = Get-CaRiskMessage -Result $result -Where "$containerName/$(if ($result) { Split-Path $result.Snapshot -Leaf })/ca-changes.html"
+    if ($riskMessage) { throw $riskMessage }
     $result
 }
 catch {
